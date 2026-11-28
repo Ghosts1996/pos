@@ -137,6 +137,27 @@ void main() {
     expect(g.debtSince, isNull);
   });
 
+  test('выключатели в «Профиле заведения»: меняют только депозиты и долги, лимит остаётся', () async {
+    await db.doc('tenants/tenantA/settings/wallet').set(WalletSettings.toMap(
+      depositsOn: true,
+      tableDepositOn: true,
+      tableDepositBurn: true,
+      debtsOn: true,
+      debtLimit: 7000,
+      debtShowGuest: false,
+      debtRepayOnPay: true,
+    ));
+    await WalletSettings.setFeatures(deposits: false, debts: true);
+    final f = await WalletSettings.loadFeatures();
+    expect(f.deposits, isFalse);
+    expect(f.debts, isTrue);
+    final d = (await db.doc('tenants/tenantA/settings/wallet').get(_server)).data()!;
+    expect(d['debtLimit'], 7000);
+    expect(d['tableDepositBurn'], isTrue);
+    expect(d['debtShowGuest'], isFalse);
+    WalletSettings.apply({'depositsOn': true, 'debtsOn': true, 'debtLimit': 3000});
+  });
+
   test('возврат чека, оплаченного с депозита, — деньги снова на депозите', () async {
     final uid = 'r${DateTime.now().microsecondsSinceEpoch}';
     await db.doc('tenants/tenantA/clients/$uid').set({'name': 'Гость', 'depositBalance': 1000});

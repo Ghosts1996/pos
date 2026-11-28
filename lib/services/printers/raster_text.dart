@@ -71,10 +71,15 @@ class RasterGenerator extends Generator {
     return out;
   }
 
-  int _scale(PosStyles s) => s.height.value >= 2 || s.width.value >= 2 ? 2 : 1;
+  /// Масштаб по ширине и по высоте — как у принтера в текстовом режиме:
+  /// высота ×2 при обычной ширине — высокие буквы (читаются издалека, а в
+  /// строку помещается столько же знаков), ×2 по обеим — крупно.
+  int _sx(PosStyles s) => s.width.value >= 2 ? 2 : 1;
+  int _sy(PosStyles s) => s.height.value >= 2 ? 2 : 1;
 
   /// Нарисовать строку в полосу [canvas] шириной [dots] с левого края [x].
-  void _draw(Uint8List canvas, int bandH, String text, int x, int scale) {
+  void _draw(Uint8List canvas, int bandH, String text, int x, int scale, [int? scaleY]) {
+    final sYv = scaleY ?? scale;
     final rowBytes = dots ~/ 8;
     var cx = x;
     for (final r in text.runes) {
@@ -84,8 +89,8 @@ class RasterGenerator extends Generator {
         if (bits == 0) continue;
         for (var gx = 0; gx < kRasterGlyphW; gx++) {
           if ((bits >> (11 - gx)) & 1 == 0) continue;
-          for (var sy = 0; sy < scale; sy++) {
-            final y = gy * scale + sy;
+          for (var sy = 0; sy < sYv; sy++) {
+            final y = gy * sYv + sy;
             if (y >= bandH) continue;
             for (var sx = 0; sx < scale; sx++) {
               final px = cx + gx * scale + sx;
@@ -122,13 +127,14 @@ class RasterGenerator extends Generator {
     bool containsChinese = false,
     int? maxCharsPerLine,
   }) {
-    final scale = _scale(styles);
+    final scale = _sx(styles);
+    final sy = _sy(styles);
     final lines = wrap(text, charsPerLine ~/ scale);
     final out = <int>[];
     for (final line in lines) {
-      final h = kRasterGlyphH * scale;
+      final h = kRasterGlyphH * sy;
       final canvas = Uint8List(dots ~/ 8 * h);
-      _draw(canvas, h, line, _x(line, 0, dots, styles.align, scale), scale);
+      _draw(canvas, h, line, _x(line, 0, dots, styles.align, scale), scale, sy);
       out.addAll(_raster(canvas, h));
     }
     if (linesAfter > 0) out.addAll(feed(linesAfter));
@@ -138,7 +144,8 @@ class RasterGenerator extends Generator {
   @override
   List<int> row(List<PosColumn> cols, {bool multiLine = true}) {
     final total = cols.fold<int>(0, (a, c) => a + c.width);
-    final scale = cols.map((c) => _scale(c.styles)).fold<int>(1, (a, b) => a > b ? a : b);
+    final scale = cols.map((c) => _sx(c.styles)).fold<int>(1, (a, b) => a > b ? a : b);
+    final sy = cols.map((c) => _sy(c.styles)).fold<int>(1, (a, b) => a > b ? a : b);
     // Колонки — доли ширины (из 12), каждая со своим переносом.
     final parts = <({int left, int width, List<String> lines, PosAlign align})>[];
     var left = 0;
@@ -152,12 +159,12 @@ class RasterGenerator extends Generator {
     final n = parts.fold<int>(1, (a, p) => a > p.lines.length ? a : p.lines.length);
     final out = <int>[];
     for (var i = 0; i < n; i++) {
-      final h = kRasterGlyphH * scale;
+      final h = kRasterGlyphH * sy;
       final canvas = Uint8List(dots ~/ 8 * h);
       for (final p in parts) {
         if (i >= p.lines.length) continue;
         final line = p.lines[i];
-        _draw(canvas, h, line, _x(line, p.left, p.width, p.align, scale), scale);
+        _draw(canvas, h, line, _x(line, p.left, p.width, p.align, scale), scale, sy);
       }
       out.addAll(_raster(canvas, h));
     }

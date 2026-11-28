@@ -176,6 +176,7 @@ String precheckMoney(double v) {
 }
 
 Future<List<int>> buildPrecheckBytes(PrecheckData d, {PaperSize? paper}) async {
+  if (kSaasMode) return _buildPrecheckSaas(d, paper: paper);
   final profile = await CapabilityProfile.load();
   final (g, codeTable) = escPosGenerator(profile, paper: paper);
   final bytes = <int>[...codeTable];
@@ -225,6 +226,67 @@ Future<List<int>> buildPrecheckBytes(PrecheckData d, {PaperSize? paper}) async {
   bytes.addAll(g.feed(1));
   bytes.addAll(g.text('Спасибо, что пришли к нам!', styles: const PosStyles(align: PosAlign.center)));
   bytes.addAll(g.feed(2));
+  bytes.addAll(g.cut());
+  return bytes;
+}
+
+/// Предчек ZalPOS — как счёт в ресторане: название и «К оплате» крупно,
+/// стол и позиции высокими буквами (видно издалека, в строку помещается
+/// столько же), без мелкого шрифта, с воздухом между блоками. Одна позиция —
+/// всё равно солидный, читаемый счёт, а не узкая полоска.
+Future<List<int>> _buildPrecheckSaas(PrecheckData d, {PaperSize? paper}) async {
+  final profile = await CapabilityProfile.load();
+  final (g, codeTable) = escPosGenerator(profile, paper: paper);
+  final bytes = <int>[...codeTable];
+  String two(int v) => v.toString().padLeft(2, '0');
+  const big = PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2);
+  const tallC = PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2);
+  const tall = PosStyles(bold: true, height: PosTextSize.size2);
+  const center = PosStyles(align: PosAlign.center);
+  bytes.addAll(g.feed(1));
+  if (d.venueName.isNotEmpty) bytes.addAll(g.text(d.venueName, styles: big));
+  bytes.addAll(g.text('ПРЕДВАРИТЕЛЬНЫЙ СЧЁТ', styles: tallC));
+  bytes.addAll(g.hr());
+  bytes.addAll(g.text([d.tableName, if (d.guestTag.isNotEmpty) d.guestTag].join(' · '), styles: big));
+  if (d.waiter.isNotEmpty) bytes.addAll(g.text('Вас обслуживает: ${d.waiter}', styles: center));
+  bytes.addAll(g.text('${two(d.at.day)}.${two(d.at.month)}.${d.at.year} ${two(d.at.hour)}:${two(d.at.minute)}', styles: center));
+  bytes.addAll(g.hr());
+  for (final l in d.lines) {
+    bytes.addAll(g.text(l.name, styles: tall));
+    bytes.addAll(g.row([
+      PosColumn(text: '  ${l.qty} x ${precheckMoney(l.price)}', width: 7, styles: const PosStyles(height: PosTextSize.size2)),
+      PosColumn(text: precheckMoney(l.total), width: 5, styles: const PosStyles(align: PosAlign.right, bold: true, height: PosTextSize.size2)),
+    ]));
+    bytes.addAll(g.feed(1));
+  }
+  bytes.addAll(g.hr());
+  if (d.discountPercent > 0 && d.subtotal > d.total) {
+    bytes.addAll(g.row([
+      PosColumn(text: 'Сумма', width: 7, styles: const PosStyles(height: PosTextSize.size2)),
+      PosColumn(text: precheckMoney(d.subtotal), width: 5, styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size2)),
+    ]));
+    bytes.addAll(g.row([
+      PosColumn(text: 'Скидка ${d.discountPercent.toStringAsFixed(0)}%', width: 7, styles: const PosStyles(height: PosTextSize.size2)),
+      PosColumn(
+          text: '-${precheckMoney(d.subtotal - d.total)}',
+          width: 5,
+          styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size2)),
+    ]));
+    bytes.addAll(g.hr());
+  }
+  final pcs = d.lines.fold<int>(0, (a, l) => a + l.qty);
+  bytes.addAll(g.text('Позиций: $pcs', styles: center));
+  bytes.addAll(g.feed(1));
+  bytes.addAll(g.text('К ОПЛАТЕ', styles: tallC));
+  bytes.addAll(g.text('${precheckMoney(d.total)} р.', styles: big));
+  bytes.addAll(g.feed(1));
+  bytes.addAll(g.hr());
+  bytes.addAll(g.text('Не является кассовым чеком.', styles: center));
+  bytes.addAll(g.text('Кассовый чек выдаётся после оплаты.', styles: center));
+  bytes.addAll(g.feed(1));
+  bytes.addAll(g.text('Спасибо, что пришли к нам!', styles: tallC));
+  // Запас бумаги до ножа: последние строки не уходят под отрезку.
+  bytes.addAll(g.feed(4));
   bytes.addAll(g.cut());
   return bytes;
 }

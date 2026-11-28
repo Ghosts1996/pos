@@ -137,6 +137,11 @@ void main() {
     // Крупный шрифт — вдвое выше, длинный текст переносится.
     final big = r.text('Счёт', styles: const PosStyles(height: PosTextSize.size2, width: PosTextSize.size2));
     expect(big.sublist(6, 8), [48, 0]);
+    // Только высота ×2 — высокие буквы: строка вдвое выше, а знаков в ней
+    // столько же (предчек: позиции и итог видно издалека, ничего не режется).
+    final tall = r.text('Кальян классический', styles: const PosStyles(height: PosTextSize.size2));
+    expect(tall.sublist(6, 8), [48, 0]);
+    expect(tall.length, 8 + 48 * 48, reason: 'одна строка, не перенос');
     expect(RasterGenerator.wrap('Очень длинное название блюда которое не помещается', 16).every((l) => l.runes.length <= 16), isTrue);
     // Строка из колонок: высота — по самой длинной колонке.
     final row = r.row([PosColumn(text: 'Борщ украинский с пампушками', width: 8), PosColumn(text: '450 ₽', width: 4, styles: const PosStyles(align: PosAlign.right))]);

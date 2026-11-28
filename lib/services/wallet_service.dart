@@ -99,6 +99,27 @@ class WalletSettings {
 
   /// Тестам — вернуть всё как было.
   static void reset() => apply(const {});
+
+  /// Включить или выключить депозиты и долги из «Профиля заведения»: меняются
+  /// только эти два флага, остальные настройки (лимит, депозит стола…) — как были.
+  static Future<void> setFeatures({required bool deposits, required bool debts}) async {
+    await AppScope.col('settings').doc('wallet').set({
+      'depositsOn': deposits,
+      'debtsOn': debts,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    depositsOn = deposits;
+    debtsOn = debts;
+  }
+
+  /// Текущие флаги с сервера (или копии на устройстве), для экранов настроек.
+  static Future<({bool deposits, bool debts})> loadFeatures() async {
+    try {
+      final d = (await AppScope.col('settings').doc('wallet').get()).data();
+      if (d != null) apply(d);
+    } catch (_) {}
+    return (deposits: depositsOn, debts: debtsOn);
+  }
 }
 
 /// Одна операция кошелька гостя — документ walletOps/{id} (рядом с

@@ -3,6 +3,7 @@ import '../../build_info.dart';
 import '../../models/venue_models.dart';
 import '../../services/gateway_api.dart';
 import '../../services/venue_service.dart';
+import '../../services/wallet_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/ru_requisites.dart';
@@ -34,6 +35,10 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
   bool _referralEnabled = true;
   bool _kegs = false;
   bool _tobaccoShelf = true;
+  // Депозиты и долги гостей (settings/wallet) — отдельные выключатели.
+  bool _deposits = false;
+  bool _debts = false;
+  bool _walletLoaded = false;
   final _lon = TextEditingController();
   final _sellerName = TextEditingController();
   final _sellerInn = TextEditingController();
@@ -76,6 +81,12 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       if (!kSaasMode) rethrow;
       if (mounted) setState(() => _loadError = e);
       return;
+    }
+    if (kSaasMode) {
+      final w = await WalletSettings.loadFeatures();
+      _deposits = w.deposits;
+      _debts = w.debts;
+      _walletLoaded = true;
     }
     _profile = p;
     _name.text = p.name;
@@ -190,6 +201,9 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
     );
     try {
       await _service.save(updated);
+      if (kSaasMode && _walletLoaded && (_deposits != WalletSettings.depositsOn || _debts != WalletSettings.debtsOn)) {
+        await WalletSettings.setFeatures(deposits: _deposits, debts: _debts);
+      }
     } catch (_) {
       // Ошибку сохранения показываем: иначе кажется, что всё сохранилось.
       if (mounted) {
@@ -291,6 +305,32 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),
+            if (kSaasMode) ...[
+              SwitchListTile(
+                key: const Key('deposits-enabled'),
+                contentPadding: EdgeInsets.zero,
+                value: _deposits,
+                onChanged: (v) => setState(() => _deposits = v),
+                title: const Text('Депозиты гостей'),
+                subtitle: Text(
+                  'Гость вносит деньги заранее и платит ими счёт. Остаток видит в приложении. '
+                  'Подробные настройки — «Депозиты и долги».',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+              SwitchListTile(
+                key: const Key('debts-enabled'),
+                contentPadding: EdgeInsets.zero,
+                value: _debts,
+                onChanged: (v) => setState(() => _debts = v),
+                title: const Text('Счёт в долг'),
+                subtitle: Text(
+                  'Администратор или управляющий закрывает счёт в долг по PIN, в пределах лимита гостя. '
+                  'Выключите — кнопки «В долг» на кассе не будет.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             TextField(controller: _address, decoration: const InputDecoration(labelText: 'Адрес')),
             const SizedBox(height: 12),
