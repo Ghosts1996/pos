@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:flutter/foundation.dart' show kIsWeb;
+import '../build_info.dart';
 import '../utils/adaptive.dart';
 
 /// Локальные уведомления на POS-планшете.
@@ -62,13 +63,21 @@ class NotificationService {
   /// «Готово» с кухни и вызовы гостей: длинная вибрация, которую слышно
   /// в кармане и которую повторяют смарт-часы и фитнес-браслеты.
   static final _channelUrgent = AndroidNotificationChannel(
-    'zalpos_urgent',
+    urgentChannelId,
     'Готово с кухни и вызовы гостей',
     description: 'Блюдо готово к выносу, гость зовёт официанта',
     importance: Importance.max,
     enableVibration: true,
     vibrationPattern: urgentVibration,
   );
+
+  /// Вибрацию и важность канала Android запоминает при первом создании, и
+  /// дальше их меняет только владелец телефона. У части телефонов канал
+  /// «zalpos_urgent» остался без вибрации — уведомление приходило тихо, и
+  /// часы показывали его без вибрации. В ZalPOS — новый канал (создаётся
+  /// заново с вибрацией), старый удаляется.
+  static const urgentChannelId = kSaasMode ? 'zalpos_alerts' : 'zalpos_urgent';
+  static const _oldUrgentChannels = ['zalpos_urgent'];
 
   /// Три длинных — отличается от обычного уведомления на ощупь.
   static final urgentVibration = Int64List.fromList([0, 700, 250, 700, 250, 700]);
@@ -133,6 +142,13 @@ class NotificationService {
       await android?.createNotificationChannel(_channelTimers);
       await android?.createNotificationChannel(_channelKitchenAlarm);
       await android?.createNotificationChannel(_channelUrgent);
+      if (kSaasMode) {
+        for (final id in _oldUrgentChannels) {
+          try {
+            await android?.deleteNotificationChannel(id);
+          } catch (_) {}
+        }
+      }
       await android?.requestNotificationsPermission();
     } catch (e) {
       _initError = '$e';
@@ -432,6 +448,40 @@ class NotificationService {
   }
 
   // ---------- ПРОВЕРКА ----------
+
+  /// Что мешает срочным уведомлениям вибрировать (и повторяться на часах):
+  /// null — всё в порядке или проверить нельзя (не Android).
+  Future<String?> urgentChannelIssue() async {
+    await init();
+    if (kIsWeb || isWindowsApp) return null;
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (android == null) return null;
+    try {
+      if (await android.areNotificationsEnabled() == false) {
+        return 'Уведомления для ZalPOS выключены в настройках телефона — включите их.';
+      }
+      final channels = await android.getNotificationChannels() ?? const [];
+      final ch = channels.where((c) => c.id == urgentChannelId).firstOrNull;
+      if (ch == null) return null;
+      return urgentIssueText(importance: ch.importance, vibration: ch.enableVibration, sound: ch.playSound);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Текст проблемы по настройкам канала «Готово с кухни и вызовы гостей».
+  static String? urgentIssueText({required Importance importance, required bool vibration, required bool sound}) {
+    if (importance.value < Importance.high.value) {
+      return 'Уведомления «Готово с кухни и вызовы гостей» приходят тихо: в настройках телефона '
+          'для них выбран беззвучный режим. Включите для них звук и всплывающие уведомления.';
+    }
+    if (!vibration) {
+      return 'У уведомлений «Готово с кухни и вызовы гостей» выключена вибрация — поэтому телефон и часы '
+          'не вибрируют. Включите вибрацию для них в настройках телефона.';
+    }
+    return null;
+  }
 
   /// Пробует показать тестовое уведомление и рассказывает, что вышло.
   ///

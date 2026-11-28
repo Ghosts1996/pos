@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import '../../build_info.dart';
 import '../../services/background_reliability.dart';
 
@@ -186,6 +187,10 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
           const _Hint('Часы Huawei и Honor получают уведомления, только когда экран телефона выключен. '
               '«Проверить часы» пришлёт три уведомления через 10 секунд — заблокируйте телефон и смотрите на часы.'),
           const SizedBox(height: 10),
+          if (kSaasMode) ...[
+            const _VibrationCheck(),
+            const SizedBox(height: 10),
+          ],
           const _BackgroundCheck(),
         ],
       );
@@ -232,7 +237,8 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
   Widget _relayTile(RelayDevice r) => Card(
         margin: const EdgeInsets.only(bottom: 8),
         child: ListTile(
-          leading: Icon(r.enabled ? Icons.power : Icons.power_off, color: r.enabled ? AppColors.success : AppColors.textMuted),
+          leading: Icon(r.enabled ? Icons.power : Icons.power_off,
+              color: r.enabled ? AppColors.success : AppColors.textMuted),
           title: Text(r.name.isEmpty ? 'Реле' : r.name),
           subtitle: Text(
             '${RelayKind.label(r.kind).split(' (').first} · ${r.address}\n'
@@ -386,7 +392,9 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
               label: const Text('Проверить, кто на связи'),
             ),
             if (_lanResult != null)
-              Padding(padding: const EdgeInsets.only(top: 6), child: Text(_lanResult!, style: const TextStyle(fontSize: 13.5))),
+              Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(_lanResult!, style: const TextStyle(fontSize: 13.5))),
           ],
         ],
       );
@@ -423,8 +431,7 @@ class _Section extends StatelessWidget {
 
   /// SaaS: прозрачный Material под переключателями — отклик на нажатие
   /// виден на фоне карточки (иначе ListTile рисует его под ней).
-  static Widget _material(Widget child) =>
-      kSaasMode ? Material(type: MaterialType.transparency, child: child) : child;
+  static Widget _material(Widget child) => kSaasMode ? Material(type: MaterialType.transparency, child: child) : child;
 }
 
 class _Hint extends StatelessWidget {
@@ -535,7 +542,8 @@ class _RelayDialogState extends State<_RelayDialog> {
                   DropdownButton<int>(
                     value: const [1, 2, 3, 5, 10, 20, 30, 60].contains(_pulse) ? _pulse : 2,
                     items: [
-                      for (final s in const [1, 2, 3, 5, 10, 20, 30, 60]) DropdownMenuItem(value: s, child: Text('$s с')),
+                      for (final s in const [1, 2, 3, 5, 10, 20, 30, 60])
+                        DropdownMenuItem(value: s, child: Text('$s с')),
                     ],
                     onChanged: (v) => setState(() => _pulse = v ?? 2),
                   ),
@@ -578,7 +586,9 @@ class _RelayDialogState extends State<_RelayDialog> {
               label: const Text('Проверить сейчас'),
             ),
             if (_testResult != null)
-              Padding(padding: const EdgeInsets.only(top: 6), child: Text(_testResult!, style: const TextStyle(fontSize: 13))),
+              Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(_testResult!, style: const TextStyle(fontSize: 13))),
           ],
         ),
       ),
@@ -677,6 +687,98 @@ class _BackgroundCheckState extends State<_BackgroundCheck> with WidgetsBindingO
               onPressed: BackgroundReliability.openSettings,
               icon: const Icon(Icons.settings_outlined, size: 18),
               label: const Text('Разрешить'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Вибрируют ли срочные уведомления: если в настройках телефона у канала
+/// «Готово с кухни и вызовы гостей» выключена вибрация или выбран тихий
+/// режим, уведомление приходит беззвучно — и часы показывают его без
+/// вибрации. Изнутри приложения это не включить, поэтому говорим, что
+/// нажать, и открываем настройки.
+class _VibrationCheck extends StatefulWidget {
+  const _VibrationCheck();
+
+  @override
+  State<_VibrationCheck> createState() => _VibrationCheckState();
+}
+
+class _VibrationCheckState extends State<_VibrationCheck> with WidgetsBindingObserver {
+  String? _issue;
+  bool _checked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _check() async {
+    final issue = await NotificationService.instance.urgentChannelIssue();
+    if (mounted)
+      setState(() {
+        _issue = issue;
+        _checked = true;
+      });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_checked) return const SizedBox.shrink();
+    final ok = _issue == null;
+    final color = ok ? AppColors.success : AppColors.warning;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(ok ? Icons.vibration : Icons.notifications_off_outlined, color: color, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(ok ? 'Вибрация уведомлений включена' : 'Уведомления приходят без вибрации',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            ok
+                ? 'Если телефон всё равно не вибрирует: проверьте, что вибрация не выключена во всём телефоне '
+                    '(Звук и вибрация) и что не включён «Не беспокоить». Часы Huawei и Honor: в приложении '
+                    '«Здоровье» → часы → Уведомления — включите ZalPOS; на самих часах выключите «Не беспокоить».'
+                : '$_issue Нажмите «Открыть настройки» → Уведомления → «Готово с кухни и вызовы гостей» и '
+                    'включите звук, вибрацию и всплывающие уведомления. Часы повторяют вибрацию телефона.',
+            style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+          ),
+          if (!ok) ...[
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: () => openAppSettings(),
+              icon: const Icon(Icons.settings_outlined, size: 18),
+              label: const Text('Открыть настройки'),
             ),
           ],
         ],
