@@ -841,6 +841,7 @@ async function boot() {
     applyLoyaltyTiers();
     loadTimeCafe();
     loadServiceCharge();
+    loadWalletSettings();
     watchProfile();
     watchVenue();
     $('tabbar').hidden = false;
@@ -1015,6 +1016,75 @@ async function applyLoyaltyTiers() {
     // Нет сети/прав/документа — работаем с дефолтными порогами.
   }
 }
+
+// ---------- ДЕПОЗИТ И ДОЛГ ----------
+// Касса (SaaS, lib/services/wallet_service.dart) пишет гостю depositBalance
+// и debtBalance в профиль и операции в walletOps. Долг показываем, только
+// если заведение включило «Показывать гостю долг» (settings/wallet).
+let WALLET_SHOW_DEBT = true;
+async function loadWalletSettings() {
+  try {
+    const snap = await getDoc(doc(state.root, 'settings', 'wallet'));
+    WALLET_SHOW_DEBT = !snap.exists() || snap.data().debtShowGuest !== false;
+  } catch (_) {
+    WALLET_SHOW_DEBT = true;
+  }
+  const el = document.getElementById('walletCard');
+  if (el && state.profile) el.outerHTML = walletHtml(state.profile);
+}
+
+const WALLET_TITLES = {
+  deposit_in: 'Внесён депозит', deposit_spend: 'Оплата с депозита', deposit_refund: 'Депозит возвращён',
+  deposit_back: 'Возврат чека — на депозит', debt_give: 'Счёт в долг', debt_repay: 'Долг погашен',
+  debt_cancel: 'Возврат чека — долг снят',
+};
+
+function walletHtml(p) {
+  const dep = Math.max(0, Number(p && p.depositBalance) || 0);
+  const debt = WALLET_SHOW_DEBT ? Math.max(0, Number(p && p.debtBalance) || 0) : 0;
+  if (dep <= 0.004 && debt <= 0.004) return '<div id="walletCard"></div>';
+  const since = toDate(p.debtSince);
+  const cell = (label, v, note) => `<div class="wallet-cell"><div class="small muted">${label}</div>
+    <div class="wallet-sum">${money(v)}</div><div class="small muted">${note}</div></div>`;
+  return `<div id="walletCard" class="card wallet" role="button" tabindex="0" onclick="openWalletHistory()">
+    <div class="wallet-head"><span class="overline">Ваш счёт в заведении</span><span class="small muted">История ›</span></div>
+    <div class="wallet-row">
+      ${dep > 0.004 ? cell('Депозит', dep, 'можно оплатить счёт') : ''}
+      ${debt > 0.004 ? cell('Долг', debt, since ? `с ${dmy(since)} · погасите на кассе` : 'погасите на кассе') : ''}
+    </div>
+  </div>`;
+}
+
+window.openWalletHistory = function openWalletHistory() {
+  const el = document.createElement('div');
+  el.className = 'sheet-backdrop';
+  el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Депозит и долг">
+    <div class="sheet-grip"></div>
+    <div class="story-sheet-title">Депозит и долг</div>
+    <p class="small muted" style="margin:0 0 12px">Внести депозит или погасить долг можно на кассе заведения.</p>
+    <div id="walletOps"><div class="spinner"></div></div>
+    <button class="btn-link" data-close style="width:100%;margin-top:8px">Закрыть</button>
+  </div>`;
+  el.addEventListener('click', (e) => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); });
+  document.body.appendChild(el);
+  getDocs(query(collection(state.loyaltyRoot, 'walletOps'), where('clientUid', '==', state.uid), limit(100)))
+    .then((snap) => {
+      const box = el.querySelector('#walletOps');
+      if (!box) return;
+      const ops = snap.docs.map((d) => d.data())
+        .filter((v) => WALLET_SHOW_DEBT || !String(v.kind || '').startsWith('debt'))
+        .sort((a, b) => (toDate(b.createdAt) || 0) - (toDate(a.createdAt) || 0));
+      if (!ops.length) { box.innerHTML = '<p class="muted small">Операций пока нет</p>'; return; }
+      box.innerHTML = ops.map((v) => {
+        const plus = v.kind === 'deposit_in' || v.kind === 'debt_give' || v.kind === 'deposit_back';
+        const at = toDate(v.createdAt);
+        return `<div class="op"><div><div>${esc(WALLET_TITLES[v.kind] || 'Операция')}</div>
+          <div class="small muted">${at ? `${dmy(at)} · ${hhmm(at)}` : ''}${v.tableName ? ' · ' + esc(v.tableName) : ''}</div></div>
+          <div class="op-sum">${plus ? '+' : '−'}${money(v.amount)}</div></div>`;
+      }).join('');
+    })
+    .catch(() => { const box = el.querySelector('#walletOps'); if (box) box.innerHTML = '<p class="muted small">Не удалось загрузить историю</p>'; });
+};
 
 // ---------- ОБСЛУЖИВАНИЕ ----------
 // Процент за обслуживание (settings/serviceCharge, lib/utils/service_charge.dart):
@@ -1214,6 +1284,7 @@ function screenHome() {
           ${money(next.from - spent)} — кешбэк вырастет до ${next.cashback}%</div>
       ` : `<div class="small muted" style="margin-top:8px">Максимальный уровень — спасибо, что вы с нами</div>`}
     </div>
+    ${walletHtml(p)}
 
     ${promoHtml(p)}
     <div id="soon"></div>
@@ -4254,6 +4325,7 @@ function screenProfile() {
         <div class="small muted">До «${esc(next.name)}» — ${money(next.from - spent)}</div>
       ` : ''}
     </div>
+    ${walletHtml(p)}
 
     <div class="card">
       <label class="field"><span>Имя</span>

@@ -200,7 +200,9 @@ class FiscalReceiptItem {
 
 /// Способ расчёта одной части оплаты чека (тег 1031/1081/1215/1216).
 class FiscalPayment {
-  final String type; // cash | card | prepayment (аванс) | other
+  /// cash | card | prepayment (аванс, зачёт депозита) | credit
+  /// (постоплата — «в долг», тег 1216) | other
+  final String type;
   final double amount;
   const FiscalPayment(this.type, this.amount);
 }
@@ -241,6 +243,18 @@ class FiscalReceipt {
   /// второе. Очередь чеков ([FiscalQueue]) по нему выбирает кассу.
   final String entity;
 
+  /// Погашение долга гостя (SaaS): способ расчёта «оплата кредита» (тег
+  /// 1214 = 7), предмет расчёта «платёж». Позиции — одна строка «Погашение
+  /// долга», оплата — наличными или картой.
+  final bool creditPayment;
+
+  /// Есть ли в чеке оплата «в долг» (постоплата, тег 1216).
+  bool get hasCredit => payments.any((p) => p.type == 'credit' && p.amount > 0.004);
+
+  /// Весь чек «в долг» — «передача в кредит» (6); часть — «частичный
+  /// расчёт и кредит» (5).
+  bool get creditOnly => hasCredit && payments.every((p) => p.type == 'credit' || p.amount <= 0.004);
+
   const FiscalReceipt({
     required this.receiptId,
     required this.items,
@@ -251,6 +265,7 @@ class FiscalReceipt {
     this.cashier = '',
     this.entity = '',
     this.advance = false,
+    this.creditPayment = false,
   });
 
   FiscalReceipt copyWith({String? receiptId, List<FiscalReceiptItem>? items, List<FiscalPayment>? payments, String? entity}) =>
@@ -264,6 +279,7 @@ class FiscalReceipt {
         cashier: cashier,
         entity: entity ?? this.entity,
         advance: advance,
+        creditPayment: creditPayment,
       );
 
   /// Возврат этого чека: те же позиции и формы оплаты. Свой номер — по
@@ -278,6 +294,7 @@ class FiscalReceipt {
         cashier: cashier,
         entity: entity,
         advance: advance,
+        creditPayment: creditPayment,
       );
 
   double get total => (items.fold<double>(0, (sum, i) => sum + i.sum) * 100).roundToDouble() / 100;
@@ -294,6 +311,7 @@ class FiscalReceipt {
         if (cashier.isNotEmpty) 'cashier': cashier,
         if (entity.isNotEmpty) 'entity': entity,
         if (advance) 'advance': true,
+        if (creditPayment) 'creditPayment': true,
       };
 
   factory FiscalReceipt.fromJson(Map<String, dynamic> j) => FiscalReceipt(
@@ -312,6 +330,7 @@ class FiscalReceipt {
         cashier: j['cashier'] as String? ?? '',
         entity: j['entity'] as String? ?? '',
         advance: j['advance'] == true,
+        creditPayment: j['creditPayment'] == true,
       );
 }
 
@@ -417,8 +436,8 @@ List<FiscalPayment> balancePayments(List<FiscalPayment> payments, double total) 
     // бонусы/сертификат списаны ровно на свою сумму).
     final order = [
       ...list.where((p) => p.type == 'cash'),
-      ...list.where((p) => p.type != 'cash' && p.type != 'prepayment'),
-      ...list.where((p) => p.type == 'prepayment'),
+      ...list.where((p) => p.type != 'cash' && p.type != 'prepayment' && p.type != 'credit'),
+      ...list.where((p) => p.type == 'prepayment' || p.type == 'credit'),
     ];
     var excess = -diff;
     final reduced = <FiscalPayment, double>{};

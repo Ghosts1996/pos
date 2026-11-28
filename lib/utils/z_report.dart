@@ -30,6 +30,10 @@ class ZReport {
   final double salesCard;
   final double salesTerminal;
   final double salesAggregator;
+
+  /// Оплачено с депозитов гостей и отдано в долг (SaaS).
+  final double salesDeposit;
+  final double salesDebt;
   final double salesComp;
 
   /// Скидки: сколько не доплатили гости по скидочным картам.
@@ -85,6 +89,8 @@ class ZReport {
     this.salesCard = 0,
     this.salesTerminal = 0,
     this.salesAggregator = 0,
+    this.salesDeposit = 0,
+    this.salesDebt = 0,
     this.salesComp = 0,
     this.discounts = 0,
     this.refundsCount = 0,
@@ -139,6 +145,8 @@ class ZReport {
         row('Картой', salesCard),
         row('Терминалом', salesTerminal),
         if (salesAggregator > 0) row('Через агрегаторы', salesAggregator),
+        if (salesDeposit > 0) row('С депозитов гостей', salesDeposit),
+        if (salesDebt > 0) row('В долг', salesDebt),
         if (salesComp > 0) row('За счёт заведения', salesComp),
       ]),
       ZSection('Возвраты', [
@@ -219,7 +227,7 @@ class ZReport {
     double voidsTotal = 0,
   }) {
     var count = 0;
-    double total = 0, cash = 0, card = 0, terminal = 0, aggregator = 0, comp = 0, discounts = 0;
+    double total = 0, cash = 0, card = 0, terminal = 0, aggregator = 0, comp = 0, discounts = 0, deposit = 0, debt = 0;
     var unpaid = 0;
     double unpaidTotal = 0, tipsCash = 0, tipsCard = 0;
     final staff = <String, ZStaffLine>{};
@@ -243,6 +251,8 @@ class ZReport {
       card += s.paymentCard;
       terminal += s.paymentTerminal;
       aggregator += s.paymentAggregator;
+      deposit += s.paymentDeposit;
+      debt += s.paymentDebt;
       comp += s.paymentComp;
       discounts += s.orderTotal - sum;
       final who = s.employeeName.isEmpty ? 'без имени' : s.employeeName;
@@ -291,6 +301,8 @@ class ZReport {
       salesCard: _r(card),
       salesTerminal: _r(terminal),
       salesAggregator: _r(aggregator),
+      salesDeposit: _r(deposit),
+      salesDebt: _r(debt),
       salesComp: _r(comp),
       discounts: _r(discounts),
       refundsCount: refundsCount,
@@ -331,6 +343,8 @@ class ZReport {
         'salesCard': salesCard,
         'salesTerminal': salesTerminal,
         'salesAggregator': salesAggregator,
+        if (salesDeposit > 0) 'salesDeposit': salesDeposit,
+        if (salesDebt > 0) 'salesDebt': salesDebt,
         'salesComp': salesComp,
         'discounts': discounts,
         'refundsCount': refundsCount,
@@ -377,6 +391,8 @@ class ZReport {
       salesCard: _d(m['salesCard']),
       salesTerminal: _d(m['salesTerminal']),
       salesAggregator: _d(m['salesAggregator']),
+      salesDeposit: _d(m['salesDeposit']),
+      salesDebt: _d(m['salesDebt']),
       salesComp: _d(m['salesComp']),
       discounts: _d(m['discounts']),
       refundsCount: _i(m['refundsCount']),

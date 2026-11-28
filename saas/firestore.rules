@@ -144,7 +144,8 @@ service cloud.firestore {
         !('tier' in d) &&
         !('phoneOnFile' in d) &&
         !('adsConsent' in d) && !('adsConsentAt' in d) && !('adsConsentEdition' in d) &&
-        !('promo' in d) && !('winbackAt' in d) && !('winbackSpent' in d) && !('winbackTries' in d);
+        !('promo' in d) && !('winbackAt' in d) && !('winbackSpent' in d) && !('winbackTries' in d) &&
+        !('depositBalance' in d) && !('debtBalance' in d) && !('debtLimit' in d) && !('debtSince' in d) && !('walletAt' in d);
     }
     // Согласие на рекламные сообщения (adsConsent*) и подарки «Вернуть гостя»
     // (promo, winback*) пишет только сервер (saas-gateway/guest-marketing.js):
@@ -152,7 +153,8 @@ service cloud.firestore {
     function guestProfileCleanOnUpdate() {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['bonusBalance', 'tier', 'totalSpent', 'visits', 'discountPercent', 'discountCardId', 'phoneOnFile',
-                 'adsConsent', 'adsConsentAt', 'adsConsentEdition', 'promo', 'winbackAt', 'winbackSpent', 'winbackTries']);
+                 'adsConsent', 'adsConsentAt', 'adsConsentEdition', 'promo', 'winbackAt', 'winbackSpent', 'winbackTries',
+                 'depositBalance', 'debtBalance', 'debtLimit', 'debtSince', 'walletAt']);
     }
 
     // Номер похож на настоящий: 10–15 цифр, знаки форматирования не в счёт
@@ -429,6 +431,13 @@ service cloud.firestore {
       allow delete: if isChainStaff(chainId);
     }
 
+    // Депозиты и долги гостей (касса SaaS): пишет персонал, гость читает свои.
+    match /chains/{chainId}/walletOps/{doc} {
+      allow read: if isChainStaff(chainId) ||
+        (isChainGuest(chainId) && resource.data.clientUid == request.auth.uid);
+      allow write: if isChainStaff(chainId);
+    }
+
     match /chains/{chainId}/bonusOperations/{doc} {
       allow read: if isChainStaff(chainId) ||
         (isChainGuest(chainId) && resource.data.clientUid == request.auth.uid);
@@ -476,6 +485,12 @@ service cloud.firestore {
     }
     // Процент за обслуживание видит и гость: о нём предупреждают до заказа
     // (ст. 16 ЗоЗПП) — в меню и в счёте.
+    // Депозиты и долги: гость видит, показывать ли ему долг.
+    match /tenants/{tenantId}/settings/wallet {
+      allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow write: if isStaff(tenantId);
+    }
+
     match /tenants/{tenantId}/settings/serviceCharge {
       allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
       allow write: if isStaff(tenantId);
@@ -896,6 +911,11 @@ service cloud.firestore {
     }
 
     // ---- Бонусы: пишет только касса ----
+    match /tenants/{tenantId}/walletOps/{doc} {
+      allow read: if isStaff(tenantId) || (isTenantGuest(tenantId) && resource.data.clientUid == request.auth.uid);
+      allow write: if isStaff(tenantId);
+    }
+
     match /tenants/{tenantId}/bonusOperations/{doc} {
       allow read: if isStaff(tenantId) || (isTenantGuest(tenantId) && resource.data.clientUid == request.auth.uid);
       allow write: if isStaff(tenantId);

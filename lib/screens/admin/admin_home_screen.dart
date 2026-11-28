@@ -30,6 +30,7 @@ import 'loyalty_settings_screen.dart';
 import 'session_settings_screen.dart';
 import 'time_cafe_settings_screen.dart';
 import 'service_charge_settings_screen.dart';
+import 'wallet_screen.dart';
 import '../../build_info.dart';
 import '../login_screen.dart';
 import '../employee/receipts_history_screen.dart';
@@ -65,6 +66,9 @@ class AdminHomeScreen extends StatelessWidget {
       'Гости и лояльность': [
         _AdminTile('Гости', hint: 'База гостей и визиты', Icons.people_alt, (ctx) => const GuestsScreen()),
         _AdminTile('Программа лояльности', hint: 'Бонусы и уровни', Icons.loyalty, (ctx) => const LoyaltySettingsScreen()),
+        if (kSaasMode)
+          _AdminTile('Депозиты и долги', hint: 'Должники, депозиты, депозит стола', Icons.account_balance_wallet_outlined,
+              (ctx) => const WalletScreen()),
         _AdminTile('Скидочные карты', hint: 'Карты и проценты', Icons.credit_card, (ctx) => const DiscountCardsScreen()),
         _AdminTile('Сертификаты', hint: 'Подарочные сертификаты', Icons.card_giftcard,
             (ctx) => GiftCardsScreen(employee: employee)),

@@ -629,3 +629,14 @@ a.order-link .ic-wrap .i { width: 28px; height: 28px; }
 .story-sheet-title { font-family: var(--serif, "Cormorant Garamond", Georgia, serif); font-size: 28px; line-height: 1.1; font-weight: 600; margin: 0 0 10px; }
 .story-sheet-text { font-size: 16px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .story-sheet-text a { color: var(--primary); }
+
+/* Депозит и долг гостя: «Ваш счёт в заведении» — цифры антиквой, тонкая черта между. */
+.wallet { cursor: pointer; background: var(--surface); background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 9%, var(--surface)), var(--surface)); }
+.wallet-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.wallet-row { display: flex; gap: 16px; }
+.wallet-cell { flex: 1 1 0; min-width: 0; }
+.wallet-cell + .wallet-cell { border-left: 1px solid var(--border); padding-left: 16px; }
+.wallet-sum { font-family: var(--serif, "Cormorant Garamond", Georgia, serif); font-size: 30px; line-height: 1.1; font-weight: 600; font-variant-numeric: lining-nums; }
+#walletOps .op { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+#walletOps .op:first-child { border-top: none; }
+#walletOps .op-sum { font-weight: 700; white-space: nowrap; }

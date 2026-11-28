@@ -64,6 +64,8 @@ class AtolLocalKassaService implements KassaService {
         return 'electronically';
       case 'prepayment':
         return 'prepaid';
+      case 'credit':
+        return 'credit';
       default:
         return 'other';
     }
@@ -84,7 +86,18 @@ class AtolLocalKassaService implements KassaService {
     }
   }
 
-  Map<String, dynamic> _item(FiscalReceiptItem i, [bool fullPrepayment = false, bool advance = false]) {
+  /// Способ расчёта позиции (тег 1214) по протоколу ДТО 10.
+  static String itemPaymentMethod(FiscalReceipt r) => r.creditPayment
+      ? 'creditPayment'
+      : r.hasCredit
+          ? (r.creditOnly ? 'credit' : 'partialPayment')
+          : r.advance
+              ? 'advance'
+              : r.fullPrepayment
+                  ? 'fullPrepayment'
+                  : 'fullPayment';
+
+  Map<String, dynamic> _item(FiscalReceiptItem i, [bool fullPrepayment = false, bool advance = false, String? method]) {
     // Код маркировки выбывает при передаче товара — в чек предоплаты не идёт.
     final marked = ffd12 && !fullPrepayment && (i.markingCode ?? '').isNotEmpty;
     final permit = i.markingPermit;
@@ -94,7 +107,7 @@ class AtolLocalKassaService implements KassaService {
       'price': roundKopecks(i.price),
       'quantity': i.quantity,
       'amount': i.sum,
-      'paymentMethod': advance ? 'advance' : fullPrepayment ? 'fullPrepayment' : 'fullPayment',
+      'paymentMethod': method ?? (advance ? 'advance' : fullPrepayment ? 'fullPrepayment' : 'fullPayment'),
       'paymentObject': _paymentObject(i, fullPrepayment),
       'tax': {'type': i.vat.providerCode},
       if (ffd12) 'measurementUnit': i.byKg ? 'kilogram' : i.byLiter ? 'liter' : 'piece',
@@ -129,7 +142,10 @@ class AtolLocalKassaService implements KassaService {
       if (cashierName.isNotEmpty || receipt.cashier.isNotEmpty)
         'operator': {'name': cashierName.isNotEmpty ? cashierName : receipt.cashier, if (cashierInn.isNotEmpty && cashierName.isNotEmpty) 'vatin': cashierInn},
       if (emailOrPhone != null) 'clientInfo': {'emailOrPhone': emailOrPhone},
-      'items': receipt.items.map((i) => _item(i, receipt.fullPrepayment || receipt.advance, receipt.advance)).toList(),
+      'items': receipt.items
+          .map((i) => _item(i, receipt.fullPrepayment || receipt.advance || receipt.creditPayment, receipt.advance,
+              itemPaymentMethod(receipt)))
+          .toList(),
       'payments': receipt.payments
           .map((p) => {'type': paymentType(p.type), 'sum': roundKopecks(p.amount)})
           .toList(),

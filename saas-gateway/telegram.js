@@ -98,7 +98,7 @@ const KEEP_DAYS = 15;
 const CACHE_DIR = process.env.TELEGRAM_CACHE_DIR || path.join(__dirname, "telegram-cache");
 // Поля чека, нужные отчётам. Имён, телефонов и адресов гостей в копии нет.
 const SALE_FIELDS = ["status", "tableId", "orderType", "refunded", "refundCashOut", "closedWithoutPayment", "training", "discountPercent",
-  "paymentCash", "paymentCard", "paymentTerminal", "terminalBank", "paymentComp", "paymentAggregator", "tipsCash"];
+  "paymentCash", "paymentCard", "paymentTerminal", "terminalBank", "paymentComp", "paymentAggregator", "paymentDeposit", "paymentDebt", "tipsCash"];
 const msOf = (v) => { const d = toDate(v); return d ? d.getTime() : 0; };
 function saleOf(id, d) {
   const s = { id, closedAt: msOf(d.closedAt), refundedAt: msOf(d.refundedAt) };
@@ -367,7 +367,7 @@ const orderNo = (sessionId, no = 0) => (Number(no) > 0 ? String(Math.trunc(no)) 
  */
 function salesStats(sessions, excludeTobacco = true, period = sessions && sessions.period) {
   const inPeriod = (v) => { const ms = msOf(v); return ms >= period.from && ms < period.to; };
-  const st = { revenue: 0, gross: 0, checks: 0, cash: 0, card: 0, terminal: 0, comp: 0, aggregator: 0, unpaid: 0, unpaidSum: 0,
+  const st = { revenue: 0, gross: 0, checks: 0, cash: 0, card: 0, terminal: 0, comp: 0, aggregator: 0, deposit: 0, debt: 0, unpaid: 0, unpaidSum: 0,
     refunds: 0, refundSum: 0, discount: 0, takeaway: 0, delivery: 0, kinds: { kitchen: 0, bar: 0, hookah: 0 }, items: new Map(),
     itemQty: new Map(), terminalBanks: new Map() };
   for (const s of sessions) {
@@ -398,6 +398,9 @@ function salesStats(sessions, excludeTobacco = true, period = sessions && sessio
     st.comp += Number(s.paymentComp) || 0;
     // Агрегатор доставки (Яндекс Еда и др.): деньги переведёт он, позже.
     st.aggregator += Number(s.paymentAggregator) || 0;
+    // Депозит и долг гостей (касса SaaS) — не живые деньги смены.
+    st.deposit += Number(s.paymentDeposit) || 0;
+    st.debt += Number(s.paymentDebt) || 0;
     if (s.orderType === "takeaway") st.takeaway++;
     if (s.orderType === "delivery") st.delivery++;
     let full = 0;
@@ -442,6 +445,8 @@ function payLines(st) {
     st.card ? `карта ${rub(st.card)}` : "",
     st.terminal ? `терминал/СБП ${rub(st.terminal)}` : "",
     st.aggregator ? `агрегаторы ${rub(st.aggregator)}` : "",
+    st.deposit ? `с депозитов ${rub(st.deposit)}` : "",
+    st.debt ? `в долг ${rub(st.debt)}` : "",
     st.comp ? `за счёт заведения ${rub(st.comp)}` : "",
   ].filter(Boolean);
 }
@@ -541,6 +546,8 @@ function buildShiftSummary({ venueName, label, sessions, audit, excludeTobacco =
     `Оплачено терминалом: ${rub(st.terminal)}`,
   ];
   if (st.aggregator) lines.push(`Через агрегаторы: ${rub(st.aggregator)}`);
+  if (st.deposit) lines.push(`С депозитов гостей: ${rub(st.deposit)}`);
+  if (st.debt) lines.push(`В долг: ${rub(st.debt)}`);
   lines.push(
     `За счёт заведения: ${rub(st.comp)}`,
     `Инкассация: ${rub(collected)}`,

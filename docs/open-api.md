@@ -53,13 +53,13 @@ https://pii.zalpos.ru/saas/api/v1/<метод>
   "table": "Стол 3", "guests": 2, "orderType": "hall", "source": null, "employeeId": "…",
   "items": [{ "menuItemId": "…", "name": "Суп", "qty": 2, "price": 350, "total": 700 }],
   "subtotal": 700, "discountPercent": 0, "paid": 700,
-  "payments": { "cash": 500, "card": 0, "terminal": 200, "aggregator": 0, "comp": 0 },
+  "payments": { "cash": 500, "card": 0, "terminal": 200, "aggregator": 0, "comp": 0, "deposit": 0, "debt": 0 },
   "tips": { "cash": 50, "card": 0 },
   "withoutPayment": false, "training": false, "fiscal": true, "refunded": false, "refundedAt": null
 }
 ```
 
-`orderType`: `hall` (зал), `takeaway`, `delivery`. `training: true` — учебный чек стажёра: без фискального чека и денег, в выручку не входит (пропускайте его при расчётах). У заказа агрегатора ещё есть поля `aggregator` и `aggregatorCommission` (%).
+В `payments` поле `deposit` — оплачено с депозита гостя (внесён заранее), `debt` — отдано в долг (гость заплатит позже). `orderType`: `hall` (зал), `takeaway`, `delivery`. `training: true` — учебный чек стажёра: без фискального чека и денег, в выручку не входит (пропускайте его при расчётах). У заказа агрегатора ещё есть поля `aggregator` и `aggregatorCommission` (%).
 
 ### Смена (`/shifts`)
 

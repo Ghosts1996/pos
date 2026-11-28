@@ -7,6 +7,7 @@ import '../../utils/money.dart';
 import '../../utils/phone_utils.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
+import '../../widgets/wallet_widgets.dart';
 
 /// Справочник гостей приложения для администратора: уровень
 /// лояльности, кешбэк, число визитов, сумма трат и бонусный баланс —
@@ -300,9 +301,22 @@ class _GuestsScreenState extends State<GuestsScreen> {
                           onSelected: (v) {
                             if (v == 'phone') _changePhone(g);
                             if (v == 'bonus') _adjustBonuses(g);
+                            if (v == 'wallet') {
+                              Navigator.of(context).push(MaterialPageRoute(
+                                  builder: (_) => GuestWalletScreen(uid: g.uid, guestName: g.name)));
+                            }
                             if (v == 'delete') _deleteGuest(g);
                           },
                           itemBuilder: (_) => [
+                            if (kSaasMode)
+                              const PopupMenuItem(
+                                value: 'wallet',
+                                child: ListTile(
+                                  leading: Icon(Icons.account_balance_wallet_outlined),
+                                  title: Text('Депозит и долг'),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
                             if (kSaasMode)
                               const PopupMenuItem(
                                 value: 'bonus',

@@ -51,6 +51,7 @@ function fakeDb() {
             if (op === "in") return Array.isArray(v) && v.includes(x);
             if (op === ">=") return x !== undefined && num(x) >= num(v);
             if (op === "<") return x !== undefined && num(x) < num(v);
+            if (op === ">") return x !== undefined && num(x) > num(v);
             return x === v;
           }))
           .slice(0, max);

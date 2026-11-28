@@ -102,6 +102,11 @@ export function buildAccountingSheets(data, { tz = 'Europe/Moscow', excludeTobac
     ['Наличными, ₽', r2(sessions.reduce((a, s) => a + num(s.paymentCash), 0))],
     ['Картой и переводом, ₽', r2(sessions.reduce((a, s) => a + num(s.paymentCard) + num(s.paymentTerminal), 0))],
     ['Через агрегаторы, ₽', r2(sessions.reduce((a, s) => a + num(s.paymentAggregator), 0))]];
+  // Депозиты и долги гостей (касса): оплачено внесённым раньше и отдано в долг.
+  const depSum = r2(sessions.reduce((a, s) => a + num(s.paymentDeposit), 0));
+  const debtSum = r2(sessions.reduce((a, s) => a + num(s.paymentDebt), 0));
+  if (depSum) summary.push(['С депозитов гостей, ₽', depSum]);
+  if (debtSum) summary.push(['Отдано в долг, ₽', debtSum]);
 
   const for1c = build1cSheets(sessions, data.menu || null, { tz, excludeTobacco, tobaccoRe });
 

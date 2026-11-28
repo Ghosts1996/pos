@@ -64,6 +64,20 @@ class ClientProfile {
   /// показа прошёл. В [toMap] не входит.
   final GuestPromo? promo;
 
+  /// Депозит гостя в рублях (SaaS): деньги, внесённые заранее, — ими гость
+  /// платит за счёт. Пишет только касса (WalletService), не гость. В
+  /// [toMap] не входит.
+  final double depositBalance;
+
+  /// Долг гостя в рублях (SaaS): счёт закрыли «в долг». В [toMap] не входит.
+  final double debtBalance;
+
+  /// Свой лимит долга гостя; null — лимит заведения.
+  final double? debtLimit;
+
+  /// С какого дня у гостя долг (первый неоплаченный).
+  final DateTime? debtSince;
+
   ClientProfile({
     required this.uid,
     String name = '',
@@ -85,6 +99,10 @@ class ClientProfile {
     this.lastVisitAt,
     this.adsConsent = false,
     this.promo,
+    this.depositBalance = 0,
+    this.debtBalance = 0,
+    this.debtLimit,
+    this.debtSince,
   }) : _name = name, _phone = phone;
 
   /// Пороги уровней по сумме всех закрытых чеков — одно место для уровня,
@@ -193,6 +211,10 @@ class ClientProfile {
       consentEdition: asText(data['consentEdition']),
       adsConsent: data['adsConsent'] == true,
       promo: GuestPromo.fromMap(data['promo']),
+      depositBalance: asNum(data['depositBalance'])?.toDouble() ?? 0,
+      debtBalance: asNum(data['debtBalance'])?.toDouble() ?? 0,
+      debtLimit: asNum(data['debtLimit'])?.toDouble(),
+      debtSince: data['debtSince'] is Timestamp ? (data['debtSince'] as Timestamp).toDate() : null,
     );
   }
 

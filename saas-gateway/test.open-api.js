@@ -216,7 +216,7 @@ test("чеки: суммы и оплаты есть, имён, телефоно�
   const c = r.body.data[0];
   assert.strictEqual(c.subtotal, 700);
   assert.strictEqual(c.paid, 700);
-  assert.deepStrictEqual(c.payments, { cash: 500, card: 0, terminal: 200, aggregator: 0, comp: 0 });
+  assert.deepStrictEqual(c.payments, { cash: 500, card: 0, terminal: 200, aggregator: 0, comp: 0, deposit: 0, debt: 0 });
   assert.deepStrictEqual(c.tips, { cash: 50, card: 0 });
   assert.strictEqual(c.table, "Стол 3");
   assert.strictEqual(c.employeeId, "e1");

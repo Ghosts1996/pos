@@ -411,6 +411,12 @@ class SessionModel {
   /// него позже, за вычетом комиссии. Не эквайринг и не наличные.
   final double paymentAggregator;
 
+  /// Оплачено с депозита гостя (SaaS) — деньги, внесённые им заранее.
+  final double paymentDeposit;
+
+  /// Отдано в долг (SaaS) — гость заплатит позже.
+  final double paymentDebt;
+
   /// Какой агрегатор (Aggregator.id) и его название на момент оплаты.
   final String aggregator;
   final String aggregatorName;
@@ -552,6 +558,8 @@ class SessionModel {
     this.terminalBank = '',
     this.paymentComp = 0,
     this.paymentAggregator = 0,
+    this.paymentDeposit = 0,
+    this.paymentDebt = 0,
     this.aggregator = '',
     this.aggregatorName = '',
     this.aggregatorCommission = 0,
@@ -622,6 +630,8 @@ class SessionModel {
       terminalBank: asText(data['terminalBank']),
       paymentComp: (data['paymentComp'] ?? 0).toDouble(),
       paymentAggregator: (data['paymentAggregator'] as num?)?.toDouble() ?? 0,
+      paymentDeposit: (data['paymentDeposit'] as num?)?.toDouble() ?? 0,
+      paymentDebt: (data['paymentDebt'] as num?)?.toDouble() ?? 0,
       aggregator: asText(data['aggregator']),
       aggregatorName: asText(data['aggregatorName']),
       aggregatorCommission: (data['aggregatorCommission'] as num?)?.toDouble() ?? 0,
@@ -698,6 +708,8 @@ class SessionModel {
       if (terminalBank.isNotEmpty) 'terminalBank': terminalBank,
       'paymentComp': paymentComp,
       if (paymentAggregator > 0) 'paymentAggregator': paymentAggregator,
+      if (paymentDeposit > 0) 'paymentDeposit': paymentDeposit,
+      if (paymentDebt > 0) 'paymentDebt': paymentDebt,
       if (aggregator.isNotEmpty) 'aggregator': aggregator,
       if (aggregatorName.isNotEmpty) 'aggregatorName': aggregatorName,
       if (paymentAggregator > 0) 'aggregatorCommission': aggregatorCommission,
@@ -723,7 +735,8 @@ class SessionModel {
 
   /// Сумма, фактически принятая при оплате (нал + карта + терминал + агрегатор
   /// + за счёт заведения).
-  double get paymentTotal => paymentCash + paymentCard + paymentTerminal + paymentAggregator + paymentComp;
+  double get paymentTotal =>
+      paymentCash + paymentCard + paymentTerminal + paymentAggregator + paymentComp + paymentDeposit + paymentDebt;
 
   /// Сколько агрегатор переведёт заведению за этот чек (за вычетом комиссии).
   double get aggregatorPayout => paymentAggregator * (1 - aggregatorCommission.clamp(0, 100) / 100);

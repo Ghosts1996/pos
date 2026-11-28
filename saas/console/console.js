@@ -457,6 +457,7 @@ function apiKeysBoxHtml(tenantId) {
 // Только цифры: имён и телефонов гостей в кабинете нет. Сообщения получают
 // лишь гости, которые сами отметили «Получать подарки и предложения».
 const reviewsCache = new Map(); // tenantId → сводка отзывов | { error } | null
+const walletCache = new Map(); // tenantId → депозиты и долги гостей (wallet.js) | { error } | null
 const guestSegCache = new Map(); // tenantId → данные | { error } | null (загружаю)
 const GUEST_SEGMENTS = [
   { id: 'new', label: 'Новые', hint: 'один визит, были за 30 дней' },
@@ -550,7 +551,39 @@ function guestsTabHtml(tenantId) {
         (${pct(camp.returned, camp.sent)}%)${camp.returned ? `, принесли <b>${fmtInt(camp.revenue)} ₽</b>` : ''}
       </div>
     </div>
+    ${walletBoxHtml(tenantId)}
     ${reviewsBoxHtml(tenantId, st.canEdit)}`;
+}
+
+/** Гости → «Депозиты и долги» (касса SaaS, wallet.js): только цифры — кто
+ *  именно должен, видно на кассе (Админ → «Депозиты и долги»). */
+function walletBoxHtml(tenantId) {
+  const w = walletCache.get(tenantId);
+  const head = '<h2>Депозиты и долги</h2>';
+  if (w === undefined || w === null) return `${head}<div class="card"><p class="small muted" style="margin:0">Загружаю…</p></div>`;
+  if (w.error) return `${head}<div class="card"><p class="small" style="color:var(--danger);margin:0">${esc(w.error)}</p></div>`;
+  const st = w.settings || {};
+  if (!st.debtsOn && !st.depositsOn && !st.tableDepositOn && !w.debt.count && !w.deposit.count) {
+    return `${head}<div class="card"><p class="small" style="margin:0;line-height:1.55">Гость может вносить деньги заранее (депозит) и
+      платить ими счёт, а постоянным гостям можно закрывать счёт в долг — с лимитом и чеками по закону.
+      Включается на кассе: Админ → «Депозиты и долги» → «Настройки».</p></div>`;
+  }
+  const rubs = (v) => `${fmtInt(Math.round(Number(v) || 0))} ₽`;
+  const cell = (big, small, warn) => `<div class="card" style="text-align:center;padding:12px 8px">
+    <div style="font-size:22px;font-weight:700${warn ? ';color:var(--danger)' : ''}">${big}</div><div class="small muted">${small}</div></div>`;
+  return `${head}
+    <div class="card">
+      <div class="admin-stat-grid">
+        ${cell(rubs(w.debt.total), `Должны заведению · ${fmtInt(w.debt.count)} ${w.debt.count === 1 ? 'гость' : 'гостей'}`)}
+        ${st.remindDays > 0 ? cell(rubs(w.debt.overdueSum), `Долги старше ${st.remindDays} дней · ${fmtInt(w.debt.overdue)}`, w.debt.overdue > 0) : ''}
+        ${cell(rubs(w.deposit.total), `На депозитах · ${fmtInt(w.deposit.count)} ${w.deposit.count === 1 ? 'гость' : 'гостей'}`)}
+      </div>
+      <p class="small muted" style="margin:8px 0 0;line-height:1.55">
+        Долги: ${st.debtsOn ? `включены, лимит на гостя ${rubs(st.debtLimit)}${st.debtShowGuest ? ', гость видит свой долг в приложении' : ''}` : 'выключены'} ·
+        депозиты: ${st.depositsOn ? 'включены' : 'выключены'} ·
+        депозит стола: ${st.tableDepositOn ? (st.tableDepositBurn ? 'недобор сгорает' : 'недобор не сгорает') : 'выключен'}.
+        Кто именно должен и погашение — на кассе: Админ → «Депозиты и долги».</p>
+    </div>`;
 }
 
 /** Гости → «Отзывы»: оценки после закрытого счёта, ссылки на Яндекс Карты и 2ГИС (reviews.js). */
@@ -621,6 +654,13 @@ function bindGuestsTab(tenantId, redraw) {
     redraw();
   };
   if (!reviewsCache.has(tenantId)) { reviewsCache.set(tenantId, null); loadReviews(); }
+  if (!walletCache.has(tenantId)) {
+    walletCache.set(tenantId, null);
+    callSaasGateway('guestWallet', { tenantId })
+      .then((r) => walletCache.set(tenantId, r.data))
+      .catch((e) => walletCache.set(tenantId, { error: e.message || 'Не удалось загрузить депозиты и долги' }))
+      .then(() => redraw());
+  }
   if ($('f-rv-retry')) $('f-rv-retry').onclick = () => { reviewsCache.set(tenantId, null); redraw(); loadReviews(); };
   if ($('f-rv-save')) {
     $('f-rv-save').onclick = async () => {

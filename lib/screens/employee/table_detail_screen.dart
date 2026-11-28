@@ -1,3 +1,4 @@
+import '../../services/wallet_service.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -379,8 +380,23 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       session = await _withServiceLine(session);
       if (!mounted) return;
     }
+    // Депозит стола (SaaS): недобор в счёт, если он сгорает.
+    var tableDeposit = 0.0;
+    if (kSaasMode && WalletSettings.tableDepositOn && !session.isTakeaway) {
+      try {
+        tableDeposit = await _fs.syncTableDepositLine(session.id, session.tableId);
+        if (tableDeposit > 0) {
+          final fresh = await _fs.sessionStream(session.id).first.timeout(const Duration(seconds: 6));
+          if (fresh != null) session = fresh;
+        }
+      } catch (_) {
+        // Без связи — оплата как обычно, без депозита стола.
+      }
+      if (!mounted) return;
+    }
+    final paySession = session;
     final done = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => PaymentScreen(session: session)),
+      MaterialPageRoute(builder: (_) => PaymentScreen(session: paySession, tableDeposit: tableDeposit)),
     );
     if (done == true && mounted) Navigator.pop(context);
   }

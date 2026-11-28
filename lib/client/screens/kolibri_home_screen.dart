@@ -1,3 +1,4 @@
+import '../widgets/guest_wallet_card.dart';
 import 'package:flutter/material.dart';
 import '../../build_info.dart';
 import '../../utils/constants.dart';
@@ -71,6 +72,11 @@ class KolibriHomeScreen extends StatelessWidget {
 
         // ---- Бонусы и уровень ----
         _bonusCard(context),
+        // Депозит и долг (SaaS) — под бонусами, если есть что показать.
+        if (kSaasMode && profile != null && (profile!.depositBalance > 0.004 || profile!.debtBalance > 0.004)) ...[
+          const SizedBox(height: 12),
+          GuestWalletCard(profile: profile!),
+        ],
 
         const SizedBox(height: 16),
 

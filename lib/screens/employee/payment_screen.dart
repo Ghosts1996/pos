@@ -30,6 +30,11 @@ import '../../utils/constants.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/referral_service.dart';
 import '../../widgets/bonus_redeem_panel.dart';
+import '../../models/client_models.dart';
+import '../../services/wallet_service.dart';
+import '../../widgets/wallet_widgets.dart';
+import '../../theme/app_theme.dart';
+import '../../utils/table_deposit.dart';
 import '../../services/tips_service.dart';
 import '../../utils/human_error.dart';
 import '../../utils/checkout_checks.dart';
@@ -42,7 +47,10 @@ import '../../utils/terminal_charge.dart';
 /// фискальный чек в онлайн-кассу (Настройки → Интеграции).
 class PaymentScreen extends StatefulWidget {
   final SessionModel session;
-  const PaymentScreen({super.key, required this.session});
+
+  /// Депозит стола (SaaS): минимальная сумма заказа — для подсказки кассиру.
+  final double tableDeposit;
+  const PaymentScreen({super.key, required this.session, this.tableDeposit = 0});
 
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
@@ -81,7 +89,60 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// гость уже заплатил в его приложении, деньги переведёт агрегатор.
   /// Поле есть, только если агрегатор подключён в «Интеграциях».
   late final _PaymentMethod _agg;
+
+  /// С депозита гостя и в долг (SaaS, «Депозиты и долги»): поля есть, если
+  /// функции включены; видны — когда выбран гость.
+  late final _PaymentMethod _depM;
+  late final _PaymentMethod _debtM;
   late final List<_PaymentMethod> _methods;
+
+  /// Гость чека — живьём: депозит и долг на экране всегда актуальные.
+  ClientProfile? _guest;
+  StreamSubscription<dynamic>? _guestSub;
+
+  /// Кто из администраторов разрешил «в долг» (PIN).
+  String? _debtApprovedBy;
+
+  /// Погасить долг вместе со счётом: сумма и чем.
+  bool _repay = false;
+  final _repayCtrl = TextEditingController();
+  String _repayMethod = 'cash';
+
+  bool get _walletOn => kSaasMode && !_training && (WalletSettings.depositsOn || WalletSettings.debtsOn);
+  bool get _showDep => WalletSettings.depositsOn && _guest != null && (_guest!.depositBalance > 0.004 || _depM.parse() > 0);
+  bool get _showDebt => WalletSettings.debtsOn && _guest != null;
+  double get _depAmount => _closeWithoutPayment || !_walletOn ? 0 : _depM.parse();
+  double get _debtAmount => _closeWithoutPayment || !_walletOn ? 0 : _debtM.parse();
+  double get _repayAmount =>
+      !_repay || _closeWithoutPayment || _guest == null ? 0 : WalletSettings.cleanMoney(_repayCtrl.text);
+
+  /// Почему нельзя провести оплату с депозита/в долг/погашение (null — можно).
+  String? get _walletProblem {
+    if (!_walletOn) return null;
+    final p = walletPaymentProblem(
+      guest: _guest,
+      deposit: _depAmount,
+      debt: _debtAmount,
+      canGiveDebt: true, // PIN администратора спросим при «Оплатить»
+    );
+    if (p != null) return p;
+    if (_repay && _guest != null) {
+      final r = _repayAmount;
+      if (r <= 0) return 'Укажите, сколько гость гасит долга';
+      if (r > _guest!.debtBalance + 0.004) return 'Долг гостя — ${walletRub(_guest!.debtBalance)}, больше погасить нельзя';
+      if (_debtAmount > 0.004) return 'Нельзя одновременно отдать в долг и гасить долг';
+    }
+    return null;
+  }
+
+  void _watchGuest(String uid) {
+    if (!_walletOn || uid.isEmpty || _guest?.uid == uid) return;
+    _guestSub?.cancel();
+    _guestSub = AppScope.loyaltyCol('clients').doc(uid).snapshots().listen((d) {
+      if (!mounted || !d.exists) return;
+      setState(() => _guest = ClientProfile.fromDoc(d));
+    }, onError: (Object _) {});
+  }
 
   /// Подключённые агрегаторы — как были на момент открытия окна.
   final List<AggregatorSettings> _aggregators = enabledAggregators;
@@ -239,7 +300,18 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _comp = _PaymentMethod('За счёт заведения:');
     _agg = _PaymentMethod(_aggregators.length == 1 ? '${_aggregators.first.label}:' : 'Через агрегатор:');
     if (_aggregators.length == 1) _aggId = _aggregators.first.id;
-    _methods = [_cash, _card, _terminal, if (_aggregators.isNotEmpty) _agg, _comp];
+    _depM = _PaymentMethod('С депозита гостя:');
+    _debtM = _PaymentMethod('В долг:');
+    _methods = [
+      _cash,
+      _card,
+      _terminal,
+      if (_aggregators.isNotEmpty) _agg,
+      if (_walletOn && WalletSettings.depositsOn) _depM,
+      if (_walletOn && WalletSettings.debtsOn) _debtM,
+      _comp,
+    ];
+    _repayCtrl.addListener(() => setState(() {}));
 
     // По умолчанию вся сумма — наличными: сотрудник просто переносит часть
     // на другой способ оплаты, если гость платит смешанно (как на кассе Restik).
@@ -283,6 +355,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     link.findBySession(widget.session.id).then((found) async => found ??
         (widget.session.loyaltyClientUid.isEmpty ? null : await link.profileOnce(widget.session.loyaltyClientUid))).then((profile) {
       if (profile == null || !mounted) return;
+      _watchGuest(profile.uid);
       setState(() {
         _clientUid = profile.uid;
         // Телефон гостя уже известен приложению — не заставляем кассира
@@ -321,8 +394,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
   void dispose() {
     _sessionSub?.cancel();
     _tipsSub?.cancel();
-    // _agg — и когда агрегаторы не подключены (тогда его нет в _methods).
-    for (final m in {..._methods, _agg}) {
+    _guestSub?.cancel();
+    _repayCtrl.dispose();
+    // _agg, _depM, _debtM — и когда их нет в _methods.
+    for (final m in {..._methods, _agg, _depM, _debtM}) {
       m.dispose();
     }
     _contactCtrl.dispose();
@@ -404,7 +479,23 @@ class _PaymentScreenState extends State<PaymentScreen> {
         if (other != method) other.controller.text = other == _terminal && got > 0.004 ? _fmt(got) : '0';
       }
       if (_due - got > 0.004) {
-        method.controller.text = _fmt(_due - got);
+        var amount = _due - got;
+        // С депозита — не больше, чем на нём есть; остальное — наличными.
+        if (method == _depM && _guest != null && amount > _guest!.depositBalance) {
+          final rest = amount - _guest!.depositBalance;
+          amount = _guest!.depositBalance;
+          if (rest > 0.004) _cash.controller.text = _fmt(rest);
+        }
+        // В долг — не больше свободного лимита.
+        if (method == _debtM && _guest != null) {
+          final room = debtRoom(_guest!);
+          if (amount > room) {
+            final rest = amount - room;
+            amount = room;
+            if (rest > 0.004) _cash.controller.text = _fmt(rest);
+          }
+        }
+        method.controller.text = _fmt(amount);
       }
     });
   }
@@ -447,6 +538,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   bool get _canPay =>
       _aggProblem == null &&
+      _walletProblem == null &&
       !_terminalShort &&
       (_closeWithoutPayment || ((_diff.abs() < 0.01 || _change > 0) && _tipsCovered));
 
@@ -597,6 +689,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   Future<void> _pay() async {
     if (!_canPay || _busy || _terminalBusy) return;
+    // В долг — только с администратором (его PIN), один раз на экран.
+    if (_debtAmount > 0.004 && _debtApprovedBy == null) {
+      final admin = await confirmAdminForDebt(context);
+      if (admin == null || !mounted) return;
+      _debtApprovedBy = admin;
+    }
     setState(() => _busy = true);
     if (!await _confirmStock()) {
       if (mounted) setState(() => _busy = false);
@@ -625,6 +723,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
         aggregatorId: agg?.id ?? '',
         aggregatorName: agg?.label ?? '',
         aggregatorCommission: agg?.commission ?? 0,
+        deposit: _depAmount,
+        debt: _debtAmount,
         tipsPaidVia: _closeWithoutPayment ? const {} : {for (final t in _tips) t.id: tipsVia},
         tipsCancelled: _closeWithoutPayment ? [for (final t in _tips) t.id] : const [],
         tipsCash: _closeWithoutPayment ? 0 : split.cash,
@@ -657,6 +757,55 @@ class _PaymentScreenState extends State<PaymentScreen> {
         if (mounted) Navigator.of(context).pop(false);
         return;
       }
+      // Депозит и долг гостя (SaaS): списать с депозита, записать долг,
+      // погасить долг вместе со счётом — после того, как чек закрыт.
+      if (_walletOn && _clientUid.isNotEmpty && !_closeWithoutPayment) {
+        final by = AppLock.instance.employee?.name ?? widget.session.employeeName;
+        if (_depAmount > 0.004 || _debtAmount > 0.004) {
+          try {
+            await WalletService.instance.applyCheck(
+              clientUid: _clientUid,
+              sessionId: widget.session.id,
+              tableName: widget.session.tableName,
+              deposit: _depAmount,
+              debt: _debtAmount,
+              by: _debtAmount > 0.004 ? '${_debtApprovedBy ?? by} (в долг)' : by,
+            );
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text('Чек закрыт, но депозит/долг гостя не записан: ${humanError(e, lower: true)}. '
+                    'Поправьте в «Депозиты и долги»'),
+                duration: const Duration(seconds: 10),
+              ));
+            }
+          }
+        }
+        if (_repayAmount > 0.004) {
+          try {
+            final note = await WalletService.instance.repayDebt(
+              clientUid: _clientUid,
+              amount: _repayAmount,
+              method: _repayMethod,
+              sessionId: widget.session.id,
+              contact: _contactCtrl.text.trim(),
+              by: by,
+              byId: AppLock.instance.employee?.id ?? '',
+            );
+            if (mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text('Долг погашен на ${walletRub(_repayAmount)} · $note')));
+            }
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text('Счёт оплачен, но долг не погашен: ${humanError(e, lower: true)}'),
+                duration: const Duration(seconds: 10),
+              ));
+            }
+          }
+        }
+      }
       // Разливное пиво: налитое — в остаток кег на кране.
       if (kSaasMode && !_training && !_closeWithoutPayment) {
         unawaited(KegService.instance.recordPour(widget.session.orderItems).catchError((Object _) {}));
@@ -669,7 +818,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
         // лежат в том числе сами бонусы и сертификат, и начисление с них
         // означало бы кешбэк с кешбэка (бонусы подпитывали сами себя, а
         // уровень лояльности рос за счёт заведения).
-        final paid = _revenueCash + _revenueCard + _revenueTerminal;
+        // Депозит — деньги гостя, внесённые раньше: кешбэк с них тоже.
+        final paid = _revenueCash + _revenueCard + _revenueTerminal + _depAmount;
         unawaited(GuestLinkService()
             .accrueBonuses(
               clientUid: _clientUid,
@@ -889,7 +1039,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       // Строка «Доставка» (SaaS, добавляет сервер) — услуга, в меню её нет.
       // Процент за обслуживание (ServiceCharge) — тоже услуга.
       FiscalPaymentObject subjectOf(OrderItem line) =>
-          kSaasMode && (line.menuItemId == kDeliveryFeeItemId || ServiceCharge.isLine(line))
+          kSaasMode && (line.menuItemId == kDeliveryFeeItemId || ServiceCharge.isLine(line) || TableDeposit.isLine(line))
           ? FiscalPaymentObject.service
           : FiscalPaymentObjectX.fromId(menu[line.menuItemId]?.fiscalSubject);
 
@@ -1015,6 +1165,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
           if (_aggAmount > 0.004) FiscalPayment('card', _aggAmount),
           if (compAsPayment > 0) FiscalPayment('other', compAsPayment),
           if (prepaid > 0) FiscalPayment('prepayment', prepaid),
+          // Депозит гостя — зачёт аванса; в долг — постоплата (кредит).
+          if (_depAmount > 0.004) FiscalPayment('prepayment', _depAmount),
+          if (_debtAmount > 0.004) FiscalPayment('credit', _debtAmount),
         ],
       ];
 
@@ -1183,6 +1336,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     setState(() {
                       _bonusPaid += applied;
                       _clientUid = profile.uid;
+                      _watchGuest(profile.uid);
                       // Пересобираем поле "наличными": гость доплачивает
                       // уже уменьшенную сумму. Полученный безнал остаётся
                       // в «Оплате с терминала».
@@ -1198,7 +1352,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 const Divider(height: 28),
               ],
               if (!_closeWithoutPayment) _tipsSection(),
-              for (final m in _methods) ...[
+              if (_walletOn && !_closeWithoutPayment) _walletSection(),
+              for (final m in _methods)
+                if (!(m == _depM && !_showDep) && !(m == _debtM && !_showDebt)) ...[
                 _amountField(
                   m,
                   enabled: !_closeWithoutPayment,
@@ -1258,6 +1414,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   child: Text(
                     'Безналом уже получено ${_fmt(_terminalReceived)} ${AppConstants.currencySymbol} — '
                     'в «Оплате с терминала» не может быть меньше',
+                    style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
+                  ),
+                ),
+              if (_walletProblem != null && !_closeWithoutPayment)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 4),
+                  child: Text(
+                    _walletProblem!,
                     style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
                   ),
                 ),
@@ -1452,6 +1616,135 @@ class _PaymentScreenState extends State<PaymentScreen> {
       ),
     );
   }
+
+  /// Депозит и долг гостя (SaaS): чем гость может заплатить, депозит
+  /// стола и «погасить долг вместе со счётом» — карточкой над полями оплаты.
+  Widget _walletSection() {
+    final g = _guest;
+    final rows = <Widget>[];
+    if (widget.tableDeposit > 0) {
+      final ordered = TableDeposit.orderedOf(widget.session.orderItems, widget.session.discountPercent);
+      final short = TableDeposit.shortfall(widget.tableDeposit, ordered);
+      final burnLine = widget.session.orderItems.where(TableDeposit.isLine).fold<double>(0, (a, i) => a + i.total);
+      rows.add(_walletLine(
+        Icons.table_bar_outlined,
+        'Депозит стола ${walletRub(widget.tableDeposit)}',
+        burnLine > 0.004
+            ? 'Заказано на ${walletRub(ordered)} — недобор ${walletRub(burnLine)} уже в счёте'
+            : short > 0.004
+                ? 'Заказано на ${walletRub(ordered)} — до депозита ${walletRub(short)}, недобор не сгорает'
+                : 'Депозит выбран: заказано на ${walletRub(ordered)}',
+        AppColors.brass,
+      ));
+    }
+    if (g == null) {
+      rows.add(_walletLine(
+        Icons.person_search_outlined,
+        'Депозит и долг гостя',
+        'Найдите гостя по телефону в «Бонусах гостя» — тогда можно оплатить с его депозита'
+            '${WalletSettings.debtsOn ? ' или записать счёт в долг' : ''}.',
+        AppColors.textMuted,
+      ));
+    } else {
+      final chips = <Widget>[
+        if (WalletSettings.depositsOn) _walletChip('Депозит', g.depositBalance, walletDepositColor),
+        if (WalletSettings.debtsOn) _walletChip('Долг', g.debtBalance, walletDebtColor),
+        if (WalletSettings.debtsOn) _walletChip('Можно в долг', debtRoom(g), AppColors.textMuted),
+      ];
+      rows.add(Wrap(spacing: 8, runSpacing: 8, children: chips));
+      if (WalletSettings.debtsOn && WalletSettings.debtRepayOnPay && g.debtBalance > 0.004) {
+        rows.add(const SizedBox(height: 4));
+        rows.add(SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Погасить долг вместе со счётом', style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text('Гость платит сверх счёта — сумма уходит в погашение долга отдельным чеком',
+              style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+          value: _repay,
+          onChanged: (v) => setState(() {
+            _repay = v;
+            if (v && _repayCtrl.text.trim().isEmpty) _repayCtrl.text = _fmt(g.debtBalance);
+          }),
+        ));
+        if (_repay) {
+          rows.add(Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _repayCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'В погашение долга',
+                  suffixText: AppConstants.currencySymbol,
+                  helperText: 'Долг ${walletRub(g.debtBalance)}',
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 'cash', label: Text('Наличные')),
+                ButtonSegment(value: 'card', label: Text('Карта')),
+              ],
+              selected: {_repayMethod},
+              onSelectionChanged: (v) => setState(() => _repayMethod = v.first),
+            ),
+          ]));
+          if (_repayAmount > 0.004) {
+            rows.add(Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                'Взять с гостя всего: ${walletRub(_due + _repayAmount)} — счёт ${walletRub(_due)} + долг ${walletRub(_repayAmount)}',
+                style: TextStyle(fontWeight: FontWeight.w700, color: walletDebtColor),
+              ),
+            ));
+          }
+        }
+      }
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(AppColors.brass.withValues(alpha: AppColors.isLight ? 0.05 : 0.08), AppColors.surface),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.brass.withValues(alpha: 0.35), width: 0.8),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(g == null ? 'ДЕПОЗИТ И ДОЛГ' : 'ГОСТЬ · ${g.name.isEmpty ? 'без имени' : g.name}'.toUpperCase(),
+            style: AppFonts.overline.copyWith(color: AppColors.brass)),
+        const SizedBox(height: 10),
+        ...rows,
+      ]),
+    );
+  }
+
+  Widget _walletLine(IconData icon, String title, String text, Color color) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text(text, style: TextStyle(fontSize: 13, color: AppColors.textMuted, height: 1.3)),
+            ]),
+          ),
+        ]),
+      );
+
+  Widget _walletChip(String label, double amount, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: AppColors.isLight ? 0.08 : 0.12),
+          borderRadius: BorderRadius.circular(40),
+          border: Border.all(color: color.withValues(alpha: 0.35), width: 0.8),
+        ),
+        child: Text.rich(TextSpan(children: [
+          TextSpan(text: '$label  ', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+          TextSpan(text: walletRub(amount), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+        ])),
+      );
 
   Widget _amountField(_PaymentMethod method, {required bool enabled, Widget? trailing}) {
     final revealed = _revealed.contains(method);

@@ -160,6 +160,7 @@ function checkOut(id, d) {
   const payments = {
     cash: round2(d.paymentCash), card: round2(d.paymentCard), terminal: round2(d.paymentTerminal),
     aggregator: round2(d.paymentAggregator), comp: round2(d.paymentComp),
+    deposit: round2(d.paymentDeposit), debt: round2(d.paymentDebt),
   };
   return {
     id,

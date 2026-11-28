@@ -1,3 +1,4 @@
+import 'wallet_service.dart';
 import 'dart:async';
 import 'fiscal_queue.dart';
 import 'delivery_fiscal_service.dart';
@@ -68,6 +69,8 @@ void startBackgroundServices() {
   TimeCafe.watch();
   // Процент за обслуживание (settings/serviceCharge, только SaaS) — живьём.
   ServiceCharge.watch();
+  // Депозиты и долги гостей (settings/wallet, только SaaS) — живьём.
+  WalletSettings.watch();
   // Указания владельца для ИИ-ассистентов (settings/aiNotes) — живьём.
   if (kSaasMode) AiOwnerNotes.watch();
 

@@ -64,6 +64,7 @@ const { createWebhooks } = require("./webhooks");
 const { createReviews } = require("./reviews");
 const { createFoodcost } = require("./foodcost");
 const { createStaffSchedule } = require("./staff-schedule");
+const { createWallet } = require("./wallet");
 const { createHallImport } = require("./hall-import");
 const { createTobacco } = require("./tobacco");
 const { createAiReports } = require("./ai-reports");
@@ -11093,6 +11094,17 @@ if (require.main === module) {
   setInterval(tickSchedule, 5 * 60 * 1000).unref();
 }
 
+// Депозиты и долги гостей: сводка для кабинета и напоминание о старых долгах (wallet.js).
+const wallet = createWallet({
+  db, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
+  telegram: { ownerAlert: (tid, text) => telegram.ownerAlert(tid, text) },
+});
+if (require.main === module) {
+  const tickWallet = () => wallet.runAll().catch((e) => console.error("saas-gateway: долги гостей:", e.message || e));
+  setTimeout(tickWallet, 7 * 60 * 1000).unref();
+  setInterval(tickWallet, 60 * 60 * 1000).unref();
+}
+
 // Схема зала по фото: ИИ заведения → столы, стены, подписи кассы (hall-import.js).
 // Лимит снимков — общий с распознаванием меню.
 const hallImport = createHallImport({
@@ -11483,6 +11495,7 @@ const ROUTES = {
   "/apiKeys": (req, res) => openApi.handleKeys(req, res),
   "/webhooks": (req, res) => webhooks.handle(req, res),
   "/guestReviews": (req, res) => reviews.handle(req, res),
+  "/guestWallet": (req, res) => wallet.handle(req, res),
   "/foodcost": (req, res) => foodcost.handle(req, res),
   "/hallImport": (req, res) => hallImport.handle(req, res),
   "/tobaccoShelf": (req, res) => tobacco.handle(req, res),

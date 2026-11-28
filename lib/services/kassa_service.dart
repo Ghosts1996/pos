@@ -110,11 +110,28 @@ extension FiscalTaxSystemX on FiscalTaxSystem {
 /// «полный расчёт»; заказ, оплаченный заранее (доставка, оплата онлайн), —
 /// «предоплата 100%» ([FiscalReceipt.fullPrepayment]), а при вручении —
 /// снова «полный расчёт» с зачётом предоплаты.
-String atolPaymentMethod(FiscalReceipt r) =>
-    r.advance ? 'advance' : r.fullPrepayment ? 'full_prepayment' : 'full_payment';
+String atolPaymentMethod(FiscalReceipt r) => r.creditPayment
+    ? 'credit_payment'
+    : r.hasCredit
+        ? (r.creditOnly ? 'credit' : 'partial_payment')
+        : r.advance
+            ? 'advance'
+            : r.fullPrepayment
+                ? 'full_prepayment'
+                : 'full_payment';
 
 /// Код способа расчёта (тег 1214) для OrangeData: 1 — предоплата 100%, 4 — полный расчёт.
-int orangeDataPaymentMethod(FiscalReceipt r) => r.advance ? 3 : r.fullPrepayment ? 1 : 4;
+/// Долги (SaaS): 6 — передача в кредит, 5 — частичный расчёт и кредит,
+/// 7 — оплата кредита.
+int orangeDataPaymentMethod(FiscalReceipt r) => r.creditPayment
+    ? 7
+    : r.hasCredit
+        ? (r.creditOnly ? 6 : 5)
+        : r.advance
+            ? 3
+            : r.fullPrepayment
+                ? 1
+                : 4;
 
 int orangeDataVatCode(FiscalVatRate v) => v.orangeDataCode;
 
@@ -129,6 +146,8 @@ int atolPaymentTypeCode(String type) {
       return 1;
     case 'prepayment':
       return 2;
+    case 'credit':
+      return 3;
     default:
       return 4;
   }
@@ -157,6 +176,8 @@ int orangeDataPaymentTypeCode(String type) {
       return 2;
     case 'prepayment':
       return 14;
+    case 'credit':
+      return 15;
     default:
       return 16;
   }

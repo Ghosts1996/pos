@@ -1660,6 +1660,30 @@ describe("Аудит безопасности: гость не накрутит 
     }));
   });
 
+  it("депозит и долг гостя: гость не пишет их себе, видит только свою историю; персонал пишет", async () => {
+    const hacker = testEnv.authenticatedContext("hacker").firestore();
+    await assertFails(setDoc(doc(hacker, "tenants/tenantA/clients/hacker"), { name: "X", depositBalance: 5000 }));
+    await assertFails(setDoc(doc(hacker, "tenants/tenantA/clients/hacker"), { name: "X", debtLimit: 999999 }));
+    const guest = testEnv.authenticatedContext("guestA").firestore();
+    const me = doc(guest, "tenants/tenantA/clients/guestA");
+    await assertFails(updateDoc(me, { depositBalance: 100000 }));
+    await assertFails(updateDoc(me, { debtBalance: 0 }));
+    await assertFails(updateDoc(me, { debtLimit: 1000000 }));
+    await assertFails(updateDoc(me, { debtSince: null }));
+    const emp = ctxFor("ownerA");
+    await assertSucceeds(updateDoc(doc(emp, "tenants/tenantA/clients/guestA"), { depositBalance: 3000, debtBalance: 500 }));
+    await assertSucceeds(setDoc(doc(emp, "tenants/tenantA/walletOps/o1"), { clientUid: "guestA", kind: "deposit_in", amount: 3000 }));
+    await assertSucceeds(setDoc(doc(emp, "tenants/tenantA/walletOps/o2"), { clientUid: "guestA2", kind: "debt_give", amount: 500 }));
+    await assertSucceeds(getDoc(doc(guest, "tenants/tenantA/walletOps/o1")));
+    await assertFails(getDoc(doc(guest, "tenants/tenantA/walletOps/o2")));
+    await assertFails(setDoc(doc(guest, "tenants/tenantA/walletOps/o3"), { clientUid: "guestA", kind: "deposit_in", amount: 99999 }));
+    await assertFails(updateDoc(doc(guest, "tenants/tenantA/walletOps/o1"), { amount: 99999 }));
+    await assertSucceeds(setDoc(doc(emp, "tenants/tenantA/settings/wallet"), { debtsOn: true, debtShowGuest: true }));
+    await assertSucceeds(getDoc(doc(guest, "tenants/tenantA/settings/wallet")));
+    await assertFails(setDoc(doc(guest, "tenants/tenantA/settings/wallet"), { debtLimit: 1000000 }));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/settings/wallet")));
+  });
+
   it("гость не может поменять себе визиты и скидку в существующем профиле", async () => {
     const db = testEnv.authenticatedContext("guestA").firestore();
     const ref = doc(db, "tenants/tenantA/clients/guestA");

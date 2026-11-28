@@ -7,6 +7,8 @@ import 'people_directory.dart';
 import 'signals/signal_hub.dart';
 import '../utils/weighed.dart';
 import '../utils/time_cafe.dart';
+import '../utils/table_deposit.dart';
+import 'wallet_service.dart';
 import '../utils/service_charge.dart';
 import '../utils/parse.dart';
 import '../utils/pin_hash.dart';
@@ -1097,6 +1099,26 @@ class FirestoreService {
     await _editCheckItems(sessionId, (_) => false);
   }
 
+  /// Депозит стола (SaaS): перед оплатой поставить/убрать строку недобора.
+  /// Возвращает депозит стола (0 — нет депозита или функция выключена).
+  Future<double> syncTableDepositLine(String sessionId, String tableId) async {
+    if (!kSaasMode || !WalletSettings.tableDepositOn || tableId.isEmpty) return 0;
+    double deposit = 0;
+    try {
+      deposit = ((await AppScope.col('tables').doc(tableId).get()).data()?['deposit'] as num?)?.toDouble() ?? 0;
+    } catch (_) {
+      return 0;
+    }
+    // Скидка чека уменьшает зачтённую сумму: депозит — это сколько гость платит.
+    var disc = 0.0;
+    try {
+      disc = ((await AppScope.col('sessions').doc(sessionId).get()).data()?['discountPercent'] as num?)?.toDouble() ?? 0;
+    } catch (_) {}
+    await _editCheckItems(sessionId,
+        (items) => TableDeposit.syncList(items, deposit: deposit, burn: WalletSettings.tableDepositBurn, discountPercent: disc));
+    return deposit;
+  }
+
   /// Гость отказался от процента за обслуживание (или кассир вернул его):
   /// отметка в чеке и сразу пересчёт строки.
   Future<void> setServiceOff(String sessionId, bool off) async {
@@ -1137,6 +1159,8 @@ class FirestoreService {
     String aggregatorId = '',
     String aggregatorName = '',
     double aggregatorCommission = 0,
+    double deposit = 0,
+    double debt = 0,
     String guestContact = '',
     bool closedWithoutPayment = false,
     bool receiptPrinted = false,
@@ -1189,6 +1213,9 @@ class FirestoreService {
       if (aggregator > 0) 'aggregator': aggregatorId,
       if (aggregator > 0) 'aggregatorName': aggregatorName,
       if (aggregator > 0) 'aggregatorCommission': aggregatorCommission,
+      // Депозит и долг гостя (SaaS) — свои строки: не живые деньги смены.
+      if (deposit > 0) 'paymentDeposit': deposit,
+      if (debt > 0) 'paymentDebt': debt,
       if (Pd.mirror) 'guestContact': guestContact,
       'closedWithoutPayment': closedWithoutPayment,
       'receiptPrinted': receiptPrinted,
@@ -1725,6 +1752,36 @@ class FirestoreService {
         _bonusOp(tx, uid, sessionId, 'refund_reversal', 'refund', r.refund.taken, now);
         _bonusOp(tx, uid, sessionId, 'redeem_cancelled', 'refund', r.refund.returned, now);
         update['refundLoyalty'] = r.refund.toMap(uid);
+      }
+      // Депозит и долг гостя (SaaS): возврат чека возвращает списанное с
+      // депозита и снимает долг по этому чеку.
+      final dep = _num(data['paymentDeposit']);
+      final debt = _num(data['paymentDebt']);
+      if (kSaasMode && client != null && (dep > 0.004 || debt > 0.004) && data['walletReversed'] != true) {
+        final haveDebt = _num(client['debtBalance']);
+        final cut = debt > haveDebt ? haveDebt : debt;
+        final left = ((haveDebt - cut) * 100).roundToDouble() / 100;
+        tx.update(clientRef!, {
+          if (dep > 0.004) 'depositBalance': FieldValue.increment(dep),
+          if (debt > 0.004) 'debtBalance': left,
+          if (debt > 0.004 && left <= 0.004) 'debtSince': FieldValue.delete(),
+          'walletAt': now,
+        });
+        final ops = AppScope.loyaltyCol('walletOps');
+        Map<String, dynamic> op(String kind, double amount) => {
+              'clientUid': uid,
+              'kind': kind,
+              'amount': amount,
+              'sessionId': sessionId,
+              'tableName': (data['tableName'] ?? '').toString(),
+              'note': 'возврат чека',
+              if (employeeName.isNotEmpty) 'by': employeeName,
+              if (AppScope.tenantId != null) 'tenantId': AppScope.tenantId,
+              'createdAt': now,
+            };
+        if (dep > 0.004) tx.set(ops.doc('${sessionId}_dep_back'), op('deposit_back', dep));
+        if (cut > 0.004) tx.set(ops.doc('${sessionId}_debt_back'), op('debt_cancel', cut));
+        update['walletReversed'] = true;
       }
       tx.update(ref, update);
       return true;

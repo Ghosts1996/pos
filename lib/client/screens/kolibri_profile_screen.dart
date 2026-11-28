@@ -1,3 +1,4 @@
+import '../widgets/guest_wallet_card.dart';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -626,6 +627,12 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
             ],
           ),
         ),
+
+        // ---- Депозит и долг (SaaS) ----
+        if (p != null && kSaasMode && (p.depositBalance > 0.004 || p.debtBalance > 0.004)) ...[
+          const SizedBox(height: 16),
+          GuestWalletCard(profile: p),
+        ],
 
         const SizedBox(height: 24),
         TextField(

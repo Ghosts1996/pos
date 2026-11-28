@@ -30,6 +30,9 @@ class TableModel {
   /// Настраивается администратором в карте зала. По умолчанию — 2.
   final int maxOpenSessions;
 
+  /// Депозит стола, ₽ (SaaS): минимальная сумма заказа; 0 — без депозита.
+  final double deposit;
+
   /// До какого момента стол занят живым гостем — максимальный plannedEnd
   /// среди открытых на нём чеков. Денормализовано СПЕЦИАЛЬНО: карточку
   /// стола гостю читать можно, а коллекцию sessions — нет (см.
@@ -58,6 +61,7 @@ class TableModel {
     this.zone = '',
     this.activeSessionIds = const [],
     this.maxOpenSessions = 2,
+    this.deposit = 0,
     this.busyUntil,
     this.openChecks = const [],
   });
@@ -94,6 +98,7 @@ class TableModel {
       zone: (data['zone'] ?? '').toString().trim(),
       activeSessionIds: ids,
       maxOpenSessions: ((data['maxOpenSessions'] as num?)?.toInt()) ?? 2,
+      deposit: (data['deposit'] as num?)?.toDouble() ?? 0,
       busyUntil: data['busyUntil'] is Timestamp
           ? (data['busyUntil'] as Timestamp).toDate()
           : null,
@@ -115,6 +120,7 @@ class TableModel {
       'zone': zone,
       'activeSessionIds': activeSessionIds,
       'maxOpenSessions': maxOpenSessions,
+      if (deposit > 0) 'deposit': deposit,
       'busyUntil': busyUntil == null ? null : Timestamp.fromDate(busyUntil!),
       'openChecks': openChecks.map((e) => e.toMap()).toList(),
     };
@@ -134,6 +140,7 @@ class TableModel {
     String? zone,
     List<String>? activeSessionIds,
     int? maxOpenSessions,
+    double? deposit,
     DateTime? busyUntil,
     List<TableCheck>? openChecks,
   }) {
@@ -149,6 +156,7 @@ class TableModel {
       zone: zone ?? this.zone,
       activeSessionIds: activeSessionIds ?? this.activeSessionIds,
       maxOpenSessions: maxOpenSessions ?? this.maxOpenSessions,
+      deposit: deposit ?? this.deposit,
       busyUntil: busyUntil ?? this.busyUntil,
       openChecks: openChecks ?? this.openChecks,
     );

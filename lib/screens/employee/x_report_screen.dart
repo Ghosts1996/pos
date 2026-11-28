@@ -350,6 +350,8 @@ class _XReportScreenState extends State<XReportScreen> {
                           if (data.byAggregator.length > 1)
                             _totalRow('Через агрегаторы', data.paymentAggregator),
                           for (final e in data.byAggregator.entries) _totalRow('Агрегатор · ${e.key}', e.value),
+                          if (data.paymentDeposit > 0) _totalRow('С депозитов гостей', data.paymentDeposit),
+                          if (data.paymentDebt > 0) _totalRow('В долг', data.paymentDebt),
                           _totalRow('За счёт заведения', data.paymentComp),
                           if (cash != null) ...[
                             _totalRow('Инкассация', cash.summary.collections),
@@ -877,6 +879,8 @@ class _XReportData {
 
   /// Оплачено через агрегаторы доставки — всего и по каждому.
   final double paymentAggregator;
+  final double paymentDeposit;
+  final double paymentDebt;
   final Map<String, double> byAggregator;
   final double tipsCash;
   final double tipsCard;
@@ -895,6 +899,8 @@ class _XReportData {
     required this.paymentComp,
     this.byTerminalBank = const {},
     required this.paymentAggregator,
+    this.paymentDeposit = 0,
+    this.paymentDebt = 0,
     required this.byAggregator,
     required this.tipsCash,
     required this.tipsCard,
@@ -910,7 +916,7 @@ class _XReportData {
     double card = 0;
     double terminal = 0;
     double comp = 0;
-    double aggregator = 0;
+    double aggregator = 0, deposit = 0, debt = 0;
     final byAggregator = <String, double>{};
     double tipsCash = 0;
     double tipsCard = 0;
@@ -930,6 +936,8 @@ class _XReportData {
       card += s.paymentCard;
       terminal += s.paymentTerminal;
       comp += s.paymentComp;
+      deposit += s.paymentDeposit;
+      debt += s.paymentDebt;
       if (s.paymentAggregator > 0) {
         aggregator += s.paymentAggregator;
         final name = s.aggregatorName.isEmpty ? 'агрегатор' : s.aggregatorName;
@@ -955,6 +963,8 @@ class _XReportData {
       byTerminalBank: terminalByBank(sessions),
       paymentAggregator: aggregator,
       byAggregator: byAggregator,
+      paymentDeposit: deposit,
+      paymentDebt: debt,
       tipsCash: tipsCash,
       tipsCard: tipsCard,
       unpaidAmount: unpaidAmount,
