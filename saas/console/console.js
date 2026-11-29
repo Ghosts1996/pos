@@ -3431,7 +3431,7 @@ function clearScreen() {
   state.screenSubs = [];
   // Нижнюю навигацию и тему лендинга включают свои экраны, остальные
   // начинают без них.
-  screenEl().classList.remove('has-tabbar');
+  screenEl().classList.remove('has-tabbar', 'has-bottombar');
   screenEl().classList.remove('landing');
   screenEl().classList.remove('partner-page');
 }
@@ -4341,6 +4341,62 @@ const LANDING_INTEGRATIONS = [
   ['Оборудование', ['принтеры 58/80 мм', 'USB, Wi-Fi, Windows', 'денежный ящик', 'весы Масса-К, CAS, Штрих', 'сканеры']],
 ];
 
+// «Сравнение без иллюзий»: вопросы, которые стоит задать любой кассе. Слева —
+// на что смотреть (общие вещи рынка, без названий и цен других программ:
+// сравнивать можно только проверяемыми фактами), справа — как у нас. Ответ
+// с id дописывает renderLandingFacts из настоящих тарифов.
+const LANDING_COMPARE = [
+  { q: 'Сколько стоит запуск?', risk: 'Внедрение, выезд специалиста и обучение часто идут отдельной строкой в счёте.',
+    ours: '0 ₽. Ставите сами за вечер, меню, склад и техкарты переносим бесплатно.' },
+  { q: 'Приложение гостя входит в цену?', risk: 'Меню по QR, заказ со стола, оплату и бонусы нередко продают отдельной подпиской.',
+    ours: 'Да, в каждом тарифе: под вашим логотипом, на Android и в браузере iPhone.' },
+  { q: 'Сколько уходит с доставки?', risk: 'Агрегатор берёт процент с каждого заказа, и он растёт вместе с выручкой.',
+    ours: '0 % с заказов. Своё приложение курьера, карта и маршруты — в тарифе.' },
+  { q: 'Что будет, если пропал интернет?', risk: 'Спросите прямо: закроет ли касса чек и разделит ли счёт без связи.',
+    ours: 'Работает дальше: заказы, чеки, пересадки, деление счёта. Связь вернулась — всё уходит на сервер без дублей.' },
+  { q: 'Во сколько обойдётся вторая точка?', risk: 'Считайте цену сети, а не одной кассы: точки, общий кабинет, общая база гостей.',
+    ours: 'Тариф «Сеть»: каждая следующая точка дешевле первой, гости, бонусы и кабинет общие.', id: 'cmp-chain' },
+  { q: 'Где лежат данные гостей?', risk: 'По 152-ФЗ телефоны и имена гостей должны храниться в России.',
+    ours: 'На наших серверах в России. Копия каждый час — зашифрованная, в другом городе.' },
+  { q: 'Берёте процент с продаж?', risk: 'Процент с оборота растёт вместе с вашей выручкой.',
+    ours: 'Нет. Фиксированная подписка, обновления без доплаты.' },
+];
+
+// Плитки «Официальные интеграции» на лендинге — ведут на /integracii/<slug>/
+// (saas/blog/integrations.js). Только то, что касса и сервер умеют сейчас.
+const LANDING_INTEGRATION_TILES = [
+  { slug: 'egais', name: 'ЕГАИС', big: true,
+    text: 'Накладные поставщиков прямо на кассе: принять, акт расхождений или отказ. Ответ уходит в ЕГАИС через ваш УТМ.',
+    chips: ['ваш УТМ', 'накладные', 'алкоголь и пиво'] },
+  { slug: 'chestnyy-znak', name: '«Честный знак»', big: true,
+    text: 'Код маркировки проверяется перед продажей через ТС ПИоТ, данные проверки уходят в чек. Разливное пиво — по коду кеги.',
+    chips: ['ТС ПИоТ', 'разрешительный режим', 'кеги на кране'] },
+  { slug: 'onlayn-kassa', name: 'Онлайн-кассы и 54-ФЗ',
+    text: 'АТОЛ в зале работает и без интернета, облачные — АТОЛ Онлайн и OrangeData. Электронный чек — на телефон или почту гостя.',
+    chips: ['АТОЛ', 'АТОЛ Онлайн', 'OrangeData'] },
+  { slug: 'banki-i-ekvayring', name: 'СБП и эквайринг',
+    text: 'QR СБП на экране кассы и оплата гостей через ваш банк. Сбер (UPOS) и ARCUS на Windows получают сумму сами.',
+    chips: ['Сбер', 'Т-Банк', 'Альфа', 'ВТБ', 'СБП'] },
+  { slug: 'merkuriy', name: '«Меркурий»',
+    text: 'Ветеринарные сертификаты на мясо, молочку и рыбу гасятся в кабинете кнопкой, о новых пишет бот.',
+    chips: ['Ветис.API', 'ВСД'] },
+  { slug: '1c-i-edo', name: '1С, Диадок, СБИС',
+    text: 'УПД из ЭДО приходят на склад сами, Excel с листами для 1С уходит бухгалтеру на почту.',
+    chips: ['1С', 'Диадок', 'СБИС'] },
+  { slug: 'yandex-eda-kuper', name: 'Агрегаторы и курьеры',
+    text: 'Заказы Яндекс Еды и Купера — прямо на кассу. Нет своего курьера — Яндекс Доставка или Достависта.',
+    chips: ['Яндекс Еда', 'Купер', 'Достависта'] },
+  { slug: 'telegram-max', name: 'Бот в Telegram и MAX',
+    text: 'Итоги смены после Z-отчёта, отмены, недостача и низкие оценки гостей — владельцу в ту же минуту.',
+    chips: ['Telegram', 'MAX'] },
+  { slug: 'api-i-vebhuki', name: 'API и вебхуки',
+    text: 'Открытый API на чтение и события о чеках, сменах, бронях и доставке — в вашу CRM.',
+    chips: ['amoCRM', 'Битрикс24', 'n8n'] },
+  { href: '#/legal/privacy', name: '152-ФЗ и сохранность',
+    text: 'Серверы и резервные копии в России, копия каждый час и зашифрована. Каждое заведение видит только свои данные.',
+    chips: ['данные в РФ', 'шифрование'] },
+];
+
 const LANDING_FEATURES = [
   { icon: 'tablet', title: 'Зал, кухня и касса', short: 'Схема зала с таймерами, экран кухни, оплата любым способом — и работа без интернета.', desc: 'Схему зала рисуете прямо на планшете: стены, зоны, столы любой формы, у каждого свой таймер. Повар и бармен видят заказ на экране «Кухня и бар» или получают бумажный бегунок с пожеланиями гостя. Новый заказ звенит, пока его не примут, а «готово» вибрирует у официанта на телефоне или часах. Пропал интернет — касса работает дальше. Платить можно наличными, картой, через терминал любого банка, по QR СБП или частями, а в отчёте выручка разложена по банкам.' },
   { icon: 'phone', title: 'Приложение гостя', short: 'Меню по QR, заказ со стола, бонусы, бронь и оплата по СБП — под вашим логотипом.', desc: 'Под вашим названием и логотипом, не под нашим. Гость сканирует QR на столе, смотрит меню с фото, заказывает, зовёт официанта, оставляет чаевые, копит бонусы и бронирует стол. Счёт оплачивает сам, по СБП или картой. На iPhone ничего ставить не нужно, всё открывается в браузере.' },
@@ -4608,7 +4664,7 @@ const HALL_DEMO = {
     { id: 't2', name: 'Стол 2', shape: 'circle', x: 208, y: 234, st: 'free', a: '4 места', b: '' },
     { id: 't3', name: 'Стол 3', shape: 'long', x: 364, y: 234, w: 208, st: 'busy', a: '47 мин', b: '1 430 ₽' },
     { id: 't4', name: 'Стол 4', shape: 'rect', x: 52, y: 390, st: 'ending', a: 'через 8 мин', b: '3 920 ₽' },
-    { id: 't5', name: 'Стол 5', shape: 'rect', x: 208, y: 390, st: 'reserved', a: 'Бронь 19:30', b: '' },
+    { id: 't5', name: 'Стол 5', shape: 'rect', x: 208, y: 390, st: 'reserved', a: 'Бронь 21:30', b: '' },
     { id: 't6', name: 'Стол 6', shape: 'oval', x: 364, y: 390, w: 208, st: 'free', a: '6 мест', b: '' },
   ],
   // Меню в чеке — фото из демо-меню (demo-menu/, авторы — #/demo-photos).
@@ -4619,6 +4675,13 @@ const HALL_DEMO = {
     { id: 'tea', name: 'Улун', price: 290, img: 'oolong' },
   ],
 };
+
+// «Дозаказать» в телефоне гостя на витрине «Пятница, 21:00».
+const FRI_MENU = [
+  { id: 'tea', name: 'Улун', price: 290 },
+  { id: 'lemonade', name: 'Лимонад манго', price: 390 },
+  { id: 'cake', name: 'Чизкейк', price: 350 },
+];
 
 const HALL_DEMO_ICONS = {
   plan: '<svg viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5 9 4Z"/><path d="M9 4v13M15 6.5v13"/></svg>',
@@ -4635,7 +4698,7 @@ function hallDemoHtml() {
     { edge: 'M390 26 L390 208 L494 208', body: 'M390 26 L390 208 L498.75 208' },
   ];
   return `
-    <div class="hall-demo" id="hall-demo" aria-hidden="true">
+    <div class="hall-demo" id="hall-demo">
       <div class="hd-layer">
         <svg class="hd-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
           <defs>
@@ -4659,14 +4722,14 @@ function hallDemoHtml() {
         </svg>
         ${HALL_DEMO.tables.map((t, i) => `
           <div class="hd-slot" style="left:${pct(t.x, W)};top:${pct(t.y, H)};width:${pct(t.w || 104, W)};height:${pct(104, H)};--d:${(i * 0.09).toFixed(2)}s">
-            <div class="hd-table ${t.shape} ${t.st}" data-hd="${t.id}">
+            <div class="hd-table ${t.shape} ${t.st}" data-hd="${t.id}" role="button" tabindex="0" aria-label="${t.name}">
               <b>${t.name}</b><span class="a">${t.a}</span><span class="b">${t.b}</span>
             </div>
           </div>`).join('')}
       </div>
       <div class="hd-list">
         ${HALL_DEMO.tables.map((t) => `
-          <div class="hd-card ${t.st}" data-hd="${t.id}">
+          <div class="hd-card ${t.st}" data-hd="${t.id}" role="button" tabindex="-1">
             <b>${t.name}</b><span class="a">${t.a}</span><span class="b">${t.b}</span>
           </div>`).join('')}
       </div>
@@ -4675,142 +4738,260 @@ function hallDemoHtml() {
         <div class="hdc-lines" id="hd-check-lines"><div class="hdc-empty">Добавьте позиции из меню</div></div>
         <div class="hdc-menu">
           ${HALL_DEMO.menu.map((m) => `
-            <div class="hdc-item" data-hd-item="${m.id}">
+            <div class="hdc-item" data-hd-item="${m.id}" role="button" tabindex="0">
               <img src="/demo-menu/${m.img}.jpg" alt="" loading="lazy">
               <span>${m.name}</span><b>${m.price.toLocaleString('ru-RU')} ₽</b>
             </div>`).join('')}
         </div>
         <div class="hdc-foot">
           <div class="hdc-total"><span>Итого</span><b id="hd-check-total">0 ₽</b></div>
-          <div class="hdc-save" id="hd-check-save">Сохранить</div>
+          <div class="hdc-save" id="hd-check-save" role="button" tabindex="0">Сохранить</div>
         </div>
       </div>
     </div>`;
 }
 
 let hallDemoTimers = [];
+// Витрина «Пятница, 21:00» — живая: посетитель сам жмёт «Позвать официанта»,
+// «Дозаказать» и «Оплатить по СБП» в телефоне гостя за столом 3, сажает
+// гостей за свободный стол и пробивает заказ. Схема зала, таймер сеанса,
+// бонусы гостя и выручка в телефоне владельца меняются сразу. Всё в памяти
+// страницы, на сервер ничего не уходит.
 function startHallDemo() {
   const box = $('hall-demo');
   if (!box) return;
-  const showcase = box.closest('.showcase');
+  hallDemoTimers.forEach(clearTimeout);
+  hallDemoTimers = [];
   const tablet = box.closest('.mock-tablet');
-  // Стол на схеме и его карточка в списке — одно состояние.
+  const showcase = box.closest('.landing-showcase') || document;
+  const fmt = (n) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
+  const bonusWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бонус' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'бонуса' : 'бонусов');
+  const at = (ms, fn) => hallDemoTimers.push(setTimeout(() => { if (document.body.contains(box)) fn(); }, ms));
+  const tables = new Map(HALL_DEMO.tables.map((t) => [t.id, { ...t }]));
   const setTable = (id, st, a, b) => {
+    const t = tables.get(id);
+    if (t) Object.assign(t, { st, a, b });
     box.querySelectorAll(`[data-hd="${id}"]`).forEach((el) => {
       el.classList.remove('free', 'busy', 'ending', 'reserved', 'call');
       el.classList.add(st);
       el.querySelector('.a').textContent = a;
       el.querySelector('.b').textContent = b;
     });
+    const free = [...tables.values()].filter((x) => x.st === 'free').length;
+    const busy = [...tables.values()].filter((x) => x.st !== 'free' && x.st !== 'reserved').length;
+    const q = (k) => showcase.querySelector(`[data-hd-count="${k}"]`);
+    if (q('free')) q('free').textContent = free;
+    if (q('busy')) q('busy').textContent = busy;
+    if ($('fri-open')) $('fri-open').textContent = busy;
   };
-  // Касание — кружок, как в записи экрана, и лёгкое нажатие самой кнопки.
+  // Касание — кружок, как в записи экрана.
   const tap = (el) => {
     const dot = tablet?.querySelector('.hd-tap');
     if (!el || !dot) return;
     const r = el.getBoundingClientRect(), p = tablet.getBoundingClientRect();
     dot.style.left = `${r.left - p.left + r.width / 2}px`;
     dot.style.top = `${r.top - p.top + r.height / 2}px`;
-    dot.classList.remove('go');
-    void dot.offsetWidth;
-    dot.classList.add('go');
+    dot.classList.remove('go'); void dot.offsetWidth; dot.classList.add('go');
     el.classList.add('pressed');
-    setTimeout(() => el.classList.remove('pressed'), 260);
+    setTimeout(() => el.classList.remove('pressed'), 240);
   };
   const viewBtn = (v) => tablet?.querySelector(`[data-hd-view="${v}"]`);
   const setView = (v) => {
     box.classList.toggle('list-mode', v === 'list');
-    ['plan', 'list'].forEach((x) => viewBtn(x)?.classList.toggle('on', x === v));
+    ['plan', 'list'].forEach((x) => {
+      const b = viewBtn(x);
+      if (b) { b.classList.toggle('on', x === v); b.setAttribute('aria-pressed', x === v ? 'true' : 'false'); }
+    });
   };
-  let checkSum = 0;
+  ['plan', 'list'].forEach((v) => { const b = viewBtn(v); if (b) b.onclick = () => setView(v); });
+
+  // Лента событий в телефоне владельца.
+  const clock = () => { const d = new Date(); d.setHours(21, 0, 0, 0); d.setSeconds(d.getSeconds() + Math.floor((Date.now() - started) / 1000)); return d.toTimeString().slice(0, 5); };
+  const started = Date.now();
+  const log = (text, kind = '') => {
+    const el = $('fri-log');
+    if (!el) return;
+    el.querySelector('.fri-empty')?.remove();
+    el.insertAdjacentHTML('afterbegin', `<div class="fri-ev ${kind}"><time>${clock()}</time><span>${esc(text)}</span></div>`);
+    while (el.children.length > 4) el.lastElementChild.remove();
+  };
+  let revenue = 48320, checks = 37;
+  const revEl = $('fri-rev');
+  const countTo = (to) => {
+    const from = revenue; revenue = to;
+    if (!revEl) return;
+    const t0 = performance.now(), dur = 900;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      revEl.textContent = fmt(from + (to - from) * e);
+      if (k < 1 && document.body.contains(revEl)) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    revEl.classList.remove('bump'); void revEl.offsetWidth; revEl.classList.add('bump');
+  };
+
+  // Стол 3 — гость с приложением.
+  const START_BILL = [['Лимонад манго', 390], ['Паста карбонара', 690], ['Чизкейк', 350]];
+  let bill = [], paid = false, calling = false, bonus = 240;
+  let elapsed = 47 * 60;
+  const sum = () => bill.reduce((a, [, p]) => a + p, 0);
+  const drawBill = () => {
+    const b = $('fri-bill');
+    if (b) b.innerHTML = bill.map(([n, p], i) => `<div${i === bill.length - 1 && bill.length > 3 ? ' class="new"' : ''}><span>${esc(n)}</span><span>${fmt(p)}</span></div>`).join('')
+      + `<div class="mp-total"><span>${paid ? 'Оплачено' : 'Итого'}</span><span>${fmt(sum())}</span></div>`;
+    if ($('fri-bonus')) $('fri-bonus').textContent = `Ваши бонусы: ${bonus}`;
+  };
+  const state = (html) => { const s = $('fri-state'); if (s) s.innerHTML = html; };
+  const btns = () => [...(showcase.querySelectorAll?.('[data-fri]') || [])];
+  const drawTimer = () => {
+    const m = Math.floor(elapsed / 60), s = elapsed % 60;
+    const t = $('fri-timer'); if (t) t.textContent = `${m}:${String(s).padStart(2, '0')}`;
+    const bar = $('fri-bar'); if (bar) bar.style.width = `${Math.min(100, elapsed / 54)}%`;
+  };
+  const t3Label = () => (calling ? 'Зовёт' : `${Math.floor(elapsed / 60)} мин`);
+  const seatT3 = () => {
+    bill = START_BILL.map((x) => [...x]); paid = false; calling = false; elapsed = 47 * 60;
+    $('fri-phone')?.classList.remove('is-paid');
+    btns().forEach((b) => { b.disabled = false; });
+    const pay = showcase.querySelector('[data-fri="pay"]'); if (pay) pay.textContent = 'Оплатить по СБП';
+    const menu = $('fri-menu'); if (menu) menu.hidden = true;
+    state('');
+    drawBill(); drawTimer();
+    setTable('t3', 'busy', t3Label(), fmt(sum()));
+  };
+  const tick = setInterval(() => {
+    if (!document.body.contains(box)) { clearInterval(tick); return; }
+    if (paid) return;
+    elapsed += 1; drawTimer();
+    if (elapsed % 60 === 0 && !calling) setTable('t3', 'busy', t3Label(), fmt(sum()));
+  }, 1000);
+
+  showcase.querySelectorAll?.('[data-fri]').forEach((b) => {
+    b.onclick = () => {
+      if (paid) return;
+      const act = b.dataset.fri;
+      if (act === 'call') {
+        if (calling) return;
+        calling = true; b.disabled = true;
+        b.classList.add('on');
+        setTable('t3', 'call', 'Зовёт', fmt(sum()));
+        state('<span class="fri-pill">Официант получил вызов</span>');
+        log('Стол 3 зовёт официанта', 'call');
+        at(2600, () => {
+          calling = false; b.disabled = false; b.classList.remove('on');
+          setTable('t3', 'busy', t3Label(), fmt(sum()));
+          state('<span class="fri-pill ok">Анна подошла к столу</span>');
+          at(2200, () => { if (!paid) state(''); });
+        });
+      } else if (act === 'order') {
+        const menu = $('fri-menu');
+        if (menu) menu.hidden = !menu.hidden;
+        b.classList.toggle('on', menu && !menu.hidden);
+      } else if (act === 'pay') {
+        btns().forEach((x) => { x.disabled = true; x.classList.remove('on'); });
+        const menu = $('fri-menu'); if (menu) menu.hidden = true;
+        b.textContent = 'Открываем банк…';
+        state('<span class="fri-qr" aria-hidden="true"></span><span class="fri-pill">СБП · подтвердите в&nbsp;банке</span>');
+        at(1300, () => {
+          paid = true;
+          const total = sum(), plus = Math.floor(total * 0.05);
+          bonus += plus;
+          $('fri-phone')?.classList.add('is-paid');
+          b.textContent = 'Оплачено';
+          state(`<span class="fri-pill ok">Оплачено · +${plus} ${bonusWord(plus)}</span><button type="button" class="fri-again" id="fri-again">Посадить гостей снова</button>`);
+          drawBill();
+          setTable('t3', 'free', '6 мест', '');
+          checks += 1;
+          if ($('fri-checks')) $('fri-checks').textContent = checks;
+          countTo(revenue + total);
+          log(`Стол 3 оплатил по СБП · ${fmt(total)}`, 'ok');
+          log(`Гостю начислено ${plus} ${bonusWord(plus)}`, 'ok');
+          const again = $('fri-again'); if (again) again.onclick = () => { seatT3(); log('За стол 3 сели гости'); };
+        });
+      }
+    };
+  });
+  showcase.querySelectorAll?.('[data-fri-add]').forEach((b) => {
+    b.onclick = () => {
+      if (paid) return;
+      const m = FRI_MENU.find((x) => x.id === b.dataset.friAdd);
+      if (!m) return;
+      bill.push([m.name, m.price]);
+      drawBill();
+      setTable('t3', calling ? 'call' : 'busy', t3Label(), fmt(sum()));
+      b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 200);
+      log(`Стол 3 дозаказал: ${m.name} → бар`);
+    };
+  });
+
+  // Свободный стол: посадить гостей и пробить заказ через чек кассы.
+  let checkFor = null, checkSum = 0;
   const lines = () => $('hd-check-lines');
-  const addLine = (id) => {
-    const m = HALL_DEMO.menu.find((x) => x.id === id);
-    const box2 = lines();
-    if (!m || !box2) return;
-    box2.querySelector('.hdc-empty')?.remove();
-    box2.insertAdjacentHTML('beforeend',
-      `<div class="hdc-line"><span>${m.name}</span><b>${m.price.toLocaleString('ru-RU')} ₽</b></div>`);
-    checkSum += m.price;
-    const total = $('hd-check-total');
-    if (total) {
-      total.textContent = `${checkSum.toLocaleString('ru-RU')} ₽`;
-      total.classList.remove('bump');
-      void total.offsetWidth;
-      total.classList.add('bump');
-    }
-  };
   const resetCheck = () => {
     checkSum = 0;
     box.classList.remove('check-open');
     if (lines()) lines().innerHTML = '<div class="hdc-empty">Добавьте позиции из меню</div>';
-    const total = $('hd-check-total');
-    if (total) total.textContent = '0 ₽';
+    const total = $('hd-check-total'); if (total) total.textContent = '0 ₽';
   };
-  const setCounts = (free, busy) => {
-    showcase.querySelector('[data-hd-count="free"]').textContent = free;
-    showcase.querySelector('[data-hd-count="busy"]').textContent = busy;
-  };
-  const toggle = (id, cls, on) => $(id)?.classList.toggle(cls, on);
-  const reset = () => {
-    HALL_DEMO.tables.forEach((t) => setTable(t.id, t.st, t.a, t.b));
-    setCounts(3, 5);
-    setView('plan');
+  const openCheck = (id) => {
+    const t = tables.get(id);
+    if (!t) return;
+    checkFor = id;
     resetCheck();
-    toggle('hd-phone-call', 'on', false);
-    toggle('hd-toast-call', 'show', false);
-    toggle('hd-toast-booking', 'show', false);
+    const head = box.querySelector('.hdc-head');
+    if (head) head.innerHTML = `<b>${esc(t.name)}</b><span>Новый чек · официант Анна</span>`;
+    setTable(id, 'busy', 'только что', '0 ₽');
+    box.classList.add('check-open');
   };
-  const stop = () => {
-    hallDemoTimers.forEach(clearTimeout);
-    hallDemoTimers = [];
-  };
-  // Без анимаций (так настроено в системе) — сразу готовая схема.
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+  box.querySelectorAll('[data-hd]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.hd, t = tables.get(id);
+      tap(el);
+      if (!t || box.classList.contains('check-open')) return;
+      if (id === 't3') { $('fri-phone')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
+      if (t.st === 'free') openCheck(id);
+    });
+  });
+  box.querySelectorAll('[data-hd-item]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const m = HALL_DEMO.menu.find((x) => x.id === el.dataset.hdItem);
+      const l = lines();
+      if (!m || !l || !checkFor) return;
+      tap(el);
+      l.querySelector('.hdc-empty')?.remove();
+      l.insertAdjacentHTML('beforeend', `<div class="hdc-line"><span>${esc(m.name)}</span><b>${fmt(m.price)}</b></div>`);
+      checkSum += m.price;
+      const total = $('hd-check-total');
+      if (total) { total.textContent = fmt(checkSum); total.classList.remove('bump'); void total.offsetWidth; total.classList.add('bump'); }
+    });
+  });
+  const save = $('hd-check-save');
+  if (save) {
+    save.addEventListener('click', () => {
+      if (!checkFor) return;
+      tap(save);
+      const t = tables.get(checkFor);
+      setTable(checkFor, 'busy', '1 мин', checkSum ? fmt(checkSum) : '0 ₽');
+      log(checkSum ? `${t.name}: заказ ${fmt(checkSum)} → кухня и бар` : `За ${t.name.toLowerCase()} сели гости`);
+      checkFor = null;
+      box.classList.remove('check-open');
+    });
+  }
+
+  box.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"]')) { e.preventDefault(); e.target.click(); }
+  });
+  if ($('fri-log')) $('fri-log').innerHTML = '<div class="fri-empty">Здесь появятся вызовы, заказы и оплаты</div>';
+  seatT3();
+  // Схема «рисуется», когда её впервые видно; без анимаций — сразу готова.
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
     box.classList.add('static');
-    setTable('t3', 'call', 'Зовёт', '1 180 ₽');
     return;
   }
-  showcase?.classList.add('live');
-  const at = (ms, fn) => hallDemoTimers.push(setTimeout(fn, ms));
-  const play = () => {
-    stop();
-    if (!document.body.contains(box)) return; // ушли с лендинга
-    reset();
-    box.classList.remove('play', 'out');
-    void box.offsetWidth; // перезапуск CSS-анимаций
-    box.classList.add('play');
-    at(3600, () => { toggle('hd-phone-call', 'on', true); setTable('t3', 'call', 'Зовёт', '1 180 ₽'); toggle('hd-toast-call', 'show', true); });
-    at(6600, () => { toggle('hd-phone-call', 'on', false); setTable('t3', 'busy', '48 мин', '1 180 ₽'); toggle('hd-toast-call', 'show', false); });
-    at(8200, () => { setTable('t2', 'busy', 'только что', '0 ₽'); setCounts(2, 6); });
-    at(10600, () => { setTable('t6', 'reserved', 'Бронь 20:00', ''); toggle('hd-toast-booking', 'show', true); });
-    at(13600, () => toggle('hd-toast-booking', 'show', false));
-    // Тот же зал списком: открыть стол и добавить в чек позиции из меню.
-    at(14300, () => tap(viewBtn('list')));
-    at(14600, () => setView('list'));
-    at(16000, () => tap(box.querySelector('.hd-card[data-hd="t2"]')));
-    at(16300, () => box.classList.add('check-open'));
-    at(17500, () => tap(box.querySelector('[data-hd-item="lemonade"]')));
-    at(17700, () => addLine('lemonade'));
-    at(18700, () => tap(box.querySelector('[data-hd-item="pasta"]')));
-    at(18900, () => addLine('pasta'));
-    at(19900, () => tap($('hd-check-save')));
-    at(20200, () => { box.classList.remove('check-open'); setTable('t2', 'busy', '2 мин', `${checkSum.toLocaleString('ru-RU')} ₽`); });
-    at(21600, () => tap(viewBtn('plan')));
-    at(21900, () => setView('plan'));
-    at(24000, () => box.classList.add('out'));
-    at(24700, play);
-  };
-  // Играет, только пока схему видно: не тратит батарею, а при возврате
-  // к ней показывает ролик с начала.
-  if (!('IntersectionObserver' in window)) return play();
   const io = new IntersectionObserver((entries) => {
-    if (!document.body.contains(box)) { io.disconnect(); stop(); return; }
-    if (entries.some((e) => e.isIntersecting)) {
-      if (!hallDemoTimers.length) play();
-    } else {
-      stop();
-    }
-  }, { threshold: 0.35 });
+    if (!document.body.contains(box)) { io.disconnect(); return; }
+    if (entries.some((e) => e.isIntersecting)) { box.classList.add('play'); io.disconnect(); }
+  }, { threshold: 0.25 });
   io.observe(box);
 }
 
@@ -4902,6 +5083,21 @@ function renderLandingFacts(plans, recommendedId, chainPlans) {
   const menu = $('landing-hero-menu');
   const cheapest = plans[0];
   const trials = plans.map((p) => Number(p.trialDays) || 7);
+  // «Попробовать 7 дней бесплатно» — только если пробный срок у всех тарифов один.
+  const heroTrial = $('hero-trial');
+  if (heroTrial && trials.length) {
+    const one = new Set(trials).size === 1;
+    heroTrial.textContent = one ? ` ${trials[0]}\u00a0${pluralDays(trials[0])}` : '';
+    heroTrial.hidden = !one;
+  }
+  const cmpChain = $('cmp-chain');
+  const chainPlan = (chainPlans || [])[0];
+  if (cmpChain && chainPlan) {
+    const first = Number(chainPlan.priceRub) || 0;
+    const next = planAdditionalPrice(chainPlan, 'monthly');
+    cmpChain.textContent = `Тариф «${chainPlan.name || chainPlan.id}»: ${rub(first)} в месяц за первую точку`
+      + (next && next !== first ? ` и ${rub(next)} за каждую следующую` : '') + '. Гости, бонусы и кабинет общие.';
+  }
   if (menu && cheapest) {
     const minTrial = Math.min(...trials);
     menu.innerHTML = `
@@ -5012,7 +5208,7 @@ function screenLanding() {
         <a class="landing-logo" href="#/" aria-label="ZalPOS, на главную"><img class="landing-logo-icon" src="/icon-192.png" alt="" width="30" height="30">Zal<span>POS</span></a>
         <div class="landing-nav-links">
           <button type="button" data-scroll="landing-features">Возможности</button>
-          <button type="button" data-scroll="landing-roles">Для кого</button>
+          <button type="button" data-scroll="landing-compare">Сравнение</button>
           <button type="button" data-scroll="landing-delivery">Доставка</button>
           <button type="button" data-scroll="landing-pricing">Тарифы</button>
           <button type="button" data-scroll="landing-demo" class="nav-wide">Демо</button>
@@ -5030,61 +5226,52 @@ function screenLanding() {
     <section class="landing-section landing-hero-section">
       <div class="landing-inner landing-hero-grid">
         <div class="landing-hero-copy">
+          <p class="hero-eyebrow"><i aria-hidden="true"></i>Для кафе, баров, кальянных и&nbsp;доставки</p>
           <h1>Касса, в&nbsp;которой персонал <em>разберётся за&nbsp;вечер</em></h1>
-          <p class="landing-hero-lede">Зал, кухня, склад, доставка и зарплата — в одной подписке, на планшете или
-          компьютере, который у вас уже есть. Гости заказывают и платят сами, а выручку вы видите с телефона.</p>
-
-          <ul class="landing-hero-points">
-            <li>${LI.check}<span>Всё в тарифе: склад, своя доставка с приложением курьера, приложение гостя, киоск</span></li>
-            <li>${LI.check}<span>Меню, склад и техкарты из старой кассы перенесём бесплатно</span></li>
-            <li>${LI.check}<span>Демо за пару минут — без заявки и звонка менеджера</span></li>
-          </ul>
-          <div class="row landing-hero-actions">
-            <button class="btn btn-primary" id="f-landing-hero-cta">Попробовать бесплатно</button>
-            <a class="btn-link l-arrow-link" href="#/guide" id="f-landing-hero-guide">${LI.play} Смотреть обзор</a>
+          <p class="landing-hero-lede">Зал, кухня, склад, своя доставка и&nbsp;приложение гостя&nbsp;— одной подпиской на&nbsp;планшете,
+          который у&nbsp;вас уже есть. Процент с&nbsp;продаж не&nbsp;берём.</p>
+          <div class="landing-hero-actions">
+            <button class="btn btn-primary btn-lg" id="f-landing-hero-cta"><span>Попробовать<span id="hero-trial"> 7&nbsp;дней</span> бесплатно</span></button>
+            <button class="btn btn-ghost btn-lg" type="button" id="f-landing-hero-demo">${LI.play}<span>Демо прямо на&nbsp;сайте</span></button>
           </div>
-          <dl class="menu-lines hero-menu" id="landing-hero-menu">
-            <div><dt>Тариф</dt><dd>…</dd></div>
-            <div><dt>Пробный период</dt><dd>…</dd></div>
-            <div><dt>Процент с ваших продаж</dt><dd>0 %</dd></div>
-          </dl>
+          <ul class="hero-trust">
+            <li>${LI.check}<span>Без карты и&nbsp;звонка менеджера</span></li>
+            <li>${LI.check}<span>Меню и&nbsp;склад перенесём бесплатно</span></li>
+            <li>${LI.check}<span>Данные в&nbsp;России</span></li>
+          </ul>
         </div>
 
-        <div class="landing-hero-form-wrap">
-          <div class="card landing-hero-card">
-            <div class="landing-form-title">Начните бесплатно</div>
-            <p class="small muted l-form-sub">Кабинет откроется по ссылке из письма, пароль не нужен.</p>
-            <p id="f-landing-skip-trial-note" class="small l-note" style="display:none">
-              Выбрана оплата сразу, без пробного периода: после регистрации откроется страница оплаты.
-            </p>
-            <label class="field"><span>Email</span>
-              <input id="f-landing-email" type="email" autocomplete="email" placeholder="you@example.com">
-            </label>
-            <label class="row l-consent">
-              <input type="checkbox" id="f-landing-agree">
-              <span class="small muted">Принимаю условия <a href="#/legal/offer" target="_blank" rel="noopener">публичной оферты</a></span>
-            </label>
-            <label class="row l-consent">
-              <input type="checkbox" id="f-landing-pd">
-              <span class="small muted">Даю <a href="#/legal/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a>${xborderConsentHtml()} (<a href="#/legal/privacy" target="_blank" rel="noopener">политика конфиденциальности</a>)</span>
-            </label>
-            <div id="f-landing-error" class="small l-error"></div>
-            <button class="btn btn-primary" id="f-landing-start">Попробовать бесплатно</button>
-            <p class="small muted l-form-foot">Пришлём ссылку для входа на почту. Ничего запоминать не нужно.</p>
-          </div>
-
-          <div class="owner-mock" aria-hidden="true">
-            <div class="owner-mock-head"><span class="live-dot"></span> Кабинет владельца · сегодня</div>
-            <div class="owner-mock-grid">
-              <div><b>48 320 ₽</b><span>выручка</span></div>
-              <div><b>37</b><span>чеков</span></div>
-              <div><b>6</b><span>столов открыто</span></div>
+        <div class="hero-stage" aria-hidden="true">
+          <div class="hs-tablet">
+            <div class="hs-screen">
+              <div class="hs-bar"><b>Зал · Основной</b><span class="hs-chip"><i class="ok"></i>Свободно 2</span><span class="hs-chip"><i class="busy"></i>Занято 6</span></div>
+              <div class="hs-hall">
+                <div class="hs-t busy"><b>Стол 1</b><span>1 ч 12 мин</span><em>2 450 ₽</em></div>
+                <div class="hs-t free round"><b>Стол 2</b><span>4 места</span></div>
+                <div class="hs-t call"><b>Стол 3</b><span>Зовёт</span><em>1 430 ₽</em></div>
+                <div class="hs-t ending"><b>Стол 4</b><span>через 8 мин</span><em>3 920 ₽</em></div>
+                <div class="hs-t reserved"><b>Стол 5</b><span>Бронь 21:30</span></div>
+                <div class="hs-t busy"><b>VIP</b><span>2 ч 05 мин</span><em>8 700 ₽</em></div>
+                <div class="hs-t busy"><b>Бар</b><span>2 чека</span><em>1 640 ₽</em></div>
+                <div class="hs-t free round"><b>Стол 8</b><span>6 мест</span></div>
+              </div>
+              <div class="hs-dock"><span class="hs-net"><i></i>Нет интернета</span><span>Касса работает · 3 изменения ждут отправки</span></div>
             </div>
-            <div class="owner-mock-row"><span>На смене</span><span>Анна · Илья · Марат</span></div>
-            <div class="owner-mock-note">Пример экрана: так кабинет выглядит с телефона</div>
           </div>
-          <p class="small muted l-demo-hint">Хотите сначала потрогать?
-            <button class="btn-link" id="f-landing-goto-demo">Демо без регистрации</button></p>
+          <div class="hs-phone">
+            <div class="hs-island"></div>
+            <div class="hs-ph-top"><span>Пятница</span><span class="hs-live"><i></i>сейчас</span></div>
+            <div class="hs-ph-label">Выручка сегодня</div>
+            <div class="hs-ph-sum">48&nbsp;320&nbsp;₽</div>
+            <div class="hs-ph-grid"><div><b>37</b><span>чеков</span></div><div><b>6</b><span>столов</span></div><div><b>3</b><span>на смене</span></div></div>
+            <div class="hs-ph-feed">
+              <div><i class="ok"></i><span>Стол 4 · СБП</span><b>3 920 ₽</b></div>
+              <div><i class="warn"></i><span>Отмена · Улун</span><b>−290 ₽</b></div>
+              <div><i class="ok"></i><span>Курьер №2 вручил</span><b>1 180 ₽</b></div>
+            </div>
+          </div>
+          <div class="hs-toast hs-t1"><i></i>Стол 3 зовёт официанта</div>
+          <div class="hs-toast hs-t2"><i class="ok"></i>+71 бонус гостю за&nbsp;визит</div>
         </div>
       </div>
     </section>
@@ -5093,79 +5280,207 @@ function screenLanding() {
       <p class="landing-inner l-proof-line"><span>0&nbsp;% с&nbsp;продаж и&nbsp;доставки</span><span>Работает без&nbsp;интернета</span><span>Данные в&nbsp;России</span><span>Android и&nbsp;Windows</span></p>
     </section>
 
+    <section class="landing-section" id="landing-compare">
+      <div class="landing-inner">
+        <div class="l-head l-head-row">
+          <h2 class="landing-h2">Сравнение без&nbsp;иллюзий</h2>
+          <p class="landing-h2-sub">Семь вопросов, которые стоит задать любой кассе до&nbsp;покупки. Слева&nbsp;— на&nbsp;что смотреть,
+          справа&nbsp;— как это устроено у&nbsp;нас.</p>
+        </div>
+        <div class="cmp" role="table" aria-label="Вопросы к кассе и ответы ZalPOS">
+          <div class="cmp-row cmp-headrow" role="row">
+            <span role="columnheader">Вопрос</span><span role="columnheader">На что смотреть</span><span role="columnheader" class="cmp-z"><b>Zal<i>POS</i></b></span>
+          </div>
+          ${LANDING_COMPARE.map((r) => `<div class="cmp-row" role="row">
+            <b class="cmp-q" role="rowheader">${esc(r.q)}</b>
+            <span class="cmp-risk" role="cell">${esc(r.risk)}</span>
+            <span class="cmp-z" role="cell">${LI.check}<span${r.id ? ` id="${r.id}"` : ''}>${esc(r.ours)}</span></span>
+          </div>`).join('')}
+        </div>
+      </div>
+    </section>
+
     <section class="landing-section l-dark landing-showcase" id="landing-showcase">
       <div class="landing-inner">
-        <div class="l-head">
-          <h2 class="landing-h2">Пятница, девять вечера, все столы заняты</h2>
-          <p class="landing-h2-sub">Гость за третьим столом нажимает «Позвать официанта», и стол тут же загорается
-          на кассе. Бронь на восемь вечера сама встаёт на свободный стол. Никто не бегает по залу с блокнотом.</p>
+        <div class="l-head l-head-row">
+          <h2 class="landing-h2">Пятница, 21:00. Полная посадка</h2>
+          <p class="landing-h2-sub">Это живая касса, а&nbsp;не&nbsp;картинка. Нажмите кнопки в&nbsp;телефоне гостя за&nbsp;третьим столом или
+          свободный стол на&nbsp;схеме&nbsp;— и&nbsp;посмотрите, что увидят официант и&nbsp;владелец.</p>
         </div>
-        <div class="showcase" aria-hidden="true">
+        <div class="fri">
           <div class="mock-tablet">
             <div class="mock-bar">
               <b>Зал · Основной</b>
               <span class="mock-chip free">Свободны <i data-hd-count="free">3</i></span>
               <span class="mock-chip busy">Заняты <i data-hd-count="busy">5</i></span>
-              <span class="hd-view">
-                <span class="hd-view-btn on" data-hd-view="plan">${HALL_DEMO_ICONS.plan}Схема</span>
-                <span class="hd-view-btn" data-hd-view="list">${HALL_DEMO_ICONS.list}Список</span>
+              <span class="hd-view" role="group" aria-label="Вид зала">
+                <button type="button" class="hd-view-btn on" data-hd-view="plan">${HALL_DEMO_ICONS.plan}Схема</button>
+                <button type="button" class="hd-view-btn" data-hd-view="list">${HALL_DEMO_ICONS.list}Список</button>
               </span>
             </div>
             ${hallDemoHtml()}
             <div class="hd-tap"></div>
           </div>
-          <div class="mock-phone">
-            <div class="mp-notch"></div>
-            <div class="mp-title">Стол 3</div>
-            <div class="mp-timer"><span>С вами</span><b>47 мин</b></div>
-            <div class="mp-btns">
-              <div class="mp-btn on" id="hd-phone-call">Позвать официанта</div>
-              <div class="mp-btn">Счёт, пожалуйста</div>
+          <div class="fri-side">
+            <div class="mock-phone fri-phone" id="fri-phone">
+              <div class="mp-notch"></div>
+              <div class="mp-title">Стол 3 <small>приложение гостя</small></div>
+              <div class="mp-timer"><span>Сеанс 1,5 часа · прошло</span><b id="fri-timer">47:00</b><i class="fri-bar"><i id="fri-bar"></i></i></div>
+              <div class="fri-state" id="fri-state" aria-live="polite"></div>
+              <div class="mp-btns" id="fri-btns">
+                <button type="button" class="mp-btn" data-fri="call">Позвать официанта</button>
+                <button type="button" class="mp-btn" data-fri="order">Дозаказать</button>
+                <button type="button" class="mp-btn mp-pay" data-fri="pay">Оплатить по&nbsp;СБП</button>
+              </div>
+              <div class="fri-menu" id="fri-menu" hidden>
+                ${FRI_MENU.map((m) => `<button type="button" class="fri-add" data-fri-add="${m.id}"><span>${esc(m.name)}</span><b>+${m.price.toLocaleString('ru-RU')} ₽</b></button>`).join('')}
+              </div>
+              <div class="mp-bill" id="fri-bill"></div>
+              <div class="mp-bonus" id="fri-bonus"></div>
             </div>
-            <div class="mp-bill">
-              <div><span>Лимонад манго</span><span>390 ₽</span></div>
-              <div><span>Паста карбонара</span><span>690 ₽</span></div>
-              <div><span>Чизкейк</span><span>350 ₽</span></div>
-              <div class="mp-total"><span>Итого</span><span>1 430 ₽</span></div>
+            <div class="fri-owner">
+              <div class="fri-owner-head"><span class="live-dot"></span>Телефон владельца · сегодня</div>
+              <div class="fri-owner-sum" id="fri-rev">48 320 ₽</div>
+              <div class="fri-owner-sub"><span id="fri-checks">37</span> чеков · <span id="fri-open">5</span> столов открыто</div>
+              <div class="fri-log" id="fri-log" aria-live="polite"></div>
             </div>
-            <div class="mp-bonus">+ 71 бонус за визит</div>
           </div>
-          <div class="mock-toast t1" id="hd-toast-call"><i></i>Стол 3 зовёт официанта</div>
-          <div class="mock-toast t2" id="hd-toast-booking"><i></i>Новая бронь: сегодня 20:00, Стол 6</div>
         </div>
+        <p class="fri-hint">Нажмите на&nbsp;свободный стол, чтобы посадить гостей и&nbsp;пробить заказ. Полная касса с&nbsp;неделей истории&nbsp;—
+          <button type="button" class="btn-link" id="f-fri-demo">скачать демо</button>.</p>
       </div>
     </section>
 
     <section class="landing-section" id="landing-features">
       <div class="landing-inner">
         <div class="l-head l-head-row">
-          <h2 class="landing-h2">Что внутри</h2>
-          <p class="landing-h2-sub">Касса, зал, склад, смены и лояльность есть в любом тарифе. Модулей за отдельные
-          деньги у нас нет и не будет.</p>
+          <h2 class="landing-h2">Всё в&nbsp;одном окне. Без платных модулей</h2>
+          <p class="landing-h2-sub">Касса, зал, склад, доставка, приложение гостя и&nbsp;отчёты есть в&nbsp;каждом тарифе. Модулей
+          за&nbsp;отдельные деньги у&nbsp;нас нет и&nbsp;не&nbsp;будет.</p>
         </div>
-        <div class="feature-grid m-swipe">
-          ${LANDING_FEATURES.map((f, i) => `
-            <div class="feature-card">
-              <div class="feature-no" aria-hidden="true">${String(i + 1).padStart(2, '0')}</div>
-              <div class="feature-title">${esc(f.title)}</div>
-              <div class="feature-desc">${esc(f.short || f.desc)}</div>
-              ${f.short ? `<details class="feature-more"><summary>Подробнее</summary><p>${esc(f.desc)}</p></details>` : ''}
+        <div class="bento">
+          <article class="bn bn-hall">
+            <div class="bn-text">
+              <span class="bn-kicker">Касса и зал</span>
+              <h3>Схема зала, таймеры и&nbsp;работа без&nbsp;интернета</h3>
+              <p>Столы любой формы, таймер у&nbsp;каждого, деление счёта и&nbsp;пересадка. Пропала связь&nbsp;— касса закрывает
+              чеки дальше и&nbsp;сама досылает всё на&nbsp;сервер, без дублей.</p>
             </div>
-          `).join('')}
-        </div>
-        <div class="int-block" id="landing-integrations">
-          <h3 class="int-title">Подключения</h3>
-          <dl class="int-lines">
-            ${LANDING_INTEGRATIONS.map(([g, list]) => `<div><dt>${esc(g)}</dt><dd>${list.map((x) => `<span>${esc(x)}</span>`).join('')}</dd></div>`).join('')}
-          </dl>
-          <p class="int-note">Каждое подключение заведение включает само&nbsp;— в&nbsp;кабинете или на&nbsp;кассе, без выезда специалиста. <a href="/integracii/">Подробно о&nbsp;каждой интеграции</a> · <a href="/vozmozhnosti/">все возможности</a></p>
+            <div class="bn-ui bn-ui-hall" aria-hidden="true">
+              <div class="bh-grid">
+                <span class="busy"><b>1</b><i>1:12</i></span><span class="free"><b>2</b><i>свободен</i></span>
+                <span class="call"><b>3</b><i>зовёт</i></span><span class="ending"><b>4</b><i>0:08</i></span>
+                <span class="busy"><b>5</b><i>0:47</i></span><span class="reserved"><b>6</b><i>21:30</i></span>
+                <span class="free"><b>7</b><i>свободен</i></span><span class="busy"><b>VIP</b><i>2:05</i></span><span class="busy"><b>Бар</b><i>2 чека</i></span>
+              </div>
+              <div class="bh-off"><i></i><span><b>Нет интернета</b> · чеки закрываются, 3 изменения ждут отправки</span></div>
+            </div>
+          </article>
+          <article class="bn bn-guest">
+            <div class="bn-text">
+              <span class="bn-kicker">Приложение гостя · 0 ₽ доплат</span>
+              <h3>Заказ со&nbsp;стола без&nbsp;ожидания официанта</h3>
+              <p>QR на&nbsp;столе: меню с&nbsp;фото, заказ, вызов официанта, счёт по&nbsp;СБП, бонусы и&nbsp;чаевые. Под вашим логотипом.</p>
+            </div>
+            <div class="bn-ui bn-ui-guest" aria-hidden="true">
+              <span class="bg-pill on">Позвать официанта</span><span class="bg-pill">Счёт</span>
+              <div class="bg-card"><span>Ваши бонусы</span><b>240</b><em>Серебро</em></div>
+            </div>
+          </article>
+          <article class="bn bn-delivery">
+            <div class="bn-text">
+              <span class="bn-kicker">Своя доставка</span>
+              <h3>0&nbsp;% с&nbsp;заказа вместо комиссии агрегатору</h3>
+              <p>Заказ с&nbsp;сайта и&nbsp;из&nbsp;приложения, курьер едет по&nbsp;маршруту в&nbsp;своём приложении, вы видите его на&nbsp;карте.</p>
+            </div>
+            <div class="bn-ui bn-ui-map" aria-hidden="true">
+              <svg viewBox="0 0 240 110" preserveAspectRatio="none"><path class="bm-road" d="M-5 80 C 40 70, 60 30, 110 38 S 190 90, 245 20"/><path class="bm-road thin" d="M30 -5 L 70 115 M150 -5 L 175 115"/><path class="bm-route" d="M26 76 C 60 66, 70 36, 110 39 S 168 70, 205 40"/><circle class="bm-a" cx="26" cy="76" r="5"/><circle class="bm-b" cx="205" cy="40" r="5"/></svg>
+              <span class="bm-chip">Курьер №2 · 7 мин до гостя</span>
+            </div>
+          </article>
+          <article class="bn bn-stock">
+            <div class="bn-text">
+              <span class="bn-kicker">Склад и закупка</span>
+              <h3>Продукты списываются по&nbsp;техкартам</h3>
+              <p>Заявка поставщику по&nbsp;расходу за&nbsp;две недели, инвентаризация с&nbsp;телефона и&nbsp;сигнал, когда блюдо стало невыгодным.</p>
+            </div>
+            <div class="bn-ui bn-ui-stock" aria-hidden="true">
+              <div class="bs-row"><span>Сливки 33&nbsp;%</span><i style="--v:24%"></i><b>заказать 4&nbsp;л</b></div>
+              <div class="bs-row"><span>Пармезан</span><i style="--v:62%"></i><b>хватит</b></div>
+              <div class="bs-row warn"><span>Фудкост «Карбонара»</span><i style="--v:38%"></i><b>38&nbsp;% ↑</b></div>
+            </div>
+          </article>
+          <article class="bn bn-owner">
+            <div class="bn-text">
+              <span class="bn-kicker">Владельцу</span>
+              <h3>Выручка, смены и&nbsp;отмены&nbsp;— с&nbsp;телефона</h3>
+              <p>Бот заведения в&nbsp;Telegram или MAX присылает итоги смены сразу после Z-отчёта, отмены и&nbsp;недостачу. Зарплата
+              по&nbsp;ставкам и&nbsp;процентам, ABC-анализ меню.</p>
+            </div>
+            <div class="bn-ui bn-ui-bot" aria-hidden="true">
+              <div class="bb-msg">
+                <b>Итоги смены · 14:02–02:15</b>
+                <span><i>К оплате</i><em>48 320 ₽</em></span>
+                <span><i>Картой</i><em>31 900 ₽</em></span>
+                <span><i>Наличными</i><em>12 400 ₽</em></span>
+                <span class="warn"><i>Отмена · Улун</i><em>−290 ₽</em></span>
+              </div>
+            </div>
+          </article>
+          <article class="bn bn-move">
+            <div class="bn-text">
+              <span class="bn-kicker">Переезд</span>
+              <h3>Меню из&nbsp;старой кассы&nbsp;— за&nbsp;вечер</h3>
+              <p>Выгрузка Excel или CSV из&nbsp;iiko, r_keeper, Poster или любой другой кассы, схема зала&nbsp;— по&nbsp;фото.
+              Не&nbsp;хотите сами&nbsp;— перенесём бесплатно.</p>
+            </div>
+            <div class="bn-ui bn-ui-move" aria-hidden="true">
+              <span class="bv-file">menu.xlsx</span>${LI.arrow}<span class="bv-ok"><b>248</b> позиций · <b>36</b> техкарт</span>
+            </div>
+          </article>
+          <article class="bn bn-time">
+            <div class="bn-text">
+              <span class="bn-kicker">Кальянные и тайм-кафе</span>
+              <h3>Время считается само</h3>
+              <p>Цена часа, первый час отдельно, стоп-чек; напоминание об&nbsp;углях после каждой перезабивки.</p>
+            </div>
+            <div class="bn-ui bn-ui-time" aria-hidden="true">
+              <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/><circle class="bt-arc" cx="22" cy="22" r="19" pathLength="100"/></svg>
+              <span><b>0:47</b> из 1:30<em>угли через 6 мин</em></span>
+            </div>
+          </article>
         </div>
         <a class="l-more" href="#/guide"><span class="l-more-ico">${LI.play}</span><span><b>Посмотрите, как это выглядит в работе</b>
           <span>Обзор с анимацией: куда нажимать официанту, бармену и вам</span></span>${LI.arrow}</a>
       </div>
     </section>
 
-    <section class="landing-section landing-section-alt" id="landing-roles">
+    <section class="landing-section landing-section-alt" id="landing-integrations">
+      <div class="landing-inner">
+        <div class="l-head l-head-row">
+          <h2 class="landing-h2">Официальные интеграции&nbsp;— в&nbsp;тарифе</h2>
+          <p class="landing-h2-sub">ЕГАИС, «Честный знак», онлайн-кассы, банки и&nbsp;1С заведение включает само&nbsp;— в&nbsp;кабинете
+          или на&nbsp;кассе, без выезда специалиста и&nbsp;без доплаты нам.</p>
+        </div>
+        <div class="itg">
+          ${LANDING_INTEGRATION_TILES.map((t) => `<a class="itg-tile${t.big ? ' big' : ''}" href="${t.href || `/integracii/${t.slug}/`}">
+            <span class="itg-top"><b>${esc(t.name)}</b><span class="itg-badge">В тарифе</span></span>
+            <span class="itg-text">${esc(t.text)}</span>
+            <span class="itg-chips">${t.chips.map((c) => `<span>${esc(c)}</span>`).join('')}</span>
+          </a>`).join('')}
+        </div>
+        <details class="int-all" id="landing-int-all">
+          <summary>Все подключения списком</summary>
+          <dl class="int-lines">
+            ${LANDING_INTEGRATIONS.map(([g, list]) => `<div><dt>${esc(g)}</dt><dd>${list.map((x) => `<span>${esc(x)}</span>`).join('')}</dd></div>`).join('')}
+          </dl>
+        </details>
+        <p class="int-note">Оплачиваются отдельно и&nbsp;не&nbsp;нам: онлайн-касса и&nbsp;ОФД, эквайринг банка, для алкоголя&nbsp;— УТМ
+        и&nbsp;электронная подпись. <a href="/integracii/">Подробно о&nbsp;каждой интеграции</a> · <a href="/vozmozhnosti/">все возможности</a></p>
+      </div>
+    </section>
+
+    <section class="landing-section" id="landing-roles">
       <div class="landing-inner">
         <div class="l-head l-head-row">
           <h2 class="landing-h2">Каждому в&nbsp;команде&nbsp;— своё</h2>
@@ -5363,33 +5678,7 @@ function screenLanding() {
       </div>
     </section>
 
-    <section class="landing-section landing-section-alt" id="landing-why">
-      <div class="landing-inner">
-        <div class="l-head l-head-row">
-          <h2 class="landing-h2">Почему ZalPOS</h2>
-          <p class="landing-h2-sub">Мы убрали то, что обычно мешает начать: заявки на&nbsp;демо, платное внедрение
-          и&nbsp;доплаты за&nbsp;модули.</p>
-        </div>
-        <div class="risk-grid why-grid m-swipe">
-          <div class="risk-item"><b>Демо без заявки</b><span>Скачали кассу, нажали «Демо», и&nbsp;через пару минут вы
-            в&nbsp;работающем заведении. Ни&nbsp;звонка менеджера, ни&nbsp;выезда специалиста.</span></div>
-          <div class="risk-item"><b>Приложение гостя в&nbsp;цене</b><span id="why-guest-app">Меню, заказ со&nbsp;стола, бронь и&nbsp;бонусы
-            под вашим логотипом. Оно входит в&nbsp;тариф, отдельно мы его не&nbsp;продаём.</span></div>
-          <div class="risk-item"><b>Переезд бесплатно</b><span>Меню, склад, техкарты и&nbsp;сотрудников из&nbsp;выгрузки прежней
-            кассы перенесёт наш специалист. Если захотите сами&nbsp;— в&nbsp;обзоре каждый шаг показан анимацией.</span></div>
-          <div class="risk-item"><b>Android и&nbsp;Windows вместе</b><span>Планшет в&nbsp;зале, телефон официанта
-            и&nbsp;моноблок на&nbsp;баре работают в&nbsp;одной смене по&nbsp;одной подписке.</span></div>
-          <div class="risk-item"><b>Данные под защитой</b><span>Каждое заведение видит только свои данные. Телефоны гостей
-            хранятся в&nbsp;России, как требует 152-ФЗ. Оператор данных гостей у&nbsp;нас ZalPOS, поэтому вам не&nbsp;нужно
-            подавать о&nbsp;них уведомления в&nbsp;Роскомнадзор. Резервная копия&nbsp;— каждый час, зашифрованная, в&nbsp;другом городе России.</span></div>
-          <div class="risk-item"><b>Честная цена</b><span id="why-price">Фиксированная подписка: ни&nbsp;процента с&nbsp;выручки,
-            ни&nbsp;платы за&nbsp;обновления. Сменили тариф&nbsp;— оплаченные дни пересчитаются, а&nbsp;не&nbsp;сгорят. Отключить автопродление
-            можно в&nbsp;кабинете в&nbsp;любой момент.</span></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="landing-section" id="landing-faq">
+    <section class="landing-section landing-section-alt" id="landing-faq">
       <div class="landing-inner l-split">
         <div class="l-head">
           <h2 class="landing-h2">Частые вопросы</h2>
@@ -5429,6 +5718,32 @@ function screenLanding() {
       </div>
     </footer>
 
+    <div class="su-backdrop" id="signup-sheet" hidden>
+      <div class="su-card" role="dialog" aria-modal="true" aria-labelledby="su-title">
+        <button type="button" class="su-close" id="f-signup-close" aria-label="Закрыть"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <div class="landing-form-title" id="su-title">Начните бесплатно</div>
+        <p class="small muted l-form-sub">Кабинет откроется по&nbsp;ссылке из&nbsp;письма, пароль не&nbsp;нужен.</p>
+        <p id="f-landing-skip-trial-note" class="small l-note" style="display:none">
+          Выбрана оплата сразу, без пробного периода: после регистрации откроется страница оплаты.
+        </p>
+        <label class="field"><span>Email</span>
+          <input id="f-landing-email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com">
+        </label>
+        <label class="row l-consent">
+          <input type="checkbox" id="f-landing-agree">
+          <span class="small muted">Принимаю условия <a href="#/legal/offer" target="_blank" rel="noopener">публичной оферты</a></span>
+        </label>
+        <label class="row l-consent">
+          <input type="checkbox" id="f-landing-pd">
+          <span class="small muted">Даю <a href="#/legal/consent" target="_blank" rel="noopener">согласие на обработку персональных данных</a>${xborderConsentHtml()} (<a href="#/legal/privacy" target="_blank" rel="noopener">политика конфиденциальности</a>)</span>
+        </label>
+        <div id="f-landing-error" class="small l-error"></div>
+        <button class="btn btn-primary btn-lg" id="f-landing-start">Попробовать бесплатно</button>
+        <p class="small muted l-form-foot">Пришлём ссылку для входа на почту. Ничего запоминать не нужно.</p>
+        <p class="small muted l-demo-hint">Хотите сначала потрогать? <button type="button" class="btn-link" id="f-landing-goto-demo">Демо без регистрации</button></p>
+      </div>
+    </div>
+
   `;
 
   document.querySelectorAll('.landing-nav-links [data-scroll]').forEach((el) => {
@@ -5451,6 +5766,7 @@ function screenLanding() {
     if (!$('f-landing-agree')?.checked) { errEl.textContent = 'Нужно принять условия оферты'; return; }
     if (!$('f-landing-pd')?.checked) { errEl.textContent = 'Нужно согласие на обработку персональных данных — без него мы не сможем создать личный кабинет'; return; }
     $('f-landing-start').disabled = true;
+    $('f-landing-start').setAttribute('aria-busy', 'true');
     try {
       await recordOwnerInRussia(email);
       window.zalGoal?.('signup');
@@ -5461,6 +5777,7 @@ function screenLanding() {
       window.localStorage.setItem('emailForSignIn', email);
       window.localStorage.setItem('offerAcceptedAt', new Date().toISOString());
       if (selectedPlanId) window.localStorage.setItem('selectedPlanId', selectedPlanId);
+      document.body.classList.remove('su-open');
       screenEl().innerHTML = `
         <div class="brand">ZalPOS</div>
         <h1>Проверьте почту</h1>
@@ -5474,6 +5791,7 @@ function screenLanding() {
     } catch (e) {
       errEl.textContent = authErrorMessage(e);
       $('f-landing-start').disabled = false;
+      $('f-landing-start').removeAttribute('aria-busy');
     }
   };
   $('f-landing-start').onclick = submit;
@@ -5481,17 +5799,42 @@ function screenLanding() {
   if ($('f-landing-download-apk')) $('f-landing-download-apk').onclick = downloadPublicApk;
   if ($('f-landing-download-guest-demo')) $('f-landing-download-guest-demo').onclick = downloadGuestDemoApk;
 
-  const scrollToEmail = () => {
-    $('f-landing-email')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    $('f-landing-email')?.focus();
+  // Форма регистрации — в окне поверх страницы (на телефоне — лист снизу):
+  // первый экран остаётся чистым, а кнопка «Попробовать» с любого места
+  // страницы открывает одно и то же окно, без прыжка в конец.
+  const sheet = $('signup-sheet');
+  const closeSignup = () => {
+    if (!sheet || sheet.hidden) return;
+    sheet.classList.remove('open');
+    document.body.classList.remove('su-open');
+    setTimeout(() => { if (!sheet.classList.contains('open')) sheet.hidden = true; }, 260);
   };
+  const scrollToEmail = () => {
+    if (!sheet) return;
+    sheet.hidden = false;
+    document.body.classList.add('su-open');
+    requestAnimationFrame(() => sheet.classList.add('open'));
+    setTimeout(() => $('f-landing-email')?.focus({ preventScroll: true }), 280);
+  };
+  if (sheet) {
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSignup(); });
+    $('f-signup-close').onclick = closeSignup;
+    const onKey = (e) => {
+      if (!document.body.contains(sheet)) { document.removeEventListener('keydown', onKey); return; }
+      if (e.key === 'Escape') closeSignup();
+    };
+    document.addEventListener('keydown', onKey);
+  }
+  if ($('f-landing-error')?.textContent) scrollToEmail();
+  if ($('f-landing-hero-demo')) $('f-landing-hero-demo').onclick = () => $('landing-showcase')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if ($('f-fri-demo')) $('f-fri-demo').onclick = () => $('landing-demo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   if ($('f-landing-cta-bottom')) $('f-landing-cta-bottom').onclick = scrollToEmail;
   if ($('f-landing-steps-cta')) $('f-landing-steps-cta').onclick = scrollToEmail;
   bindLandingRoles();
   bindLandingSticky(scrollToEmail);
   if ($('f-landing-hero-cta')) $('f-landing-hero-cta').onclick = scrollToEmail;
   if ($('f-landing-goto-demo')) {
-    $('f-landing-goto-demo').onclick = () => $('landing-demo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('f-landing-goto-demo').onclick = () => { closeSignup(); $('landing-demo')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   }
   if ($('f-landing-cta-demo')) $('f-landing-cta-demo').onclick = (e) => { window.zalGoal?.('demo'); return downloadDemoForThisDevice(e); };
   if ($('f-landing-download-windows')) $('f-landing-download-windows').onclick = downloadWindowsDemo;
@@ -5612,7 +5955,7 @@ function screenLanding() {
     else window.localStorage.removeItem('skipTrial');
     renderLandingPlans();
     updateSkipTrialNote();
-    $('f-landing-email')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    scrollToEmail();
   };
   function bindPlanButtons() {
     document.querySelectorAll('.f-landing-plan-pick').forEach((el) => {
@@ -6916,7 +7259,7 @@ const FAQ_ITEMS = [
 ];
 
 function screenDashboard() {
-  screenEl().classList.add('has-tabbar');
+  screenEl().classList.add('has-tabbar', 'has-bottombar');
   markScreen();
   rememberVenue();
   // Переключатель заведения — в боковом меню, доступен с любой вкладки.
@@ -7055,7 +7398,7 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
     </div>
     <div class="nav-backdrop" id="nav-backdrop"></div>
     <div class="nav-drawer" id="nav-drawer">
-      <div class="nav-drawer-brand"><span class="brand-gem" aria-hidden="true"></span>ZalPOS${themeToggleHtml()}</div>
+      <div class="nav-drawer-brand"><span class="brand-gem" aria-hidden="true"></span><span class="nav-brand-word">ZalPOS</span>${navRailToggleHtml()}${themeToggleHtml()}</div>
       ${state.tenants.length > 1 ? `
         <label class="field"><span>Заведение</span>
           <select id="f-nav-tenant-pick">
@@ -7065,7 +7408,7 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
       ` : `<div class="nav-drawer-tenant">${esc(tenantName || '')}</div>`}
       ${DASHBOARD_NAV.map((t, i) => `
         ${t.group && t.group !== (DASHBOARD_NAV[i - 1] || {}).group ? `<div class="nav-group">${esc(t.group)}</div>` : ''}
-        <button class="nav-item${t.id === activeTab ? ' active' : ''} f-dash-tab" data-tab="${t.id}"${t.hint ? ` title="${esc(t.hint)}"` : ''}>
+        <button class="nav-item${t.id === activeTab ? ' active' : ''} f-dash-tab" data-tab="${t.id}" title="${esc(t.label)}${t.hint ? ` — ${esc(t.hint)}` : ''}">
           ${navIconHtml(t.icon, t.color)}
           <span class="nav-text"><span>${esc(t.label)}</span>${t.hint ? `<small>${esc(t.hint)}</small>` : ''}</span>
           ${t.id === 'billing' && showBillingDot ? '<span class="nav-dot"></span>' : ''}
@@ -7093,8 +7436,60 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
         ${navIconHtml('logout', '#475569')}<span>Выйти</span>
       </button>
     </div>
+    <nav class="tabbar" aria-label="Разделы">
+      ${TABBAR_TABS.map((id) => {
+        const t = DASHBOARD_NAV.find((x) => x.id === id);
+        return t ? `<button type="button" class="tabbar-item f-dash-tab${id === activeTab ? ' active' : ''}" data-tab="${id}"${id === activeTab ? ' aria-current="page"' : ''}>
+          ${navIconHtml(t.icon)}<span>${esc(t.label)}</span></button>` : '';
+      }).join('')}
+      <button type="button" class="tabbar-item${TABBAR_TABS.includes(activeTab) ? '' : ' active'}" id="f-nav-more" aria-label="Все разделы">
+        <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></svg></span><span>${TABBAR_TABS.includes(activeTab) ? 'Ещё' : esc(activeMeta?.label || 'Ещё')}</span></button>
+    </nav>
   `;
 }
+
+// Нижняя панель кабинета на телефоне: четыре частых раздела под большой
+// палец и «Ещё» — всё меню шторкой.
+const TABBAR_TABS = ['overview', 'stock', 'guests', 'delivery'];
+
+// Меню-«рельс» из значков: на планшете (720–1199 px) всегда, на компьютере —
+// если владелец свернул меню (запоминается на устройстве). Кнопка в шапке
+// меню: на планшете разворачивает меню поверх страницы, на компьютере —
+// сворачивает и разворачивает колонку.
+const NAV_RAIL_KEY = 'zalpos-nav-rail';
+function navRailToggleHtml() {
+  return `<button type="button" class="nav-rail-toggle" aria-label="Свернуть или развернуть меню" title="Свернуть или развернуть меню">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>`;
+}
+function applyNavRail() {
+  const w = window.innerWidth;
+  let pref = false;
+  try { pref = localStorage.getItem(NAV_RAIL_KEY) === '1'; } catch (_) {}
+  document.documentElement.classList.toggle('nav-rail', (w >= 720 && w < 1200) || (w >= 1200 && pref));
+}
+applyNavRail();
+window.addEventListener('resize', () => applyNavRail(), { passive: true });
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest?.('.nav-rail-toggle');
+  if (btn) {
+    const drawer = btn.closest('.nav-drawer');
+    const backdrop = drawer?.previousElementSibling?.classList.contains('nav-backdrop') ? drawer.previousElementSibling : null;
+    if (window.innerWidth >= 1200 && !drawer?.classList.contains('open')) {
+      let on = false;
+      try { on = localStorage.getItem(NAV_RAIL_KEY) !== '1'; localStorage.setItem(NAV_RAIL_KEY, on ? '1' : '0'); } catch (_) {}
+      applyNavRail();
+    } else {
+      const open = !drawer?.classList.contains('open');
+      drawer?.classList.toggle('open', open);
+      backdrop?.classList.toggle('open', open);
+    }
+    return;
+  }
+  if (e.target.closest?.('#f-nav-more')) {
+    $('nav-drawer')?.classList.add('open');
+    $('nav-backdrop')?.classList.add('open');
+  }
+});
 
 function watchDashboardData(tenantId) {
   const body = $('dash-body');
@@ -12404,7 +12799,7 @@ function adminNavHtml(activeTab) {
     </div>
     <div class="nav-backdrop" id="admin-nav-backdrop"></div>
     <div class="nav-drawer" id="admin-nav-drawer">
-      <div class="nav-drawer-brand"><span class="brand-gem" aria-hidden="true"></span>ZalPOS${themeToggleHtml()}</div>
+      <div class="nav-drawer-brand"><span class="brand-gem" aria-hidden="true"></span><span class="nav-brand-word">ZalPOS</span>${navRailToggleHtml()}${themeToggleHtml()}</div>
       <div class="nav-drawer-tenant">Панель платформы</div>
       ${ADMIN_NAV.map((t) => `
         <button class="nav-item${t.id === activeTab ? ' active' : ''} f-admin-tab" data-tab="${t.id}">

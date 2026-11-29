@@ -249,7 +249,7 @@ check('пререндер главной: первый экран — та же 
   // Иначе при загрузке «прыгает» кадр: копия для поисковиков сменяется живой
   // страницей другого вида (видео владельца 21.11.2026).
   const html = landingHtml();
-  for (const part of ['class="landing-nav"', 'class="landing-hero-lede"', 'class="landing-hero-points"', 'id="f-landing-hero-cta"', 'class="card landing-hero-card"', 'class="theme-toggle"', '<svg class="li"'])
+  for (const part of ['class="landing-nav"', 'class="landing-hero-lede"', 'class="hero-trust"', 'id="f-landing-hero-cta"', 'class="hero-stage"', 'class="theme-toggle"', '<svg class="li"'])
     assert.ok(html.includes(part), `в пререндере нет ${part} — разметка первого экрана в console.js разошлась с prerender-landing.mjs`);
   assert.ok(!html.includes('${'), 'в пререндере остались невычисленные ${…}');
   assert.ok(/Что умеет ZalPOS[\s\S]*feature-card/.test(html) && html.includes('Частые вопросы'), 'нет текста для поисковиков');
