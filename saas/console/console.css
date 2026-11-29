@@ -2520,7 +2520,7 @@ input:focus, select:focus, textarea:focus { box-shadow: var(--ring); }
 body.su-open { overflow: hidden; }
 @media (max-width: 559px) {
   .su-backdrop { align-items: flex-end; padding: 0; }
-  .su-card { width: 100%; border-radius: 24px 24px 0 0; padding: 26px 20px calc(20px + env(safe-area-inset-bottom)); transform: translateY(100%); }
+  .su-card { width: 100%; max-height: 100%; border-radius: 24px 24px 0 0; padding: 26px 20px calc(20px + env(safe-area-inset-bottom)); transform: translateY(100%); overscroll-behavior: contain; }
   .su-card::before { content: ''; position: absolute; left: 50%; top: 8px; width: 40px; height: 4px; margin-left: -20px; border-radius: 4px; background: var(--border-strong); }
 }
 

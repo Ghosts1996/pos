@@ -5617,6 +5617,20 @@ function screenLanding() {
   // первый экран остаётся чистым, а кнопка «Попробовать» с любого места
   // страницы открывает одно и то же окно, без прыжка в конец.
   const sheet = $('signup-sheet');
+  // Клавиатура телефона не сжимает страницу (Chrome на Android, Safari) и
+  // закрывала нижний лист с почтой — окно встаёт в видимую часть экрана,
+  // над клавиатурой, как окна кабинета (uiDialog).
+  const vv = window.visualViewport;
+  const fitSheet = () => {
+    if (!vv || !sheet || sheet.hidden) return;
+    if (!document.body.contains(sheet)) { vv.removeEventListener('resize', fitSheet); vv.removeEventListener('scroll', fitSheet); return; }
+    sheet.style.top = `${Math.max(0, vv.offsetTop)}px`;
+    sheet.style.height = `${vv.height}px`;
+    sheet.style.bottom = 'auto';
+    const a = document.activeElement;
+    if (a && sheet.contains(a) && a.matches('input,textarea')) a.scrollIntoView({ block: 'nearest' });
+  };
+  if (vv && sheet) { vv.addEventListener('resize', fitSheet); vv.addEventListener('scroll', fitSheet); }
   const closeSignup = () => {
     if (!sheet || sheet.hidden) return;
     sheet.classList.remove('open');
@@ -5626,6 +5640,7 @@ function screenLanding() {
   const scrollToEmail = () => {
     if (!sheet) return;
     sheet.hidden = false;
+    fitSheet();
     document.body.classList.add('su-open');
     requestAnimationFrame(() => sheet.classList.add('open'));
     setTimeout(() => $('f-landing-email')?.focus({ preventScroll: true }), 280);
