@@ -4220,7 +4220,7 @@ function supportChatForRoute() {
 
 function route() {
   // Ушли с главной — кнопка поддержки возвращается на своё место (bindLandingSticky).
-  document.body.classList.remove('l-sticky-shown');
+  document.body.classList.remove('l-sticky-shown', 'kd-inview');
   // Ссылка из письма открылась в уже открытой вкладке (сменился только хеш) —
   // разбирается она при запуске страницы.
   if (location.hash.startsWith('#/auth?')) {
@@ -4677,6 +4677,15 @@ function startFridayDemo() {
   const host = $('kassa-demo');
   if (!host) return;
   const showcase = host.closest('.landing-showcase') || document;
+  // На телефоне круглая кнопка поддержки стоит поверх нижней строки демо-кассы
+  // («Итого / Закрыть стол») — пока касса на экране, кнопку прячем.
+  if ('IntersectionObserver' in window) {
+    const seen = new IntersectionObserver(([e]) => {
+      if (!host.isConnected) { seen.disconnect(); document.body.classList.remove('kd-inview'); return; }
+      document.body.classList.toggle('kd-inview', e.isIntersecting);
+    }, { threshold: 0.25 });
+    seen.observe(host);
+  }
   const fmt = (n) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
   const bonusWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бонус' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'бонуса' : 'бонусов');
   const started = Date.now();
