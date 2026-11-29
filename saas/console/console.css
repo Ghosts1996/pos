@@ -2589,8 +2589,6 @@ body.su-open { overflow: hidden; }
   .tabbar-item.active { color: var(--text); background: var(--surface); box-shadow: var(--hl), 0 1px 2px rgba(29, 26, 22, .08); }
   :root[data-theme="dark"] .tabbar-item.active { background: var(--surface-2); }
   .tabbar-item.active .nav-icon .ac, .tabbar-item.active .nav-icon .ac-f { opacity: 1; }
-  .has-bottombar .dash-topbar .hamburger-btn { display: none; }
-  .has-bottombar .dash-topbar { padding-left: 18px; }
   body:has(.has-bottombar) .toast { bottom: calc(104px + env(safe-area-inset-bottom)); }
   body:has(.has-bottombar) .sc-root { bottom: calc(100px + env(safe-area-inset-bottom)); right: 16px; }
   .nav-drawer { width: 300px; border-radius: 0 24px 24px 0; padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
@@ -2682,4 +2680,16 @@ body.su-open { overflow: hidden; }
 .hdc-body > * { flex: none; }
 @media (max-width: 560px) {
   .hall-demo.check-open { aspect-ratio: auto; height: min(520px, 78vh); transition: height .3s var(--ease); }
+}
+
+/* Свёрнутое меню — значок и короткая подпись под ним, чтобы разделы не «пропадали». */
+@media (min-width: 720px) {
+  html.nav-rail .wrap.has-tabbar { padding-left: calc(88px + clamp(20px, 3vw, 40px)); }
+  html.nav-rail .nav-drawer:not(.open) { width: 88px; padding: 14px 6px; }
+  html.nav-rail .nav-drawer:not(.open) .nav-item { flex-direction: column; gap: 3px; min-height: 58px; padding: 6px 2px; }
+  html.nav-rail .nav-drawer:not(.open) .nav-text { display: flex !important; align-items: center; max-width: 100%; }
+  html.nav-rail .nav-drawer:not(.open) .nav-text > span { font-size: 10.5px; font-weight: 600; line-height: 1.15; text-align: center;
+    max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.nav-rail .nav-drawer:not(.open) .nav-text small { display: none; }
+  html.nav-rail .nav-drawer:not(.open) .nav-item.active::before { left: -6px; }
 }

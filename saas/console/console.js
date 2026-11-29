@@ -7615,8 +7615,8 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
         return t ? `<button type="button" class="tabbar-item f-dash-tab${id === activeTab ? ' active' : ''}" data-tab="${id}"${id === activeTab ? ' aria-current="page"' : ''}>
           ${navIconHtml(t.icon)}<span>${esc(t.label)}</span></button>` : '';
       }).join('')}
-      <button type="button" class="tabbar-item${TABBAR_TABS.includes(activeTab) ? '' : ' active'}" id="f-nav-more" aria-label="Все разделы">
-        <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></svg></span><span>Ещё</span></button>
+      <button type="button" class="tabbar-item${TABBAR_TABS.includes(activeTab) ? '' : ' active'}" id="f-nav-more" aria-label="Меню: все разделы">
+        <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></span><span>Меню</span></button>
     </nav>
   `;
 }
@@ -7674,7 +7674,7 @@ function startCabinetTour(force = false) {
     const viaMore = st.tab && targetOf(st)?.id === 'f-nav-more';
     card.innerHTML = `<div class="tour-step">${i + 1} из ${CABINET_TOUR.length}</div>
       <b class="tour-title">${esc(st.title)}</b>
-      <p class="tour-text">${esc(st.text)}${viaMore ? ' Раздел — в «Ещё» внизу.' : ''}</p>
+      <p class="tour-text">${esc(st.text)}${viaMore ? ' Раздел — в «Меню» внизу.' : ''}</p>
       <div class="tour-btns"><button type="button" class="btn btn-ghost" data-tour="skip">${i === CABINET_TOUR.length - 1 ? 'Закрыть' : 'Пропустить'}</button>
       <button type="button" class="btn btn-primary" data-tour="next">${st.go ? esc(st.go) : i === CABINET_TOUR.length - 1 ? 'Готово' : 'Дальше'}</button></div>`;
     const el = targetOf(st);
