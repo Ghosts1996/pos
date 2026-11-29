@@ -221,6 +221,17 @@ check('для ИИ: llms.txt, llms-full.txt, product.json и /podpiska/ — та
   const page = fs.readFileSync(path.join(out, 'podpiska', 'index.html'), 'utf8');
   assert.ok(page.includes('"SoftwareApplication"') && page.includes('<table>'), 'на /podpiska/ нет разметки или таблицы тарифов');
   assert.ok(fs.readFileSync(path.join(out, 'sitemap.xml'), 'utf8').includes('https://zalpos.ru/podpiska/</loc>'));
+  // Интеграции — по странице на каждую, с ответом «Да» в первой строке.
+  for (const slug of ['egais', 'chestnyy-znak', 'merkuriy', 'banki-i-ekvayring', 'yandex-eda-kuper', '1c-i-edo']) {
+    const html = fs.readFileSync(path.join(out, 'integracii', slug, 'index.html'), 'utf8');
+    assert.ok(/<p class="lead">Да[,.]/.test(html), `/integracii/${slug}/: нет прямого ответа «Да»`);
+    assert.ok(html.includes('"FAQPage"'), `/integracii/${slug}/: нет разметки FAQPage`);
+  }
+  assert.ok(full.includes('Есть ли в ZalPOS интеграция с ЕГАИС?'), 'в llms-full.txt нет ответов про интеграции');
+  const all = fs.readFileSync(path.join(out, 'vozmozhnosti', 'index.html'), 'utf8');
+  assert.ok((all.match(/<li><a href="\/guide\//g) || []).length >= 100, 'на /vozmozhnosti/ не все функции');
+  const map2 = fs.readFileSync(path.join(out, 'sitemap.xml'), 'utf8');
+  for (const u of ['/integracii/</loc>', '/integracii/egais/</loc>', '/vozmozhnosti/</loc>']) assert.ok(map2.includes(u), `нет в карте сайта: ${u}`);
   const robots = fs.readFileSync(path.join(SAAS, 'console', 'robots.txt'), 'utf8');
   assert.ok(/User-agent: GPTBot[\s\S]*Allow: \//.test(robots) && robots.includes('ClaudeBot'), 'ИИ-боты не пущены в robots.txt');
   fs.rmSync(out, { recursive: true, force: true });

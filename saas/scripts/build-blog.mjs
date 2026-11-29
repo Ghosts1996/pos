@@ -51,6 +51,7 @@ const ASSETS_DIR = path.join(SAAS, 'blog');
 const CONSOLE = path.join(SAAS, 'console');
 const GUIDE_MORE_DIR = path.join(SAAS, 'blog', 'guide-more');
 const LANDINGS_FILE = path.join(SAAS, 'blog', 'landings.js');
+const INTEGRATIONS_FILE = path.join(SAAS, 'blog', 'integrations.js');
 
 // ---------- даты ----------
 
@@ -277,7 +278,7 @@ ${body}
     <a class="foot-home" href="/">← На главную</a>
   </div>
   <nav class="foot-cols" aria-label="Разделы сайта">
-    <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
+    <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
     ${landingLinks() ? `<div><div class="foot-h">Для кого</div>${landingLinks()}</div>` : ''}
     <div><div class="foot-h">Документы</div><a href="/#/legal/offer">Оферта</a><a href="/#/legal/payment">Оплата и возврат</a><a href="/#/legal/privacy">Конфиденциальность</a><a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
     <div><div class="foot-h">Доверие</div><span>Персональные данные первично записываются на сервер в России (152-ФЗ)</span><span>Реквизиты исполнителя — в оферте, раздел 14</span></div>
@@ -394,6 +395,15 @@ export function readLandings(file = LANDINGS_FILE) {
   const ctx = { LANDINGS: null };
   vm.runInNewContext(src.replace(/^export const LANDINGS =/m, 'LANDINGS ='), ctx, { timeout: 1000 });
   return Array.isArray(ctx.LANDINGS) ? ctx.LANDINGS.filter((l) => l && /^[a-z0-9/-]+$/.test(l.slug || '')) : [];
+}
+
+/** Страницы интеграций — saas/blog/integrations.js. */
+export function readIntegrations(file = INTEGRATIONS_FILE) {
+  let src;
+  try { src = fs.readFileSync(file, 'utf8'); } catch (_) { return []; }
+  const ctx = { INTEGRATIONS: null };
+  vm.runInNewContext(src.replace(/^export const INTEGRATIONS =/m, 'INTEGRATIONS ='), ctx, { timeout: 1000 });
+  return Array.isArray(ctx.INTEGRATIONS) ? ctx.INTEGRATIONS.filter((x) => x && /^[a-z0-9-]+$/.test(x.slug || '')) : [];
 }
 
 /** Ссылки «Для кого» в подвале — одни и те же на всех страницах. */
@@ -639,6 +649,125 @@ ${cta}
       back: { href: '/', wide: 'На главную', narrow: 'Главная' },
     }), '0.9');
   }
+  // Интеграции — по странице на каждую, с прямым ответом «Да, есть»: так
+  // ИИ-помощники и поиск находят ответ на «есть ли у ZalPOS ЕГАИС».
+  const integrations = readIntegrations();
+  const artByTitle = new Map(arts.map((a) => [a.it.title, a]));
+  const intDir = path.join(out, 'integracii');
+  fs.rmSync(intDir, { recursive: true, force: true });
+  const intQ = (x) => `Есть ли в ${BRAND} интеграция с ${x.name}?`;
+  const intFaq = (list) => ldJson({
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: list.map((x) => ({ '@type': 'Question', name: intQ(x).replace(/[«»]/g, '"'), acceptedAnswer: { '@type': 'Answer', text: x.answer.replace(/[«»]/g, '"') } })),
+  });
+  if (integrations.length) {
+    const url = `${SITE}/integracii/`;
+    const body = `<nav class="crumbs"><a href="/">Главная</a> / Интеграции</nav>
+<article class="post">
+  <h1>Интеграции ${BRAND}</h1>
+  <div class="content">
+<p class="lead">С чем работает касса ${BRAND}: ЕГАИС, «Честный знак» и ТС ПИоТ, «Меркурий», онлайн-кассы АТОЛ и OrangeData, банки и СБП, Яндекс Еда и Купер, своя доставка, 1С, Диадок и СБИС, Telegram и MAX, телефония, оборудование, открытый API. Всё входит в подписку, подключает заведение само.</p>
+${integrations.map((x) => `<h2><a href="/integracii/${x.slug}/">${esc(x.name)}</a></h2>\n<p>${uiText(x.answer)}</p>`).join('\n')}
+  </div>
+</article>
+<aside class="cta">
+  <p>Пробный период — бесплатно, карта не нужна.</p>
+  <a class="btn" href="/">Подключить бесплатно</a>
+  <a class="btn btn-ghost" href="/podpiska/">Что входит в подписку</a>
+</aside>`;
+    page(out, 'integracii/index.html', url, layout({
+      title: `Интеграции ${BRAND}: ЕГАИС, Честный знак, банки, 1С, Яндекс Еда`,
+      description: `${BRAND} работает с ЕГАИС, «Честным знаком», «Меркурием», АТОЛ и OrangeData, банками и СБП, Яндекс Едой и Купером, 1С, Диадоком и СБИС, Telegram и MAX.`,
+      canonical: url,
+      body,
+      extraHead: intFaq(integrations),
+      back: { href: '/', wide: 'На главную', narrow: 'Главная' },
+    }), '0.9');
+  }
+  for (const x of integrations) {
+    const url = `${SITE}/integracii/${x.slug}/`;
+    const guideArts = (x.guide || []).map((t) => artByTitle.get(t)).filter(Boolean);
+    const video = guideArts.find((a) => a.it.scene);
+    const body = `<nav class="crumbs"><a href="/">Главная</a> / <a href="/integracii/">Интеграции</a> / ${esc(x.name)}</nav>
+<article class="post">
+  <h1>${typo(esc(x.h1))}</h1>
+  <div class="content">
+<p class="lead">${uiText(x.answer)}</p>
+<h2>Что умеет</h2>
+<ul>${(x.points || []).map((t) => `<li>${uiText(t)}</li>`).join('')}</ul>
+${video ? `<figure class="gx guide-video" data-scene="${esc(video.it.scene)}"></figure>\n<p class="guide-video-cap">Анимация: как это выглядит в ${BRAND}.</p>` : ''}
+${guideArts.map((a) => `<h2>${uiText(a.it.title)}</h2>
+${a.it.where ? `<p class="meta">Где: ${uiText(a.it.where)}</p>` : ''}
+${a.it.intro ? `<p>${uiText(a.it.intro)}</p>` : ''}
+${(a.it.steps || []).length ? `<ol>${a.it.steps.map((st) => `<li>${uiText(st)}</li>`).join('')}</ol>` : ''}
+<p><a href="/guide/${a.slug}/">Подробная инструкция: ${esc(a.it.title)}</a></p>`).join('\n')}
+<h2>Частый вопрос</h2>
+<h3>${esc(intQ(x))}</h3>
+<p>${uiText(x.answer)}</p>
+  </div>
+</article>
+<section class="related"><p class="block-title">Другие интеграции</p>${integrations.filter((y) => y !== x).map((y) => `
+  <a class="rel" href="/integracii/${y.slug}/"><span>${esc(y.name)}</span></a>`).join('')}
+</section>
+<aside class="cta">
+  <p>Интеграция входит в подписку ${BRAND}, без доплаты за модуль. Пробный период — бесплатно.</p>
+  <a class="btn" href="/">Подключить бесплатно</a>
+  <a class="btn btn-ghost" href="/podpiska/">Что входит в подписку</a>
+</aside>`;
+    page(out, `integracii/${x.slug}/index.html`, url, layout({
+      title: `${x.h1} — ${BRAND}`.replace(/ — ZalPOS$/, '').slice(0, 110),
+      description: x.answer.slice(0, 158).replace(/\s\S*$/, '') + '…',
+      canonical: url,
+      body,
+      extraHead: intFaq([x]) + ldJson({
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: BRAND, item: `${SITE}/` },
+          { '@type': 'ListItem', position: 2, name: 'Интеграции', item: `${SITE}/integracii/` },
+          { '@type': 'ListItem', position: 3, name: x.name, item: url },
+        ],
+      }) + (video ? GUIDE_VIDEO_HEAD : ''),
+      back: { href: '/integracii/', wide: 'Все интеграции', narrow: 'Интеграции' },
+    }), '0.8');
+  }
+
+  // Все возможности одним списком: каждая статья инструкции — строка с
+  // сутью и ссылкой. По этой странице видно весь функционал сразу.
+  {
+    const url = `${SITE}/vozmozhnosti/`;
+    fs.rmSync(path.join(out, 'vozmozhnosti'), { recursive: true, force: true });
+    const gist = (it) => {
+      const t = String(it.intro || (it.steps || [])[0] || '').replace(/\s+/g, ' ').trim();
+      const m = /^(.{40,260}?[.!?])(\s|$)/.exec(t);
+      return m ? m[1] : t.slice(0, 220);
+    };
+    const body = `<nav class="crumbs"><a href="/">Главная</a> / Все возможности</nav>
+<article class="post">
+  <h1>Все возможности ${BRAND}</h1>
+  <div class="content">
+<p class="lead">Полный список функций кассы, кабинета, приложения гостя и приложения курьера ${BRAND} — по разделам. Всё входит в подписку; у каждой строки есть подробная инструкция с анимацией.</p>
+${guide.map((sec) => `<h2>${esc(sec.title)}</h2>
+<ul>${arts.filter((a) => a.sec === sec).map((a) => `<li><a href="/guide/${a.slug}/"><b>${uiText(a.it.title)}</b></a>${gist(a.it) ? ` — ${uiText(gist(a.it))}` : ''}</li>`).join('')}</ul>`).join('\n')}
+<h2>Интеграции</h2>
+<ul>${integrations.map((x) => `<li><a href="/integracii/${x.slug}/"><b>${esc(x.name)}</b></a> — есть</li>`).join('')}</ul>
+  </div>
+</article>
+<aside class="cta">
+  <p>Пробный период — бесплатно, перенос меню и склада — тоже.</p>
+  <a class="btn" href="/">Подключить бесплатно</a>
+  <a class="btn btn-ghost" href="/podpiska/">Тарифы и что входит</a>
+</aside>`;
+    page(out, 'vozmozhnosti/index.html', url, layout({
+      title: `Все возможности ${BRAND}: касса, зал, склад, доставка, гости, интеграции`,
+      description: `Полный список функций ${BRAND} по разделам: зал и заказы, оплата и чеки 54-ФЗ, склад и ЕГАИС, доставка, лояльность, зарплата, отчёты, ИИ и интеграции.`,
+      canonical: url,
+      body,
+      back: { href: '/', wide: 'На главную', narrow: 'Главная' },
+    }), '0.9');
+  }
+
   // Что входит в подписку: страница, файлы для ИИ-помощников (llms.txt) и
   // product.json (из него главная берёт разметку SoftwareApplication).
   const facts = productFacts({
@@ -648,6 +777,7 @@ ${cta}
     guide,
     faq,
     today,
+    integrationPages: integrations,
   });
   fs.writeFileSync(path.join(out, 'llms.txt'), llmsTxt(facts));
   fs.writeFileSync(path.join(out, 'llms-full.txt'), llmsFullTxt(facts));

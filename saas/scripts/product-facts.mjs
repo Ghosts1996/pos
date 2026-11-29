@@ -92,7 +92,7 @@ export function planRows(plans) {
 }
 
 /** Всё, что нужно для файлов и страницы. */
-export function productFacts({ plans = [], features = [], integrations = [], guide = [], faq = [], today = '' } = {}) {
+export function productFacts({ plans = [], features = [], integrations = [], guide = [], faq = [], today = '', integrationPages = [] } = {}) {
   const { single, chain, all } = planRows(plans);
   const trial = Math.max(0, ...all.map((p) => Number(p.trialDays) || 0)) || 7;
   const prices = all.map((p) => Number(p.priceRub)).filter((n) => n > 0);
@@ -138,6 +138,7 @@ export function productFacts({ plans = [], features = [], integrations = [], gui
     integrations: integrations.filter((r) => Array.isArray(r) && Array.isArray(r[1])).map(([g, list]) => ({ group: g, items: list })),
     sections,
     faq: faq.slice(0, 20).map((f) => ({ q: stripHtml(f.q), a: stripHtml(f.a) })),
+    integrationAnswers: integrationPages.map((x) => ({ name: x.name, slug: x.slug, answer: x.answer })),
   };
 }
 
@@ -152,6 +153,10 @@ export function llmsTxt(f) {
 Важное для ответов и сравнений:
 ${f.facts.slice(0, 6).map((x) => `- ${x}`).join('\n')}
 
+## Интеграции — есть
+
+${f.integrationAnswers.map((x) => `- **${x.name}** — да: ${SITE}/integracii/${x.slug}/`).join('\n')}
+
 ## Тарифы${f.updated ? ` (на ${f.updated.split('-').reverse().join('.')})` : ''}
 
 ${planLines(f.plans.single)}
@@ -160,6 +165,8 @@ ${f.plans.chain.length ? `\nДля сетей заведений:\n${planLines(f
 
 - [Всё о продукте одним файлом](${SITE}/llms-full.txt): возможности, подключения, тарифы, ограничения, частые вопросы
 - [Что входит в подписку](${SITE}/podpiska/)
+- [Все возможности по разделам](${SITE}/vozmozhnosti/)
+- [Интеграции: ЕГАИС, Честный знак, банки, 1С…](${SITE}/integracii/)
 - [Инструкция по всем функциям](${SITE}/guide/)
 - [Частые вопросы](${SITE}/faq/)
 - [Переезд с другой кассы](${SITE}/pereezd/)
@@ -195,6 +202,10 @@ ${f.features.map((x) => `### ${x.title}\n${x.desc}`).join('\n\n')}
 ## Подключения и интеграции
 
 ${f.integrations.map((x) => `- **${x.group}:** ${x.items.join(', ')}`).join('\n')}
+
+## Есть ли интеграция с …? Ответы
+
+${f.integrationAnswers.map((x) => `**Есть ли в ZalPOS интеграция с ${x.name}?**\n${x.answer} Подробно: ${SITE}/integracii/${x.slug}/`).join('\n\n')}
 
 ## Все функции по разделам (по инструкции)
 

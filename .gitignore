@@ -37,6 +37,8 @@ saas/console/faq/
 saas/console/dlya/
 saas/console/pereezd/
 saas/console/podpiska/
+saas/console/integracii/
+saas/console/vozmozhnosti/
 saas/console/llms.txt
 saas/console/llms-full.txt
 saas/console/product.json

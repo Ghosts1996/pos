@@ -5158,7 +5158,7 @@ function screenLanding() {
           <dl class="int-lines">
             ${LANDING_INTEGRATIONS.map(([g, list]) => `<div><dt>${esc(g)}</dt><dd>${list.map((x) => `<span>${esc(x)}</span>`).join('')}</dd></div>`).join('')}
           </dl>
-          <p class="int-note">Каждое подключение заведение включает само&nbsp;— в&nbsp;кабинете или на&nbsp;кассе, без выезда специалиста.</p>
+          <p class="int-note">Каждое подключение заведение включает само&nbsp;— в&nbsp;кабинете или на&nbsp;кассе, без выезда специалиста. <a href="/integracii/">Подробно о&nbsp;каждой интеграции</a> · <a href="/vozmozhnosti/">все возможности</a></p>
         </div>
         <a class="l-more" href="#/guide"><span class="l-more-ico">${LI.play}</span><span><b>Посмотрите, как это выглядит в работе</b>
           <span>Обзор с анимацией: куда нажимать официанту, бармену и вам</span></span>${LI.arrow}</a>
@@ -5723,7 +5723,7 @@ function siteFooterHtml({ home = false, top: topHtml = '', extraDocs = '' } = {}
         </div>
         <nav class="l-footer-cols" aria-label="Разделы сайта">
           <div><div class="l-footer-h">Продукт</div>
-            <a href="/podpiska/">Что входит в подписку</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="#/status">Статус сервиса</a></div>
+            <a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="#/status">Статус сервиса</a></div>
           <div><div class="l-footer-h">Для кого</div>
             <a href="/dlya/kalyannoy/">Для кальянной</a><a href="/dlya/kofeyni/">Для кофейни</a><a href="/dlya/bara/">Для бара</a><a href="/dlya/restorana/">Для ресторана</a><a href="/dlya/dostavki/">Для доставки</a><a href="/pereezd/">Переезд на ZalPOS</a></div>
           <div><div class="l-footer-h">Документы</div>
