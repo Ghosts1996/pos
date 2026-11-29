@@ -3683,7 +3683,26 @@ function buildVersionOf(n) {
 }
 function buildJobLabel(j) {
   const base = BUILD_TYPE_LABELS[j.type] || j.type || 'Сборка';
-  return j.platform === 'windows' ? `${base} (Windows)` : base;
+  return j.platform === 'windows' ? `${base} (Windows)` : j.type === 'pos' ? `${base} (Android)` : base;
+}
+// «Сборка APK» в «Устройствах»: по строке на приложение — касса Android,
+// касса Windows, приложение гостя. Ночные обновления собирают Windows только
+// заведениям с Windows-кассой, поэтому её сборка бывает старше десятка
+// последних — раньше она пропадала из списка вместе с кнопкой «Скачать».
+// В строке — самая свежая сборка; если она ещё идёт или упала, ниже остаётся
+// прошлая готовая, чтобы было что скачать.
+function buildRowsOf(jobs, withGuest = true) {
+  const kinds = [['pos', 'android'], ['pos', 'windows'], ...(withGuest ? [['guest', 'android']] : [])];
+  const at = (j) => (j.createdAt && typeof j.createdAt.toMillis === 'function' ? j.createdAt.toMillis() : 0);
+  const rows = [];
+  for (const [type, platform] of kinds) {
+    const list = (jobs || []).filter((j) => j.type === type && (j.platform || 'android') === platform && j.status !== 'superseded')
+      .sort((a, b) => at(b) - at(a));
+    if (!list.length) { rows.push({ type, platform, missing: true }); continue; }
+    rows.push(list[0]);
+    if (list[0].status !== 'success') { const ok = list.find((j) => j.status === 'success'); if (ok) rows.push(ok); }
+  }
+  return rows;
 }
 const BILLING_PURPOSE_LABELS = {
   subscription: 'оплата тарифа', renewal: 'автопродление', chainLocation: 'новая точка сети',
@@ -4669,19 +4688,34 @@ const HALL_DEMO = {
   ],
   // Меню в чеке — фото из демо-меню (demo-menu/, авторы — #/demo-photos).
   menu: [
-    { id: 'lemonade', name: 'Лимонад манго', price: 390, img: 'lemonade' },
-    { id: 'pasta', name: 'Паста карбонара', price: 690, img: 'carbonara' },
-    { id: 'cake', name: 'Чизкейк', price: 350, img: 'cheesecake' },
-    { id: 'tea', name: 'Улун', price: 290, img: 'oolong' },
+    { id: 'pasta', cat: 'kitchen', name: 'Паста карбонара', price: 690, img: 'carbonara' },
+    { id: 'caesar', cat: 'kitchen', name: 'Цезарь', price: 520, img: 'caesar' },
+    { id: 'burger', cat: 'kitchen', name: 'Бургер', price: 610, img: 'burger' },
+    { id: 'khachapuri', cat: 'kitchen', name: 'Хачапури', price: 560, img: 'khachapuri' },
+    { id: 'ramen', cat: 'kitchen', name: 'Рамен', price: 590, img: 'ramen' },
+    { id: 'fries', cat: 'kitchen', name: 'Картофель фри', price: 290, img: 'fries' },
+    { id: 'lemonade', cat: 'bar', name: 'Лимонад манго', price: 390, img: 'lemonade' },
+    { id: 'latte', cat: 'bar', name: 'Латте', price: 260, img: 'latte' },
+    { id: 'tea', cat: 'bar', name: 'Улун', price: 290, img: 'oolong' },
+    { id: 'mors', cat: 'bar', name: 'Морс', price: 220, img: 'mors' },
+    { id: 'cola', cat: 'bar', name: 'Кола', price: 180, img: 'cola' },
+    { id: 'cake', cat: 'dessert', name: 'Чизкейк', price: 350, img: 'cheesecake' },
+    { id: 'fondant', cat: 'dessert', name: 'Фондан', price: 380, img: 'fondant' },
+    { id: 'syrniki', cat: 'dessert', name: 'Сырники', price: 410, img: 'syrniki' },
   ],
+  // Что уже заказано за занятыми столами и сколько они сидят (минуты).
+  start: {
+    bar: { min: 38, items: { lemonade: 2, latte: 2, cola: 1, cake: 1 } },
+    vip: { min: 125, items: { burger: 2, khachapuri: 2, ramen: 2, mors: 4, fondant: 2 } },
+    t1: { min: 72, items: { caesar: 1, pasta: 1, tea: 2, syrniki: 1 } },
+    t3: { min: 47, items: { lemonade: 1, pasta: 1, cake: 1 } },
+    t4: { min: 82, left: 8, items: { burger: 2, fries: 2, cola: 2 } },
+    t5: { booking: '21:30 · Анна, 4 гостя' },
+  },
 };
 
 // «Дозаказать» в телефоне гостя на витрине «Пятница, 21:00».
-const FRI_MENU = [
-  { id: 'tea', name: 'Улун', price: 290 },
-  { id: 'lemonade', name: 'Лимонад манго', price: 390 },
-  { id: 'cake', name: 'Чизкейк', price: 350 },
-];
+const FRI_MENU = ['tea', 'lemonade', 'cake', 'fondant'];
 
 const HALL_DEMO_ICONS = {
   plan: '<svg viewBox="0 0 24 24"><path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5 9 4Z"/><path d="M9 4v13M15 6.5v13"/></svg>',
@@ -4733,30 +4767,39 @@ function hallDemoHtml() {
             <b>${t.name}</b><span class="a">${t.a}</span><span class="b">${t.b}</span>
           </div>`).join('')}
       </div>
-      <div class="hd-check">
-        <div class="hdc-head"><b>Стол 2</b><span>Чек № 57 · Алина</span></div>
-        <div class="hdc-lines" id="hd-check-lines"><div class="hdc-empty">Добавьте позиции из меню</div></div>
-        <div class="hdc-menu">
-          ${HALL_DEMO.menu.map((m) => `
-            <div class="hdc-item" data-hd-item="${m.id}" role="button" tabindex="0">
-              <img src="/demo-menu/${m.img}.jpg" alt="" loading="lazy">
-              <span>${m.name}</span><b>${m.price.toLocaleString('ru-RU')} ₽</b>
-            </div>`).join('')}
+      <div class="hd-check" id="hd-check" role="dialog" aria-label="Чек стола">
+        <div class="hdc-head">
+          <div><b id="hdc-title">Стол</b><span id="hdc-sub"></span></div>
+          <button type="button" class="hdc-x" id="hdc-close" aria-label="Закрыть чек">×</button>
+        </div>
+        <div class="hdc-body">
+          <div class="hdc-lines" id="hd-check-lines"></div>
+          <div class="hdc-cats" role="group" aria-label="Разделы меню">
+            ${[['all', 'Всё'], ['kitchen', 'Кухня'], ['bar', 'Бар'], ['dessert', 'Десерты']].map(([k, t], i) => `<button type="button" class="hdc-cat${i ? '' : ' on'}" data-hd-cat="${k}">${t}</button>`).join('')}
+          </div>
+          <div class="hdc-menu">
+            ${HALL_DEMO.menu.map((m) => `
+              <button type="button" class="hdc-item" data-hd-item="${m.id}" data-cat="${m.cat}">
+                <img src="/demo-menu/${m.img}.jpg" alt="" loading="lazy">
+                <span>${m.name}</span><b>${m.price.toLocaleString('ru-RU')} ₽</b>
+              </button>`).join('')}
+          </div>
         </div>
         <div class="hdc-foot">
           <div class="hdc-total"><span>Итого</span><b id="hd-check-total">0 ₽</b></div>
-          <div class="hdc-save" id="hd-check-save" role="button" tabindex="0">Сохранить</div>
+          <div class="hdc-acts" id="hdc-acts"></div>
         </div>
       </div>
     </div>`;
 }
 
 let hallDemoTimers = [];
-// Витрина «Пятница, 21:00» — живая: посетитель сам жмёт «Позвать официанта»,
-// «Дозаказать» и «Оплатить по СБП» в телефоне гостя за столом 3, сажает
-// гостей за свободный стол и пробивает заказ. Схема зала, таймер сеанса,
-// бонусы гостя и выручка в телефоне владельца меняются сразу. Всё в памяти
-// страницы, на сервер ничего не уходит.
+// Витрина «Пятница, 21:00» — маленькая касса прямо на сайте: любой стол
+// открывает свой чек (позиции, меню по разделам, «Отправить», «Оплатить»
+// наличными, картой или по СБП), бронь сажают, на вызов подходят. Стол 3 —
+// тот же счёт, что в телефоне гостя: «Позвать официанта», «Дозаказать»,
+// «Оплатить по СБП». Выручка и лента событий — в телефоне владельца.
+// Всё в памяти страницы, на сервер ничего не уходит.
 function startHallDemo() {
   const box = $('hall-demo');
   if (!box) return;
@@ -4767,23 +4810,55 @@ function startHallDemo() {
   const fmt = (n) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
   const bonusWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бонус' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'бонуса' : 'бонусов');
   const at = (ms, fn) => hallDemoTimers.push(setTimeout(() => { if (document.body.contains(box)) fn(); }, ms));
-  const tables = new Map(HALL_DEMO.tables.map((t) => [t.id, { ...t }]));
-  const setTable = (id, st, a, b) => {
+  const MENU = new Map(HALL_DEMO.menu.map((m) => [m.id, m]));
+  const now = () => Date.now();
+  const mins = (t) => Math.max(0, Math.floor((now() - t.since) / 60000));
+  const ago = (m) => (m < 1 ? 'только что' : m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${String(m % 60).padStart(2, '0')} мин`);
+  const sumOf = (t) => [...t.items.entries()].reduce((a, [id, q]) => a + (MENU.get(id)?.price || 0) * q, 0);
+
+  // Состояние столов: позиции {id → количество}, сколько отправлено на кухню.
+  const tables = new Map();
+  const seed = (t) => {
+    const st = HALL_DEMO.start[t.id] || {};
+    const items = new Map(Object.entries(st.items || {}));
+    tables.set(t.id, {
+      id: t.id, name: t.name, seats: /мест/.test(t.a) ? t.a : 'свободен', booking: st.booking || '',
+      st: st.booking ? 'reserved' : items.size ? (st.left ? 'ending' : 'busy') : 'free',
+      since: now() - (st.min || 0) * 60000, until: st.left ? now() + st.left * 60000 : 0,
+      items, sent: new Map(items), calling: false, paid: false,
+    });
+  };
+  HALL_DEMO.tables.forEach(seed);
+
+  const labelOf = (t) => {
+    if (t.calling) return 'Зовёт';
+    if (t.st === 'free') return t.seats;
+    if (t.st === 'reserved') return `Бронь ${t.booking.split(' ·')[0]}`;
+    if (t.st === 'ending') { const left = Math.ceil((t.until - now()) / 60000); return left > 0 ? `через ${left} мин` : 'время вышло'; }
+    return ago(mins(t));
+  };
+  const draw = (id) => {
     const t = tables.get(id);
-    if (t) Object.assign(t, { st, a, b });
+    if (!t) return;
+    const st = t.calling ? 'call' : t.st;
     box.querySelectorAll(`[data-hd="${id}"]`).forEach((el) => {
       el.classList.remove('free', 'busy', 'ending', 'reserved', 'call');
       el.classList.add(st);
-      el.querySelector('.a').textContent = a;
-      el.querySelector('.b').textContent = b;
+      el.querySelector('.a').textContent = labelOf(t);
+      el.querySelector('.b').textContent = t.st === 'free' || t.st === 'reserved' ? '' : fmt(sumOf(t));
     });
-    const free = [...tables.values()].filter((x) => x.st === 'free').length;
-    const busy = [...tables.values()].filter((x) => x.st !== 'free' && x.st !== 'reserved').length;
+    const all = [...tables.values()];
+    const free = all.filter((x) => x.st === 'free').length;
+    const busy = all.filter((x) => x.st === 'busy' || x.st === 'ending').length;
     const q = (k) => showcase.querySelector(`[data-hd-count="${k}"]`);
     if (q('free')) q('free').textContent = free;
     if (q('busy')) q('busy').textContent = busy;
     if ($('fri-open')) $('fri-open').textContent = busy;
+    if (id === 't3') drawPhone();
+    if (id === openId) drawCheck();
   };
+  const drawAll = () => tables.forEach((_, id) => draw(id));
+
   // Касание — кружок, как в записи экрана.
   const tap = (el) => {
     const dot = tablet?.querySelector('.hd-tap');
@@ -4793,7 +4868,7 @@ function startHallDemo() {
     dot.style.top = `${r.top - p.top + r.height / 2}px`;
     dot.classList.remove('go'); void dot.offsetWidth; dot.classList.add('go');
     el.classList.add('pressed');
-    setTimeout(() => el.classList.remove('pressed'), 240);
+    setTimeout(() => el.classList.remove('pressed'), 220);
   };
   const viewBtn = (v) => tablet?.querySelector(`[data-hd-view="${v}"]`);
   const setView = (v) => {
@@ -4805,24 +4880,24 @@ function startHallDemo() {
   };
   ['plan', 'list'].forEach((v) => { const b = viewBtn(v); if (b) b.onclick = () => setView(v); });
 
-  // Лента событий в телефоне владельца.
-  const clock = () => { const d = new Date(); d.setHours(21, 0, 0, 0); d.setSeconds(d.getSeconds() + Math.floor((Date.now() - started) / 1000)); return d.toTimeString().slice(0, 5); };
-  const started = Date.now();
+  // Телефон владельца: выручка и лента.
+  const started = now();
+  const clock = () => { const d = new Date(); d.setHours(21, 0, 0, 0); d.setSeconds(d.getSeconds() + Math.floor((now() - started) / 1000)); return d.toTimeString().slice(0, 5); };
   const log = (text, kind = '') => {
     const el = $('fri-log');
     if (!el) return;
     el.querySelector('.fri-empty')?.remove();
     el.insertAdjacentHTML('afterbegin', `<div class="fri-ev ${kind}"><time>${clock()}</time><span>${esc(text)}</span></div>`);
-    while (el.children.length > 4) el.lastElementChild.remove();
+    while (el.children.length > 5) el.lastElementChild.remove();
   };
-  let revenue = 48320, checks = 37;
+  let revenue = 48320, checks = 37, bonus = 240;
   const revEl = $('fri-rev');
   const countTo = (to) => {
     const from = revenue; revenue = to;
     if (!revEl) return;
     const t0 = performance.now(), dur = 900;
-    const step = (now) => {
-      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    const step = (n) => {
+      const k = Math.min(1, (n - t0) / dur), e = 1 - Math.pow(1 - k, 3);
       revEl.textContent = fmt(from + (to - from) * e);
       if (k < 1 && document.body.contains(revEl)) requestAnimationFrame(step);
     };
@@ -4830,59 +4905,215 @@ function startHallDemo() {
     revEl.classList.remove('bump'); void revEl.offsetWidth; revEl.classList.add('bump');
   };
 
-  // Стол 3 — гость с приложением.
-  const START_BILL = [['Лимонад манго', 390], ['Паста карбонара', 690], ['Чизкейк', 350]];
-  let bill = [], paid = false, calling = false, bonus = 240;
-  let elapsed = 47 * 60;
-  const sum = () => bill.reduce((a, [, p]) => a + p, 0);
-  const drawBill = () => {
-    const b = $('fri-bill');
-    if (b) b.innerHTML = bill.map(([n, p], i) => `<div${i === bill.length - 1 && bill.length > 3 ? ' class="new"' : ''}><span>${esc(n)}</span><span>${fmt(p)}</span></div>`).join('')
-      + `<div class="mp-total"><span>${paid ? 'Оплачено' : 'Итого'}</span><span>${fmt(sum())}</span></div>`;
-    if ($('fri-bonus')) $('fri-bonus').textContent = `Ваши бонусы: ${bonus}`;
+  // Общие действия со столом — их зовут и касса, и телефон гостя.
+  const addItem = (id, itemId, from = 'касса') => {
+    const t = tables.get(id), m = MENU.get(itemId);
+    if (!t || !m || t.paid) return;
+    if (t.st === 'free' || t.st === 'reserved') { t.st = 'busy'; t.since = now(); t.booking = ''; }
+    t.items.set(itemId, (t.items.get(itemId) || 0) + 1);
+    if (from === 'гость') { t.sent.set(itemId, (t.sent.get(itemId) || 0) + 1); log(`${t.name} дозаказал: ${m.name} → ${m.cat === 'kitchen' ? 'кухня' : 'бар'}`); }
+    draw(id);
   };
-  const state = (html) => { const s = $('fri-state'); if (s) s.innerHTML = html; };
-  const btns = () => [...(showcase.querySelectorAll?.('[data-fri]') || [])];
-  const drawTimer = () => {
-    const m = Math.floor(elapsed / 60), s = elapsed % 60;
-    const t = $('fri-timer'); if (t) t.textContent = `${m}:${String(s).padStart(2, '0')}`;
-    const bar = $('fri-bar'); if (bar) bar.style.width = `${Math.min(100, elapsed / 54)}%`;
+  const removeItem = (id, itemId) => {
+    const t = tables.get(id);
+    const q = t?.items.get(itemId) || 0;
+    if (!q) return;
+    const sentQ = t.sent.get(itemId) || 0;
+    if (q - 1 < sentQ) { t.sent.set(itemId, q - 1); log(`Отмена позиции: ${MENU.get(itemId).name} · ${t.name}`, 'warn'); }
+    if (q > 1) t.items.set(itemId, q - 1); else t.items.delete(itemId);
+    draw(id);
   };
-  const t3Label = () => (calling ? 'Зовёт' : `${Math.floor(elapsed / 60)} мин`);
-  const seatT3 = () => {
-    bill = START_BILL.map((x) => [...x]); paid = false; calling = false; elapsed = 47 * 60;
-    $('fri-phone')?.classList.remove('is-paid');
-    btns().forEach((b) => { b.disabled = false; });
-    const pay = showcase.querySelector('[data-fri="pay"]'); if (pay) pay.textContent = 'Оплатить по СБП';
-    const menu = $('fri-menu'); if (menu) menu.hidden = true;
-    state('');
-    drawBill(); drawTimer();
-    setTable('t3', 'busy', t3Label(), fmt(sum()));
+  const sendOrder = (id) => {
+    const t = tables.get(id);
+    let kitchen = 0, bar = 0;
+    t.items.forEach((q, itemId) => {
+      const extra = q - (t.sent.get(itemId) || 0);
+      if (extra > 0) { if (MENU.get(itemId).cat === 'kitchen') kitchen += extra; else bar += extra; }
+    });
+    t.sent = new Map(t.items);
+    if (kitchen || bar) log(`${t.name}: ${[kitchen && `кухня ${kitchen}`, bar && `бар ${bar}`].filter(Boolean).join(', ')} поз. → бегунки`);
+    if (!t.items.size && t.st === 'busy') { t.st = 'free'; draw(id); }
   };
-  const tick = setInterval(() => {
-    if (!document.body.contains(box)) { clearInterval(tick); return; }
-    if (paid) return;
-    elapsed += 1; drawTimer();
-    if (elapsed % 60 === 0 && !calling) setTable('t3', 'busy', t3Label(), fmt(sum()));
-  }, 1000);
+  const payTable = (id, method) => {
+    const t = tables.get(id);
+    const total = sumOf(t);
+    if (!total) return;
+    sendOrder(id);
+    checks += 1;
+    if ($('fri-checks')) $('fri-checks').textContent = checks;
+    countTo(revenue + total);
+    log(`${t.name} оплатил ${method} · ${fmt(total)}`, 'ok');
+    if (id === 't3') {
+      const plus = Math.floor(total * 0.05);
+      bonus += plus;
+      t.paid = true; t.paidTotal = total; t.paidPlus = plus;
+      log(`Гостю начислено ${plus} ${bonusWord(plus)}`, 'ok');
+    }
+    t.lastTotal = total; t.lastMethod = method;
+    t.items = new Map(); t.sent = new Map(); t.calling = false; t.st = 'free'; t.until = 0;
+    draw(id);
+  };
 
+  // ---- Чек стола на планшете ----
+  let openId = null, payStep = false, cat = 'all', doneMsg = '';
+  const check = $('hd-check');
+  const drawCheck = () => {
+    const t = tables.get(openId);
+    if (!t || !check) return;
+    $('hdc-title').textContent = t.name;
+    $('hdc-sub').textContent = doneMsg ? 'Чек закрыт'
+      : t.st === 'reserved' ? `Бронь ${t.booking}`
+        : t.st === 'free' && !t.items.size ? `${t.seats} · свободен`
+          : `${t.id === 't3' ? 'Гость с приложением' : 'Официант Анна'} · ${labelOf(t).toLowerCase()}`;
+    const lines = $('hd-check-lines');
+    if (doneMsg) {
+      lines.innerHTML = `<div class="hdc-done">${LI.check}<b>${esc(doneMsg)}</b><span>Стол свободен</span></div>`;
+    } else if (!t.items.size) {
+      lines.innerHTML = `<div class="hdc-empty">${t.st === 'reserved' ? 'Гости по брони ещё не пришли' : 'Выберите блюда в меню ниже'}</div>`;
+    } else {
+      lines.innerHTML = [...t.items.entries()].map(([itemId, q]) => {
+        const m = MENU.get(itemId), fresh = q > (t.sent.get(itemId) || 0);
+        return `<div class="hdc-line${fresh ? ' fresh' : ''}"><span>${esc(m.name)}${q > 1 ? ` <i>×${q}</i>` : ''}</span><b>${fmt(m.price * q)}</b>
+          <button type="button" class="hdc-minus" data-hd-rm="${itemId}" aria-label="Убрать ${esc(m.name)}">−</button></div>`;
+      }).join('');
+    }
+    const total = $('hd-check-total');
+    if (total) total.textContent = fmt(doneMsg ? t.lastTotal || 0 : sumOf(t));
+    const acts = $('hdc-acts');
+    const fresh = [...t.items.entries()].some(([itemId, q]) => q > (t.sent.get(itemId) || 0));
+    if (doneMsg) acts.innerHTML = '';
+    else if (t.st === 'reserved') acts.innerHTML = '<button type="button" class="hdc-btn main" data-hd-act="seat">Гости пришли — посадить</button>';
+    else if (payStep) acts.innerHTML = `<div class="hdc-pay">${['Наличными', 'Картой', 'По СБП'].map((x) => `<button type="button" class="hdc-btn" data-hd-pay="${x}">${x}</button>`).join('')}</div>
+      <button type="button" class="hdc-btn ghost" data-hd-act="back">Назад к чеку</button>`;
+    else acts.innerHTML = `${t.calling ? '<button type="button" class="hdc-btn warn" data-hd-act="answer">Подошёл к гостю</button>' : ''}
+      <div class="hdc-row"><button type="button" class="hdc-btn ghost" data-hd-act="send"${fresh ? '' : ' disabled'}>${fresh ? 'На кухню' : 'Отправлено'}</button>
+      <button type="button" class="hdc-btn main" data-hd-act="pay"${t.items.size ? '' : ' disabled'}>Оплатить</button></div>`;
+    check.classList.toggle('done', !!doneMsg);
+  };
+  const openCheck = (id) => {
+    openId = id; payStep = false; doneMsg = '';
+    cat = 'all';
+    check.querySelectorAll('[data-hd-cat]').forEach((b) => b.classList.toggle('on', b.dataset.hdCat === 'all'));
+    check.querySelectorAll('.hdc-item').forEach((it) => { it.hidden = false; });
+    const body = check.querySelector('.hdc-body'); if (body) body.scrollTop = 0;
+    box.classList.add('check-open');
+    drawCheck();
+  };
+  const closeCheck = () => {
+    const t = tables.get(openId);
+    if (t && !doneMsg) {
+      sendOrder(openId);
+      if (t.st === 'busy' && !t.items.size) t.st = 'free';
+      draw(openId);
+    }
+    openId = null; doneMsg = '';
+    box.classList.remove('check-open');
+  };
+  $('hdc-close').onclick = closeCheck;
+  check?.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-hd-rm]');
+    if (rm) { removeItem(openId, rm.dataset.hdRm); return; }
+    const c = e.target.closest('[data-hd-cat]');
+    if (c) {
+      cat = c.dataset.hdCat;
+      check.querySelectorAll('[data-hd-cat]').forEach((b) => b.classList.toggle('on', b === c));
+      check.querySelectorAll('.hdc-item').forEach((it) => { it.hidden = cat !== 'all' && it.dataset.cat !== cat; });
+      return;
+    }
+    const it = e.target.closest('[data-hd-item]');
+    if (it && openId && !doneMsg) {
+      tap(it);
+      payStep = false;
+      addItem(openId, it.dataset.hdItem);
+      const tot = $('hd-check-total');
+      if (tot) { tot.classList.remove('bump'); void tot.offsetWidth; tot.classList.add('bump'); }
+      return;
+    }
+    const pay = e.target.closest('[data-hd-pay]');
+    if (pay) {
+      tap(pay);
+      const method = { 'Наличными': 'наличными', 'Картой': 'картой', 'По СБП': 'по СБП' }[pay.dataset.hdPay];
+      const id = openId;
+      payTable(id, method);
+      doneMsg = `Оплачено ${method} · ${fmt(tables.get(id).lastTotal)}`;
+      drawCheck();
+      at(1600, () => { if (openId === id && doneMsg) { openId = null; doneMsg = ''; box.classList.remove('check-open'); } });
+      return;
+    }
+    const act = e.target.closest('[data-hd-act]');
+    if (!act || act.disabled) return;
+    tap(act);
+    const t = tables.get(openId);
+    const a = act.dataset.hdAct;
+    if (a === 'seat') { t.st = 'busy'; t.since = now(); log(`${t.name}: гости по брони сели`); draw(openId); }
+    else if (a === 'send') { sendOrder(openId); drawCheck(); }
+    else if (a === 'pay') { payStep = true; drawCheck(); }
+    else if (a === 'back') { payStep = false; drawCheck(); }
+    else if (a === 'answer') { answerCall(); }
+  });
+
+  // Схема и список: любой стол открывает свой чек.
+  box.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-hd]');
+    if (!el || box.classList.contains('check-open')) return;
+    tap(el);
+    openCheck(el.dataset.hd);
+  });
+  box.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-hd]')) { e.preventDefault(); e.target.click(); }
+    if (e.key === 'Escape' && openId) closeCheck();
+  });
+
+  // ---- Телефон гостя за столом 3 ----
+  const t3 = () => tables.get('t3');
+  const btns = () => [...(showcase.querySelectorAll?.('[data-fri]') || [])];
+  const state = (html) => { const s = $('fri-state'); if (s) s.innerHTML = html; };
+  const drawPhone = () => {
+    const t = t3();
+    if (!t) return;
+    const b = $('fri-bill');
+    const rows = [...t.items.entries()].map(([id, q]) => `<div><span>${esc(MENU.get(id).name)}${q > 1 ? ` ×${q}` : ''}</span><span>${fmt(MENU.get(id).price * q)}</span></div>`).join('');
+    if (b) b.innerHTML = t.paid ? `<div class="mp-total"><span>Оплачено</span><span>${fmt(t.paidTotal)}</span></div>`
+      : t.st === 'free' ? '<div><span>Стол свободен</span><span></span></div>'
+        : rows + `<div class="mp-total"><span>Итого</span><span>${fmt(sumOf(t))}</span></div>`;
+    if ($('fri-bonus')) $('fri-bonus').textContent = `Ваши бонусы: ${bonus}`;
+    const done = t.paid || t.st === 'free';
+    $('fri-phone')?.classList.toggle('is-paid', done);
+    btns().forEach((x) => {
+      x.disabled = done || (x.dataset.fri === 'call' && t.calling);
+      if (done) x.classList.remove('on');
+    });
+    const pay = showcase.querySelector('[data-fri="pay"]');
+    if (pay && !pay.dataset.busy) pay.textContent = done ? (t.paid ? 'Оплачено' : 'Стол закрыт') : 'Оплатить по СБП';
+    if (done) {
+      const menu = $('fri-menu'); if (menu) menu.hidden = true;
+      if (!$('fri-again')) {
+        state(`${t.paid ? `<span class="fri-pill ok">Оплачено · +${t.paidPlus} ${bonusWord(t.paidPlus)}</span>` : `<span class="fri-pill ok">Счёт закрыт на кассе</span>`}<button type="button" class="fri-again" id="fri-again">Посадить гостей снова</button>`);
+        $('fri-again').onclick = () => { seed(HALL_DEMO.tables.find((x) => x.id === 't3')); t3().since = now(); state(''); log('За стол 3 сели гости'); draw('t3'); };
+      }
+    } else if ($('fri-again')) state('');
+  };
+  const answerCall = () => {
+    const t = t3();
+    if (!t.calling) return;
+    t.calling = false;
+    const b = showcase.querySelector('[data-fri="call"]'); if (b) b.classList.remove('on');
+    state('<span class="fri-pill ok">Анна подошла к столу</span>');
+    at(2200, () => { if (!t3().paid && t3().st !== 'free' && !$('fri-again')) state(''); });
+    draw('t3');
+  };
   showcase.querySelectorAll?.('[data-fri]').forEach((b) => {
     b.onclick = () => {
-      if (paid) return;
+      const t = t3();
+      if (t.paid || t.st === 'free') return;
       const act = b.dataset.fri;
       if (act === 'call') {
-        if (calling) return;
-        calling = true; b.disabled = true;
-        b.classList.add('on');
-        setTable('t3', 'call', 'Зовёт', fmt(sum()));
-        state('<span class="fri-pill">Официант получил вызов</span>');
+        if (t.calling) return;
+        t.calling = true; b.classList.add('on');
+        state('<span class="fri-pill">Вызов на кассе и у официанта</span>');
         log('Стол 3 зовёт официанта', 'call');
-        at(2600, () => {
-          calling = false; b.disabled = false; b.classList.remove('on');
-          setTable('t3', 'busy', t3Label(), fmt(sum()));
-          state('<span class="fri-pill ok">Анна подошла к столу</span>');
-          at(2200, () => { if (!paid) state(''); });
-        });
+        draw('t3');
+        at(4000, answerCall);
       } else if (act === 'order') {
         const menu = $('fri-menu');
         if (menu) menu.hidden = !menu.hidden;
@@ -4890,99 +5121,35 @@ function startHallDemo() {
       } else if (act === 'pay') {
         btns().forEach((x) => { x.disabled = true; x.classList.remove('on'); });
         const menu = $('fri-menu'); if (menu) menu.hidden = true;
+        b.dataset.busy = '1';
         b.textContent = 'Открываем банк…';
         state('<span class="fri-qr" aria-hidden="true"></span><span class="fri-pill">СБП · подтвердите в&nbsp;банке</span>');
-        at(1300, () => {
-          paid = true;
-          const total = sum(), plus = Math.floor(total * 0.05);
-          bonus += plus;
-          $('fri-phone')?.classList.add('is-paid');
-          b.textContent = 'Оплачено';
-          state(`<span class="fri-pill ok">Оплачено · +${plus} ${bonusWord(plus)}</span><button type="button" class="fri-again" id="fri-again">Посадить гостей снова</button>`);
-          drawBill();
-          setTable('t3', 'free', '6 мест', '');
-          checks += 1;
-          if ($('fri-checks')) $('fri-checks').textContent = checks;
-          countTo(revenue + total);
-          log(`Стол 3 оплатил по СБП · ${fmt(total)}`, 'ok');
-          log(`Гостю начислено ${plus} ${bonusWord(plus)}`, 'ok');
-          const again = $('fri-again'); if (again) again.onclick = () => { seatT3(); log('За стол 3 сели гости'); };
-        });
+        at(1300, () => { delete b.dataset.busy; state(''); payTable('t3', 'по СБП'); });
       }
     };
   });
   showcase.querySelectorAll?.('[data-fri-add]').forEach((b) => {
     b.onclick = () => {
-      if (paid) return;
-      const m = FRI_MENU.find((x) => x.id === b.dataset.friAdd);
-      if (!m) return;
-      bill.push([m.name, m.price]);
-      drawBill();
-      setTable('t3', calling ? 'call' : 'busy', t3Label(), fmt(sum()));
       b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 200);
-      log(`Стол 3 дозаказал: ${m.name} → бар`);
+      addItem('t3', b.dataset.friAdd, 'гость');
     };
   });
-
-  // Свободный стол: посадить гостей и пробить заказ через чек кассы.
-  let checkFor = null, checkSum = 0;
-  const lines = () => $('hd-check-lines');
-  const resetCheck = () => {
-    checkSum = 0;
-    box.classList.remove('check-open');
-    if (lines()) lines().innerHTML = '<div class="hdc-empty">Добавьте позиции из меню</div>';
-    const total = $('hd-check-total'); if (total) total.textContent = '0 ₽';
+  const drawTimer = () => {
+    const t = t3();
+    const sec = t.paid || t.st === 'free' ? 0 : Math.floor((now() - t.since) / 1000);
+    const tm = $('fri-timer'); if (tm) tm.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    const bar = $('fri-bar'); if (bar) bar.style.width = `${Math.min(100, sec / 54)}%`;
   };
-  const openCheck = (id) => {
-    const t = tables.get(id);
-    if (!t) return;
-    checkFor = id;
-    resetCheck();
-    const head = box.querySelector('.hdc-head');
-    if (head) head.innerHTML = `<b>${esc(t.name)}</b><span>Новый чек · официант Анна</span>`;
-    setTable(id, 'busy', 'только что', '0 ₽');
-    box.classList.add('check-open');
-  };
-  box.querySelectorAll('[data-hd]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const id = el.dataset.hd, t = tables.get(id);
-      tap(el);
-      if (!t || box.classList.contains('check-open')) return;
-      if (id === 't3') { $('fri-phone')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
-      if (t.st === 'free') openCheck(id);
-    });
-  });
-  box.querySelectorAll('[data-hd-item]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const m = HALL_DEMO.menu.find((x) => x.id === el.dataset.hdItem);
-      const l = lines();
-      if (!m || !l || !checkFor) return;
-      tap(el);
-      l.querySelector('.hdc-empty')?.remove();
-      l.insertAdjacentHTML('beforeend', `<div class="hdc-line"><span>${esc(m.name)}</span><b>${fmt(m.price)}</b></div>`);
-      checkSum += m.price;
-      const total = $('hd-check-total');
-      if (total) { total.textContent = fmt(checkSum); total.classList.remove('bump'); void total.offsetWidth; total.classList.add('bump'); }
-    });
-  });
-  const save = $('hd-check-save');
-  if (save) {
-    save.addEventListener('click', () => {
-      if (!checkFor) return;
-      tap(save);
-      const t = tables.get(checkFor);
-      setTable(checkFor, 'busy', '1 мин', checkSum ? fmt(checkSum) : '0 ₽');
-      log(checkSum ? `${t.name}: заказ ${fmt(checkSum)} → кухня и бар` : `За ${t.name.toLowerCase()} сели гости`);
-      checkFor = null;
-      box.classList.remove('check-open');
-    });
-  }
+  let lastMin = -1;
+  const tick = setInterval(() => {
+    if (!document.body.contains(box)) { clearInterval(tick); return; }
+    drawTimer();
+    const m = Math.floor(now() / 60000);
+    if (m !== lastMin) { lastMin = m; drawAll(); }
+  }, 1000);
 
-  box.addEventListener('keydown', (e) => {
-    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"]')) { e.preventDefault(); e.target.click(); }
-  });
   if ($('fri-log')) $('fri-log').innerHTML = '<div class="fri-empty">Здесь появятся вызовы, заказы и оплаты</div>';
-  seatT3();
+  drawAll(); drawTimer();
   // Схема «рисуется», когда её впервые видно; без анимаций — сразу готова.
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
     box.classList.add('static');
@@ -5304,8 +5471,8 @@ function screenLanding() {
       <div class="landing-inner">
         <div class="l-head l-head-row">
           <h2 class="landing-h2">Пятница, 21:00. Полная посадка</h2>
-          <p class="landing-h2-sub">Это живая касса, а&nbsp;не&nbsp;картинка. Нажмите кнопки в&nbsp;телефоне гостя за&nbsp;третьим столом или
-          свободный стол на&nbsp;схеме&nbsp;— и&nbsp;посмотрите, что увидят официант и&nbsp;владелец.</p>
+          <p class="landing-h2-sub">Это живая касса, а&nbsp;не&nbsp;картинка. Нажмите любой стол на&nbsp;схеме или кнопки в&nbsp;телефоне
+          гостя за&nbsp;третьим столом&nbsp;— и&nbsp;посмотрите, что увидят официант и&nbsp;владелец.</p>
         </div>
         <div class="fri">
           <div class="mock-tablet">
@@ -5333,7 +5500,7 @@ function screenLanding() {
                 <button type="button" class="mp-btn mp-pay" data-fri="pay">Оплатить по&nbsp;СБП</button>
               </div>
               <div class="fri-menu" id="fri-menu" hidden>
-                ${FRI_MENU.map((m) => `<button type="button" class="fri-add" data-fri-add="${m.id}"><span>${esc(m.name)}</span><b>+${m.price.toLocaleString('ru-RU')} ₽</b></button>`).join('')}
+                ${FRI_MENU.map((id) => HALL_DEMO.menu.find((x) => x.id === id)).map((m) => `<button type="button" class="fri-add" data-fri-add="${m.id}"><span>${esc(m.name)}</span><b>+${m.price.toLocaleString('ru-RU')} ₽</b></button>`).join('')}
               </div>
               <div class="mp-bill" id="fri-bill"></div>
               <div class="mp-bonus" id="fri-bonus"></div>
@@ -5346,7 +5513,7 @@ function screenLanding() {
             </div>
           </div>
         </div>
-        <p class="fri-hint">Нажмите на&nbsp;свободный стол, чтобы посадить гостей и&nbsp;пробить заказ. Полная касса с&nbsp;неделей истории&nbsp;—
+        <p class="fri-hint">Нажмите любой стол: откроется его чек&nbsp;— добавьте блюда из&nbsp;меню, отправьте на&nbsp;кухню, оплатите наличными, картой или по&nbsp;СБП. Бронь можно посадить. Полная касса с&nbsp;неделей истории&nbsp;—
           <button type="button" class="btn-link" id="f-fri-demo">скачать демо</button>.</p>
       </div>
     </section>
@@ -7260,6 +7427,12 @@ const FAQ_ITEMS = [
 
 function screenDashboard() {
   screenEl().classList.add('has-tabbar', 'has-bottombar');
+  // Подсказки при первом входе — когда меню кабинета уже на экране.
+  let tourTries = 0;
+  const tourWait = setInterval(() => {
+    if (++tourTries > 40 || !document.querySelector('#dash-body')) { clearInterval(tourWait); return; }
+    if (document.querySelector('.nav-drawer .nav-item[data-tab="devices"]')) { clearInterval(tourWait); setTimeout(() => startCabinetTour(false), 700); }
+  }, 250);
   markScreen();
   rememberVenue();
   // Переключатель заведения — в боковом меню, доступен с любой вкладки.
@@ -7443,14 +7616,111 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
           ${navIconHtml(t.icon)}<span>${esc(t.label)}</span></button>` : '';
       }).join('')}
       <button type="button" class="tabbar-item${TABBAR_TABS.includes(activeTab) ? '' : ' active'}" id="f-nav-more" aria-label="Все разделы">
-        <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></svg></span><span>${TABBAR_TABS.includes(activeTab) ? 'Ещё' : esc(activeMeta?.label || 'Ещё')}</span></button>
+        <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></svg></span><span>Ещё</span></button>
     </nav>
   `;
 }
 
 // Нижняя панель кабинета на телефоне: четыре частых раздела под большой
 // палец и «Ещё» — всё меню шторкой.
-const TABBAR_TABS = ['overview', 'stock', 'guests', 'delivery'];
+const TABBAR_TABS = ['overview', 'stock', 'guests', 'devices'];
+
+// Подсказки при первом входе в кабинет: подсвечивают кнопку и коротко
+// объясняют, с чего начать — «Устройства», «Собрать APK», где скачать кассу
+// для Android и Windows и приложение гостя, команда и брендинг. Один раз на
+// человека (память браузера), снова — Профиль → «Показать подсказки».
+// Ничего не блокируют: страница под ними нажимается как обычно.
+const TOUR_KEY = () => `zalpos-tour:${state.uid || ''}`;
+const CABINET_TOUR = [
+  { tab: 'devices', title: 'Начните с «Устройств»',
+    text: 'Здесь собираются ваши приложения: касса для Android-планшета, касса для Windows и приложение гостя с вашим логотипом.',
+    go: 'Открыть «Устройства»' },
+  { target: '#f-request-build', title: 'Соберите приложения',
+    text: 'Одна кнопка «Собрать APK» — сразу три приложения. Сборка идёт около 15 минут, кабинет можно закрыть: она не прервётся.' },
+  { target: '.build-row', title: 'Скачайте и установите',
+    text: '«Касса (Android)» — на планшет или телефон, «Касса (Windows)» — установщик для компьютера, приложение гостя — для гостей. Касса сама подключится к заведению, коды вводить не нужно.' },
+  { tab: 'team', title: 'Добавьте команду',
+    text: 'Сотрудники входят в кассу по PIN-коду. Добавьте их здесь — число сотрудников не ограничено.', go: 'Открыть «Команду»' },
+  { tab: 'branding', title: 'Логотип и цвета',
+    text: 'Название, логотип и цвета попадут в приложение гостя и на QR-наклейки для столов. После смены логотипа соберите приложения заново.', go: 'Открыть «Брендинг»' },
+];
+let tourStop = null;
+function startCabinetTour(force = false) {
+  if (tourStop) tourStop();
+  try { if (!force && localStorage.getItem(TOUR_KEY())) return; } catch (_) { return; }
+  let i = 0, timer = null, waited = 0;
+  const root = document.createElement('div');
+  root.className = 'tour';
+  root.innerHTML = '<div class="tour-hole"></div><div class="tour-card" role="dialog" aria-live="polite"></div>';
+  document.body.appendChild(root);
+  const hole = root.firstElementChild, card = root.lastElementChild;
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const targetOf = (st) => {
+    const sels = st.tab
+      ? [`.tabbar-item[data-tab="${st.tab}"]`, `.nav-drawer .nav-item[data-tab="${st.tab}"]`, '#f-nav-more']
+      : [st.target];
+    for (const sel of sels) for (const el of document.querySelectorAll(sel)) if (visible(el)) return el;
+    return null;
+  };
+  const finish = () => {
+    try { localStorage.setItem(TOUR_KEY(), 'done'); } catch (_) {}
+    stop();
+  };
+  const stop = () => { clearInterval(timer); root.remove(); window.removeEventListener('resize', place); tourStop = null; };
+  tourStop = stop;
+  const next = () => { i += 1; waited = 0; if (i >= CABINET_TOUR.length) finish(); else render(); };
+  const render = () => {
+    const st = CABINET_TOUR[i];
+    const viaMore = st.tab && targetOf(st)?.id === 'f-nav-more';
+    card.innerHTML = `<div class="tour-step">${i + 1} из ${CABINET_TOUR.length}</div>
+      <b class="tour-title">${esc(st.title)}</b>
+      <p class="tour-text">${esc(st.text)}${viaMore ? ' Раздел — в «Ещё» внизу.' : ''}</p>
+      <div class="tour-btns"><button type="button" class="btn btn-ghost" data-tour="skip">${i === CABINET_TOUR.length - 1 ? 'Закрыть' : 'Пропустить'}</button>
+      <button type="button" class="btn btn-primary" data-tour="next">${st.go ? esc(st.go) : i === CABINET_TOUR.length - 1 ? 'Готово' : 'Дальше'}</button></div>`;
+    const el = targetOf(st);
+    if (el && !st.tab) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    place();
+  };
+  function place() {
+    const st = CABINET_TOUR[i];
+    const el = targetOf(st);
+    if (!el) {
+      // Цели ещё нет (раздел дорисовывается) — ждём до 4 с, потом пропускаем шаг.
+      hole.style.opacity = '0';
+      waited += 1;
+      if (!st.tab && waited > 13) next();
+      card.classList.add('free');
+      return;
+    }
+    waited = 0;
+    card.classList.remove('free');
+    const r = el.getBoundingClientRect(), pad = 6;
+    Object.assign(hole.style, { opacity: '1', left: `${r.left - pad}px`, top: `${r.top - pad}px`, width: `${r.width + pad * 2}px`, height: `${r.height + pad * 2}px` });
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const cw = Math.min(340, vw - 24), ch = card.offsetHeight || 180;
+    let left = Math.min(Math.max(12, r.left + r.width / 2 - cw / 2), vw - cw - 12);
+    if (r.right + cw + 24 < vw && r.width < 320 && r.left < vw / 3) left = r.right + 16; // справа от меню
+    let top = r.bottom + 14;
+    if (left > r.right) top = Math.min(Math.max(12, r.top - 10), vh - ch - 12);
+    else if (top + ch > vh - 12) top = Math.max(12, r.top - ch - 14);
+    Object.assign(card.style, { width: `${cw}px`, left: `${left}px`, top: `${top}px` });
+  }
+  card.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tour]');
+    if (!b) return;
+    if (b.dataset.tour === 'skip') { finish(); return; }
+    const st = CABINET_TOUR[i];
+    if (st.tab) {
+      const tab = document.querySelector(`.f-dash-tab[data-tab="${st.tab}"]`);
+      tab?.click();
+      window.scrollTo({ top: 0 });
+    }
+    next();
+  });
+  window.addEventListener('resize', place);
+  timer = setInterval(() => { if (!document.querySelector('#dash-body')) { stop(); return; } place(); }, 300);
+  render();
+}
 
 // Меню-«рельс» из значков: на планшете (720–1199 px) всегда, на компьютере —
 // если владелец свернул меню (запоминается на устройстве). Кнопка в шапке
@@ -8302,8 +8572,12 @@ function watchDashboardData(tenantId) {
           return `<button class="btn btn-ghost" id="f-request-build" ${hasQueued ? 'disabled' : ''}>${hasQueued ? 'Сборка уже идёт…' : 'Собрать APK'}</button>`;
         })() : ''}
         <div id="f-build-error" class="small" style="color:var(--danger);margin-top:6px"></div>
-        ${(buildJobs || []).some((j) => j.status !== 'superseded') ? buildJobs.filter((j) => j.status !== 'superseded').map((j) => `
-          <div class="row" style="justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border)">
+        ${buildRowsOf(buildJobs, planCaps((plans || []).find((p) => p.id === subscription?.planId)).guestApp).map((j) => j.missing ? `
+          <div class="row build-row" style="justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border)">
+            <div class="grow small muted"><span style="color:var(--text)">${esc(buildJobLabel(j))}</span>
+              <div>ещё не собрана — нажмите «Собрать APK», она соберётся вместе с остальными</div></div>
+          </div>` : `
+          <div class="row build-row" style="justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border)">
             <div class="grow small muted">
               <span style="color:var(--text)">${esc(buildJobLabel(j))}${buildVersionOf(j.buildNumber) ? ` · <b>версия ${buildVersionOf(j.buildNumber)}</b>` : ''}</span>
               <div>${fmtDateTime(j.createdAt)} · ${esc(BUILD_STATUS_LABELS[j.status] || j.status)}</div>
@@ -8313,7 +8587,7 @@ function watchDashboardData(tenantId) {
               <button class="btn-link f-build-download" data-job-id="${esc(j.id)}" style="width:auto">Скачать</button>
             ` : ''}
           </div>
-        `).join('') : '<p class="small muted" style="margin-top:10px">Сборок пока не было.</p>'}
+        `).join('')}
       </div>
     `;
 
@@ -8730,6 +9004,7 @@ function watchDashboardData(tenantId) {
         </details>
       </div>
 
+      <button class="btn btn-ghost prof-exit" id="f-profile-tour" style="margin-bottom:10px">Показать подсказки по кабинету</button>
       <button class="btn btn-ghost prof-exit" id="f-profile-signout">Выйти из аккаунта</button>
     `;
     };
@@ -10110,6 +10385,7 @@ function watchDashboardData(tenantId) {
       };
     }
     if ($('f-profile-signout')) $('f-profile-signout').onclick = () => signOut(state.auth);
+    if ($('f-profile-tour')) $('f-profile-tour').onclick = () => startCabinetTour(true);
     if ($('f-profile-copy-id')) $('f-profile-copy-id').onclick = () => copyToClipboard(tenantId);
     if ($('f-pass-change')) {
       $('f-pass-generate').onclick = async () => {
@@ -10792,7 +11068,7 @@ function watchDashboardData(tenantId) {
   // снапшоте и не для сборок, готовых до открытия кабинета.
   const knownBuildStatuses = new Map();
   sub(onSnapshot(
-    query(collection(state.db, 'buildJobs'), where('tenantId', '==', tenantId), orderBy('createdAt', 'desc'), limit(10)),
+    query(collection(state.db, 'buildJobs'), where('tenantId', '==', tenantId), orderBy('createdAt', 'desc'), limit(60)),
     (snap) => {
       buildJobs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       buildJobs.forEach((j) => {

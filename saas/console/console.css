@@ -2617,3 +2617,69 @@ body.su-open { overflow: hidden; }
 /* Раскрытое поверх страницы меню — плотное: стекло над пёстрым содержимым мутнеет. */
 .nav-drawer.open { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
 @media (min-width: 720px) { html.nav-rail .nav-drawer:not(.open) { background: var(--surface); } }
+
+/* «Пятница, 21:00» — чек стола как на кассе: позиции, меню по разделам, оплата. */
+.hd-check { display: flex; flex-direction: column; gap: 8px; padding: 12px; width: clamp(250px, 62%, 100%); }
+@container (max-width: 460px) { .hd-check { width: 100%; border-left: 0; } }
+.hdc-head { flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.hdc-head > div { display: flex; flex-direction: column; min-width: 0; }
+.hdc-head span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdc-x { flex: none; width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 10px; font-size: 20px; line-height: 1; color: #F1EBE1; background: #2B2621; border: 1px solid #3A332C; }
+.hdc-x:hover { background: #3A332C; }
+.hdc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; scrollbar-width: thin; }
+.hdc-lines { gap: 2px; }
+.hdc-line { display: grid; grid-template-columns: minmax(0, 1fr) auto 26px; align-items: center; gap: 6px; padding: 4px 0; }
+.hdc-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdc-line i { font-style: normal; color: #E9C9A8; }
+.hdc-line.fresh span::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #D9925F; margin-right: 6px; vertical-align: 1px; }
+.hdc-minus { width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 8px; font-size: 15px; line-height: 1; color: #C9BFB0; background: transparent; border: 1px solid #3A332C; }
+.hdc-minus:hover { color: #F0A898; border-color: #E07A66; }
+.hdc-done { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 6px; text-align: center; animation: fri-in .35s var(--ease); }
+.hdc-done .li { width: 30px; height: 30px; color: #9ED0B0; stroke-width: 2; }
+.hdc-done b { font-size: 13px; } .hdc-done span { color: var(--muted); font-size: 11px; }
+.hd-check.done .hdc-cats, .hd-check.done .hdc-menu { display: none; }
+.hdc-cats { display: flex; gap: 4px; flex-wrap: wrap; }
+.hdc-cat { width: auto; min-height: 28px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #A99E8F; background: transparent; border: 1px solid #3A332C; }
+.hdc-cat.on { color: #1C1915; background: #F1EBE1; border-color: #F1EBE1; }
+.hdc-item { width: 100%; min-height: 0; text-align: left; font: inherit; color: #F1EBE1; cursor: pointer; justify-content: stretch; }
+.hdc-item:hover { border-color: #6E645A; }
+.hdc-item[hidden] { display: none; }
+.hdc-foot { margin-top: 0; padding-top: 8px; border-top: 1px solid #322C26; }
+.hdc-acts { display: flex; flex-direction: column; gap: 6px; }
+.hdc-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.hdc-pay { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.hdc-btn { width: 100%; min-height: 36px; padding: 7px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #F1EBE1; background: #2B2621; border: 1px solid #3A332C; }
+.hdc-btn:not(:disabled):hover { background: #3A332C; }
+.hdc-btn.main { background: linear-gradient(180deg, #C25E30, #A04A23); border-color: #B4552B; color: #FFF6EE; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); }
+.hdc-btn.main:not(:disabled):hover { background: linear-gradient(180deg, #CE6838, #AC5128); }
+.hdc-btn.warn { border-color: #E07A66; color: #F0A898; background: rgba(224, 122, 102, .12); }
+.hdc-btn.ghost { background: transparent; }
+.hdc-btn:disabled { opacity: .45; }
+.hdc-pay .hdc-btn { background: #F1EBE1; color: #1C1915; border-color: #F1EBE1; }
+.hdc-pay .hdc-btn:hover { background: #fff !important; }
+/* В «Списке» скрытая схема не перехватывает нажатия, и наоборот. */
+.hall-demo.list-mode .hd-layer { pointer-events: none; }
+.hall-demo.list-mode .hd-list { pointer-events: auto; }
+
+/* Подсказки при первом входе в кабинет. */
+.tour { position: fixed; inset: 0; z-index: 95; pointer-events: none; }
+.tour-hole {
+  position: fixed; border-radius: 14px; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 9999px rgba(20, 17, 14, .42), 0 0 0 2px var(--primary), 0 0 0 7px var(--copper-soft);
+  transition: left .35s var(--ease), top .35s var(--ease), width .35s var(--ease), height .35s var(--ease), opacity .25s ease;
+}
+.tour-card {
+  position: fixed; pointer-events: auto; padding: 16px 16px 14px; border-radius: 18px;
+  background: var(--hero-card); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow-lg);
+  transition: left .35s var(--ease), top .35s var(--ease); animation: fri-in .35s var(--ease);
+}
+.tour-card.free { left: 50% !important; top: auto !important; bottom: calc(110px + env(safe-area-inset-bottom)); transform: translateX(-50%); }
+.tour-step { font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--primary); margin-bottom: 4px; }
+.tour-title { display: block; font-family: var(--serif); font-size: 22px; font-weight: 600; line-height: 1.15; margin-bottom: 6px; }
+.tour-text { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0 0 12px; }
+.tour-btns { display: flex; gap: 8px; justify-content: flex-end; }
+.tour-btns .btn { width: auto; padding: 10px 14px; font-size: 13.5px; min-height: 40px; }
+.hdc-body > * { flex: none; }
+@media (max-width: 560px) {
+  .hall-demo.check-open { aspect-ratio: auto; height: min(520px, 78vh); transition: height .3s var(--ease); }
+}
