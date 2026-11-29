@@ -55,7 +55,7 @@ export function catalogPlans(file = path.join(REPO, 'saas-gateway', 'server.js')
 }
 
 /** Тарифы, которые сейчас продаются: с сервера (те же, что на сайте), иначе каталог. */
-export async function loadPlans({ url = process.env.PLANS_URL || 'http://127.0.0.1:8081/publicPlans', timeoutMs = 4000 } = {}) {
+export async function loadPlans({ url = process.env.PLANS_URL || 'http://127.0.0.1:8081/publicPlans', timeoutMs = 20000 } = {}) {
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);

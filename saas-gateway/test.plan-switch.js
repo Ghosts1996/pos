@@ -128,6 +128,22 @@ test("сеть ↔ заведение: срок пересчитан, автоп
   assert.equal(r.status, 200, JSON.stringify(r.json));
 });
 
+test("новая сетка цен применяется сама один раз; кто платит — 30 дней по старой цене", async () => {
+  // Было: «Про» 2 990 ₽, платящая подписка на «Про».
+  await set("plans/pro", { ...server.PLAN_CATALOG.pro, priceRub: 2990, priceRubSemiannual: 16090, priceRubYearly: 28690 });
+  await set("subscriptions/paying-pro", { status: "active", planId: "pro", tenantId: "paying-pro", currentPeriodEnd: T(Date.now() + 20 * DAY) });
+  await doc("meta/planCatalog").delete();
+  const res = await server.applyPlanCatalogOnce();
+  assert.ok(res && res.ok, "сетка не применилась");
+  assert.equal((await get("plans/pro")).priceRub, 3890);
+  assert.equal((await get("plans/standard")).priceRub, 2590);
+  assert.equal((await get("plans/chain")).priceRubAdditional, 1490);
+  const lock = (await get("subscriptions/paying-pro")).priceLock;
+  assert.equal(lock && lock.prices.priceRub, 2990, "у платящего нет прежней цены на 30 дней");
+  assert.equal((await get("meta/planCatalog")).version, server.PLAN_CATALOG_VERSION);
+  assert.equal(await server.applyPlanCatalogOnce(), null, "второй раз применять не должна");
+});
+
 (async () => {
   await new Promise((r) => setTimeout(r, 300));
   for (const [id, p] of Object.entries(server.PLAN_CATALOG)) await set(`plans/${id}`, p);

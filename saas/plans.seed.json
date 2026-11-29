@@ -24,7 +24,8 @@
       "loyalty": true,
       "guestApp": true,
       "advancedReports": false
-    }
+    },
+    "maxCouriers": 1
   },
   "standard": {
     "maxDevices": 5,
@@ -41,9 +42,9 @@
     "customBranding": true,
     "customDomain": true,
     "name": "Бизнес",
-    "priceRub": 2390,
-    "priceRubSemiannual": 12890,
-    "priceRubYearly": 22890,
+    "priceRub": 2590,
+    "priceRubSemiannual": 13890,
+    "priceRubYearly": 24790,
     "maxEmployees": 0,
     "aiEnabled": true,
     "features": {
@@ -51,7 +52,8 @@
       "loyalty": true,
       "guestApp": true,
       "advancedReports": false
-    }
+    },
+    "maxCouriers": 3
   },
   "pro": {
     "maxDevices": 0,
@@ -68,9 +70,9 @@
     "customBranding": true,
     "customDomain": true,
     "name": "Про",
-    "priceRub": 2990,
-    "priceRubSemiannual": 16090,
-    "priceRubYearly": 28690,
+    "priceRub": 3890,
+    "priceRubSemiannual": 20990,
+    "priceRubYearly": 37290,
     "maxEmployees": 0,
     "aiEnabled": true,
     "features": {
@@ -78,7 +80,8 @@
       "loyalty": true,
       "guestApp": true,
       "advancedReports": false
-    }
+    },
+    "maxCouriers": 10
   },
   "chain": {
     "maxDevices": 5,
@@ -89,15 +92,15 @@
     "isChainPlan": true,
     "customAdditionalPrice": true,
     "prioritySupport": false,
-    "priceRubAdditional": 990,
-    "priceRubAdditionalSemiannual": 5290,
-    "priceRubAdditionalYearly": 9490,
+    "priceRubAdditional": 1490,
+    "priceRubAdditionalSemiannual": 7990,
+    "priceRubAdditionalYearly": 14290,
     "customBranding": true,
     "customDomain": true,
     "name": "Сеть",
-    "priceRub": 2590,
-    "priceRubSemiannual": 13890,
-    "priceRubYearly": 24790,
+    "priceRub": 3490,
+    "priceRubSemiannual": 18790,
+    "priceRubYearly": 33490,
     "maxEmployees": 0,
     "aiEnabled": true,
     "features": {
@@ -105,7 +108,8 @@
       "loyalty": true,
       "guestApp": true,
       "advancedReports": false
-    }
+    },
+    "maxCouriers": 10
   },
   "chain-pro": {
     "maxDevices": 0,
@@ -116,15 +120,15 @@
     "isChainPlan": true,
     "customAdditionalPrice": true,
     "prioritySupport": true,
-    "priceRubAdditional": 1290,
-    "priceRubAdditionalSemiannual": 6890,
-    "priceRubAdditionalYearly": 12390,
+    "priceRubAdditional": 1790,
+    "priceRubAdditionalSemiannual": 9590,
+    "priceRubAdditionalYearly": 17190,
     "customBranding": true,
     "customDomain": true,
     "name": "Сеть Про",
-    "priceRub": 3990,
-    "priceRubSemiannual": 21490,
-    "priceRubYearly": 38290,
+    "priceRub": 4990,
+    "priceRubSemiannual": 26890,
+    "priceRubYearly": 47890,
     "maxEmployees": 0,
     "aiEnabled": true,
     "features": {
@@ -132,6 +136,7 @@
       "loyalty": true,
       "guestApp": true,
       "advancedReports": false
-    }
+    },
+    "maxCouriers": -1
   }
 }

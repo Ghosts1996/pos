@@ -6679,29 +6679,29 @@ const PLAN_CATALOG = {
   },
   standard: {
     ...PLAN_BASE, name: "Бизнес",
-    priceRub: 2390, priceRubSemiannual: 12890, priceRubYearly: 22890,
+    priceRub: 2590, priceRubSemiannual: 13890, priceRubYearly: 24790,
     maxEmployees: 0, maxDevices: 5, maxCouriers: 3, aiEnabled: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   pro: {
     ...PLAN_BASE, name: "Про",
-    priceRub: 2990, priceRubSemiannual: 16090, priceRubYearly: 28690,
+    priceRub: 3890, priceRubSemiannual: 20990, priceRubYearly: 37290,
     maxEmployees: 0, maxCouriers: 10, aiEnabled: true, prioritySupport: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   chain: {
     ...PLAN_BASE, name: "Сеть",
     isChainPlan: true, customAdditionalPrice: true,
-    priceRub: 2590, priceRubSemiannual: 13890, priceRubYearly: 24790,
-    priceRubAdditional: 990, priceRubAdditionalSemiannual: 5290, priceRubAdditionalYearly: 9490,
+    priceRub: 3490, priceRubSemiannual: 18790, priceRubYearly: 33490,
+    priceRubAdditional: 1490, priceRubAdditionalSemiannual: 7990, priceRubAdditionalYearly: 14290,
     maxEmployees: 0, maxDevices: 5, maxCouriers: 10, aiEnabled: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   "chain-pro": {
     ...PLAN_BASE, name: "Сеть Про",
     isChainPlan: true, customAdditionalPrice: true,
-    priceRub: 3990, priceRubSemiannual: 21490, priceRubYearly: 38290,
-    priceRubAdditional: 1290, priceRubAdditionalSemiannual: 6890, priceRubAdditionalYearly: 12390,
+    priceRub: 4990, priceRubSemiannual: 26890, priceRubYearly: 47890,
+    priceRubAdditional: 1790, priceRubAdditionalSemiannual: 9590, priceRubAdditionalYearly: 17190,
     maxEmployees: 0, maxCouriers: -1, aiEnabled: true, prioritySupport: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
@@ -6709,6 +6709,9 @@ const PLAN_CATALOG = {
 // Тарифы вне сетки уходят в архив: с сайта и из выбора пропадают, а кто
 // на них уже есть — остаётся на прежних условиях.
 const PLAN_CATALOG_KEEP = new Set(Object.keys(PLAN_CATALOG));
+// Версия сетки: сервер применяет её сам один раз (applyPlanCatalogOnce) —
+// 29.11.2026 владелец поднял цены «Бизнеса», «Про» и сетей.
+const PLAN_CATALOG_VERSION = "2026-11-29";
 
 // Тарифы, которые продаются (как на лендинге: не в архиве, цена > 0), — без
 // служебных полей. Кэш 5 минут: страницу и сборку сайта не тормозит.
@@ -6716,6 +6719,7 @@ const PUBLIC_PLAN_FIELDS = ["name", "isChainPlan", "priceRub", "priceRubSemiannu
   "priceRubAdditional", "priceRubAdditionalSemiannual", "priceRubAdditionalYearly",
   "maxDevices", "maxCouriers", "maxEmployees", "trialDays", "aiEnabled", "prioritySupport", "customBranding", "customDomain"];
 let publicPlansCache = { at: 0, plans: null };
+let planCatalogReady = Promise.resolve();
 function publicPlan(id, p) {
   const out = { id };
   for (const f of PUBLIC_PLAN_FIELDS) if (p[f] !== undefined && p[f] !== null) out[f] = p[f];
@@ -6733,6 +6737,7 @@ async function publicPlansList(now = Date.now()) {
   return plans;
 }
 async function handlePublicPlans(req, res) {
+  await Promise.race([planCatalogReady, new Promise((r) => setTimeout(r, 15000))]);
   res.setHeader("Cache-Control", "public, max-age=300");
   sendJson(res, 200, { ok: true, plans: await publicPlansList() });
 }
@@ -6774,7 +6779,12 @@ async function handleApplyPlanCatalog(req, res) {
   // как и прочие опасные действия панели, только сразу после входа.
   if (confirm !== true) return sendJson(res, 200, { ok: true, diff });
   requireRecentAuth(decoded);
+  sendJson(res, 200, await applyPlanCatalog(diff, req, decoded));
+}
 
+/** Применить сетку (PLAN_CATALOG): цены и лимиты тарифов, архив лишних.
+ *  Подорожало — у тех, кто уже платит, прежняя цена ещё 30 дней (оферта). */
+async function applyPlanCatalog(diff, req = null, decoded = null) {
   const firestore = db();
   const lockUntil = admin.firestore.Timestamp.fromMillis(Date.now() + PRICE_LOCK_DAYS * 86400000);
   let locked = 0;
@@ -6813,7 +6823,22 @@ async function handleApplyPlanCatalog(req, res) {
     });
   }
   const synced = await syncAllCapabilities();
-  sendJson(res, 200, { ok: true, diff, synced, priceLocked: locked, priceLockUntil: lockUntil.toDate().toISOString() });
+  publicPlansCache = { at: 0, plans: null };
+  await firestore.collection("meta").doc("planCatalog").set({ version: PLAN_CATALOG_VERSION, appliedAt: new Date() }, { merge: true });
+  return { ok: true, diff, synced, priceLocked: locked, priceLockUntil: lockUntil.toDate().toISOString() };
+}
+
+/** При запуске: новая версия сетки ещё не применена — применить (один раз).
+ *  Тарифов в базе нет вовсе (новый сервер) — не трогаем: сетку там
+ *  включают кнопкой в панели. */
+async function applyPlanCatalogOnce() {
+  const firestore = db();
+  const cur = (await firestore.collection("meta").doc("planCatalog").get()).data() || {};
+  if (cur.version === PLAN_CATALOG_VERSION) return null;
+  if ((await firestore.collection("plans").limit(1).get()).empty) return null;
+  const res = await applyPlanCatalog(await planCatalogDiff());
+  console.log(`тарифы: сетка ${PLAN_CATALOG_VERSION} применена, подписок с прежней ценой на 30 дней: ${res.priceLocked}`);
+  return res;
 }
 
 /**
@@ -11839,6 +11864,14 @@ server.listen(port, "127.0.0.1", () => {
   console.log(`saas-gateway listening on 127.0.0.1:${port}`);
   if (require.main === module) scheduleAutoDataMigration();
   if (require.main === module) setTimeout(() => backfillPlanCouriers().catch((e) => console.warn(`тарифы: лимит курьеров не дописан — ${e.message}`)), 15000);
+  // Новые цены тарифов — сами, один раз на версию сетки (раньше — кнопкой в панели).
+  // Сайт собирается сразу после перезапуска и спрашивает /publicPlans — он
+  // ждёт этого шага, чтобы в llms.txt и на /podpiska/ попали новые цены.
+  if (require.main === module) {
+    planCatalogReady = new Promise((r) => setTimeout(r, 1500))
+      .then(() => applyPlanCatalogOnce())
+      .catch((e) => console.warn(`тарифы: сетка не применена — ${e.message}`));
+  }
   // Точки демо-заведений — на своих адресах (раньше уезжали к курьеру домой).
   if (require.main === module) setTimeout(() => courier.fixDemoVenues().then((n) => { if (n) console.log(`демо: точки заведений возвращены на место — ${n}`); })
     .catch((e) => console.warn(`демо: точки заведений не проверены — ${e.message}`)), 20000);
@@ -11908,4 +11941,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
+Object.assign(module.exports, { applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
