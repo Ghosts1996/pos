@@ -53,11 +53,11 @@ const a = (act, arg = '') => ` data-a="${act}"${arg !== '' ? ` data-arg="${esc(a
 
 // Меню демо-заведения — фото из saas/console/demo-menu (авторы — #/demo-photos).
 const CATS = [
-  { id: 'hot', n: 'Горячее', icon: 'fork', g: 'linear-gradient(140deg,#4A2F22,#22180F)' },
-  { id: 'snack', n: 'Салаты и закуски', icon: 'fork', g: 'linear-gradient(140deg,#2E3324,#181A12)' },
-  { id: 'dessert', n: 'Десерты', icon: 'cup', g: 'linear-gradient(140deg,#3B2C22,#1C1510)' },
-  { id: 'coffee', n: 'Кофе и чай', icon: 'cup', g: 'linear-gradient(140deg,#3A2A20,#1A130E)' },
-  { id: 'drinks', n: 'Напитки', icon: 'cup', g: 'linear-gradient(140deg,#24303A,#12181D)' },
+  { id: 'hot', n: 'Горячее', icon: 'fork', img: 'carbonara' },
+  { id: 'snack', n: 'Салаты и закуски', icon: 'fork', img: 'caesar' },
+  { id: 'dessert', n: 'Десерты', icon: 'cup', img: 'cheesecake' },
+  { id: 'coffee', n: 'Кофе и чай', icon: 'cup', img: 'latte' },
+  { id: 'drinks', n: 'Напитки', icon: 'cup', img: 'lemonade' },
 ];
 const ITEMS = [
   ['pasta', 'hot', 'Паста карбонара', 690, 'carbonara', true], ['burger', 'hot', 'Бургер с говядиной', 610, 'burger', true],
@@ -301,8 +301,8 @@ export function mountKassaDemo(root, hooks = {}) {
       return `<div class="gx-app">${status()}${bar({ title: 'Меню' })}
         <div class="gx-search"${a('push', 'all')}>${ic('search', 18)}Поиск по меню…</div>
         <div class="gx-tiles" style="grid-template-columns:repeat(2,1fr)">${CATS.map((c) =>
-          `<div class="gx-tile" style="height:100px;--g:${c.g}"${a('cat', c.id)}>${ic(c.icon, 20)}<span style="font-size:14px">${c.n}</span></div>`).join('')}
-          <div class="gx-tile kd-pop" style="height:100px"${a('push', 'all')}>${ic('chart', 20)}<span style="font-size:14px">Всё меню</span></div></div>
+          `<div class="gx-tile kd-cat" style="height:100px;--g:url('/demo-menu/${c.img}.jpg') center / cover"${a('cat', c.id)}><span style="font-size:14px">${c.n}</span><em>${ITEMS.filter((i) => i.cat === c.id).length}</em></div>`).join('')}
+          <div class="gx-tile kd-cat" style="height:100px;--g:url('/demo-menu/burger.jpg') center / cover"${a('push', 'all')}><span style="font-size:14px">Всё меню</span><em>${ITEMS.length}</em></div></div>
         <div class="gx-bottom">${btn(`Перейти к чеку${n ? ` (${n})` : ''}`, 'tocheck')}</div></div>`;
     },
     items({ cat }) {

@@ -2752,3 +2752,7 @@ body.su-open { overflow: hidden; }
 .kd-r-item { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }
 .kd-r-item span:nth-child(2) { color: #6B6257; }
 .kd-r-hr { border-top: 1px dashed #B9AE9E; margin: 8px 0; }
+/* Плитки категорий демо-кассы — с фото блюда, как в меню кассы с фотографиями. */
+.kd .kd-cat { background-color: #1F1915; }
+.kd .kd-cat::before { background: linear-gradient(180deg, rgba(10, 8, 6, .05) 20%, rgba(10, 8, 6, .82)); }
+.kd .kd-cat em { position: absolute; right: 10px; top: 10px; font-style: normal; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: rgba(10, 8, 6, .55); color: #F2EADF; }
