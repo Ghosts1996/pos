@@ -137,6 +137,25 @@ void main() {
     expect(g.debtSince, isNull);
   });
 
+  test('долг вручную: записать старый долг и списать часть', () async {
+    final uid = 'm${DateTime.now().microsecondsSinceEpoch}';
+    await db.doc('tenants/tenantA/clients/$uid').set({'name': 'Гость из тетради'});
+    final w = WalletService.instance;
+    await w.addManualDebt(clientUid: uid, amount: 2500, note: 'Долг с октября', by: 'Админ');
+    var g = await guest(uid);
+    expect(g.debtBalance, 2500);
+    expect(g.debtSince, isNotNull);
+    await w.writeOffDebt(clientUid: uid, amount: 9000, note: 'Простили', by: 'Админ');
+    g = await guest(uid);
+    expect(g.debtBalance, 0, reason: 'больше долга не списывается');
+    expect(g.debtSince, isNull);
+    final ops = await db.collection('tenants/tenantA/walletOps').where('clientUid', isEqualTo: uid).get(_server);
+    final kinds = ops.docs.map((d) => d.data()['kind']).toList()..sort();
+    expect(kinds, ['debt_manual', 'debt_writeoff']);
+    expect(ops.docs.firstWhere((d) => d.data()['kind'] == 'debt_writeoff').data()['amount'], 2500);
+    await expectLater(w.writeOffDebt(clientUid: uid, amount: 1), throwsA(isA<StateError>()));
+  });
+
   test('выключатели в «Профиле заведения»: меняют только депозиты и долги, лимит остаётся', () async {
     await db.doc('tenants/tenantA/settings/wallet').set(WalletSettings.toMap(
       depositsOn: true,

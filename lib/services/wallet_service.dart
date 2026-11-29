@@ -174,7 +174,7 @@ class WalletOp {
   bool get isDebt => kind.startsWith('debt');
 
   /// + к депозиту / к долгу или − от него.
-  bool get adds => kind == 'deposit_in' || kind == 'debt_give' || kind == 'deposit_back';
+  bool get adds => kind == 'deposit_in' || kind == 'debt_give' || kind == 'debt_manual' || kind == 'deposit_back';
 
   String get title => walletOpTitle(kind);
 }
@@ -187,6 +187,8 @@ String walletOpTitle(String kind) => switch (kind) {
       'debt_repay' => 'Долг погашен',
       'deposit_back' => 'Возврат чека — на депозит',
       'debt_cancel' => 'Возврат чека — долг снят',
+      'debt_manual' => 'Долг записан вручную',
+      'debt_writeoff' => 'Долг списан',
       _ => 'Операция',
     };
 
@@ -492,6 +494,45 @@ class WalletService {
         tx.set(debtRef, _op(clientUid, 'debt_give', _r2(debt), sessionId: sessionId, tableName: tableName, by: by));
       }
       if (upd.length > 1) tx.update(ref, upd);
+    });
+  }
+
+  /// Записать долг вручную — например, старый долг «из тетради» до ZalPOS.
+  /// Продажи здесь нет, поэтому и кассового чека нет; лимит не проверяется
+  /// (администратор уже подтвердил PIN).
+  Future<void> addManualDebt({required String clientUid, required double amount, String note = '', String by = ''}) async {
+    final sum = _r2(amount);
+    if (sum <= 0) throw StateError('Укажите сумму');
+    await AppDb.instance.runTransaction((tx) async {
+      final ref = _clients.doc(clientUid);
+      final cur = await tx.get(ref);
+      final had = ((cur.data()?['debtBalance'] ?? 0) as num).toDouble();
+      tx.update(ref, {
+        'debtBalance': _r2(had + sum),
+        if (had <= 0.004) 'debtSince': Timestamp.now(),
+        'walletAt': Timestamp.now(),
+      });
+      tx.set(_ops.doc(), _op(clientUid, 'debt_manual', sum, note: note.trim(), by: by));
+    });
+  }
+
+  /// Списать долг без оплаты (простили, ошибка). Без чека: денег нет.
+  Future<void> writeOffDebt({required String clientUid, required double amount, String note = '', String by = ''}) async {
+    final sum = _r2(amount);
+    if (sum <= 0) throw StateError('Укажите сумму');
+    await AppDb.instance.runTransaction((tx) async {
+      final ref = _clients.doc(clientUid);
+      final cur = await tx.get(ref);
+      final have = ((cur.data()?['debtBalance'] ?? 0) as num).toDouble();
+      if (have <= 0.004) throw StateError('У гостя нет долга');
+      final take = sum > have ? have : sum;
+      final left = _r2(have - take);
+      tx.update(ref, {
+        'debtBalance': left,
+        if (left <= 0.004) 'debtSince': FieldValue.delete(),
+        'walletAt': Timestamp.now(),
+      });
+      tx.set(_ops.doc(), _op(clientUid, 'debt_writeoff', _r2(take), note: note.trim(), by: by));
     });
   }
 

@@ -144,6 +144,8 @@ class WalletOpTile extends StatelessWidget {
       'debt_give' => Icons.history_edu_outlined,
       'debt_repay' => Icons.check_rounded,
       'debt_cancel' => Icons.undo_rounded,
+      'debt_manual' => Icons.edit_note_rounded,
+      'debt_writeoff' => Icons.remove_done_rounded,
       _ => Icons.circle_outlined,
     };
     // Для депозита «+» — пришло на депозит; для долга «+» — долг вырос.
@@ -180,7 +182,8 @@ class WalletOpTile extends StatelessWidget {
 class WalletAmountResult {
   final double amount;
   final String method;
-  const WalletAmountResult(this.amount, this.method);
+  final String note;
+  const WalletAmountResult(this.amount, this.method, [this.note = '']);
 }
 
 /// Окно «сумма + наличные/карта». На телефоне — лист снизу над клавиатурой.
@@ -192,6 +195,7 @@ Future<WalletAmountResult?> showWalletAmountDialog(
   double? max,
   double? suggest,
   bool askMethod = true,
+  String? noteLabel,
   List<double> quick = const [1000, 3000, 5000, 10000],
 }) {
   return showModalBottomSheet<WalletAmountResult>(
@@ -207,6 +211,7 @@ Future<WalletAmountResult?> showWalletAmountDialog(
       max: max,
       suggest: suggest,
       askMethod: askMethod,
+      noteLabel: noteLabel,
       quick: quick,
     ),
   );
@@ -219,8 +224,10 @@ class _AmountSheet extends StatefulWidget {
   final double? max;
   final double? suggest;
   final bool askMethod;
+  final String? noteLabel;
   final List<double> quick;
   const _AmountSheet({
+    this.noteLabel,
     required this.title,
     required this.subtitle,
     required this.action,
@@ -236,6 +243,7 @@ class _AmountSheet extends StatefulWidget {
 
 class _AmountSheetState extends State<_AmountSheet> {
   late final _ctrl = TextEditingController(text: widget.suggest == null || widget.suggest! <= 0 ? '' : _plain(widget.suggest!));
+  final _note = TextEditingController();
   String _method = 'cash';
   String? _error;
 
@@ -244,6 +252,7 @@ class _AmountSheetState extends State<_AmountSheet> {
   @override
   void dispose() {
     _ctrl.dispose();
+    _note.dispose();
     super.dispose();
   }
 
@@ -257,7 +266,7 @@ class _AmountSheetState extends State<_AmountSheet> {
       setState(() => _error = 'Не больше ${walletRub(widget.max!)}');
       return;
     }
-    Navigator.pop(context, WalletAmountResult(v, _method));
+    Navigator.pop(context, WalletAmountResult(v, _method, _note.text.trim()));
   }
 
   @override
@@ -305,6 +314,15 @@ class _AmountSheetState extends State<_AmountSheet> {
                   }),
                 ),
             ]),
+          ],
+          if (widget.noteLabel != null) ...[
+            const SizedBox(height: 14),
+            TextField(
+              controller: _note,
+              maxLength: 120,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(labelText: widget.noteLabel, counterText: ''),
+            ),
           ],
           if (widget.askMethod) ...[
             const SizedBox(height: 16),
@@ -484,6 +502,57 @@ class _GuestWalletBody extends StatelessWidget {
               },
             ),
           if (WalletSettings.debtsOn)
+            OutlinedButton.icon(
+              key: const Key('wallet-add-debt'),
+              icon: const Icon(Icons.edit_note_rounded),
+              label: const Text('Записать долг'),
+              onPressed: () async {
+                final admin = await confirmAdminForDebt(context);
+                if (admin == null || !context.mounted) return;
+                final r = await showWalletAmountDialog(context,
+                    title: 'Записать долг',
+                    subtitle: 'Например, старый долг гостя, который был до ZalPOS. Чек не пробивается — '
+                        'продажи здесь нет. Счёт за столом в долг закрывается на экране оплаты.',
+                    action: 'Записать долг',
+                    askMethod: false,
+                    noteLabel: 'За что (видно в истории)',
+                    quick: const [500, 1000, 3000, 5000]);
+                if (r == null || !context.mounted) return;
+                final m = ScaffoldMessenger.of(context);
+                try {
+                  await w.addManualDebt(clientUid: g.uid, amount: r.amount, note: r.note, by: admin);
+                  m.showSnackBar(SnackBar(content: Text('Долг записан: ${walletRub(r.amount)}')));
+                } catch (e) {
+                  m.showSnackBar(SnackBar(content: Text(humanError(e))));
+                }
+              },
+            ),
+          if (g.debtBalance > 0.004)
+            TextButton.icon(
+              icon: const Icon(Icons.remove_done_rounded, size: 18),
+              label: const Text('Списать долг'),
+              onPressed: () async {
+                final admin = await confirmAdminForDebt(context);
+                if (admin == null || !context.mounted) return;
+                final r = await showWalletAmountDialog(context,
+                    title: 'Списать долг',
+                    subtitle: 'Без оплаты: долг прощён или записан по ошибке. Деньги в кассу не поступают, чека нет.',
+                    action: 'Списать',
+                    askMethod: false,
+                    max: g.debtBalance,
+                    suggest: g.debtBalance,
+                    noteLabel: 'Почему (видно в истории)');
+                if (r == null || !context.mounted) return;
+                final m = ScaffoldMessenger.of(context);
+                try {
+                  await w.writeOffDebt(clientUid: g.uid, amount: r.amount, note: r.note, by: admin);
+                  m.showSnackBar(SnackBar(content: Text('Списано: ${walletRub(r.amount)}')));
+                } catch (e) {
+                  m.showSnackBar(SnackBar(content: Text(humanError(e))));
+                }
+              },
+            ),
+          if (WalletSettings.debtsOn)
             TextButton.icon(
               icon: const Icon(Icons.tune_rounded, size: 18),
               label: Text(g.debtLimit == null ? 'Свой лимит долга' : 'Лимит: ${walletRub(g.debtLimit!)}'),
@@ -503,6 +572,31 @@ class _GuestWalletBody extends StatelessWidget {
               },
             ),
         ]),
+        if (!WalletSettings.depositsOn || !WalletSettings.debtsOn) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.border, width: 0.8),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.info_outline_rounded, size: 20, color: AppColors.textMuted),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  [
+                    if (!WalletSettings.depositsOn) 'Депозиты выключены',
+                    if (!WalletSettings.debtsOn) 'Счёт в долг выключен',
+                  ].join(' · ') +
+                      '. Включить: Админ → «Профиль заведения» → «Функции» или «Депозиты и долги» → «Настройки».',
+                  style: TextStyle(fontSize: 13, color: AppColors.textMuted, height: 1.35),
+                ),
+              ),
+            ]),
+          ),
+        ],
         const SizedBox(height: 24),
         Text('ИСТОРИЯ', style: AppFonts.overline.copyWith(color: AppColors.textMuted)),
         const SizedBox(height: 6),

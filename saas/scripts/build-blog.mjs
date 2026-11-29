@@ -333,6 +333,12 @@ function readingMinutes(text) {
 // видят. Здесь те же тексты (saas/console/guide.js и FAQ_ITEMS в
 // console.js) — обычными страницами /guide/… и /faq/ для поиска.
 
+// Живые иллюстрации инструкции (guide-scenes.js, как в кабинете): стили
+// и проигрыватель грузятся только на страницах статей со сценой.
+const GUIDE_VIDEO_HEAD = `<link rel="stylesheet" href="/guide.css">
+<script type="module">import('/guide-scenes.js').then((m) => document.querySelectorAll('figure.gx[data-scene]').forEach((f) => m.mountScene(f))).catch(() => {});</script>
+`;
+
 /** Инструкция из saas/console/guide.js — только данные, без браузера. */
 export function readGuide(file = path.join(CONSOLE, 'guide.js')) {
   const src = fs.readFileSync(file, 'utf8').replace(/^export const GUIDE =/m, 'GUIDE =');
@@ -529,7 +535,8 @@ ${appCta}`;
       const body = `<nav class="crumbs"><a href="/">Главная</a> / <a href="/guide/">Инструкция</a> / ${esc(sec.title)}</nav>
 <article class="post">
   <h1>${typo(esc(it.title))}</h1>
-${it.where ? `  <p class="meta">Где: ${uiText(it.where)}</p>\n` : ''}  <div class="content">
+${it.where ? `  <p class="meta">Где: ${uiText(it.where)}</p>\n` : ''}${it.scene ? `  <figure class="gx guide-video" data-scene="${esc(it.scene)}"><noscript>Включите JavaScript, чтобы посмотреть, куда нажимать.</noscript></figure>
+  <p class="guide-video-cap">Анимация: куда нажимать — так это выглядит в кассе и кабинете.</p>\n` : ''}  <div class="content">
 ${it.intro ? `<p>${uiText(it.intro)}</p>\n` : ''}${steps.length ? `<ol>${steps.map((st) => `<li>${uiText(st)}</li>`).join('')}</ol>\n` : ''}${(it.tips || []).map((t) => `<blockquote><p>${uiText(t)}</p></blockquote>`).join('\n')}
 ${(extra.parts || []).map(([h, items]) => `<h2>${uiText(h)}</h2>\n${moreBlocks(items)}`).join('\n')}
 ${faqAll.length ? `<h2>Частые вопросы</h2>\n${faqAll.map(([q, ans]) => `<h3>${uiText(q)}</h3>\n<p>${uiText(ans)}</p>`).join('\n')}` : ''}
@@ -544,7 +551,7 @@ ${appCta}`;
         description,
         canonical: url,
         body,
-        extraHead: head,
+        extraHead: head + (it.scene ? GUIDE_VIDEO_HEAD : ''),
         back,
       }), '0.6');
     }

@@ -1466,6 +1466,174 @@ N.maxChat = () => webPage(`<div class="gx-web-card gx-web-narrow" style="padding
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px">${['💰 Выручка сегодня', '🧾 Средний чек', '👥 Текущая смена', '📊 Ещё отчёты'].map((t, i) => wBtn(t, { ghost: true, tap: i === 0 ? 'rev' : '', style: 'justify-content:center;font-size:12.5px' })).join('')}</div>
   <div class="gx-hide" data-mark="rev" style="background:var(--s2, rgba(127,127,127,.12));border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.55;margin-top:8px">💰 <b>Выручка сегодня</b> · 18 940 ₽ · 23 чека</div></div>`, { url: 'MAX' });
 
+
+/* ---- Иллюстрации к статьям, у которых раньше не было своей сцены ---- */
+const Z = {};
+Z.row = (t, s, v = '', k = '') => `<div class="gx-web-row"${tp(k)}><span style="flex:1"><b>${t}</b>${s ? `<br><span class="gx-mu" style="font-size:12px">${s}</span>` : ''}</span>${v ? `<span>${v}</span>` : ''}</div>`;
+Z.code = (t) => `<span style="font-family:monospace;font-size:12.5px;padding:6px 10px;border-radius:8px;background:rgba(127,127,127,.12);color:inherit;display:inline-block">${t}</span>`;
+Z.red = (t) => `<span style="color:#E07A5F;font-weight:600">${t}</span>`;
+
+// Кабинет: устройства и лимит тарифа.
+Z.devices = () => web('Устройства', `<h3>Устройства</h3>${N.card('Подключённые устройства · 3 из 3', `
+  ${Z.row('Касса', 'Официант, бармен · подключено 12.11 · сейчас онлайн', wBtn('Переименовать', { ghost: true }))}
+  ${Z.row('<span class="gx-show" data-mark="ren">Планшет</span><span class="gx-alt" data-mark="ren">Планшет на кухне</span>', 'Экран кухни · 13.11', wBtn('Переименовать', { ghost: true, tap: 'ren' }))}
+  <div class="gx-fold" data-mark="del" style="--max:60px">${Z.row('Телефон Ани', 'Официант · не был в сети 20 дней', wBtn('Удалить', { ghost: true, tap: 'del', style: 'color:#E07A5F' }))}</div>
+  <div class="gx-hide" data-mark="del" style="font-size:13px;margin-top:8px">${N.ok('Место освободилось: 2 из 3')} · «Удалённые устройства» → «Восстановить», если ошиблись</div>`)}`, {});
+
+// Касса: табак на полке и подбор микса.
+Z.shelf = () => X.scr('Табак и миксы', `${btn('Сфотографировать полку', { icon: 'image', tap: 'photo', style: 'width:100%;margin-bottom:10px' })}
+  <div class="gx-hide" data-mark="photo" style="font-size:12.5px;margin-bottom:8px">${N.ok('Найдено банок: 4 · проверьте и «Сохранить»')}</div>
+  ${[['Darkside', 'Bounty Hunter', 'кокос, шоколад'], ['Musthave', 'Pinkman', 'малина, грейпфрут'], ['Black Burn', 'Ice Baby', 'мята, лёд'], ["Trofimoff's Burley", 'Kriek', 'вишня']].map(([b, n, f]) =>
+    `<div style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--bd)"><span class="gx-ico">${ic('hookah', 18)}</span><div style="flex:1"><b style="font-size:14px">${n}</b><div class="gx-mu" style="font-size:11.5px">${b} · ${f}</div></div><span class="gx-sw on"></span></div>`).join('')}`,
+  { bottom: btn('Подобрать микс', { tap: 'mix', style: 'width:100%' }) });
+Z.mix = () => sheet(`<b style="font-size:16px">Подобрать микс</b>
+  <div style="margin:10px 0">${X.chips(['Кислое', 'Свежее', 'Сладкое', 'Для новичка'], -1, 1, 'fresh')}</div>
+  ${field('Своими словами', { type: 'wish', style: 'height:44px' })}
+  <div class="gx-unfold" data-mark="res" style="--max:200px"><div class="gx-card" style="padding:12px;margin-top:10px"><b>Малина с холодком</b><div style="font-size:13px;margin:4px 0">Pinkman 5 · Ice Baby 3 · Kriek 2</div><div class="gx-mu" style="font-size:12px">Крепость 5 из 10 · забивка слоями, 2 угля</div></div></div>
+  <div style="margin-top:10px">${btn('Подобрать', { tap: 'go', style: 'width:100%' })}</div>`);
+
+// Касса: депозит и долг гостя.
+Z.wallet = ({ dep = false } = {}) => X.scr('Депозит и долг', `<div style="font:600 26px/1.1 var(--serif, Georgia);margin:4px 0 2px">Юрий</div><div class="gx-mu" style="font-size:12.5px;margin-bottom:12px">+7 911 ···-·2-87</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+    ${X.card(`<div class="gx-mu" style="font-size:11px;letter-spacing:.1em">ДЕПОЗИТ</div><b style="font-size:24px"><span class="gx-show" data-mark="in">${dep ? '3 000' : '0'} ₽</span><span class="gx-alt" data-mark="in">3 000 ₽</span></b><div class="gx-mu" style="font-size:11.5px">можно оплатить счёт</div>`, 'margin:0')}
+    ${X.card(`<div class="gx-mu" style="font-size:11px;letter-spacing:.1em">ДОЛГ</div><b style="font-size:24px;color:#E07A5F"><span class="gx-show" data-mark="debt">0 ₽</span><span class="gx-alt" data-mark="debt">1 500 ₽</span></b><div class="gx-mu" style="font-size:11.5px">лимит 5 000 ₽</div>`, 'margin:0')}</div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">${btn('Внести депозит', { kind: 'sm', icon: 'plus', tap: 'dep' })}${btn('Записать долг', { kind: 'ghost sm', tap: 'debt' })}${btn('Свой лимит', { kind: 'text' })}</div>
+  ${X.h('История')}<div class="gx-unfold" data-mark="in">${X.line('Внесён депозит · наличными', '+3 000 ₽')}</div><div class="gx-unfold" data-mark="debt">${X.line('Долг записан вручную · с октября', '+1 500 ₽', { c: '#E07A5F' })}</div>`);
+Z.walletDialog = dialog('Депозит', `${field('Сумма, ₽', { type: 'sum', focus: true })}<div style="margin-top:10px">${X.chips(['Наличные', 'Карта'])}</div><div class="gx-mu" style="font-size:12px">Касса пробьёт чек «аванс».</div>`,
+  `${btn('Отмена', { kind: 'text' })}${btn('Принять депозит', { kind: 'sm', tap: 'ok' })}`);
+Z.walletPay = () => X.scr('Оплата · Стол 4', `${X.card(`<div style="display:flex;justify-content:space-between"><b>Юрий</b><span class="gx-mu" style="font-size:12px">депозит 3 000 ₽ · долг 0 ₽</span></div>`)}
+  <div style="display:flex;align-items:center;gap:10px;margin:8px 0"><span style="flex:1;font-size:14px">С депозита гостя</span>${field('', { type: 'dep', style: 'width:120px;height:44px' })}</div>
+  <div style="display:flex;align-items:center;gap:10px;margin:8px 0"><span style="flex:1;font-size:14px">В долг <span class="gx-mu" style="font-size:12px">· PIN админа</span></span>${field('', { type: 'debt', style: 'width:120px;height:44px' })}</div>
+  ${X.line('К оплате', '3 400 ₽', { b: true })}<div class="gx-hide" data-mark="ok" style="font-size:12.5px">${N.ok('Чек: зачёт аванса 3 000 ₽ + кредит 400 ₽')}</div>`,
+  { bottom: btn('Оплатить', { tap: 'pay', style: 'width:100%' }) });
+
+// Касса: переоткрыть чек.
+Z.reopen = dialog('Переоткрыть чек', '<p>Чек снова откроется на Стол 2 со всеми позициями и скидкой. По старому чеку касса оформит возврат, новый пробьётся при оплате.</p>',
+  `${btn('Отмена', { kind: 'text' })}${btn('Переоткрыть', { kind: 'sm', tap: 'ok' })}`);
+Z.receiptReopen = () => X.receipt().replace(btn('Возврат чека', { kind: 'ghost', tap: 'ret', style: 'color:#E07A5F;border-color:rgba(212,85,63,.4)' }),
+  `<span style="display:flex;gap:8px">${btn('Переоткрыть чек', { tap: 'reo', style: 'flex:1' })}${btn('Возврат', { kind: 'ghost', style: 'flex:0 0 auto;padding:0 14px' })}</span>`);
+
+// Касса: Z-отчёт.
+Z.zreport = () => X.scr('Z-отчёт', `${X.chips(['Текущая смена', 'Архив'])}
+  ${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:4px">Смена 12:00–02:15 · 64 чека · средний 1 240 ₽</div>
+    ${X.line('Выручка', '79 360 ₽', { b: true })}${X.line('Наличными', '21 400 ₽')}${X.line('Картой и терминалом', '51 080 ₽')}${X.line('С депозитов / в долг', '4 500 / 1 500 ₽')}
+    ${X.line('Кухня · Бар · Кальяны', '31 · 22 · 26 тыс. ₽', { mu: true })}${X.line('Возвраты', '−1 947 ₽', { c: '#E07A5F' })}`)}
+  <div class="gx-hide" data-mark="z" style="font-size:12.5px">${N.ok('✓ Смена закрыта · Z-отчёт на регистраторе и в ОФД · итоги ушли в бот')}</div>`,
+  { bottom: btn('Снять Z-отчёт и закрыть смену', { tap: 'z', style: 'width:100%' }) });
+
+// Кабинет: сегменты и «Вернуть гостя».
+Z.winback = () => web('Обзор', `<h3>Гости</h3><div class="gx-cols wide2">${[['Новые', '84'], ['Постоянные', '212'], ['Давно не были', '97'], ['Ушли', '41']].map(([t, v]) =>
+  `<div class="gx-web-card" style="padding:10px 12px;margin:0"><div class="gx-mu" style="font-size:12px">${t}</div><b style="font-size:22px">${v}</b></div>`).join('')}</div>
+  ${N.card('Вернуть гостя', `<div class="gx-cols wide2">${wField('Не был, дней', { val: '30' })}${wField('Бонусы в подарок', { type: 'bon', ph: '300' })}</div>
+    ${wField('Текст', { val: 'Скучаем! Дарим 300 бонусов на следующий визит' })}${wCheck('Включить', 'on')}${wBtn('Сохранить', { tap: 'save' })}
+    <div class="gx-hide" data-mark="on" style="font-size:13px;margin-top:8px">Отправлено 37 · вернулись ${N.ok('11')} · принесли ${N.ok('18 600 ₽')}</div>`)}`, {});
+
+// Кабинет: приход по накладной (XML-файл УПД).
+Z.upd = () => web('Склад', `<h3>Склад · Приход по накладной</h3>${N.card('Файл УПД из ЭДО (XML)', `
+  <div class="gx-fold" data-mark="file" style="--max:90px">${N.mu('Скачайте в ЭДО XML-файл документа (не PDF) и выберите его здесь. Можно несколько.')}<div style="margin-top:8px">${wBtn('Выбрать файл', { tap: 'file' })}</div></div>
+  <div class="gx-unfold" data-mark="file" style="--max:320px"><b>ООО «Свежие овощи» · УПД №418 · 21.11</b>
+    ${[['Томаты черри', '5 кг', 'Томаты черри'], ['Лимоны', '3 кг', 'Лимоны'], ['Мята свежая', '0,5 кг', 'Новая позиция']].map(([a, q, b]) => `<div class="gx-web-row"><span style="flex:1">${a}<br><span class="gx-mu" style="font-size:12px">→ ${b}</span></span><span>${q}</span></div>`).join('')}
+    <div style="margin-top:10px">${wBtn('Провести приход', { tap: 'post' })}<span class="gx-hide" data-mark="post" style="margin-left:10px;font-size:13px">${N.ok('Остатки выросли, средняя цена пересчитана')}</span></div></div>`)}`, {});
+
+// Касса: техкарта и заготовка.
+Z.recipe = () => X.scr('Рецепт · Паста карбонара', `${X.h('Продукты (нетто)')}
+  ${X.line('Спагетти', '120 г')}${X.line('Бекон', '60 г')}${X.line('Сливки 33%', '80 мл')}<div class="gx-unfold" data-mark="add">${X.line('Пармезан · отход 10%', '30 г')}</div>
+  ${btn('Продукт', { kind: 'ghost sm', icon: 'plus', tap: 'add', style: 'margin:8px 0' })}
+  ${X.card(`${X.line('Себестоимость порции', '<span class="gx-show" data-mark="add">168 ₽</span><span class="gx-alt" data-mark="add">214 ₽</span>', { b: true })}${X.line('Фудкост', '<span class="gx-show" data-mark="add">24 %</span><span class="gx-alt" data-mark="add">31 %</span>')}${X.line('Хватит по остаткам', '42 порции', { mu: true })}`)}`,
+  { bottom: btn('Сохранить', { tap: 'save', style: 'width:100%' }) });
+Z.prep = () => X.scr('Бульон куриный', `${X.card(`<div class="gx-mu" style="font-size:12px">Заготовка · готовим сами по рецепту</div>${X.line('Остаток', '<span class="gx-show" data-mark="ok">2 л</span><span class="gx-alt" data-mark="ok">11,5 л</span>', { b: true })}`)}
+  ${X.h('Рецепт на 10 л')}${X.line('Курица', '3 кг')}${X.line('Морковь · отход 20%', '0,5 кг')}${X.line('Лук', '0,4 кг')}${X.line('Вода', '12 л')}`,
+  { bottom: btn('Приготовить', { tap: 'cook', style: 'width:100%' }) });
+Z.prepDialog = dialog('Приготовить', `${field('Сколько получилось, л', { type: 'out', focus: true })}<div class="gx-mu" style="font-size:12px;margin-top:8px">Продукты спишутся пропорционально, себестоимость пересчитается.</div>`,
+  `${btn('Отмена', { kind: 'text' })}${btn('Готово', { kind: 'sm', tap: 'ok' })}`);
+Z.writeoff = dialog('Списание · Лимоны', `${field('Сколько, кг', { type: 'q', focus: true })}<div style="margin-top:10px">${X.chips(['Порча', 'Бой', 'Персонал', 'Угощение'], -1, 0, 'why')}</div>`,
+  `${btn('Отмена', { kind: 'text' })}${btn('Списать', { kind: 'sm', tap: 'ok' })}`);
+Z.product = () => X.scr('Лимоны', `${X.card(`${X.line('Остаток', '<span class="gx-show" data-mark="ok">2,4 кг</span><span class="gx-alt" data-mark="ok">2,1 кг</span>', { b: true })}${X.line('Цена закупки', '189 ₽/кг', { mu: true })}`)}
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${btn('Приход', { kind: 'ghost sm' })}${btn('Списание', { kind: 'ghost sm', tap: 'wo' })}</div>
+  ${X.h('История движений')}<div class="gx-unfold" data-mark="ok">${X.line('Списание · порча · Ольга', '−0,3 кг', { c: '#E07A5F' })}</div>${X.line('Продажа · Лимонад ×4', '−0,2 кг')}${X.line('Приход · УПД №418', '+3 кг')}`);
+
+// Кабинет: тарифы — в сеть и обратно.
+Z.chain = () => web('Тарифы', `<h3>Тарифы</h3>${N.card('Перейти на тариф сети', `
+  ${Z.row('Сеть', 'общие гости, бонусы и меню на все точки', wBtn('Перевести в сеть', { tap: 'go' }))}
+  <div class="gx-unfold" data-mark="go" style="--max:200px"><div class="gx-cols wide2" style="margin-top:8px">${wField('Название сети', { type: 'cn', ph: 'Лето' })}${wField('Код для адреса', { val: 'leto' })}</div>
+    ${N.mu('Оплачено до 20.12 по «Стандарт» → по цене сети будет до 12.12. Дни пересчитаются по месячной цене.')}
+    <div style="margin-top:8px">${wBtn('Перевести', { tap: 'ok' })}<span class="gx-hide" data-mark="ok" style="margin-left:10px;font-size:13px">${N.ok('Готово: точки добавляются в меню «Добавить точку сети»')}</span></div></div>`)}`, {});
+
+// Кабинет: перенос данных.
+Z.importer = () => web('Настройки', `<h3>Перенос данных</h3>${N.card('Файл из прежней кассы', `
+  <div class="gx-fold" data-mark="file" style="--max:80px">${N.mu('Excel или CSV: номенклатура, склад, техкарты, сотрудники, карты гостей.')}<div style="margin-top:8px">${wBtn('Выбрать файл', { tap: 'file' })}</div></div>
+  <div class="gx-unfold" data-mark="file" style="--max:300px"><b>menu-export.xlsx · меню</b><div style="font-size:13px;margin:6px 0">Название → <b>Название</b> · Цена → <b>Цена</b> · Выход → <b>Граммовка</b></div>
+    ${Z.row('Создадим', '', '148 позиций')}${Z.row('Обновим', '', '12')}${Z.row('Пропустим', 'пустая цена', '2')}
+    <div style="margin-top:10px">${wBtn('Перенести', { tap: 'go' })}<span class="gx-hide" data-mark="go" style="margin-left:10px;font-size:13px">${N.ok('Меню перенесено')}</span></div></div>`)}`, {});
+
+// Кабинет: схема зала по фото.
+Z.hallPhoto = () => web('Настройки', `<h3>Схема зала по фото</h3>${N.card('План зала → касса', `
+  <div class="gx-fold" data-mark="ph" style="--max:70px">${wBtn('Выбрать фото плана', { tap: 'ph' })}</div>
+  <div class="gx-unfold" data-mark="ph" style="--max:300px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+    <div style="height:120px;border-radius:10px;background:repeating-linear-gradient(45deg,rgba(127,127,127,.18) 0 6px,transparent 6px 12px);display:flex;align-items:center;justify-content:center" class="gx-mu">ваше фото</div>
+    <div style="height:120px;border-radius:10px;border:1px solid var(--bd, rgba(127,127,127,.3));position:relative">${[[12, 14, 'Стол 1'], [62, 14, 'Стол 2'], [12, 62, 'Диван 3'], [62, 62, 'Бар']].map(([x, y, t]) =>
+      `<span style="position:absolute;left:${x}%;top:${y}%;padding:6px 8px;border-radius:8px;border:1.5px solid var(--pr, #B5643A);font-size:11px">${t}</span>`).join('')}</div></div>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${wBtn('Добавить в кассу', { tap: 'add' })}${wBtn('Заменить схему зала', { ghost: true })}</div>
+    <div class="gx-hide" data-mark="add" style="font-size:13px;margin-top:8px">${N.ok('4 стола в кассе · «Отменить импорт», если что-то не так')}</div></div>`)}`, {});
+
+// Кабинет: открытый API.
+Z.api = () => web('Настройки', `<h3>Настройки</h3>${N.card('Открытый API', `
+  ${N.mu('Только чтение: меню, стоп-лист, склад, продажи, смены. Без данных гостей и сотрудников.')}
+  <div class="gx-cols wide2" style="margin-top:6px">${wField('Для чего ключ', { type: 'nm', ph: 'Бухгалтерия' })}<div style="display:flex;align-items:flex-end">${wBtn('Создать ключ', { tap: 'mk' })}</div></div>
+  <div class="gx-unfold" data-mark="mk" style="--max:120px"><div style="margin-top:8px">${Z.code('zp_live_7Hc…Q2a')}</div>${N.mu('Скопируйте сейчас — ключ показывается один раз. Передают в заголовке Authorization: Bearer.', 'margin-top:6px')}</div>
+  ${Z.row('Бухгалтерия', 'создан 21.11 · 214 запросов', wBtn('Отозвать', { ghost: true, tap: 'rv', style: 'color:#E07A5F' }))}
+  <div class="gx-hide" data-mark="rv" style="font-size:13px">${N.ok('Ключ отозван — доступ закрыт сразу')}</div>`)}`, {});
+
+// Киоск и табло.
+Z.kiosk = () => webPage(`<div class="gx-web-card" style="padding:14px 16px">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:18px">Кафе «Лето»</b>${X.chips(['Здесь', 'С собой'])}</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['Капучино', '220 ₽', 'a'], ['Круассан', '180 ₽', ''], ['Сырники', '320 ₽', ''], ['Лимонад', '290 ₽', '']].map(([t, p, k]) =>
+    `<div class="gx-card" style="padding:12px"${tp(k)}><b>${t}</b><div class="gx-mu" style="font-size:12.5px">${p}</div></div>`).join('')}</div>
+  <div style="margin-top:10px">${wBtn('<span class="gx-show" data-mark="a">Корзина пуста</span><span class="gx-alt" data-mark="a">Оформить · 220 ₽</span>', { tap: 'buy', style: 'width:100%;justify-content:center' })}</div>
+  <div class="gx-hide" data-mark="buy" style="text-align:center;margin-top:10px"><div class="gx-mu" style="font-size:12px">Ваш номер</div><b style="font-size:40px">27</b><div style="font-size:12.5px">Оплата — на кассе</div></div></div>`, { url: 'pii.zalpos.ru/saas/kiosk/' });
+Z.board = () => webPage(`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:6px">
+  <div class="gx-web-card" style="margin:0;padding:12px"><div class="gx-mu" style="font-size:12px;letter-spacing:.12em">ГОТОВИТСЯ</div><div style="font-size:30px;font-weight:700;line-height:1.4">25 <span class="gx-show" data-mark="r">27</span> 28</div></div>
+  <div class="gx-web-card" style="margin:0;padding:12px;border-color:var(--ok)"><div style="font-size:12px;letter-spacing:.12em;color:var(--ok)">ГОТОВ</div><div style="font-size:30px;font-weight:700;line-height:1.4;color:var(--ok)">22 <span class="gx-hide" data-mark="r">27</span></div></div></div>`, { url: 'pii.zalpos.ru/saas/board/' });
+
+// Кабинет: «Меркурий».
+Z.mercury = () => web('Склад', `<h3>Склад · «Меркурий»: входящие ВСД</h3>${N.card('Ветис.API подключён · площадка «Кафе Лето»', `
+  ${wBtn('Проверить ВСД', { tap: 'chk', ghost: true })}
+  <div class="gx-unfold" data-mark="chk" style="--max:260px">${[['Молоко 3,2% · 24 л', 'ООО «Молочный двор» · до 02.12', 'a'], ['Курица охл. · 12 кг', 'ИП Сафонов · до 30.11', 'b']].map(([t, s, k]) =>
+    `<div class="gx-web-row"><span style="flex:1"><b>${t}</b><br><span class="gx-mu" style="font-size:12px">${s}</span></span><span class="gx-show" data-mark="${k}">${wBtn('Погасить', { tap: k })}</span><span class="gx-alt" data-mark="${k}">${N.ok('погашен')}</span></div>`).join('')}</div>`)}`, {});
+
+// Кабинет: фудкост и закупка.
+Z.foodcost = () => web('Склад', `<h3>Склад · Фудкост и закупка</h3>${N.card('Себестоимость блюд · порог 35 %', `
+  ${[['Паста карбонара', '214 ₽', '31 %', false], ['Том ям', '296 ₽', '<span style="color:#E07A5F;font-weight:600">41 %</span>', true], ['Цезарь', '158 ₽', '28 %', false]].map(([t, c, p]) =>
+    `<div class="gx-web-row"><span style="flex:1">${t}</span><span style="width:70px">${c}</span><span>${p}</span></div>`).join('')}
+  ${N.mu('Том ям подорожал: креветки +18 % — сигнал ушёл в бот.', 'margin-top:6px')}`)}
+  ${N.card('Заявка на закупку', `<div style="display:flex;gap:6px;margin-bottom:8px">${['2 дня', '3 дня', '7 дней'].map((t, i) => `<span class="gx-web-btn ghost"${i === 1 ? ' data-tap="d3"' : ''} style="height:30px;padding:0 10px">${t}</span>`).join('')}</div>
+    <div class="gx-unfold" data-mark="d3" style="--max:120px">${Z.row('Лимоны', '', '2 кг')}${Z.row('Сливки 33%', '', '3 л')}</div>
+    ${wBtn('Скопировать заявку', { tap: 'cp' })}<span class="gx-hide" data-mark="cp" style="margin-left:10px;font-size:13px">${N.ok('Скопировано')}</span>`)}`, {});
+
+// Кабинет и гость: отзывы и карты.
+Z.reviews = () => web('Обзор', `<h3>Гости · Отзывы</h3>${N.card('Средняя оценка · 30 дней: 4,7', `
+  <div class="gx-cols wide2">${wField('Яндекс Карты', { type: 'ya', ph: 'https://yandex.ru/maps/org/…' })}${wField('2ГИС', { val: 'https://2gis.ru/…' })}</div>
+  ${wBtn('Сохранить ссылки', { tap: 'save' })}<span class="gx-hide" data-mark="save" style="margin-left:10px;font-size:13px">${N.ok('Гости с оценкой 4–5 увидят кнопки карт')}</span>
+  <div style="margin-top:10px">${Z.row(`${X.stars(2)} Стол 4 · Максим`, '«Долго несли горячее» — уже пришло в бот', '')}</div>`)}`, {});
+
+// Кабинет: вебхуки.
+Z.hooks = () => web('Настройки', `<h3>Настройки</h3>${N.card('Вебхуки', `
+  ${wField('Адрес (https://…)', { type: 'url', ph: 'https://crm.example.ru/hook/…' })}
+  <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0">${wCheck('Чек закрыт', 'e1')}${wCheck('Смена закрыта', 'e2')}${wCheck('Бронь', '')}${wCheck('Мало на складе', '')}</div>
+  ${wBtn('Добавить вебхук', { tap: 'add' })}
+  <div class="gx-unfold" data-mark="add" style="--max:120px"><div style="margin-top:8px">${Z.code('whsec_4Kd…9xA')}</div>${N.mu('Секрет подписи показывается один раз.', 'margin-top:4px')}
+    <div style="margin-top:6px">${wBtn('Проверить', { tap: 'test', ghost: true })}<span class="gx-hide" data-mark="test" style="margin-left:10px;font-size:13px">${N.ok('Ответ адреса: 200 OK')}</span></div></div>`)}`, {});
+
+// Кабинет: безопасность и документы.
+Z.security = () => web('Команда', `<h3>Безопасность</h3>${N.card('Пароль', `<div class="gx-cols wide2">${wField('Новый пароль', { type: 'pw', ph: 'не короче 10 знаков' })}<div style="display:flex;align-items:flex-end">${wBtn('Сменить', { tap: 'pw' })}</div></div>
+  <div class="gx-hide" data-mark="pw" style="font-size:13px;margin-top:6px">${N.ok('Пароль сменён')}</div>`)}
+  ${N.card('Команда', `${Z.row('Ольга', 'управляющий · своя почта', '')}${Z.row('<span class="gx-show" data-mark="rm">Денис</span><span class="gx-alt" data-mark="rm" style="text-decoration:line-through">Денис</span>', 'бармен · уволился', wBtn('Убрать', { ghost: true, tap: 'rm', style: 'color:#E07A5F' }))}`)}`, {});
+Z.pd = () => web('Настройки', `<h3>Документы и Роскомнадзор</h3>${N.card('Кто за что отвечает', `
+  ${Z.row('Гости', 'оператор данных — ZalPOS: согласия, политика, уведомление РКН', N.ok('на нас'))}
+  ${Z.row('Сотрудники', 'для ZalPOS ничего подавать не нужно', N.ok('ничего'))}
+  ${Z.row('Где хранятся данные', 'только сервер в России, за границу не передаются', N.ok('РФ'))}
+  <div class="gx-hide" data-mark="tip" style="font-size:13px;margin-top:8px">Данные гостей — только в кассе ZalPOS, без тетрадей и таблиц.</div>`)}`, {});
+
 export const SCENES = {
   login: {
     label: 'Вход в кассу по PIN',
@@ -2252,6 +2420,163 @@ export const SCENES = {
     frames: [
       { screen: X.hallOffline(), cap: 'Пропал интернет — касса продолжает работать: заказы, оплаты, бегунки на сетевые принтеры. Всё уйдёт в облако само, когда связь вернётся.', acts: [{ wait: 2600 }] },
       { screen: X.signals({ lan: true }), enter: 'push', cap: 'Кухня и официанты слышат друг друга по Wi‑Fi заведения. «Проверить, кто на связи» — покажет планшеты в сети.', acts: [{ wait: 600 }, { tap: 'ping', mark: 'ping' }, { wait: 1800 }] },
+    ],
+  },  'devices-limit': {
+    label: 'Устройства и лимит тарифа', device: 'web',
+    frames: [
+      { screen: Z.devices(), cap: 'Кабинет → «Устройства»: все кассы, планшеты и телефоны заведения. «Переименовать» — чтобы сразу было понятно, где какое.', acts: [{ wait: 500 }, { tap: 'ren', mark: 'ren' }, { wait: 900 }] },
+      { screen: Z.devices(), cap: 'Лишнее или потерянное — «Удалить», место в тарифе освободится. Удалили по ошибке — «Удалённые устройства» → «Восстановить».', acts: [{ mark: 'ren' }, { wait: 400 }, { tap: 'del', mark: 'del' }, { wait: 1600 }] },
+    ],
+  },
+  'tobacco-shelf': {
+    label: 'Табак на полке и подбор миксов',
+    frames: [
+      { screen: Z.shelf(), cap: '«Табак и миксы» → «Сфотографировать полку». ИИ прочитает марку, линейку и вкус каждой банки — проверьте и сохраните.', acts: [{ wait: 400 }, { tap: 'photo', mark: 'photo' }, { wait: 1400 }] },
+      { screen: Z.shelf(), over: { kind: 'sheet', html: Z.mix() }, cap: 'Гость просит микс — отметьте пожелания или напишите своими словами. Касса соберёт микс только из банок, что есть на полке.', acts: [{ tap: 'fresh' }, { type: 'wish', text: 'с малиной, без мяты' }, { tap: 'go', mark: 'res' }, { wait: 2000 }] },
+    ],
+  },
+  wallet: {
+    label: 'Депозиты и долги гостей',
+    frames: [
+      { screen: Z.wallet(), cap: 'Админ → «Гости» → ⋮ у гостя → «Депозит и долг». «Внести депозит» — касса пробьёт чек «аванс».', acts: [{ wait: 500 }, { tap: 'dep' }] },
+      { screen: Z.wallet(), over: { kind: 'dialog', html: Z.walletDialog }, cap: 'Сумма и способ: наличные или карта.', acts: [{ type: 'sum', text: '3000' }, { tap: 'ok' }] },
+      { screen: Z.wallet(), cap: 'Старый долг из тетради — «Записать долг» по PIN администратора. Всё видно в истории гостя.', acts: [{ mark: 'in' }, { wait: 500 }, { tap: 'debt', mark: 'debt' }, { wait: 1500 }] },
+      { screen: Z.walletPay(), enter: 'push', cap: 'При оплате найдите гостя по телефону — появятся «С депозита» и «В долг». Касса сама выберет правильный признак расчёта в чеке.', acts: [{ type: 'dep', text: '3 000' }, { type: 'debt', text: '400' }, { tap: 'pay', mark: 'ok' }, { wait: 1400 }] },
+    ],
+  },
+  reopen: {
+    label: 'Переоткрыть чек',
+    frames: [
+      { screen: Z.receiptReopen(), cap: 'Админ → «Чеки» → нужный чек → «Переоткрыть чек».', acts: [{ wait: 600 }, { tap: 'reo' }] },
+      { screen: Z.receiptReopen(), over: { kind: 'dialog', html: Z.reopen }, cap: 'Чек вернётся на стол со всеми позициями. Добавьте недостающее и закройте заново, правильным способом оплаты.', acts: [{ wait: 900 }, { tap: 'ok' }] },
+    ],
+  },
+  'z-report': {
+    label: 'Z-отчёт',
+    frames: [
+      { screen: Z.zreport(), cap: 'Админ → «Z-отчёт»: выручка, чеки, оплаты по способам, цеха, возвраты — за всю смену.', acts: [{ wait: 1600 }] },
+      { screen: Z.zreport(), cap: '«Снять Z-отчёт и закрыть смену» — регистратор АТОЛ закроет свою смену и отправит отчёт в ОФД, итоги придут в бот.', acts: [{ tap: 'z', mark: 'z' }, { wait: 1800 }] },
+    ],
+  },
+  winback: {
+    label: 'Сегменты гостей и «Вернуть гостя»', device: 'web',
+    frames: [
+      { screen: Z.winback(), cap: 'Кабинет → «Гости»: новые, постоянные, давно не были, ушли. Ниже — «Вернуть гостя».', acts: [{ wait: 900 }, { type: 'bon', text: '300' }] },
+      { screen: Z.winback(), cap: '«Включить» и «Сохранить» — подарок уходит сам, днём, в приложение гостя. Видно, сколько гостей вернулись и что принесли.', acts: [{ tap: 'on', mark: 'on' }, { tap: 'save' }, { wait: 1800 }] },
+    ],
+  },
+  'upd-file': {
+    label: 'Приход по накладной из ЭДО (УПД)', device: 'web',
+    frames: [
+      { screen: Z.upd(), cap: 'Скачайте в ЭДО XML-файл накладной. Кабинет → «Склад» → «Приход по накладной» → «Выбрать файл».', acts: [{ wait: 500 }, { tap: 'file', mark: 'file' }, { wait: 800 }] },
+      { screen: Z.upd(), cap: 'Строки сами сопоставились со складом. Проверьте и «Провести приход».', acts: [{ mark: 'file' }, { wait: 700 }, { tap: 'post', mark: 'post' }, { wait: 1500 }] },
+    ],
+  },
+  recipe: {
+    label: 'Рецепт (техкарта)',
+    frames: [
+      { screen: Z.recipe(), cap: 'Админ → «Склад» → «Рецепты» → блюдо. «Продукт» — сколько идёт в порцию (нетто) и отход при обработке.', acts: [{ wait: 500 }, { tap: 'add', mark: 'add' }, { wait: 900 }] },
+      { screen: Z.recipe(), cap: 'Внизу — себестоимость, фудкост и на сколько порций хватит остатков. «Сохранить» — продажа будет списывать склад.', acts: [{ mark: 'add' }, { wait: 900 }, { tap: 'save' }, { wait: 800 }] },
+    ],
+  },
+  prep: {
+    label: 'Заготовки',
+    frames: [
+      { screen: Z.prep(), cap: 'Заготовка — продукт склада со своим рецептом. Сварили — «Приготовить».', acts: [{ wait: 700 }, { tap: 'cook' }] },
+      { screen: Z.prep(), over: { kind: 'dialog', html: Z.prepDialog }, cap: 'Впишите, сколько получилось: продукты спишутся пропорционально, заготовка придёт на склад.', acts: [{ type: 'out', text: '9,5' }, { tap: 'ok' }] },
+      { screen: Z.prep(), cap: 'В рецепте блюда укажите заготовку как продукт: «Бульон куриный — 300 мл».', acts: [{ mark: 'ok' }, { wait: 1600 }] },
+    ],
+  },
+  writeoff: {
+    label: 'Списания, отмены и возвраты',
+    frames: [
+      { screen: Z.product(), cap: 'Порча, бой, питание персонала — карточка продукта → «Списание».', acts: [{ wait: 500 }, { tap: 'wo' }] },
+      { screen: Z.product(), over: { kind: 'dialog', html: Z.writeoff }, cap: 'Сколько и причина.', acts: [{ type: 'q', text: '0,3' }, { tap: 'why' }, { tap: 'ok' }] },
+      { screen: Z.product(), cap: 'Всё видно в «Истории движений»: продажа, приход, списание — с причиной и сотрудником.', acts: [{ mark: 'ok' }, { wait: 1600 }] },
+    ],
+  },
+  'chain-switch': {
+    label: 'Сеть и одно заведение', device: 'web',
+    frames: [
+      { screen: Z.chain(), cap: 'Кабинет → «Тарифы» → «Перейти на тариф сети» → «Перевести в сеть». Название сети и код для адреса.', acts: [{ tap: 'go', mark: 'go' }, { type: 'cn', text: 'Лето' }] },
+      { screen: Z.chain(), cap: 'Окно покажет, как пересчитается оплаченный срок. «Перевести» — и добавляйте точки. Обратно — так же, когда в сети одна точка.', acts: [{ mark: 'go' }, { wait: 600 }, { tap: 'ok', mark: 'ok' }, { wait: 1500 }] },
+    ],
+  },
+  importer: {
+    label: 'Перенос данных из другой кассы', device: 'web',
+    frames: [
+      { screen: Z.importer(), cap: 'Выгрузите данные из прежней кассы в Excel. Кабинет → «Перенос данных» → «Выбрать файл».', acts: [{ wait: 500 }, { tap: 'file', mark: 'file' }, { wait: 900 }] },
+      { screen: Z.importer(), cap: 'Столбцы узнаются сами. Предпросмотр: что создадим, обновим, пропустим → «Перенести». Порядок: меню, склад, техкарты, сотрудники, карты.', acts: [{ mark: 'file' }, { wait: 900 }, { tap: 'go', mark: 'go' }, { wait: 1400 }] },
+    ],
+  },
+  'hall-photo': {
+    label: 'Схема зала по фото', device: 'web',
+    frames: [
+      { screen: Z.hallPhoto(), cap: 'Кабинет → «Перенос данных» → «Схема зала по фото»: план БТИ, рисунок от руки или скриншот прежней кассы.', acts: [{ wait: 500 }, { tap: 'ph', mark: 'ph' }, { wait: 1000 }] },
+      { screen: Z.hallPhoto(), cap: 'Слева фото, справа — как будет в кассе. «Добавить в кассу» и доведите расстановку в Админ → «Схема зала».', acts: [{ mark: 'ph' }, { wait: 800 }, { tap: 'add', mark: 'add' }, { wait: 1400 }] },
+    ],
+  },
+  'open-api': {
+    label: 'Открытый API', device: 'web',
+    frames: [
+      { screen: Z.api(), cap: 'Кабинет → «Настройки» → «Открытый API»: для чего ключ → «Создать ключ». Скопируйте сразу — он показывается один раз.', acts: [{ type: 'nm', text: 'Бухгалтерия' }, { tap: 'mk', mark: 'mk' }, { wait: 1200 }] },
+      { screen: Z.api(), cap: 'Программа больше не нужна — «Отозвать»: доступ закроется сразу.', acts: [{ mark: 'mk' }, { wait: 400 }, { tap: 'rv', mark: 'rv' }, { wait: 1400 }] },
+    ],
+  },
+  kiosk: {
+    label: 'Киоск самообслуживания', device: 'web',
+    frames: [
+      { screen: Z.kiosk(), cap: '«Настройки» → «Киоск самообслуживания» → ссылка на планшет. Гость сам выбирает «Здесь» или «С собой» и блюда.', acts: [{ wait: 500 }, { tap: 'a', mark: 'a' }, { wait: 500 }, { tap: 'buy', mark: 'buy' }, { wait: 1400 }] },
+      { screen: Z.kiosk(), cap: 'Заказ с номером приходит на кассу с пометкой «Киоск» — «Подтвердить» и примите оплату по номеру.', acts: [{ mark: 'a' }, { mark: 'buy' }, { wait: 1800 }] },
+    ],
+  },
+  board: {
+    label: 'Табло заказов', device: 'web',
+    frames: [
+      { screen: Z.board(), cap: '«Настройки» → «Табло заказов» → ссылка на телевизор или планшет. Номер в «Готовится», пока кухня работает.', acts: [{ wait: 1400 }] },
+      { screen: Z.board(), cap: 'Кухня отметила «Готово» — номер переезжает в «Готов», после выдачи пропадает.', acts: [{ mark: 'r' }, { wait: 1800 }] },
+    ],
+  },
+  mercury: {
+    label: '«Меркурий»: гашение ВСД', device: 'web',
+    frames: [
+      { screen: Z.mercury(), cap: 'Кабинет → «Склад» → «Меркурий»: логин и ключ Ветис.API вписываются один раз. Пришла поставка — «Проверить ВСД».', acts: [{ wait: 400 }, { tap: 'chk', mark: 'chk' }, { wait: 900 }] },
+      { screen: Z.mercury(), cap: 'Товар совпал с документом — «Погасить». Новые ВСД бот присылает сам.', acts: [{ mark: 'chk' }, { tap: 'a', mark: 'a' }, { wait: 500 }, { tap: 'b', mark: 'b' }, { wait: 1200 }] },
+    ],
+  },
+  foodcost: {
+    label: 'Фудкост и заявка на закупку', device: 'web',
+    frames: [
+      { screen: Z.foodcost(), cap: 'Кабинет → «Склад» → «Фудкост и закупка». Красным — блюда дороже порога; подорожал продукт — сигнал в бот.', acts: [{ wait: 1600 }] },
+      { screen: Z.foodcost(), cap: '«Заявка на закупку»: запас на сколько дней → «Скопировать заявку» и отправьте поставщику.', acts: [{ tap: 'd3', mark: 'd3' }, { wait: 600 }, { tap: 'cp', mark: 'cp' }, { wait: 1200 }] },
+    ],
+  },
+  'reviews-maps': {
+    label: 'Отзывы и карты', device: 'web',
+    frames: [
+      { screen: Z.reviews(), cap: 'Кабинет → «Гости» → «Отзывы»: вставьте ссылки на карточку в Яндекс Картах и 2ГИС.', acts: [{ type: 'ya', text: 'https://yandex.ru/maps/org/leto' }, { tap: 'save', mark: 'save' }, { wait: 1000 }] },
+      { screen: Z.reviews(), cap: 'Довольный гость увидит кнопки карт, а низкая оценка сразу придёт в бот — подойдите, пока гость в зале.', acts: [{ mark: 'save' }, { wait: 2000 }] },
+    ],
+  },
+  webhooks: {
+    label: 'Вебхуки', device: 'web',
+    frames: [
+      { screen: Z.hooks(), cap: 'Кабинет → «Настройки» → «Вебхуки»: адрес из вашей CRM и нужные события.', acts: [{ type: 'url', text: 'https://crm.example.ru/hook/42' }, { tap: 'e1', mark: 'e1' }, { tap: 'e2', mark: 'e2' }] },
+      { screen: Z.hooks(), cap: '«Добавить вебхук» — сохраните секрет подписи. «Проверить» — увидите, что ответил адрес.', acts: [{ mark: 'e1' }, { mark: 'e2' }, { tap: 'add', mark: 'add' }, { wait: 700 }, { tap: 'test', mark: 'test' }, { wait: 1200 }] },
+    ],
+  },
+  security: {
+    label: 'Безопасность входа и данных', device: 'web',
+    frames: [
+      { screen: Z.security(), cap: 'Кабинет → «Профиль» → «Пароль»: длинный и только для ZalPOS.', acts: [{ type: 'pw', text: '••••••••••••' }, { tap: 'pw', mark: 'pw' }, { wait: 800 }] },
+      { screen: Z.security(), cap: 'Свой вход никому не давайте — приглашайте сотрудников в «Команду». Ушёл человек — «Убрать».', acts: [{ mark: 'pw' }, { tap: 'rm', mark: 'rm' }, { wait: 1500 }] },
+    ],
+  },
+  'pd-docs': {
+    label: 'Документы и Роскомнадзор', device: 'web',
+    frames: [
+      { screen: Z.pd(), cap: 'Данные гостей: оператор — ZalPOS, согласия и уведомление в Роскомнадзор — на нас. Хранятся только в России.', acts: [{ wait: 2200 }] },
+      { screen: Z.pd(), cap: 'Ваша часть — вносить данные гостей только в кассу и не сообщать PIN-коды посторонним.', acts: [{ mark: 'tip' }, { wait: 2000 }] },
     ],
   },
 };

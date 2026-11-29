@@ -52,6 +52,15 @@ void main() {
     expect(walletPaymentProblem(guest: guest(), deposit: 0, debt: 100, canGiveDebt: true), contains('выключены'));
   });
 
+  test('ручной долг в истории: «+» к долгу, списание — «−»', () {
+    WalletOp op(String k) => WalletOp(id: 'x', clientUid: 'g', kind: k, amount: 100, createdAt: DateTime(2026));
+    expect(op('debt_manual').adds, isTrue);
+    expect(op('debt_manual').isDebt, isTrue);
+    expect(op('debt_writeoff').adds, isFalse);
+    expect(walletOpTitle('debt_manual'), 'Долг записан вручную');
+    expect(walletOpTitle('debt_writeoff'), 'Долг списан');
+  });
+
   OrderItem item(String id, double price, {int qty = 1}) => OrderItem(menuItemId: id, name: id, price: price, qty: qty);
 
   test('депозит стола: недобор сгорает — строка в счёте, не сгорает — строки нет', () {

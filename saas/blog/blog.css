@@ -6,6 +6,7 @@
   --surface: #FBF8F3;
   --surface-2: #F1EADF;
   --border: #DFD5C5;
+  --border-strong: #CABDA8;
   --text: #1D1A16;
   --muted: #736A5D;
   --ink: #1D1A16;
@@ -23,6 +24,8 @@
     --surface: #161412;
     --surface-2: #201D1A;
     --border: #29251F;
+  --border-strong: #3D362E;
+    --border-strong: #3D362E;
     --text: #F0E8DC;
     --muted: #A1978A;
     --ink: #E8D8BD;
@@ -178,3 +181,7 @@ tr:last-child td { border-bottom: 0; }
 .guide-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .guide-list a { display: block; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; text-decoration: none; }
 .guide-list a:hover { border-color: var(--accent, currentColor); }
+
+/* Живая иллюстрация («видео») в статье инструкции — та же, что в кабинете. */
+.guide-video { margin: 22px 0 30px; }
+.guide-video-cap { margin: 8px 2px 0; font-size: 13.5px; color: var(--muted); }

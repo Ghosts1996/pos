@@ -1035,7 +1035,7 @@ async function loadWalletSettings() {
 
 const WALLET_TITLES = {
   deposit_in: 'Внесён депозит', deposit_spend: 'Оплата с депозита', deposit_refund: 'Депозит возвращён',
-  deposit_back: 'Возврат чека — на депозит', debt_give: 'Счёт в долг', debt_repay: 'Долг погашен',
+  deposit_back: 'Возврат чека — на депозит', debt_give: 'Счёт в долг', debt_repay: 'Долг погашен', debt_manual: 'Долг записан', debt_writeoff: 'Долг списан',
   debt_cancel: 'Возврат чека — долг снят',
 };
 
@@ -1076,7 +1076,7 @@ window.openWalletHistory = function openWalletHistory() {
         .sort((a, b) => (toDate(b.createdAt) || 0) - (toDate(a.createdAt) || 0));
       if (!ops.length) { box.innerHTML = '<p class="muted small">Операций пока нет</p>'; return; }
       box.innerHTML = ops.map((v) => {
-        const plus = v.kind === 'deposit_in' || v.kind === 'debt_give' || v.kind === 'deposit_back';
+        const plus = v.kind === 'deposit_in' || v.kind === 'debt_give' || v.kind === 'debt_manual' || v.kind === 'deposit_back';
         const at = toDate(v.createdAt);
         return `<div class="op"><div><div>${esc(WALLET_TITLES[v.kind] || 'Операция')}</div>
           <div class="small muted">${at ? `${dmy(at)} · ${hhmm(at)}` : ''}${v.tableName ? ' · ' + esc(v.tableName) : ''}</div></div>
