@@ -80,6 +80,14 @@ async function main() {
     check("GET /health -> 200 ok:true", r.status === 200 && r.json?.ok === true);
   }
   {
+    // Тарифы для сайта и llms.txt: открыто, без служебных полей.
+    const r = await request("GET", "/publicPlans");
+    const plans = r.json?.plans;
+    check("GET /publicPlans -> 200, список тарифов", r.status === 200 && Array.isArray(plans));
+    check("/publicPlans: только продаваемые и без служебных полей",
+      (plans || []).every((p) => Number(p.priceRub) > 0 && p.archived === undefined && p.robokassa === undefined && Object.keys(p).every((k) => !/secret|token|password/i.test(k))));
+  }
+  {
     const r = await request("GET", "/createTenant");
     check("GET /createTenant -> 405 (не POST)", r.status === 405);
   }

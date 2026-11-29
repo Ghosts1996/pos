@@ -6710,6 +6710,33 @@ const PLAN_CATALOG = {
 // на них уже есть — остаётся на прежних условиях.
 const PLAN_CATALOG_KEEP = new Set(Object.keys(PLAN_CATALOG));
 
+// Тарифы, которые продаются (как на лендинге: не в архиве, цена > 0), — без
+// служебных полей. Кэш 5 минут: страницу и сборку сайта не тормозит.
+const PUBLIC_PLAN_FIELDS = ["name", "isChainPlan", "priceRub", "priceRubSemiannual", "priceRubYearly",
+  "priceRubAdditional", "priceRubAdditionalSemiannual", "priceRubAdditionalYearly",
+  "maxDevices", "maxCouriers", "maxEmployees", "trialDays", "aiEnabled", "prioritySupport", "customBranding", "customDomain"];
+let publicPlansCache = { at: 0, plans: null };
+function publicPlan(id, p) {
+  const out = { id };
+  for (const f of PUBLIC_PLAN_FIELDS) if (p[f] !== undefined && p[f] !== null) out[f] = p[f];
+  if (p.features && typeof p.features === "object") out.features = { ...p.features };
+  return out;
+}
+async function publicPlansList(now = Date.now()) {
+  if (publicPlansCache.plans && now - publicPlansCache.at < 5 * 60e3) return publicPlansCache.plans;
+  const snap = await db().collection("plans").get();
+  const plans = snap.docs
+    .filter((d) => { const p = d.data() || {}; return p.archived !== true && Number(p.priceRub) > 0; })
+    .map((d) => publicPlan(d.id, d.data() || {}))
+    .sort((a, b) => (a.isChainPlan === b.isChainPlan ? 0 : a.isChainPlan ? 1 : -1) || (Number(a.priceRub) || 0) - (Number(b.priceRub) || 0));
+  publicPlansCache = { at: now, plans };
+  return plans;
+}
+async function handlePublicPlans(req, res) {
+  res.setHeader("Cache-Control", "public, max-age=300");
+  sendJson(res, 200, { ok: true, plans: await publicPlansList() });
+}
+
 /** Что поменяет сетка: по каждому тарифу — было/станет (для подтверждения). */
 async function planCatalogDiff() {
   const plans = new Map((await db().collection("plans").get()).docs.map((d) => [d.id, d.data()]));
@@ -11658,6 +11685,8 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION });
+  // Тарифы для сайта и файлов для ИИ (llms.txt): только то, что и так видно на zalpos.ru.
+  if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
   if (req.method === "POST" && urlPath === "/clientError") return handleClientError(req, res);
   if (req.method === "GET" && urlPath === "/downloadBuild") return runHandler(handleDownloadBuild, req, res);
   // Гостевой APK по QR стола — без входа.

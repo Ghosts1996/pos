@@ -113,6 +113,25 @@ html:not(.no-pre) .pre-spin{display:none}
 const SCREEN_MARK = `<script>if(!document.documentElement.classList.contains('no-pre'))document.getElementById('screen').classList.add('landing')</script>`;
 
 /** Вписать текст лендинга в index.html (между метками; повторно — заменить). */
+/** Разметка SoftwareApplication главной — полная, с тарифами и возможностями
+ *  из product.json (его пишет build-blog.mjs). Нет файла — как было. */
+export function withProductLd(html, productFile) {
+  let ld;
+  try { ld = JSON.parse(fs.readFileSync(productFile, 'utf8')).softwareLd; } catch (_) { return html; }
+  if (!ld || !ld.name) return html;
+  return html.replace(/(<script type="application\/ld\+json">)([^<]*)(<\/script>)/, (m, a, json, b) => {
+    try {
+      const data = JSON.parse(json);
+      const graph = Array.isArray(data['@graph']) ? data['@graph'] : null;
+      if (!graph) return m;
+      const i = graph.findIndex((n) => n && n['@type'] === 'SoftwareApplication');
+      const node = { ...ld, publisher: { '@id': 'https://zalpos.ru/#org' } };
+      if (i >= 0) graph[i] = node; else graph.push(node);
+      return a + JSON.stringify(data).replace(/</g, '\\u003c') + b;
+    } catch (_) { return m; }
+  });
+}
+
 export function prerender(file) {
   let html = fs.readFileSync(file, 'utf8');
   html = html.replace(/<style id="prerender-css">[\s\S]*?<\/script>\n?/, '');
@@ -122,6 +141,7 @@ export function prerender(file) {
   html = html.replace(/<div class="wrap" id="screen">\s*<div class="spinner(?: pre-spin)?"><\/div>/,
     `<div class="wrap" id="screen">\n${SCREEN_MARK}\n${landingHtml()}\n<!--/prerender-->\n  <div class="spinner pre-spin"></div>`);
   if (!html.includes('id="prerender"')) throw new Error('в index.html нет <div class="wrap" id="screen"> со спиннером — текст лендинга не вписан');
+  html = withProductLd(html, path.join(path.dirname(file), 'product.json'));
   fs.writeFileSync(file, html);
 }
 

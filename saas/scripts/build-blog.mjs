@@ -37,6 +37,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { productFacts, llmsTxt, llmsFullTxt, softwareLd, consoleArray, loadPlans, catalogPlans } from './product-facts.mjs';
 
 const SITE = 'https://zalpos.ru';
 const BRAND = 'ZalPOS';
@@ -276,7 +277,7 @@ ${body}
     <a class="foot-home" href="/">← На главную</a>
   </div>
   <nav class="foot-cols" aria-label="Разделы сайта">
-    <div><div class="foot-h">Продукт</div><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
+    <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
     ${landingLinks() ? `<div><div class="foot-h">Для кого</div>${landingLinks()}</div>` : ''}
     <div><div class="foot-h">Документы</div><a href="/#/legal/offer">Оферта</a><a href="/#/legal/payment">Оплата и возврат</a><a href="/#/legal/privacy">Конфиденциальность</a><a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
     <div><div class="foot-h">Доверие</div><span>Персональные данные первично записываются на сервер в России (152-ФЗ)</span><span>Реквизиты исполнителя — в оферте, раздел 14</span></div>
@@ -462,7 +463,7 @@ function lastmodKeeper(out, today) {
   };
 }
 
-function buildHelpPages({ out, today }) {
+function buildHelpPages({ out, today, plans }) {
   const urls = [];
   const keep = lastmodKeeper(out, today);
   // Страница и её адрес в карте сайта: дата — по содержимому.
@@ -477,7 +478,7 @@ function buildHelpPages({ out, today }) {
   for (const d of [guideDir, faqDir]) fs.rmSync(d, { recursive: true, force: true });
   const back = { href: '/guide/', wide: 'Вся инструкция', narrow: 'Инструкция' };
   const appCta = `<aside class="cta">
-  <p>В кабинете ${BRAND} эта инструкция — с живыми видео: как выглядит каждый экран и куда нажимать, на телефоне и планшете.</p>
+  <p>Вся инструкция ${BRAND} — с живыми видео: как выглядит каждый экран и куда нажимать, на телефоне и планшете. В кабинете — ещё и поиск по ней.</p>
   <a class="btn" href="/#/guide">Открыть инструкцию с видео</a>
   <a class="btn btn-ghost" href="/">Подключить бесплатно</a>
 </aside>`;
@@ -638,6 +639,71 @@ ${cta}
       back: { href: '/', wide: 'На главную', narrow: 'Главная' },
     }), '0.9');
   }
+  // Что входит в подписку: страница, файлы для ИИ-помощников (llms.txt) и
+  // product.json (из него главная берёт разметку SoftwareApplication).
+  const facts = productFacts({
+    plans: plans || catalogPlans(),
+    features: consoleArray('LANDING_FEATURES'),
+    integrations: consoleArray('LANDING_INTEGRATIONS'),
+    guide,
+    faq,
+    today,
+  });
+  fs.writeFileSync(path.join(out, 'llms.txt'), llmsTxt(facts));
+  fs.writeFileSync(path.join(out, 'llms-full.txt'), llmsFullTxt(facts));
+  fs.writeFileSync(path.join(out, 'product.json'), JSON.stringify({ ...facts, softwareLd: softwareLd(facts) }, null, 1));
+  {
+    const url = `${SITE}/podpiska/`;
+    const ld = softwareLd(facts);
+    const head = ldJson({ '@context': 'https://schema.org', ...ld })
+      + ldJson({
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: BRAND, item: `${SITE}/` },
+          { '@type': 'ListItem', position: 2, name: 'Что входит в подписку', item: url },
+        ],
+      });
+    const planTable = (list) => list.length ? `<div class="table-wrap"><table>
+<thead><tr><th>Тариф</th><th>Цена</th><th>Что входит</th></tr></thead>
+<tbody>${list.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.price)}</td><td>${esc(p.includes.join('; '))}</td></tr>`).join('')}</tbody>
+</table></div>` : '';
+    const body = `<nav class="crumbs"><a href="/">Главная</a> / Что входит в подписку</nav>
+<article class="post">
+  <h1>Что входит в подписку ${BRAND}</h1>
+  <div class="content">
+<p class="lead">${uiText(facts.summary)}</p>
+<h2>Главное</h2>
+<ul>${facts.facts.map((x) => `<li>${uiText(x)}</li>`).join('')}</ul>
+<h2>Тарифы для одного заведения</h2>
+${planTable(facts.plans.single)}
+${facts.plans.chain.length ? `<h2>Тарифы для сети</h2>
+${planTable(facts.plans.chain)}` : ''}
+<p>Скидка при оплате за 6 месяцев — ${esc(facts.plans.halfDiscount || 'нет')}, за год — ${esc(facts.plans.yearDiscount || 'нет')}. Актуальные цены всегда в разделе «Тарифы» на главной.</p>
+<h2>Возможности — в каждом тарифе</h2>
+${facts.features.map((x) => `<h3>${esc(x.title)}</h3>
+<p>${uiText(x.desc)}</p>`).join('\n')}
+<h2>Подключения</h2>
+<ul>${facts.integrations.map((x) => `<li><b>${esc(x.group)}:</b> ${esc(x.items.join(', '))}</li>`).join('')}</ul>
+<h2>Все функции по разделам</h2>
+${facts.sections.map((sec) => `<h3>${esc(sec.title)}</h3>
+<p>${esc(sec.items.join(' · '))}</p>`).join('\n')}
+  </div>
+</article>
+<aside class="cta">
+  <p>Пробный период — бесплатно, карта не нужна. Перенос меню и склада из прежней кассы — тоже бесплатно.</p>
+  <a class="btn" href="/">Подключить бесплатно</a>
+  <a class="btn btn-ghost" href="/guide/">Инструкция с видео</a>
+</aside>`;
+    page(out, 'podpiska/index.html', url, layout({
+      title: `Что входит в подписку ${BRAND}: тарифы, возможности, подключения`,
+      description: `Тарифы ${BRAND} с ценами, что входит в каждый: касса, зал, склад, доставка, приложение гостя и курьера, Честный знак, ЕГАИС, банки и 1С. Без процента с продаж.`,
+      canonical: url,
+      body,
+      extraHead: head,
+      back: { href: '/', wide: 'На главную', narrow: 'Главная' },
+    }), '0.9');
+  }
   keep.save();
   return { urls, guide: arts.length, faq: faq.length, landings: landings.length };
 }
@@ -648,7 +714,7 @@ ${cta}
  * Собирает блог в out (по умолчанию saas/console). Возвращает
  * { published, skippedFuture, warnings } — slug'и вышедших постов.
  */
-export function build({ today = todayMsk(), all = false, out = CONSOLE, postsDir = POSTS_DIR, log = console } = {}) {
+export function build({ today = todayMsk(), all = false, out = CONSOLE, postsDir = POSTS_DIR, log = console, plans = null } = {}) {
   const warnings = [];
   const warn = (m) => { warnings.push(m); log.warn?.(`блог: ${m}`); };
   const posts = readPosts(postsDir, warn)
@@ -802,7 +868,7 @@ ${p.tags.map((t) => `<category>${esc(t)}</category>`).join('')}
   // Инструкция и частые вопросы — обычными страницами. Не собрались — блог
   // и карта сайта всё равно выходят.
   try {
-    const help = buildHelpPages({ out, today });
+    const help = buildHelpPages({ out, today, plans });
     urls.push(...help.urls);
     log.log?.(`справка: инструкция ${help.guide} статей, частых вопросов ${help.faq}`);
   } catch (e) {
@@ -895,7 +961,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     await pingIndexNow(ping.split(',').map((s) => s.trim()).filter(Boolean));
   } else {
     try {
-      build({ today: arg('date') || todayMsk(), all: process.argv.includes('--all'), out: arg('out') ? path.resolve(arg('out')) : CONSOLE });
+      // Тарифы — с сервера рядом (те же, что на сайте), иначе каталог из кода.
+      const { plans, source } = await loadPlans();
+      console.log(`тарифы для llms.txt и /podpiska/: ${source === 'server' ? 'с сервера' : 'каталог из кода'}, ${plans.length}`);
+      build({ today: arg('date') || todayMsk(), all: process.argv.includes('--all'), out: arg('out') ? path.resolve(arg('out')) : CONSOLE, plans });
     } catch (e) {
       // Блог не должен останавливать выкладку сайта.
       console.error(`блог: сборка не удалась — ${e.stack || e}`);

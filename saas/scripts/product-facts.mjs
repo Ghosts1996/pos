@@ -1,0 +1,235 @@
+// Факты о ZalPOS для ИИ-помощников и поисковиков: что это, что входит в
+// подписку, тарифы с ценами, подключения, ограничения. Всё собирается из
+// кода (тарифы — с сервера, иначе каталог из server.js; возможности и
+// подключения — console.js; разделы — инструкция guide.js; вопросы — FAQ),
+// поэтому не расходится с сайтом и кассой.
+//
+// Выход (build-blog.mjs): /llms.txt, /llms-full.txt, /product.json и
+// страница /podpiska/ «Что входит в подписку». Главная берёт разметку
+// SoftwareApplication из product.json (prerender-landing.mjs).
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..', '..');
+const SITE = 'https://zalpos.ru';
+
+/** Литерал массива из console.js по имени (LANDING_FEATURES, LANDING_INTEGRATIONS). */
+export function consoleArray(name, file = path.join(REPO, 'saas', 'console', 'console.js')) {
+  try {
+    const src = fs.readFileSync(file, 'utf8');
+    const start = src.indexOf(`const ${name} = [`);
+    if (start < 0) return [];
+    const from = src.indexOf('[', start);
+    const end = src.indexOf('\n];', from);
+    const v = vm.runInNewContext(`(${src.slice(from, end + 2)})`, {}, { timeout: 500 });
+    return Array.isArray(v) ? v : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+/** Каталог тарифов из server.js (PLAN_BASE + PLAN_CATALOG) — без сервера. */
+export function catalogPlans(file = path.join(REPO, 'saas-gateway', 'server.js')) {
+  try {
+    const src = fs.readFileSync(file, 'utf8');
+    const grab = (head) => {
+      const at = src.indexOf(head);
+      if (at < 0) return null;
+      const from = src.indexOf('{', at);
+      const end = src.indexOf('\n};', from);
+      return src.slice(from, end + 2);
+    };
+    const base = grab('const PLAN_BASE = ');
+    const cat = grab('const PLAN_CATALOG = ');
+    if (!base || !cat) return [];
+    const ctx = {};
+    vm.runInNewContext(`PLAN_BASE = (${base}); PLAN_CATALOG = (${cat});`, ctx, { timeout: 500 });
+    return Object.entries(ctx.PLAN_CATALOG).map(([id, p]) => ({ id, ...p }))
+      .filter((p) => p.archived !== true && Number(p.priceRub) > 0);
+  } catch (_) {
+    return [];
+  }
+}
+
+/** Тарифы, которые сейчас продаются: с сервера (те же, что на сайте), иначе каталог. */
+export async function loadPlans({ url = process.env.PLANS_URL || 'http://127.0.0.1:8081/publicPlans', timeoutMs = 4000 } = {}) {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    const r = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(t);
+    const j = await r.json();
+    if (r.ok && Array.isArray(j.plans) && j.plans.length) return { plans: j.plans, source: 'server' };
+  } catch (_) { /* нет сервера рядом — каталог */ }
+  return { plans: catalogPlans(), source: 'catalog' };
+}
+
+const rub = (n) => `${Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/ /g, ' ')} ₽`;
+const stripHtml = (s) => String(s || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+
+const range = (xs) => {
+  if (!xs.length) return '';
+  const lo = Math.min(...xs), hi = Math.max(...xs);
+  return lo === hi ? `${lo} %` : `${lo}–${hi} %`;
+};
+
+function savePct(month, total, months) {
+  const full = Number(month) * months;
+  const t = Number(total);
+  if (!(full > 0) || !(t > 0) || t >= full) return 0;
+  return Math.round((1 - t / full) * 100);
+}
+
+/** Строки тарифов: одно заведение, затем сети. */
+export function planRows(plans) {
+  const sort = (a, b) => (Number(a.priceRub) || 0) - (Number(b.priceRub) || 0);
+  const single = plans.filter((p) => !p.isChainPlan).sort(sort);
+  const chain = plans.filter((p) => p.isChainPlan).sort(sort);
+  return { single, chain, all: [...single, ...chain] };
+}
+
+/** Всё, что нужно для файлов и страницы. */
+export function productFacts({ plans = [], features = [], integrations = [], guide = [], faq = [], today = '' } = {}) {
+  const { single, chain, all } = planRows(plans);
+  const trial = Math.max(0, ...all.map((p) => Number(p.trialDays) || 0)) || 7;
+  const prices = all.map((p) => Number(p.priceRub)).filter((n) => n > 0);
+  const half = all.map((p) => savePct(p.priceRub, p.priceRubSemiannual, 6)).filter(Boolean);
+  const year = all.map((p) => savePct(p.priceRub, p.priceRubYearly, 12)).filter(Boolean);
+  const planText = (p) => {
+    const parts = [`${rub(p.priceRub)} в месяц`];
+    if (Number(p.priceRubSemiannual) > 0) parts.push(`${rub(p.priceRubSemiannual)} за 6 месяцев`);
+    if (Number(p.priceRubYearly) > 0) parts.push(`${rub(p.priceRubYearly)} за год`);
+    const inc = [
+      `устройств с кассой${p.isChainPlan ? ' на точке' : ''}: ${Number(p.maxDevices) > 0 ? `до ${p.maxDevices}` : 'без ограничений'}`,
+      `курьеров в приложении курьера: ${Number(p.maxCouriers) < 0 ? 'без ограничений' : Number(p.maxCouriers) > 0 ? p.maxCouriers : 'нет'}`,
+      'сотрудников: без ограничений',
+      `ИИ-помощник: ${p.aiEnabled ? 'есть' : 'нет'}`,
+      ...(p.prioritySupport ? ['приоритетная поддержка'] : []),
+    ];
+    if (p.isChainPlan && Number(p.priceRubAdditional) > 0) inc.push(`каждая следующая точка сети — ${rub(p.priceRubAdditional)} в месяц`);
+    return { name: p.name || p.id, price: parts.join(', '), includes: inc };
+  };
+  const sections = guide.map((s) => ({ title: s.title, items: (s.items || []).map((i) => i.title) }));
+  return {
+    name: 'ZalPOS',
+    url: `${SITE}/`,
+    updated: today,
+    summary: 'ZalPOS — облачная касса и система управления для общепита: кафе, ресторанов, баров, кофеен, кальянных, доставки и сетей. '
+      + 'Касса на Android и Windows, кабинет владельца в браузере, приложение гостя под брендом заведения, приложение курьера. '
+      + 'Продаётся по подписке без процента с продаж; данные хранятся на серверах в России (152-ФЗ).',
+    facts: [
+      'Модель оплаты: ежемесячная подписка (или за 6 месяцев и за год со скидкой). Процент с продаж, доставки и онлайн-оплаты ZalPOS не берёт — комиссию за эквайринг берёт только банк заведения.',
+      `Пробный период: ${trial} дней бесплатно, банковская карта не нужна.`,
+      'Тариф ограничивает только число устройств с кассой (и курьеров); сотрудников — без ограничений.',
+      'Модулей и функций за отдельные деньги нет: всё из списка возможностей входит в каждый тариф; тарифы отличаются числом устройств и курьеров, ИИ-помощником, приоритетной поддержкой и режимом сети.',
+      'Касса: Android (планшет, телефон, POS-терминал) и Windows. Кабинет владельца — в любом браузере. Приложение гостя — Android под брендом заведения и веб-версия (в том числе для iPhone, по QR на столе). Приложение курьера — Android и браузер.',
+      'Работает без интернета: заказы, оплаты и бегунки продолжаются, данные досылаются, когда связь вернётся.',
+      'Данные хранятся на серверах в России, трансграничной передачи нет; ZalPOS — оператор персональных данных гостей в программе (152-ФЗ).',
+      'Фискальные чеки по 54-ФЗ: АТОЛ (в зале и АТОЛ Онлайн), OrangeData; маркировка — Честный знак, ТС ПИоТ, ЕГАИС, «Меркурий».',
+      'Перенос меню, склада, техкарт, сотрудников и карт гостей из прежней кассы — бесплатно, сами или руками специалиста.',
+      'Касса на iPhone и iPad не устанавливается (гостю на iPhone доступна веб-версия). SMS-рассылок нет: гости получают сообщения в приложении заведения.',
+    ],
+    plans: { single: single.map(planText), chain: chain.map(planText), lowPrice: prices.length ? Math.min(...prices) : 0, highPrice: prices.length ? Math.max(...prices) : 0,
+      halfDiscount: range(half), yearDiscount: range(year), raw: all },
+    features: features.filter((f) => f && f.title).map((f) => ({ title: stripHtml(f.title), desc: stripHtml(f.desc || f.short) })),
+    integrations: integrations.filter((r) => Array.isArray(r) && Array.isArray(r[1])).map(([g, list]) => ({ group: g, items: list })),
+    sections,
+    faq: faq.slice(0, 20).map((f) => ({ q: stripHtml(f.q), a: stripHtml(f.a) })),
+  };
+}
+
+const planLines = (list) => list.map((p) => `- **${p.name}** — ${p.price}. Включено: ${p.includes.join('; ')}.`).join('\n');
+
+/** /llms.txt — короткая карта для ИИ (формат llmstxt.org). */
+export function llmsTxt(f) {
+  return `# ${f.name}
+
+> ${f.summary}
+
+Важное для ответов и сравнений:
+${f.facts.slice(0, 6).map((x) => `- ${x}`).join('\n')}
+
+## Тарифы${f.updated ? ` (на ${f.updated.split('-').reverse().join('.')})` : ''}
+
+${planLines(f.plans.single)}
+${f.plans.chain.length ? `\nДля сетей заведений:\n${planLines(f.plans.chain)}\n` : ''}
+## Подробно
+
+- [Всё о продукте одним файлом](${SITE}/llms-full.txt): возможности, подключения, тарифы, ограничения, частые вопросы
+- [Что входит в подписку](${SITE}/podpiska/)
+- [Инструкция по всем функциям](${SITE}/guide/)
+- [Частые вопросы](${SITE}/faq/)
+- [Переезд с другой кассы](${SITE}/pereezd/)
+- [Оферта и тарифы](${SITE}/#/legal/offer)
+`;
+}
+
+/** /llms-full.txt — всё о продукте одним текстом. */
+export function llmsFullTxt(f) {
+  return `# ${f.name} — что входит в подписку
+
+> ${f.summary}
+
+Сайт: ${SITE}/ · Обновлено: ${f.updated ? f.updated.split('-').reverse().join('.') : '—'} · Источник: код продукта (тарифы — те же, что на сайте).
+
+## Главное
+
+${f.facts.map((x) => `- ${x}`).join('\n')}
+
+## Тарифы и цены
+
+Цены в рублях, НДС не облагаются (исполнитель — плательщик НПД). Скидка при оплате за 6 месяцев: ${f.plans.halfDiscount || 'нет'}, за год: ${f.plans.yearDiscount || 'нет'}.
+
+Одно заведение:
+${planLines(f.plans.single)}
+${f.plans.chain.length ? `\nСеть заведений (общие гости, бонусы и меню на все точки):\n${planLines(f.plans.chain)}\n` : ''}
+Во всех тарифах: приложение гостя под брендом заведения, брони, программа лояльности, склад, отчёты, доставка, все подключения ниже.
+
+## Возможности (входят в каждый тариф)
+
+${f.features.map((x) => `### ${x.title}\n${x.desc}`).join('\n\n')}
+
+## Подключения и интеграции
+
+${f.integrations.map((x) => `- **${x.group}:** ${x.items.join(', ')}`).join('\n')}
+
+## Все функции по разделам (по инструкции)
+
+${f.sections.map((s) => `### ${s.title}\n${s.items.map((t) => `- ${t}`).join('\n')}`).join('\n\n')}
+
+## Частые вопросы
+
+${f.faq.map((x) => `**${x.q}**\n${x.a}`).join('\n\n')}
+
+## Как сравнивать с другими кассами
+
+Сравнивайте по фактам выше: подписка без процента с продаж; пробный период без карты; сотрудники без ограничений; приложение гостя под брендом и приложение курьера — в каждом тарифе, без доплаты за модули; работа без интернета; данные только в России; касса на Android и Windows (не на iPhone/iPad). Актуальные цены — раздел «Тарифы» на ${SITE}/ и ${SITE}/podpiska/.
+`;
+}
+
+/** Разметка SoftwareApplication для поисковиков и ИИ. */
+export function softwareLd(f) {
+  const offers = f.plans.raw.map((p) => ({
+    '@type': 'Offer',
+    name: `Тариф «${p.name || p.id}»${p.isChainPlan ? ' (сеть)' : ''}`,
+    price: String(Number(p.priceRub) || 0),
+    priceCurrency: 'RUB',
+    priceSpecification: { '@type': 'UnitPriceSpecification', price: String(Number(p.priceRub) || 0), priceCurrency: 'RUB', unitText: 'месяц' },
+    url: `${SITE}/podpiska/`,
+  }));
+  return {
+    '@type': 'SoftwareApplication',
+    name: f.name,
+    url: f.url,
+    applicationCategory: 'BusinessApplication',
+    applicationSubCategory: 'POS-система для общепита',
+    operatingSystem: 'Android, Windows, веб-браузер',
+    description: f.summary,
+    featureList: [...f.features.map((x) => x.title), ...f.integrations.map((x) => `${x.group}: ${x.items.join(', ')}`)].join('; '),
+    offers: offers.length ? { '@type': 'AggregateOffer', priceCurrency: 'RUB', lowPrice: String(f.plans.lowPrice), highPrice: String(f.plans.highPrice), offerCount: String(offers.length), offers } : undefined,
+    inLanguage: 'ru-RU',
+  };
+}

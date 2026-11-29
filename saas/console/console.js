@@ -5723,7 +5723,7 @@ function siteFooterHtml({ home = false, top: topHtml = '', extraDocs = '' } = {}
         </div>
         <nav class="l-footer-cols" aria-label="Разделы сайта">
           <div><div class="l-footer-h">Продукт</div>
-            <a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="#/status">Статус сервиса</a></div>
+            <a href="/podpiska/">Что входит в подписку</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="#/status">Статус сервиса</a></div>
           <div><div class="l-footer-h">Для кого</div>
             <a href="/dlya/kalyannoy/">Для кальянной</a><a href="/dlya/kofeyni/">Для кофейни</a><a href="/dlya/bara/">Для бара</a><a href="/dlya/restorana/">Для ресторана</a><a href="/dlya/dostavki/">Для доставки</a><a href="/pereezd/">Переезд на ZalPOS</a></div>
           <div><div class="l-footer-h">Документы</div>

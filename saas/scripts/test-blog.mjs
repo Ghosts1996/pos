@@ -206,6 +206,26 @@ check('карта сайта: посты сами, даты справки — �
   fs.rmSync(out, { recursive: true, force: true });
 });
 
+check('для ИИ: llms.txt, llms-full.txt, product.json и /podpiska/ — тарифы, возможности, подключения', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'zal-llms-'));
+  build({ out, log: {} });
+  const short = fs.readFileSync(path.join(out, 'llms.txt'), 'utf8');
+  const full = fs.readFileSync(path.join(out, 'llms-full.txt'), 'utf8');
+  assert.ok(short.startsWith('# ZalPOS\n\n> '), 'llms.txt не по формату llmstxt.org');
+  for (const t of ['Старт', 'Бизнес', 'Про', '₽ в месяц', 'https://zalpos.ru/llms-full.txt']) assert.ok(short.includes(t), `в llms.txt нет «${t}»`);
+  for (const t of ['Честный знак', 'ЕГАИС', 'Т-Банк', 'Сбер', '1С', 'Работает без интернета']) assert.ok(full.includes(t), `в llms-full.txt нет «${t}»`);
+  assert.ok(!/лучш|№\s?1/i.test(full), 'превосходные степени в llms-full.txt');
+  const prod = JSON.parse(fs.readFileSync(path.join(out, 'product.json'), 'utf8'));
+  assert.equal(prod.softwareLd['@type'], 'SoftwareApplication');
+  assert.ok(Number(prod.softwareLd.offers.lowPrice) > 0 && prod.softwareLd.offers.offers.length >= 3);
+  const page = fs.readFileSync(path.join(out, 'podpiska', 'index.html'), 'utf8');
+  assert.ok(page.includes('"SoftwareApplication"') && page.includes('<table>'), 'на /podpiska/ нет разметки или таблицы тарифов');
+  assert.ok(fs.readFileSync(path.join(out, 'sitemap.xml'), 'utf8').includes('https://zalpos.ru/podpiska/</loc>'));
+  const robots = fs.readFileSync(path.join(SAAS, 'console', 'robots.txt'), 'utf8');
+  assert.ok(/User-agent: GPTBot[\s\S]*Allow: \//.test(robots) && robots.includes('ClaudeBot'), 'ИИ-боты не пущены в robots.txt');
+  fs.rmSync(out, { recursive: true, force: true });
+});
+
 check('robots.txt и ключ IndexNow', () => {
   const robots = fs.readFileSync(path.join(SAAS, 'console', 'robots.txt'), 'utf8');
   assert.ok(robots.includes('Sitemap: https://zalpos.ru/sitemap.xml'));

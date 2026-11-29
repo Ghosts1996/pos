@@ -8,4 +8,20 @@ Allow: /
 Disallow: /__/
 Clean-param: utm_source&utm_medium&utm_campaign&utm_content&utm_term&yclid&gclid&fbclid&from&ref /
 
+# ИИ-помощникам и поиску по ИИ — можно всё публичное. Что входит в
+# подписку, тарифы и возможности одним текстом: https://zalpos.ru/llms.txt
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: ClaudeBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: PerplexityBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: YandexAdditional
+User-agent: YandexAdditionalBot
+Allow: /
+Disallow: /__/
+
 Sitemap: https://zalpos.ru/sitemap.xml
