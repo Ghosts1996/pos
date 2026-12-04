@@ -75,6 +75,7 @@ const { createTelephony } = require("./telephony");
 const { createEdo } = require("./edo");
 const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
+const { createAntifraud } = require("./antifraud");
 const { createAggregators } = require("./aggregators");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -11158,6 +11159,12 @@ const foodcost = createFoodcost({
   ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
 });
 
+// Антифрод: подозрительные действия на кассе + ссылки на запись камер (antifraud.js).
+const antifraud = createAntifraud({
+  db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
+  ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
+});
+
 // График смен: сигнал владельцу, если сотрудник не вышел по графику (staff-schedule.js).
 const staffSchedule = createStaffSchedule({ db, telegram: { ownerAlert: (tid, text) => telegram.ownerAlert(tid, text) } });
 if (require.main === module) {
@@ -11579,6 +11586,7 @@ const ROUTES = {
   "/edo": (req, res) => edo.handle(req, res),
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
   "/finance": (req, res) => finance.handle(req, res),
+  "/antifraud": (req, res) => antifraud.handle(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
   "/kioskLink": (req, res) => kiosk.handleLink(req, res),
@@ -11857,6 +11865,7 @@ scheduleDailyJob("deliveryPiiRetention", 24 * 3600 * 1000, runDeliveryPiiRetenti
 scheduleDailyJob("guestWinback", 60 * 60 * 1000, () => guestMarketing.runAll(), 12 * 60 * 1000);
 // Каждый час: подорожавшие блюда и вечерняя заявка на закупку (по настройке).
 scheduleDailyJob("foodcostWatch", 60 * 60 * 1000, () => foodcost.runAll(), 17 * 60 * 1000);
+scheduleDailyJob("antifraudWatch", 60 * 60 * 1000, () => antifraud.runAll(), 23 * 60 * 1000);
 // Новые входящие ВСД «Меркурия» — владельцу в бот (гасить в течение рабочего дня).
 scheduleDailyJob("mercuryWatch", 60 * 60 * 1000, () => mercury.runAll(), 23 * 60 * 1000);
 scheduleDailyJob("edoWatch", 60 * 60 * 1000, () => edo.runAll(), 27 * 60 * 1000);

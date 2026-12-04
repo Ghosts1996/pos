@@ -2772,27 +2772,46 @@ body.su-open { overflow: hidden; }
 }
 
 /* ---------- «Прибыль и деньги» (Обзор) ---------- */
-.fin-card .fin-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 12px 0 6px; }
-.fin-card .fin-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2, transparent); }
-.fin-card .fin-kpis b { font-size: 1.35rem; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.fin-card .fin-details { border-top: 1px solid var(--border); padding: 10px 0 2px; margin-top: 8px; }
-.fin-card .fin-details > summary { cursor: pointer; list-style: none; padding: 4px 0; display: flex; gap: 6px; align-items: baseline; }
-.fin-card .fin-details > summary::-webkit-details-marker { display: none; }
-.fin-card .fin-details > summary::after { content: '↓'; margin-left: auto; color: var(--muted); transition: transform .2s var(--ease, ease); }
-.fin-card .fin-details[open] > summary::after { transform: rotate(180deg); }
-.fin-card .fin-table { width: 100%; border-collapse: collapse; margin: 6px 0; }
-.fin-card .fin-table td { padding: 7px 4px; border-bottom: 1px solid var(--border); vertical-align: top; }
-.fin-card .fin-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.fin-card .fin-table tr.fin-sub td { background: color-mix(in srgb, var(--border) 35%, transparent); }
-.fin-card .fin-table tr.fin-total td { border-bottom: 0; border-top: 2px solid var(--text, currentColor); font-size: 1.05rem; padding-top: 10px; }
-.fin-card .fin-acq { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
-.fin-card .fin-cal, .fin-card .fin-exp { list-style: none; margin: 6px 0; padding: 0; }
-.fin-card .fin-cal li, .fin-card .fin-exp li { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
-.fin-card .fin-cal li { grid-template-columns: 52px 1fr auto; }
-.fin-card .fin-exp li small { display: block; font-size: .78rem; }
-.fin-card .num { font-variant-numeric: tabular-nums; }
-.fin-card .fin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: center; margin: 8px 0 10px; }
+:is(.fin-card, .af-card) .fin-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 12px 0 6px; }
+:is(.fin-card, .af-card) .fin-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2, transparent); }
+:is(.fin-card, .af-card) .fin-kpis b { font-size: 1.35rem; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+:is(.fin-card, .af-card) .fin-details { border-top: 1px solid var(--border); padding: 10px 0 2px; margin-top: 8px; }
+:is(.fin-card, .af-card) .fin-details > summary { cursor: pointer; list-style: none; padding: 4px 0; display: flex; gap: 6px; align-items: baseline; }
+:is(.fin-card, .af-card) .fin-details > summary::-webkit-details-marker { display: none; }
+:is(.fin-card, .af-card) .fin-details > summary::after { content: '↓'; margin-left: auto; color: var(--muted); transition: transform .2s var(--ease, ease); }
+:is(.fin-card, .af-card) .fin-details[open] > summary::after { transform: rotate(180deg); }
+:is(.fin-card, .af-card) .fin-table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+:is(.fin-card, .af-card) .fin-table td { padding: 7px 4px; border-bottom: 1px solid var(--border); vertical-align: top; }
+:is(.fin-card, .af-card) .fin-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+:is(.fin-card, .af-card) .fin-table tr.fin-sub td { background: color-mix(in srgb, var(--border) 35%, transparent); }
+:is(.fin-card, .af-card) .fin-table tr.fin-total td { border-bottom: 0; border-top: 2px solid var(--text, currentColor); font-size: 1.05rem; padding-top: 10px; }
+:is(.fin-card, .af-card) .fin-acq { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+:is(.fin-card, .af-card) .fin-cal, :is(.fin-card, .af-card) .fin-exp { list-style: none; margin: 6px 0; padding: 0; }
+:is(.fin-card, .af-card) .fin-cal li, :is(.fin-card, .af-card) .fin-exp li { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+:is(.fin-card, .af-card) .fin-cal li { grid-template-columns: 52px 1fr auto; }
+:is(.fin-card, .af-card) .fin-exp li small { display: block; font-size: .78rem; }
+:is(.fin-card, .af-card) .num { font-variant-numeric: tabular-nums; }
+:is(.fin-card, .af-card) .fin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: center; margin: 8px 0 10px; }
 @media (max-width: 520px) {
-  .fin-card .fin-exp li { grid-template-columns: 44px 1fr auto; }
-  .fin-card .fin-exp li .btn-link { grid-column: 2 / -1; justify-self: start; }
+  :is(.fin-card, .af-card) .fin-exp li { grid-template-columns: 44px 1fr auto; }
+  :is(.fin-card, .af-card) .fin-exp li .btn-link { grid-column: 2 / -1; justify-self: start; }
+}
+
+/* ---------- «Подозрительные действия» (Команда) ---------- */
+.af-card .af-score { display: inline-block; min-width: 30px; padding: 2px 8px; border-radius: 999px; text-align: center; font-weight: 700; background: color-mix(in srgb, var(--border) 50%, transparent); }
+.af-card .af-score.mid { background: color-mix(in srgb, var(--warning, #b7791f) 22%, transparent); color: var(--warning, #b7791f); }
+.af-card .af-score.hi { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.af-card .af-list { list-style: none; margin: 6px 0; padding: 0; }
+.af-card .af-list li { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.af-card .af-list li.hi > span:nth-child(2) > b { color: var(--danger); }
+.af-card .af-list small { display: block; font-size: .8rem; margin: 2px 0; }
+.af-card .af-tag { font-size: .72rem; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); white-space: nowrap; }
+.af-card .af-cam { display: grid; grid-template-columns: 1fr 1.6fr 1fr 80px auto; gap: 6px; align-items: center; margin-bottom: 8px; }
+.af-card .af-cam [data-f="template"] { grid-column: 1 / -1; }
+.af-card .num { font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) {
+  .af-card .af-list li { grid-template-columns: 1fr auto; }
+  .af-card .af-list li > span:first-child { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
+  .af-card .af-cam { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px dashed var(--border); }
+  .af-card .af-cam [data-f="host"] { grid-column: 1 / -1; }
 }
