@@ -8586,6 +8586,7 @@ function watchDashboardData(tenantId) {
         <div id="f-tents-status" class="small muted" style="margin-top:8px" role="status" aria-live="polite"></div>
       </div>
       ${bookingLinkCardHtml(tenant, tenantId, buttonColor)}
+      ${orderLinkCardHtml(tenant, tenantId, buttonColor, venueProfile)}
       ${bookingPrepayCardHtml(venueProfile, canManage)}
     `;
 
@@ -9405,6 +9406,7 @@ function watchDashboardData(tenantId) {
       $('f-tents').onclick = () => downloadTableTents(tenantId, tenant, branding);
     }
     if (activeTab === 'branding') bindBookingLinkCard(tenant, tenantId, buttonColor);
+    if (activeTab === 'branding') bindOrderLinkCard(tenant, tenantId, buttonColor);
     if (activeTab === 'branding') bindBookingPrepayCard(tenantId);
     if (activeTab === 'team') bindStaffSchedule(tenantId, employees || [], canManage, (e) => empName(e) || (rfMode() ? '…' : ''));
     if (activeTab === 'guests') bindGuestsTab(tenantId, draw);
@@ -11633,6 +11635,109 @@ async function bindStaffSchedule(tenantId, employees, canManage, nameOf) {
       copy.disabled = false;
     }
   };
+}
+
+// ---------- «Заказ с сайта и соцсетей»: ссылки на меню веб-версии гостя с пометкой канала
+// (?from=site|maps|vk|tg|qr). Заказ приходит на кассу «Подтвердить», карточкой
+// в бот Telegram/MAX («🌐 с сайта») и вебхуком delivery.status (source app:site).
+const ORDER_LINK_CHANNELS = [
+  ['site', 'Кнопка на сайте'], ['maps', 'Яндекс Карты, 2ГИС'], ['vk', 'ВКонтакте'], ['tg', 'Канал в мессенджере'], ['qr', 'QR на витрине и листовках'],
+];
+function orderLinkOf(tenant, tenantId, from) {
+  const host = String((tenant && tenant.slug) || tenantId || '').toLowerCase();
+  return `https://${host}.zalpos.ru/app/?from=${from}#/menu`;
+}
+function orderButtonCode(link, color) {
+  const bg = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#1f1b16';
+  const fg = contrastRatio(bg, '#ffffff') >= contrastRatio(bg, '#111111') ? '#ffffff' : '#111111';
+  return `<a href="${link}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 28px;border-radius:12px;`
+    + `background:${bg};color:${fg};font:600 16px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;text-decoration:none">`
+    + 'Заказать онлайн</a>';
+}
+/** Плавающая кнопка в углу любого сайта — без скриптов, одной ссылкой. */
+function orderFloatCode(link, color) {
+  const bg = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#1f1b16';
+  const fg = contrastRatio(bg, '#ffffff') >= contrastRatio(bg, '#111111') ? '#ffffff' : '#111111';
+  return `<a href="${link}" target="_blank" rel="noopener" style="position:fixed;right:20px;bottom:20px;z-index:2147483000;`
+    + `padding:14px 22px;border-radius:999px;background:${bg};color:${fg};box-shadow:0 8px 24px rgba(0,0,0,.22);`
+    + `font:600 16px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;text-decoration:none">🛍 Заказать онлайн</a>`;
+}
+
+function orderLinkCardHtml(tenant, tenantId, color, venue) {
+  const on = !!(venue && venue.deliveryEnabled === true);
+  const site = orderLinkOf(tenant, tenantId, 'site');
+  return `
+      <div class="card book-link-card" id="f-order-card">
+        <h3 style="margin-top:0">Заказ с сайта и соцсетей</h3>
+        <p class="small muted">Гость с вашего сайта, карт или соцсетей сразу попадает в меню, оформляет заказ с собой
+        или доставку и платит онлайн или при получении. Заказ приходит на кассу с пометкой, откуда он, —
+        «С сайта», «С карт», «ВКонтакте», — карточкой в бот заведения в Telegram и MAX и вебхуком в вашу CRM.
+        Без комиссии агрегаторов.</p>
+        ${on ? '' : `<p class="small" style="color:var(--warning)">Сейчас заказы с собой и доставка выключены — гость увидит только меню.
+          Включите: касса → Админ → «Профиль заведения» → «Заказы с собой и доставка».</p>`}
+        <div class="order-links">
+          ${ORDER_LINK_CHANNELS.filter(([k]) => k !== 'qr').map(([k, label]) => `
+            <div class="book-link-row">
+              <span class="small" style="min-width:150px">${esc(label)}</span>
+              <input readonly value="${esc(orderLinkOf(tenant, tenantId, k))}" aria-label="Ссылка: ${esc(label)}" data-order-link="${k}">
+              <button type="button" class="btn btn-secondary" data-order-copy="${k}" style="width:auto">Скопировать</button>
+            </div>`).join('')}
+        </div>
+        <div class="book-link-grid">
+          <div class="book-qr">
+            <div id="f-order-qr" class="book-qr-img" aria-label="QR-код заказа"></div>
+            <button type="button" class="btn btn-ghost small" id="f-order-qr-dl" style="width:auto">Скачать QR</button>
+          </div>
+          <div class="book-code">
+            <div class="small muted" style="margin-bottom:6px">Кнопка на страницу сайта:</div>
+            <div class="book-preview">${orderButtonCode(site, color)}</div>
+            <button type="button" class="btn btn-secondary" id="f-order-code-copy" style="width:auto">Скопировать код кнопки</button>
+            <div class="small muted" style="margin:12px 0 6px">Или кнопка в углу каждой страницы — всегда на виду:</div>
+            <button type="button" class="btn btn-secondary" id="f-order-float-copy" style="width:auto">Скопировать код плавающей кнопки</button>
+          </div>
+        </div>
+        <details class="book-how">
+          <summary>Как поставить на Tilda, Taplink, ВКонтакте, Яндекс Карты</summary>
+          <ol class="small">
+            <li><b>Tilda, Wix, WordPress и другие конструкторы.</b> Добавьте блок «HTML-код» и вставьте код кнопки. Плавающая кнопка —
+            в настройках сайта, «Код в &lt;body&gt;» на всех страницах.</li>
+            <li><b>Taplink и мультиссылки.</b> Кнопка-ссылка — ссылка «Кнопка на сайте».</li>
+            <li><b>ВКонтакте.</b> Кнопка действия сообщества «Перейти на сайт» → ссылка «ВКонтакте»; её же — в закреп и меню.</li>
+            <li><b>Канал в мессенджере.</b> Ссылка «Канал в мессенджере» — в описание канала и закреплённый пост.</li>
+            <li><b>Яндекс Карты и 2ГИС.</b> В карточке заведения поле «Сайт» или кнопка действия — ссылка «Яндекс Карты, 2ГИС».</li>
+          </ol>
+          <p class="small muted">Пометка «откуда» видна на кассе, в боте и в вебхуке (поле source, например app:site) — понятно, какой канал приводит гостей.</p>
+        </details>
+      </div>`;
+}
+
+function bindOrderLinkCard(tenant, tenantId, color) {
+  const box = $('f-order-card');
+  if (!box) return;
+  const copy = async (text, field) => {
+    try { await navigator.clipboard.writeText(text); toast('Скопировано'); }
+    catch (_) { if (field) { field.focus(); field.select(); } toast('Выделено — скопируйте вручную'); }
+  };
+  box.querySelectorAll('[data-order-copy]').forEach((b) => {
+    b.onclick = () => copy(orderLinkOf(tenant, tenantId, b.dataset.orderCopy), box.querySelector(`[data-order-link="${b.dataset.orderCopy}"]`));
+  });
+  const site = orderLinkOf(tenant, tenantId, 'site');
+  $('f-order-code-copy').onclick = () => copy(orderButtonCode(site, color));
+  $('f-order-float-copy').onclick = () => copy(orderFloatCode(site, color));
+  const qrLink = orderLinkOf(tenant, tenantId, 'qr');
+  import('./vendor/qr.js').then(() => {
+    const svg = window.ZQR.svg(qrLink).replace('QR-код для оплаты', 'QR-код заказа');
+    const el = $('f-order-qr');
+    if (el) el.innerHTML = svg;
+    $('f-order-qr-dl').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+      a.download = `zakaz-${String(tenant.slug || tenantId)}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    };
+  }).catch(() => { const el = $('f-order-qr'); if (el) el.textContent = 'QR не загрузился — обновите страницу.'; });
 }
 
 function bindBookingLinkCard(tenant, tenantId, color) {

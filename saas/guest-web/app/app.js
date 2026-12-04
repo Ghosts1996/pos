@@ -21,6 +21,18 @@ import {
 
 // Сервер платформы: поиск заведения по поддомену, конфиг Firebase, удаление данных.
 const GATEWAY = 'https://pii.zalpos.ru/saas';
+// Откуда пришёл гость: ссылка заведения «?from=site|maps|vk|tg|qr» (кабинет →
+// «Заказ с сайта и соцсетей»). Помним до закрытия вкладки — заказ в кассе и
+// в боте получит пометку «с сайта», «с карт»…
+const ORDER_FROM = (() => {
+  const ok = ['site', 'maps', 'vk', 'tg', 'qr'];
+  try {
+    const f = new URLSearchParams(location.search).get('from');
+    if (ok.includes(f)) { sessionStorage.setItem('zalFrom', f); return f; }
+    const saved = sessionStorage.getItem('zalFrom');
+    return ok.includes(saved) ? saved : '';
+  } catch (_) { return ''; }
+})();
 // Первичное хранилище персональных данных в РФ (pii-gateway, 152-ФЗ):
 // имя и телефон гостя пишутся сюда ДО Firestore.
 const PII_URL = 'https://pii.zalpos.ru/';
@@ -3120,6 +3132,7 @@ async function screenCheckout() {
         ...(geo ? { geo } : {}),
         comment: val('dComment'),
         payMethod: payOnline && online ? 'online' : 'on_receipt',
+        ...(ORDER_FROM ? { from: ORDER_FROM } : {}),
         items: allowed.map((l) => ({ menuItemId: l.menuItemId, qty: l.qty, ...(l.mods.length ? { mods: l.mods } : {}) })),
         // Цены, которые гость видел: сервер проверит, что они не изменились.
         ...(q ? { delivery: { zoneId: q.km !== undefined ? '' : zoneId, fee: q.fee, markupPct: Number(info.markupPct) || 0, itemsTotal: subtotal(), ...(q.km !== undefined ? { km: q.km } : {}) } } : {}),

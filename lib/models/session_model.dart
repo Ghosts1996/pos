@@ -496,6 +496,9 @@ class SessionModel {
   /// 'app' — заказ оформил гость в приложении; пусто — касса.
   final String source;
 
+  /// SaaS: откуда пришёл гость приложения — site, maps, vk, tg, qr (ссылка ?from=).
+  final String channel;
+
   /// Гость приложения, оформивший заказ (видит его статус и платит онлайн).
   final String clientUid;
 
@@ -601,6 +604,7 @@ class SessionModel {
     this.orderNo = 0,
     String deliveryComment = '',
     this.source = '',
+    this.channel = '',
     this.clientUid = '',
     this.payMethod = '',
     this.cancelReason = '',
@@ -673,6 +677,7 @@ class SessionModel {
       orderNo: asNum(data['orderNo'])?.toInt() ?? 0,
       deliveryComment: asText(data['deliveryComment']),
       source: asText(data['source']),
+      channel: asText(data['channel']),
       clientUid: asText(data['clientUid']),
       payMethod: asText(data['payMethod']),
       cancelReason: asText(data['cancelReason']),

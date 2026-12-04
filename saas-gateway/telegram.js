@@ -638,6 +638,9 @@ function longShiftAlert(sh, { venue, label = "", tz, now = Date.now() } = {}) {
  * видит касса; комментарий гостя тоже не пересылаем: в нём бывают контакты.
  * pendingItems — позиции заказа из приложения, ещё не подтверждённого.
  */
+/** Откуда заказ (guest-delivery.js ORDER_CHANNELS). */
+const CHANNEL_LABEL = { site: "🌐 с сайта", maps: "🗺 с карт", vk: "💬 из ВКонтакте", tg: "✈️ из мессенджера", qr: "🔳 по QR" };
+
 function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
   const type = s.orderType === "delivery" ? "delivery" : "takeaway";
   // Строка «Доставка» — отдельно от блюд: до подтверждения её в чеке нет,
@@ -654,7 +657,7 @@ function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
   const app = s.source === "app";
   const lines = [
     ...(pointName ? [`${POINT_MARK} ${pointName}`] : []),
-    `${type === "delivery" ? "🛵 Доставка" : "🥡 С собой"} №${orderNo(s.id, s.orderNo)}${app ? " · 📱 из приложения" : ""}`,
+    `${type === "delivery" ? "🛵 Доставка" : "🥡 С собой"} №${orderNo(s.id, s.orderNo)}${CHANNEL_LABEL[s.channel] ? ` · ${CHANNEL_LABEL[s.channel]}` : app ? " · 📱 из приложения" : s.source === "kiosk" ? " · 🖐 киоск" : ""}`,
     `Статус: ${flow.label(type, s.deliveryStatus)}`,
     `Позиций: ${qty} · ${rub(total)}`,
   ];

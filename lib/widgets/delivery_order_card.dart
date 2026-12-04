@@ -13,6 +13,16 @@ import '../utils/human_error.dart';
 import '../utils/money.dart';
 import '../utils/phone_utils.dart';
 
+/// SaaS: откуда пришёл заказ гостя (ссылка ?from= из кабинета).
+String orderChannelLabel(String channel) => switch (channel) {
+      'site' => 'С сайта',
+      'maps' => 'С карт',
+      'vk' => 'ВКонтакте',
+      'tg' => 'Мессенджер',
+      'qr' => 'По QR',
+      _ => 'Приложение',
+    };
+
 /// Заказ с собой или доставка: кто, куда, как платит, статус и следующий
 /// шаг. Заказ из приложения гостя ждёт звонка — сотрудник звонит, сверяет
 /// адрес и состав и подтверждает (или отклоняет с причиной: её увидит гость).
@@ -134,12 +144,12 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
                 ),
               ),
               if (s.fromApp)
-                const Padding(
-                  padding: EdgeInsets.only(left: 6),
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
                   child: Chip(
                     visualDensity: VisualDensity.compact,
-                    avatar: Icon(Icons.phone_iphone, size: 16),
-                    label: Text('Приложение'),
+                    avatar: Icon(kSaasMode && s.channel == 'site' ? Icons.language : Icons.phone_iphone, size: 16),
+                    label: Text(kSaasMode ? orderChannelLabel(s.channel) : 'Приложение'),
                   ),
                 ),
               if (fromKiosk)

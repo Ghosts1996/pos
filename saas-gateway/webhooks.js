@@ -137,6 +137,7 @@ function deliveryOut(id, d) {
     id, status: d.deliveryStatus || null, courierStage: d.courierStage || null, courierNo: Number(d.courierNo) || null,
     total: round2(items.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0)),
     paidOnline: d.paidOnline === true || d.guestPayStatus === "paid", createdAt: iso(d.startTime),
+    source: d.channel ? `app:${d.channel}` : d.source || "pos",
   };
 }
 

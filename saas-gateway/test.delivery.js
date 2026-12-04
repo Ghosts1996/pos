@@ -136,6 +136,14 @@ test("заказ: цены из меню с добавками, ПДн снач�
   assert.equal(res.body.orderNo, "1");
 });
 
+test("канал заказа: «?from=site» — пометка в чеке, чужое значение не пишется", async () => {
+  const { api, store } = setup();
+  let res = await call(api.handleCreate, order({ from: "site" }));
+  assert.equal(store.get(`tenants/t1/sessions/${res.body.sessionId}`).channel, "site");
+  res = await call(api.handleCreate, order({ from: "<script>" }));
+  assert.equal(store.get(`tenants/t1/sessions/${res.body.sessionId}`).channel, undefined);
+});
+
 test("режим РФ: в Firestore нет имени, телефона, адреса и комментария — они в справочнике", async () => {
   const puts = [];
   const pii = { mode: async () => "rf", put: async (tenantId, items, asUid) => { puts.push({ tenantId, items, asUid }); } };

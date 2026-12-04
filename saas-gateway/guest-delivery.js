@@ -21,6 +21,8 @@
  * когда заведение подтвердило заказ (startFeeWatcher): до этого касса и
  * приложение гостя показывают позиции заявки, а не одну доставку.
  */
+/** Каналы заказа из ссылки «?from=…» (кабинет → «Заказ с сайта и соцсетей»). */
+const ORDER_CHANNELS = ["site", "maps", "vk", "tg", "qr"];
 const flow = require("./delivery-flow");
 const pricing = require("./delivery-pricing");
 const { sellerReady } = require("./guest-pay");
@@ -227,6 +229,8 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
       ? { lat: Math.round(Number(g.lat) * 1e6) / 1e6, lng: Math.round(Number(g.lng) * 1e6) / 1e6, ...(Number(g.acc) > 0 ? { acc: Math.round(Number(g.acc)) } : {}) }
       : null;
     const payMethod = body.payMethod === "online" ? "online" : "on_receipt";
+    // Откуда пришёл гость: кнопка на сайте заведения, карты, соцсети, QR (ссылка ?from=…).
+    const channel = ORDER_CHANNELS.includes(body.from) ? body.from : "";
     if (payMethod === "online" && !(await onlinePayReady(tenantId))) {
       throw new HttpError(409, "Онлайн-оплата в заведении сейчас не подключена — выберите оплату при получении");
     }
@@ -358,6 +362,7 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
         ...(!rf && geo ? { deliveryGeo: geo } : {}),
         deliveryStatus: "new",
         source: "app",
+        ...(channel ? { channel } : {}),
         clientUid: decoded.uid,
         payMethod,
         appTotal: round2(total + fee),
@@ -598,4 +603,4 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
   return { handleCreate, handleCancel, handleInfo, handleQuote, ensureFee, startFeeWatcher };
 }
 
-module.exports = { createGuestDelivery, remoteSaleBanned, priceItems, openNow, windowOf, localNow, normalizePhone };
+module.exports = { ORDER_CHANNELS, createGuestDelivery, remoteSaleBanned, priceItems, openNow, windowOf, localNow, normalizePhone };

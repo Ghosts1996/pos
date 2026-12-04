@@ -450,6 +450,8 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     const legacyText = tgmod.deliveryCardText({ id: "y", orderType: "delivery", deliveryStatus: "new", source: "app", delivery: { fee: 200, feeUnseen: true } }, "Europe/Moscow", [{ name: "Суп", price: 300, qty: 1 }]);
     assert.match(legacyText, /Позиций: 1 · 500/);
     assert.match(legacyText, /не видел цену доставки — назовите её при звонке/);
+    // Заказ по кнопке на сайте заведения — пометка канала в карточке.
+    assert.match(tgmod.deliveryCardText({ id: "z", orderType: "takeaway", deliveryStatus: "new", source: "app", channel: "site" }, "Europe/Moscow", []), /№\S+ · 🌐 с сайта/);
   }
   // Управляющий из списка подключается без ссылки: открыл бота — «Запустить»
   await tg.handleAccess(mkReq({ tenantId: "A", allowed: [{ id: 501, name: "Олег", role: "owner" }, { id: 601, name: "Повар", role: "staff" }, { id: 503, name: "Ира", role: "owner" }] }), mkRes());
