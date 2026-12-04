@@ -60,6 +60,11 @@ class OrderItem {
   /// уходит бегунком и не видна на экране кухни, пока её не «подали».
   final bool hold;
 
+  /// Курс подачи (SaaS): 0 — без курса (сразу), 2, 3… — «второе», «третье».
+  /// Строка курса 2+ добавляется отложенной ([hold]) и уходит на кухню, когда
+  /// официант нажмёт «Подать курс N»; кухня заранее видит, что будет дальше.
+  final int course;
+
   /// Сколько штук кухня (бар, кальянщик) приняла в работу — «Принять» на
   /// экране «Кухня и бар». Принятые, но не готовые — «готовится».
   final int accepted;
@@ -87,6 +92,7 @@ class OrderItem {
     int sent = 0,
     this.mods = const [],
     this.hold = false,
+    this.course = 0,
     int accepted = 0,
     int served = 0,
     this.readyAt,
@@ -149,6 +155,7 @@ class OrderItem {
       since: m['since'] is num ? DateTime.fromMillisecondsSinceEpoch((m['since'] as num).toInt()) : null,
       sent: m['sent'] is num ? (m['sent'] as num).toInt() : 0,
       hold: m['hold'] == true,
+      course: m['course'] is num ? (m['course'] as num).toInt().clamp(0, 9) : 0,
       accepted: m['accepted'] is num ? (m['accepted'] as num).toInt() : 0,
       served: m['served'] is num ? (m['served'] as num).toInt() : 0,
       readyAt: m['readyAt'] is num ? DateTime.fromMillisecondsSinceEpoch((m['readyAt'] as num).toInt()) : null,
@@ -172,6 +179,7 @@ class OrderItem {
         if (sent > 0) 'sent': sent,
         if (mods.isNotEmpty) 'mods': mods,
         if (hold) 'hold': true,
+        if (course > 0) 'course': course,
         if (accepted > 0) 'accepted': accepted,
         if (served > 0) 'served': served,
         if (readyAt != null) 'readyAt': readyAt!.millisecondsSinceEpoch,
@@ -193,17 +201,32 @@ class OrderItem {
   /// Та же строка с другим пожеланием (пусто — убрать).
   OrderItem withNote(String value) => _with(note: cleanNote(value));
 
+  /// Курс подачи [n] (0 — сразу). Курс 2+ ждёт команды «Подать курс»,
+  /// курс 0/1 — сразу в работу. Строку, которую кухня уже видит, двигаем
+  /// только по курсу, в работе она остаётся.
+  OrderItem withCourse(int n) {
+    final c = n.clamp(0, 9);
+    if (c == course) return this;
+    final next = OrderItem(
+        menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
+        note: note, ready: ready, since: since, sent: sent, mods: mods, hold: hold, course: c,
+        accepted: accepted, served: served, readyAt: readyAt);
+    final started = sent > 0 || accepted > 0 || ready > 0;
+    if (started) return next;
+    return next.withHold(c >= 2);
+  }
+
   /// Отложить до команды или «подать»: поданная строка ждёт с этой минуты.
   OrderItem withHold(bool value) => value == hold
       ? this
       : OrderItem(
           menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
-          note: note, ready: ready, since: value ? since : DateTime.now(), sent: sent, mods: mods, hold: value,
+          note: note, ready: ready, since: value ? since : DateTime.now(), sent: sent, mods: mods, hold: value, course: course,
           accepted: accepted, served: served, readyAt: readyAt);
 
   OrderItem _with({String? note, int? ready, int? sent, int? accepted, int? served, DateTime? readyAt}) => OrderItem(
       menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
-      note: note ?? this.note, ready: ready ?? this.ready, since: since, sent: sent ?? this.sent, mods: mods, hold: hold,
+      note: note ?? this.note, ready: ready ?? this.ready, since: since, sent: sent ?? this.sent, mods: mods, hold: hold, course: course,
       accepted: accepted ?? this.accepted, served: served ?? this.served, readyAt: readyAt ?? this.readyAt);
 
   /// Новое количество. Если штук стало меньше, учёт авторов урезается с
@@ -223,7 +246,7 @@ class OrderItem {
       since: since,
       sent: sent,
       mods: mods,
-      hold: hold,
+      hold: hold, course: course,
       accepted: accepted,
       served: served,
       readyAt: readyAt,
@@ -248,7 +271,7 @@ class OrderItem {
       since: n > 0 && pending <= 0 ? DateTime.now() : since,
       sent: sent,
       mods: mods,
-      hold: hold,
+      hold: hold, course: course,
       accepted: accepted,
       served: served,
       readyAt: readyAt,
@@ -285,7 +308,7 @@ class OrderItem {
       since: since,
       sent: sent,
       mods: mods,
-      hold: hold,
+      hold: hold, course: course,
       accepted: accepted,
       served: served,
       readyAt: readyAt,
@@ -321,7 +344,7 @@ class OrderItem {
     final servedOut = served < readyOut ? served : readyOut;
     OrderItem part(int q, Map<String, int> b, int r, int sn, int a, int sv) => OrderItem(
         menuItemId: menuItemId, name: name, price: price, qty: q, noPromo: noPromo, kind: kind, by: b, note: note,
-        ready: r, since: since, sent: sn, mods: mods, hold: hold, accepted: a, served: sv, readyAt: readyAt);
+        ready: r, since: since, sent: sn, mods: mods, hold: hold, course: course, accepted: a, served: sv, readyAt: readyAt);
     return (
       part(n, taken, readyOut, sentOut, acceptedOut, servedOut),
       part(qty - n, kept, ready - readyOut, sent - sentOut, accepted - acceptedOut, served - servedOut),

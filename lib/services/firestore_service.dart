@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'app_scope.dart';
 import 'people_directory.dart';
 import 'signals/signal_hub.dart';
+import '../utils/courses.dart';
 import '../utils/weighed.dart';
 import '../utils/time_cafe.dart';
 import '../utils/table_deposit.dart';
@@ -1022,6 +1023,27 @@ class FirestoreService {
         }
         return true;
       });
+
+  /// Курс подачи строки (SaaS): 0 — сразу, 2, 3… — ждёт «Подать курс».
+  Future<void> setOrderItemCourse(String sessionId, String lineId, int course) =>
+      _editLine(sessionId, lineId, (i) => i.withCourse(course));
+
+  /// «Подать курс»: на кухню уходит самый ранний отложенный курс (отложенное
+  /// без номера курса — как «второй»). Возвращает номер поданного курса.
+  Future<int> fireNextCourse(String sessionId) async {
+    var fired = 0;
+    await _editCheckItems(sessionId, (items) {
+      final next = nextHeldCourse(items);
+      if (next == null) return false;
+      fired = next;
+      for (var k = 0; k < items.length; k++) {
+        final i = items[k];
+        if (i.hold && courseOf(i) == next) items[k] = i.withHold(false);
+      }
+      return true;
+    });
+    return fired;
+  }
 
   /// Полностью убрать позицию из заказа независимо от количества.
   Future<void> removeOrderItem(String sessionId, String lineId) => _editCheckItems(sessionId, (items) {

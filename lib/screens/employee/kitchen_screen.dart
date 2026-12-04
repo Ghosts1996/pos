@@ -22,6 +22,9 @@ import '../../utils/constants.dart';
 import '../../utils/human_error.dart';
 import '../../utils/sale_kind.dart';
 import '../../widgets/clock_ticker.dart';
+import '../../utils/courses.dart';
+import '../../utils/kitchen_voice.dart';
+import '../../widgets/ai_voice_input.dart';
 
 /// Что готовить: позиции открытых чеков всех столов по цехам — кухня, бар,
 /// кальяны. Путь позиции: новая → «Принять» (готовится) → «Готово» (ждёт
@@ -267,6 +270,15 @@ class _KitchenScreenState extends State<KitchenScreen> {
       appBar: AppBar(
         title: const Text('Кухня и бар'),
         actions: [
+          // SaaS: руки заняты — «готово стол пять», «принял третий», «выдано вип».
+          if (kSaasMode && !isWindowsApp)
+            AiVoiceInput(
+              onDevice: true,
+              tooltip: 'Голосом: «готово стол 5», «принял 3», «выдано VIP»',
+              color: Theme.of(context).colorScheme.onSurface,
+              onResult: _onVoice,
+              onError: _onVoiceError,
+            ),
           IconButton(
             tooltip: _sound ? 'Выключить сигнал новых заказов' : 'Включить сигнал новых заказов',
             icon: Icon(_sound ? Icons.notifications_active_outlined : Icons.notifications_off_outlined),
@@ -310,6 +322,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                   ),
                 ),
               ),
+              if (kSaasMode) _soonStrip(checks, tickets),
               // SaaS, телефон: «Ждут выдачи» и заказы — одной лентой, карточки
               // по высоте содержимого (фиксированная высота резала текст при
               // крупном шрифте и оставляла пустоту в коротких заказах).
@@ -587,7 +600,13 @@ class _KitchenScreenState extends State<KitchenScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(i.name, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                                Text.rich(TextSpan(children: [
+                                  TextSpan(text: i.name, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                                  if (kSaasMode && i.course >= 2)
+                                    TextSpan(
+                                        text: '  ${courseLabel(i.course)}',
+                                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.warning)),
+                                ])),
                                 if (i.mods.isNotEmpty)
                                   Text(i.mods.join(' · '),
                                       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
@@ -609,6 +628,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                   ),
             ],
           ),
+          if (kSaasMode) _nextCourse(s),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -641,6 +661,107 @@ class _KitchenScreenState extends State<KitchenScreen> {
         ],
       ),
     );
+  }
+
+  /// SaaS: что этот стол подаст следующим курсом (официант ещё не дал
+  /// команду) — повар видит заранее и рассчитывает время.
+  Widget _nextCourse(SessionModel s) {
+    final held = heldByCourse(s.orderItems, kind: _station);
+    if (held.isEmpty) return const SizedBox.shrink();
+    final c = held.keys.first;
+    final what = held[c]!.map((i) => i.qty > 1 ? '${i.name} ×${i.qty}' : i.name).join(', ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.layers_outlined, size: 16, color: AppColors.textMuted),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text('Дальше ${courseLabel(c).toLowerCase()}: $what',
+              maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+        ),
+      ]),
+    );
+  }
+
+  /// SaaS: столы, у которых в этом цехе всё отдано, но следующий курс ждёт
+  /// команды официанта, — «Скоро» над заказами.
+  Widget _soonStrip(List<SessionModel> checks, List<KitchenTicket> tickets) {
+    final busy = tickets.map((t) => t.session.id).toSet();
+    final soon = <(SessionModel, int, int)>[];
+    for (final s in checks) {
+      if (busy.contains(s.id)) continue;
+      final held = heldByCourse(s.orderItems, kind: _station);
+      if (held.isEmpty) continue;
+      final c = held.keys.first;
+      soon.add((s, c, held[c]!.fold<int>(0, (a, i) => a + i.qty)));
+    }
+    if (soon.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          Text('Скоро ', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
+          for (final (s, c, n) in soon)
+            Container(
+              margin: const EdgeInsets.only(left: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Text('${s.tableName} · ${courseLabel(c).toLowerCase()} · $n шт.', style: const TextStyle(fontSize: 13)),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  /// Голосовая команда: найти стол и отметить. Неясно — ничего не делаем.
+  Future<void> _onVoice(String text) async {
+    final cmd = parseKitchenVoice(text);
+    void say(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+    if (cmd == null) {
+      say('Не понял «$text». Скажите: «готово стол 5», «принял 3» или «выдано VIP»');
+      return;
+    }
+    final list = cmd.action == KitchenVoiceAction.served
+        ? KitchenScreen.servingFor(_lastChecks, _station)
+        : KitchenScreen.ticketsFor(_lastChecks, _station);
+    final idx = matchTable(cmd.target, [for (final t in list) t.session.tableName]);
+    if (idx < 0) {
+      say(cmd.target.isEmpty ? 'Какой стол? Скажите, например: «готово стол 5»' : 'Стол «${cmd.target}» не найден среди заказов — отметьте рукой');
+      return;
+    }
+    final t = list[idx];
+    final ids = t.lines.map((i) => i.lineId).toSet();
+    switch (cmd.action) {
+      case KitchenVoiceAction.accept:
+        final fresh = t.lines.where((i) => i.fresh > 0).map((i) => i.lineId).toSet();
+        if (fresh.isEmpty) {
+          say('${t.session.tableName}: уже готовится');
+          return;
+        }
+        await _accept(t.session, fresh);
+        say('${t.session.tableName}: принято в работу');
+      case KitchenVoiceAction.ready:
+        await _ready(t.session, ids);
+        say('${t.session.tableName}: готово, официант получит сигнал');
+      case KitchenVoiceAction.served:
+        await _served(t.session, ids);
+        say('${t.session.tableName}: выдано');
+    }
+  }
+
+  void _onVoiceError(String code) {
+    final t = code == 'error_no_match' || code == 'error_speech_timeout'
+        ? 'Не расслышал — нажмите на микрофон и скажите ещё раз'
+        : code.contains('permission')
+            ? 'Разрешите доступ к микрофону в настройках телефона'
+            : code.contains('language') || code.contains('server') || code.contains('network')
+                ? 'Голос работает без интернета: в настройках телефона скачайте русский язык для офлайн-распознавания'
+                : 'Голосовой ввод не сработал ($code)';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
   }
 
   /// Строки билета: в сетке — прокрутка внутри карточки, на телефоне (fit) —

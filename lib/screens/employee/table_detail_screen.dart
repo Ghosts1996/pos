@@ -21,6 +21,7 @@ import '../../widgets/table_checks_sheet.dart';
 import '../../widgets/timer_display.dart';
 import '../../widgets/clock_ticker.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/courses.dart';
 import '../../utils/constants.dart';
 import 'menu_selection_screen.dart';
 import 'payment_screen.dart';
@@ -608,10 +609,38 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         ),
       );
 
+  /// SaaS: курс подачи строки — «курс» / «Курс 2 · ждёт». Нажатие: сразу →
+  /// 2 → 3 → 4 → сразу. Строки курса 2+ кухня видит в «Дальше», но не готовит.
+  Widget _courseLink(String sessionId, OrderItem i) {
+    final c = i.course >= 2 ? i.course : (i.hold ? 2 : 0);
+    final waiting = i.hold;
+    final color = waiting ? AppColors.warning : AppColors.textMuted;
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: () async {
+        try {
+          await _fs.setOrderItemCourse(sessionId, i.lineId, nextCourseTap(c));
+        } catch (e) {
+          _showError('Не удалось изменить курс: ${humanError(e, lower: true)}');
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 2),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(waiting ? Icons.pause_circle_filled : Icons.layers_outlined, size: 16, color: color),
+          const SizedBox(width: 4),
+          Text(c >= 2 ? (waiting ? '${courseLabel(c)} · ждёт' : courseLabel(c)) : 'курс подачи',
+              style: TextStyle(fontSize: 13, color: color, fontWeight: waiting ? FontWeight.w600 : FontWeight.normal)),
+        ]),
+      ),
+    );
+  }
+
   /// Плашка «Ждут команды: N шт.» с кнопкой «Подать» — следующий курс.
   Widget _heldStrip(SessionModel session) {
     final n = session.orderItems.where((i) => i.hold).fold<int>(0, (a, i) => a + i.qty);
     if (n == 0) return const SizedBox.shrink();
+    if (kSaasMode) return _courseStrip(session);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Container(
@@ -648,9 +677,54 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     );
   }
 
+  /// SaaS: «Курс 2 ждёт команды · 3 шт.», ниже — что дальше, кнопка «Подать курс 2».
+  Widget _courseStrip(SessionModel session) {
+    final byCourse = heldByCourse(session.orderItems);
+    final first = byCourse.keys.first;
+    final lines = byCourse[first]!;
+    final n = lines.fold<int>(0, (a, i) => a + i.qty);
+    final later = byCourse.keys.skip(1).map(courseLabel).join(', ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        decoration: BoxDecoration(
+          color: AppColors.warning.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
+        ),
+        child: Row(children: [
+          Icon(Icons.layers_outlined, size: 20, color: AppColors.warning),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${courseLabel(first)} ждёт команды · $n шт.', style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(lines.map((i) => i.qty > 1 ? '${i.name} ×${i.qty}' : i.name).join(', '),
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+              if (later.isNotEmpty)
+                Text('дальше: $later', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14)),
+            onPressed: () => _fireHeld(session),
+            icon: const Icon(Icons.play_arrow_rounded, size: 20),
+            label: Text('Подать ${first}-й'),
+          ),
+        ]),
+      ),
+    );
+  }
+
   Future<void> _fireHeld(SessionModel session) async {
+    var fired = 0;
     try {
-      await _fs.fireHeldItems(session.id);
+      if (kSaasMode) {
+        fired = await _fs.fireNextCourse(session.id);
+      } else {
+        await _fs.fireHeldItems(session.id);
+      }
     } catch (e) {
       _showError('Не удалось подать: ${humanError(e, lower: true)}');
       return;
@@ -660,8 +734,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       final fresh = await _fs.sessionStream(session.id).first;
       if (fresh != null && mounted) await _sendToKitchen(fresh, auto: true);
     } else if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Подано — позиции ушли на кухню и бар')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(fired >= 2 ? '${courseLabel(fired)} подан — ушёл на кухню и бар' : 'Подано — позиции ушли на кухню и бар')));
     }
   }
 
@@ -1273,7 +1347,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                       children: [
                         _noteLink(session.id, i),
                         // Следующий курс: не уходит на кухню до «Подать».
-                        if (i.hold || i.unsent > 0) _holdLink(session.id, i),
+                        if (kSaasMode)
+                          (i.hold || (i.sent == 0 && i.accepted == 0 && i.ready == 0) ? _courseLink(session.id, i) : const SizedBox.shrink())
+                        else if (i.hold || i.unsent > 0)
+                          _holdLink(session.id, i),
                       ],
                     ),
                 ],
