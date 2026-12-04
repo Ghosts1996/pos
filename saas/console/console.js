@@ -4596,9 +4596,10 @@ function bindLandingSticky(scrollToEmail) {
   document.body.classList.remove('l-sticky-shown');
   const bar = $('l-sticky');
   if (!bar || typeof IntersectionObserver !== 'function') return;
-  $('f-landing-sticky-cta').onclick = scrollToEmail;
-  $('f-landing-sticky-demo').onclick = () => $('landing-demo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const watch = ['.landing-hero-section', '#landing-pricing', '#landing-demo', '.landing-cta-band', '.landing-footer']
+  void scrollToEmail;
+  // Одна главная кнопка: живая касса прямо на сайте (без регистрации и скачивания).
+  $('f-landing-sticky-demo').onclick = () => $('landing-showcase')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const watch = ['.landing-hero-section', '#landing-showcase', '#landing-pricing', '#landing-demo', '.landing-cta-band', '.landing-footer']
     .map((q) => document.querySelector(q)).filter(Boolean);
   const seen = new Set();
   const io = new IntersectionObserver((entries) => {
@@ -5198,6 +5199,86 @@ function centerSwipeCard(box, card) {
   box.scrollLeft = card.offsetLeft - (box.clientWidth - card.offsetWidth) / 2;
 }
 
+// Живая касса на первом экране: нажали блюдо — оно в чеке «Стол №4», итог
+// пересчитан; «Сырники» в стоп-листе — касса не даёт добавить; «Оплатить» —
+// чек оплачен, выручка в телефоне владельца выросла, через пару секунд —
+// следующий гость. Разметка — в шаблоне (её копирует пререндер), здесь —
+// только поведение.
+function bindHeroPos() {
+  const root = document.querySelector('.hs-pos');
+  if (!root || root.dataset.bound) return;
+  root.dataset.bound = '1';
+  const lines = root.querySelector('.hs-lines');
+  const totalEl = root.querySelector('.hs-total b');
+  const pay = root.querySelector('.hs-pay');
+  const sumEl = document.querySelector('.hs-ph-sum');
+  const feed = document.querySelector('.hs-ph-feed');
+  const rubS = (n) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
+  const initial = lines.innerHTML;
+  const initialPrices = [240, 590];
+  let prices = [...initialPrices];
+  let revenue = 48320;
+  let paid = false;
+  const total = () => prices.reduce((a, b) => a + b, 0);
+  const showTotal = () => {
+    totalEl.textContent = rubS(total());
+    totalEl.classList.remove('bump');
+    void totalEl.offsetWidth;
+    totalEl.classList.add('bump');
+    setTimeout(() => totalEl.classList.remove('bump'), 450);
+  };
+  const reset = () => {
+    lines.innerHTML = initial;
+    prices = [...initialPrices];
+    paid = false;
+    pay.textContent = 'Оплатить · СБП';
+    pay.classList.remove('done');
+    showTotal();
+  };
+  const addLine = (cls, name, status, price) => {
+    const li = document.createElement('li');
+    li.className = cls;
+    li.innerHTML = `<span>${esc(name)}</span><i>${esc(status)}</i><b>${price == null ? '' : rubS(price)}</b>`;
+    lines.appendChild(li);
+    // В окне чека — последние строки, как на кассе.
+    while (lines.children.length > 5) lines.firstElementChild.remove();
+    return li;
+  };
+  root.querySelectorAll('.hs-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (paid) reset();
+      if (btn.dataset.hsStop) {
+        btn.classList.remove('shake');
+        void btn.offsetWidth;
+        btn.classList.add('shake');
+        const li = addLine('denied', btn.dataset.hsStop, 'Стоп-лист: кухня отметила, что закончилось', null);
+        setTimeout(() => li.remove(), 2200);
+        return;
+      }
+      const price = Number(btn.dataset.hsPrice) || 0;
+      prices.push(price);
+      addLine('new', btn.dataset.hsName, 'Новое · уйдёт на кухню', price);
+      showTotal();
+    });
+  });
+  pay.addEventListener('click', () => {
+    if (paid) { reset(); return; }
+    paid = true;
+    lines.querySelectorAll('li').forEach((li) => { li.className = 'paid'; const i = li.querySelector('i'); if (i) i.textContent = 'Оплачено'; });
+    pay.textContent = `Оплачено ${rubS(total())} ✓`;
+    pay.classList.add('done');
+    revenue += total();
+    if (sumEl) sumEl.textContent = rubS(revenue);
+    if (feed) {
+      const row = document.createElement('div');
+      row.innerHTML = `<i class="ok"></i><span>Стол №4 · СБП</span><b>${rubS(total())}</b>`;
+      feed.prepend(row);
+      while (feed.children.length > 3) feed.lastElementChild.remove();
+    }
+    setTimeout(() => { if (paid) reset(); }, 3200);
+  });
+}
+
 function screenLanding() {
   let selectedPlanId = window.localStorage.getItem('selectedPlanId') || null;
   // Тёмно-синяя тема только у лендинга, кабинет остаётся в своей.
@@ -5219,6 +5300,7 @@ function screenLanding() {
           <button type="button" data-scroll="landing-faq">Вопросы</button>
         </div>
         <div class="landing-nav-actions">
+          <button type="button" class="landing-nav-help" id="f-landing-help" aria-label="Чат с поддержкой"><svg class="li" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18.5V14a7 7 0 0 1 14 0v4.5"/><rect x="3.5" y="13.5" width="4" height="6" rx="1.6"/><rect x="16.5" y="13.5" width="4" height="6" rx="1.6"/></svg></button>
           ${themeToggleHtml()}
           <a class="landing-nav-login" href="#/login">Войти</a>
           <button class="btn btn-primary" id="f-landing-nav-cta"><span class="landing-nav-cta-full">Попробовать бесплатно</span><span class="landing-nav-cta-short">Попробовать</span></button>
@@ -5244,24 +5326,33 @@ function screenLanding() {
           </ul>
         </div>
 
-        <div class="hero-stage" aria-hidden="true">
-          <div class="hs-tablet">
-            <div class="hs-screen">
-              <div class="hs-bar"><b>Зал · Основной</b><span class="hs-chip"><i class="ok"></i>Свободно 2</span><span class="hs-chip"><i class="busy"></i>Занято 6</span></div>
-              <div class="hs-hall">
-                <div class="hs-t busy"><b>Стол 1</b><span>1 ч 12 мин</span><em>2 450 ₽</em></div>
-                <div class="hs-t free round"><b>Стол 2</b><span>4 места</span></div>
-                <div class="hs-t call"><b>Стол 3</b><span>Зовёт</span><em>1 430 ₽</em></div>
-                <div class="hs-t ending"><b>Стол 4</b><span>через 8 мин</span><em>3 920 ₽</em></div>
-                <div class="hs-t reserved"><b>Стол 5</b><span>Бронь 21:30</span></div>
-                <div class="hs-t busy"><b>VIP</b><span>2 ч 05 мин</span><em>8 700 ₽</em></div>
-                <div class="hs-t busy"><b>Бар</b><span>2 чека</span><em>1 640 ₽</em></div>
-                <div class="hs-t free round"><b>Стол 8</b><span>6 мест</span></div>
+        <div class="hero-stage">
+          <div class="hs-tablet" role="group" aria-label="Пример кассы ZalPOS: нажмите на блюдо — оно попадёт в чек">
+            <div class="hs-screen hs-pos">
+              <div class="hs-bar"><b>Стол №4 · 3 гостя</b><span class="hs-chip"><i class="ok"></i>Готово</span><span class="hs-chip"><i class="busy"></i>Готовится</span><span class="hs-chip"><i class="stop"></i>Стоп-лист</span></div>
+              <div class="hs-pos-grid">
+                <div class="hs-menu">
+                  <button type="button" class="hs-item" data-hs-name="Капучино 300 мл" data-hs-price="240">Капучино 300&nbsp;мл<em>240&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Том Ям" data-hs-price="590">Том Ям<em>590&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Цезарь с курицей" data-hs-price="520">Цезарь с&nbsp;курицей<em>520&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Лимонад тархун" data-hs-price="290">Лимонад тархун<em>290&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Чизкейк" data-hs-price="380">Чизкейк<em>380&nbsp;₽</em></button>
+                  <button type="button" class="hs-item stop" data-hs-stop="Сырники">Сырники<em>Стоп-лист</em></button>
+                </div>
+                <div class="hs-check">
+                  <div class="hs-check-head"><b>Чек</b><span>Стол №4</span></div>
+                  <ul class="hs-lines" aria-live="polite">
+                    <li class="ready"><span>Капучино 300&nbsp;мл</span><i>Готово</i><b>240&nbsp;₽</b></li>
+                    <li class="cooking"><span>Том Ям</span><i>Готовится</i><b>590&nbsp;₽</b></li>
+                  </ul>
+                  <div class="hs-total"><span>Итого</span><b>830&nbsp;₽</b></div>
+                  <button type="button" class="hs-pay">Оплатить · СБП</button>
+                </div>
               </div>
-              <div class="hs-dock"><span class="hs-net"><i></i>Нет интернета</span><span>Касса работает · 3 изменения ждут отправки</span></div>
+              <div class="hs-dock"><span class="hs-net"><i></i>Нет интернета</span><span>Касса работает · изменения уйдут, когда связь вернётся</span></div>
             </div>
           </div>
-          <div class="hs-phone">
+          <div class="hs-phone" aria-hidden="true">
             <div class="hs-island"></div>
             <div class="hs-ph-top"><span>Пятница</span><span class="hs-live"><i></i>сейчас</span></div>
             <div class="hs-ph-label">Выручка сегодня</div>
@@ -5273,8 +5364,8 @@ function screenLanding() {
               <div><i class="ok"></i><span>Курьер №2 вручил</span><b>1 180 ₽</b></div>
             </div>
           </div>
-          <div class="hs-toast hs-t1"><i></i>Стол 3 зовёт официанта</div>
-          <div class="hs-toast hs-t2"><i class="ok"></i>+71 бонус гостю за&nbsp;визит</div>
+          <div class="hs-toast hs-t1" aria-hidden="true"><i></i>Стол 3 зовёт официанта</div>
+          <div class="hs-toast hs-t2" aria-hidden="true"><i class="ok"></i>+71 бонус гостю за&nbsp;визит</div>
         </div>
       </div>
     </section>
@@ -5627,10 +5718,16 @@ function screenLanding() {
       <div class="landing-inner">
         <div class="l-head l-head-row">
           <h2 class="landing-h2">Посмотрите сами, до&nbsp;регистрации</h2>
-          <p class="landing-h2-sub">Скачайте кассу и нажмите «Демо». Откроется сеть из&nbsp;двух заведений с&nbsp;неделей
-          истории: залы и&nbsp;брони, доставка на&nbsp;всех этапах, оплата онлайн, Яндекс&nbsp;Еда, экран кухни,
-          модификаторы, отчёты и&nbsp;зарплата. Оставлять заявку и&nbsp;ждать звонка не&nbsp;придётся.</p>
+          <p class="landing-h2-sub">Оставлять заявку и&nbsp;ждать звонка не&nbsp;придётся. Касса официанта работает прямо
+          на&nbsp;этой странице, а&nbsp;полная касса с&nbsp;неделей истории&nbsp;— на&nbsp;вашем планшете или компьютере.</p>
         </div>
+        <div class="demo-web">
+          <button type="button" class="btn btn-primary btn-lg" id="f-landing-web-demo">${LI.play}<span>Открыть веб-демо в&nbsp;браузере (1&nbsp;клик)</span></button>
+          <p>Без скачивания и&nbsp;ввода паролей&nbsp;— откроется готовый зал с&nbsp;тестовыми заказами: столы, чек, кухня, оплата.</p>
+        </div>
+        <details class="demo-install">
+          <summary><span>Для установки на&nbsp;POS-терминал</span><small>Android, Windows и&nbsp;приложение гостя&nbsp;— полное демо: сеть из&nbsp;двух заведений,
+          брони, доставка, Яндекс&nbsp;Еда, экран кухни, отчёты и&nbsp;зарплата</small></summary>
         <div class="demo-board">
           <div class="demo-downloads">
             <p class="demo-route"><span>Скачайте кассу</span>${LI.arrow}<span>нажмите «Демо»</span>${LI.arrow}<span>войдите по&nbsp;PIN-коду</span></p>
@@ -5666,6 +5763,7 @@ function screenLanding() {
             <p class="demo-pins-note">Касса при входе спросит точку: у каждой свои сотрудники, гости и бонусы общие.</p>
           </div>
         </div>
+        </details>
         <p class="demo-foot">Через 3 дня демо само возвращается в&nbsp;исходный вид. Та же касса подключается и&nbsp;к&nbsp;вашему
         заведению — по&nbsp;коду из&nbsp;личного кабинета.</p>
       </div>
@@ -5701,8 +5799,7 @@ function screenLanding() {
     </section>
 
     <div class="l-sticky" id="l-sticky" aria-hidden="true">
-      <button class="btn btn-primary" id="f-landing-sticky-cta" tabindex="-1">Попробовать бесплатно</button>
-      <button class="btn btn-ghost" id="f-landing-sticky-demo" tabindex="-1">Демо</button>
+      <button class="btn btn-primary" id="f-landing-sticky-demo" tabindex="-1">${LI.play}<span>Запустить демо за&nbsp;1&nbsp;клик</span></button>
     </div>
 
     <footer class="landing-section landing-footer">
@@ -5835,6 +5932,11 @@ function screenLanding() {
   }
   if ($('f-landing-error')?.textContent) scrollToEmail();
   if ($('f-landing-hero-demo')) $('f-landing-hero-demo').onclick = () => $('landing-showcase')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  bindHeroPos();
+  // Телефон: карусели вместо стопок карточек — точки под ними (bindSwipeDots).
+  document.querySelectorAll('#screen .bento, #screen .itg').forEach((box) => bindSwipeDots(box));
+  if ($('f-landing-web-demo')) $('f-landing-web-demo').onclick = () => $('landing-showcase')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if ($('f-landing-help')) $('f-landing-help').onclick = () => { if (!(supportChat && supportChat.open())) location.hash = '#/faq'; };
   if ($('f-fri-demo')) $('f-fri-demo').onclick = () => $('landing-demo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   if ($('f-landing-cta-bottom')) $('f-landing-cta-bottom').onclick = scrollToEmail;
   if ($('f-landing-steps-cta')) $('f-landing-steps-cta').onclick = scrollToEmail;
@@ -5882,12 +5984,21 @@ function screenLanding() {
     [['calc-tills-v', v('calc-tills')], ['calc-delivery-v', v('calc-delivery').toLocaleString('ru-RU')],
       ['calc-commission-v', v('calc-commission')], ['calc-share-v', v('calc-share')]].forEach(([id, t]) => { if ($(id)) $(id).textContent = String(t); });
     if (!r.plan) { out.innerHTML = '<p class="small muted">Тарифы загружаются…</p>'; return; }
+    // Итог выгоды — главный: крупно, зелёным, со знаком «+». Если подписка
+    // ZalPOS выходит дороже нынешней — честно пишем «дороже», без «+».
+    const sub = r.subscriptionYear;
     out.innerHTML = `
-      <div class="calc-total"><span>Экономия за год</span><b>${r.totalYear > 0 ? rub(r.totalYear) : '0 ₽'}</b></div>
+      <div class="calc-total${r.totalYear > 0 ? ' win' : ''}">
+        <span>Ваша выгода за год</span>
+        <b class="num">${r.totalYear > 0 ? `+${rub(r.totalYear)}` : '0 ₽'}</b>
+        <small>${r.totalYear > 0 ? `≈ ${rub(r.totalYear / 12)} в месяц остаётся у вас` : 'Подписка и комиссии выходят примерно так же'}</small>
+      </div>
       <div class="calc-lines">
         <div><span>Подходящий тариф</span><b>${esc(r.plan.name || r.plan.id)} · ${rub(r.ourMonthly)}/мес</b></div>
-        <div><span>Разница в подписке за год</span><b>${r.subscriptionYear >= 0 ? rub(r.subscriptionYear) : `−${rub(-r.subscriptionYear)}`}</b></div>
-        <div><span>Комиссия, которую не отдадите агрегатору</span><b>${rub(r.commissionYear)}</b></div>
+        ${sub >= 0
+          ? `<div class="good"><span>Ваша чистая экономия на подписке за год</span><b class="num">+${rub(sub)}</b></div>`
+          : `<div><span>Подписка ZalPOS дороже за год на</span><b class="num">${rub(-sub)}</b></div>`}
+        <div class="${r.commissionYear > 0 ? 'good' : ''}"><span>Комиссия, которую не отдадите агрегатору</span><b class="num">${r.commissionYear > 0 ? '+' : ''}${rub(r.commissionYear)}</b></div>
       </div>`;
   };
   ['calc-tills', 'calc-current', 'calc-delivery', 'calc-commission', 'calc-share'].forEach((id) => {

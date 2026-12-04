@@ -439,6 +439,12 @@ export function mountSupportChat({ gatewayUrl, getToken = async () => null, priv
 
   return {
     setContext,
+    /** Открыть чат кнопкой со страницы (на телефоне круглой кнопки на главной нет). */
+    open() {
+      if (root.hidden) return false;
+      setOpen(true);
+      return true;
+    },
     destroy() {
       destroyed = true;
       clearTimeout(timer);
