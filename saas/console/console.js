@@ -8163,6 +8163,7 @@ function watchDashboardData(tenantId) {
         <div class="small" id="f-acc-status" aria-live="polite"></div>
         ${role === 'owner' || role === 'admin' ? `<div id="f-accmail-box">${accMailHtml(tenantId)}</div>` : ''}
       </div>
+      ${role === 'owner' || role === 'admin' ? `<div id="f-fin-box">${financeBoxHtml(tenantId)}</div>` : ''}
       ${menuAbcBoxHtml(tenantId)}
       <h2>Быстрый доступ</h2>
       <div class="quick-actions">
@@ -9396,6 +9397,7 @@ function watchDashboardData(tenantId) {
     });
     if (activeTab === 'overview') bindMenuAbc(tenantId, draw);
     if (activeTab === 'overview' && $('f-accmail-box')) bindAccMail(tenantId, draw);
+    if (activeTab === 'overview' && $('f-fin-box')) bindFinanceBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-acc-export')) {
       $('f-acc-export').onclick = () => exportForAccountant(tenantId, tenant.name, generalSettings?.timezone || 'Europe/Moscow');
     }
@@ -11042,6 +11044,152 @@ function monthStartIn(ym, tz) {
   const day = Number(parts.find((p) => p.type === 'day').value);
   const offsetH = day === 1 ? h : h - 24;
   return new Date(utc - offsetH * 3600000);
+}
+
+// ---------- «Прибыль и деньги» (saas-gateway/finance.js): P&L, ДДС, платёжный календарь.
+// Считает сервер; кабинет показывает и даёт вписать расходы заведения.
+const finState = new Map(); // tenantId → { month, data, error, loading, form }
+
+function finMonthNow() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function financeBoxHtml(tenantId) {
+  const st = finState.get(tenantId) || { month: finMonthNow() };
+  const rub = (v) => `${Number(v || 0) < 0 ? '−' : ''}${Math.abs(Math.round(Number(v) || 0)).toLocaleString('ru-RU')} ₽`;
+  const head = `<div class="acc-export-head"><b>Прибыль и деньги</b>
+    <span class="small muted">Сколько заработали за месяц после себестоимости, потерь, зарплаты, комиссии банка и расходов —
+    и куда ушли деньги. Аренду, коммунальные и другие расходы впишите ниже — регулярные посчитаются сами каждый месяц.</span></div>`;
+  const pick = `<div class="row acc-export-row">
+      <select id="f-fin-month" aria-label="Месяц">${accMonthOptions().replace(/ selected/g, '').replace(`value="${st.month}"`, `value="${st.month}" selected`)}</select>
+      <button type="button" class="btn btn-primary" id="f-fin-run" style="width:auto"${st.loading ? ' disabled aria-busy="true"' : ''}>${st.data ? 'Пересчитать' : 'Посчитать'}</button>
+    </div>`;
+  if (!st.data) {
+    return `<div class="card fin-card">${head}${pick}
+      ${st.loading ? '<div class="small muted" style="margin-top:10px">Считаю чеки, склад, зарплату и расходы…</div>' : ''}
+      ${st.error ? `<div class="small" style="color:var(--danger);margin-top:10px">${esc(st.error)}</div>` : ''}</div>`;
+  }
+  const d = st.data;
+  const p = d.pnl;
+  const c = d.cash;
+  const line = (label, v, opts = {}) => `<tr class="${opts.cls || ''}"><td>${label}${opts.hint ? `<div class="small muted">${opts.hint}</div>` : ''}</td>
+    <td class="num" style="white-space:nowrap">${opts.minus ? `${Number(v) > 0 ? '−' : ''}${rub(Math.abs(Number(v) || 0))}` : rub(v)}</td></tr>`;
+  const cats = Object.entries(p.byCat || {}).sort((a, b) => b[1] - a[1]);
+  const f = st.form || {};
+  const today = new Date();
+  const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const profitColor = p.profit < 0 ? 'var(--danger)' : 'var(--success, #1f7a4d)';
+  return `<div class="card fin-card">${head}${pick}
+    ${st.error ? `<div class="small" style="color:var(--danger);margin:8px 0">${esc(st.error)}</div>` : ''}
+    <div class="fin-kpis">
+      <div><span class="small muted">Выручка</span><b class="num">${rub(p.netRevenue)}</b><span class="small muted">${fmtInt(p.checks)} ${plural(p.checks, 'чек', 'чека', 'чеков')} · средний ${rub(p.avgCheck)}</span></div>
+      <div><span class="small muted">Прибыль</span><b class="num" style="color:${profitColor}">${rub(p.profit)}</b><span class="small muted">${p.margin == null ? '—' : `${String(p.margin).replace('.', ',').replace('-', '−')}% от выручки`}</span></div>
+      <div><span class="small muted">Деньги за месяц</span><b class="num">${c.net >= 0 ? '+' : ''}${rub(c.net)}</b><span class="small muted">пришло ${rub(c.inflow)} · ушло ${rub(c.outflow)}</span></div>
+    </div>
+    <details class="fin-details" open><summary><b>Прибыль (P&amp;L)</b></summary>
+      <div class="table-wrap"><table class="fin-table"><tbody>
+        ${line('Выручка по чекам', p.revenue)}
+        ${p.refunded ? line('Возвраты', p.refunded, { minus: true }) : ''}
+        ${line(`Себестоимость продаж`, p.cogs, { minus: true, hint: `по партиям склада${p.foodcost != null ? ` · фудкост ${String(p.foodcost).replace('.', ',')}%` : ''}` })}
+        ${line('<b>Валовая прибыль</b>', p.gross, { cls: 'fin-sub' })}
+        ${line('Потери склада', p.losses, { minus: true, hint: 'порча, бой, питание персонала' })}
+        ${line('Зарплата', p.salary, { minus: true, hint: 'выплаты и авансы в кассе' })}
+        ${line(`Комиссия банка`, p.acquiring, { minus: true, hint: `${String(p.acquiringPct).replace('.', ',')}% от оплат картой и онлайн` })}
+        ${cats.map(([k, v]) => line(esc(k), v, { minus: true })).join('')}
+        ${line('<b>Прибыль</b>', p.profit, { cls: 'fin-total' })}
+      </tbody></table></div>
+      ${d.noPrices ? `<p class="small muted">У ${fmtInt(d.noPrices)} позиций склада в приходах не было цены — себестоимость по цене закупки позиции.</p>` : ''}
+      ${p.comp || p.debt ? `<p class="small muted">${p.comp ? `За счёт заведения: ${rub(p.comp)}. ` : ''}${p.debt ? `Отдано в долг: ${rub(p.debt)} — в выручке, деньги ещё не пришли.` : ''}</p>` : ''}
+      <label class="small fin-acq">Комиссия банка за эквайринг, %
+        <input id="f-fin-acq" type="number" min="0" max="10" step="0.1" value="${esc(String(d.settings.acquiringPct || 0))}" style="width:84px">
+        <button type="button" class="btn btn-ghost" id="f-fin-acq-save" style="width:auto">Сохранить</button></label>
+    </details>
+    <details class="fin-details"><summary><b>Движение денег (ДДС)</b></summary>
+      <div class="table-wrap"><table class="fin-table"><tbody>
+        <tr class="fin-sub"><td><b>Поступления</b></td><td class="num"><b>${rub(c.inflow)}</b></td></tr>
+        ${line('Наличные', c.in.cash)}${line('Карта, СБП, терминал', c.in.card)}
+        ${c.in.aggregator ? line('Агрегаторы', c.in.aggregator) : ''}${c.in.cashIn ? line('Внесения в кассу', c.in.cashIn) : ''}
+        <tr class="fin-sub"><td><b>Выплаты</b></td><td class="num"><b>−${rub(c.outflow).replace('−', '')}</b></td></tr>
+        ${line('Закупки по накладным', c.out.purchases, { minus: true, hint: 'приходы с ценой партии' })}
+        ${line('Зарплата', c.out.salary, { minus: true })}
+        ${c.out.cashPayouts ? line('Выплаты из кассы', c.out.cashPayouts, { minus: true }) : ''}
+        ${c.out.cashRefunds ? line('Возвраты гостям наличными', c.out.cashRefunds, { minus: true }) : ''}
+        ${line('Расходы заведения', c.out.expenses, { minus: true })}
+        ${c.out.acquiring ? line('Комиссия банка', c.out.acquiring, { minus: true }) : ''}
+        ${line('<b>Итого за месяц</b>', c.net, { cls: 'fin-total' })}
+      </tbody></table></div>
+    </details>
+    <details class="fin-details"${d.calendar.length ? ' open' : ''}><summary><b>Платёжный календарь</b> <span class="small muted">· 30 дней</span></summary>
+      ${d.calendar.length ? `<ul class="fin-cal">${d.calendar.map((x) => `<li><span class="num">${x.on.slice(8, 10)}.${x.on.slice(5, 7)}</span>
+        <span>${esc(x.title || x.category)}</span><b class="num">${rub(x.amount)}</b></li>`).join('')}</ul>
+        <p class="small muted">Всего ${rub(d.calendar.reduce((a, x) => a + x.amount, 0))} — регулярные расходы ниже.</p>`
+        : '<p class="small muted">Регулярных платежей нет — отметьте «каждый месяц» у аренды, коммунальных, связи.</p>'}
+    </details>
+    <details class="fin-details"${st.formOpen ? ' open' : ''} id="f-fin-exp-det"><summary><b>Расходы заведения</b> <span class="small muted">· ${fmtInt(d.expenses.length)} за месяц</span></summary>
+      <div class="fin-form">
+        <input id="f-fin-amount" type="number" min="1" step="1" placeholder="Сумма, ₽" value="${esc(f.amount || '')}" inputmode="decimal">
+        <select id="f-fin-cat">${d.categories.map((k) => `<option${(f.category || 'Аренда') === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
+        <input id="f-fin-title" maxlength="80" placeholder="За что (необязательно)" value="${esc(f.title || '')}">
+        <input id="f-fin-date" type="date" value="${esc(f.date || ymd)}">
+        <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="f-fin-monthly" style="width:auto"${f.monthly ? ' checked' : ''}> каждый месяц в этот день</label>
+        <button type="button" class="btn btn-primary" id="f-fin-add" style="width:auto">Добавить расход</button>
+      </div>
+      ${d.expenses.length ? `<ul class="fin-exp">${d.expenses.map((e) => `<li>
+        <span class="num">${e.on.slice(8, 10)}.${e.on.slice(5, 7)}</span>
+        <span>${esc(e.title || e.category)}<small class="muted">${esc(e.category)}${e.monthly ? ' · каждый месяц' : ''}</small></span>
+        <b class="num">${rub(e.amount)}</b>
+        <button type="button" class="btn-link" data-fin-del="${esc(e.id)}" data-fin-monthly="${e.monthly ? 1 : 0}" style="width:auto">${e.monthly ? 'Прекратить' : 'Удалить'}</button>
+      </li>`).join('')}</ul>` : '<p class="small muted">В этом месяце расходов нет.</p>'}
+    </details>
+  </div>`;
+}
+
+function bindFinanceBox(tenantId, redraw) {
+  const st = finState.get(tenantId) || { month: finMonthNow() };
+  finState.set(tenantId, st);
+  const run = async (extra = {}) => {
+    st.loading = true;
+    st.error = '';
+    redraw();
+    try {
+      st.data = (await callSaasGateway('finance', { tenantId, month: st.month, ...extra })).data;
+      return true;
+    } catch (e) {
+      st.error = e && e.message ? e.message : 'Не удалось посчитать';
+      return false;
+    } finally {
+      st.loading = false;
+      redraw();
+    }
+  };
+  const m = $('f-fin-month');
+  if (m) m.onchange = () => { st.month = m.value; if (st.data) run(); };
+  if ($('f-fin-run')) $('f-fin-run').onclick = () => { st.month = $('f-fin-month').value; run(); };
+  if ($('f-fin-acq-save')) $('f-fin-acq-save').onclick = () => run({ action: 'settings', settings: { acquiringPct: Number(String($('f-fin-acq').value).replace(',', '.')) || 0 } });
+  const det = $('f-fin-exp-det');
+  if (det) det.ontoggle = () => { st.formOpen = det.open; };
+  if ($('f-fin-add')) {
+    $('f-fin-add').onclick = async () => {
+      const date = $('f-fin-date').value;
+      st.form = { amount: $('f-fin-amount').value, category: $('f-fin-cat').value, title: $('f-fin-title').value, date, monthly: $('f-fin-monthly').checked };
+      const amount = Number(String(st.form.amount).replace(',', '.'));
+      if (!(amount > 0)) { toast('Впишите сумму расхода'); return; }
+      st.formOpen = true;
+      const ok = await run({ action: 'add', expense: { amount, category: st.form.category, title: st.form.title, date, monthly: st.form.monthly, day: Number(date.slice(8, 10)) } });
+      if (ok) { st.form = { category: st.form.category }; toast('Расход добавлен'); redraw(); }
+    };
+  }
+  document.querySelectorAll('[data-fin-del]').forEach((b) => {
+    b.onclick = async () => {
+      const monthly = b.dataset.finMonthly === '1';
+      const ok = await uiConfirm(monthly ? 'Прекратить регулярный расход? В этом месяце он останется, со следующего — нет.' : 'Удалить расход?',
+        { ok: monthly ? 'Прекратить' : 'Удалить', danger: true });
+      if (!ok) return;
+      st.formOpen = true;
+      await run(monthly ? { action: 'stop', id: b.dataset.finDel, until: st.month } : { action: 'delete', id: b.dataset.finDel });
+    };
+  });
 }
 
 // ---------- ABC-анализ меню (кабинет · «Обзор») ----------

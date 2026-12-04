@@ -2770,3 +2770,29 @@ body.su-open { overflow: hidden; }
   .sc-root { transition: bottom .35s cubic-bezier(.2, .8, .2, 1), opacity .2s ease, transform .2s ease; }
   body.kd-inview .sc-root { opacity: 0; transform: scale(.85); pointer-events: none; }
 }
+
+/* ---------- «Прибыль и деньги» (Обзор) ---------- */
+.fin-card .fin-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 12px 0 6px; }
+.fin-card .fin-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2, transparent); }
+.fin-card .fin-kpis b { font-size: 1.35rem; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.fin-card .fin-details { border-top: 1px solid var(--border); padding: 10px 0 2px; margin-top: 8px; }
+.fin-card .fin-details > summary { cursor: pointer; list-style: none; padding: 4px 0; display: flex; gap: 6px; align-items: baseline; }
+.fin-card .fin-details > summary::-webkit-details-marker { display: none; }
+.fin-card .fin-details > summary::after { content: '↓'; margin-left: auto; color: var(--muted); transition: transform .2s var(--ease, ease); }
+.fin-card .fin-details[open] > summary::after { transform: rotate(180deg); }
+.fin-card .fin-table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+.fin-card .fin-table td { padding: 7px 4px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.fin-card .fin-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.fin-card .fin-table tr.fin-sub td { background: color-mix(in srgb, var(--border) 35%, transparent); }
+.fin-card .fin-table tr.fin-total td { border-bottom: 0; border-top: 2px solid var(--text, currentColor); font-size: 1.05rem; padding-top: 10px; }
+.fin-card .fin-acq { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.fin-card .fin-cal, .fin-card .fin-exp { list-style: none; margin: 6px 0; padding: 0; }
+.fin-card .fin-cal li, .fin-card .fin-exp li { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.fin-card .fin-cal li { grid-template-columns: 52px 1fr auto; }
+.fin-card .fin-exp li small { display: block; font-size: .78rem; }
+.fin-card .num { font-variant-numeric: tabular-nums; }
+.fin-card .fin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: center; margin: 8px 0 10px; }
+@media (max-width: 520px) {
+  .fin-card .fin-exp li { grid-template-columns: 44px 1fr auto; }
+  .fin-card .fin-exp li .btn-link { grid-column: 2 / -1; justify-self: start; }
+}

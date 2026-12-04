@@ -244,4 +244,4 @@ async function accountingJson(db, admin, tid, from, to, tz) {
   };
 }
 
-module.exports = { createAccountingMail, lastPeriod, localParts, accountingJson, accountingExport, buildBook, EMAIL_RE };
+module.exports = { createAccountingMail, lastPeriod, localParts, accountingJson, accountingExport, buildBook, collect, venueTz, EMAIL_RE };

@@ -74,6 +74,7 @@ const { createKiosk } = require("./kiosk");
 const { createTelephony } = require("./telephony");
 const { createEdo } = require("./edo");
 const { createAccountingMail } = require("./accounting-mail");
+const { createFinance } = require("./finance");
 const { createAggregators } = require("./aggregators");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -11236,6 +11237,9 @@ const accountingMail = createAccountingMail({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, getMailer: () => getAuthMailer(),
 });
 
+// «Прибыль и деньги»: P&L, ДДС и платёжный календарь (finance.js).
+const finance = createFinance({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
+
 // Заказы Яндекс Еды и Купера — сразу в кассу (aggregators.js).
 const aggregators = createAggregators({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole });
 
@@ -11574,6 +11578,7 @@ const ROUTES = {
   "/mercury": (req, res) => mercury.handle(req, res),
   "/edo": (req, res) => edo.handle(req, res),
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
+  "/finance": (req, res) => finance.handle(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
   "/kioskLink": (req, res) => kiosk.handleLink(req, res),
