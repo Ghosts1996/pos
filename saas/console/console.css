@@ -2828,6 +2828,31 @@ body.su-open { overflow: hidden; }
 .af-card .af-tag { font-size: .7rem; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); white-space: nowrap; }
 .af-card .af-foot { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 .af-card .af-setup { margin-top: 10px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--border) 22%, transparent); }
+
+/* «Что сделать сегодня» (Обзор): советы с кнопкой «Сделать» */
+.adv-card .adv-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.adv-card .adv-refresh { flex: none; width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); display: inline-grid; place-items: center; cursor: pointer; }
+.adv-card .adv-refresh[aria-busy="true"] svg { animation: adv-spin 1s linear infinite; }
+@keyframes adv-spin { to { transform: rotate(360deg); } }
+.adv-card .adv-list { list-style: none; margin: 10px 0 4px; padding: 0; }
+.adv-card .adv-item { display: grid; grid-template-columns: 10px 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.adv-card .adv-dot { width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--muted); }
+.adv-card .tone-warn .adv-dot { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
+.adv-card .tone-money .adv-dot { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent); }
+.adv-card .tone-info .adv-dot { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 16%, transparent); }
+.adv-card .adv-body { min-width: 0; }
+.adv-card .adv-title { display: block; font-weight: 600; line-height: 1.3; }
+.adv-card .adv-text { margin: 4px 0 0; line-height: 1.4; }
+.adv-card .adv-items { margin: 6px 0 0; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--border) 26%, transparent); line-height: 1.4; }
+.adv-card .adv-actions { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.adv-card .adv-actions .btn { width: auto; }
+.adv-card .adv-done { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.adv-card .adv-done > summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.adv-card .adv-done ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.adv-card .adv-done li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; padding: 5px 0; }
+.adv-pick { display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow: auto; margin-top: 10px; }
+.adv-pick label { display: flex; gap: 10px; align-items: center; min-height: 32px; }
+.adv-copy { width: 100%; margin-top: 10px; font: inherit; font-size: .85rem; border-radius: 10px; border: 1px solid var(--border); padding: 10px; background: transparent; color: inherit; resize: vertical; }
 .af-card .af-cam { display: grid; grid-template-columns: 1fr 1.3fr 1.4fr 90px auto; gap: 6px; align-items: center; margin-bottom: 8px; }
 .af-card .af-cam [data-f="template"] { grid-column: 3 / 5; }
 .af-card .af-cam [hidden] { display: none !important; }

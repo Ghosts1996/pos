@@ -559,7 +559,7 @@ function guestsTabHtml(tenantId) {
  *  именно должен, видно на кассе (Админ → «Депозиты и долги»). */
 function walletBoxHtml(tenantId) {
   const w = walletCache.get(tenantId);
-  const head = '<h2>Депозиты и долги</h2>';
+  const head = '<h2 id="f-wallet-h">Депозиты и долги</h2>';
   if (w === undefined || w === null) return `${head}<div class="card"><p class="small muted" style="margin:0">Загружаю…</p></div>`;
   if (w.error) return `${head}<div class="card"><p class="small" style="color:var(--danger);margin:0">${esc(w.error)}</p></div>`;
   const st = w.settings || {};
@@ -589,7 +589,7 @@ function walletBoxHtml(tenantId) {
 /** Гости → «Отзывы»: оценки после закрытого счёта, ссылки на Яндекс Карты и 2ГИС (reviews.js). */
 function reviewsBoxHtml(tenantId, canEdit) {
   const r = reviewsCache.get(tenantId);
-  const head = '<h2>Отзывы</h2>';
+  const head = '<h2 id="f-reviews-h">Отзывы</h2>';
   if (r === undefined || r === null) return `${head}<div class="card"><p class="small muted" style="margin:0">Загружаю отзывы…</p></div>`;
   if (r.error) return `${head}<div class="card"><p class="small" style="color:var(--danger);margin-top:0">${esc(r.error)}</p>
     <button class="btn btn-ghost" id="f-rv-retry" style="width:auto">Повторить</button></div>`;
@@ -8149,6 +8149,7 @@ function watchDashboardData(tenantId) {
         ${liveStat('badge', '#A855F7', todayChecksCount === null ? '—' : todayChecksCount, 'Чеков закрыто сегодня', false)}
       </div>
       ${dangerBannerHtml}
+      ${['owner', 'admin', 'manager'].includes(role) ? `<div id="f-adv-box">${advisorBoxHtml(tenantId)}</div>` : ''}
       <button type="button" class="card guide-promo f-dash-tab" data-tab="guide">
         ${navIconHtml('book')}
         <span class="guide-promo-text"><b>Инструкция по ZalPOS</b><span>Как настроить заведение и работать в кассе: шаги, кнопки, поиск</span></span>
@@ -9398,8 +9399,8 @@ function watchDashboardData(tenantId) {
               ${shown.length > 400 ? `<p class="small muted">Показаны первые 400 из ${shown.length} — уточните поиск.</p>` : ''}`}
           <p class="small muted" style="margin-top:8px">Списание по техкартам при продаже, инвентаризация и заготовки — в кассе: Админ → Склад.</p>
         </div>
-        ${foodcostBoxHtml(tenantId, canPost)}
-        ${fifoBoxHtml(tenantId)}
+        <div id="f-fc-sec">${foodcostBoxHtml(tenantId, canPost)}</div>
+        <div id="f-fifo-sec">${fifoBoxHtml(tenantId)}</div>
         ${mercuryBoxHtml(tenantId, role)}`;
     };
 
@@ -9436,6 +9437,7 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'overview') bindMenuAbc(tenantId, draw);
     if (activeTab === 'overview' && $('f-accmail-box')) bindAccMail(tenantId, draw);
     if (activeTab === 'overview' && $('f-fin-box')) bindFinanceBox(tenantId, draw);
+    if (activeTab === 'overview' && $('f-adv-box')) bindAdvisorBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-acc-export')) {
       $('f-acc-export').onclick = () => exportForAccountant(tenantId, tenant.name, generalSettings?.timezone || 'Europe/Moscow');
     }
@@ -11269,6 +11271,167 @@ function bindAntifraudBox(tenantId, redraw) {
 
 // ---------- «Прибыль и деньги» (saas-gateway/finance.js): P&L, ДДС, платёжный календарь.
 // Считает сервер; кабинет показывает и даёт вписать расходы заведения.
+// ---------- «Что сделать сегодня» (Обзор): советы с кнопкой «Сделать» ----------
+// Советы считает сервер (saas-gateway/advisor.js) по цифрам заведения — без ИИ.
+// «Сделать» меняет цену или ставит в стоп-лист (с «Вернуть»), заявку шлёт в бот,
+// остальное ведёт в нужный раздел.
+const advState = new Map(); // tenantId → { data, error, loading, more, busy }
+const ADV_SHOW = 3;
+
+function advisorBoxHtml(tenantId) {
+  const st = advState.get(tenantId) || {};
+  const head = `<div class="adv-head"><div><h3 style="margin:0">Что сделать сегодня</h3>
+      <div class="small muted">Советы по вашим цифрам: фудкост, продажи, склад, касса. Считаются без ИИ — токены не тратятся.</div></div>
+      <button type="button" class="adv-refresh" id="f-adv-refresh" title="Обновить советы" aria-label="Обновить советы"${st.loading ? ' disabled aria-busy="true"' : ''}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+      </button></div>`;
+  if (!st.data) {
+    return `<div class="card adv-card">${head}
+      <p class="small ${st.error ? '' : 'muted'}" style="margin:10px 0 0;${st.error ? 'color:var(--danger)' : ''}">${st.error ? esc(st.error) : 'Смотрю цифры заведения…'}</p></div>`;
+  }
+  const d = st.data;
+  const cards = d.cards || [];
+  const shown = st.more ? cards : cards.slice(0, ADV_SHOW);
+  const actLabel = (c) => {
+    const a = c.action || {};
+    if (a.type === 'nav') return a.label || 'Открыть';
+    return d.canAct ? (a.label || 'Сделать') : '';
+  };
+  const item = (c) => {
+    const k = cards.indexOf(c);
+    const label = actLabel(c);
+    const list = Array.isArray(c.items) ? c.items : [];
+    const rest = list.length - Math.min(6, list.length) + (Number(c.more) || 0);
+    const items = list.length ? `<p class="small adv-items">${list.slice(0, 6).map(esc).join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''}</p>` : '';
+    return `<li class="adv-item tone-${esc(c.tone || 'info')}">
+      <span class="adv-dot" aria-hidden="true"></span>
+      <div class="adv-body">
+        <b class="adv-title">${esc(c.title)}</b>
+        <p class="small muted adv-text">${esc(c.text)}</p>${items}
+        <div class="adv-actions">
+          ${label ? `<button type="button" class="btn ${c.action && c.action.type === 'nav' ? 'btn-ghost' : 'btn-primary'} small" data-adv-do="${k}"${st.busy ? ' disabled' : ''}>${esc(label)}</button>` : '<span class="small muted">Сделает владелец или администратор</span>'}
+          ${d.canAct ? `<button type="button" class="btn-link small" data-adv-hide="${k}">Скрыть на неделю</button>` : ''}
+        </div>
+      </div></li>`;
+  };
+  const done = (d.done || []).filter((x) => x && x.title);
+  return `<div class="card adv-card">${head}
+    ${st.error ? `<p class="small" style="color:var(--danger);margin:8px 0 0">${esc(st.error)}</p>` : ''}
+    ${cards.length ? `<ul class="adv-list">${shown.map(item).join('')}</ul>
+      ${cards.length > ADV_SHOW ? `<button type="button" class="btn-link small" id="f-adv-more" style="width:auto">${st.more ? 'Свернуть' : `Ещё ${cards.length - ADV_SHOW} ${plural(cards.length - ADV_SHOW, 'совет', 'совета', 'советов')}`}</button>` : ''}`
+    : '<p class="small muted" style="margin:10px 0 0">Срочного по цифрам нет: фудкост в норме, продукты есть, касса без подозрительного. Загляните завтра.</p>'}
+    ${done.length ? `<details class="adv-done"${st.doneOpen ? ' open' : ''}><summary class="small">Сделано недавно · ${done.length}</summary>
+      <ul>${done.map((x) => `<li><span class="small">${esc(x.title)}${x.undone ? ' <span class="muted">· возвращено</span>' : ''}</span>
+        <span class="small muted num">${new Date(Number(x.at) || 0).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</span>
+        ${x.canUndo && d.canAct ? `<button type="button" class="btn-link small" data-adv-undo="${esc(x.id)}">Вернуть</button>` : ''}</li>`).join('')}</ul></details>` : ''}
+  </div>`;
+}
+
+/** Перейти в раздел кабинета и прокрутить к нужной карточке. */
+function advGoTo(tab, anchor) {
+  const btn = document.querySelector(`.nav-item.f-dash-tab[data-tab="${tab}"]`) || document.querySelector(`.f-dash-tab[data-tab="${tab}"]`);
+  if (btn) btn.click();
+  if (!anchor) return;
+  let tries = 0;
+  const seek = () => {
+    const el = document.getElementById(anchor);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (++tries < 30) setTimeout(seek, 150);
+  };
+  setTimeout(seek, 120);
+}
+
+function bindAdvisorBox(tenantId, redraw) {
+  const st = advState.get(tenantId) || {};
+  advState.set(tenantId, st);
+  const load = async (fresh = false) => {
+    st.loading = true;
+    redraw();
+    try {
+      st.data = (await callSaasGateway('advisor', { tenantId, action: 'list', fresh })).data;
+      st.error = '';
+    } catch (e) {
+      st.error = e && e.message ? e.message : 'Советы не загрузились';
+    } finally {
+      st.loading = false;
+      redraw();
+    }
+  };
+  if (!st.data && !st.loading && !st.error) load();
+  if ($('f-adv-refresh')) $('f-adv-refresh').onclick = () => load(true);
+  if ($('f-adv-more')) $('f-adv-more').onclick = () => { st.more = !st.more; redraw(); };
+  const det = document.querySelector('.adv-done');
+  if (det) det.ontoggle = () => { st.doneOpen = det.open; };
+  const cards = (st.data && st.data.cards) || [];
+  const send = async (body, okText) => {
+    st.busy = true;
+    redraw();
+    try {
+      const r = (await callSaasGateway('advisor', { tenantId, ...body })).data || {};
+      if (r.ok === false && r.copy) {
+        st.busy = false;
+        const go = await uiDialog({
+          title: 'Бот заведения не подключён',
+          text: 'Заявку можно скопировать и отправить поставщику самому. Подключить бот — «Настройки» → «Подключения».',
+          html: `<textarea class="adv-copy" readonly rows="8">${esc(r.copy)}</textarea>`,
+          ok: 'Скопировать', cancel: 'Закрыть',
+        });
+        if (go) { await copyToClipboard(r.copy); toast('Заявка скопирована'); }
+      } else if (okText) {
+        toast(okText);
+      }
+    } catch (e) {
+      toast(e && e.message ? e.message : 'Не получилось');
+    } finally {
+      st.busy = false;
+      await load(true);
+    }
+  };
+  document.querySelectorAll('[data-adv-do]').forEach((b) => {
+    b.onclick = async () => {
+      const c = cards[Number(b.dataset.advDo)];
+      if (!c) return;
+      const a = c.action || {};
+      const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
+      if (a.type === 'nav') { advGoTo(a.tab, a.anchor); return; }
+      if (a.type === 'price') {
+        const ok = await uiConfirm(`Цена сменится на кассе и у гостей сразу. Передумаете — «Вернуть» в «Сделано недавно» (7 дней).`,
+          { title: `Поставить ${rub(a.to)} вместо ${rub(a.from)}?`, ok: `Поставить ${rub(a.to)}`, danger: false });
+        if (ok) send({ action: 'do', key: c.key }, 'Цена изменена');
+        return;
+      }
+      if (a.type === 'stop') {
+        let picked = [];
+        const names = c.items || [];
+        const ok = await uiDialog({
+          title: 'Убрать в стоп-лист',
+          text: 'Позиции пропадут из меню у гостей и станут недоступны на кассе. Вернуть — на кассе одним нажатием или здесь, в «Сделано недавно».',
+          html: `<div class="adv-pick">${(a.ids || []).map((id, i) => `<label><input type="checkbox" data-adv-id="${esc(id)}" checked> ${esc(names[i] || id)}</label>`).join('')}</div>`,
+          ok: 'В стоп-лист', danger: false,
+          onOk: () => {
+            picked = [...document.querySelectorAll('.zd-overlay [data-adv-id]')].filter((x) => x.checked).map((x) => x.dataset.advId);
+            return picked.length ? '' : 'Отметьте хотя бы одну позицию';
+          },
+        });
+        if (ok) send({ action: 'do', key: c.key, ids: picked }, `В стоп-листе: ${picked.length}`);
+        return;
+      }
+      if (a.type === 'order') send({ action: 'do', key: c.key }, 'Заявка отправлена в бот');
+    };
+  });
+  document.querySelectorAll('[data-adv-hide]').forEach((b) => {
+    b.onclick = () => {
+      const c = cards[Number(b.dataset.advHide)];
+      if (c) send({ action: 'hide', key: c.key }, 'Совет скрыт на неделю');
+    };
+  });
+  document.querySelectorAll('[data-adv-undo]').forEach((b) => {
+    b.onclick = async () => {
+      if (await uiConfirm('Вернуть как было?', { ok: 'Вернуть', danger: false })) send({ action: 'undo', id: b.dataset.advUndo }, 'Вернули как было');
+    };
+  });
+}
+
 const finState = new Map(); // tenantId → { month, data, error, loading, form }
 
 function finMonthNow() {

@@ -340,7 +340,14 @@ function createFoodcost(deps) {
     });
   }
 
-  return { handle, checkTenant, dailyOrder, runAll, settingsOf };
+  /** Срез для советов кабинета (advisor.js): настройки, меню, склад, фудкост, заявка. */
+  async function snapshot(tid) {
+    const cfg = await settingsOf(tid);
+    const { menu, stock } = await load(tid);
+    return { cfg, menu, stock, costs: menuCosts(menu, stock), order: purchaseList(stock, await usage(tid), cfg) };
+  }
+
+  return { handle, checkTenant, dailyOrder, runAll, settingsOf, snapshot };
 }
 
 module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, menuCosts, costAlerts, alertText, purchaseList, orderText, DEFAULTS };

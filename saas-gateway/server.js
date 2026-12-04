@@ -76,6 +76,7 @@ const { createEdo } = require("./edo");
 const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
 const { createAntifraud } = require("./antifraud");
+const { createAdvisor } = require("./advisor");
 const { createAggregators } = require("./aggregators");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -11247,6 +11248,14 @@ const accountingMail = createAccountingMail({
 // «Прибыль и деньги»: P&L, ДДС и платёжный календарь (finance.js).
 const finance = createFinance({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 
+// «Что сделать сегодня»: советы в «Обзоре» с кнопкой «Сделать» — по цифрам
+// фудкоста, продаж, склада, антифрода, долгов и отзывов, без ИИ (advisor.js).
+const advisor = createAdvisor({
+  db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
+  foodcost, antifraud, wallet, reviews,
+  ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
+});
+
 // Заказы Яндекс Еды и Купера — сразу в кассу (aggregators.js).
 const aggregators = createAggregators({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole });
 
@@ -11587,6 +11596,7 @@ const ROUTES = {
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
   "/finance": (req, res) => finance.handle(req, res),
   "/antifraud": (req, res) => antifraud.handle(req, res),
+  "/advisor": (req, res) => advisor.handle(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
   "/kioskLink": (req, res) => kiosk.handleLink(req, res),
