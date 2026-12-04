@@ -272,6 +272,21 @@ class _HallPlanViewState extends State<HallPlanView> {
         _fittedFor!.substring(_fittedFor!.indexOf('|')) != fitKey.substring(fitKey.indexOf('|'))) {
       _keptField = false;
     }
+    // SaaS: сотрудник уже подвинул схему, а поменялась только область
+    // столов (обновился стол, пришли стены) — не подгоняем заново: поле
+    // пересчитываем, а холст оставляем на месте экрана (видео 05.12:
+    // тянут к «Столу 6» — схема отпрыгивала в начало).
+    if (kSaasMode && _sameSceneMoved(fitKey, viewport)) {
+      final s0 = _transform.value.storage[0];
+      final t0 = _transform.value.getTranslation();
+      final f0 = _field!;
+      _transform.value = _transform.value.clone()
+        ..setTranslationRaw(t0.x + (f0.left - ox) * s0, t0.y + (f0.top - oy) * s0, t0.z);
+      _field = Rect.fromLTWH(ox, oy, w, h);
+      _fittedFor = fitKey;
+      _keptField = false;
+      _clampInto(viewport, w, h);
+    }
     final keepView = kSaasMode && (_keptField || _keepOnResize(fitKey, viewport)) && _field != null;
     if (keepView) {
       _keptField = true;
@@ -332,6 +347,19 @@ class _HallPlanViewState extends State<HallPlanView> {
     if (was == null || placed == null || _field == null || was == fitKey) return false;
     String tail(String k) => k.contains('|') ? k.substring(k.indexOf('|')) : k;
     if (tail(was) != tail(fitKey)) return false;
+    final now = _transform.value;
+    return !List.generate(16, (i) => (now.storage[i] - placed.storage[i]).abs() < 0.5).every((ok) => ok);
+  }
+
+  /// Тот же экран и та же зона (frameKey), поменялась только область
+  /// столов, а сотрудник уже двигал или приближал схему.
+  bool _sameSceneMoved(String fitKey, Size viewport) {
+    final was = _fittedFor;
+    final placed = _placed;
+    if (was == null || placed == null || _field == null || was == fitKey) return false;
+    final a = was.split('|'), b = fitKey.split('|');
+    if (a.length != 3 || b.length != 3) return false;
+    if (a[0] != b[0] || a[2] != b[2] || a[1] == b[1]) return false;
     final now = _transform.value;
     return !List.generate(16, (i) => (now.storage[i] - placed.storage[i]).abs() < 0.5).every((ok) => ok);
   }

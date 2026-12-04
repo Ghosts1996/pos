@@ -95,4 +95,49 @@ void main() {
     await tester.pump();
     expect((tester.getCenter(tile) - before).distance, lessThan(2), reason: 'панели спрятались — схема там же, где была');
   });
+
+  testWidgets('SaaS: столы обновились после того, как схему подвинули, — схема не прыгает в начало', (tester) async {
+    if (!kSaasMode) return;
+    tester.view.physicalSize = const Size(390, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var list = tables();
+    late StateSetter rebuild;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(builder: (context, set) {
+          rebuild = set;
+          return HallPlanView(
+            tables: list,
+            fitToTables: true,
+            showHint: false,
+            frameKey: 'zone:Зал',
+            tileBuilder: (t) => SizedBox(key: ValueKey('tile-${t.id}'), width: 104, height: 104, child: Text(t.name)),
+          );
+        }),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final c = tester.getCenter(find.byType(InteractiveViewer));
+    final g = await tester.startGesture(c, pointer: 7);
+    for (var i = 1; i <= 8; i++) {
+      await g.moveTo(c + Offset(-14.0 * i, -10.0 * i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(find.byKey(const ValueKey('tile-t0')));
+    // Пришло обновление: последний стол переставили дальше вправо — область столов выросла.
+    rebuild(() {
+      list = [
+        for (final t in tables())
+          if (t.id == 't23') TableModel(id: t.id, name: t.name, x: 0.98, y: 0.9) else t,
+      ];
+    });
+    await tester.pumpAndSettle();
+    final after = tester.getTopLeft(find.byKey(const ValueKey('tile-t0')));
+    expect((after - before).distance, lessThan(1), reason: 'стол 1 остался там же на экране');
+    // Другая зона — подгоняется заново (это не «прыжок», а новая схема).
+    expect(tester.takeException(), isNull);
+  });
 }

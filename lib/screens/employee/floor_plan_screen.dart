@@ -557,6 +557,9 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
         labels: labels,
         fitToTables: true,
         showHint: false,
+        // Зона — «сцена» схемы: другая зона подгоняется заново, а обновление
+        // столов той же зоны не сбрасывает то, как схему подвинули (SaaS).
+        frameKey: kSaasMode ? 'zone:$zone' : null,
         tileBuilder: (t) => _tile(t, states, calls, reservations),
       ),
     );

@@ -9,6 +9,8 @@ import '../../theme/app_colors.dart';
 import 'inventory_item_detail_screen.dart';
 import 'inventory_count_screen.dart';
 import 'recipes_tab.dart';
+import 'processing_screen.dart';
+import '../../widgets/expiring_stock_banner.dart';
 import '../../utils/adaptive.dart';
 
 /// Склад — отдельный от меню раздел админки. Позиции полностью
@@ -65,6 +67,12 @@ class InventoryScreen extends StatelessWidget {
         appBar: AppBar(
           title: const Text('Склад'),
           actions: [
+            if (kSaasMode)
+              IconButton(
+                tooltip: 'Разделка и переработка',
+                icon: const Icon(Icons.content_cut),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProcessingScreen(employee: employee))),
+              ),
             IconButton(
               tooltip: 'Что заказать поставщику',
               icon: const Icon(Icons.local_shipping_outlined),
@@ -156,6 +164,12 @@ class _StockTabState extends State<_StockTab> {
             return ListView(
               padding: const EdgeInsets.only(bottom: 96),
               children: [
+                if (kSaasMode)
+                  ExpiringStockBanner(
+                    onOpen: (item) => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => InventoryItemDetailScreen(itemId: item.id, employee: widget.employee),
+                    )),
+                  ),
                 if (inactiveCount > 0)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),

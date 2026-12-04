@@ -5740,17 +5740,10 @@ function screenLanding() {
     <section class="landing-section" id="landing-demo">
       <div class="landing-inner">
         <div class="l-head l-head-row">
-          <h2 class="landing-h2">Посмотрите сами, до&nbsp;регистрации</h2>
-          <p class="landing-h2-sub">Оставлять заявку и&nbsp;ждать звонка не&nbsp;придётся. Касса официанта работает прямо
-          на&nbsp;этой странице, а&nbsp;полная касса с&nbsp;неделей истории&nbsp;— на&nbsp;вашем планшете или компьютере.</p>
+          <h2 class="landing-h2">Полное демо на&nbsp;вашем планшете</h2>
+          <p class="landing-h2-sub">Кассу официанта вы уже попробовали выше, в&nbsp;«Пятнице, 21:00». Здесь&nbsp;— вся касса с&nbsp;неделей
+          истории: сеть из&nbsp;двух заведений, брони, доставка, Яндекс&nbsp;Еда, экран кухни, отчёты и&nbsp;зарплата. Без заявок и&nbsp;звонков.</p>
         </div>
-        <div class="demo-web">
-          <button type="button" class="btn btn-primary btn-lg" id="f-landing-web-demo">${LI.play}<span>Открыть веб-демо в&nbsp;браузере (1&nbsp;клик)</span></button>
-          <p>Без скачивания и&nbsp;ввода паролей&nbsp;— откроется готовый зал с&nbsp;тестовыми заказами: столы, чек, кухня, оплата.</p>
-        </div>
-        <details class="demo-install">
-          <summary><span>Для установки на&nbsp;POS-терминал</span><small>Android, Windows и&nbsp;приложение гостя&nbsp;— полное демо: сеть из&nbsp;двух заведений,
-          брони, доставка, Яндекс&nbsp;Еда, экран кухни, отчёты и&nbsp;зарплата</small></summary>
         <div class="demo-board">
           <div class="demo-downloads">
             <p class="demo-route"><span>Скачайте кассу</span>${LI.arrow}<span>нажмите «Демо»</span>${LI.arrow}<span>войдите по&nbsp;PIN-коду</span></p>
@@ -5778,7 +5771,7 @@ function screenLanding() {
                 <div>
                   <div class="demo-pins-venue">${venue}</div>
                   <ul class="bill-lines">
-                    ${['Кальянщик', 'Официант', 'Бармен', 'Администратор'].map((role, i) =>
+                    ${['Кальянщик', 'Официант', 'Бармен', 'Админ'].map((role, i) =>
                       `<li><span>${role}</span><i aria-hidden="true"></i><b>${pins[i]}</b></li>`).join('')}
                   </ul>
                 </div>`).join('')}
@@ -5786,7 +5779,6 @@ function screenLanding() {
             <p class="demo-pins-note">Касса при входе спросит точку: у каждой свои сотрудники, гости и бонусы общие.</p>
           </div>
         </div>
-        </details>
         <p class="demo-foot">Через 3 дня демо само возвращается в&nbsp;исходный вид. Та же касса подключается и&nbsp;к&nbsp;вашему
         заведению — по&nbsp;коду из&nbsp;личного кабинета.</p>
       </div>
@@ -5958,7 +5950,6 @@ function screenLanding() {
   bindHeroPos();
   // Телефон: карусели вместо стопок карточек — точки под ними (bindSwipeDots).
   document.querySelectorAll('#screen .bento, #screen .itg').forEach((box) => bindSwipeDots(box));
-  if ($('f-landing-web-demo')) $('f-landing-web-demo').onclick = () => $('landing-showcase')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   if ($('f-landing-help')) $('f-landing-help').onclick = () => { if (!(supportChat && supportChat.open())) location.hash = '#/faq'; };
   if ($('f-fri-demo')) $('f-fri-demo').onclick = () => $('landing-demo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   if ($('f-landing-cta-bottom')) $('f-landing-cta-bottom').onclick = scrollToEmail;

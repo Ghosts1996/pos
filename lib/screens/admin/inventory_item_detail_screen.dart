@@ -9,6 +9,7 @@ import '../../utils/adaptive.dart';
 import '../../utils/recipe_math.dart';
 import '../../utils/table_label.dart';
 import '../../widgets/recipe_editor.dart';
+import '../../widgets/expiry_field.dart';
 
 /// Карточка одной позиции склада: текущий остаток, быстрые действия
 /// (приход / списание / ручная корректировка на точное значение),
@@ -201,6 +202,8 @@ class InventoryItemDetailScreen extends StatelessWidget {
     final reasonCtrl = TextEditingController();
     final costCtrl = TextEditingController();
     final isReceipt = type == 'receipt';
+    // SaaS: срок годности партии — за 48 ч до конца сигнал владельцу и подсветка.
+    DateTime? expires;
     const reasons = ['Порча / истёк срок', 'Бой / брак', 'Питание персонала', 'Угощение гостю', 'Проработка блюда'];
     final ok = await showDialog<bool>(
       context: context,
@@ -243,6 +246,10 @@ class InventoryItemDetailScreen extends StatelessWidget {
                       ),
                   ],
                 ),
+              if (isReceipt && kSaasMode) ...[
+                const SizedBox(height: 8),
+                ExpiryField(value: expires, onChanged: (d) => setSt(() => expires = d)),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: reasonCtrl,
@@ -287,6 +294,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
       reason: reasonCtrl.text.trim(),
       // Партия для FIFO: цена этого прихода (или прежняя цена закупки).
       unitCost: isReceipt ? (cost != null && cost > 0 ? cost : item.costPrice) : null,
+      expiresAt: isReceipt && kSaasMode ? expires : null,
     );
     if (isReceipt && cost != null && cost > 0 && (cost - item.costPrice).abs() > 0.004) {
       await fs.updateInventoryItem(item.copyWith(costPrice: cost));

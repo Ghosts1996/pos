@@ -54,6 +54,8 @@ import 'gateway_cache_service.dart';
 import '../data/app_db.dart';
 import '../data/local_firestore.dart';
 import '../data/server_clock.dart';
+import '../utils/stock_expiry.dart';
+import '../utils/stock_processing.dart';
 
 /// Единая точка доступа к Firestore. Простая, без лишней абстракции.
 class FirestoreService {
@@ -3103,14 +3105,17 @@ class FirestoreService {
     required String employeeName,
     String reason = '',
     double? unitCost,
+    DateTime? expiresAt,
   }) async {
     final itemRef = AppScope.col('inventoryItems').doc(itemId);
     final moveRef = AppScope.col('inventoryMovements').doc();
     var after = 0.0;
-    // SaaS: цена прихода в строке журнала — партия для учёта по FIFO.
-    final costField = kSaasMode && unitCost != null && unitCost > 0 && delta > 0
-        ? {'unitCost': double.parse(unitCost.toStringAsFixed(4))}
-        : const <String, dynamic>{};
+    // SaaS: цена прихода в строке журнала — партия для учёта по FIFO;
+    // срок годности партии — «ГГГГ-ММ-ДД» (lib/utils/stock_expiry.dart).
+    final costField = <String, dynamic>{
+      if (kSaasMode && unitCost != null && unitCost > 0 && delta > 0) 'unitCost': double.parse(unitCost.toStringAsFixed(4)),
+      if (kSaasMode && expiresAt != null && delta > 0) 'expiresAt': ymdOf(expiresAt),
+    };
     if (!NetStatus.online.value) {
       // Без связи: атомарное приращение (сервер сложит сам), остаток для
       // журнала — по памяти устройства.
@@ -3167,6 +3172,140 @@ class FirestoreService {
     } catch (_) {
       // Стоп-лист — удобство; движение склада уже записано.
     }
+  }
+
+  /// Акт разделки (только SaaS): сырьё уходит строкой `processing` с
+  /// минусом, выходы приходят строками `processing` с плюсом и своей ценой
+  /// (партии FIFO), общий [actId]. Одной пачкой приращений — так же, как
+  /// перемещение в кабинете: работает и без связи, две кассы не затирают
+  /// остатки друг друга. Цена закупки выхода — средняя со старым остатком.
+  Future<String> processStock({
+    required InventoryItem raw,
+    required double take,
+    required ProcessingPlan plan,
+    required String employeeName,
+  }) async {
+    final now = DateTime.now();
+    final ts = Timestamp.fromDate(now);
+    final batch = _db.batch();
+    final actRef = AppScope.col('inventoryMovements').doc();
+    final actId = actRef.id;
+    final names = plan.outputs.map((o) => o.out.name).join(', ');
+    String cut(String s) => s.length > 300 ? s.substring(0, 300) : s;
+    batch
+      ..update(AppScope.col('inventoryItems').doc(raw.id), {'quantity': FieldValue.increment(-take), 'updatedAt': ts})
+      ..set(actRef, {
+        'itemId': raw.id, 'itemName': raw.name, 'unit': raw.unit.name, 'type': 'processing', 'delta': -take,
+        'resultingQty': raw.quantity - take, 'unitCost': raw.costPrice, 'actId': actId,
+        'reason': cut('Разделка: ${raw.name} → $names'), 'wastePct': plan.wastePct,
+        'employeeName': employeeName, 'createdAt': ts,
+      });
+    final levels = <String, (double, InventoryUnit)>{raw.id: (raw.quantity - take, raw.unit)};
+    final current = {for (final i in await inventoryItemsStream().first) i.id: i};
+    for (final p in plan.outputs) {
+      final o = p.out;
+      var id = o.itemId;
+      var resulting = o.qty;
+      final it = id == null ? null : current[id];
+      if (it != null) {
+        final qty = o.unit.convertTo(o.qty, it.unit);
+        final wasQ = inPriceUnit(it.quantity < 0 ? 0 : it.quantity, it.unit);
+        final addQ = inPriceUnit(qty, it.unit);
+        final unitCost = it.unit == o.unit ? p.unitCost : p.cost / addQ;
+        final cost = it.costPrice > 0 && wasQ > 0 ? (wasQ * it.costPrice + addQ * unitCost) / (wasQ + addQ) : unitCost;
+        resulting = it.quantity + qty;
+        batch.update(AppScope.col('inventoryItems').doc(it.id),
+            {'quantity': FieldValue.increment(qty), 'costPrice': double.parse(cost.toStringAsFixed(2)), 'updatedAt': ts});
+        levels[it.id] = (resulting, it.unit);
+        batch.set(AppScope.col('inventoryMovements').doc(), {
+          'itemId': it.id, 'itemName': it.name, 'unit': it.unit.name, 'type': 'processing', 'delta': qty,
+          'resultingQty': resulting, 'unitCost': double.parse(unitCost.toStringAsFixed(2)), 'coef': o.coef, 'actId': actId,
+          'reason': cut('Разделка из «${raw.name}»'), 'employeeName': employeeName, 'createdAt': ts,
+        });
+        continue;
+      }
+      final ref = AppScope.col('inventoryItems').doc();
+      id = ref.id;
+      batch.set(ref, {
+        ...InventoryItem(id: id, name: o.name.trim(), category: raw.category, unit: o.unit, quantity: o.qty, costPrice: p.unitCost,
+                note: cut('Выход разделки «${raw.name}»'))
+            .toMap(),
+        'updatedAt': ts,
+      });
+      batch.set(AppScope.col('inventoryMovements').doc(), {
+        'itemId': id, 'itemName': o.name.trim(), 'unit': o.unit.name, 'type': 'processing', 'delta': o.qty,
+        'resultingQty': o.qty, 'unitCost': p.unitCost, 'coef': o.coef, 'actId': actId,
+        'reason': cut('Разделка из «${raw.name}»'), 'employeeName': employeeName, 'createdAt': ts,
+      });
+    }
+    if (!NetStatus.online.value) {
+      unawaited(batch.commit().catchError((Object _) {}));
+      return actId;
+    }
+    await batch.commit();
+    try {
+      await syncStopLists(levels);
+    } catch (_) {}
+    return actId;
+  }
+
+  /// Прошлые акты разделки (свежие первыми): сырьё и выходы с долями —
+  /// чтобы в следующий раз подставить те же выходы.
+  Future<List<ProcessingAct>> processingActs({int limit = 400}) async {
+    final snap = await AppScope.col('inventoryMovements').where('type', isEqualTo: 'processing').limit(limit).get();
+    final acts = <String, ProcessingAct>{};
+    for (final d in snap.docs) {
+      final m = d.data();
+      final actId = m['actId'] as String?;
+      if (actId == null) continue;
+      final a = acts.putIfAbsent(actId, () => ProcessingAct(actId));
+      final at = (m['createdAt'] as Timestamp?)?.toDate();
+      if (at != null && (a.at == null || at.isAfter(a.at!))) a.at = at;
+      final row = (
+        itemId: (m['itemId'] ?? '') as String,
+        name: (m['itemName'] ?? '') as String,
+        unit: InventoryUnitX.fromName(m['unit'] as String?),
+        delta: ((m['delta'] as num?) ?? 0).toDouble(),
+        coef: ((m['coef'] as num?) ?? 1).toDouble(),
+      );
+      if (row.delta < 0) {
+        a.raw = row;
+      } else {
+        a.outs.add(row);
+      }
+    }
+    final list = acts.values.where((a) => a.raw != null && a.outs.isNotEmpty).toList()
+      ..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
+    return list;
+  }
+
+  /// Партии со сроком годности, который кончается в 48 часов (или вышел),
+  /// и позиция склада к каждой. Только SaaS; без сроков — пустой список.
+  Future<List<(InventoryItem, ExpiringBatch)>> expiringStock({DateTime? now}) async {
+    if (!kSaasMode) return const [];
+    final t = now ?? (ServerClock.now() ?? DateTime.now());
+    final dated = await AppScope.col('inventoryMovements')
+        .where('expiresAt', isGreaterThanOrEqualTo: ymdOf(t.subtract(const Duration(days: 45))))
+        .limit(300)
+        .get();
+    final ids = <String>{for (final d in dated.docs) (d.data()['itemId'] ?? '') as String}..remove('');
+    if (ids.isEmpty) return const [];
+    final items = {for (final i in await inventoryItemsStream().first) i.id: i};
+    final moves = <ExpiryMove>[];
+    final idList = ids.where(items.containsKey).toList();
+    for (var i = 0; i < idList.length; i += 10) {
+      final chunk = idList.sublist(i, i + 10 > idList.length ? idList.length : i + 10);
+      final snap = await AppScope.col('inventoryMovements').where('itemId', whereIn: chunk).limit(1000).get();
+      for (final d in snap.docs) {
+        final m = d.data();
+        final delta = ((m['delta'] as num?) ?? 0).toDouble();
+        final at = (m['createdAt'] as Timestamp?)?.toDate();
+        if (delta <= 0 || at == null) continue;
+        moves.add(ExpiryMove(itemId: m['itemId'] as String, delta: delta, createdAt: at, expires: parseYmd(m['expiresAt'])));
+      }
+    }
+    final batches = expiringBatches({for (final i in items.values) i.id: i.quantity}, moves, now: t);
+    return [for (final b in batches) if (items[b.itemId] != null && items[b.itemId]!.active) (items[b.itemId]!, b)];
   }
 
   /// Несколько движений склада одной транзакцией (продажа, возврат чека):
