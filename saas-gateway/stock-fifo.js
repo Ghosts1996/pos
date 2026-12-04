@@ -1,0 +1,153 @@
+"use strict";
+// Партии склада и учёт по FIFO (Кабинет · «Склад» → «Партии и FIFO»).
+//
+// Касса и кабинет пишут остаток приращениями и строки журнала
+// inventoryMovements. Партии не хранятся отдельно — их собирает этот модуль
+// из журнала: каждый приход (type receipt, с ценой unitCost ₽ за кг/л/шт —
+// её пишут касса и проведение накладной) — новая партия; любой расход
+// (продажа, списание, заготовка, минус по инвентаризации) забирает из самой
+// старой. Так нет гонок между кассами: учёт по партиям — расчёт, а не запись.
+//
+//   • Остаток каждой позиции — по партиям: когда пришла, сколько осталось,
+//     по какой цене, сколько дней лежит.
+//   • Стоимость остатка по FIFO и по средней цене закупки.
+//   • Себестоимость расхода за период по FIFO: продажи отдельно, потери
+//     (порча, бой, питание персонала…) отдельно.
+//
+// Журнал читается за HISTORY_DAYS. Что было на складе раньше — «начальный
+// остаток»: разница между остатком позиции и суммой движений, по самой
+// ранней известной цене. Расход сверх партий (продали в минус) — по цене
+// закупки позиции. Только цифры склада, персональных данных нет.
+
+const DAY = 86400000;
+const HISTORY_DAYS = 180;
+const EPS = 1e-9;
+
+const UNITS = new Set(["g", "kg", "ml", "l", "pcs"]);
+const unitOf = (u) => (UNITS.has(u) ? u : "g");
+const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
+const toPriceUnit = (q, u) => (u === "g" || u === "ml" ? q / 1000 : q);
+const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+const round2 = (x) => Math.round(num(x) * 100) / 100;
+const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : t instanceof Date ? t.getTime() : num(t));
+
+/** Продажа или потеря: по строке журнала. */
+function outKind(m) {
+  if (m.type === "production" || /^Заготовка:/.test(String(m.reason || ""))) return "production";
+  if (/^Продажа/.test(String(m.reason || ""))) return "sale";
+  if (m.type === "count" || m.type === "correction") return "count";
+  return "loss";
+}
+
+/**
+ * Партии одной позиции по журналу. moves — строки журнала этой позиции
+ * (в любом порядке). from/to — период для себестоимости расхода.
+ */
+function fifoItem(item, moves, { now = Date.now(), from = now - 30 * DAY, to = now } = {}) {
+  const unit = unitOf(item.unit);
+  const avg = num(item.costPrice);
+  const list = moves
+    .map((m) => ({ ...m, at: ms(m.createdAt), delta: num(m.delta) }))
+    .filter((m) => Math.abs(m.delta) > EPS && m.at > 0)
+    .sort((a, b) => a.at - b.at);
+  const firstCost = (list.find((m) => m.delta > 0 && num(m.unitCost) > 0) || {}).unitCost;
+  const batches = [];
+  const known = list.reduce((s, m) => s + m.delta, 0);
+  const opening = num(item.quantity) - known;
+  if (opening > EPS) {
+    batches.push({ at: list.length ? list[0].at - 1 : null, qty: opening, left: opening, cost: num(firstCost) || avg, source: "Начальный остаток", estimated: !num(firstCost) });
+  }
+  let lastCost = num(firstCost) || avg;
+  const spent = { sale: 0, loss: 0, production: 0, count: 0 };
+  const spentQty = { sale: 0, loss: 0, production: 0, count: 0 };
+  let uncovered = 0; // расход сверх партий (в минус), в единицах позиции
+  for (const m of list) {
+    if (m.delta > 0) {
+      const own = num(m.unitCost);
+      const cost = own > 0 ? own : m.type === "receipt" ? avg || lastCost : lastCost || avg;
+      if (own > 0) lastCost = own;
+      batches.push({
+        at: m.at, qty: m.delta, left: m.delta, cost,
+        source: m.type === "receipt" ? (m.supplier || m.reason || "Приход") : m.type === "refund" ? "Возврат на склад" : m.type === "production" ? "Приготовили" : "Излишек",
+        estimated: !(own > 0),
+      });
+      continue;
+    }
+    let need = -m.delta;
+    let value = 0;
+    for (const b of batches) {
+      if (need <= EPS) break;
+      if (b.left <= EPS) continue;
+      const take = Math.min(b.left, need);
+      b.left -= take;
+      need -= take;
+      value += toPriceUnit(take, unit) * b.cost;
+      lastCost = b.cost;
+    }
+    if (need > EPS) {
+      uncovered += need;
+      value += toPriceUnit(need, unit) * (avg || lastCost);
+    }
+    if (m.at >= from && m.at <= to) {
+      const k = outKind(m);
+      spent[k] += value;
+      spentQty[k] += -m.delta;
+    }
+  }
+  // Остаток в журнале больше, чем на складе (журнал неполный) — лишнее из старых партий.
+  let extra = batches.reduce((s, b) => s + b.left, 0) - Math.max(0, num(item.quantity));
+  for (const b of batches) {
+    if (extra <= EPS) break;
+    const take = Math.min(b.left, extra);
+    b.left -= take;
+    extra -= take;
+  }
+  const left = batches.filter((b) => b.left > EPS);
+  const qty = left.reduce((s, b) => s + b.left, 0);
+  const fifoValue = left.reduce((s, b) => s + toPriceUnit(b.left, unit) * b.cost, 0);
+  const dated = left.filter((b) => b.at != null);
+  const oldest = dated.length ? dated[0].at : null;
+  return {
+    id: item.id, name: String(item.name || ""), unit, priceUnit: priceUnit(unit),
+    quantity: num(item.quantity), qty: Math.round(qty * 1000) / 1000,
+    avgCost: avg, fifoValue: round2(fifoValue), avgValue: round2(toPriceUnit(Math.max(0, num(item.quantity)), unit) * avg),
+    oldestDays: oldest == null ? null : Math.floor((now - oldest) / DAY),
+    batches: left.map((b) => ({
+      at: b.at, days: b.at == null ? null : Math.floor((now - b.at) / DAY), qty: Math.round(b.qty * 1000) / 1000, left: Math.round(b.left * 1000) / 1000,
+      cost: round2(b.cost), value: round2(toPriceUnit(b.left, unit) * b.cost), source: String(b.source || "").slice(0, 120), estimated: !!b.estimated,
+    })),
+    spent: { sale: round2(spent.sale), loss: round2(spent.loss), production: round2(spent.production), count: round2(spent.count) },
+    spentQty,
+    uncovered: Math.round(uncovered * 1000) / 1000,
+  };
+}
+
+/** Отчёт по всем позициям: stock — {id: item}, moves — строки журнала. */
+function fifoReport(stock, moves, opts = {}) {
+  const byItem = {};
+  for (const m of moves) {
+    if (!m || !m.itemId) continue;
+    (byItem[m.itemId] = byItem[m.itemId] || []).push(m);
+  }
+  const items = [];
+  for (const [id, it] of Object.entries(stock)) {
+    if (!it || it.active === false) continue;
+    items.push(fifoItem({ ...it, id }, byItem[id] || [], opts));
+  }
+  items.sort((a, b) => b.fifoValue - a.fifoValue);
+  const sum = (f) => round2(items.reduce((s, x) => s + f(x), 0));
+  return {
+    items,
+    totals: {
+      fifoValue: sum((x) => x.fifoValue),
+      avgValue: sum((x) => x.avgValue),
+      sale: sum((x) => x.spent.sale),
+      loss: sum((x) => x.spent.loss),
+      production: sum((x) => x.spent.production),
+      count: sum((x) => x.spent.count),
+      stale: items.filter((x) => x.oldestDays != null && x.oldestDays >= (opts.staleDays || 30) && x.qty > 0).length,
+    },
+  };
+}
+
+module.exports = { fifoItem, fifoReport, outKind, HISTORY_DAYS };

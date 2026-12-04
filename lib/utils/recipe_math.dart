@@ -1,4 +1,5 @@
 import 'weighed.dart';
+import '../build_info.dart';
 import '../models/inventory_models.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
@@ -33,6 +34,70 @@ Set<String> comboDishIds(Iterable<OrderItem> items, Map<String, MenuItem> menu) 
             if (o.menuItemId.isNotEmpty) o.menuItemId,
     };
 
+/// Сколько уровней вложенных заготовок раскрываем (защита от петли
+/// «соус в тесте, тесто в соусе»).
+const int kMaxRecipeDepth = 8;
+
+/// Разложить [amount] (в единицах позиции [invId]) на продукты: заготовка
+/// «под заказ» ([InventoryItem.expandsOnSale]) раскрывается по рецепту
+/// (брутто × amount / выход), вложенные — дальше. Петля или слишком глубоко —
+/// списываем саму позицию, как раньше. Результат — в единицах склада.
+Map<String, double> flattenStock(String invId, double amount, Map<String, InventoryItem> stock,
+    {int depth = 0, Set<String> path = const {}}) {
+  final inv = stock[invId];
+  if (inv == null || amount <= 0) return const {};
+  if (!inv.expandsOnSale || depth >= kMaxRecipeDepth || path.contains(invId)) return {invId: amount};
+  final k = amount / inv.recipeOutput;
+  final out = <String, double>{};
+  final next = {...path, invId};
+  for (final c in inv.recipe) {
+    final sub = stock[c.inventoryItemId];
+    if (sub == null || c.inventoryItemId == invId) continue;
+    final need = c.weightUnit.convertTo(c.grossWeight, sub.unit) * k;
+    flattenStock(c.inventoryItemId, need, stock, depth: depth + 1, path: next).forEach((id, q) {
+      out[id] = (out[id] ?? 0) + q;
+    });
+  }
+  return out.isEmpty ? {invId: amount} : out;
+}
+
+/// Есть ли [targetId] в рецепте заготовки [item] на любой глубине.
+bool recipeContains(InventoryItem item, String targetId, Map<String, InventoryItem> stock, {int depth = 0}) {
+  if (!item.isPrepared || depth >= kMaxRecipeDepth) return false;
+  for (final c in item.recipe) {
+    if (c.inventoryItemId == targetId) return true;
+    final sub = stock[c.inventoryItemId];
+    if (sub != null && sub.id != item.id && recipeContains(sub, targetId, stock, depth: depth + 1)) return true;
+  }
+  return false;
+}
+
+/// Позиции из рецептов заготовок «под заказ», которых ещё нет в [stock], —
+/// их нужно догрузить, чтобы [saleDraws] раскрыл техкарту до продуктов.
+Set<String> nestedStockIds(Map<String, InventoryItem> stock) => {
+      for (final inv in stock.values)
+        if (inv.expandsOnSale)
+          for (final c in inv.recipe)
+            if (c.inventoryItemId.isNotEmpty && !stock.containsKey(c.inventoryItemId)) c.inventoryItemId,
+    };
+
+/// Догрузить вложенные техкарты: [load] получает недостающие id и
+/// возвращает найденные позиции. Не больше [kMaxRecipeDepth] кругов.
+Future<Map<String, InventoryItem>> withNestedStock(
+  Map<String, InventoryItem> stock,
+  Future<Map<String, InventoryItem>> Function(Set<String> ids) load,
+) async {
+  final out = Map<String, InventoryItem>.of(stock);
+  for (var i = 0; i < kMaxRecipeDepth; i++) {
+    final need = nestedStockIds(out);
+    if (need.isEmpty) break;
+    final got = await load(need);
+    if (got.isEmpty) break;
+    out.addAll(got);
+  }
+  return out;
+}
+
 /// Позиции склада, которые могут понадобиться для блюд [menu].
 Set<String> stockIdsFor(Iterable<MenuItem> menu) => {
       for (final m in menu) ...[
@@ -62,9 +127,14 @@ Map<String, StockDraw> saleDraws(
   void add(String invId, double amount, InventoryUnit unit, int count, String label) {
     final inv = stock[invId];
     if (invId.isEmpty || amount <= 0 || count <= 0 || inv == null) return;
-    qty[invId] = (qty[invId] ?? 0) + unit.convertTo(amount, inv.unit) * count;
-    final list = src.putIfAbsent(invId, () => []);
-    if (!list.contains(label)) list.add(label);
+    final total = unit.convertTo(amount, inv.unit) * count;
+    // Заготовка «под заказ» — списываем продукты её рецепта (и вложенных).
+    final parts = inv.expandsOnSale ? flattenStock(invId, total, stock) : {invId: total};
+    parts.forEach((id, q) {
+      qty[id] = (qty[id] ?? 0) + q;
+      final list = src.putIfAbsent(id, () => []);
+      if (!list.contains(label)) list.add(label);
+    });
   }
 
   for (final line in items) {
@@ -97,14 +167,24 @@ Map<String, StockDraw> saleDraws(
 int? portionsAvailable(MenuItem item, Map<String, InventoryItem> stock) {
   final lines = item.perPortion;
   if (lines.isEmpty) return null;
-  int? best;
+  // Сколько каждого продукта уходит на порцию — с раскрытыми заготовками «под заказ».
+  final needs = <String, double>{};
   for (final c in lines) {
     final inv = stock[c.inventoryItemId];
     if (inv == null) return 0;
     final need = c.weightUnit.convertTo(c.weight, inv.unit);
     if (need <= 0) continue;
+    (inv.expandsOnSale ? flattenStock(inv.id, need, stock) : {inv.id: need}).forEach((id, q) {
+      needs[id] = (needs[id] ?? 0) + q;
+    });
+  }
+  int? best;
+  for (final e in needs.entries) {
+    final inv = stock[e.key];
+    if (inv == null) return 0;
+    if (e.value <= 0) continue;
     final have = inv.quantity < 0 ? 0.0 : inv.quantity;
-    final n = (have / need + 1e-9).floor();
+    final n = (have / e.value + 1e-9).floor();
     if (best == null || n < best) best = n;
   }
   return best;
@@ -148,19 +228,33 @@ Map<String, double> productionDraws(
   for (final c in prepared.recipe) {
     final inv = stock[c.inventoryItemId];
     if (inv == null || c.inventoryItemId == prepared.id) continue;
-    out[c.inventoryItemId] = (out[c.inventoryItemId] ?? 0) + c.weightUnit.convertTo(c.grossWeight, inv.unit) * k;
+    final need = c.weightUnit.convertTo(c.grossWeight, inv.unit) * k;
+    // Вложенная заготовка «под заказ» — её продукты (SaaS).
+    flattenStock(c.inventoryItemId, need, stock, path: {prepared.id}).forEach((id, q) {
+      out[id] = (out[id] ?? 0) + q;
+    });
   }
   return out;
 }
 
 /// Себестоимость заготовки, ₽ за её единицу цены (за кг, литр, штуку) по
 /// ценам продуктов рецепта. null — у какого-то продукта нет цены закупки.
-double? preparedCostPrice(InventoryItem prepared, Map<String, InventoryItem> stock) {
+double? preparedCostPrice(InventoryItem prepared, Map<String, InventoryItem> stock,
+    {int depth = 0, Set<String> path = const {}}) {
   if (!prepared.isPrepared) return null;
+  if (depth >= kMaxRecipeDepth || path.contains(prepared.id)) return null;
   var sum = 0.0;
   for (final c in prepared.recipe) {
     final inv = stock[c.inventoryItemId];
-    if (inv == null || inv.costPrice <= 0 || inv.id == prepared.id) return null;
+    if (inv == null || inv.id == prepared.id) return null;
+    // Вложенная заготовка без своей цены (или «под заказ») — цена по её рецепту.
+    if (kSaasMode && inv.isPrepared && (inv.costPrice <= 0 || inv.expandsOnSale)) {
+      final sub = preparedCostPrice(inv, stock, depth: depth + 1, path: {...path, prepared.id});
+      if (sub == null) return null;
+      sum += c.weightUnit.convertTo(c.grossWeight, inv.unit.priceUnit) * sub;
+      continue;
+    }
+    if (inv.costPrice <= 0) return null;
     sum += inv.costOf(c.grossWeight, c.weightUnit);
   }
   final outputInPriceUnit = prepared.unit.convertTo(prepared.recipeOutput, prepared.unit.priceUnit);

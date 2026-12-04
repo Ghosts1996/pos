@@ -6,6 +6,7 @@ import '../services/firestore_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/money.dart';
 import '../utils/table_label.dart';
+import '../build_info.dart';
 import '../utils/recipe_math.dart';
 
 /// Что вернул редактор рецепта: строки и на сколько порций (для блюда) или
@@ -232,7 +233,12 @@ class _RecipeEditorState extends State<_RecipeEditor> {
   Future<InventoryItem?> _pickProduct(List<InventoryItem> all) {
     final selfId = widget.prepared?.id ?? '';
     final used = {for (final c in _lines) c.inventoryItemId};
-    final list = all.where((i) => i.active && i.id != selfId).toList()..sort((a, b) => a.name.compareTo(b.name));
+    // Нельзя положить в заготовку ту, что сама (через вложенные) содержит её — петля.
+    final byId = {for (final i in all) i.id: i};
+    final list = all
+        .where((i) => i.active && i.id != selfId && (selfId.isEmpty || !kSaasMode || !recipeContains(i, selfId, byId)))
+        .toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
     return showModalBottomSheet<InventoryItem>(
       context: context,
       isScrollControlled: true,

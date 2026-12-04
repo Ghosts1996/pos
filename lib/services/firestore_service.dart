@@ -1445,8 +1445,14 @@ class FirestoreService {
     if (combo.isNotEmpty) menu.addAll(await menuItemsByIds(combo));
     final invIds = stockIdsFor(menu.values);
     if (invIds.isEmpty) return (menu, <String, InventoryItem>{});
-    final docs = await Future.wait(invIds.map((id) => AppScope.col('inventoryItems').doc(id).get()));
-    return (menu, {for (final d in docs) if (d.exists) d.id: InventoryItem.fromDoc(d)});
+    final stock = await _stockByIds(invIds);
+    // Вложенные техкарты (SaaS): продукты заготовок «под заказ».
+    return (menu, kSaasMode ? await withNestedStock(stock, _stockByIds) : stock);
+  }
+
+  Future<Map<String, InventoryItem>> _stockByIds(Set<String> ids) async {
+    final docs = await Future.wait(ids.map((id) => AppScope.col('inventoryItems').doc(id).get()));
+    return {for (final d in docs) if (d.exists) d.id: InventoryItem.fromDoc(d)};
   }
 
   /// Списывает склад по проданным строкам чека: рецепт блюда (с отходом и
@@ -1480,7 +1486,8 @@ class FirestoreService {
     final menu = await read('menuItems', orderItems.map((o) => o.menuItemId).where((id) => id.isNotEmpty).toSet(), MenuItem.fromDoc);
     final combo = comboDishIds(orderItems, menu).difference(menu.keys.toSet());
     if (combo.isNotEmpty) menu.addAll(await read('menuItems', combo, MenuItem.fromDoc));
-    final stock = await read('inventoryItems', stockIdsFor(menu.values), InventoryItem.fromDoc);
+    var stock = await read('inventoryItems', stockIdsFor(menu.values), InventoryItem.fromDoc);
+    if (kSaasMode) stock = await withNestedStock(stock, (ids) => read('inventoryItems', ids, InventoryItem.fromDoc));
     final now = DateTime.now();
     // Мульти-склад (SaaS): сколько убрать из цехов — по памяти устройства.
     final zones = kSaasMode && anyZones(stock.values)
@@ -1640,8 +1647,8 @@ class FirestoreService {
   Future<void> producePrepared(InventoryItem prepared, double output, {String employeeName = ''}) async {
     if (!prepared.isPrepared || output <= 0) return;
     final ids = {for (final c in prepared.recipe) c.inventoryItemId}..remove(prepared.id);
-    final docs = await Future.wait(ids.map((id) => AppScope.col('inventoryItems').doc(id).get()));
-    final stock = {for (final d in docs) if (d.exists) d.id: InventoryItem.fromDoc(d)};
+    var stock = await _stockByIds(ids);
+    if (kSaasMode) stock = await withNestedStock(stock, _stockByIds);
     final label = 'Заготовка: ${prepared.name} ${prepared.unit.formatWithLabel(output)}';
     for (final e in productionDraws(prepared, output, stock).entries) {
       final inv = stock[e.key]!;
@@ -1655,6 +1662,7 @@ class FirestoreService {
         reason: label,
       );
     }
+    final cost = preparedCostPrice(prepared, stock);
     await adjustInventoryQuantity(
       itemId: prepared.id,
       itemName: prepared.name,
@@ -1663,8 +1671,8 @@ class FirestoreService {
       type: 'production',
       employeeName: employeeName,
       reason: 'Приготовили по рецепту',
+      unitCost: cost ?? prepared.costPrice,
     );
-    final cost = preparedCostPrice(prepared, stock);
     if (cost != null && (cost - prepared.costPrice).abs() > 0.005) {
       await AppScope.col('inventoryItems').doc(prepared.id).update({'costPrice': double.parse(cost.toStringAsFixed(2))});
     }
@@ -3072,10 +3080,15 @@ class FirestoreService {
     required String type, // receipt | writeoff | correction
     required String employeeName,
     String reason = '',
+    double? unitCost,
   }) async {
     final itemRef = AppScope.col('inventoryItems').doc(itemId);
     final moveRef = AppScope.col('inventoryMovements').doc();
     var after = 0.0;
+    // SaaS: цена прихода в строке журнала — партия для учёта по FIFO.
+    final costField = kSaasMode && unitCost != null && unitCost > 0 && delta > 0
+        ? {'unitCost': double.parse(unitCost.toStringAsFixed(4))}
+        : const <String, dynamic>{};
     if (!NetStatus.online.value) {
       // Без связи: атомарное приращение (сервер сложит сам), остаток для
       // журнала — по памяти устройства.
@@ -3096,7 +3109,8 @@ class FirestoreService {
               reason: reason,
               employeeName: employeeName,
               createdAt: DateTime.now(),
-            ).toMap());
+            ).toMap()
+              ..addAll(costField));
       unawaited(batch.commit().catchError((Object _) {}));
       return;
     }
@@ -3122,7 +3136,8 @@ class FirestoreService {
           reason: reason,
           employeeName: employeeName,
           createdAt: DateTime.now(),
-        ).toMap(),
+        ).toMap()
+          ..addAll(costField),
       );
     });
     try {

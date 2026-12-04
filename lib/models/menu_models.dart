@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/sale_kind.dart';
 import 'inventory_models.dart';
+import '../build_info.dart';
+import '../utils/recipe_math.dart' show preparedCostPrice;
 
 class MenuCategory {
   final String id;
@@ -340,7 +342,15 @@ class MenuItem {
     var sum = 0.0;
     for (final c in lines) {
       final inv = stock[c.inventoryItemId];
-      if (inv == null || inv.costPrice <= 0) return null;
+      if (inv == null) return null;
+      // Заготовка без своей цены или «под заказ» — цена по её техкарте (вложенные тоже).
+      if (kSaasMode && inv.isPrepared && (inv.costPrice <= 0 || inv.expandsOnSale)) {
+        final unitCost = preparedCostPrice(inv, stock);
+        if (unitCost == null) return null;
+        sum += c.weightUnit.convertTo(c.weight, inv.unit.priceUnit) * unitCost;
+        continue;
+      }
+      if (inv.costPrice <= 0) return null;
       sum += inv.costOf(c.weight, c.weightUnit);
     }
     return sum;

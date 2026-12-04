@@ -3,6 +3,7 @@ import '../../models/employee.dart';
 import '../../build_info.dart';
 import '../../models/inventory_models.dart';
 import '../../services/firestore_service.dart';
+import '../../services/app_scope.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/recipe_math.dart';
@@ -275,6 +276,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
       }
       return;
     }
+    final cost = double.tryParse(costCtrl.text.trim().replaceAll(',', '.'));
     await fs.adjustInventoryQuantity(
       itemId: item.id,
       itemName: item.name,
@@ -283,8 +285,9 @@ class InventoryItemDetailScreen extends StatelessWidget {
       type: type,
       employeeName: employee.name,
       reason: reasonCtrl.text.trim(),
+      // Партия для FIFO: цена этого прихода (или прежняя цена закупки).
+      unitCost: isReceipt ? (cost != null && cost > 0 ? cost : item.costPrice) : null,
     );
-    final cost = double.tryParse(costCtrl.text.trim().replaceAll(',', '.'));
     if (isReceipt && cost != null && cost > 0 && (cost - item.costPrice).abs() > 0.004) {
       await fs.updateInventoryItem(item.copyWith(costPrice: cost));
     }
@@ -555,8 +558,22 @@ class _PreparedCard extends StatelessWidget {
             Text('Рецепт: $n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')} '
                 'на ${item.unit.formatWithLabel(item.recipeOutput)}',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+            if (kSaasMode) ...[
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: item.madeToOrder,
+                title: const Text('Готовим под заказ'),
+                subtitle: Text(
+                    item.madeToOrder
+                        ? 'Заранее не готовим: при продаже блюда спишутся продукты рецепта (и вложенных заготовок)'
+                        : 'Готовим заранее кнопкой «Приготовить», блюда списывают саму заготовку',
+                    style: const TextStyle(fontSize: 12.5)),
+                onChanged: (v) => AppScope.col('inventoryItems').doc(item.id).update({'madeToOrder': v}),
+              ),
+            ],
             const SizedBox(height: 12),
-            Row(children: [
+            if (!(kSaasMode && item.madeToOrder)) Row(children: [
               Expanded(
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.receipt_long_outlined, size: 18),
@@ -573,6 +590,12 @@ class _PreparedCard extends StatelessWidget {
                 ),
               ),
             ]),
+            if (kSaasMode && item.madeToOrder)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                label: const Text('Рецепт'),
+                onPressed: () => _editRecipe(context),
+              ),
           ],
         ),
       ),

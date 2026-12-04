@@ -2178,6 +2178,89 @@ function bindFoodcostBox(tenantId, redraw) {
   }
 }
 
+// ---------- Склад → «Партии и FIFO» (saas-gateway/stock-fifo.js через /foodcost action fifo)
+// Партии собираются из журнала склада: приход — партия со своей ценой,
+// расход забирает из самой старой. Только чтение, ничего не пишет.
+const fifoCache = new Map(); // tenantId → { days, data } | { error } | null
+
+function fifoBoxHtml(tenantId) {
+  const st = fifoCache.get(tenantId);
+  const head = '<h2>Партии и FIFO</h2>';
+  if (st === undefined) return `${head}<div class="card"><p class="small" style="margin-top:0;line-height:1.55">Каждый приход — отдельная партия со своей ценой,
+    расход забирает из самой старой. Видно, сколько стоит остаток, что лежит дольше месяца и во сколько обошлись продажи и потери.</p>
+    <button class="btn btn-ghost" id="f-fifo-open" style="width:auto">Показать партии</button></div>`;
+  if (st === null) return `${head}<div class="card"><p class="small muted" style="margin:0">Собираю партии по журналу склада…</p></div>`;
+  if (st.error) return `${head}<div class="card"><p class="small" style="color:var(--danger);margin-top:0">${esc(st.error)}</p>
+    <button class="btn btn-ghost" id="f-fifo-open" style="width:auto">Повторить</button></div>`;
+  const d = st.data;
+  const t = d.totals;
+  const U = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
+  const PU = { kg: 'за кг', l: 'за л', pcs: 'за шт' };
+  const qty = (x) => Number(x).toLocaleString('ru-RU', { maximumFractionDigits: 3 });
+  const rub = (x) => `${Number(x).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`;
+  const diff = Math.round((t.fifoValue - t.avgValue) * 100) / 100;
+  const q = (st.q || '').trim().toLowerCase();
+  const items = d.items.filter((x) => x.batches.length && (!q || x.name.toLowerCase().includes(q)));
+  return `${head}
+    <div class="card">
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">
+        ${[7, 30, 90].map((n) => `<button class="btn ${n === d.days ? 'btn-primary' : 'btn-ghost'}" data-fifo-days="${n}" style="width:auto">${n} ${pluralDays(n)}</button>`).join('')}
+      </div>
+      <div class="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:10px">
+        <div><div class="small muted">Остаток по FIFO</div><b class="num">${rub(t.fifoValue)}</b>
+          ${Math.abs(diff) >= 1 ? `<div class="small muted">по средней цене ${rub(t.avgValue)}</div>` : ''}</div>
+        <div><div class="small muted">Продажи за ${d.days} ${pluralDays(d.days)}</div><b class="num">${rub(t.sale)}</b><div class="small muted">себестоимость по партиям</div></div>
+        <div><div class="small muted">Потери за ${d.days} ${pluralDays(d.days)}</div><b class="num" style="${t.loss > 0 ? 'color:var(--danger)' : ''}">${rub(t.loss)}</b><div class="small muted">порча, бой, персонал</div></div>
+        <div><div class="small muted">Лежат дольше 30 дней</div><b class="num" style="${t.stale > 0 ? 'color:var(--warning, #b7791f)' : ''}">${fmtInt(t.stale)}</b><div class="small muted">позиций</div></div>
+      </div>
+      <input id="f-fifo-q" placeholder="Найти продукт" value="${esc(st.q || '')}" style="margin-bottom:8px">
+      ${items.length ? `<div style="overflow-x:auto"><table class="table"><thead><tr><th>Продукт · партия</th><th>Осталось</th><th>Цена</th><th>Сумма</th><th>Лежит</th></tr></thead><tbody>
+        ${items.slice(0, 120).map((x) => `<tr><td colspan="5" style="padding-top:12px"><b>${esc(x.name)}</b>
+            <span class="small muted"> · ${qty(x.quantity)} ${U[x.unit] || ''} · ${rub(x.fifoValue)}</span>
+            ${x.uncovered > 0 ? '<span class="small" style="color:var(--danger)"> · продавали в минус</span>' : ''}</td></tr>
+          ${x.batches.map((b) => `<tr><td class="small">${b.at == null ? 'раньше журнала' : new Date(b.at).toLocaleDateString('ru-RU')}${b.estimated ? ' <span class="muted" title="Цены в приходе нет — взята цена закупки позиции">≈</span>' : ''}
+            <div class="muted" style="line-height:1.3">${esc(b.source)}</div></td>
+            <td style="white-space:nowrap">${qty(b.left)} ${U[x.unit] || ''}</td>
+            <td style="white-space:nowrap">${rub(b.cost)} <span class="small muted">${PU[x.priceUnit] || ''}</span></td>
+            <td style="white-space:nowrap">${rub(b.value)}</td>
+            <td style="white-space:nowrap;${b.days >= 30 ? 'color:var(--warning, #b7791f);font-weight:600' : ''}">${b.days == null ? '—' : `${fmtInt(b.days)} ${pluralDays(b.days)}`}</td></tr>`).join('')}`).join('')}
+      </tbody></table></div>
+      ${items.length > 120 ? `<p class="small muted">Показаны первые 120 позиций — уточните поиск.</p>` : ''}`
+      : `<p class="small muted">${q ? 'Ничего не нашлось.' : 'На складе пока нет остатков с партиями.'}</p>`}
+      <p class="small muted" style="margin-top:8px">Партии — по журналу склада за ${fmtInt(d.historyDays)} дней: приход по накладной и в кассе (с ценой) — новая партия.
+        «≈» — цены в приходе не было, взята цена закупки позиции. Остаток в кассе и фудкост блюд — по-прежнему по средней цене.</p>
+    </div>`;
+}
+
+function bindFifoBox(tenantId, redraw) {
+  const load = async (days) => {
+    const prev = fifoCache.get(tenantId);
+    fifoCache.set(tenantId, null);
+    redraw();
+    try {
+      const data = (await callSaasGateway('foodcost', { tenantId, action: 'fifo', days })).data;
+      fifoCache.set(tenantId, { data, q: prev && prev.q ? prev.q : '' });
+    } catch (e) {
+      fifoCache.set(tenantId, { error: e.message || 'Не удалось собрать партии' });
+    }
+    redraw();
+  };
+  if ($('f-fifo-open')) $('f-fifo-open').onclick = () => load(30);
+  document.querySelectorAll('[data-fifo-days]').forEach((b) => { b.onclick = () => load(Number(b.dataset.fifoDays)); });
+  const qi = $('f-fifo-q');
+  if (qi) {
+    qi.oninput = () => {
+      const st = fifoCache.get(tenantId);
+      if (!st || !st.data) return;
+      st.q = qi.value;
+      const pos = qi.selectionStart;
+      redraw();
+      const n = $('f-fifo-q');
+      if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} }
+    };
+  }
+}
+
 // ---------- Схема зала по фото (saas-gateway/hall-import.js): «Перенос данных».
 // Снимок плана → ИИ заведения → столы, стены и подписи кассы. Предпросмотр
 // рисуется по тем же правилам, что схема в кассе (lib/utils/hall_layout.dart):
@@ -9286,6 +9369,7 @@ function watchDashboardData(tenantId) {
           <p class="small muted" style="margin-top:8px">Списание по техкартам при продаже, инвентаризация и заготовки — в кассе: Админ → Склад.</p>
         </div>
         ${foodcostBoxHtml(tenantId, canPost)}
+        ${fifoBoxHtml(tenantId)}
         ${mercuryBoxHtml(tenantId, role)}`;
     };
 
@@ -9333,6 +9417,7 @@ function watchDashboardData(tenantId) {
       }
       if (!updCore) loadUpdCore().then(() => { if (activeTab === 'stock') draw(); }).catch(() => {});
       bindFoodcostBox(tenantId, draw);
+      bindFifoBox(tenantId, draw);
       bindMercuryBox(tenantId, role, draw);
       if ($('f-stock-filter')) $('f-stock-filter').oninput = (e) => { stockFilter = e.target.value; draw(); };
       const keepMove = () => {
@@ -9437,6 +9522,7 @@ function watchDashboardData(tenantId) {
                 } });
                 ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                   itemId: ref.id, itemName: l.name, unit, type: 'receipt', delta: l.qty, resultingQty: l.qty, reason, invoiceKey: d.key, createdAt: now,
+                  unitCost: U.costPerPriceUnit(l, unit) || 0, supplier: d.supplier.name || '',
                 } });
                 created++;
                 return;
@@ -9453,6 +9539,7 @@ function watchDashboardData(tenantId) {
               ops.push({ type: 'update', ref: doc(tcol('inventoryItems'), it.id), data: { quantity: increment(delta), costPrice: cost, updatedAt: now } });
               ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                 itemId: it.id, itemName: it.name, unit: it.unit, type: 'receipt', delta, resultingQty: it.quantity, reason, invoiceKey: d.key, createdAt: now,
+                unitCost: U.costPerPriceUnit(l, it.unit) || 0, supplier: d.supplier.name || '',
               } });
               added++;
             });

@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../build_info.dart';
 import 'egais_models.dart';
 import 'menu_models.dart' show MenuItemComponent;
 import '../services/people_directory.dart';
@@ -188,6 +189,12 @@ class InventoryItem {
   final Map<String, double> zones;
   final double recipeOutput;
 
+  /// SaaS: заготовка «под заказ» (соус, тесто, крем — их не держат на
+  /// складе кастрюлей): при продаже блюда списываются продукты её рецепта,
+  /// а если в рецепте снова такая заготовка — и её продукты, на любую
+  /// глубину (вложенные техкарты). Обычная заготовка списывается сама.
+  final bool madeToOrder;
+
   InventoryItem({
     required this.id,
     required this.name,
@@ -205,10 +212,14 @@ class InventoryItem {
     this.recipe = const [],
     this.recipeOutput = 0,
     this.zones = const {},
+    this.madeToOrder = false,
   });
 
   /// Позиция — заготовка со своим рецептом.
   bool get isPrepared => recipe.isNotEmpty && recipeOutput > 0;
+
+  /// Продажа раскрывает рецепт этой заготовки (см. [madeToOrder]).
+  bool get expandsOnSale => kSaasMode && madeToOrder && isPrepared;
 
   /// Стоимость [amount] в единицах [amountUnit] по цене закупки, ₽.
   double costOf(double amount, InventoryUnit amountUnit) =>
@@ -239,6 +250,7 @@ class InventoryItem {
           .where((c) => c.inventoryItemId.isNotEmpty && c.weight > 0)
           .toList(),
       recipeOutput: (data['recipeOutput'] as num?)?.toDouble() ?? 0,
+      madeToOrder: data['madeToOrder'] == true,
       zones: {
         if (data['zones'] is Map)
           for (final e in (data['zones'] as Map).entries)
@@ -262,6 +274,7 @@ class InventoryItem {
         'costPrice': costPrice,
         'recipe': recipe.map((c) => c.toMap()).toList(),
         'recipeOutput': recipeOutput,
+        if (kSaasMode) 'madeToOrder': madeToOrder,
       };
 
   InventoryItem copyWith({
@@ -278,11 +291,13 @@ class InventoryItem {
     double? costPrice,
     List<MenuItemComponent>? recipe,
     double? recipeOutput,
+    bool? madeToOrder,
   }) =>
       InventoryItem(
         id: id,
         recipe: recipe ?? this.recipe,
         recipeOutput: recipeOutput ?? this.recipeOutput,
+        madeToOrder: madeToOrder ?? this.madeToOrder,
         zones: zones,
         costPrice: costPrice ?? this.costPrice,
         name: name ?? this.name,

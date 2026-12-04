@@ -17,6 +17,7 @@
 // Только цифры склада и меню: персональных данных здесь нет.
 
 const DAY = 86400000;
+const fifo = require("./stock-fifo");
 const HISTORY_DAYS = 14;
 const DEFAULTS = { alerts: true, threshold: 35, coverDays: 3, orderDaily: false, orderHour: 16 };
 
@@ -61,6 +62,32 @@ function perPortion(m) {
   return [];
 }
 
+const MAX_DEPTH = 8;
+const isPrepared = (inv) => Array.isArray(inv.recipe) && inv.recipe.length > 0 && num(inv.recipeOutput) > 0;
+
+/**
+ * Вложенные техкарты (как recipe_math.dart): заготовка без своей цены или
+ * «под заказ» (madeToOrder) раскладывается по рецепту до продуктов.
+ * Возвращает [{id, amount, unit}] или null — петля/нет продукта.
+ */
+function expand(id, amount, unit, stock, depth = 0, path = new Set()) {
+  const inv = stock[id];
+  if (!inv) return null;
+  const needsExpand = isPrepared(inv) && (num(inv.costPrice) <= 0 || inv.madeToOrder === true);
+  if (!needsExpand) return [{ id, amount, unit }];
+  if (depth >= MAX_DEPTH || path.has(id)) return null;
+  const k = convert(amount, unit, unitOf(inv.unit)) / num(inv.recipeOutput);
+  const next = new Set(path).add(id);
+  const out = [];
+  for (const c of inv.recipe) {
+    if (!c || !c.inventoryItemId || num(c.weight) <= 0 || String(c.inventoryItemId) === id) continue;
+    const sub = expand(String(c.inventoryItemId), gross(c) * k, unitOf(c.weightUnit), stock, depth + 1, next);
+    if (!sub) return null;
+    out.push(...sub);
+  }
+  return out;
+}
+
 /** Себестоимость порции, ₽, и вклад каждого продукта. null — не всё посчитать (нет цены). */
 function portionCost(m, stock) {
   const lines = perPortion(m);
@@ -68,11 +95,15 @@ function portionCost(m, stock) {
   let sum = 0;
   const parts = {};
   for (const l of lines) {
-    const inv = stock[l.id];
-    if (!inv || num(inv.costPrice) <= 0) return null;
-    const c = costOf(inv, l.weight, l.unit);
-    parts[l.id] = (parts[l.id] || 0) + c;
-    sum += c;
+    const flat = expand(l.id, l.weight, l.unit, stock);
+    if (!flat) return null;
+    for (const f of flat) {
+      const inv = stock[f.id];
+      if (!inv || num(inv.costPrice) <= 0) return null;
+      const c = costOf(inv, f.amount, f.unit);
+      parts[f.id] = (parts[f.id] || 0) + c;
+      sum += c;
+    }
   }
   return { cost: sum, parts };
 }
@@ -280,6 +311,18 @@ function createFoodcost(deps) {
         orderHour: Math.max(0, Math.min(23, Math.round(num(s.orderHour) || DEFAULTS.orderHour))),
       };
       await tenant(tid).collection("settings").doc("foodcost").set(patch, { merge: true });
+    } else if (action === "fifo") {
+      // Партии и FIFO: журнал склада за HISTORY_DAYS → партии и себестоимость расхода.
+      await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager"]);
+      const days = [7, 30, 90].includes(Number(body.days)) ? Number(body.days) : 30;
+      const t = now();
+      const { stock } = await load(tid);
+      const since = Timestamp.fromMillis(t - fifo.HISTORY_DAYS * DAY);
+      const snap = await tenant(tid).collection("inventoryMovements").where("createdAt", ">=", since).get();
+      const moves = snap.docs.map((d) => d.data() || {});
+      const report = fifo.fifoReport(stock, moves, { now: t, from: t - days * DAY, to: t, staleDays: 30 });
+      sendJson(res, 200, { days, historyDays: fifo.HISTORY_DAYS, ...report });
+      return;
     } else if (action !== "summary") {
       throw new HttpError(400, "Неизвестное действие");
     } else {

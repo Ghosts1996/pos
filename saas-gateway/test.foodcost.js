@@ -66,6 +66,64 @@ test("себестоимость порции — как в кассе", () => {
   assert.equal(list[0].pct, 39.4);
 });
 
+test("вложенные техкарты: заготовка «под заказ» и заготовка без цены — по продуктам", () => {
+  const stock = {
+    flour: { name: "Мука", unit: "kg", costPrice: 60 },
+    butter: { name: "Масло", unit: "g", costPrice: 1000 },
+    sugar: { name: "Сахар", unit: "g", costPrice: 90 },
+    egg: { name: "Яйцо", unit: "pcs", costPrice: 12 },
+    dough: { name: "Тесто", unit: "g", madeToOrder: true, recipeOutput: 800, costPrice: 999,
+      recipe: [{ inventoryItemId: "flour", weight: 500, weightUnit: "g" }, { inventoryItemId: "butter", weight: 200, weightUnit: "g" }, { inventoryItemId: "egg", weight: 2, weightUnit: "pcs" }] },
+    cream: { name: "Крем", unit: "g", recipeOutput: 200,
+      recipe: [{ inventoryItemId: "butter", weight: 100, weightUnit: "g" }, { inventoryItemId: "sugar", weight: 100, weightUnit: "g" }] },
+    cake: { name: "Корж", unit: "g", madeToOrder: true, recipeOutput: 500,
+      recipe: [{ inventoryItemId: "dough", weight: 400, weightUnit: "g" }, { inventoryItemId: "cream", weight: 100, weightUnit: "g" }] },
+    loopA: { name: "A", unit: "g", madeToOrder: true, recipeOutput: 100, recipe: [{ inventoryItemId: "loopB", weight: 100, weightUnit: "g" }] },
+    loopB: { name: "B", unit: "g", madeToOrder: true, recipeOutput: 100, recipe: [{ inventoryItemId: "loopA", weight: 100, weightUnit: "g" }] },
+  };
+  const nap = { name: "Наполеон", price: 350, components: [{ inventoryItemId: "cake", weight: 125, weightUnit: "g" }] };
+  const pc = fc.portionCost(nap, stock);
+  assert.equal(Math.round(pc.cost * 1000) / 1000, 45.375);
+  assert.equal(Math.round(pc.parts.butter * 100) / 100, 37.5, "масло из теста и крема — одной строкой");
+  assert.equal(fc.portionCost({ name: "Петля", price: 100, components: [{ inventoryItemId: "loopA", weight: 10, weightUnit: "g" }] }, stock), null, "петля — не считаем");
+});
+
+test("FIFO: расход из самой старой партии, потери отдельно, начальный остаток", () => {
+  const fifo = require("./stock-fifo");
+  const now = Date.UTC(2026, 11, 4);
+  const at = (d) => T(now - d * DAY);
+  // Масло, г: было 1000 г до журнала (по 800 ₽/кг), пришло 2000 г по 1000 ₽/кг, потом 1000 г по 1200 ₽/кг.
+  const item = { id: "butter", name: "Масло", unit: "g", quantity: 2300, costPrice: 1050 };
+  const moves = [
+    { itemId: "butter", type: "receipt", delta: 2000, unitCost: 1000, createdAt: at(20), supplier: "ООО Молоко" },
+    { itemId: "butter", type: "writeoff", delta: -1500, reason: "Продажа: Наполеон ×12", createdAt: at(10) },
+    { itemId: "butter", type: "receipt", delta: 1000, unitCost: 1200, createdAt: at(5) },
+    { itemId: "butter", type: "writeoff", delta: -200, reason: "Порча / истёк срок", createdAt: at(2) },
+  ];
+  // начальный остаток = 2300 − (2000 − 1500 + 1000 − 200) = 1000 г; цена — первая известная (1000 ₽/кг)
+  const r = fifo.fifoItem(item, moves, { now, from: now - 30 * DAY, to: now });
+  // Продажа 1500 г: 1000 г начального по 1000 + 500 г прихода по 1000 = 1500 ₽
+  assert.equal(r.spent.sale, 1500);
+  // Порча 200 г — из партии 20 дней (осталось 1500 г по 1000) = 200 ₽
+  assert.equal(r.spent.loss, 200);
+  assert.equal(r.batches.length, 2);
+  assert.deepEqual(r.batches.map((b) => [b.left, b.cost, b.days]), [[1300, 1000, 20], [1000, 1200, 5]]);
+  assert.equal(r.fifoValue, 1300 + 1200);
+  assert.equal(r.avgValue, 2.3 * 1050);
+  assert.equal(r.batches[0].source, "ООО Молоко");
+  assert.equal(r.oldestDays, 20);
+  // Продали в минус: сверх партий — по цене закупки.
+  const minus = fifo.fifoItem({ id: "x", name: "X", unit: "pcs", quantity: -2, costPrice: 50 },
+    [{ itemId: "x", type: "receipt", delta: 3, unitCost: 40, createdAt: at(3) }, { itemId: "x", type: "writeoff", delta: -5, reason: "Продажа: X ×5", createdAt: at(1) }],
+    { now, from: now - 7 * DAY, to: now });
+  assert.equal(minus.spent.sale, 3 * 40 + 2 * 50);
+  assert.equal(minus.uncovered, 2);
+  assert.equal(minus.batches.length, 0);
+  const rep = fifo.fifoReport({ butter: item, off: { name: "Выкл", unit: "g", active: false, quantity: 5 } }, moves, { now, from: now - 30 * DAY, to: now });
+  assert.equal(rep.items.length, 1, "выключенные позиции не считаем");
+  assert.equal(rep.totals.fifoValue, 2500);
+});
+
 test("сигнал: подорожало и выше порога — с причиной; не подорожало — тишина", () => {
   const prev = { dishes: { borsch: { cost: 120, pct: 30 }, latte: { cost: 22, pct: 11 } }, prices: { beef: 450, beet: 50 } };
   const a = fc.costAlerts(fc.menuCosts(menu, stock), prev, stock, { threshold: 35 });
@@ -107,6 +165,11 @@ test("кабинет: сводка и настройки; сторож шлёт 
   assert.equal(r.json.settings.coverDays, 5);
   assert.equal(r.json.settings.orderDaily, true);
   assert.equal((await call("/foodcost", other.idToken, { tenantId: "f1" })).status, 403);
+  r = await call("/foodcost", me.idToken, { tenantId: "f1", action: "fifo", days: 30 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const beefF = r.json.items.find((x) => x.id === "beef");
+  assert.ok(beefF && beefF.batches.length >= 1, "у говядины есть партии");
+  assert.equal((await call("/foodcost", other.idToken, { tenantId: "f1", action: "fifo" })).status, 403);
 
   const sent = [];
   const mod = fc.createFoodcost({ db: () => store, admin, verifyAuth: null, parseJsonBody: null, sendJson: null, HttpError: Error, requireTenantRole: null,
