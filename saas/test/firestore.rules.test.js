@@ -2088,6 +2088,26 @@ describe("Облачная печать (printJobs)", () => {
   });
 });
 
+describe("Камеры для журнала кассы (meta/cameras)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenantMembers/tenantA_empA"), {
+        tenantId: "tenantA", userId: "empA", role: "employee", status: "active",
+      });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/meta/cameras"), { cameras: [{ name: "Касса", pattern: "rtsp://x/{start}" }] });
+    });
+  });
+
+  it("сотрудники читают, менять не может никто, кроме сервера; гость и чужие не видят", async () => {
+    await assertSucceeds(getDoc(doc(ctxFor("empA"), "tenants/tenantA/meta/cameras")));
+    await assertFails(setDoc(doc(ctxFor("empA"), "tenants/tenantA/meta/cameras"), { cameras: [] }));
+    await assertFails(setDoc(doc(ctxFor("ownerA"), "tenants/tenantA/meta/cameras"), { cameras: [{ name: "x", pattern: "http://evil/" }] }));
+    await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/meta/cameras")));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/meta/cameras")));
+  });
+});
+
 describe("Входящие звонки (incomingCalls)", () => {
   beforeEach(async () => {
     await seedTwoTenants();

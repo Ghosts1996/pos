@@ -2798,20 +2798,52 @@ body.su-open { overflow: hidden; }
 }
 
 /* ---------- «Подозрительные действия» (Команда) ---------- */
-.af-card .af-score { display: inline-block; min-width: 30px; padding: 2px 8px; border-radius: 999px; text-align: center; font-weight: 700; background: color-mix(in srgb, var(--border) 50%, transparent); }
+.af-card .af-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.af-card .af-seg { display: inline-flex; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--border) 45%, transparent); }
+.af-card .af-seg button { white-space: nowrap; border: 0; background: transparent; color: inherit; font: inherit; font-size: .82rem; padding: 6px 11px; border-radius: 8px; cursor: pointer; min-height: 32px; }
+.af-card .af-seg button.on { background: var(--surface, #fff); box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.08)); font-weight: 600; }
+.af-card .af-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
+.af-card .af-stats > div { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--border) 28%, transparent); min-width: 0; }
+.af-card .af-stats b { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.af-card .af-stats b.bad { color: var(--danger); }
+.af-card .af-stats span { font-size: .74rem; color: var(--muted); line-height: 1.25; }
+.af-card .af-stats em { font-style: normal; color: var(--danger); }
+.af-card .af-people { margin: 10px 0 2px; }
+.af-card .af-person { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 6px 0; }
+.af-card .af-pname { min-width: 0; }
+.af-card .af-pname small { display: block; font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.af-card .af-score { display: inline-block; min-width: 30px; padding: 2px 8px; border-radius: 999px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--border) 50%, transparent); }
 .af-card .af-score.mid { background: color-mix(in srgb, var(--warning, #b7791f) 22%, transparent); color: var(--warning, #b7791f); }
 .af-card .af-score.hi { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
-.af-card .af-list { list-style: none; margin: 6px 0; padding: 0; }
-.af-card .af-list li { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--border); }
-.af-card .af-list li.hi > span:nth-child(2) > b { color: var(--danger); }
-.af-card .af-list small { display: block; font-size: .8rem; margin: 2px 0; }
-.af-card .af-tag { font-size: .72rem; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); white-space: nowrap; }
-.af-card .af-cam { display: grid; grid-template-columns: 1fr 1.6fr 1fr 80px auto; gap: 6px; align-items: center; margin-bottom: 8px; }
-.af-card .af-cam [data-f="template"] { grid-column: 1 / -1; }
+.af-card .af-list { list-style: none; margin: 8px 0 4px; padding: 0; border-top: 1px solid var(--border); }
+.af-card .af-list li { display: grid; grid-template-columns: 82px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.af-card .af-time { font-size: .8rem; color: var(--muted); }
+.af-card .af-what { min-width: 0; }
+.af-card .af-what b { font-weight: 600; font-size: .9rem; }
+.af-card .af-list li.hi .af-what b { color: var(--danger); }
+.af-card .af-what small { display: block; font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.af-card .af-right { display: inline-flex; gap: 6px; align-items: center; }
+.af-card .af-cam-btn { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--accent, currentColor); display: inline-grid; place-items: center; cursor: pointer; }
+.af-card .af-cam-btn .li { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.af-card .af-tag { font-size: .7rem; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); white-space: nowrap; }
+.af-card .af-foot { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.af-card .af-setup { margin-top: 10px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--border) 22%, transparent); }
+.af-card .af-cam { display: grid; grid-template-columns: 1fr 1.3fr 1.4fr 90px auto; gap: 6px; align-items: center; margin-bottom: 8px; }
+.af-card .af-cam [data-f="template"] { grid-column: 3 / 5; }
+.af-card .af-cam [hidden] { display: none !important; }
+.af-card .af-help { margin: 4px 0 8px; }
+.af-card .af-help code { font-size: .78rem; }
+.af-card .af-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 10px; }
+.af-card .af-opts label { display: inline-flex; gap: 6px; align-items: center; }
+.af-card .af-opts input[type=checkbox] { width: auto; }
+.af-card .af-opts input[type=number] { width: 70px; }
+.af-link { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 10px 0; }
+.af-link input { font-size: .8rem; }
 .af-card .num { font-variant-numeric: tabular-nums; }
 @media (max-width: 620px) {
+  .af-card .af-head { flex-direction: column; }
   .af-card .af-list li { grid-template-columns: 1fr auto; }
-  .af-card .af-list li > span:first-child { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
+  .af-card .af-time { grid-column: 1 / -1; margin-bottom: -4px; }
   .af-card .af-cam { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px dashed var(--border); }
-  .af-card .af-cam [data-f="host"] { grid-column: 1 / -1; }
+  .af-card .af-cam [data-f="host"], .af-card .af-cam [data-f="template"] { grid-column: 1 / -1; }
 }

@@ -11066,68 +11066,85 @@ function afWhoName(who, employees) {
 function antifraudBoxHtml(tenantId, employees) {
   const st = afState.get(tenantId) || { days: 7 };
   const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
-  const head = `<h2>Подозрительные действия</h2>`;
-  const intro = `<p class="small muted" style="margin-top:0">Отмены позиций, «закрыт без оплаты», большие скидки без карты гостя, возвраты,
-    чек открыт заново, уменьшение времени стола, выплаты из кассы без комментария и недостача при закрытии смены — по сотрудникам.
-    Важное приходит вам в бот заведения раз в час. Это повод проверить, а не обвинение: смотрите запись камеры на это время.</p>`;
-  const pick = `<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">
-      ${[[1, 'Сутки'], [7, '7 дней'], [30, '30 дней']].map(([d, l]) => `<button type="button" class="btn ${st.data && d === st.days ? 'btn-primary' : 'btn-ghost'}" data-af-days="${d}" style="width:auto"${st.loading ? ' disabled' : ''}>${l}</button>`).join('')}
-    </div>`;
+  const pick = `<div class="af-seg" role="tablist">${[[1, 'Сутки'], [7, '7 дней'], [30, '30 дней']].map(([d, l]) =>
+    `<button type="button" role="tab" aria-selected="${d === st.days}" class="${d === st.days ? 'on' : ''}" data-af-days="${d}"${st.loading ? ' disabled' : ''}>${l}</button>`).join('')}</div>`;
+  const head = `<div class="af-head"><div><h3 style="margin:0">Подозрительные действия</h3>
+      <div class="small muted">Отмены, без оплаты, скидки, возвраты, недостача — кто и когда. Важное — в бот.</div></div>${pick}</div>`;
   if (!st.data) {
-    return `${head}<div class="card">${intro}${pick}
-      ${st.loading ? '<p class="small muted">Проверяю журнал кассы…</p>' : st.error ? `<p class="small" style="color:var(--danger)">${esc(st.error)}</p>` : '<p class="small muted">Выберите период.</p>'}</div>`;
+    return `<div class="card af-card">${head}
+      <p class="small ${st.error ? '' : 'muted'}" style="margin:8px 0 0;${st.error ? 'color:var(--danger)' : ''}">${st.loading ? 'Проверяю журнал кассы…' : st.error ? esc(st.error) : ''}</p></div>`;
   }
   const d = st.data;
   const t = d.totals;
   const hm = (ms) => new Date(ms).toLocaleString('ru-RU', { timeZone: d.tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const cams = d.settings.cameras || [];
-  return `${head}<div class="card af-card">${intro}${pick}
-    ${st.error ? `<p class="small" style="color:var(--danger)">${esc(st.error)}</p>` : ''}
-    <div class="fin-kpis">
-      <div><span class="small muted">Событий</span><b class="num">${fmtInt(t.count)}</b><span class="small muted">важных — ${fmtInt(t.high)}</span></div>
-      <div><span class="small muted">Без оплаты и возвраты</span><b class="num">${rub(t.nopay + t.refund)}</b><span class="small muted">отмены — ${rub(t.void)}</span></div>
-      <div><span class="small muted">Недостача и выплаты</span><b class="num" style="${t.shortage ? 'color:var(--danger)' : ''}">${rub(t.shortage + t.payout)}</b><span class="small muted">выплаты без комментария — ${rub(t.payout)}</span></div>
+  const people = st.allPeople ? d.people : d.people.slice(0, 3);
+  const shown = d.incidents.slice(0, st.more || 5);
+  return `<div class="card af-card">${head}
+    ${st.error ? `<p class="small" style="color:var(--danger);margin:8px 0 0">${esc(st.error)}</p>` : ''}
+    <div class="af-stats">
+      <div><b class="num">${fmtInt(t.count)}</b><span>${plural(t.count, 'событие', 'события', 'событий')}${t.high ? ` · <em>${fmtInt(t.high)} важн.</em>` : ''}</span></div>
+      <div><b class="num">${rub(t.nopay + t.refund)}</b><span>без оплаты и возвраты</span></div>
+      <div><b class="num${t.shortage ? ' bad' : ''}">${rub(t.shortage + t.payout)}</b><span>недостача и выплаты</span></div>
     </div>
-    ${d.people.length ? `<h3 style="margin:14px 0 6px">По сотрудникам</h3>
-      <div class="table-wrap"><table class="fin-table"><tbody>
-        ${d.people.map((p) => `<tr><td><b>${esc(afWhoName(p.who, employees))}</b>
-          <div class="small muted">${Object.entries(p.kinds).map(([k, n]) => `${esc(AF_KIND_LABEL[k] || k)}: ${n}`).join(' · ')}</div></td>
-          <td class="num" style="white-space:nowrap"><span class="af-score${p.score >= 10 ? ' hi' : p.score >= 5 ? ' mid' : ''}">${p.score}</span>
-          <div class="small muted">${p.amount ? rub(p.amount) : ''}</div></td></tr>`).join('')}
-      </tbody></table></div>
-      <p class="small muted">Число — сумма «весов»: закрыт без оплаты и большая недостача — 4, возврат и недостача — 3, отмена без подтверждения, скидка без карты, чек заново — 2; три одинаковых за день — ещё +2.</p>` : ''}
-    ${d.incidents.length ? `<details class="fin-details" open><summary><b>События</b> <span class="small muted">· ${fmtInt(d.incidents.length)}</span></summary>
-      <ul class="af-list">${d.incidents.slice(0, 150).map((i) => `<li class="${i.weight >= 3 ? 'hi' : ''}">
-        <span class="num">${hm(i.at)}</span>
-        <span><b>${esc(i.label)}</b>${i.repeat ? ` <span class="af-tag">${i.repeat}-й раз за день</span>` : ''}
-          <small class="muted">${[afWhoName(i.who, employees), i.table, i.note].filter(Boolean).map(esc).join(' · ')}</small>
-          ${(i.cameras || []).map((c) => `<button type="button" class="btn-link" data-af-cam="${esc(c.url)}" style="width:auto">▶ ${esc(c.name)}</button>`).join(' ')}</span>
-        <b class="num">${i.amount ? rub(i.amount) : ''}</b>
-      </li>`).join('')}</ul></details>`
-      : '<p class="small muted" style="margin-top:12px">За этот период подозрительного нет.</p>'}
-    <details class="fin-details" id="f-af-set"${st.camOpen ? ' open' : ''}><summary><b>Камеры и настройки</b> <span class="small muted">· камер: ${cams.length}</span></summary>
-      <p class="small muted">Запись остаётся на вашем регистраторе — в облако видео не уходит. Впишите адрес регистратора в сети заведения
-      (например, 192.168.1.64) и канал камеры над кассой. У каждого события появится ссылка на запись: минута до и две после.
-      Откройте её в VLC (Медиа → Открыть URL) или в программе регистратора на компьютере в сети заведения. Пароль не вписывайте — его спросит плеер.</p>
-      <div id="f-af-cams">${(cams.length ? cams : [{ name: 'Касса', host: '', vendor: 'hikvision', channel: 1 }]).map((c, k) => afCamRow(c, k)).join('')}</div>
-      <button type="button" class="btn btn-ghost" id="f-af-cam-add" style="width:auto">+ Камера</button>
-      <label class="small" style="display:flex;gap:8px;align-items:center;margin:12px 0 6px"><input type="checkbox" id="f-af-alerts" style="width:auto"${d.settings.alerts ? ' checked' : ''}> Присылать важное в бот заведения</label>
-      <label class="small" style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="f-af-payout" style="width:auto"${d.settings.payoutNoComment ? ' checked' : ''}> Отмечать выплаты из кассы без комментария</label>
-      <label class="small" style="display:flex;gap:8px;align-items:center;margin:6px 0 10px">Скидка без карты от
-        <input id="f-af-disc" type="number" min="5" max="100" value="${esc(String(d.settings.discountPct))}" style="width:76px">%</label>
-      <button type="button" class="btn btn-primary" id="f-af-save" style="width:auto">Сохранить</button>
-    </details>
+    ${!d.incidents.length ? '<p class="small muted" style="margin:10px 0 0">За этот период подозрительного нет.</p>' : `
+    <div class="af-people">${people.map((p) => `<div class="af-person">
+        <span class="af-score${p.score >= 10 ? ' hi' : p.score >= 5 ? ' mid' : ''}" title="Сумма «весов» событий">${p.score}</span>
+        <span class="af-pname"><b>${esc(afWhoName(p.who, employees))}</b><small class="muted">${Object.entries(p.kinds).map(([k, n]) => `${esc(AF_KIND_LABEL[k] || k)} ${n}`).join(' · ')}</small></span>
+        <span class="num small muted">${p.amount ? rub(p.amount) : ''}</span></div>`).join('')}
+      ${d.people.length > 3 ? `<button type="button" class="btn-link small" id="f-af-people" style="width:auto">${st.allPeople ? 'Свернуть' : `Все сотрудники · ${d.people.length}`}</button>` : ''}
+    </div>
+    <ul class="af-list">${shown.map((i) => `<li class="${i.weight >= 3 ? 'hi' : ''}">
+      <span class="num af-time">${hm(i.at)}</span>
+      <span class="af-what"><b>${esc(i.label)}</b>${i.repeat ? ` <span class="af-tag">${i.repeat}-й за день</span>` : ''}
+        <small class="muted">${[afWhoName(i.who, employees), i.table, i.note].filter(Boolean).map(esc).join(' · ')}</small></span>
+      <span class="af-right"><b class="num">${i.amount ? rub(i.amount) : ''}</b>
+        ${(i.cameras || []).length ? `<button type="button" class="af-cam-btn" data-af-ev="${d.incidents.indexOf(i)}" title="Запись с камеры" aria-label="Запись с камеры"><svg class="li" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/></svg></button>` : ''}</span>
+    </li>`).join('')}</ul>
+    ${d.incidents.length > shown.length ? `<button type="button" class="btn-link small" id="f-af-more" style="width:auto">Показать ещё · осталось ${d.incidents.length - shown.length}</button>` : ''}`}
+    <div class="af-foot">
+      <span class="small muted">${cams.length ? `Камеры: ${cams.map((c) => esc(c.name)).join(', ')}` : 'Камеры не подключены'}</span>
+      <button type="button" class="btn btn-ghost small" id="f-af-setup" style="width:auto">${st.camOpen ? 'Свернуть' : cams.length ? 'Камеры и настройки' : 'Подключить камеры'}</button>
+    </div>
+    ${st.camOpen ? afSetupHtml(d) : ''}
   </div>`;
 }
 
-function afCamRow(c, k) {
+function afSetupHtml(d) {
+  const cams = d.settings.cameras || [];
+  const vendors = d.settings.vendors || [];
+  return `<div class="af-setup">
+    <p class="small muted" style="margin-top:0">Подходит любая марка. Видео остаётся на вашем регистраторе — у события появится кнопка записи этой минуты,
+      в кабинете и в журнале действий кассы (касса в той же сети откроет запись сама). Логин и пароль не вписывайте — их спросит плеер.</p>
+    <div id="f-af-cams">${(cams.length ? cams : [{ name: 'Касса', vendor: 'hikvision', channel: '1' }]).map((c, k) => afCamRow(c, k, vendors)).join('')}</div>
+    <button type="button" class="btn-link small" id="f-af-cam-add" style="width:auto">+ Ещё камера</button>
+    <details class="af-help"><summary class="small">Моей марки нет в списке</summary>
+      <p class="small muted">Выберите «Другая марка — свой шаблон ссылки» и вставьте адрес записи из инструкции регистратора, заменив время метками:
+      <code>{start:формат}</code> и <code>{end:формат}</code>. Форматы: <code>hik</code> 20261204T202900Z · <code>dahua</code> 2026_12_04_20_29_00 ·
+      <code>compact</code> 20261204T202900 · <code>iso</code> 2026-12-04T20:29:00 · <code>unix</code> секунды · <code>ru</code> 04.12.2026 20:29:00 ·
+      <code>date</code> · <code>time</code>. Пример: <code>rtsp://192.168.1.20:554/playback?ch=2&amp;start={start:iso}&amp;end={end:iso}</code>.
+      Если ссылки на архив у регистратора нет — «Без ссылки — показывать только время»: касса и кабинет покажут камеру и точное время события.</p>
+    </details>
+    <div class="af-opts">
+      <label class="small"><input type="checkbox" id="f-af-alerts"${d.settings.alerts ? ' checked' : ''}> Важное — в бот заведения</label>
+      <label class="small"><input type="checkbox" id="f-af-payout"${d.settings.payoutNoComment ? ' checked' : ''}> Выплаты без комментария</label>
+      <label class="small">Скидка без карты от <input id="f-af-disc" type="number" min="5" max="100" value="${esc(String(d.settings.discountPct))}"> %</label>
+    </div>
+    <button type="button" class="btn btn-primary" id="f-af-save" style="width:auto">Сохранить</button>
+  </div>`;
+}
+
+function afCamRow(c, k, vendors) {
+  const v = c.vendor || 'hikvision';
+  const list = vendors && vendors.length ? vendors : [{ id: 'hikvision', label: 'Hikvision' }, { id: 'dahua', label: 'Dahua' }, { id: 'template', label: 'Свой шаблон' }, { id: 'timeonly', label: 'Только время' }];
+  const noHost = v === 'template' || v === 'timeonly';
   return `<div class="af-cam" data-af-row="${k}">
-    <input data-f="name" maxlength="40" placeholder="Название" value="${esc(c.name || '')}">
-    <input data-f="host" maxlength="80" placeholder="Адрес регистратора, напр. 192.168.1.64" value="${esc(c.host || '')}">
-    <select data-f="vendor">${[['hikvision', 'Hikvision / HiWatch'], ['dahua', 'Dahua / RVi'], ['template', 'Свой шаблон']].map(([v, l]) => `<option value="${v}"${c.vendor === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
-    <input data-f="channel" type="number" min="1" max="64" value="${esc(String(c.channel || 1))}" title="Канал камеры" style="width:80px">
-    <input data-f="template" maxlength="300" placeholder="rtsp://…{channel}…{start}…{end}" value="${esc(c.template || '')}"${c.vendor === 'template' ? '' : ' hidden'}>
-    <button type="button" class="btn-link" data-af-del="${k}" style="width:auto;color:var(--danger)">Убрать</button>
+    <input data-f="name" maxlength="40" placeholder="Название" aria-label="Название камеры" value="${esc(c.name || '')}">
+    <select data-f="vendor" aria-label="Марка">${list.map((x) => `<option value="${esc(x.id)}"${x.id === v ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+    <input data-f="host" maxlength="80" placeholder="Адрес регистратора, напр. 192.168.1.64" aria-label="Адрес регистратора" value="${esc(c.host || '')}"${noHost ? ' hidden' : ''}>
+    <input data-f="channel" maxlength="64" placeholder="Канал" aria-label="Канал камеры" value="${esc(String(c.channel || '1'))}"${noHost ? ' hidden' : ''}>
+    <input data-f="template" maxlength="400" placeholder="rtsp://…{start:iso}…{end:iso}" aria-label="Шаблон ссылки" value="${esc(c.template || '')}"${v === 'template' ? '' : ' hidden'}>
+    <button type="button" class="btn-link small" data-af-del aria-label="Убрать камеру" style="width:auto;color:var(--danger)">Убрать</button>
   </div>`;
 }
 
@@ -11149,41 +11166,62 @@ function bindAntifraudBox(tenantId, redraw) {
       redraw();
     }
   };
-  document.querySelectorAll('[data-af-days]').forEach((b) => { b.onclick = () => { st.days = Number(b.dataset.afDays); run(); }; });
-  document.querySelectorAll('[data-af-cam]').forEach((b) => {
+  document.querySelectorAll('[data-af-days]').forEach((b) => { b.onclick = () => { st.days = Number(b.dataset.afDays); st.more = 0; run(); }; });
+  if ($('f-af-people')) $('f-af-people').onclick = () => { st.allPeople = !st.allPeople; redraw(); };
+  if ($('f-af-more')) $('f-af-more').onclick = () => { st.more = (st.more || 5) + 10; redraw(); };
+  if ($('f-af-setup')) $('f-af-setup').onclick = () => { st.camOpen = !st.camOpen; redraw(); };
+  document.querySelectorAll('[data-af-ev]').forEach((b) => {
     b.onclick = async () => {
-      try { await navigator.clipboard.writeText(b.dataset.afCam); toast('Ссылка на запись скопирована — откройте её в VLC: Медиа → Открыть URL'); }
-      catch (_) { uiPrompt('Скопируйте ссылку и откройте её в VLC: Медиа → Открыть URL', b.dataset.afCam, { title: 'Ссылка на запись', ok: 'Закрыть' }); }
+      const ev = st.data && st.data.incidents[Number(b.dataset.afEv)];
+      if (!ev) return;
+      const when = new Date(ev.at).toLocaleString('ru-RU', { timeZone: st.data.tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const shown = uiDialog({
+        title: `${ev.label} · ${when}`,
+        html: `<p class="small muted" style="margin-top:0">Ссылка открывает запись с минуты до события и две после. На компьютере в сети заведения: VLC → Медиа → Открыть URL, или программа регистратора. В кассе то же — кнопка камеры в «Журнале действий».</p>
+          ${ev.cameras.map((c) => c.url
+            ? `<div class="af-link"><b>${esc(c.name)}</b><input readonly value="${esc(c.url)}" onfocus="this.select()"><button type="button" class="btn btn-secondary small" data-copy="${esc(c.url)}" style="width:auto">Скопировать</button></div>`
+            : `<div class="af-link"><b>${esc(c.name)}</b><span class="small">Откройте архив этой камеры на ${esc(when)}</span></div>`).join('')}`,
+        ok: 'Закрыть', cancel: '',
+      });
+      document.querySelectorAll('.zd-card [data-copy]').forEach((x) => { x.onclick = () => copyToClipboard(x.dataset.copy); });
+      await shown;
     };
   });
-  const det = $('f-af-set');
-  if (det) det.ontoggle = () => { st.camOpen = det.open; };
-  const rows = () => [...document.querySelectorAll('#f-af-cams .af-cam')].map((r) => {
-    const v = (f) => r.querySelector(`[data-f="${f}"]`).value.trim();
-    return { name: v('name'), host: v('host'), vendor: v('vendor'), channel: Number(v('channel')) || 1, template: v('template') };
-  });
-  document.querySelectorAll('#f-af-cams [data-f="vendor"]').forEach((sel) => {
-    sel.onchange = () => { const tpl = sel.parentElement.querySelector('[data-f="template"]'); tpl.hidden = sel.value !== 'template'; };
-  });
-  if ($('f-af-cam-add')) {
+  const box = $('f-af-cams');
+  if (box) {
+    const vendorsOf = () => (st.data && st.data.settings.vendors) || [];
+    const wire = () => {
+      box.querySelectorAll('.af-cam').forEach((row) => {
+        const sel = row.querySelector('[data-f="vendor"]');
+        sel.onchange = () => {
+          const v = sel.value;
+          row.querySelector('[data-f="host"]').hidden = v === 'template' || v === 'timeonly';
+          row.querySelector('[data-f="channel"]').hidden = v === 'template' || v === 'timeonly';
+          row.querySelector('[data-f="template"]').hidden = v !== 'template';
+        };
+        row.querySelector('[data-af-del]').onclick = () => row.remove();
+      });
+    };
+    wire();
     $('f-af-cam-add').onclick = () => {
-      const box = $('f-af-cams');
-      if (box.children.length >= 16) return toast('Не больше 16 камер');
-      box.insertAdjacentHTML('beforeend', afCamRow({ name: '', host: '', vendor: 'hikvision', channel: box.children.length + 1 }, box.children.length));
-      bindAntifraudBox(tenantId, redraw);
+      if (box.children.length >= 32) return toast('Не больше 32 камер');
+      box.insertAdjacentHTML('beforeend', afCamRow({ name: '', vendor: 'hikvision', channel: String(box.children.length + 1) }, box.children.length, vendorsOf()));
+      wire();
     };
-  }
-  document.querySelectorAll('[data-af-del]').forEach((b) => { b.onclick = () => { b.closest('.af-cam').remove(); }; });
-  if ($('f-af-save')) {
     $('f-af-save').onclick = async () => {
-      const cams = rows().filter((c) => c.host);
+      const cams = [...box.querySelectorAll('.af-cam')].map((r) => {
+        const v = (f) => r.querySelector(`[data-f="${f}"]`).value.trim();
+        return { name: v('name'), vendor: v('vendor'), host: v('host'), channel: v('channel') || '1', template: v('template') };
+      }).filter((c) => c.vendor === 'timeonly' ? c.name : c.vendor === 'template' ? c.template : c.host);
       if (cams.some((c) => /@/.test(c.host) || /@/.test(c.template))) return toast('Логин и пароль камеры не вписывайте — их спросит плеер');
-      st.camOpen = true;
       const ok = await run({ action: 'settings', settings: {
         alerts: $('f-af-alerts').checked, payoutNoComment: $('f-af-payout').checked,
         discountPct: Number($('f-af-disc').value) || 15, cameras: cams,
       } });
-      if (ok) toast(`Сохранено${cams.length !== st.data.settings.cameras.length ? ' — часть камер не принята: проверьте адрес' : ''}`);
+      if (!ok) return;
+      const got = st.data.settings.cameras.length;
+      if (got < cams.length) toast(`Сохранено камер: ${got} из ${cams.length} — проверьте адрес или шаблон у остальных`);
+      else { st.camOpen = false; toast('Сохранено'); redraw(); }
     };
   }
   if (!st.data && !st.loading && !st.error) run();

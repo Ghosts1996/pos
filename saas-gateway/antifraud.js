@@ -50,52 +50,105 @@ function classify(a, cfg = DEFAULTS) {
   }
 }
 
-/** Ссылка RTSP на запись камеры с (at − 60 с) до (at + 120 с) по времени заведения. */
-function cameraLink(cam, atMs, tz = "Europe/Moscow") {
-  if (!cam || !cam.host) return "";
-  const host = String(cam.host).replace(/^rtsp:\/\//i, "").replace(/[/\s].*$/, "");
-  if (!/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(host)) return "";
-  const ch = Math.max(1, Math.min(64, Math.round(num(cam.channel) || 1)));
-  const local = (t) => {
-    const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-      .formatToParts(new Date(t)).map((x) => [x.type, x.value]));
-    return { y: p.year, m: p.month, d: p.day, h: p.hour, mi: p.minute, s: p.second };
-  };
-  const a = local(atMs - 60000);
-  const b = local(atMs + 120000);
-  const withPort = host.includes(":") ? host : `${host}:554`;
-  if (cam.vendor === "dahua") {
-    const f = (x) => `${x.y}_${x.m}_${x.d}_${x.h}_${x.mi}_${x.s}`;
-    return `rtsp://${withPort}/cam/playback?channel=${ch}&subtype=0&starttime=${f(a)}&endtime=${f(b)}`;
-  }
-  if (cam.vendor === "template" && typeof cam.template === "string") {
-    const f = (x) => `${x.y}${x.m}${x.d}T${x.h}${x.mi}${x.s}`;
-    const t = cam.template.slice(0, 300);
-    if (!/^rtsp:\/\//i.test(t) || /@/.test(t)) return "";
-    return t.replace(/\{start\}/g, f(a)).replace(/\{end\}/g, f(b)).replace(/\{channel\}/g, String(ch));
-  }
-  // Hikvision: время регистратора (местное) с буквой Z — так понимают его прошивки.
-  const f = (x) => `${x.y}${x.m}${x.d}T${x.h}${x.mi}${x.s}Z`;
-  return `rtsp://${withPort}/Streaming/tracks/${ch}01?starttime=${f(a)}&endtime=${f(b)}`;
+// ---------------------------------------------------------------- камеры
+//
+// Любая марка: у камеры хранится шаблон ссылки на запись (`pattern`) с
+// метками {start:формат} и {end:формат}; его одинаково заполняют сервер
+// (кабинет) и касса (lib/utils/camera_links.dart — те же форматы). Для
+// популярных регистраторов шаблон собирается сам из адреса и канала
+// (CAMERA_VENDORS), для любых других — свой шаблон (rtsp/http/https) из
+// инструкции регистратора, а если ссылки на запись у марки нет — «только
+// время»: касса и кабинет покажут камеру и точное время, запись ищут в
+// программе регистратора. Логин и пароль в адресе не храним.
+//
+// Форматы времени (местное время заведения): hik 20261204T202900Z,
+// dahua 2026_12_04_20_29_00, compact 20261204T202900, iso
+// 2026-12-04T20:29:00, unix (секунды UTC), ru 04.12.2026 20:29:00, date
+// 2026-12-04, time 20:29:00.
+
+const CAMERA_VENDORS = {
+  hikvision: { label: "Hikvision, HiWatch, Ezviz и совместимые", port: 554,
+    pattern: "rtsp://{host}/Streaming/tracks/{channel}01?starttime={start:hik}&endtime={end:hik}" },
+  dahua: { label: "Dahua, RVi, Imou, Amcrest, Lorex и совместимые", port: 554,
+    pattern: "rtsp://{host}/cam/playback?channel={channel}&subtype=0&starttime={start:dahua}&endtime={end:dahua}" },
+  uniview: { label: "Uniview (UNV) и совместимые", port: 554,
+    pattern: "rtsp://{host}/c{channel}/b{start:unix}/e{end:unix}/replay/" },
+  macroscop: { label: "Macroscop (сервер видеонаблюдения)", port: 8080,
+    pattern: "http://{host}/mobile?channelid={channel}&mode=archive&starttime={start:ru}&isForward=true" },
+  template: { label: "Другая марка — свой шаблон ссылки", port: 0, pattern: "" },
+  timeonly: { label: "Без ссылки — показывать только время", port: 0, pattern: "" },
+};
+const FORMATS = ["hik", "dahua", "compact", "iso", "unix", "ru", "date", "time"];
+
+function localParts(t, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return { y: p.year, m: p.month, d: p.day, h: p.hour === "24" ? "00" : p.hour, mi: p.minute, s: p.second };
 }
 
+/** Время в формате метки шаблона (местное время заведения). */
+function fmtTime(t, fmt, tz) {
+  if (fmt === "unix") return String(Math.floor(t / 1000)); // секунды UTC — пояс не нужен
+  const x = localParts(t, tz);
+  switch (fmt) {
+    case "dahua": return `${x.y}_${x.m}_${x.d}_${x.h}_${x.mi}_${x.s}`;
+    case "compact": return `${x.y}${x.m}${x.d}T${x.h}${x.mi}${x.s}`;
+    case "iso": return `${x.y}-${x.m}-${x.d}T${x.h}:${x.mi}:${x.s}`;
+    case "ru": return encodeURIComponent(`${x.d}.${x.m}.${x.y} ${x.h}:${x.mi}:${x.s}`);
+    case "date": return `${x.y}-${x.m}-${x.d}`;
+    case "time": return `${x.h}:${x.mi}:${x.s}`;
+    default: return `${x.y}${x.m}${x.d}T${x.h}${x.mi}${x.s}Z`; // hik
+  }
+}
+
+/** Заполнить шаблон: запись с минуты до события и две минуты после. */
+function fillPattern(pattern, atMs, tz = "Europe/Moscow") {
+  if (!pattern) return "";
+  return pattern.replace(/\{(start|end)(?::([a-z]+))?\}/g, (_, which, fmt) => fmtTime(which === "start" ? atMs - 60000 : atMs + 120000, FORMATS.includes(fmt) ? fmt : "compact", tz));
+}
+
+const HOST_RE = /^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/;
+
+/** Шаблон ссылки камеры: из марки, адреса и канала или свой. "" — только время. */
+function patternOf(c) {
+  const v = CAMERA_VENDORS[c.vendor] || CAMERA_VENDORS.hikvision;
+  if (c.vendor === "timeonly") return "";
+  if (c.vendor === "template") return c.template || "";
+  const host = c.host.includes(":") || !v.port ? c.host : `${c.host}:${v.port}`;
+  return v.pattern.replace("{host}", host).replace("{channel}", encodeURIComponent(c.channel));
+}
+
+function cameraLink(cam, atMs, tz = "Europe/Moscow") {
+  return fillPattern(cam && (cam.pattern || patternOf(cam)), atMs, tz);
+}
+
+/** Камеры из кабинета: без логина и пароля, только понятные адреса. */
 function cleanCameras(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
-  for (const c of list.slice(0, 16)) {
+  for (const c of list.slice(0, 32)) {
     if (!c || typeof c !== "object") continue;
-    const raw = String(c.host || "").trim();
-    if (/\s|\.\./.test(raw)) continue;
-    const host = raw.replace(/^rtsp:\/\//i, "").replace(/^[^@]*@/, "").replace(/\/.*$/, "");
-    if (!/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(host)) continue;
-    const vendor = ["hikvision", "dahua", "template"].includes(c.vendor) ? c.vendor : "hikvision";
+    const vendor = CAMERA_VENDORS[c.vendor] ? c.vendor : "hikvision";
+    const name = String(c.name || "Камера").replace(/[<>"]/g, "").trim().slice(0, 40) || "Камера";
+    let host = "";
     let template = "";
     if (vendor === "template") {
-      template = String(c.template || "").trim().slice(0, 300);
-      if (!/^rtsp:\/\//i.test(template) || /@/.test(template)) continue;
+      template = String(c.template || "").trim().slice(0, 400);
+      if (!/^(rtsp|rtsps|http|https):\/\/[^\s@/]+/i.test(template) || /[\s@<>"']/.test(template)) continue;
+      // Метки — только известные; лишние {…} не пропускаем.
+      const bad = (template.match(/\{[^}]*\}/g) || []).some((m) => !/^\{(start|end)(:(hik|dahua|compact|iso|unix|ru|date|time))?\}$/.test(m));
+      if (bad) continue;
+    } else if (vendor !== "timeonly") {
+      const raw = String(c.host || "").trim();
+      if (/\s|\.\./.test(raw)) continue;
+      host = raw.replace(/^[a-z]+:\/\//i, "").replace(/^[^@]*@/, "").replace(/\/.*$/, "");
+      if (!HOST_RE.test(host)) continue;
     }
-    out.push({ name: String(c.name || "Камера").replace(/[<>]/g, "").trim().slice(0, 40) || "Камера", host, vendor,
-      channel: Math.max(1, Math.min(64, Math.round(num(c.channel) || 1))), ...(template ? { template } : {}) });
+    const channel = String(c.channel == null ? "1" : c.channel).trim().slice(0, 64);
+    if (!/^[A-Za-z0-9{}-]{1,64}$/.test(channel)) continue;
+    const cam = { name, vendor, ...(host ? { host } : {}), channel, ...(template ? { template } : {}) };
+    cam.pattern = patternOf(cam);
+    out.push(cam);
   }
   return out;
 }
@@ -187,6 +240,7 @@ function createAntifraud(deps) {
       discountPct: Math.max(5, Math.min(100, Math.round(num(d.discountPct) || DEFAULTS.discountPct))),
       payoutNoComment: d.payoutNoComment !== false,
       cameras: cleanCameras(d.cameras),
+      vendors: Object.entries(CAMERA_VENDORS).map(([id, v]) => ({ id, label: v.label })),
     };
   }
 
@@ -214,7 +268,7 @@ function createAntifraud(deps) {
     const [cfg, tz, data] = await Promise.all([settingsOf(tid), tzOf(tid), load(tid, from)]);
     const res = analyze({ ...data, cfg, from, to: t + 1, tz });
     for (const i of res.incidents) {
-      i.cameras = cfg.cameras.map((c) => ({ name: c.name, url: cameraLink(c, i.at, tz) })).filter((c) => c.url);
+      i.cameras = cfg.cameras.map((c) => ({ name: c.name, url: cameraLink(c, i.at, tz) }));
     }
     return { days, tz, settings: cfg, ...res };
   }
@@ -266,6 +320,10 @@ function createAntifraud(deps) {
         payoutNoComment: s.payoutNoComment !== false,
         cameras: cleanCameras(s.cameras),
       }, { merge: true });
+      // Касса (журнал действий) открывает запись сама — ей нужен только шаблон.
+      await tenant(tid).collection("meta").doc("cameras").set({
+        cameras: cleanCameras(s.cameras).map((c) => ({ name: c.name, pattern: c.pattern })),
+      });
     } else if (action !== "summary") {
       throw new HttpError(400, "Неизвестное действие");
     }
@@ -276,4 +334,4 @@ function createAntifraud(deps) {
   return { handle, report, checkTenant, runAll, settingsOf };
 }
 
-module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, alertText, DEFAULTS };
+module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, fillPattern, patternOf, CAMERA_VENDORS, alertText, DEFAULTS };

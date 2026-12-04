@@ -14,6 +14,7 @@ import '../../services/people_directory.dart';
 import '../../widgets/ai_rich_text.dart';
 import '../../build_info.dart';
 import '../../widgets/empty_state_card.dart';
+import '../../widgets/camera_record_button.dart';
 
 /// Три ленты в одном экране:
 ///  • «Сводки ИИ» — что фоновые агенты нашли и предложили;
@@ -402,10 +403,15 @@ class _AuditTabState extends State<_AuditTab> {
                       '$voidInfo${kSaasMode ? _saasDetails(d, details) : ''}',
                       style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                     ),
-                    trailing: amount == 0
-                        ? null
-                        : Text(rub(amount),
-                            style: TextStyle(color: AppColors.textMuted)),
+                    trailing: kSaasMode
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (amount != 0) Text(rub(amount), style: TextStyle(color: AppColors.textMuted)),
+                            CameraRecordButton(at: date),
+                          ])
+                        : amount == 0
+                            ? null
+                            : Text(rub(amount),
+                                style: TextStyle(color: AppColors.textMuted)),
                   );
                 },
               );

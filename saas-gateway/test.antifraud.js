@@ -39,20 +39,31 @@ const t = store.collection("tenants").doc(TID);
   assert.equal(A.classify({ action: "timer_changed", details: { minutes: 30 } }), null, "добавили время — не подозрительно");
   assert.equal(A.classify({ action: "timer_changed", details: { minutes: -30 } }).kind, "timer");
 
-  // Камеры: ссылки на запись ±, пароль из адреса отрезается, чужое — отбрасывается.
+  // Камеры: любая марка — готовые шаблоны, свой шаблон, «только время»; пароль из адреса отрезается.
   const cams = A.cleanCameras([
     { name: "Касса", host: "rtsp://admin:pass@192.168.1.64", vendor: "hikvision", channel: 2 },
     { name: "Зал", host: "10.0.0.5:8554", vendor: "dahua", channel: 1 },
-    { name: "Своя", host: "nvr.local", vendor: "template", template: "rtsp://nvr.local/rec?ch={channel}&from={start}&to={end}" },
+    { name: "Бар", host: "192.168.1.70", vendor: "uniview", channel: 3 },
+    { name: "Сервер", host: "192.168.1.10", vendor: "macroscop", channel: "3f2a-9b" },
+    { name: "Своя", vendor: "template", template: "http://nvr.local:81/playback?cam=5&from={start:iso}&to={end:iso}" },
+    { name: "Старая", vendor: "timeonly" },
     { name: "Плохая", host: "evil host/../", vendor: "hikvision" },
-    { name: "С паролем в шаблоне", host: "x.local", vendor: "template", template: "rtsp://u:p@x.local/{start}" },
+    { name: "С паролем в шаблоне", vendor: "template", template: "rtsp://u:p@x.local/{start}" },
+    { name: "Чужая метка", vendor: "template", template: "rtsp://x.local/{cmd}" },
+    { name: "Не тот протокол", vendor: "template", template: "javascript:alert(1)//{start}" },
   ]);
-  assert.equal(cams.length, 3);
+  assert.deepEqual(cams.map((c) => c.name), ["Касса", "Зал", "Бар", "Сервер", "Своя", "Старая"]);
   assert.equal(cams[0].host, "192.168.1.64", "логин и пароль не храним");
   const at = Date.UTC(2026, 11, 4, 17, 30, 0); // 20:30 по Москве
-  assert.equal(A.cameraLink(cams[0], at, "Europe/Moscow"), "rtsp://192.168.1.64:554/Streaming/tracks/201?starttime=20261204T202900Z&endtime=20261204T203200Z");
-  assert.equal(A.cameraLink(cams[1], at, "Europe/Moscow"), "rtsp://10.0.0.5:8554/cam/playback?channel=1&subtype=0&starttime=2026_12_04_20_29_00&endtime=2026_12_04_20_32_00");
-  assert.equal(A.cameraLink(cams[2], at, "Europe/Moscow"), "rtsp://nvr.local/rec?ch=1&from=20261204T202900&to=20261204T203200");
+  const link = (k) => A.cameraLink(cams[k], at, "Europe/Moscow");
+  assert.equal(link(0), "rtsp://192.168.1.64:554/Streaming/tracks/201?starttime=20261204T202900Z&endtime=20261204T203200Z");
+  assert.equal(link(1), "rtsp://10.0.0.5:8554/cam/playback?channel=1&subtype=0&starttime=2026_12_04_20_29_00&endtime=2026_12_04_20_32_00");
+  assert.equal(link(2), `rtsp://192.168.1.70:554/c3/b${(at - 60000) / 1000}/e${(at + 120000) / 1000}/replay/`);
+  assert.equal(link(3), "http://192.168.1.10:8080/mobile?channelid=3f2a-9b&mode=archive&starttime=04.12.2026%2020%3A29%3A00&isForward=true");
+  assert.equal(link(4), "http://nvr.local:81/playback?cam=5&from=2026-12-04T20:29:00&to=2026-12-04T20:32:00");
+  assert.equal(link(5), "", "только время — без ссылки");
+  // Тот же образец проверяет касса (test/camera_links_test.dart) — форматы должны совпадать.
+  assert.equal(A.fillPattern("x/{start:ru}/{end:date}/{start:time}/{start}", at, "Europe/Moscow"), "x/04.12.2026%2020%3A29%3A00/2026-12-04/20:29:00/20261204T202900");
 
   // Данные заведения
   await t.set({ name: "Кафе", status: "active", timezone: "Europe/Moscow" });
@@ -86,6 +97,7 @@ const t = store.collection("tenants").doc(TID);
   r = await call("owner", { action: "settings", days: 7, settings: { alerts: true, discountPct: 15, cameras: [{ name: "Касса", host: "192.168.1.64", vendor: "hikvision", channel: 1 }] } });
   assert.equal(r.body.settings.cameras.length, 1);
   assert.match(r.body.incidents[0].cameras[0].url, /^rtsp:\/\/192\.168\.1\.64:554\/Streaming\/tracks\/101\?starttime=/);
+  assert.deepEqual((await t.collection("meta").doc("cameras").get()).data(), { cameras: [{ name: "Касса", pattern: "rtsp://192.168.1.64:554/Streaming/tracks/101?starttime={start:hik}&endtime={end:hik}" }] }, "касса получает только шаблон");
   r = await call("owner", { days: 30 });
   assert.equal(r.body.incidents.length, 8, "за 30 дней — и старая отмена");
 

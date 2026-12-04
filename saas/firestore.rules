@@ -955,6 +955,13 @@ service cloud.firestore {
     // Кто сейчас на смене — имена, должности и ссылки для чаевых. Гость
     // выбирает из них, кому оставить чаевые; сотрудников и смены целиком
     // (PIN, ставки) он по-прежнему не видит. Ведёт касса.
+    // Камеры заведения для журнала действий кассы: только название и шаблон
+    // ссылки на запись (без логинов и паролей). Пишет только сервер — из
+    // кабинета владельца (antifraud.js); касса и сотрудники читают.
+    match /tenants/{tenantId}/meta/cameras {
+      allow read: if isStaff(tenantId);
+      allow write: if false;
+    }
     match /tenants/{tenantId}/meta/tipsTeam {
       allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
       allow write: if isStaff(tenantId);
