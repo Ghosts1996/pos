@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/screens/pin_lock_screen.dart';
 import 'package:hookah_pos/services/app_lock.dart';
+import 'package:hookah_pos/services/pin_guard.dart';
 import 'package:hookah_pos/utils/constants.dart';
 
 final _anya = Employee(
@@ -16,7 +18,12 @@ final _anya = Employee(
 void main() {
   final lock = AppLock.instance;
 
-  setUp(lock.signedOut);
+  setUp(() {
+    lock.signedOut();
+    // Счётчик неверных PIN (PinGuard) живёт в памяти устройства.
+    SharedPreferences.setMockInitialValues({});
+    PinGuard.instance.resetForTest();
+  });
 
   group('PIN после закрытия и сворачивания кассы', () {
     testWidgets('свернули кассу — при возвращении ввод PIN того, кто работал', (tester) async {

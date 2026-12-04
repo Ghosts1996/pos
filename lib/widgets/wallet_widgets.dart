@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +7,7 @@ import '../models/client_models.dart';
 import '../services/app_lock.dart';
 import '../services/app_scope.dart';
 import '../services/firestore_service.dart';
+import '../services/pin_guard.dart';
 import '../services/wallet_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
@@ -360,11 +363,20 @@ Future<String?> confirmAdminForDebt(BuildContext context) async {
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setLocal) {
         Future<void> check() async {
-          final admin = await FirestoreService().findByPin(pin.text.trim()).catchError((_) => null);
-          if (admin == null || admin.role != 'admin') {
-            setLocal(() => error = 'Это не PIN администратора');
+          final wait = await PinGuard.instance.remaining();
+          if (wait > Duration.zero) {
+            setLocal(() => error = 'Слишком много неверных PIN — подождите ${PinGuard.waitText(wait)}');
             return;
           }
+          final admin = await FirestoreService().findByPin(pin.text.trim()).catchError((_) => null);
+          if (admin == null || admin.role != 'admin') {
+            final lock = await PinGuard.instance.failed('admin');
+            setLocal(() => error = lock > Duration.zero
+                ? 'Это не PIN администратора. Подождите ${PinGuard.waitText(lock)}'
+                : 'Это не PIN администратора');
+            return;
+          }
+          unawaited(PinGuard.instance.succeeded());
           if (ctx.mounted) Navigator.pop(ctx, admin.name);
         }
 

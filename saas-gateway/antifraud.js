@@ -43,6 +43,11 @@ function classify(a, cfg = DEFAULTS) {
     }
     case "check_reopened":
       return { kind: "reopen", label: "Чек открыт заново", weight: 2, note: String(d.reason || "") };
+    case "pin_bruteforce": {
+      // Касса (lib/services/pin_guard.dart): 5+ неверных PIN подряд на устройстве.
+      const where = { login: "вход в кассу", lock: "разблокировка", admin: "подтверждение администратором" }[d.where] || "касса";
+      return { kind: "pin", label: "Подбор PIN-кода", weight: 3, note: `${num(d.fails)} неверных подряд · ${where}` };
+    }
     case "timer_changed":
       return num(d.minutes) < 0 ? { kind: "timer", label: "Время стола уменьшено", weight: 2, note: `${d.minutes} мин` } : null;
     default:

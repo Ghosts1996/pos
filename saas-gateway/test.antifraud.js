@@ -38,6 +38,9 @@ const t = store.collection("tenants").doc(TID);
   assert.equal(A.classify({ action: "order_item_voided", details: { approvedBy: "staff:a" } }).weight, 1);
   assert.equal(A.classify({ action: "timer_changed", details: { minutes: 30 } }), null, "добавили время — не подозрительно");
   assert.equal(A.classify({ action: "timer_changed", details: { minutes: -30 } }).kind, "timer");
+  const pinc = A.classify({ action: "pin_bruteforce", details: { fails: 7, where: "login" } });
+  assert.deepEqual([pinc.kind, pinc.weight], ["pin", 3], "подбор PIN — важное, в бот");
+  assert.match(pinc.note, /7 неверных подряд · вход в кассу/);
 
   // Камеры: любая марка — готовые шаблоны, свой шаблон, «только время»; пароль из адреса отрезается.
   const cams = A.cleanCameras([

@@ -9,6 +9,7 @@ import '../services/app_scope.dart';
 import '../theme/app_colors.dart';
 import '../services/demo_gate.dart';
 import '../services/firestore_service.dart';
+import '../services/pin_guard.dart';
 import '../services/staff_session_store.dart';
 import '../utils/constants.dart';
 import '../theme/app_theme.dart';
@@ -61,6 +62,17 @@ class _PinLockScreenState extends State<PinLockScreen> {
 
   Future<void> _check() async {
     final pin = _pin;
+    // SaaS: много неверных PIN подряд — пауза (защита от подбора, PinGuard).
+    final wait = await PinGuard.instance.remaining();
+    if (!mounted) return;
+    if (wait > Duration.zero) {
+      setState(() {
+        _pin = '';
+        _errorTick++;
+        _error = 'Слишком много неверных PIN подряд — подождите ${PinGuard.waitText(wait)}';
+      });
+      return;
+    }
     String? hash;
     Future<bool> matches(Employee e) async {
       if (e.pinHash.isEmpty) return e.pinCode.isNotEmpty && e.pinCode == pin;
@@ -80,14 +92,17 @@ class _PinLockScreenState extends State<PinLockScreen> {
       if (!mounted) return;
     }
     if (ok) {
+      unawaited(PinGuard.instance.succeeded());
       AppLock.instance.signedIn(fresh ?? _employee);
       return;
     }
+    final lock = await PinGuard.instance.failed('lock');
+    if (!mounted) return;
     setState(() {
       _checking = false;
       _pin = '';
       _errorTick++;
-      _error = 'Неверный PIN-код';
+      _error = PinGuard.failText(lock);
     });
   }
 

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../build_info.dart';
 import '../models/employee.dart';
+import '../services/pin_guard.dart';
 import '../services/app_lock.dart';
 import '../services/app_scope.dart';
 import '../services/demo_gate.dart';
@@ -232,6 +233,17 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (_pin.length < _requiredPinLength || _loading) return;
+    // SaaS: много неверных PIN подряд — пауза (защита от подбора, PinGuard).
+    final wait = await PinGuard.instance.remaining();
+    if (!mounted) return;
+    if (wait > Duration.zero) {
+      setState(() {
+        _error = 'Слишком много неверных PIN подряд — подождите ${PinGuard.waitText(wait)}';
+        _pin = '';
+        _errorTick++;
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -269,13 +281,16 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     setState(() => _loading = false);
     if (employee == null) {
+      final lock = await PinGuard.instance.failed('login');
+      if (!mounted) return;
       setState(() {
-        _error = 'Неверный PIN-код';
+        _error = PinGuard.failText(lock);
         _pin = '';
         _errorTick++;
       });
       return;
     }
+    unawaited(PinGuard.instance.succeeded());
     final loggedInEmployee = employee;
     // Для чего это устройство — видно владельцу в списке устройств.
     unawaited(StaffDeviceService().reportUsage(loggedInEmployee.role == AppConstants.roleAdmin
