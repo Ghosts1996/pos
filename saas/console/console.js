@@ -3508,6 +3508,33 @@ async function checkPassword(password) {
   }
 }
 
+/** Сбой отрисовки в открытом кабинете — строкой в журнал сервера (как heal.js),
+ *  один раз на текст за страницу: видно до жалобы, что и где упало. */
+const reportedUiErrors = new Set();
+function reportUiError(where, err) {
+  try {
+    const msg = `${where}: ${(err && (err.message || err)) || 'ошибка'}`.slice(0, 280);
+    console.error(where, err);
+    if (reportedUiErrors.has(msg) || reportedUiErrors.size > 20) return;
+    reportedUiErrors.add(msg);
+    const at = String((err && err.stack) || '').split('\n').slice(1, 2).join('').trim().slice(0, 120);
+    const body = JSON.stringify({ kind: 'error', message: at ? `${msg} @ ${at}` : msg,
+      page: location.hostname + location.pathname + (location.hash || '').split('?')[0].slice(0, 40), sinceStartMs: Math.round(performance.now()) });
+    if (navigator.sendBeacon) navigator.sendBeacon(`${SAAS_GATEWAY_URL}/clientError`, body);
+  } catch (_) { /* без отчёта — не страшно */ }
+}
+
+/** Раздел не нарисовался — карточка вместо «замёрзшего» экрана. */
+function sectionErrorHtml(err) {
+  return `<div class="card" role="alert" style="margin-top:8px">
+    <b>Этот раздел сейчас не открылся</b>
+    <p class="small muted" style="margin:6px 0 12px">Остальные разделы работают — выберите их в меню. Мы уже получили отчёт об ошибке.
+    Помогает обновить страницу.</p>
+    <p class="small muted" style="margin:0 0 12px;word-break:break-word">${esc(String((err && err.message) || err || '')).slice(0, 200)}</p>
+    <button type="button" class="btn btn-primary" style="width:auto" onclick="location.reload()">Обновить страницу</button>
+  </div>`;
+}
+
 function clearScreen() {
   delete screenEl().dataset.screenKey;
   state.screenSubs.forEach((off) => { try { off(); } catch (_) {} });
@@ -8700,7 +8727,7 @@ function watchDashboardData(tenantId) {
           </div>
         ` : ''}
       </div>
-      ${canManage ? `<div id="f-af-box">${antifraudBoxHtml(tenantId, employees || [])}</div>` : ''}
+      ${canManage ? `<div id="f-af-box">${antifraudBoxHtml(tenantId, employees || [], empName)}</div>` : ''}
     `;
 
     const memberSince = (() => {
@@ -9382,7 +9409,16 @@ function watchDashboardData(tenantId) {
       faq: faqHtml, support: supportHtml, import: importHtml, stock: stockHtml, guests: () => guestsTabHtml(tenantId),
       delivery: () => deliveryTabHtml(tenantId),
     };
-    renderKeepingInputs(body, (TAB_RENDERERS[activeTab] || overviewHtml)() + dashboardNavHtml(activeTab, daysLeft !== null, tenant.name, tenant.chainId));
+    // Упала одна карточка раздела — показываем это в разделе, а не оставляем
+    // прежний экран: иначе меню закрывается, а раздел «не переключается».
+    let sectionHtml;
+    try {
+      sectionHtml = (TAB_RENDERERS[activeTab] || overviewHtml)();
+    } catch (err) {
+      reportUiError(`кабинет, раздел ${activeTab}`, err);
+      sectionHtml = sectionErrorHtml(err);
+    }
+    renderKeepingInputs(body, sectionHtml + dashboardNavHtml(activeTab, daysLeft !== null, tenant.name, tenant.chainId));
     // В кабинете кнопки чата нет: у него есть раздел «Поддержка».
     setSupportChat({ mode: 'hidden' });
 
@@ -11056,14 +11092,18 @@ function monthStartIn(ym, tz) {
 const afState = new Map(); // tenantId → { days, data, error, loading, camOpen }
 const AF_KIND_LABEL = { nopay: 'Без оплаты', refund: 'Возвраты', void: 'Отмены', removed: 'Удаления', discount: 'Скидки', reopen: 'Открыт заново', timer: 'Время стола', payout: 'Выплаты', shortage: 'Недостача' };
 
-function afWhoName(who, employees) {
+/** Кто сделал: «staff:<id>» → имя сотрудника кассы. nameOf — empName кабинета
+ *  (имена из справочника в РФ); функция вне кабинета его не видит, поэтому
+ *  передаётся явно (04.12.2026: без этого «Команда» падала и не открывалась). */
+function afWhoName(who, employees, nameOf) {
   if (!who) return 'Не указан';
   if (!who.startsWith('staff:')) return who === '—' ? 'Не указан' : who;
   const e = (employees || []).find((x) => x.id === who.slice(6));
-  return (e && empName(e)) || 'Сотрудник';
+  const name = e ? (typeof nameOf === 'function' ? nameOf(e) : String(e.name || '')) : '';
+  return name || 'Сотрудник';
 }
 
-function antifraudBoxHtml(tenantId, employees) {
+function antifraudBoxHtml(tenantId, employees, nameOf) {
   const st = afState.get(tenantId) || { days: 7 };
   const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
   const pick = `<div class="af-seg" role="tablist">${[[1, 'Сутки'], [7, '7 дней'], [30, '30 дней']].map(([d, l]) =>
@@ -11090,14 +11130,14 @@ function antifraudBoxHtml(tenantId, employees) {
     ${!d.incidents.length ? '<p class="small muted" style="margin:10px 0 0">За этот период подозрительного нет.</p>' : `
     <div class="af-people">${people.map((p) => `<div class="af-person">
         <span class="af-score${p.score >= 10 ? ' hi' : p.score >= 5 ? ' mid' : ''}" title="Сумма «весов» событий">${p.score}</span>
-        <span class="af-pname"><b>${esc(afWhoName(p.who, employees))}</b><small class="muted">${Object.entries(p.kinds).map(([k, n]) => `${esc(AF_KIND_LABEL[k] || k)} ${n}`).join(' · ')}</small></span>
+        <span class="af-pname"><b>${esc(afWhoName(p.who, employees, nameOf))}</b><small class="muted">${Object.entries(p.kinds).map(([k, n]) => `${esc(AF_KIND_LABEL[k] || k)} ${n}`).join(' · ')}</small></span>
         <span class="num small muted">${p.amount ? rub(p.amount) : ''}</span></div>`).join('')}
       ${d.people.length > 3 ? `<button type="button" class="btn-link small" id="f-af-people" style="width:auto">${st.allPeople ? 'Свернуть' : `Все сотрудники · ${d.people.length}`}</button>` : ''}
     </div>
     <ul class="af-list">${shown.map((i) => `<li class="${i.weight >= 3 ? 'hi' : ''}">
       <span class="num af-time">${hm(i.at)}</span>
       <span class="af-what"><b>${esc(i.label)}</b>${i.repeat ? ` <span class="af-tag">${i.repeat}-й за день</span>` : ''}
-        <small class="muted">${[afWhoName(i.who, employees), i.table, i.note].filter(Boolean).map(esc).join(' · ')}</small></span>
+        <small class="muted">${[afWhoName(i.who, employees, nameOf), i.table, i.note].filter(Boolean).map(esc).join(' · ')}</small></span>
       <span class="af-right"><b class="num">${i.amount ? rub(i.amount) : ''}</b>
         ${(i.cameras || []).length ? `<button type="button" class="af-cam-btn" data-af-ev="${d.incidents.indexOf(i)}" title="Запись с камеры" aria-label="Запись с камеры"><svg class="li" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/></svg></button>` : ''}</span>
     </li>`).join('')}</ul>
