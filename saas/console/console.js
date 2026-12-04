@@ -3215,7 +3215,10 @@ function bindAttachPicker({ button, input, pasteInto, list, redraw }) {
 // Текст объявления: ссылки кликабельны, переносы строк сохраняются
 // (white-space: pre-line у контейнера). Ссылку ищем в исходном тексте и
 // экранируем по частям — иначе «->» сразу за адресом попадал бы в ссылку.
-const LINK_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'«»]+[^\s<>"'«».,;:!?)\]]/gi;
+// Ссылки: с https:// или www., а ещё адреса без них — «tooken.club/register?ref=…»,
+// «zalpos.ru» (известные доменные зоны; почта «x@mail.ru» ссылкой не становится).
+const LINK_TLDS = 'ru|su|рф|com|net|org|club|io|me|app|pro|online|site|shop|store|info|biz|dev|tech|ai|cloud|space|xyz|tv|by|kz|uz|am|ge';
+const LINK_RE = new RegExp(`\\b(?:https?:\\/\\/|www\\.)[^\\s<>"'«»]+[^\\s<>"'«».,;:!?)\\]]|(?<![@\\w.\\/-])(?:[a-zа-яё0-9](?:[a-zа-яё0-9-]{0,61}[a-zа-яё0-9])?\\.)+(?:${LINK_TLDS})(?![a-zа-яё0-9-])(?:\\/[^\\s<>"'«»]*[^\\s<>"'«».,;:!?)\\]])?`, 'gi');
 /** Текст с переносами и ссылками; bold — **жирное** из ответов поддержки. */
 function richText(text, { bold = false } = {}) {
   const raw = String(text ?? '');
