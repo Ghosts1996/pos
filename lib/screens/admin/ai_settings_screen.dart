@@ -8,6 +8,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
+import '../../widgets/save_bar.dart';
 
 /// Админский экран подключения ИИ: провайдер (Tooken Club, DarkAPI,
 /// Google Gemini или свой шлюз), ключи, модели, резервный провайдер,
@@ -192,6 +193,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Настройки ИИ')),
+      bottomNavigationBar: kSaasMode ? SaveBar(onPressed: _save, saving: _saving) : null,
       body: CenteredBody(
         maxWidth: Breakpoints.form,
         child: ListView(
@@ -521,12 +523,13 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             _section('Расход токенов'),
             _usage(),
             const SizedBox(height: 24),
-            FilledButton(
-              onPressed: _saving ? null : _save,
-              child: _saving
-                  ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Сохранить'),
-            ),
+            if (!kSaasMode)
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('Сохранить'),
+              ),
             const SizedBox(height: 32),
           ],
         ),

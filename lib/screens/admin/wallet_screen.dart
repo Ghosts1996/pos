@@ -8,6 +8,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
+import '../../widgets/save_bar.dart';
 import '../../widgets/wallet_widgets.dart';
 
 /// Админ → «Депозиты и долги» (только SaaS): должники, депозиты гостей,
@@ -398,10 +399,17 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    return Column(children: [
+      Expanded(child: _list()),
+      SaveBar(onPressed: _save, saving: _saving),
+    ]);
+  }
+
+  Widget _list() {
     return CenteredBody(
       maxWidth: Breakpoints.form,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
           _group('Депозит гостя', [
             _switch('Депозиты гостей', 'Гость вносит деньги заранее и платит ими счёт. Касса пробивает чек «аванс».', _deposits,
@@ -475,11 +483,6 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(_error!, style: TextStyle(color: AppColors.danger)),
             ),
-          FilledButton(
-            onPressed: _saving ? null : _save,
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-            child: Text(_saving ? 'Сохраняем…' : 'Сохранить'),
-          ),
         ],
       ),
     );

@@ -10,6 +10,7 @@ import '../../models/session_model.dart';
 import '../../services/audit_log_service.dart';
 import '../../services/firestore_service.dart';
 import '../../services/printer_service.dart';
+import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/delivery_order_card.dart';
 import '../../widgets/move_table_picker.dart';
 import '../../models/reservation_model.dart';
@@ -735,7 +736,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       groups.putIfAbsent(target.$2, () => (target.$1, <KitchenSlip>[])).$2.add(slip);
     }
     if (groups.isEmpty) {
-      if (!auto) _showError('Принтер не подключён. Подключите его в «Интеграциях» — Bluetooth или Wi‑Fi.');
+      if (!auto) {
+        if (kSaasMode) {
+          showPrinterIssue(context, 'Принтер кухни не подключён', detail: 'Админ → «Интеграции» → принтеры цехов');
+        } else {
+          _showError('Принтер не подключён. Подключите его в «Интеграциях» — Bluetooth или Wi‑Fi.');
+        }
+      }
       return;
     }
     setState(() => _sending = true);
@@ -762,7 +769,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       final text = failed.isEmpty
           ? 'Бегунок напечатан: $ok'
           : '${ok.isEmpty ? '' : 'Напечатано: $ok. '}Не напечаталось: ${failed.join(', ')} — нажмите «На кухню» ещё раз.';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      if (kSaasMode && failed.isNotEmpty) {
+        showPrinterIssue(context, 'Не напечаталось: ${failed.join(', ')}', detail: 'Нажмите «На кухню» ещё раз');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      }
     }
   }
 
@@ -770,7 +781,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   Future<void> _printPrecheck(SessionModel session) async {
     final printer = activeReceiptPrinter;
     if (printer == null) {
-      _showError('Чековый принтер не подключён. Подключите его в «Интеграциях» — Bluetooth или Wi‑Fi.');
+      if (kSaasMode) {
+        showPrinterIssue(context, 'Чековый принтер не подключён', detail: 'Админ → «Интеграции» → «Чековый принтер»');
+      } else {
+        _showError('Чековый принтер не подключён. Подключите его в «Интеграциях» — Bluetooth или Wi‑Fi.');
+      }
       return;
     }
     if (session.orderItems.isEmpty) {
@@ -795,7 +810,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       ));
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Предчек напечатан')));
     } catch (e) {
-      _showError('Не удалось напечатать предчек: ${humanError(e, lower: true)}');
+      if (!mounted) return;
+      if (kSaasMode) {
+        showPrinterIssue(context, 'Предчек не напечатался', detail: humanError(e));
+      } else {
+        _showError('Не удалось напечатать предчек: ${humanError(e, lower: true)}');
+      }
     }
   }
 

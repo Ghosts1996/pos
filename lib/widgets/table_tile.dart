@@ -123,12 +123,19 @@ class TableTile extends StatelessWidget {
     final busy = state.isBusy;
     final loud = state == TableState.overdue || hasCall;
 
+    // SaaS: длинное название («Барная стойка 3», «VIP-комната») — в две
+    // строки чуть мельче, а не обрезанное многоточием.
+    final longName = kSaasMode && table.name.trim().length > 9;
     final lines = <Widget>[
       Text(table.name,
-          maxLines: 1,
+          maxLines: kSaasMode ? 2 : 1,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 16)),
+          style: TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w700,
+              fontSize: longName ? 14 : 16,
+              height: kSaasMode ? 1.12 : null)),
     ];
     if (busy && guestTag != null && guestTag!.isNotEmpty) {
       lines.add(Text(guestTag!,

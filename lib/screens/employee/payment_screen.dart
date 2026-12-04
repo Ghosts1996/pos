@@ -29,6 +29,7 @@ import '../../utils/promo_policy.dart';
 import '../../utils/constants.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/referral_service.dart';
+import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/bonus_redeem_panel.dart';
 import '../../models/client_models.dart';
 import '../../services/wallet_service.dart';
@@ -853,10 +854,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           // задерживать фискальный чек — ждём не дольше 20 секунд.
           await _printOnThermalPrinter().timeout(const Duration(seconds: 20), onTimeout: () {
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                content: Text('Принтер не ответил за 20 секунд — счёт закрыт. Проверьте принтер: бумагу, питание и связь'),
-                duration: Duration(seconds: 8),
-              ));
+              showPrinterIssue(context, 'Принтер не ответил — счёт закрыт', detail: 'Проверьте бумагу, питание и связь');
             }
           });
         } else {
@@ -895,9 +893,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final printer = activeReceiptPrinter;
     if (printer == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Принтер не настроен — выберите его в Настройках → Интеграции'),
-        ));
+        if (kSaasMode) {
+          showPrinterIssue(context, 'Принтер не настроен', detail: 'Админ → «Интеграции» → «Чековый принтер»');
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Принтер не настроен — выберите его в Настройках → Интеграции'),
+          ));
+        }
       }
       return;
     }
@@ -975,8 +977,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Не удалось напечатать чек: ${humanError(e, lower: true)}')));
+        if (kSaasMode) {
+          showPrinterIssue(context, 'Чек не напечатался', detail: humanError(e));
+        } else {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('Не удалось напечатать чек: ${humanError(e, lower: true)}')));
+        }
       }
     }
   }

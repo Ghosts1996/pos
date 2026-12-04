@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../widgets/empty_state_card.dart';
+import '../../build_info.dart';
 import 'package:flutter/services.dart';
 import '../../models/employee.dart';
 import '../../models/inventory_models.dart';
@@ -69,8 +71,12 @@ class InventoryScreen extends StatelessWidget {
               onPressed: () => _showOrderList(context),
             ),
           ],
-          bottom: const TabBar(
-            tabs: [
+          bottom: TabBar(
+            // SaaS: компактнее — «Инвентаризация» целиком на телефоне 360 px.
+            labelPadding: kSaasMode ? const EdgeInsets.symmetric(horizontal: 6) : null,
+            labelStyle: kSaasMode ? const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, letterSpacing: -0.1) : null,
+            unselectedLabelStyle: kSaasMode ? const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, letterSpacing: -0.1) : null,
+            tabs: const [
               Tab(text: 'Остатки'),
               Tab(text: 'Рецепты'),
               Tab(text: 'Инвентаризация'),
@@ -121,6 +127,13 @@ class _StockTabState extends State<_StockTab> {
           builder: (context, snap) {
             if (!snap.hasData) return const Center(child: CircularProgressIndicator());
             final all = snap.data!;
+            if (all.isEmpty && kSaasMode) {
+              return const EmptyStateCard(
+                icon: Icons.inventory_2_outlined,
+                title: 'На складе пока пусто',
+                text: 'Нажмите «+», чтобы добавить первую позицию, или проведите приход по накладной в кабинете.',
+              );
+            }
             if (all.isEmpty) {
               return Center(
                 child: Padding(

@@ -14,6 +14,7 @@ import '../../services/signals/relay_client.dart';
 import '../../services/signals/signal_settings.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
+import '../../widgets/save_bar.dart';
 
 /// «Звонки и сигналы»: громкий сигнал кухни, вибрация официанту и на
 /// часы, Wi‑Fi реле со звонком или лампой, зуммер принтера и сигналы
@@ -98,7 +99,8 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
       },
       child: Scaffold(
         appBar: AppBar(title: const Text('Звонки и сигналы')),
-        floatingActionButton: _dirty
+        bottomNavigationBar: kSaasMode && _dirty ? SaveBar(onPressed: _save, saving: _saving) : null,
+        floatingActionButton: _dirty && !kSaasMode
             ? FloatingActionButton.extended(
                 onPressed: _saving ? null : _save,
                 icon: _saving
@@ -434,13 +436,39 @@ class _Section extends StatelessWidget {
   static Widget _material(Widget child) => kSaasMode ? Material(type: MaterialType.transparency, child: child) : child;
 }
 
-class _Hint extends StatelessWidget {
+class _Hint extends StatefulWidget {
   final String text;
   const _Hint(this.text);
 
   @override
-  Widget build(BuildContext context) =>
-      Text(text, style: TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4));
+  State<_Hint> createState() => _HintState();
+}
+
+/// SaaS: длинное пояснение — первое предложение и «Подробнее ↓»; полный
+/// текст по нажатию. Экран не превращается в стену текста.
+class _HintState extends State<_Hint> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4);
+    final text = widget.text;
+    final cut = text.indexOf('. ');
+    if (!kSaasMode || text.length <= 140 || cut < 0 || cut > 160) return Text(text, style: style);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _open = !_open),
+      child: Text.rich(
+        TextSpan(style: style, children: [
+          TextSpan(text: _open ? text : text.substring(0, cut + 1)),
+          TextSpan(
+            text: _open ? '  Свернуть ↑' : '  Подробнее ↓',
+            style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
+          ),
+        ]),
+      ),
+    );
+  }
 }
 
 class _RelayEdit {

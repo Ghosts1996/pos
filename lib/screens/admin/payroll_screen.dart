@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../build_info.dart';
 import '../../models/employee.dart';
 import '../../models/payroll_adjustment.dart';
 import '../../services/payroll_item_bonus.dart';
@@ -348,7 +349,23 @@ class _PayrollScreenState extends State<PayrollScreen> {
       color: Theme.of(context).colorScheme.primaryContainer,
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Row(
+        child: kSaasMode
+            // SaaS: даты и часы — одной строкой через точку, сумма — отдельной
+            // строкой крупно (на телефоне она обрезалась справа).
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_fmtDay(_rangeStart)} – ${_fmtDay(_rangeEnd.subtract(const Duration(days: 1)))} • ${_hours(totalHours)} ч',
+                    style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Осталось выдать: ${_rub(totalPay)}',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 16, fontFeatures: [FontFeature.tabularFigures()])),
+                ],
+              )
+            : Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text('${_fmtDay(_rangeStart)} – ${_fmtDay(_rangeEnd.subtract(const Duration(days: 1)))}'),

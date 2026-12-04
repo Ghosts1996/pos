@@ -11,6 +11,8 @@ import '../../utils/reopen_check.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/adaptive.dart';
+import '../../build_info.dart';
+import '../../widgets/empty_state_card.dart';
 
 enum _Period { today, week, month, custom }
 
@@ -386,6 +388,23 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                   }
                   final sessions = snap.data ?? [];
                   if (sessions.isEmpty) {
+                    if (kSaasMode) {
+                      final today = _period == _Period.today;
+                      return EmptyStateCard(
+                        icon: Icons.receipt_long_outlined,
+                        title: today ? 'Сегодня закрытых чеков пока нет' : 'За этот период закрытых чеков нет',
+                        text: today ? 'Закрытые счета появятся здесь сразу после оплаты.' : 'Попробуйте период побольше.',
+                        actionLabel: _period == _Period.today
+                            ? 'Показать за 7 дней'
+                            : _period == _Period.week
+                                ? 'Показать за 30 дней'
+                                : null,
+                        onAction: () {
+                          setState(() => _period = _period == _Period.today ? _Period.week : _Period.month);
+                          _load();
+                        },
+                      );
+                    }
                     return const Center(child: Text('За этот период закрытых чеков нет'));
                   }
                   return RefreshIndicator(

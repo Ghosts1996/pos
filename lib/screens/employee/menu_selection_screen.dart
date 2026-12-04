@@ -546,7 +546,7 @@ class _MenuItemCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: _MenuImage(url: item.imageUrl, icon: Icons.fastfood_outlined)),
+            Expanded(child: _MenuImage(url: item.imageUrl, icon: Icons.fastfood_outlined, label: item.name)),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
               child: Text(
@@ -639,11 +639,11 @@ class _SearchResultsList extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           child: ListTile(
             leading: SizedBox(
-              width: 48,
-              height: 48,
+              width: kSaasMode ? 44 : 48,
+              height: kSaasMode ? 44 : 48,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: _MenuImage(url: item.imageUrl, icon: Icons.fastfood_outlined),
+                borderRadius: BorderRadius.circular(kSaasMode ? 10 : 8),
+                child: _MenuImage(url: item.imageUrl, icon: Icons.fastfood_outlined, label: item.name),
               ),
             ),
             title: Text(item.name),
@@ -663,7 +663,9 @@ class _SearchResultsList extends StatelessWidget {
 class _MenuImage extends StatelessWidget {
   final String url;
   final IconData icon;
-  const _MenuImage({required this.url, required this.icon});
+  /// SaaS: первая буква названия на латунной подложке вместо серой плашки.
+  final String? label;
+  const _MenuImage({required this.url, required this.icon, this.label});
 
   @override
   Widget build(BuildContext context) {
@@ -705,6 +707,35 @@ class _MenuImage extends StatelessWidget {
   }
 
   Widget _placeholder() {
+    if (kSaasMode) {
+      final name = (label ?? '').trim();
+      final letter = name.isEmpty ? '' : name.characters.first.toUpperCase();
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [AppColors.primary.withValues(alpha: 0.22), AppColors.primary.withValues(alpha: 0.07)],
+          ),
+        ),
+        child: Center(
+          child: letter.isEmpty
+              ? Icon(icon, color: AppColors.primary.withValues(alpha: 0.75), size: 22)
+              : LayoutBuilder(builder: (context, c) {
+                  final side = c.biggest.shortestSide.isFinite ? c.biggest.shortestSide : 44.0;
+                  return Text(
+                    letter,
+                    style: TextStyle(
+                      fontSize: (side * 0.42).clamp(16.0, 40.0),
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primary.withValues(alpha: 0.85),
+                      height: 1,
+                    ),
+                  );
+                }),
+        ),
+      );
+    }
     return Container(
       color: AppColors.surfaceElevated,
       alignment: Alignment.center,

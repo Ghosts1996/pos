@@ -16,6 +16,7 @@ import '../../utils/table_label.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../theme/app_colors.dart';
+import '../../build_info.dart';
 
 enum _Period { today, week, month, custom }
 
@@ -229,7 +230,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ...stats.topItems.map((i) => Card(
                               child: ListTile(
                                 leading: _abcBadge(stats.abc[i] ?? 'C'),
-                                title: Text(i.name),
+                                title: Text(kSaasMode ? i.name.replaceAll(RegExp(r',(?=\S)'), ', ') : i.name),
                                 subtitle: Text('${i.qty} шт.${_itemCostLine(i)}'),
                                 trailing: Text(
                                   rub(i.revenue),
@@ -609,14 +610,41 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return Card(
       child: ListTile(
         leading: const Icon(Icons.insights_outlined),
-        title: Text('ABC: ${count('A')} позиций дают 80% выручки'),
+        title: Text(kSaasMode
+            ? 'ABC: ${count('A')} ${pluralRu(count('A'), 'позиция даёт', 'позиции дают', 'позиций дают')} 80 % выручки'
+            : 'ABC: ${count('A')} позиций дают 80% выручки'),
         subtitle: Text('B — ${count('B')} поз. (15%), C — ${count('C')} поз. (5%). '
             'Позиции C — кандидаты убрать из меню или переделать'),
       ),
     );
   }
 
-  Widget _abcBadge(String c) => CircleAvatar(
+  /// SaaS: бейджи ABC в палитре кассы — A шампань, B бронза, C графит.
+  Widget _abcBadge(String c) => kSaasMode ? _abcBadgeSaas(c) : _abcBadgeClassic(c);
+
+  Widget _abcBadgeSaas(String c) {
+    final (fg, bg, line) = switch (c) {
+      'A' => (const Color(0xFFE6C896), const Color(0x38D4AF76), const Color(0x73D4AF76)),
+      'B' => (const Color(0xFFC4B5A2), const Color(0x1FC4B5A2), const Color(0x38C4B5A2)),
+      _ => (const Color(0xFF8C8278), const Color(0x0AFFFFFF), const Color(0x14FFFFFF)),
+    };
+    final light = AppColors.isLight;
+    return Container(
+      width: 30,
+      height: 30,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: light ? fg.withValues(alpha: 0.22) : bg,
+        border: Border.all(color: light ? fg.withValues(alpha: 0.6) : line),
+      ),
+      child: Text(c,
+          style: TextStyle(
+              fontWeight: FontWeight.w700, fontSize: 13, color: light ? AppColors.textPrimary : fg)),
+    );
+  }
+
+  Widget _abcBadgeClassic(String c) => CircleAvatar(
         radius: 15,
         backgroundColor: (c == 'A'
                 ? AppColors.success

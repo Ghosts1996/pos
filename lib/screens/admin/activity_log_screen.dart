@@ -12,6 +12,8 @@ import '../../utils/money.dart';
 import '../../utils/adaptive.dart';
 import '../../services/people_directory.dart';
 import '../../widgets/ai_rich_text.dart';
+import '../../build_info.dart';
+import '../../widgets/empty_state_card.dart';
 
 /// Три ленты в одном экране:
 ///  • «Сводки ИИ» — что фоновые агенты нашли и предложили;
@@ -191,6 +193,14 @@ class _AiActionsTab extends StatelessWidget {
       builder: (context, snap) {
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
         final docs = snap.data!.docs;
+        if (docs.isEmpty && kSaasMode) {
+          return const EmptyStateCard(
+            icon: Icons.auto_awesome_outlined,
+            title: 'ИИ пока ничего не менял',
+            text: 'Здесь появится то, что ИИ-помощник сделал по просьбе сотрудника: '
+                'стоп-лист, бронь, уведомление. Сам по себе ИИ данные не меняет.',
+          );
+        }
         if (docs.isEmpty) {
           return Center(
             child: Padding(
@@ -252,6 +262,60 @@ class _AuditTabState extends State<_AuditTab> {
     'inventory_adjusted': 'Правка склада',
   };
 
+  /// SaaS: все события журнала — по-русски, без служебных ключей.
+  static const _saasLabels = {
+    ..._labels,
+    'check_reopened': 'Чек открыт заново',
+    'staff_shift_closed_manually': 'Смена закрыта вручную',
+    'staff_shift_added': 'Смена добавлена вручную',
+    'staff_shift_edited': 'Смена исправлена',
+    'staff_shift_cancelled': 'Смена отменена',
+    'pay_terms_changed': 'Изменены условия оплаты',
+  };
+
+  static String _title(Object? action) {
+    final a = action?.toString() ?? '';
+    if (!kSaasMode) return _labels[a] ?? a;
+    return _saasLabels[a] ?? 'Действие в кассе';
+  }
+
+  /// SaaS: подробности события простыми словами (чья смена, время, что поменяли).
+  static String _saasDetails(Map<String, dynamic> d, Map details) {
+    String t(Object? iso) {
+      final dt = DateTime.tryParse('${iso ?? ''}');
+      if (dt == null) return '';
+      final l = dt.toLocal();
+      String two(int v) => v.toString().padLeft(2, '0');
+      return '${two(l.day)}.${two(l.month)} ${two(l.hour)}:${two(l.minute)}';
+    }
+
+    String range(Object? a, Object? b) {
+      final x = t(a), y = t(b);
+      return y.isEmpty ? x : '$x – $y';
+    }
+
+    final who = details['employee'] != null ? Pd.whoName('${details['employee']}') : '';
+    switch (d['action']) {
+      case 'staff_shift_closed_manually':
+        final end = t(details['endedAt']);
+        return end.isEmpty ? '' : '\nКонец смены: $end';
+      case 'staff_shift_added':
+      case 'staff_shift_cancelled':
+        final r = range(details['startedAt'], details['endedAt']);
+        return '\n${[who, r].where((x) => x.isNotEmpty).join(' · ')}';
+      case 'staff_shift_edited':
+        String fix(Object? v) {
+          final parts = '${v ?? ''}'.split(' – ');
+          return range(parts.first, parts.length > 1 ? parts[1] : null);
+        }
+        return '\n${who.isEmpty ? '' : '$who: '}${fix(details['before'])} → ${fix(details['after'])}';
+      case 'pay_terms_changed':
+        return '\n${who.isEmpty ? '' : '$who: '}${details['change'] ?? ''}';
+      default:
+        return '';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -300,6 +364,13 @@ class _AuditTabState extends State<_AuditTab> {
               if (!snap.hasData) return const Center(child: CircularProgressIndicator());
               final docs = snap.data!.docs;
               if (docs.isEmpty) {
+                if (kSaasMode) {
+                  return const EmptyStateCard(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Журнал пока пуст',
+                    text: 'Здесь появятся отмены позиций, скидки, возвраты, правки смен и склада — кто и когда.',
+                  );
+                }
                 return Center(
                   child: Text('Журнал пуст', style: TextStyle(color: AppColors.textMuted)),
                 );
@@ -322,13 +393,13 @@ class _AuditTabState extends State<_AuditTab> {
                     dense: true,
                     leading: Icon(Icons.receipt_long, color: AppColors.textMuted),
                     title: Text(
-                      _labels[d['action']] ?? d['action']?.toString() ?? '',
+                      _title(d['action']),
                       style: TextStyle(color: AppColors.textPrimary),
                     ),
                     subtitle: Text(
                       '${Pd.whoName('${d['employeeName'] ?? ''}')} · ${_fmt(date)}'
                       '${d['tableName'] != null && d['tableName'].toString().isNotEmpty ? ' · ${d['tableName']}' : ''}'
-                      '$voidInfo',
+                      '$voidInfo${kSaasMode ? _saasDetails(d, details) : ''}',
                       style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                     ),
                     trailing: amount == 0
