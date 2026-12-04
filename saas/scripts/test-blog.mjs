@@ -227,8 +227,13 @@ check('для ИИ: llms.txt, llms-full.txt, product.json и /podpiska/ — та
   const types = graph.map((n) => n['@type']);
   for (const t of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(t), `на главной нет разметки ${t}`);
   const faqLd = graph.find((n) => n['@type'] === 'FAQPage').mainEntity;
-  assert.equal(faqLd.length, 5);
-  assert.equal(faqLd[0].name, prod.faq[0].q);
+  assert.equal(faqLd.length, LANDING_FAQ_IDX.length);
+  assert.equal(faqLd[0].name, prod.faq[LANDING_FAQ_IDX[0]].q);
+  // Три приложения (касса, гость, курьер) — в разметке и в тексте для ИИ.
+  const soft = graph.find((n) => n['@type'] === 'SoftwareApplication');
+  assert.match(soft.featureList, /Приложение курьера — Оплата у двери/, 'в featureList нет курьера');
+  assert.ok(soft.provider && soft.provider['@id'], 'нет provider');
+  assert.match(fs.readFileSync(path.join(out, 'llms-full.txt'), 'utf8'), /## Три приложения — одна система/);
   const cjs = fs.readFileSync(new URL('../console/console.js', import.meta.url), 'utf8');
   const preview = (cjs.match(/const LANDING_FAQ_PREVIEW = \[[^\n]*/) || [''])[0];
   assert.deepEqual([...preview.matchAll(/FAQ_ITEMS\[(\d+)\]/g)].map((m) => Number(m[1])), LANDING_FAQ_IDX, 'вопросы FAQPage на главной разошлись с LANDING_FAQ_PREVIEW');

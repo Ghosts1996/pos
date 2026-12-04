@@ -67,7 +67,7 @@ function heroFromConsole(file = path.join(CONSOLE, 'console.js')) {
 // Первый экран — точная копия живой страницы (те же классы и стили
 // console.css), поэтому, когда кабинет загрузится и заменит её, на экране
 // ничего не дёрнется. Ниже — возможности и вопросы для поисковиков.
-export function landingHtml({ features = readArray('LANDING_FEATURES'), faq = readFaq(), hero = heroFromConsole(), integrations = readArray('LANDING_INTEGRATIONS') } = {}) {
+export function landingHtml({ features = readArray('LANDING_FEATURES'), faq = readFaq(), hero = heroFromConsole(), integrations = readArray('LANDING_INTEGRATIONS'), apps = readArray('LANDING_APPS') } = {}) {
   const top = hero || `<h1>Касса, в которой персонал разберётся за вечер</h1>`;
   return `<div id="prerender" class="pre">
 ${top}
@@ -77,14 +77,17 @@ ${top}
       <div class="feature-grid">
 ${features.filter((f) => f && f.title).map((f, i) => `        <div class="feature-card"><div class="feature-no">${String(i + 1).padStart(2, '0')}</div><h3 class="feature-title">${plain(f.title)}</h3><p class="feature-desc">${plain(f.desc)}</p></div>`).join('\n')}
       </div>
-${integrations.length ? `      <h2 class="landing-h2">Подключения</h2>
+${apps.length ? `      <h2 class="landing-h2">Три приложения — одна система</h2>
+${apps.filter((a) => a && a.title && Array.isArray(a.spec)).map((a) => `      <article><h3>${plain(a.kicker)}: ${plain(a.title)}</h3><p>${plain(a.lead)}</p>
+        <dl>${a.spec.map(([k, v]) => `<dt>${plain(k)}</dt><dd>${plain(v)}</dd>`).join('')}</dl></article>`).join('\n')}
+` : ''}${integrations.length ? `      <h2 class="landing-h2">Подключения</h2>
 ${integrations.filter((r) => Array.isArray(r) && Array.isArray(r[1])).map(([g, list]) => `      <p><b>${plain(g)}:</b> ${list.map(plain).join(', ')}</p>`).join('\n')}
 ` : ''}    </div>
   </section>
   <section class="landing-section pre-seo">
     <div class="landing-inner">
       <h2 class="landing-h2">Частые вопросы</h2>
-${faq.slice(0, 10).map((i) => `      <h3>${plain(i.q)}</h3>\n      <p>${plain(i.a)}</p>`).join('\n')}
+${[...LANDING_FAQ_IDX.map((n) => faq[n]), ...faq.filter((_, n) => !LANDING_FAQ_IDX.includes(n))].filter(Boolean).map((i) => `      <h3>${plain(i.q)}</h3>\n      <p>${plain(i.a)}</p>`).join('\n')}
       <p class="pre-links"><a href="/blog/">Статьи для владельцев заведений</a> · <a href="/guide/">Инструкция по кассе</a> · <a href="/faq/">Все вопросы</a></p>
     </div>
   </section>
@@ -97,6 +100,8 @@ ${faq.slice(0, 10).map((i) => `      <h3>${plain(i.q)}</h3>\n      <p>${plain(i.
 const HEAD = `<style id="prerender-css">
 .pre-seo h3{margin:18px 0 4px;font-size:17px}
 .pre-seo p{margin:0 0 8px}
+.pre-seo dt{font-weight:600}
+.pre-seo dd{margin:0 0 6px}
 .pre-links{margin-top:28px}
 html.no-pre .pre{display:none}
 html:not(.no-pre) .pre-spin{display:none}
@@ -116,9 +121,9 @@ const SCREEN_MARK = `<script>if(!document.documentElement.classList.contains('no
 /** Разметка SoftwareApplication главной — полная, с тарифами и возможностями
  *  из product.json (его пишет build-blog.mjs). Нет файла — как было. */
 // Вопросы, которые видны на главной (LANDING_FAQ_PREVIEW в console.js:
-// FAQ_ITEMS[0], [4], [8], [6], [3]) — FAQPage только по ним: разметка должна
+// FAQ_ITEMS[11]…[14], [0], [4], [8]) — FAQPage только по ним: разметка должна
 // совпадать с текстом страницы.
-export const LANDING_FAQ_IDX = [0, 4, 8, 6, 3];
+export const LANDING_FAQ_IDX = [11, 12, 13, 14, 0, 4, 8];
 
 export function withProductLd(html, productFile) {
   let ld;

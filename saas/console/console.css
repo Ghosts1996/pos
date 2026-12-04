@@ -1176,15 +1176,15 @@ a:hover { color: var(--primary-2); }
 
 /* ---- Финальный призыв ---- */
 .landing-cta-inner { text-align: center; max-width: 820px; }
-.landing-cta-inner h3 { font-family: var(--serif); font-size: 40px; font-weight: 600; line-height: 1.05; margin: 0 0 16px; }
-.landing-cta-inner h3 em { font-style: italic; color: #E9C9A8; font-weight: 500; }
+.landing-cta-inner h3, .landing-cta-inner h2 { font-family: var(--serif); font-size: 40px; font-weight: 600; line-height: 1.05; margin: 0 0 16px; }
+.landing-cta-inner h3 em, .landing-cta-inner h2 em { font-style: italic; color: #E9C9A8; font-weight: 500; }
 .landing-cta-inner p { color: var(--muted); margin: 0 auto 30px; max-width: 600px; font-size: 16px; line-height: 1.6; }
 .landing-cta-buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 .landing-cta-inner .btn { display: inline-flex; width: auto; padding: 15px 28px; background: #F1EBE1; color: #1C1915; }
 .landing-cta-inner .btn:not(:disabled):hover { background: #fff; }
 .landing-cta-inner .btn.landing-cta-ghost { background: transparent; color: #F1EBE1; border-color: rgba(241, 235, 225, .35); }
 .landing-cta-inner .btn.landing-cta-ghost:not(:disabled):hover { background: rgba(241, 235, 225, .08); }
-@media (min-width: 860px) { .landing-cta-inner h3 { font-size: 64px; } }
+@media (min-width: 860px) { .landing-cta-inner h3, .landing-cta-inner h2 { font-size: 64px; } }
 
 /* ---- Подвал ---- */
 .landing-footer { padding-top: 44px; padding-bottom: 72px; border-top: 1px solid var(--border); }
@@ -3046,3 +3046,24 @@ body.su-open { overflow: hidden; }
   .bento > .bn, .itg > .itg-tile { flex: 0 0 86%; scroll-snap-align: center; }
   .bento > .bn:hover, .itg > .itg-tile:hover { transform: none; }
 }
+
+/* ---- Главная: «Три приложения — одна система» (LANDING_APPS) ---- */
+.zapps-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.zapp-card { background: var(--surface); border: 1px solid var(--border); border-radius: calc(var(--radius) + 6px); padding: 22px 22px 14px; box-shadow: var(--shadow-sm, var(--shadow)); }
+.zapp-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.zapp-head .bn-kicker { margin: 0; }
+.zapp-ico { width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); flex: none; }
+.zapp-ico .li { width: 18px; height: 18px; }
+.zapp-card h3 { font-family: var(--serif); font-size: 23px; font-weight: 600; line-height: 1.2; margin: 0 0 8px; }
+.zapp-card > p { margin: 0 0 12px; color: var(--muted); font-size: 14.5px; line-height: 1.55; }
+.zapp-spec { border-top: 1px solid var(--border); }
+.zapp-spec summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; font-weight: 600; font-size: 14.5px; }
+.zapp-spec summary::-webkit-details-marker { display: none; }
+.zapp-spec summary small { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.zapp-spec summary small::after { content: ' ↓'; }
+.zapp-spec[open] summary small::after { content: ' ↑'; }
+.zapp-spec dl { margin: 0 0 8px; }
+.zapp-spec dl > div { padding: 9px 0; border-top: 1px dashed var(--border); }
+.zapp-spec dt { font-weight: 600; font-size: 13.5px; margin-bottom: 2px; }
+.zapp-spec dd { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+@media (max-width: 960px) { .zapps-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -92,7 +92,7 @@ export function planRows(plans) {
 }
 
 /** Всё, что нужно для файлов и страницы. */
-export function productFacts({ plans = [], features = [], integrations = [], guide = [], faq = [], today = '', integrationPages = [] } = {}) {
+export function productFacts({ plans = [], features = [], integrations = [], guide = [], faq = [], today = '', integrationPages = [], apps = [] } = {}) {
   const { single, chain, all } = planRows(plans);
   const trial = Math.max(0, ...all.map((p) => Number(p.trialDays) || 0)) || 7;
   const prices = all.map((p) => Number(p.priceRub)).filter((n) => n > 0);
@@ -136,6 +136,11 @@ export function productFacts({ plans = [], features = [], integrations = [], gui
       halfDiscount: range(half), yearDiscount: range(year), raw: all },
     features: features.filter((f) => f && f.title).map((f) => ({ title: stripHtml(f.title), desc: stripHtml(f.desc || f.short) })),
     integrations: integrations.filter((r) => Array.isArray(r) && Array.isArray(r[1])).map(([g, list]) => ({ group: g, items: list })),
+    // Три приложения (LANDING_APPS): касса, гость, курьер — полная спецификация.
+    apps: apps.filter((a) => a && a.title && Array.isArray(a.spec)).map((a) => ({
+      name: stripHtml(a.kicker), title: stripHtml(a.title), lead: stripHtml(a.lead),
+      spec: a.spec.map(([k, v]) => ({ k: stripHtml(k), v: stripHtml(v) })),
+    })),
     sections,
     faq: faq.slice(0, 20).map((f) => ({ q: stripHtml(f.q), a: stripHtml(f.a) })),
     integrationAnswers: integrationPages.map((x) => ({ name: x.name, slug: x.slug, answer: x.answer })),
@@ -195,6 +200,10 @@ ${planLines(f.plans.single)}
 ${f.plans.chain.length ? `\nСеть заведений (общие гости, бонусы и меню на все точки):\n${planLines(f.plans.chain)}\n` : ''}
 Во всех тарифах: приложение гостя под брендом заведения, брони, программа лояльности, склад, отчёты, доставка, все подключения ниже.
 
+## Три приложения — одна система
+
+${(f.apps || []).map((a) => `### ${a.name}: ${a.title}\n${a.lead}\n${a.spec.map((x) => `- **${x.k}:** ${x.v}`).join('\n')}`).join('\n\n')}
+
 ## Возможности (входят в каждый тариф)
 
 ${f.features.map((x) => `### ${x.title}\n${x.desc}`).join('\n\n')}
@@ -237,10 +246,15 @@ export function softwareLd(f) {
     url: f.url,
     applicationCategory: 'BusinessApplication',
     applicationSubCategory: 'POS-система для общепита',
-    operatingSystem: 'Android, Windows, веб-браузер',
+    operatingSystem: 'Android, Windows, Web (веб-версия гостя для iOS и Android)',
     description: f.summary,
-    featureList: [...f.features.map((x) => x.title), ...f.integrations.map((x) => `${x.group}: ${x.items.join(', ')}`)].join('; '),
+    featureList: [
+      ...(f.apps || []).flatMap((a) => a.spec.map((x) => `${a.name} — ${x.k}: ${x.v}`)),
+      ...f.features.map((x) => x.title),
+      ...f.integrations.map((x) => `${x.group}: ${x.items.join(', ')}`),
+    ].join('; '),
     offers: offers.length ? { '@type': 'AggregateOffer', priceCurrency: 'RUB', lowPrice: String(f.plans.lowPrice), highPrice: String(f.plans.highPrice), offerCount: String(offers.length), offers } : undefined,
+    provider: { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'ZalPOS', url: `${SITE}/` },
     inLanguage: 'ru-RU',
   };
 }

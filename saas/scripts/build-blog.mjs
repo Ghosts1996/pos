@@ -774,6 +774,7 @@ ${guide.map((sec) => `<h2>${esc(sec.title)}</h2>
     plans: plans || catalogPlans(),
     features: consoleArray('LANDING_FEATURES'),
     integrations: consoleArray('LANDING_INTEGRATIONS'),
+    apps: consoleArray('LANDING_APPS'),
     guide,
     faq,
     today,
