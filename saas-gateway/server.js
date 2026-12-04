@@ -2176,7 +2176,7 @@ async function handleCreateCheckoutSession(req, res) {
     email, recurring,
     // С включёнными «Робочеками» платёж без чека Робокасса отклонит —
     // автопродление чек уже передаёт, первая оплата тоже должна.
-    receipt: robokassaReceipt(`Подписка ZalPOS: тариф «${plan.name || planId}», ${periodLabel}`, price),
+    receipt: robokassaReceipt(`Подписка на ПО ZalPOS — тариф ${plan.name || planId} (${periodLabel})`, price),
   });
   sendJson(res, 200, { confirmationUrl: url, paymentId: String(invoice.invId) });
 }
@@ -2401,7 +2401,9 @@ async function handleCancelBankInvoice(req, res) {
  *
  * Переменные: ROBOKASSA_LOGIN, ROBOKASSA_PASSWORD1, ROBOKASSA_PASSWORD2,
  * ROBOKASSA_HASH (по умолчанию md5), ROBOKASSA_TEST=1, ROBOKASSA_RECURRING=1,
- * ROBOKASSA_RECEIPTS=1 + ROBOKASSA_SNO/ROBOKASSA_TAX (только для «Робочеков»).
+ * Состав чека (Receipt) передаётся всегда — по нему Робокасса пробивает чек
+ * самозанятого в «Мой налог»; ROBOKASSA_RECEIPTS=0 — не передавать,
+ * ROBOKASSA_SNO/ROBOKASSA_TAX — для ИП/ООО с онлайн-кассой «Робочеки».
  */
 const ROBOKASSA_PAY_URL = "https://auth.robokassa.ru/Merchant/Index.aspx";
 const ROBOKASSA_RECURRING_URL = "https://auth.robokassa.ru/Merchant/Recurring";
@@ -2518,13 +2520,28 @@ function robokassaShpPart(params) {
   return pairs.length ? `:${pairs.join(":")}` : "";
 }
 
-/** Чек для «Робочеков» (54-ФЗ) — уже URL-кодированный, в этом виде он и
- *  входит в подпись. Самозанятым не нужен: null. */
+/** Состав чека (параметр Receipt) — уже URL-кодированный, в этом виде он и
+ *  входит в подпись. Нужен всегда: самозанятому Робокасса регистрирует доход
+ *  в «Мой налог» только по составу чека — без него письмо «Не удалось
+ *  сформировать чек… Вы не передали нам состав чека» (29.11.2026). Для НПД
+ *  tax — "none", СНО не передаётся. Выключить — ROBOKASSA_RECEIPTS=0. */
+/** Название позиции чека: до 128 знаков, без кавычек и спецсимволов, которые
+ *  Робокасса просит экранировать («без спецсимволов» в её документации). */
+function receiptItemName(name) {
+  const clean = String(name || "")
+    .replace(/[«»"'`„“”‘’]/g, "")
+    .replace(/[^0-9A-Za-zА-Яа-яЁё .,:;()\-–—№%/+]/g, " ")
+    .replace(/\s+/g, " ").trim();
+  return clean.slice(0, 128).trim() || "Право использования программы ZalPOS";
+}
+
 function robokassaReceipt(name, price) {
-  if (process.env.ROBOKASSA_RECEIPTS !== "1") return null;
+  if (process.env.ROBOKASSA_RECEIPTS === "0") return null;
+  if (!(Number(price) > 0)) return null;
   const receipt = {
     items: [{
-      name: String(name).slice(0, 128), quantity: 1, sum: Number(price.toFixed(2)),
+      name: receiptItemName(name),
+      quantity: 1, sum: Number(Number(price).toFixed(2)),
       payment_method: "full_payment", payment_object: "service",
       tax: process.env.ROBOKASSA_TAX || "none",
     }],
@@ -2591,6 +2608,8 @@ function robokassaPaymentUrl({ invId, outSum, description, email, recurring, rec
   if (receipt) params.set("Receipt", receipt);
   if (recurring) params.set("Recurring", "true");
   if (c.test) params.set("IsTest", "1");
+  // Для проверки: состав чека и строка подписи — пароль скрыт.
+  console.log(`Робокасса: счёт ${invId} на ${outSum} ₽, чек ${receipt ? decodeURIComponent(receipt) : "НЕ ПЕРЕДАН"}, подпись ${[c.login, outSum, String(invId), ...(receipt ? ["<Receipt>"] : []), "***"].join(":")}`);
   return `${ROBOKASSA_PAY_URL}?${params.toString()}`;
 }
 
@@ -11941,4 +11960,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
+Object.assign(module.exports, { robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
