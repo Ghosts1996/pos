@@ -501,6 +501,7 @@ class _MovementTile extends StatelessWidget {
           'production' => Icons.soup_kitchen_outlined,
           'refund' => Icons.undo,
           'transfer' => Icons.swap_horiz,
+          'processing' => Icons.content_cut,
           _ => Icons.tune,
         },
         color: color,

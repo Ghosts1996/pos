@@ -18,6 +18,13 @@
 // остаток»: разница между остатком позиции и суммой движений, по самой
 // ранней известной цене. Расход сверх партий (продали в минус) — по цене
 // закупки позиции. Только цифры склада, персональных данных нет.
+//
+// Срок годности: у строки прихода может быть expiresAt («ГГГГ-ММ-ДД», его
+// пишет приход по накладной в кабинете) — партия знает, до какого дня она
+// годна; expiringBatches() — партии с остатком, у которых срок кончается
+// в ближайшие 48 часов или уже кончился (сигнал владельцу и совет в кабинете).
+// Разделка (акт переработки, type processing): сырьё уходит строкой с минусом,
+// выходы приходят строками с плюсом и своей ценой — каждая своя партия.
 
 const DAY = 86400000;
 const HISTORY_DAYS = 180;
@@ -30,10 +37,19 @@ const toPriceUnit = (q, u) => (u === "g" || u === "ml" ? q / 1000 : q);
 const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
 const round2 = (x) => Math.round(num(x) * 100) / 100;
 const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : t instanceof Date ? t.getTime() : num(t));
+/** «ГГГГ-ММ-ДД» срока годности или "" — только настоящая дата. */
+function ymdOf(v) {
+  const s = String(v || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return "";
+  const d = new Date(`${s}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? "" : s;
+}
+/** Конец дня срока годности по Москве (сроки на упаковке — по дню). */
+const expiryEnd = (ymd) => Date.parse(`${ymd}T23:59:59+03:00`);
 
 /** Продажа или потеря: по строке журнала. */
 function outKind(m) {
-  if (m.type === "production" || /^Заготовка:/.test(String(m.reason || ""))) return "production";
+  if (m.type === "production" || m.type === "processing" || /^Заготовка:/.test(String(m.reason || ""))) return "production";
   if (/^Продажа/.test(String(m.reason || ""))) return "sale";
   if (m.type === "count" || m.type === "correction") return "count";
   return "loss";
@@ -68,8 +84,10 @@ function fifoItem(item, moves, { now = Date.now(), from = now - 30 * DAY, to = n
       if (own > 0) lastCost = own;
       batches.push({
         at: m.at, qty: m.delta, left: m.delta, cost,
-        source: m.type === "receipt" ? (m.supplier || m.reason || "Приход") : m.type === "refund" ? "Возврат на склад" : m.type === "production" ? "Приготовили" : "Излишек",
+        source: m.type === "receipt" ? (m.supplier || m.reason || "Приход") : m.type === "refund" ? "Возврат на склад"
+          : m.type === "production" ? "Приготовили" : m.type === "processing" ? "Разделка" : "Излишек",
         estimated: !(own > 0),
+        expires: ymdOf(m.expiresAt), moveId: typeof m.id === "string" ? m.id : "",
       });
       continue;
     }
@@ -107,6 +125,8 @@ function fifoItem(item, moves, { now = Date.now(), from = now - 30 * DAY, to = n
   const fifoValue = left.reduce((s, b) => s + toPriceUnit(b.left, unit) * b.cost, 0);
   const dated = left.filter((b) => b.at != null);
   const oldest = dated.length ? dated[0].at : null;
+  const hoursLeft = (b) => (b.expires ? Math.floor((expiryEnd(b.expires) - now) / 3600000) : null);
+  const withExpiry = left.filter((b) => b.expires).sort((a, b) => a.expires.localeCompare(b.expires));
   return {
     id: item.id, name: String(item.name || ""), unit, priceUnit: priceUnit(unit),
     quantity: num(item.quantity), qty: Math.round(qty * 1000) / 1000,
@@ -115,7 +135,11 @@ function fifoItem(item, moves, { now = Date.now(), from = now - 30 * DAY, to = n
     batches: left.map((b) => ({
       at: b.at, days: b.at == null ? null : Math.floor((now - b.at) / DAY), qty: Math.round(b.qty * 1000) / 1000, left: Math.round(b.left * 1000) / 1000,
       cost: round2(b.cost), value: round2(toPriceUnit(b.left, unit) * b.cost), source: String(b.source || "").slice(0, 120), estimated: !!b.estimated,
+      expires: b.expires || null, hoursLeft: hoursLeft(b), moveId: b.moveId || "",
     })),
+    // Ближайший срок годности среди того, что лежит (null — сроков нет).
+    expires: withExpiry.length ? withExpiry[0].expires : null,
+    expiresHours: withExpiry.length ? hoursLeft(withExpiry[0]) : null,
     spent: { sale: round2(spent.sale), loss: round2(spent.loss), production: round2(spent.production), count: round2(spent.count) },
     spentQty,
     uncovered: Math.round(uncovered * 1000) / 1000,
@@ -146,8 +170,27 @@ function fifoReport(stock, moves, opts = {}) {
       production: sum((x) => x.spent.production),
       count: sum((x) => x.spent.count),
       stale: items.filter((x) => x.oldestDays != null && x.oldestDays >= (opts.staleDays || 30) && x.qty > 0).length,
+      expiring: items.filter((x) => x.expiresHours != null && x.expiresHours <= EXPIRY_WARN_HOURS).length,
     },
   };
 }
 
-module.exports = { fifoItem, fifoReport, outKind, HISTORY_DAYS };
+const EXPIRY_WARN_HOURS = 48;
+
+/**
+ * Партии с остатком, у которых срок годности кончается в ближайшие
+ * EXPIRY_WARN_HOURS часов или уже кончился: [{itemId, name, unit, left,
+ * expires, hoursLeft, value, moveId}] — по возрастанию срока.
+ */
+function expiringBatches(report, hours = EXPIRY_WARN_HOURS) {
+  const out = [];
+  for (const it of (report && report.items) || []) {
+    for (const b of it.batches || []) {
+      if (!b.expires || b.hoursLeft == null || b.hoursLeft > hours || !(b.left > 0)) continue;
+      out.push({ itemId: it.id, name: it.name, unit: it.unit, left: b.left, expires: b.expires, hoursLeft: b.hoursLeft, value: b.value, moveId: b.moveId });
+    }
+  }
+  return out.sort((a, b) => a.expires.localeCompare(b.expires) || b.value - a.value);
+}
+
+module.exports = { fifoItem, fifoReport, outKind, expiringBatches, ymdOf, HISTORY_DAYS, EXPIRY_WARN_HOURS };

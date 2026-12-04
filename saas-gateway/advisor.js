@@ -194,6 +194,18 @@ function buildCards(facts, { now = Date.now(), hidden = {} } = {}) {
     }
   }
 
+  // Срок годности: партии, у которых срок кончается в 48 часов, — первым делом.
+  const expiring = fifo.expiringBatches(facts.fifo || { items: [] });
+  if (expiring.length) {
+    const value = expiring.reduce((s, x) => s + num(x.value), 0);
+    const names = [...new Set(expiring.map((x) => x.name))];
+    cards.push({
+      key: `expiry:${expiring.map((x) => x.moveId).join(",").slice(0, 200)}`, tone: "warn",
+      title: `Срок годности кончается: ${names.length} ${plural(names.length, "продукт", "продукта", "продуктов")}${value > 0 ? ` на ${rub(value)}` : ""}`,
+      text: `${names.slice(0, 4).join(", ")}${names.length > 4 ? ` и ещё ${names.length - 4}` : ""} — годны не больше 48 часов. Пустите в работу первыми или в блюдо дня; что испортилось — спишите на кассе.`,
+      action: { type: "nav", tab: "stock", anchor: "f-fifo-sec", label: "Партии склада" },
+    });
+  }
   const stale = ((facts.fifo && facts.fifo.items) || []).filter((x) => x.oldestDays != null && x.oldestDays >= 30 && x.qty > 0);
   if (stale.length) {
     const value = stale.reduce((s, x) => s + x.batches.filter((b) => b.days != null && b.days >= 30).reduce((a, b) => a + num(b.value), 0), 0);
@@ -265,7 +277,7 @@ function createAdvisor(deps) {
 
   async function fifoOf(tid, stock, t) {
     const snap = await tenant(tid).collection("inventoryMovements").where("createdAt", ">=", Timestamp.fromMillis(t - 90 * DAY)).get();
-    return fifo.fifoReport(stock, snap.docs.map((d) => d.data() || {}), { now: t, from: t - 30 * DAY, to: t, staleDays: 30 });
+    return fifo.fifoReport(stock, snap.docs.map((d) => ({ ...(d.data() || {}), id: d.id })), { now: t, from: t - 30 * DAY, to: t, staleDays: 30 });
   }
 
   async function facts(tid) {

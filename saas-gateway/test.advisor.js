@@ -170,5 +170,16 @@ const t = store.collection("tenants").doc(TID);
   assert.equal(res.code, 200);
   assert.ok(res.body.cards.some((c) => c.key.startsWith("check:")) && !res.body.cards.some((c) => c.key.startsWith("debts:")), "без долгов, но остальное на месте");
 
+  // Срок годности кончается — совет «в работу первыми» ведёт к партиям.
+  {
+    const { buildCards } = require("./advisor");
+    const cards = buildCards({ fifo: { items: [{ id: "cr", name: "Сливки", unit: "l", qty: 1, oldestDays: 2,
+      batches: [{ left: 1, value: 400, days: 2, expires: "2026-12-06", hoursLeft: 30, moveId: "m1" }] }] } });
+    const c = cards.find((x) => x.key.startsWith("expiry:"));
+    assert.ok(c, "есть совет о сроке годности");
+    assert.match(c.title, /Срок годности кончается: 1 продукт на 400/);
+    assert.equal(c.action.anchor, "f-fifo-sec");
+  }
+
   console.log("ok: советы с кнопкой «Сделать» — цена, закупка, стоп-лист, отмена, скрыть, права");
 })().catch((e) => { console.error(e); process.exit(1); });

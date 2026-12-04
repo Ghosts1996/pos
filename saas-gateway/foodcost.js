@@ -204,6 +204,19 @@ function orderText(list, { venue = "Заведение", label = "", coverDays =
   ].filter(Boolean).join("\n");
 }
 
+/** Текст сигнала о сроках годности. */
+function expiryText(list, { venue = "Заведение", label = "" } = {}) {
+  if (!list.length) return null;
+  const dm = (ymd) => `${ymd.slice(8, 10)}.${ymd.slice(5, 7)}`;
+  const when = (h) => (h < 0 ? "срок вышел" : h < 24 ? "истекает сегодня" : "истекает завтра");
+  return [
+    `⏳ Срок годности — ${label || venue}`,
+    ...list.slice(0, 20).map((x) => `• ${x.name} — ${String(x.left).replace(".", ",")} ${UNIT_LABEL[x.unit] || x.unit}, годен до ${dm(x.expires)} (${when(x.hoursLeft)})${x.value > 0 ? `, ${rub(x.value)}` : ""}`),
+    list.length > 20 ? `…и ещё ${list.length - 20}` : "",
+    "Пустите в работу первыми или в спецпредложение; что испортилось — спишите на кассе.",
+  ].filter(Boolean).join("\n");
+}
+
 function createFoodcost(deps) {
   const { db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, ownerAlert = async () => false, now = () => Date.now() } = deps;
   const Timestamp = admin.firestore.Timestamp;
@@ -236,7 +249,7 @@ function createFoodcost(deps) {
     const used = {};
     for (const d of snap.docs) {
       const m = d.data() || {};
-      if (!["writeoff", "production"].includes(m.type) || !(num(m.delta) < 0) || !m.itemId) continue;
+      if (!["writeoff", "production", "processing"].includes(m.type) || !(num(m.delta) < 0) || !m.itemId) continue;
       used[m.itemId] = (used[m.itemId] || 0) - num(m.delta);
     }
     return used;
@@ -257,6 +270,40 @@ function createFoodcost(deps) {
     const text = alertText(alerts, { venue, label });
     if (text) await ownerAlert(tid, text);
     return alerts.length;
+  }
+
+  /**
+   * Сроки годности: партии с остатком, у которых срок кончается в 48 часов
+   * (или уже кончился), — владельцу в бот, каждая партия один раз.
+   * Читаем журнал целиком только если в нём вообще есть сроки за последние дни.
+   */
+  const expiryRef = (tid) => db().collection("expiryState").doc(tid);
+  async function expiringOf(tid) {
+    const t = now();
+    const recent = new Date(t - 45 * DAY).toISOString().slice(0, 10);
+    const hint = await tenant(tid).collection("inventoryMovements").where("expiresAt", ">=", recent).limit(1).get().catch(() => null);
+    if (!hint || !hint.docs || !hint.docs.length) return [];
+    const { stock } = await load(tid);
+    const since = Timestamp.fromMillis(t - fifo.HISTORY_DAYS * DAY);
+    const snap = await tenant(tid).collection("inventoryMovements").where("createdAt", ">=", since).get();
+    const moves = snap.docs.map((d) => ({ ...(d.data() || {}), id: d.id }));
+    return fifo.expiringBatches(fifo.fifoReport(stock, moves, { now: t }));
+  }
+  async function checkExpiry(tid, { venue, label } = {}) {
+    const list = await expiringOf(tid);
+    if (!list.length) return 0;
+    const st = (await expiryRef(tid).get().catch(() => null))?.data?.() || {};
+    const alerted = st.alerted && typeof st.alerted === "object" ? { ...st.alerted } : {};
+    const fresh = list.filter((x) => x.moveId && !alerted[x.moveId]);
+    if (!fresh.length) return 0;
+    const t = now();
+    for (const x of fresh) alerted[x.moveId] = t;
+    // Старые отметки (больше 60 дней) убираем — документ не растёт.
+    for (const [k, v] of Object.entries(alerted)) if (t - num(v) > 60 * DAY) delete alerted[k];
+    await expiryRef(tid).set({ alerted, at: Timestamp.fromMillis(t) });
+    const text = expiryText(fresh, { venue, label });
+    if (text) await ownerAlert(tid, text);
+    return fresh.length;
   }
 
   /** Вечерняя заявка в бот — по настройке, раз в день в выбранный час заведения. */
@@ -286,6 +333,7 @@ function createFoodcost(deps) {
       try {
         await checkTenant(d.id, { venue: t.name || "Заведение" });
         await dailyOrder(d.id, { tz: t.timezone || "Europe/Moscow", venue: t.name || "Заведение" });
+        await checkExpiry(d.id, { venue: t.name || "Заведение" }).catch((e) => console.error(`expiry ${d.id}:`, e.message || e));
         n++;
       } catch (e) {
         console.error(`foodcost ${d.id}:`, e.message || e);
@@ -319,7 +367,7 @@ function createFoodcost(deps) {
       const { stock } = await load(tid);
       const since = Timestamp.fromMillis(t - fifo.HISTORY_DAYS * DAY);
       const snap = await tenant(tid).collection("inventoryMovements").where("createdAt", ">=", since).get();
-      const moves = snap.docs.map((d) => d.data() || {});
+      const moves = snap.docs.map((d) => ({ ...(d.data() || {}), id: d.id }));
       const report = fifo.fifoReport(stock, moves, { now: t, from: t - days * DAY, to: t, staleDays: 30 });
       sendJson(res, 200, { days, historyDays: fifo.HISTORY_DAYS, ...report });
       return;
@@ -347,7 +395,7 @@ function createFoodcost(deps) {
     return { cfg, menu, stock, costs: menuCosts(menu, stock), order: purchaseList(stock, await usage(tid), cfg) };
   }
 
-  return { handle, checkTenant, dailyOrder, runAll, settingsOf, snapshot };
+  return { handle, checkTenant, dailyOrder, runAll, settingsOf, snapshot, checkExpiry, expiringOf };
 }
 
-module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, menuCosts, costAlerts, alertText, purchaseList, orderText, DEFAULTS };
+module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, menuCosts, costAlerts, alertText, purchaseList, orderText, expiryText, DEFAULTS };

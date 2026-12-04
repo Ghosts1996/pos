@@ -78,6 +78,7 @@ const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
 const { createAntifraud } = require("./antifraud");
 const { createAdvisor } = require("./advisor");
+const { INVOICE_AI_PROMPT, invoiceFromAi } = require("./invoice-ai");
 const { createAggregators } = require("./aggregators");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -9261,6 +9262,57 @@ async function handleMenuImportAi(req, res, { complete = venueAiComplete, vendor
   sendJson(res, 200, { rows, failed });
 }
 
+/**
+ * Приход по фото или PDF бумажной накладной (кабинет → «Склад»): снимки →
+ * ИИ заведения → строки в виде разбора УПД (invoice-ai.js). Ничего не
+ * записывает — приход проводит кабинет после проверки владельцем.
+ */
+async function handleInvoiceImportAi(req, res, { complete = venueAiComplete, vendorOf = venueAiVendor } = {}) {
+  const decoded = await verifyAuth(req);
+  const body = await parseJsonBody(req, 1048576);
+  const { tenantId } = body;
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
+  await requireTenantRole(tenantId, decoded.uid, ["owner", "admin"]);
+  const pages = Array.isArray(body.pages) ? body.pages : [];
+  if (!pages.length) throw new HttpError(400, "Нет снимков накладной");
+  if (pages.length > 4) throw new HttpError(400, "Не больше 4 снимков или страниц накладной за раз");
+  for (const p of pages) {
+    if (!p || !MENU_AI_TYPES.has(p.mediaType) || typeof p.data !== "string" || !/^[A-Za-z0-9+/=]+$/.test(p.data)) {
+      throw new HttpError(400, "Снимок должен быть картинкой JPEG, PNG или WebP");
+    }
+  }
+  if (pages.reduce((s, p) => s + p.data.length, 0) > 960000) throw new HttpError(413, "Снимки больше 0,9 МБ — уменьшите их");
+  const now = Date.now();
+  const lim = menuAiLimiter.get(tenantId);
+  if (!lim || lim.resetAt <= now) menuAiLimiter.set(tenantId, { count: pages.length, resetAt: now + 3600000 });
+  else if (lim.count + pages.length > 60) throw new HttpError(429, "За час можно распознать до 60 снимков — продолжите позже");
+  else lim.count += pages.length;
+  const vendor = await vendorOf(tenantId);
+  if (!vendor) throw new HttpError(412, "Подключите ИИ в разделе «ИИ» кабинета — накладная распознаётся через ваш ключ");
+  let text;
+  try {
+    text = await complete(vendor, {
+      system: "Ты аккуратно переносишь накладную поставщика в таблицу. Отвечай только JSON.",
+      content: [
+        { type: "text", text: INVOICE_AI_PROMPT + (pages.length > 1 ? " Снимков несколько — это страницы одной накладной по порядку." : "") },
+        ...pages.map((p) => ({ type: "image", mediaType: p.mediaType, data: p.data })),
+      ],
+      maxTokens: 8000, heavy: true,
+    });
+  } catch (e) {
+    throw new HttpError(502, `ИИ не ответил: ${String(e.message || e).slice(0, 160)}`);
+  }
+  let parsed;
+  try {
+    parsed = extractJson(text);
+  } catch (_) {
+    throw new HttpError(422, "ИИ не смог прочитать накладную — сфотографируйте ровнее, при хорошем свете, чтобы строки были видны целиком");
+  }
+  const doc = invoiceFromAi(parsed);
+  if (!doc.lines.length) throw new HttpError(422, "На снимке не нашлось строк товаров с количеством — сфотографируйте накладную ближе");
+  sendJson(res, 200, { doc });
+}
+
 async function handleGuestMenuTranslate(req, res) {
   await verifyAuth(req); // любой вошедший гость (в т.ч. анонимный)
   const { tenantId, lang, probe } = await parseJsonBody(req);
@@ -11690,6 +11742,7 @@ const ROUTES = {
   "/aiProxy": handleAiProxy,
   "/guestMenuTranslate": handleGuestMenuTranslate,
   "/menuImportAi": (req, res) => handleMenuImportAi(req, res),
+  "/invoiceImportAi": (req, res) => handleInvoiceImportAi(req, res),
   "/aiKeyProbe": handleAiKeyProbe,
   "/grantSuperAdmin": handleGrantSuperAdmin,
   "/revokeSuperAdmin": handleRevokeSuperAdmin,
@@ -12000,4 +12053,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
+Object.assign(module.exports, { robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });

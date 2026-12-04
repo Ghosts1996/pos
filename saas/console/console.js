@@ -2183,6 +2183,16 @@ function bindFoodcostBox(tenantId, redraw) {
 // расход забирает из самой старой. Только чтение, ничего не пишет.
 const fifoCache = new Map(); // tenantId → { days, data } | { error } | null
 
+/** Срок годности партии: «годен до 06.12» — красным, если осталось ≤ 48 ч. */
+function expiryBadge(b) {
+  if (!b || !b.expires) return '';
+  const dm = `${b.expires.slice(8, 10)}.${b.expires.slice(5, 7)}`;
+  const h = Number(b.hoursLeft);
+  const hot = Number.isFinite(h) && h <= 48;
+  const tail = !Number.isFinite(h) ? '' : h < 0 ? ' · срок вышел' : h < 24 ? ' · сегодня последний день' : h <= 48 ? ' · завтра последний день' : '';
+  return `<div class="small" style="line-height:1.3;${hot ? 'color:var(--danger);font-weight:600' : 'color:var(--muted)'}">годен до ${esc(dm)}${tail}</div>`;
+}
+
 function fifoBoxHtml(tenantId) {
   const st = fifoCache.get(tenantId);
   const head = '<h2>Партии и FIFO</h2>';
@@ -2200,7 +2210,9 @@ function fifoBoxHtml(tenantId) {
   const rub = (x) => `${Number(x).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`;
   const diff = Math.round((t.fifoValue - t.avgValue) * 100) / 100;
   const q = (st.q || '').trim().toLowerCase();
-  const items = d.items.filter((x) => x.batches.length && (!q || x.name.toLowerCase().includes(q)));
+  const hot = (x) => (x.expiresHours != null && x.expiresHours <= 48 ? 0 : 1);
+  const items = d.items.filter((x) => x.batches.length && (!q || x.name.toLowerCase().includes(q)))
+    .map((x, i) => [x, i]).sort((a, b) => hot(a[0]) - hot(b[0]) || a[1] - b[1]).map(([x]) => x);
   return `${head}
     <div class="card">
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">
@@ -2212,6 +2224,7 @@ function fifoBoxHtml(tenantId) {
         <div><div class="small muted">Продажи за ${d.days} ${pluralDays(d.days)}</div><b class="num">${rub(t.sale)}</b><div class="small muted">себестоимость по партиям</div></div>
         <div><div class="small muted">Потери за ${d.days} ${pluralDays(d.days)}</div><b class="num" style="${t.loss > 0 ? 'color:var(--danger)' : ''}">${rub(t.loss)}</b><div class="small muted">порча, бой, персонал</div></div>
         <div><div class="small muted">Лежат дольше 30 дней</div><b class="num" style="${t.stale > 0 ? 'color:var(--warning, #b7791f)' : ''}">${fmtInt(t.stale)}</b><div class="small muted">позиций</div></div>
+        <div><div class="small muted">Срок годности ≤ 48 ч</div><b class="num" style="${t.expiring > 0 ? 'color:var(--danger)' : ''}">${fmtInt(t.expiring || 0)}</b><div class="small muted">позиций — в работу первыми</div></div>
       </div>
       <input id="f-fifo-q" placeholder="Найти продукт" value="${esc(st.q || '')}" style="margin-bottom:8px">
       ${items.length ? `<div style="overflow-x:auto"><table class="table"><thead><tr><th>Продукт · партия</th><th>Осталось</th><th>Цена</th><th>Сумма</th><th>Лежит</th></tr></thead><tbody>
@@ -2219,7 +2232,7 @@ function fifoBoxHtml(tenantId) {
             <span class="small muted"> · ${qty(x.quantity)} ${U[x.unit] || ''} · ${rub(x.fifoValue)}</span>
             ${x.uncovered > 0 ? '<span class="small" style="color:var(--danger)"> · продавали в минус</span>' : ''}</td></tr>
           ${x.batches.map((b) => `<tr><td class="small">${b.at == null ? 'раньше журнала' : new Date(b.at).toLocaleDateString('ru-RU')}${b.estimated ? ' <span class="muted" title="Цены в приходе нет — взята цена закупки позиции">≈</span>' : ''}
-            <div class="muted" style="line-height:1.3">${esc(b.source)}</div></td>
+            <div class="muted" style="line-height:1.3">${esc(b.source)}</div>${expiryBadge(b)}</td>
             <td style="white-space:nowrap">${qty(b.left)} ${U[x.unit] || ''}</td>
             <td style="white-space:nowrap">${rub(b.cost)} <span class="small muted">${PU[x.priceUnit] || ''}</span></td>
             <td style="white-space:nowrap">${rub(b.value)}</td>
@@ -4532,7 +4545,7 @@ const LANDING_INTEGRATION_TILES = [
 const LANDING_FEATURES = [
   { icon: 'tablet', title: 'Зал, кухня и касса', short: 'Схема зала с таймерами, экран кухни, оплата любым способом — и работа без интернета.', desc: 'Схему зала рисуете прямо на планшете: стены, зоны, столы любой формы, у каждого свой таймер. Повар и бармен видят заказ на экране «Кухня и бар» или получают бумажный бегунок с пожеланиями гостя. Новый заказ звенит, пока его не примут, а «готово» вибрирует у официанта на телефоне или часах. Пропал интернет — касса работает дальше. Платить можно наличными, картой, через терминал любого банка, по QR СБП или частями, а в отчёте выручка разложена по банкам.' },
   { icon: 'phone', title: 'Приложение гостя', short: 'Меню по QR, заказ со стола, бонусы, бронь и оплата по СБП — под вашим логотипом.', desc: 'Под вашим названием и логотипом, не под нашим. Гость сканирует QR на столе, смотрит меню с фото, заказывает, зовёт официанта, оставляет чаевые, копит бонусы и бронирует стол. Счёт оплачивает сам, по СБП или картой. На iPhone ничего ставить не нужно, всё открывается в браузере.' },
-  { icon: 'box', title: 'Склад', short: 'Списание по техкартам, заявка на закупку и сигнал, когда блюдо стало невыгодным.', desc: 'Продали пасту или лимонад, и продукты списались по граммовке. Уже в пятницу днём видно, чего не хватит к вечеру, а заявку поставщику касса составит сама по расходу за две недели. Подорожал продукт и блюдо стало невыгодным — бот скажет, какое и почему. Накладную поставщика из ЭДО загружаете файлом — приход и средняя себестоимость посчитаются сами. Расхождения считает инвентаризация, а накладную ЕГАИС принимаете прямо с кассы через ваш УТМ: целиком, с расхождениями или отказом.' },
+  { icon: 'box', title: 'Склад', short: 'Списание по техкартам, заявка на закупку и сигнал, когда блюдо стало невыгодным.', desc: 'Продали пасту или лимонад, и продукты списались по граммовке. Уже в пятницу днём видно, чего не хватит к вечеру, а заявку поставщику касса составит сама по расходу за две недели. Подорожал продукт и блюдо стало невыгодным — бот скажет, какое и почему. Накладную поставщика из ЭДО загружаете файлом, бумажную — фото или PDF (строки прочитает ИИ заведения), подорожание больше 5 % к прошлой закупке видно сразу. У партии можно указать срок годности — за 48 часов до конца придёт сигнал. Разделку (курица → филе, бедро, кости) проводите актом: себестоимость сырья с отходом делится между выходами, каждый выход — своя партия по FIFO. Расхождения считает инвентаризация, а накладную ЕГАИС принимаете прямо с кассы через ваш УТМ: целиком, с расхождениями или отказом.' },
   { icon: 'users', title: 'Смены и зарплата', short: 'Время прихода с сервера, ставки и проценты — зарплата за месяц одной кнопкой.', desc: 'Приход и уход отмечаются на кассе, время берётся с сервера, а не с телефона сотрудника. Ставка за час или за смену, процент по роли и бонус, если заведение выполнило план по выручке. Любая ручная правка видна в отчёте, так что приписать себе пару часов не получится.' },
   { icon: 'gift', title: 'Гости возвращаются', short: 'Бонусы с уровнями, сертификаты, отзывы на картах и сигнал о низкой оценке.', desc: 'Кешбэк бонусами с уровнями, скидочные карты, сертификаты и новости в ленте приложения. После визита гость ставит оценку: низкую вы получаете в бот сразу, пока гость ещё в зале, а довольного гостя приложение само пригласит оставить отзыв на Яндекс Картах или в 2ГИС.' },
   { icon: 'clock', title: 'Тайм-кафе и антикафе', short: 'Оплата за время отдельно от заказа: касса сама считает, кто сколько должен.', desc: 'Оплата за время отдельно от заказа: цена часа за гостя, отдельная цена первого часа, минимальная оплата, округление и стоп-чек. Касса сама считает, сколько должен каждый гость, а при закрытии стола пересчитывает время на момент оплаты.' },
@@ -7801,6 +7814,11 @@ function watchDashboardData(tenantId) {
   let upd = { step: 'pick' };
   let updCore = null;
   const loadUpdCore = async () => (updCore = updCore || await import('./upd-import.js'));
+  // Акт разделки: одно сырьё → несколько выходов (stock-processing.js).
+  const PROC_ROW = () => ({ key: '', name: '', unit: '', qty: '', coef: '1' });
+  let proc = { open: false, rawId: '', qty: '', rows: [PROC_ROW(), PROC_ROW()], error: '', done: '', busy: false, acts: null };
+  let procCore = null;
+  const loadProcCore = async () => (procCore = procCore || await import('./stock-processing.js'));
   let importCore = null;
   const IMPORT_LOG_KEY = `zalposImports_${tenantId}`;
   const importLog = () => { try { return JSON.parse(window.localStorage.getItem(IMPORT_LOG_KEY) || '[]'); } catch (_) { return []; } };
@@ -9487,10 +9505,24 @@ function watchDashboardData(tenantId) {
         const compatible = U ? items.filter((x) => !l.unit || U.convertQty(1, l.unit, x.unit) !== null)
           .map((x) => ({ x, s: U.similarity(l.name, x.name) })).sort((a, b) => b.s - a.s).slice(0, 40) : [];
         const delta = item && U ? U.convertQty(l.qty, l.unit || item.unit, item.unit) : null;
-        return `<tr>
-          <td>${esc(l.name)}</td>
-          <td style="white-space:nowrap">${fmtQty(l.qty)} ${esc(l.unitLabel || STOCK_UNIT[l.unit] || '')}</td>
-          <td style="white-space:nowrap">${l.price.toLocaleString('ru-RU')} ₽</td>
+        // Скачок цены к прошлой закупке: больше 5 % — подсвечиваем.
+        const was = item ? Number(item.costPrice) || 0 : 0;
+        const now = item && U && delta !== null ? U.costPerPriceUnit(l, item.unit) : 0;
+        const jump = was > 0 && now > 0 ? Math.round(((now - was) / was) * 1000) / 10 : null;
+        const jumpHtml = jump !== null && Math.abs(jump) > 5
+          ? `<div class="small upd-jump ${jump > 0 ? 'up' : 'down'}">${jump > 0 ? '▲ +' : '▼ '}${String(jump).replace('.', ',')} % к прошлой цене
+              <span class="muted">(было ${was.toLocaleString('ru-RU')} ${STOCK_PRICE_UNIT[item.unit] || '₽'})</span></div>` : '';
+        const exp = (d.exp && d.exp[li]) || '';
+        return `<tr${jump !== null && jump > 5 ? ' class="upd-row-up"' : ''}>
+          <td>${esc(l.name)}
+            <label class="upd-exp"><span class="small muted">Годен до</span>
+              <input type="date" class="f-upd-exp" data-d="${di}" data-l="${li}" value="${esc(exp)}" ${canPost ? '' : 'disabled'}></label></td>
+          <td style="white-space:nowrap">${d.photo && canPost
+            ? `<input class="f-upd-qty upd-num" data-d="${di}" data-l="${li}" inputmode="decimal" value="${esc(String(l.qty).replace('.', ','))}" aria-label="Количество"> ${esc(l.unitLabel || STOCK_UNIT[l.unit] || '')}`
+            : `${fmtQty(l.qty)} ${esc(l.unitLabel || STOCK_UNIT[l.unit] || '')}`}</td>
+          <td style="white-space:nowrap">${d.photo && canPost
+            ? `<input class="f-upd-price upd-num" data-d="${di}" data-l="${li}" inputmode="decimal" value="${esc(String(l.price).replace('.', ','))}" aria-label="Цена"> ₽`
+            : `${l.price.toLocaleString('ru-RU')} ₽`}${jumpHtml}</td>
           <td><select class="f-upd-choice" data-d="${di}" data-l="${li}" ${canPost ? '' : 'disabled'}>
             <option value="new" ${choice === 'new' ? 'selected' : ''}>＋ Новая позиция склада</option>
             <option value="skip" ${choice === 'skip' ? 'selected' : ''}>— не приходовать —</option>
@@ -9500,6 +9532,11 @@ function watchDashboardData(tenantId) {
           ${choice === 'new' ? `<div class="small muted">новая: ${fmtQty(l.qty)} ${STOCK_UNIT[l.unit || 'pcs']}</div>` : ''}</td>
         </tr>`;
       };
+      const upJumps = (d) => d.lines.filter((l, li) => {
+        const it = items.find((x) => x.id === d.choices[li]);
+        if (!it || !U || !(Number(it.costPrice) > 0) || U.convertQty(1, l.unit || it.unit, it.unit) === null) return false;
+        return (U.costPerPriceUnit(l, it.unit) - Number(it.costPrice)) / Number(it.costPrice) > 0.05;
+      }).length;
       const updCard = () => {
         if (upd.step === 'done') {
           return `<div class="card"><b>Приход проведён</b>
@@ -9512,12 +9549,15 @@ function watchDashboardData(tenantId) {
               <div style="margin-bottom:14px">
                 <b>${esc(d.supplier.name || 'Поставщик не указан')}</b>${d.supplier.inn ? ` <span class="small muted">ИНН ${esc(d.supplier.inn)}</span>` : ''}
                 <div class="small muted">Накладная № ${esc(d.number || '—')} от ${esc(d.date || '—')} · строк ${d.lines.length} · на сумму ${d.total.toLocaleString('ru-RU')} ₽ с НДС${d.dup ? ' · <b style="color:var(--danger)">уже проведена раньше</b>' : ''}</div>
+                ${d.photo ? '<div class="small" style="color:var(--warning);margin-top:4px">Распознано ИИ по снимку — сверьте количество и цены с бумагой, их можно поправить прямо в таблице.</div>' : ''}
+                ${upJumps(d) ? `<div class="small upd-jump up" style="margin-top:4px">Подорожало больше чем на 5 %: ${upJumps(d)} ${upJumps(d) === 1 ? 'позиция' : 'позиций'} — отмечены ▲</div>` : ''}
                 <div style="overflow-x:auto;margin-top:8px"><table class="table">
                   <thead><tr><th>Товар в накладной</th><th>Кол-во</th><th>Цена</th><th>Позиция склада</th></tr></thead>
                   <tbody>${d.lines.map((l, li) => lineRow(d, di, l, li)).join('')}</tbody>
                 </table></div>
               </div>`).join('')}
-            <p class="small muted">Цена — за единицу накладной с НДС. Цена закупки позиции пересчитается как средняя: остаток по старой цене и приход по новой.</p>
+            <p class="small muted">Цена — за единицу накладной с НДС. Цена закупки позиции пересчитается как средняя: остаток по старой цене и приход по новой.
+              «Годен до» — по желанию: за 48 часов до конца срока партия подсветится в «Партиях и FIFO», а владельцу придёт сообщение в бот.</p>
             ${upd.error ? `<p class="small" style="color:var(--danger)">${esc(upd.error)}</p>` : ''}
             ${canPost ? `<div class="row" style="gap:8px;flex-wrap:wrap">
               <button class="btn btn-primary" id="f-upd-post" style="width:auto">Провести приход</button>
@@ -9529,7 +9569,14 @@ function watchDashboardData(tenantId) {
           <b>Приход по накладной</b>
           <p class="small muted" style="margin:6px 0 10px">Загрузите XML-файл УПД — его выгружают системы ЭДО (Диадок, СБИС, Контур и другие) или присылает поставщик.
             Строки сами сопоставятся с позициями склада, остатки и цены закупки пересчитаются. Можно выбрать несколько файлов сразу.</p>
-          ${canPost ? '<input type="file" id="f-upd-file" accept=".xml,text/xml,application/xml" multiple>' : '<p class="small muted">Проводить приход может владелец или администратор.</p>'}
+          ${canPost ? `<input type="file" id="f-upd-file" accept=".xml,text/xml,application/xml" multiple>
+            <div class="upd-photo">
+              <b class="small">Бумажная накладная — по фото или PDF</b>
+              <p class="small muted" style="margin:4px 0 8px">ИИ вашего заведения прочитает строки (до 4 снимков или страниц одной накладной),
+                дальше — та же проверка: сопоставление, цены, сроки годности. Нужен подключённый ИИ в разделе «ИИ».</p>
+              <input type="file" id="f-upd-photo" accept="image/*,application/pdf" multiple ${upd.busy ? 'disabled' : ''}>
+              ${upd.busy ? `<p class="small muted" style="margin-top:6px" role="status">${esc(upd.busy)}</p>` : ''}
+            </div>` : '<p class="small muted">Проводить приход может владелец или администратор.</p>'}
           ${upd.error ? `<p class="small" style="color:var(--danger);margin-top:8px">${esc(upd.error)}</p>` : ''}
           ${canPost ? `<div id="f-edo-box">${edoBoxHtml(tenantId)}</div>` : ''}
         </div>`;
@@ -9562,10 +9609,72 @@ function watchDashboardData(tenantId) {
           <button class="btn btn-primary" id="f-move-go" style="width:auto">Переместить</button>` : '<p class="small muted">Перемещать может владелец или администратор.</p>'}
           <div id="f-move-status" class="small ${stockMove.error ? 'error' : 'muted'}" style="margin-top:8px" role="status" aria-live="polite">${esc(stockMove.error || stockMove.done || '')}</div>
         </div>`;
+      // ---- Разделка и переработка: акт «сырьё → выходы» с распределением себестоимости.
+      const procRaw = items.find((x) => x.id === proc.rawId);
+      const famOf = (u) => (u === 'kg' || u === 'g' ? 'mass' : u === 'l' || u === 'ml' ? 'vol' : 'pcs');
+      const procCard = () => {
+        if (!proc.open) {
+          return `<div class="card" id="stock-proc"><b>Разделка и переработка</b>
+            <p class="small muted" style="margin:6px 0 10px">Одно сырьё → несколько выходов: курица → филе, бедро, кости; свиная полутуша → корейка, шея, фарш.
+              Себестоимость сырья вместе с отходом делится между выходами по весу (или по коэффициенту ценности), у каждого выхода — своя партия с ценой.</p>
+            ${canPost ? '<button class="btn btn-ghost" id="f-proc-open" style="width:auto">Новый акт разделки</button>' : '<p class="small muted">Проводит владелец или администратор.</p>'}
+            ${proc.done ? `<p class="small" style="color:var(--success);margin-top:8px" role="status">${esc(proc.done)}</p>` : ''}
+            ${procActsHtml()}</div>`;
+        }
+        const sorted = items.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
+        const fam = procRaw ? famOf(procRaw.unit) : '';
+        const outOpts = (r) => sorted.filter((x) => x.id !== proc.rawId && (!fam || famOf(x.unit) === fam))
+          .map((x) => `<option value="${esc(x.id)}" ${x.id === r.key ? 'selected' : ''}>${esc(x.name || '')} (${STOCK_UNIT[x.unit] || ''})</option>`).join('');
+        const unitOpts = (r) => (fam === 'vol' ? ['l', 'ml'] : fam === 'pcs' ? ['pcs'] : ['kg', 'g'])
+          .map((u) => `<option value="${u}" ${(r.unit || (fam === 'vol' ? 'l' : fam === 'pcs' ? 'pcs' : 'kg')) === u ? 'selected' : ''}>${STOCK_UNIT[u]}</option>`).join('');
+        return `<div class="card" id="stock-proc"><b>Новый акт разделки</b>
+          <div class="move-grid" style="margin-top:10px">
+            <label class="field"><span>Сырьё</span><select id="f-proc-raw">
+              <option value="">— выберите —</option>
+              ${sorted.map((x) => `<option value="${esc(x.id)}" ${x.id === proc.rawId ? 'selected' : ''}>${esc(x.name || '')} · ${fmtQty(x.quantity)} ${STOCK_UNIT[x.unit] || ''}</option>`).join('')}
+            </select></label>
+            <label class="field"><span>Сколько взяли${procRaw ? `, ${esc(STOCK_UNIT[procRaw.unit] || '')}` : ''}</span>
+              <input id="f-proc-qty" inputmode="decimal" autocomplete="off" placeholder="например, 10" value="${esc(proc.qty)}"></label>
+          </div>
+          ${procRaw && !(Number(procRaw.costPrice) > 0) ? '<p class="small" style="color:var(--warning)">У сырья нет цены закупки — выходы встанут по 0 ₽. Проведите приход с ценой или укажите цену в кассе.</p>' : ''}
+          <div class="proc-rows">
+            <div class="proc-row proc-head small muted"><span>Выход</span><span>Количество</span><span title="Во сколько раз ценнее по весу: вырезка 2, обрезь 0,5">Ценность</span><span></span></div>
+            ${proc.rows.map((r, i) => `<div class="proc-row">
+              <div class="proc-out">
+                <select class="f-proc-key" data-i="${i}" aria-label="Выход ${i + 1}">
+                  <option value="" ${!r.key ? 'selected' : ''}>＋ новая позиция склада</option>${outOpts(r)}
+                </select>
+                ${!r.key ? `<input class="f-proc-name" data-i="${i}" placeholder="Название, например «Филе куриное»" value="${esc(r.name)}" aria-label="Название выхода ${i + 1}">` : ''}
+              </div>
+              <div class="proc-qty"><input class="f-proc-q" data-i="${i}" inputmode="decimal" placeholder="0" value="${esc(r.qty)}" aria-label="Количество выхода ${i + 1}">
+                ${!r.key ? `<select class="f-proc-unit" data-i="${i}" aria-label="Единица">${unitOpts(r)}</select>` : `<span class="small muted">${STOCK_UNIT[(items.find((x) => x.id === r.key) || {}).unit] || ''}</span>`}</div>
+              <label class="proc-coef"><span class="small muted">ценность ×</span><input class="f-proc-coef" data-i="${i}" inputmode="decimal" value="${esc(r.coef)}" aria-label="Ценность выхода ${i + 1}"></label>
+              <button class="btn btn-ghost proc-del" data-i="${i}" aria-label="Убрать выход ${i + 1}" ${proc.rows.length < 2 ? 'disabled' : ''}>×</button>
+            </div>`).join('')}
+          </div>
+          <button class="btn btn-ghost" id="f-proc-add" style="width:auto;margin-top:6px">＋ Выход</button>
+          <div id="f-proc-calc" class="proc-calc" aria-live="polite"></div>
+          <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">
+            <button class="btn btn-primary" id="f-proc-go" style="width:auto" ${proc.busy ? 'disabled aria-busy="true"' : ''}>Провести акт</button>
+            <button class="btn btn-ghost" id="f-proc-cancel" style="width:auto">Отмена</button>
+          </div>
+          ${proc.error ? `<p class="small" style="color:var(--danger);margin-top:8px" role="alert">${esc(proc.error)}</p>` : ''}
+          ${procActsHtml()}
+        </div>`;
+      };
+      const procActsHtml = () => {
+        if (!proc.acts || !proc.acts.length) return '';
+        return `<details class="proc-acts" style="margin-top:12px"><summary class="small">Прошлые акты (${proc.acts.length})</summary>
+          ${proc.acts.slice(0, 10).map((a) => `<div class="small proc-act"><b>${esc(new Date(a.at).toLocaleDateString('ru-RU'))}</b>
+            ${esc(a.raw.name)} ${fmtQty(-a.raw.delta)} ${STOCK_UNIT[a.raw.unit] || ''} → ${a.outs.map((o) => `${esc(o.name)} ${fmtQty(o.delta)} ${STOCK_UNIT[o.unit] || ''}`).join(', ')}</div>`).join('')}
+        </details>`;
+      };
+
       return `
         <h2>Склад</h2>
         ${updCard()}
         ${items.length ? moveCard() : ''}
+        ${items.length ? procCard() : ''}
         <div class="card">
           <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <b>Остатки</b>
@@ -9688,6 +9797,177 @@ function watchDashboardData(tenantId) {
         }
         draw();
       };
+      // ---- Разделка и переработка ----
+      const procNum = (v) => Number(String(v || '').replace(/\s/g, '').replace(',', '.'));
+      const procMul = { g: 1, kg: 1000, ml: 1, l: 1000, pcs: 1 };
+      const procOutputs = () => proc.rows.map((r) => {
+        const it = r.key ? (stockItems || []).find((x) => x.id === r.key) : null;
+        const raw = (stockItems || []).find((x) => x.id === proc.rawId);
+        const famUnit = raw ? (['l', 'ml'].includes(raw.unit) ? 'l' : raw.unit === 'pcs' ? 'pcs' : 'kg') : 'kg';
+        return { key: r.key, name: it ? it.name : String(r.name || '').trim(), unit: it ? it.unit : (r.unit || famUnit), qty: procNum(r.qty), coef: procNum(r.coef) || 1 };
+      });
+      const procCalc = () => {
+        const box = $('f-proc-calc');
+        if (!box || !procCore) return;
+        const raw = (stockItems || []).find((x) => x.id === proc.rawId);
+        const outs = procOutputs();
+        if (!raw || !(procNum(proc.qty) > 0) || !outs.some((o) => o.qty > 0)) { box.innerHTML = '<p class="small muted">Выберите сырьё, укажите количество и выходы — здесь появится расчёт.</p>'; return; }
+        try {
+          const plan = procCore.planProcessing(raw, procNum(proc.qty), outs);
+          const PU = { g: '/кг', kg: '/кг', ml: '/л', l: '/л', pcs: '/шт' };
+          const rubs = (x) => `${Number(x).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`;
+          box.innerHTML = `<table class="table proc-table"><thead><tr><th>Выход</th><th>Кол-во</th><th>Себестоимость</th><th>Цена</th></tr></thead><tbody>
+            ${plan.outputs.map((o) => `<tr><td>${esc(o.name)}${o.coef !== 1 ? ` <span class="small muted">×${String(o.coef).replace('.', ',')}</span>` : ''}</td>
+              <td style="white-space:nowrap">${fmtQty(o.qty)} ${STOCK_UNIT[o.unit] || ''}</td><td class="num">${rubs(o.cost)}</td>
+              <td class="num" style="white-space:nowrap">${rubs(o.unitCost)}${PU[o.unit] || ''}</td></tr>`).join('')}
+          </tbody></table>
+          <p class="small" style="margin:6px 0 0">Сырьё: <b>${rubs(plan.rawCost)}</b>${plan.family !== 'pcs'
+            ? ` · отход <b>${fmtQty(plan.waste / 1000)} ${plan.family === 'mass' ? 'кг' : 'л'}</b> (${String(plan.wastePct).replace('.', ',')} %) — его стоимость уже в цене выходов` : ''}</p>`;
+        } catch (err) {
+          box.innerHTML = `<p class="small" style="color:var(--danger)">${esc(err.message || err)}</p>`;
+        }
+      };
+      const procLoadActs = async () => {
+        try {
+          const snap = await getDocs(query(tcol('inventoryMovements'), where('type', '==', 'processing'), limit(400)));
+          const groups = new Map();
+          snap.docs.forEach((d) => {
+            const m = d.data() || {};
+            if (!m.actId) return;
+            const g = groups.get(m.actId) || { at: 0, raw: null, outs: [] };
+            const at = m.createdAt && typeof m.createdAt.toMillis === 'function' ? m.createdAt.toMillis() : 0;
+            g.at = Math.max(g.at, at);
+            if (Number(m.delta) < 0) g.raw = { itemId: m.itemId, name: m.itemName || '', unit: m.unit, delta: Number(m.delta) };
+            else g.outs.push({ itemId: m.itemId, name: m.itemName || '', unit: m.unit, delta: Number(m.delta), coef: Number(m.coef) || 1 });
+            groups.set(m.actId, g);
+          });
+          proc.acts = [...groups.values()].filter((g) => g.raw && g.outs.length).sort((a, b) => b.at - a.at);
+        } catch (_) {
+          proc.acts = [];
+        }
+        if (activeTab === 'stock') draw();
+      };
+      if ($('f-proc-open')) $('f-proc-open').onclick = async () => {
+        proc = { ...proc, open: true, done: '', error: '' };
+        await loadProcCore().catch(() => {});
+        draw();
+        if (proc.acts === null) procLoadActs();
+      };
+      if ($('f-proc-cancel')) $('f-proc-cancel').onclick = () => { proc = { ...proc, open: false, error: '', rawId: '', qty: '', rows: [PROC_ROW(), PROC_ROW()] }; draw(); };
+      if ($('f-proc-raw')) $('f-proc-raw').onchange = (e) => {
+        proc.rawId = e.target.value;
+        proc.error = '';
+        // Как в прошлый раз: те же выходы в тех же долях от сырья.
+        const last = (proc.acts || []).find((a) => a.raw.itemId === proc.rawId);
+        const raw = (stockItems || []).find((x) => x.id === proc.rawId);
+        if (last && raw) {
+          const rawBase = -last.raw.delta * (procMul[last.raw.unit] || 1);
+          proc.rows = last.outs.filter((o) => (stockItems || []).some((x) => x.id === o.itemId)).map((o) => ({
+            key: o.itemId, name: o.name, unit: o.unit, qty: '', coef: String(o.coef || 1).replace('.', ','),
+            ratio: rawBase > 0 ? (o.delta * (procMul[o.unit] || 1)) / rawBase : 0,
+          }));
+          if (!proc.rows.length) proc.rows = [PROC_ROW(), PROC_ROW()];
+          const q = procNum(proc.qty);
+          if (q > 0) proc.rows.forEach((r) => { if (r.ratio) r.qty = String(Math.round(((r.ratio * q * (procMul[raw.unit] || 1)) / (procMul[r.unit] || 1)) * 1000) / 1000).replace('.', ','); });
+        } else {
+          proc.rows = proc.rows.map((r) => ({ ...r, key: '', unit: '' }));
+        }
+        draw();
+      };
+      if ($('f-proc-qty')) $('f-proc-qty').oninput = (e) => {
+        proc.qty = e.target.value;
+        const raw = (stockItems || []).find((x) => x.id === proc.rawId);
+        const q = procNum(proc.qty);
+        if (raw && q > 0) {
+          proc.rows.forEach((r, i) => {
+            if (!r.ratio || r.touched) return;
+            r.qty = String(Math.round(((r.ratio * q * (procMul[raw.unit] || 1)) / (procMul[r.unit] || 1)) * 1000) / 1000).replace('.', ',');
+            const inp = document.querySelector(`.f-proc-q[data-i="${i}"]`);
+            if (inp) inp.value = r.qty;
+          });
+        }
+        procCalc();
+      };
+      document.querySelectorAll('.f-proc-key').forEach((el) => {
+        el.onchange = () => { const r = proc.rows[Number(el.dataset.i)]; r.key = el.value; r.ratio = 0; draw(); };
+      });
+      document.querySelectorAll('.f-proc-unit').forEach((el) => {
+        el.onchange = () => { proc.rows[Number(el.dataset.i)].unit = el.value; procCalc(); };
+      });
+      [['.f-proc-name', 'name'], ['.f-proc-q', 'qty'], ['.f-proc-coef', 'coef']].forEach(([sel, f]) => {
+        document.querySelectorAll(sel).forEach((el) => {
+          el.oninput = () => { const r = proc.rows[Number(el.dataset.i)]; r[f] = el.value; if (f === 'qty') r.touched = true; procCalc(); };
+        });
+      });
+      if ($('f-proc-add')) $('f-proc-add').onclick = () => { if (proc.rows.length < 30) proc.rows.push(PROC_ROW()); draw(); };
+      document.querySelectorAll('.proc-del').forEach((el) => {
+        el.onclick = () => { proc.rows.splice(Number(el.dataset.i), 1); if (!proc.rows.length) proc.rows.push(PROC_ROW()); draw(); };
+      });
+      if ($('f-proc-go')) $('f-proc-go').onclick = async () => {
+        proc.error = '';
+        const raw = (stockItems || []).find((x) => x.id === proc.rawId);
+        let plan;
+        try {
+          await loadProcCore();
+          plan = procCore.planProcessing(raw, procNum(proc.qty), procOutputs());
+        } catch (err) {
+          proc.error = err?.message || String(err);
+          draw();
+          return;
+        }
+        const take = procNum(proc.qty);
+        if (take > Math.max(0, Number(raw.quantity) || 0) + 1e-9
+          && !(await uiConfirm(`На складе ${fmtQty(raw.quantity)} ${STOCK_UNIT[raw.unit] || ''} «${raw.name}», а в акте ${fmtQty(take)}. Остаток уйдёт в минус. Провести всё равно?`))) return;
+        proc.busy = true;
+        draw();
+        try {
+          const U2 = await loadUpdCore();
+          const now = Timestamp.now();
+          const batch = writeBatch(state.db);
+          const actRef = doc(tcol('inventoryMovements'));
+          const actId = actRef.id;
+          const who = state.auth.currentUser?.email || '';
+          const outNames = plan.outputs.map((o) => o.name).join(', ');
+          batch.update(doc(tcol('inventoryItems'), raw.id), { quantity: increment(-take), updatedAt: now });
+          batch.set(actRef, {
+            itemId: raw.id, itemName: raw.name || '', unit: raw.unit || 'kg', type: 'processing', delta: -take,
+            resultingQty: (Number(raw.quantity) || 0) - take, unitCost: Number(raw.costPrice) || 0, actId,
+            reason: `Разделка: ${raw.name} → ${outNames}`.slice(0, 300), wastePct: plan.wastePct, employeeName: who, createdAt: now,
+          });
+          for (const o of plan.outputs) {
+            let id = o.key;
+            let was = 0;
+            let resulting = o.qty;
+            if (id) {
+              const it = (stockItems || []).find((x) => x.id === id);
+              const pu = U2.priceUnit(it.unit);
+              was = Math.max(0, Number(it.quantity) || 0);
+              const cost = U2.averageCost(U2.convertQty(was, it.unit, pu), Number(it.costPrice) || 0, U2.convertQty(o.qty, it.unit, pu), o.unitCost);
+              resulting = (Number(it.quantity) || 0) + o.qty;
+              batch.update(doc(tcol('inventoryItems'), id), { quantity: increment(o.qty), costPrice: cost, updatedAt: now });
+            } else {
+              const ref = doc(tcol('inventoryItems'));
+              id = ref.id;
+              batch.set(ref, { name: o.name.slice(0, 120), category: raw.category || '', unit: o.unit, quantity: o.qty, minQuantity: 0, active: true,
+                note: `Выход разделки «${raw.name}»`.slice(0, 200), updatedAt: now, isMarked: false, gtin: '', costPrice: o.unitCost, recipe: [], recipeOutput: 0 });
+            }
+            batch.set(doc(tcol('inventoryMovements')), {
+              itemId: id, itemName: o.name, unit: o.unit, type: 'processing', delta: o.qty, resultingQty: resulting, unitCost: o.unitCost,
+              coef: o.coef, actId, reason: `Разделка из «${raw.name}»`.slice(0, 300), employeeName: who, createdAt: now,
+            });
+          }
+          await batch.commit();
+          proc = { open: false, rawId: '', qty: '', rows: [PROC_ROW(), PROC_ROW()], error: '', busy: false, acts: null,
+            done: `Акт проведён: ${raw.name} ${fmtQty(take)} ${STOCK_UNIT[raw.unit] || ''} → ${plan.outputs.map((o) => `${o.name} ${fmtQty(o.qty)} ${STOCK_UNIT[o.unit] || ''}`).join(', ')}. Остатки и цены обновлены — касса увидит их сразу.` };
+          procLoadActs();
+        } catch (err) {
+          proc.busy = false;
+          proc.error = `Не проведено: ${err?.message || err}`;
+        }
+        draw();
+      };
+      if (proc.open) { if (!procCore) loadProcCore().then(() => procCalc()).catch(() => {}); else procCalc(); }
+
       // Накладные с диска или из ЭДО: [{ name, buf, edoId? }] → предпросмотр.
       const openUpdSources = async (sources) => {
         try {
@@ -9696,13 +9976,24 @@ function watchDashboardData(tenantId) {
           const docs = [];
           for (const f of sources) {
             let d;
-            try {
-              d = U.parseUpd(U.decodeXml(f.buf));
-            } catch (err) {
-              throw new Error(`${f.name}: ${err?.message || err}`);
+            if (f.parsed) {
+              // Распознано ИИ по фото: единицы — тем же разбором, что у XML.
+              const p = f.parsed;
+              d = { number: p.number || '', date: p.date || '', supplier: { name: p.supplier?.name || '', inn: p.supplier?.inn || '' },
+                lines: (p.lines || []).map((l, i) => ({ n: i + 1, name: l.name, qty: Number(l.qty) || 0, unit: U.unitFrom('', l.unitLabel),
+                  unitLabel: l.unitLabel || '', price: Number(l.price) || 0, sum: Number(l.sum) || 0, vat: l.vat || '' })),
+                total: Number(p.total) || 0, photo: true };
+            } else {
+              try {
+                d = U.parseUpd(U.decodeXml(f.buf));
+              } catch (err) {
+                throw new Error(`${f.name}: ${err?.message || err}`);
+              }
             }
             if (f.edoId) d.edoId = f.edoId;
-            d.key = [d.supplier.inn || d.supplier.name, d.number, d.date].join('|');
+            d.exp = d.lines.map(() => '');
+            // У фото без номера ключ свой — иначе все такие «совпадут» между собой.
+            d.key = d.photo && !d.number ? `photo|${Date.now()}` : [d.supplier.inn || d.supplier.name, d.number, d.date].join('|');
             // Та же накладная уже проведена — предупреждаем (приход не задвоится).
             const seen = await getDocs(query(tcol('inventoryMovements'), where('invoiceKey', '==', d.key), limit(1))).catch(() => null);
             d.dup = !!(seen && seen.docs && seen.docs.length);
@@ -9723,6 +10014,46 @@ function watchDashboardData(tenantId) {
         await openUpdSources(sources);
       };
       if ($('f-edo-box')) bindEdoBox(tenantId, draw, openUpdSources);
+      if ($('f-upd-photo')) $('f-upd-photo').onchange = async (e) => {
+        const files = [...(e.target.files || [])];
+        if (!files.length) return;
+        upd = { step: 'pick', busy: 'Готовлю снимки…' };
+        draw();
+        try {
+          const pages = (await menuPhotoPages(files, (t) => { upd.busy = t; draw(); })).slice(0, 4);
+          if (!pages.length) throw new Error('не нашли ни одной картинки или страницы PDF');
+          // Несколько страниц — одним запросом, общий предел 0,9 МБ: при нужде уменьшаем.
+          let sendPages = pages;
+          if (pages.reduce((n, p) => n + p.data.length, 0) > 940000) {
+            sendPages = [];
+            for (const p of pages) sendPages.push({ mediaType: 'image/jpeg', data: await shrinkB64Jpeg(p.data, Math.floor(940000 / pages.length)) });
+          }
+          upd.busy = 'ИИ читает накладную… (до минуты)';
+          draw();
+          const { data } = await callSaasGateway('invoiceImportAi', { tenantId, pages: sendPages });
+          upd = { step: 'pick' };
+          await openUpdSources([{ name: files[0].name, parsed: data.doc }]);
+        } catch (err) {
+          upd = { step: 'pick', error: `Не получилось прочитать накладную: ${err?.message || err}` };
+          draw();
+        }
+      };
+      document.querySelectorAll('.f-upd-exp').forEach((el) => {
+        el.onchange = () => { const d = upd.docs[Number(el.dataset.d)]; d.exp[Number(el.dataset.l)] = /^\d{4}-\d{2}-\d{2}$/.test(el.value) ? el.value : ''; };
+      });
+      const numIn = (v) => Number(String(v || '').replace(/\s/g, '').replace(',', '.'));
+      document.querySelectorAll('.f-upd-qty, .f-upd-price').forEach((el) => {
+        el.onchange = () => {
+          const d = upd.docs[Number(el.dataset.d)];
+          const l = d.lines[Number(el.dataset.l)];
+          const v = numIn(el.value);
+          if (!(v >= 0) || !Number.isFinite(v)) { el.value = String(el.classList.contains('f-upd-qty') ? l.qty : l.price).replace('.', ','); return; }
+          if (el.classList.contains('f-upd-qty')) { if (v > 0) l.qty = Math.round(v * 1000) / 1000; } else l.price = Math.round(v * 100) / 100;
+          l.sum = Math.round(l.qty * l.price * 100) / 100;
+          d.total = Math.round(d.lines.reduce((n, x) => n + x.sum, 0) * 100) / 100;
+          draw();
+        };
+      });
       document.querySelectorAll('.f-upd-choice').forEach((el) => {
         el.onchange = () => { upd.docs[Number(el.dataset.d)].choices[Number(el.dataset.l)] = el.value; draw(); };
       });
@@ -9741,10 +10072,11 @@ function watchDashboardData(tenantId) {
           let added = 0;
           let created = 0;
           for (const d of upd.docs) {
-            const reason = `Накладная № ${d.number || '—'} от ${d.date || '—'}${d.supplier.name ? `, ${d.supplier.name}` : ''}`;
+            const reason = `Накладная${d.photo ? ' (по фото)' : ''} № ${d.number || '—'} от ${d.date || '—'}${d.supplier.name ? `, ${d.supplier.name}` : ''}`;
             d.lines.forEach((l, li) => {
               const choice = d.choices[li];
               if (choice === 'skip') return;
+              const expiry = d.exp && /^\d{4}-\d{2}-\d{2}$/.test(d.exp[li] || '') ? { expiresAt: d.exp[li] } : {};
               if (choice === 'new') {
                 const unit = l.unit || 'pcs';
                 const ref = doc(tcol('inventoryItems'));
@@ -9754,7 +10086,7 @@ function watchDashboardData(tenantId) {
                 } });
                 ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                   itemId: ref.id, itemName: l.name, unit, type: 'receipt', delta: l.qty, resultingQty: l.qty, reason, invoiceKey: d.key, createdAt: now,
-                  unitCost: U.costPerPriceUnit(l, unit) || 0, supplier: d.supplier.name || '',
+                  unitCost: U.costPerPriceUnit(l, unit) || 0, supplier: d.supplier.name || '', ...expiry,
                 } });
                 created++;
                 return;
@@ -9771,7 +10103,7 @@ function watchDashboardData(tenantId) {
               ops.push({ type: 'update', ref: doc(tcol('inventoryItems'), it.id), data: { quantity: increment(delta), costPrice: cost, updatedAt: now } });
               ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                 itemId: it.id, itemName: it.name, unit: it.unit, type: 'receipt', delta, resultingQty: it.quantity, reason, invoiceKey: d.key, createdAt: now,
-                unitCost: U.costPerPriceUnit(l, it.unit) || 0, supplier: d.supplier.name || '',
+                unitCost: U.costPerPriceUnit(l, it.unit) || 0, supplier: d.supplier.name || '', ...expiry,
               } });
               added++;
             });
@@ -11200,6 +11532,30 @@ async function canvasToJpegB64(canvas) {
   c2.height = Math.round(canvas.height * 0.7);
   c2.getContext('2d').drawImage(canvas, 0, 0, c2.width, c2.height);
   return canvasToJpegB64(c2);
+}
+
+/** JPEG в base64 → не больше maxLen знаков: ниже качество, потом меньше размер. */
+async function shrinkB64Jpeg(b64, maxLen) {
+  if (b64.length <= maxLen) return b64;
+  // Без fetch(data:) — его не пускает CSP (connect-src).
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const img = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+  let k = 1;
+  for (let i = 0; i < 8; i++) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * k));
+    c.height = Math.max(1, Math.round(img.height * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    for (const q of [0.8, 0.65, 0.5]) {
+      const url = c.toDataURL('image/jpeg', q);
+      const out = url.slice(url.indexOf(',') + 1);
+      if (out.length <= maxLen) return out;
+    }
+    k *= 0.8;
+  }
+  throw new Error('снимки слишком большие — сфотографируйте накладную меньшим числом кадров');
 }
 
 function fitCanvas(w, h, max = 2000) {

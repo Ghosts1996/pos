@@ -1746,6 +1746,38 @@ html.zd-open { overflow: hidden; }
 /* Склад: перемещение между складами */
 .move-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 12px; margin-bottom: 10px; }
 .move-grid .field { margin: 0; }
+.upd-exp { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.upd-exp input { width: auto; min-height: 36px; padding: 4px 8px; font-size: 13px; }
+.upd-num { width: 92px; min-height: 36px; padding: 4px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.upd-jump { line-height: 1.35; margin-top: 2px; white-space: normal; }
+.upd-jump.up { color: var(--danger); font-weight: 600; }
+.upd-jump.down { color: var(--success); }
+.upd-row-up td { background: color-mix(in srgb, var(--danger) 5%, transparent); }
+.upd-photo { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.proc-rows { display: grid; gap: 8px; margin-top: 4px; }
+.proc-row { display: grid; grid-template-columns: minmax(0, 1fr) 150px 74px 44px; gap: 8px; align-items: start; }
+.proc-head { align-items: end; }
+.proc-out { display: grid; gap: 6px; min-width: 0; }
+.proc-qty { display: flex; gap: 6px; align-items: center; }
+.proc-qty input { min-width: 0; text-align: right; }
+.proc-qty select { width: auto; }
+.proc-coef { display: block; margin: 0; }
+.proc-coef span { display: none; }
+.proc-coef input { text-align: right; }
+.proc-del { width: 44px; min-height: 44px; padding: 0; font-size: 18px; }
+.proc-calc { margin-top: 12px; }
+.proc-calc .table td, .proc-calc .table th { padding: 6px 8px; }
+.proc-act { padding: 6px 0; border-bottom: 1px solid var(--border); line-height: 1.45; }
+@media (max-width: 560px) {
+  .proc-row { grid-template-columns: minmax(0, 1fr) 64px 44px; }
+  .proc-row .proc-qty { grid-column: 1 / 2; }
+  .proc-row .proc-out { grid-column: 1 / -1; }
+  .proc-head { display: none; }
+  .proc-row { padding-bottom: 10px; border-bottom: 1px dashed var(--border); grid-template-columns: minmax(0, 1fr) 104px 44px; }
+  .proc-coef { display: flex; align-items: center; gap: 4px; }
+  .proc-coef span { display: inline; white-space: nowrap; font-size: 11px; }
+  .proc-coef input { width: 44px; padding-left: 6px; padding-right: 6px; }
+}
 
 /* «Настройки» кабинета: оглавление и группы (console.js, settingsHtml) */
 .set-toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }

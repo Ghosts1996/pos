@@ -373,6 +373,9 @@ class InventoryMovement {
         return 'Возврат';
       case 'transfer':
         return 'Перемещение';
+      case 'processing':
+        // Акт разделки из кабинета (только SaaS-данные; в hookah-pos не встречается).
+        return 'Разделка';
       default:
         return 'Корректировка';
     }
