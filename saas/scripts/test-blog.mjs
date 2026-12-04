@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { landingHtml } from './prerender-landing.mjs';
+import { landingHtml, withProductLd, LANDING_FAQ_IDX } from './prerender-landing.mjs';
 import { build, readPosts, markdown, readGuide, readFaq, guideArticles, changedUrls, readGuideMore, readLandings } from './build-blog.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -220,6 +220,18 @@ check('для ИИ: llms.txt, llms-full.txt, product.json и /podpiska/ — та
   assert.ok(Number(prod.softwareLd.offers.lowPrice) > 0 && prod.softwareLd.offers.offers.length >= 3);
   const page = fs.readFileSync(path.join(out, 'podpiska', 'index.html'), 'utf8');
   assert.ok(page.includes('"SoftwareApplication"') && page.includes('<table>'), 'на /podpiska/ нет разметки или таблицы тарифов');
+  // Главная: Organization + WebSite + SoftwareApplication (цены) + FAQPage — по тем вопросам, что видны на странице.
+  const idx = fs.readFileSync(new URL('../console/index.html', import.meta.url), 'utf8');
+  const withLd = withProductLd(idx, path.join(out, 'product.json'));
+  const graph = JSON.parse(withLd.match(/<script type="application\/ld\+json">([^<]*)<\/script>/)[1])['@graph'];
+  const types = graph.map((n) => n['@type']);
+  for (const t of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(t), `на главной нет разметки ${t}`);
+  const faqLd = graph.find((n) => n['@type'] === 'FAQPage').mainEntity;
+  assert.equal(faqLd.length, 5);
+  assert.equal(faqLd[0].name, prod.faq[0].q);
+  const cjs = fs.readFileSync(new URL('../console/console.js', import.meta.url), 'utf8');
+  const preview = (cjs.match(/const LANDING_FAQ_PREVIEW = \[[^\n]*/) || [''])[0];
+  assert.deepEqual([...preview.matchAll(/FAQ_ITEMS\[(\d+)\]/g)].map((m) => Number(m[1])), LANDING_FAQ_IDX, 'вопросы FAQPage на главной разошлись с LANDING_FAQ_PREVIEW');
   assert.ok(fs.readFileSync(path.join(out, 'sitemap.xml'), 'utf8').includes('https://zalpos.ru/podpiska/</loc>'));
   // Интеграции — по странице на каждую, с ответом «Да» в первой строке.
   for (const slug of ['egais', 'chestnyy-znak', 'merkuriy', 'banki-i-ekvayring', 'yandex-eda-kuper', '1c-i-edo']) {

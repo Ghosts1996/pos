@@ -1784,7 +1784,7 @@ html.zd-open { overflow: hidden; }
 .prof-exit { margin-top: 18px; }
 
 /* ---- Лендинг: «Каждому в команде — своё» ---- */
-.roles { background: var(--surface); border: 1px solid var(--border); border-radius: calc(var(--radius) + 6px); box-shadow: var(--shadow); overflow: hidden; }
+.roles { background: var(--surface); border: 1px solid var(--border); border-radius: calc(var(--radius) + 6px); box-shadow: var(--shadow); overflow: hidden; overflow: clip; }
 .roles-tabs { display: flex; gap: 6px; padding: 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); background: var(--alt-bg); }
 .roles-tabs::-webkit-scrollbar { display: none; }
 .roles-tab { flex: none; width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; border: 1px solid transparent;
@@ -2198,6 +2198,9 @@ input:focus, select:focus, textarea:focus { box-shadow: var(--ring); }
   border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted); min-height: 40px;
   transition: background-color .25s var(--ease), color .2s var(--ease), box-shadow .25s var(--ease), transform .18s var(--ease);
 }
+/* Полоска вкладок «Каждому в команде» — по ширине блока и листается сама:
+   inline-flex растягивал её по содержимому, и на телефоне уезжал весь блок. */
+.roles-tabs { display: flex; max-width: 100%; min-width: 0; overflow-x: auto; }
 .landing-pricing-toggle-btn:hover, .roles-tab:hover { color: var(--text); }
 .landing-pricing-toggle-btn.active, .roles-tab.on {
   background: var(--surface); color: var(--text); border-color: var(--border);

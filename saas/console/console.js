@@ -18,7 +18,7 @@ import {
   dataBackend, openDb, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot,
   collection, query, where, orderBy, limit, Timestamp, deleteField, writeBatch, increment,
 } from './zal-db.js';
-import { savingsEstimate, planTableRows } from './savings.js';
+import { savingsEstimate } from './savings.js';
 import { buildAccountingSheets, buildXlsx } from './accounting-export.js';
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
@@ -4624,7 +4624,18 @@ function bindLandingRoles() {
     box.querySelectorAll('.roles-panel').forEach((p, k) => { p.hidden = k !== i; });
   };
   tabs.forEach((t, i) => {
-    t.onclick = () => { show(i); t.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); };
+    // Двигаем только полоску вкладок: scrollIntoView прокручивал и сам блок
+    // (overflow: hidden тоже прокручивается из кода) — текст уезжал влево,
+    // у последних вкладок блок казался пустым (видео владельца 04.12).
+    t.onclick = () => {
+      show(i);
+      const bar = t.parentElement;
+      if (bar) {
+        const x = bar.scrollLeft + t.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+        bar.scrollTo({ left: Math.max(0, x - (bar.clientWidth - t.offsetWidth) / 2), behavior: 'smooth' });
+      }
+      box.scrollLeft = 0;
+    };
     t.onkeydown = (e) => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
       const n = (i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
@@ -5687,7 +5698,6 @@ function screenLanding() {
           <div class="pricing-included-title">Во всех тарифах</div>
           <ul class="pricing-chips" id="landing-pricing-chips"></ul>
         </div>
-        <div class="plan-table-wrap" id="landing-plan-table" aria-label="Все тарифы в одной таблице"></div>
         <p class="pricing-note">Оплачивается отдельно и не нам: онлайн-касса и ОФД, если пробиваете фискальные чеки, эквайринг банка,
         а для продажи алкоголя ещё УТМ и электронная подпись.</p>
         <div class="savings-calc" id="landing-calc">
@@ -5964,16 +5974,6 @@ function screenLanding() {
     ? window.localStorage.getItem('selectedBillingPeriod') : 'monthly';
   let latestPlans = [];
 
-  const renderPlanTable = () => {
-    const box = $('landing-plan-table');
-    if (!box) return;
-    const rows = planTableRows(latestPlans);
-    box.innerHTML = rows.length ? `<table class="plan-table">
-      <thead><tr><th>Тариф</th><th>₽ в месяц</th><th>₽ за год</th><th>Устройств с кассой</th><th>Курьеров</th><th>ИИ</th><th>Доп. точка сети</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr><th scope="row">${esc(r.name)}</th><td>${esc(r.month)}</td><td>${esc(r.year)}</td>
-        <td>${esc(r.devices)}</td><td>${esc(r.couriers)}</td><td>${esc(r.ai)}</td><td>${esc(r.extra)}</td></tr>`).join('')}</tbody>
-    </table>` : '';
-  };
   const renderCalc = () => {
     const out = $('calc-result');
     if (!out) return;
@@ -6009,7 +6009,6 @@ function screenLanding() {
   const renderLandingPlans = () => {
     chainPointsPlans = latestPlans;
     watchPlansInView();
-    renderPlanTable();
     renderCalc();
     const plans = sellablePlans(latestPlans, false);
     const chainPlans = sellablePlans(latestPlans, true);

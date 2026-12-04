@@ -115,9 +115,19 @@ const SCREEN_MARK = `<script>if(!document.documentElement.classList.contains('no
 /** Вписать текст лендинга в index.html (между метками; повторно — заменить). */
 /** Разметка SoftwareApplication главной — полная, с тарифами и возможностями
  *  из product.json (его пишет build-blog.mjs). Нет файла — как было. */
+// Вопросы, которые видны на главной (LANDING_FAQ_PREVIEW в console.js:
+// FAQ_ITEMS[0], [4], [8], [6], [3]) — FAQPage только по ним: разметка должна
+// совпадать с текстом страницы.
+export const LANDING_FAQ_IDX = [0, 4, 8, 6, 3];
+
 export function withProductLd(html, productFile) {
   let ld;
-  try { ld = JSON.parse(fs.readFileSync(productFile, 'utf8')).softwareLd; } catch (_) { return html; }
+  let faq = [];
+  try {
+    const product = JSON.parse(fs.readFileSync(productFile, 'utf8'));
+    ld = product.softwareLd;
+    faq = LANDING_FAQ_IDX.map((i) => (product.faq || [])[i]).filter((f) => f && f.q && f.a);
+  } catch (_) { return html; }
   if (!ld || !ld.name) return html;
   return html.replace(/(<script type="application\/ld\+json">)([^<]*)(<\/script>)/, (m, a, json, b) => {
     try {
@@ -127,6 +137,12 @@ export function withProductLd(html, productFile) {
       const i = graph.findIndex((n) => n && n['@type'] === 'SoftwareApplication');
       const node = { ...ld, publisher: { '@id': 'https://zalpos.ru/#org' } };
       if (i >= 0) graph[i] = node; else graph.push(node);
+      if (faq.length && !graph.some((n) => n && n['@type'] === 'FAQPage')) {
+        graph.push({
+          '@type': 'FAQPage', '@id': 'https://zalpos.ru/#faq', inLanguage: 'ru-RU',
+          mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+        });
+      }
       return a + JSON.stringify(data).replace(/</g, '\\u003c') + b;
     } catch (_) { return m; }
   });
