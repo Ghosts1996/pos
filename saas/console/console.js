@@ -4330,7 +4330,7 @@ function supportChatForRoute() {
 
 function route() {
   // Ушли с главной — кнопка поддержки возвращается на своё место (bindLandingSticky).
-  document.body.classList.remove('l-sticky-shown', 'kd-inview');
+  document.body.classList.remove('l-sticky-shown', 'kd-inview', 'plans-inview');
   // Ссылка из письма открылась в уже открытой вкладке (сменился только хеш) —
   // разбирается она при запуске страницы.
   if (location.hash.startsWith('#/auth?')) {
@@ -4724,6 +4724,72 @@ function planFeatsHtml(p, opts = {}) {
     </li>`).join('');
 }
 
+// Счётчик точек в карточке сетевого тарифа: «− 3 +» (2…50), сумма за месяц и
+// за выбранный период пересчитывается сразу — по ценам тарифа: первая точка +
+// каждая следующая (planPeriodPrice / planAdditionalPrice, как в оплате).
+let chainPointsCount = 3;
+let chainPointsPlans = []; // тарифы на экране — их кладёт renderLandingPlans
+const latestPlansForPoints = () => chainPointsPlans;
+const CHAIN_POINTS_MIN = 2;
+const CHAIN_POINTS_MAX = 50;
+
+function chainPointsSum(p, period, n) {
+  const months = BILLING_PERIODS[period].months;
+  const total = planPeriodPrice(p, period) + planAdditionalPrice(p, period) * (n - 1);
+  return { total, perMonth: total / months, months };
+}
+
+function chainPointsHtml(p, period) {
+  const n = chainPointsCount;
+  const x = chainPointsSum(p, period, n);
+  return `<div class="plan-points" data-pp-plan="${esc(p.id)}" data-pp-period="${esc(period)}">
+      <span class="pp-label">Сколько точек</span>
+      <span class="pp-step" role="group" aria-label="Сколько точек в сети">
+        <button type="button" data-pp="-1" aria-label="Меньше точек"${n <= CHAIN_POINTS_MIN ? ' disabled' : ''}>−</button>
+        <output class="num" aria-live="polite">${n}</output>
+        <button type="button" data-pp="1" aria-label="Больше точек"${n >= CHAIN_POINTS_MAX ? ' disabled' : ''}>+</button>
+      </span>
+      <span class="pp-sum"><b class="num">${rub(x.perMonth)}</b> в месяц${x.months > 1 ? `<small class="num">${rub(x.total)} за ${x.months === 12 ? 'год' : '6 месяцев'}</small>` : ''}</span>
+    </div>`;
+}
+
+// На телефоне круглая кнопка поддержки стояла поверх «Попробовать бесплатно»
+// в карточке тарифа — пока карточки тарифов на экране, кнопку прячем.
+let plansSeen = null;
+function watchPlansInView() {
+  if (!('IntersectionObserver' in window)) return;
+  const boxes = ['landing-plans', 'landing-chain-plans'].map((id) => $(id)).filter(Boolean);
+  if (!boxes.length) return;
+  if (plansSeen) plansSeen.disconnect();
+  const vis = new Set();
+  plansSeen = new IntersectionObserver((list) => {
+    for (const e of list) { if (e.isIntersecting) vis.add(e.target); else vis.delete(e.target); }
+    const alive = boxes.some((b) => b.isConnected);
+    if (!alive) { plansSeen.disconnect(); plansSeen = null; document.body.classList.remove('plans-inview'); return; }
+    document.body.classList.toggle('plans-inview', vis.size > 0);
+  }, { threshold: 0 });
+  boxes.forEach((b) => plansSeen.observe(b));
+}
+
+// Нажатия «−/+» — без перерисовки страницы: меняем все счётчики сразу
+// (одно число точек на все сетевые тарифы, чтобы их легко сравнить).
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest && e.target.closest('.plan-points [data-pp]');
+  if (!btn) return;
+  e.preventDefault();
+  chainPointsCount = Math.max(CHAIN_POINTS_MIN, Math.min(CHAIN_POINTS_MAX, chainPointsCount + Number(btn.dataset.pp)));
+  document.querySelectorAll('.plan-points[data-pp-plan]').forEach((box) => {
+    const plan = (latestPlansForPoints() || []).find((x) => x.id === box.dataset.ppPlan);
+    if (!plan || !BILLING_PERIODS[box.dataset.ppPeriod]) return;
+    const keepFocus = box.contains(document.activeElement) ? document.activeElement.dataset.pp : null;
+    box.outerHTML = chainPointsHtml(plan, box.dataset.ppPeriod);
+    if (keepFocus) {
+      const again = document.querySelector(`.plan-points[data-pp-plan="${CSS.escape(plan.id)}"] [data-pp="${keepFocus}"]`);
+      if (again && !again.disabled) again.focus();
+    }
+  });
+});
+
 /**
  * Карточка тарифа на сайте. [period] — выбранный период оплаты: цена
  * показывается за месяц, итог за период — строкой ниже.
@@ -4756,7 +4822,7 @@ function planCardHtml(p, { period = 'monthly', selected = false, recommended = f
       </div>
       <div class="plan-price-note">${esc(note)}</div>
       ${isChain && additional > 0 ? `<div class="plan-price-add">+ ${rub(additional)} в месяц за каждую следующую точку</div>
-        <div class="plan-price-note">Например, 3 точки: ${rub(perMonth + additional * 2)} в месяц</div>` : ''}
+        ${chainPointsHtml(p, usePeriod)}` : ''}
       <ul class="plan-feats">${planFeatsHtml(p, { priorityRow })}</ul>
       <div class="plan-trial">${trialDays} ${pluralDays(trialDays)} бесплатно${isChain ? ' на первую точку' : ''}, без карты</div>
       <button class="btn ${selected || recommended ? 'btn-primary' : 'btn-ghost'} ${isChain ? 'f-landing-chain-plan-pick' : 'f-landing-plan-pick'}" data-id="${esc(p.id)}">
@@ -5827,6 +5893,8 @@ function screenLanding() {
   });
 
   const renderLandingPlans = () => {
+    chainPointsPlans = latestPlans;
+    watchPlansInView();
     renderPlanTable();
     renderCalc();
     const plans = sellablePlans(latestPlans, false);
@@ -8038,17 +8106,24 @@ function watchDashboardData(tenantId) {
     })();
 
     const visibleBroadcasts = (broadcasts || []).filter((b) => !dismissedBroadcastIds().has(b.id));
-    const broadcastsHtml = visibleBroadcasts.length ? visibleBroadcasts.map((b) => `
-      <div class="card">
-        <div class="row" style="justify-content:space-between;align-items:flex-start">
-          <div class="grow" style="min-width:0">
-            <div style="font-weight:700">📣 ${esc(b.title || '')}</div>
-            <div class="small muted rich-text" style="margin-top:4px">${richText(b.body || '')}</div>
-          </div>
-          <button class="btn-link f-broadcast-dismiss" data-id="${esc(b.id)}" style="width:auto;flex-shrink:0">✕</button>
+    // Объявления платформы — компактно: заголовок, две строки текста,
+    // «Подробнее» и «×», чтобы на телефоне сразу была видна карточка
+    // заведения и цифры смены.
+    const broadcastsHtml = visibleBroadcasts.length ? visibleBroadcasts.map((b) => {
+      const open = openBroadcastIds.has(b.id);
+      const long = String(b.body || '').length > 90 || /\n/.test(String(b.body || ''));
+      return `
+      <div class="card bc-card${open ? ' open' : ''}">
+        <div class="bc-main">
+          <div class="bc-title">${esc(b.title || '')}</div>
+          ${b.body ? `<div class="small muted rich-text bc-body">${richText(b.body)}</div>` : ''}
+          ${long ? `<button type="button" class="btn-link small f-broadcast-more" data-id="${esc(b.id)}" aria-expanded="${open}">${open ? 'Свернуть' : 'Подробнее'}</button>` : ''}
         </div>
-      </div>
-    `).join('') : '';
+        <button type="button" class="bc-close f-broadcast-dismiss" data-id="${esc(b.id)}" aria-label="Скрыть объявление">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>`;
+    }).join('') : '';
 
     // Точки этой же сети — открыть или добавить прямо с «Обзора».
     const chainLocationsHtml = () => {
@@ -8111,9 +8186,7 @@ function watchDashboardData(tenantId) {
       </div>
       <div class="card venue-card">
         <div class="venue-card-top">
-          <div class="venue-avatar">${venueLogo
-            ? `<img src="${esc(venueLogo)}" alt="">`
-            : esc((tenant.name || 'Z').trim().charAt(0).toUpperCase())}</div>
+          ${venueAvatarHtml(venueLogo, tenant.name)}
           <div class="grow">
             <div class="venue-kicker">Заведение</div>
             <div class="venue-name-row">
@@ -9841,6 +9914,12 @@ function watchDashboardData(tenantId) {
     });
     if ($('f-add-chain-location')) $('f-add-chain-location').onclick = () => addChainLocation(tenant.chainId);
     if ($('f-nav-add-location')) $('f-nav-add-location').onclick = () => addChainLocation(tenant.chainId);
+    document.querySelectorAll('.f-broadcast-more').forEach((el) => {
+      el.onclick = () => {
+        if (openBroadcastIds.has(el.dataset.id)) openBroadcastIds.delete(el.dataset.id); else openBroadcastIds.add(el.dataset.id);
+        draw();
+      };
+    });
     document.querySelectorAll('.f-broadcast-dismiss').forEach((el) => {
       el.onclick = () => {
         dismissBroadcast(el.dataset.id);
@@ -11273,6 +11352,32 @@ function bindAntifraudBox(tenantId, redraw) {
 
 // ---------- «Прибыль и деньги» (saas-gateway/finance.js): P&L, ДДС, платёжный календарь.
 // Считает сервер; кабинет показывает и даёт вписать расходы заведения.
+// Объявления платформы, раскрытые «Подробнее» (до перезагрузки страницы).
+const openBroadcastIds = new Set();
+
+// Логотип заведения в «Обзоре»: нет логотипа или он не загрузился —
+// монограмма (первая буква названия), а не значок битой картинки браузера.
+function venueMonogram(name) {
+  const ch = String(name || '').trim().replace(/^[«"'(\s]+/, '').charAt(0) || 'Z';
+  return ch.toUpperCase();
+}
+function venueAvatarHtml(logo, name) {
+  const letter = venueMonogram(name);
+  return logo
+    ? `<div class="venue-avatar"><img src="${esc(logo)}" alt="" data-mono="${esc(letter)}"></div>`
+    : `<div class="venue-avatar mono" aria-hidden="true">${esc(letter)}</div>`;
+}
+// Ошибка загрузки картинки не всплывает — ловим на перехвате.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.dataset || !img.dataset.mono) return;
+  const box = img.parentElement;
+  if (!box) return;
+  box.classList.add('mono');
+  box.setAttribute('aria-hidden', 'true');
+  box.textContent = img.dataset.mono;
+}, true);
+
 // ---------- «Что сделать сегодня» (Обзор): советы с кнопкой «Сделать» ----------
 // Советы считает сервер (saas-gateway/advisor.js) по цифрам заведения — без ИИ.
 // «Сделать» меняет цену или ставит в стоп-лист (с «Вернуть»), заявку шлёт в бот,

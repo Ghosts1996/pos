@@ -390,6 +390,24 @@ a:hover { color: var(--primary-2); }
   font-family: var(--serif); font-size: 26px; font-weight: 600; color: #221E19; background: #E9DFD0;
 }
 .venue-avatar img { width: 100%; height: 100%; object-fit: cover; background: #E9DFD0; }
+.bc-card { display: flex; gap: 10px; align-items: flex-start; padding: 12px 12px 12px 16px; }
+.bc-card .bc-main { flex: 1; min-width: 0; }
+.bc-card .bc-title { font-weight: 700; font-size: 14.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bc-card .bc-body { margin-top: 3px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bc-card .bc-body br + br { display: none; }
+.bc-card.open .bc-title, .bc-card.open .bc-body { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.bc-card.open .bc-body br + br { display: initial; }
+.bc-card .f-broadcast-more { width: auto; margin-top: 4px; padding: 0; }
+.bc-card .bc-close { flex: none; width: 32px; height: 32px; margin: -2px -2px 0 0; border-radius: 10px; border: 0; background: transparent; color: var(--muted); display: inline-grid; place-items: center; cursor: pointer; }
+.bc-card .bc-close:hover { background: color-mix(in srgb, var(--border) 45%, transparent); color: var(--text); }
+@media (pointer: coarse) { .bc-card .bc-close { width: 40px; height: 40px; } }
+.venue-avatar.mono {
+  width: 56px; height: 56px; border-radius: 16px;
+  background: linear-gradient(135deg, rgba(212, 175, 118, 0.22), rgba(212, 175, 118, 0.06));
+  border: 1px solid rgba(212, 175, 118, 0.35); color: #E6C896;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  font-size: 27px; line-height: 1; user-select: none;
+}
 .venue-kicker { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: #B5A894; }
 .venue-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 3px; }
 .venue-name {
@@ -1074,6 +1092,18 @@ a:hover { color: var(--primary-2); }
 .plan-price-unit { font-size: 14px; color: var(--muted); font-weight: 500; }
 .plan-price-note { font-size: 13px; color: var(--muted); margin-top: 8px; }
 .plan-price-add { font-size: 13px; color: var(--text); margin-top: 6px; font-weight: 500; }
+.plan-points { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "label step" "sum sum"; gap: 8px 12px; align-items: center; margin-top: 12px; padding: 12px; border-radius: 14px; border: 1px solid var(--border); background: color-mix(in srgb, var(--border) 18%, transparent); }
+.plan-points .pp-label { grid-area: label; font-size: 13px; color: var(--muted); }
+.plan-points .pp-step { grid-area: step; justify-self: end; display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 999px; background: var(--surface, transparent); overflow: hidden; }
+.plan-points .pp-step button { width: 40px; height: 36px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; transition: background .15s ease, transform .1s ease; }
+.plan-points .pp-step button:hover:not(:disabled) { background: color-mix(in srgb, var(--border) 45%, transparent); }
+.plan-points .pp-step button:active:not(:disabled) { transform: scale(.94); }
+.plan-points .pp-step button:disabled { opacity: .35; cursor: default; }
+.plan-points .pp-step output { min-width: 34px; text-align: center; font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
+.plan-points .pp-sum { grid-area: sum; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; color: var(--muted); }
+.plan-points .pp-sum b { font-size: 20px; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.plan-points .pp-sum small { flex-basis: 100%; font-size: 12px; }
+@media (pointer: coarse) { .plan-points .pp-step button { width: 44px; height: 44px; } }
 /* Строки тарифа — как в меню: название · отточие · значение. */
 .plan-feats { list-style: none; padding: 0; margin: 22px 0 20px; display: grid; gap: 9px; flex: 1; align-content: start; }
 .plan-feats li { display: flex; align-items: baseline; gap: 8px; font-size: 14px; line-height: 1.4; }
@@ -2777,7 +2807,7 @@ body.su-open { overflow: hidden; }
 /* Кнопка поддержки не закрывает «Закрыть стол», пока демо-касса на экране телефона. */
 @media (max-width: 720px) {
   .sc-root { transition: bottom .35s cubic-bezier(.2, .8, .2, 1), opacity .2s ease, transform .2s ease; }
-  body.kd-inview .sc-root { opacity: 0; transform: scale(.85); pointer-events: none; }
+  body.kd-inview .sc-root, body.plans-inview .sc-root { opacity: 0; transform: scale(.85); pointer-events: none; }
 }
 
 /* ---------- «Прибыль и деньги» (Обзор) ---------- */
