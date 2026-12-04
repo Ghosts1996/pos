@@ -173,7 +173,7 @@ async function handler() {
   let r = await post("/invoiceImportAi", { tenantId: "inv1", pages: [page] }, stranger.idToken);
   assert.strictEqual(r.status, 403, "чужое заведение");
   r = await post("/invoiceImportAi", { tenantId: "inv1", pages: [page] }, manager.idToken);
-  assert.strictEqual(r.status, 403, "приход проводит владелец или администратор");
+  assert.strictEqual(r.status, 412, "сотрудник своего заведения (касса) может распознать — ИИ ещё не подключён");
   r = await post("/invoiceImportAi", { tenantId: "inv1", pages: Array.from({ length: 5 }, () => page) }, owner.idToken);
   assert.strictEqual(r.status, 400, "не больше 4 страниц");
   r = await post("/invoiceImportAi", { tenantId: "inv1", pages: [{ mediaType: "application/pdf", data: jpeg }] }, owner.idToken);
@@ -194,6 +194,31 @@ async function handler() {
   assert.strictEqual(images, 2, "страницы одной накладной — одним запросом");
   assert.strictEqual(r.json.doc.lines.length, 1);
   assert.strictEqual(r.json.doc.lines[0].price, 90);
+  // Касса: заданием — start отдаёт номер, result — готовую накладную; чужой номер — 404.
+  r = await call(owner.idToken, { tenantId: "inv1", action: "start", pages: [page] }, { complete, vendorOf });
+  assert.strictEqual(r.status, 200);
+  const job = r.json.job;
+  assert.ok(/^[0-9a-f]{24}$/.test(job));
+  let res2;
+  for (let i = 0; i < 50; i++) {
+    res2 = await call(owner.idToken, { tenantId: "inv1", action: "result", job }, { complete, vendorOf });
+    if (res2.json.status !== "running") break;
+    await new Promise((ok) => setTimeout(ok, 20));
+  }
+  assert.strictEqual(res2.json.status, "done");
+  assert.strictEqual(res2.json.doc.lines[0].name, "Молоко 3,2%");
+  r = await call(owner.idToken, { tenantId: "inv1", action: "result", job }, { complete, vendorOf });
+  assert.strictEqual(r.status, 404, "результат отдаётся один раз");
+  r = await call(owner.idToken, { tenantId: "inv1", action: "start", pages: [page] }, { complete: async () => "нет", vendorOf });
+  for (let i = 0; i < 50; i++) {
+    res2 = await call(owner.idToken, { tenantId: "inv1", action: "result", job: r.json.job }, { complete, vendorOf });
+    if (res2.json.status !== "running") break;
+    await new Promise((ok) => setTimeout(ok, 20));
+  }
+  assert.strictEqual(res2.json.status, "failed");
+  assert.match(res2.json.error, /не смог прочитать/);
+  r = await post("/invoiceImportAi", { tenantId: "inv1", action: "result", job }, stranger.idToken);
+  assert.strictEqual(r.status, 403, "чужое заведение — не видит задания");
   // ИИ ответил не JSON — понятная 422.
   r = await call(owner.idToken, { tenantId: "inv1", pages: [page] }, { complete: async () => "не вижу накладную", vendorOf });
   assert.strictEqual(r.status, 422);

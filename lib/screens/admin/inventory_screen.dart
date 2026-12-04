@@ -10,6 +10,7 @@ import 'inventory_item_detail_screen.dart';
 import 'inventory_count_screen.dart';
 import 'recipes_tab.dart';
 import 'processing_screen.dart';
+import 'invoice_photo_screen.dart';
 import '../../widgets/expiring_stock_banner.dart';
 import '../../utils/adaptive.dart';
 
@@ -67,6 +68,12 @@ class InventoryScreen extends StatelessWidget {
         appBar: AppBar(
           title: const Text('Склад'),
           actions: [
+            if (kSaasMode)
+              IconButton(
+                tooltip: 'Накладная по фото',
+                icon: const Icon(Icons.document_scanner_outlined),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => InvoicePhotoScreen(employee: employee))),
+              ),
             if (kSaasMode)
               IconButton(
                 tooltip: 'Разделка и переработка',

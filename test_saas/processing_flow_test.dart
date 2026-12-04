@@ -18,6 +18,7 @@ import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/models/inventory_models.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
+import 'package:hookah_pos/services/invoice_photo_service.dart';
 import 'package:hookah_pos/utils/stock_processing.dart';
 
 class _TestAuth implements EngineAuth {
@@ -91,5 +92,47 @@ void main() {
     expect(act.raw!.itemId, chickId);
     expect(act.outs.length, 2);
     expect(act.ratioOf(act.outs.firstWhere((o) => o.itemId == thighId)), closeTo(0.3, 1e-9));
+  });
+
+  test('накладная по фото: средняя цена, новая позиция, срок, повтор накладной', () async {
+    final fs = FirestoreService();
+    final tag = DateTime.now().microsecondsSinceEpoch;
+    // Уникальное слово (цифры при подборе не считаются): буквы из метки времени.
+    final word = String.fromCharCodes('$tag'.split('').reversed.map((d) => 0x430 + int.parse(d)));
+    final milkId = await fs.addInventoryItem(InventoryItem(id: '', name: 'Молоко $word', unit: InventoryUnit.ml, quantity: 2000, costPrice: 80));
+    final doc = InvoiceDoc.fromServer({
+      'supplier': {'name': 'ИП Петров', 'inn': '123456789012'},
+      'number': 'N$tag', 'date': '04.12.2026',
+      'lines': [
+        {'name': 'Молоко $word 1л', 'qty': 12, 'unitLabel': 'л', 'price': 90},
+        {'name': 'Сахар $word', 'qty': 5, 'unitLabel': 'кг', 'price': 70},
+        {'name': 'Пакеты', 'qty': 100, 'unitLabel': 'шт', 'price': 2},
+      ],
+    });
+    final stock = {for (final i in await fs.inventoryItemsStream().first) i.id: i};
+    doc.matchTo(stock.values);
+    expect(doc.lines[0].itemId, milkId);
+    doc.lines[1].itemId = null; // «＋ Новая позиция склада»
+    doc.lines[1].expires = DateTime.now().add(const Duration(days: 1));
+    doc.lines[2].skip = true;
+    expect(await InvoicePhotoService.alreadyPosted(doc), isFalse);
+    final (n, created) = await InvoicePhotoService.post(doc, stock, employeeName: 'Анна');
+    expect((n, created), (2, 1));
+    // Новая позиция приходит потоком склада чуть позже — ждём до 3 с.
+    var after = <String, InventoryItem>{};
+    for (var k = 0; k < 30; k++) {
+      after = {for (final i in await fs.inventoryItemsStream().first) i.id: i};
+      if (after.values.any((i) => i.name == 'Сахар $word')) break;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(after[milkId]!.quantity, closeTo(14000, 1e-6));
+    expect(after[milkId]!.costPrice, closeTo((2 * 80 + 12 * 90) / 14, 0.01));
+    final sugar = after.values.firstWhere((i) => i.name == 'Сахар $word');
+    expect(sugar.unit, InventoryUnit.kg);
+    expect(sugar.costPrice, 70);
+    expect(await InvoicePhotoService.alreadyPosted(doc), isTrue, reason: 'повтор накладной узнаётся');
+    // Срок годности сахара (завтра) — в плашке «срок кончается».
+    final exp = (await fs.expiringStock()).where((e) => e.$1.id == sugar.id).toList();
+    expect(exp.single.$2.left, 5);
   });
 }

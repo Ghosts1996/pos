@@ -129,18 +129,23 @@ export function averageCost(oldQty, oldCost, addQty, addCost) {
 
 const STOP = new Set(['и', 'в', 'с', 'для', 'по', 'на', 'гост', 'ту', 'шт', 'кг', 'г', 'л', 'мл', 'упак', 'уп', 'бут']);
 const words = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/["«»'(),.;:%/\\+-]/g, ' ')
-  .split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w) && !/^\d+([.,]\d+)?$/.test(w));
+  .split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w) && !/^\d+([.,]\d+)?(г|гр|кг|л|мл|шт)?$/.test(w));
 // Основа слова — первые пять букв: «стаканы» и «стакан», «бумажные» и «бумажный» совпадут.
 const stem = (w) => w.slice(0, 5);
 
 /** Похожесть названий 0…1: общие слова (по основе) к числу слов короче из двух. */
 export function similarity(a, b) {
+  return simPair(a, b)[0];
+}
+// [похожесть, полнота]: полнота — общие слова к числу слов длиннее из двух;
+// при равной похожести «Молоко Зорька» точнее, чем просто «Молоко».
+function simPair(a, b) {
   const A = new Set(words(a).map(stem));
   const B = new Set(words(b).map(stem));
-  if (!A.size || !B.size) return 0;
+  if (!A.size || !B.size) return [0, 0];
   let common = 0;
   for (const w of A) if (B.has(w)) common++;
-  return common / Math.min(A.size, B.size);
+  return [common / Math.min(A.size, B.size), common / Math.max(A.size, B.size)];
 }
 
 /** Позиция склада для строки: та же единица измерения (масса/объём/штуки) и похожее имя. */
@@ -149,8 +154,8 @@ export function matchItem(line, items, threshold = 0.6) {
   for (const it of items || []) {
     if (!it || it.active === false) continue;
     if (line.unit && convertQty(1, line.unit, it.unit) === null) continue;
-    const s = similarity(line.name, it.name);
-    if (s >= threshold && (!best || s > best.score)) best = { id: it.id, score: s };
+    const [s, full] = simPair(line.name, it.name);
+    if (s >= threshold && (!best || s > best.score || (s === best.score && full > best.full))) best = { id: it.id, score: s, full };
   }
   return best;
 }

@@ -9267,12 +9267,46 @@ async function handleMenuImportAi(req, res, { complete = venueAiComplete, vendor
  * ИИ заведения → строки в виде разбора УПД (invoice-ai.js). Ничего не
  * записывает — приход проводит кабинет после проверки владельцем.
  */
+// Касса шлёт снимки «заданием» (action start → номер, result — раз в 3 с):
+// ИИ читает накладную дольше, чем ждут касса и прокси. Задания — в памяти,
+// 15 минут, не больше 3 одновременно на заведение.
+const invoiceJobs = new Map(); // id → { tenantId, status, doc?, error?, at }
+function sweepInvoiceJobs(now = Date.now()) {
+  for (const [id, j] of invoiceJobs) if (now - j.at > 15 * 60000) invoiceJobs.delete(id);
+}
 async function handleInvoiceImportAi(req, res, { complete = venueAiComplete, vendorOf = venueAiVendor } = {}) {
   const decoded = await verifyAuth(req);
   const body = await parseJsonBody(req, 1048576);
   const { tenantId } = body;
   if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
-  await requireTenantRole(tenantId, decoded.uid, ["owner", "admin"]);
+  // Кабинет — владелец и администратор; касса заведения (устройство-сотрудник)
+  // тоже может: обработчик ничего не пишет, приход проводит сама касса.
+  await requireTenantRole(tenantId, decoded.uid, ["owner", "admin", "manager", "employee"]);
+  const action = typeof body.action === "string" ? body.action : "";
+  if (action === "result") {
+    sweepInvoiceJobs();
+    const j = invoiceJobs.get(String(body.job || ""));
+    if (!j || j.tenantId !== tenantId) throw new HttpError(404, "Задание не найдено — отправьте снимок ещё раз");
+    if (j.status === "running") return sendJson(res, 200, { status: "running" });
+    invoiceJobs.delete(String(body.job));
+    return sendJson(res, 200, j.status === "done" ? { status: "done", doc: j.doc } : { status: "failed", error: j.error });
+  }
+  if (action === "start") {
+    sweepInvoiceJobs();
+    const running = [...invoiceJobs.values()].filter((j) => j.tenantId === tenantId && j.status === "running").length;
+    if (running >= 3) throw new HttpError(429, "Уже читаем три накладные — дождитесь их");
+    const id = crypto.randomBytes(12).toString("hex");
+    const job = { tenantId, status: "running", at: Date.now() };
+    invoiceJobs.set(id, job);
+    readInvoice(body, tenantId, { complete, vendorOf })
+      .then((doc) => Object.assign(job, { status: "done", doc }))
+      .catch((e) => Object.assign(job, { status: "failed", error: String((e && e.message) || e).slice(0, 300) }));
+    return sendJson(res, 200, { job: id });
+  }
+  sendJson(res, 200, { doc: await readInvoice(body, tenantId, { complete, vendorOf }) });
+}
+
+async function readInvoice(body, tenantId, { complete, vendorOf }) {
   const pages = Array.isArray(body.pages) ? body.pages : [];
   if (!pages.length) throw new HttpError(400, "Нет снимков накладной");
   if (pages.length > 4) throw new HttpError(400, "Не больше 4 снимков или страниц накладной за раз");
@@ -9310,7 +9344,7 @@ async function handleInvoiceImportAi(req, res, { complete = venueAiComplete, ven
   }
   const doc = invoiceFromAi(parsed);
   if (!doc.lines.length) throw new HttpError(422, "На снимке не нашлось строк товаров с количеством — сфотографируйте накладную ближе");
-  sendJson(res, 200, { doc });
+  return doc;
 }
 
 async function handleGuestMenuTranslate(req, res) {
