@@ -26,7 +26,7 @@
   --accent-soft: #F1E1D3;
   --success: #3B7454;
   --danger: #B0392C;
-  --warning: #9A6417;
+  --warning: #8F5C14;   /* янтарь: контраст ≥4,5 на бумаге (WCAG AA) */
   --shadow: 0 1px 0 rgba(29, 26, 22, .03), 0 18px 40px -28px rgba(29, 26, 22, .28);
   --sans: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --serif: 'Cormorant Garamond', 'Cormorant', Georgia, 'Times New Roman', serif;

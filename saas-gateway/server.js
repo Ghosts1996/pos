@@ -213,7 +213,14 @@ function sendJson(res, statusCode, obj) {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, x-callback-secret",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    // Заголовки безопасности для ответов API: тип не угадывать, адрес
+    // страницы не передавать, только https; ответы с данными не кэшировать
+    // (публичные — тарифы, статусы — ставят свой Cache-Control заранее).
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Strict-Transport-Security": "max-age=31536000",
   };
+  if (!res.getHeader || !res.getHeader("Cache-Control")) headers["Cache-Control"] = "no-store";
   // Через VPN каждый запрос — это ещё и время туда-обратно: разрешение на
   // запросы с сайта браузер запоминает на сутки и не спрашивает перед
   // каждым вызовом, а большие ответы (меню, заказы, отчёты) идут сжатыми.

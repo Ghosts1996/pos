@@ -32,7 +32,7 @@ function request(method, path, { headers = {}, body } = {}) {
           try {
             json = JSON.parse(raw);
           } catch (_) {}
-          resolve({ status: res.statusCode, json });
+          resolve({ status: res.statusCode, json, headers: res.headers });
         });
       }
     );
@@ -78,12 +78,16 @@ async function main() {
   {
     const r = await request("GET", "/health");
     check("GET /health -> 200 ok:true", r.status === 200 && r.json?.ok === true);
+    check("ответы API: nosniff, no-referrer, только https, без кэша",
+      r.headers["x-content-type-options"] === "nosniff" && r.headers["referrer-policy"] === "no-referrer"
+      && /max-age=\d+/.test(r.headers["strict-transport-security"] || "") && r.headers["cache-control"] === "no-store");
   }
   {
     // Тарифы для сайта и llms.txt: открыто, без служебных полей.
     const r = await request("GET", "/publicPlans");
     const plans = r.json?.plans;
     check("GET /publicPlans -> 200, список тарифов", r.status === 200 && Array.isArray(plans));
+    check("/publicPlans: кэш 5 минут сохраняется", r.headers["cache-control"] === "public, max-age=300");
     check("/publicPlans: только продаваемые и без служебных полей",
       (plans || []).every((p) => Number(p.priceRub) > 0 && p.archived === undefined && p.robokassa === undefined && Object.keys(p).every((k) => !/secret|token|password/i.test(k))));
   }
