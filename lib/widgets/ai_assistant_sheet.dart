@@ -52,8 +52,17 @@ class AiAssistantSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      // SaaS: окно закрывается только крестиком — нажатие рядом и смахивание
+      // вниз при наборе вопроса закрывали его вместе с клавиатурой.
+      isDismissible: !kSaasMode,
+      enableDrag: !kSaasMode,
+      useSafeArea: kSaasMode,
+      // Отступ под клавиатуру — по контексту самого окна. Контекст вызова
+      // бывает уже закрытым (меню сотрудника закрывается перед открытием
+      // ассистента): клавиатура выезжает → окно перестраивается → обращение
+      // к закрытому меню роняло окно, и на экране оставалась карта зала.
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(kSaasMode ? sheetContext : context).viewInsets.bottom),
         child: FractionallySizedBox(
           heightFactor: 0.88,
           child: AiAssistantSheet(

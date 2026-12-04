@@ -254,9 +254,12 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
   }
 
   void _openAssistant() {
-    Navigator.pop(context);
+    // SaaS: окно открываем от экрана под меню, а не от самого меню — меню
+    // сейчас закроется, и его контекст перестанет существовать.
+    final nav = Navigator.of(context);
+    nav.pop();
     AiAssistantSheet.show(
-      context,
+      kSaasMode ? nav.context : context,
       agent: AiAgents.hall,
       // Данные зала кладём в промпт заранее: иначе ассистент
       // отвечает «данных нет», если шлюз не умеет инструменты.

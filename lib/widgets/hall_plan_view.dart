@@ -126,6 +126,21 @@ class _HallPlanViewState extends State<HallPlanView> {
   String? _appliedFor;
   String? _fittedFor;
 
+  /// Что мы сами поставили схеме при подгонке и при каком поле — чтобы
+  /// отличить «сотрудник подвинул схему» и при смене размера экрана не
+  /// возвращать её в начало (SaaS).
+  Matrix4? _placed;
+  Size? _placedViewport;
+
+  /// Поле под схемой при последней подгонке (ширина, высота, сдвиг холста):
+  /// пока расстановка та же, при смене размера экрана поле не меняется —
+  /// иначе столы внутри него переезжали бы.
+  Rect? _field;
+
+  /// Поле «заморожено» после смены размера экрана — до новой подгонки
+  /// (другая расстановка столов или сотрудник ещё не трогал схему).
+  bool _keptField = false;
+
   /// Пальцев на экране. Windows превращает щипок по сенсорному экрану ещё
   /// и в «колесо с Ctrl» — схема масштабировалась дважды и скакала между
   /// масштабами. Пока пальцы на экране, колесо схему не масштабирует.
@@ -249,11 +264,26 @@ class _HallPlanViewState extends State<HallPlanView> {
   }) {
     if (!(viewport.width > 0 && viewport.height > 0) || !viewport.isFinite) return const SizedBox.shrink();
     final low = math.max(0.05, math.min(minScale, start));
-    final w = math.max(viewport.width / low, area.width);
-    final h = math.max(viewport.height / low, area.height);
-    final ox = (w - area.width) / 2 - area.left;
-    final oy = (h - area.height) / 2 - area.top;
-    if (_fittedFor != fitKey) {
+    var w = math.max(viewport.width / low, area.width);
+    var h = math.max(viewport.height / low, area.height);
+    var ox = (w - area.width) / 2 - area.left;
+    var oy = (h - area.height) / 2 - area.top;
+    if (_keptField && _fittedFor != null && _fittedFor!.contains('|') && fitKey.contains('|') &&
+        _fittedFor!.substring(_fittedFor!.indexOf('|')) != fitKey.substring(fitKey.indexOf('|'))) {
+      _keptField = false;
+    }
+    final keepView = kSaasMode && (_keptField || _keepOnResize(fitKey, viewport)) && _field != null;
+    if (keepView) {
+      _keptField = true;
+      _fittedFor = fitKey;
+      if (_placedViewport != null) _recenter(_placedViewport!, viewport);
+      ox = _field!.left;
+      oy = _field!.top;
+      w = _field!.width;
+      h = _field!.height;
+      _clampInto(viewport, w, h);
+    }
+    if (_fittedFor != fitKey && !keepView) {
       _fittedFor = fitKey;
       // Поле крупнее экрана — показываем [focus]: целиком по центру, а не
       // помещается — от его левого верхнего угла.
@@ -269,7 +299,10 @@ class _HallPlanViewState extends State<HallPlanView> {
         ..translateByDouble(place(w, viewport.width, focus.left + ox, focus.width),
             place(h, viewport.height, focus.top + oy, focus.height), 0, 1)
         ..scaleByDouble(start, start, 1, 1);
+      _placed = _transform.value.clone();
     }
+    if (!keepView) _field = Rect.fromLTWH(ox, oy, w, h);
+    _placedViewport = viewport;
     return _touchAware(InteractiveViewer(
       transformationController: _transform,
       constrained: false,
@@ -286,6 +319,44 @@ class _HallPlanViewState extends State<HallPlanView> {
         ]),
       ),
     ));
+  }
+
+  /// Сменился только размер экрана (касание в режиме «Весь экран» на миг
+  /// показывает системные панели, поворот, клавиатура), а сотрудник уже
+  /// подвинул или приблизил схему: не подгоняем заново — схема оставалась
+  /// бы прыгать в начало при каждом касании. Сохраняем масштаб и середину
+  /// экрана, только не даём уйти за край нового поля.
+  bool _keepOnResize(String fitKey, Size viewport) {
+    final was = _fittedFor;
+    final placed = _placed;
+    if (was == null || placed == null || _field == null || was == fitKey) return false;
+    String tail(String k) => k.contains('|') ? k.substring(k.indexOf('|')) : k;
+    if (tail(was) != tail(fitKey)) return false;
+    final now = _transform.value;
+    return !List.generate(16, (i) => (now.storage[i] - placed.storage[i]).abs() < 0.5).every((ok) => ok);
+  }
+
+  /// Середина экрана остаётся на той же точке схемы.
+  void _recenter(Size from, Size to) {
+    if (from == to) return;
+    final t = _transform.value.getTranslation();
+    // Меняем только сдвиг: масштаб в матрице InteractiveViewer по оси z
+    // другой, пересобирать матрицу нельзя.
+    _transform.value = _transform.value.clone()
+      ..setTranslationRaw(t.x + (to.width - from.width) / 2, t.y + (to.height - from.height) / 2, t.z);
+  }
+
+  /// Схема не уходит за край поля после смены размера экрана.
+  void _clampInto(Size viewport, double w, double h) {
+    final m = _transform.value;
+    final s = m.storage[0];
+    final t = m.getTranslation();
+    double c(double v, double field, double view) =>
+        field * s <= view ? (view - field * s) / 2 : v.clamp(view - field * s, 0.0).toDouble();
+    final nx = c(t.x, w, viewport.width);
+    final ny = c(t.y, h, viewport.height);
+    if ((nx - t.x).abs() < 0.01 && (ny - t.y).abs() < 0.01) return;
+    _transform.value = m.clone()..setTranslationRaw(nx, ny, t.z);
   }
 
   @override
