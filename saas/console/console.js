@@ -8190,6 +8190,7 @@ function watchDashboardData(tenantId) {
         </div>
         <div class="small" id="f-acc-status" aria-live="polite"></div>
         ${role === 'owner' || role === 'admin' ? `<div id="f-accmail-box">${accMailHtml(tenantId)}</div>` : ''}
+        ${role === 'owner' || role === 'admin' ? `<div id="f-onec-box">${onecBoxHtml(tenantId)}</div>` : ''}
       </div>
       ${role === 'owner' || role === 'admin' ? `<div id="f-fin-box">${financeBoxHtml(tenantId)}</div>` : ''}
       ${menuAbcBoxHtml(tenantId)}
@@ -9436,6 +9437,7 @@ function watchDashboardData(tenantId) {
     });
     if (activeTab === 'overview') bindMenuAbc(tenantId, draw);
     if (activeTab === 'overview' && $('f-accmail-box')) bindAccMail(tenantId, draw);
+    if (activeTab === 'overview' && $('f-onec-box')) bindOnecBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-fin-box')) bindFinanceBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-adv-box')) bindAdvisorBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-acc-export')) {
@@ -11697,6 +11699,134 @@ function accMailHtml(tenantId) {
       оплаты по дням и номенклатура, те же цифры, что в листах «1С» файла. Период — до 31 дня. Полное описание полей пришлёт поддержка.</p>
     </details>
   </div>`;
+}
+
+// ---------- 1С по сети (OData): продажи за день прямо в базу 1С (saas-gateway/onec.js) ----------
+const onecState = new Map(); // tenantId → { data, error, loading, busy, day, open }
+
+function onecBoxHtml(tenantId) {
+  const st = onecState.get(tenantId) || {};
+  const d = st.data;
+  const err = st.error ? `<p class="small" style="color:var(--danger);margin:8px 0 0">${esc(st.error)}</p>` : '';
+  const ok = st.ok ? `<p class="small" style="color:var(--success);margin:8px 0 0">${esc(st.ok)}</p>` : '';
+  const busy = st.busy ? ' disabled aria-busy="true"' : '';
+  const head = `<summary><b>1С по сети</b> — продажи сами в базу 1С${d && d.connected ? ' · <span class="onec-on">подключено</span>' : ''}</summary>`;
+  if (!d) {
+    return `<details class="accmail-1c onec-box"${st.open ? ' open' : ''}>${head}
+      <p class="small muted" style="margin:8px 0 0">${st.loading ? 'Загружаю…' : ''}</p>${err}</details>`;
+  }
+  if (!d.connected) {
+    return `<details class="accmail-1c onec-box"${st.open ? ' open' : ''}>${head}
+      <p class="small">Каждый день ZalPOS сам создаёт в вашей 1С документ «Отчёт о розничных продажах» за прошедший день: номенклатура, количество,
+      цена, сумма, ставка НДС. Документ остаётся непроведённым — бухгалтер проверяет и проводит.</p>
+      <p class="small muted">Нужно: база 1С опубликована в интернете по https и включён стандартный интерфейс OData — документ «Отчёт о розничных
+      продажах», справочники «Номенклатура», «Организации», «Склады». Это делает программист 1С или ваш хостинг 1С. Для обмена лучше завести
+      в 1С отдельного пользователя.</p>
+      <div class="onec-form">
+        <input id="f-onec-url" type="url" inputmode="url" autocomplete="off" placeholder="https://1c.example.ru/buh" aria-label="Адрес базы 1С">
+        <input id="f-onec-login" autocomplete="off" placeholder="Пользователь 1С" aria-label="Пользователь 1С">
+        <input id="f-onec-pass" type="password" autocomplete="new-password" placeholder="Пароль" aria-label="Пароль пользователя 1С">
+      </div>
+      <button type="button" class="btn btn-primary" id="f-onec-connect" style="width:auto;margin-top:8px"${busy}>${st.busy ? 'Проверяю связь…' : 'Проверить связь и подключить'}</button>
+      ${err}</details>`;
+  }
+  const opt = (list, cur) => list.map((x) => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  const dd = (ymd) => ymd.split('-').reverse().join('.');
+  const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
+  const days = (d.days || []).map((x) => `<li><span class="num">${dd(x.day)}</span>
+      <span class="small">${x.empty ? '<span class="muted">продаж не было</span>' : `${rub(x.total)} · ${x.lines} поз.${x.posted ? ' · проведён' : ''}${x.skipped ? ` · <span style="color:var(--warning)">без номенклатуры: ${x.skipped}</span>` : ''}${x.postError ? ` · <span style="color:var(--danger)">не провёлся</span>` : ''}`}</span></li>`).join('');
+  const yesterday = new Date(Date.now() - 86400000);
+  const ymd = st.day || `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+  return `<details class="accmail-1c onec-box"${st.open ? ' open' : ''}>${head}
+    <p class="small muted" style="margin:8px 0">${esc(d.url.replace(/\/odata\/standard\.odata$/, ''))} · пользователь ${esc(d.login)}</p>
+    <div class="onec-form">
+      <label class="small">Организация<select id="f-onec-org">${d.orgId ? '' : '<option value="">— выберите —</option>'}${opt(d.orgs || [], d.orgId)}</select></label>
+      <label class="small">Склад (торговая точка)<select id="f-onec-store"><option value="">— не указывать —</option>${opt(d.stores || [], d.storeId)}</select></label>
+    </div>
+    <label class="accmail-on"><input type="checkbox" id="f-onec-auto"${d.auto ? ' checked' : ''}><span>Отправлять сам каждое утро — за вчера, после 7:00</span></label>
+    <label class="accmail-on"><input type="checkbox" id="f-onec-items"${d.createItems ? ' checked' : ''}><span>Новые блюда создавать в 1С в папке «Из ZalPOS» <span class="small muted">(иначе такие строки не попадут в документ)</span></span></label>
+    <label class="accmail-on"><input type="checkbox" id="f-onec-post"${d.post ? ' checked' : ''}><span>Сразу проводить документ <span class="small muted">(только если бухгалтер настроил счета учёта по умолчанию)</span></span></label>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button type="button" class="btn btn-ghost" id="f-onec-save" style="width:auto"${busy}>Сохранить</button>
+    </div>
+    <div class="onec-send">
+      <input id="f-onec-day" type="date" value="${esc(ymd)}" aria-label="День продаж">
+      <button type="button" class="btn btn-primary" id="f-onec-send" style="width:auto"${busy}>${st.busy ? 'Отправляю…' : 'Отправить в 1С'}</button>
+    </div>
+    <p class="small muted" style="margin:6px 0 0">Повторная отправка дня обновит тот же документ, пока его не провели в 1С.${d.vat === 'enum' ? '' : ' Ставку НДС в этой базе бухгалтер проставит сам.'}</p>
+    ${ok}${err}
+    ${d.lastError ? `<p class="small" style="color:var(--danger);margin:6px 0 0">Последняя автоотправка не прошла: ${esc(d.lastError)}</p>` : ''}
+    ${days ? `<ul class="onec-days">${days}</ul>` : ''}
+    <div class="row" style="gap:14px;flex-wrap:wrap;margin-top:10px">
+      <button type="button" class="btn-link small" id="f-onec-recheck" style="width:auto">Проверить связь снова</button>
+      <button type="button" class="btn-link small" id="f-onec-off" style="width:auto">Отключить 1С</button>
+    </div>
+  </details>`;
+}
+
+function bindOnecBox(tenantId, redraw) {
+  const st = onecState.get(tenantId) || {};
+  onecState.set(tenantId, st);
+  const det = document.querySelector('.onec-box');
+  if (det) det.ontoggle = () => { st.open = det.open; };
+  const run = async (body, okText) => {
+    st.busy = true;
+    st.error = '';
+    st.ok = '';
+    redraw();
+    try {
+      const r = (await callSaasGateway('onec', { tenantId, ...body })).data;
+      st.data = r;
+      if (okText) st.ok = typeof okText === 'function' ? okText(r) : okText;
+    } catch (e) {
+      st.error = e && e.message ? e.message : 'Не получилось';
+    } finally {
+      st.busy = false;
+      st.loading = false;
+      redraw();
+    }
+  };
+  if (!st.data && !st.loading && !st.error) { st.loading = true; run({ action: 'status' }); return; }
+  if ($('f-onec-connect')) {
+    $('f-onec-connect').onclick = () => {
+      const url = $('f-onec-url').value.trim();
+      const login = $('f-onec-login').value.trim();
+      const password = $('f-onec-pass').value;
+      if (!url || !login) { st.error = 'Впишите адрес базы и пользователя 1С'; redraw(); return; }
+      run({ action: 'connect', url, login, password }, (r) => (r.orgId ? 'Подключено' : 'Подключено — выберите организацию и сохраните'));
+    };
+  }
+  const settings = () => ({
+    orgId: ($('f-onec-org') || {}).value || '', storeId: ($('f-onec-store') || {}).value || '',
+    auto: !!($('f-onec-auto') || {}).checked, post: !!($('f-onec-post') || {}).checked, createItems: !!($('f-onec-items') || {}).checked,
+  });
+  if ($('f-onec-save')) $('f-onec-save').onclick = () => run({ action: 'settings', settings: settings() }, 'Сохранено');
+  if ($('f-onec-day')) $('f-onec-day').onchange = (e) => { st.day = e.target.value; };
+  if ($('f-onec-send')) {
+    $('f-onec-send').onclick = async () => {
+      const day = $('f-onec-day').value;
+      if (!day) return;
+      st.day = day;
+      await run({ action: 'settings', settings: settings() });
+      if (st.error) return;
+      run({ action: 'send', day }, (r) => {
+        const x = r.result || {};
+        if (x.empty) return `За ${day.split('-').reverse().join('.')} продаж нет — документ не нужен`;
+        return `${x.updated ? 'Документ обновлён' : 'Документ создан'} в 1С: ${Math.round(x.total).toLocaleString('ru-RU')} ₽, ${x.lines} поз.${x.posted ? ', проведён' : ''}${x.postError ? `. Провести не удалось: ${x.postError}` : ''}${(x.skipped || []).length ? `. Нет в 1С: ${x.skipped.slice(0, 3).join(', ')}` : ''}`;
+      });
+    };
+  }
+  if ($('f-onec-recheck')) {
+    $('f-onec-recheck').onclick = () => {
+      const d = st.data || {};
+      run({ action: 'connect', url: d.url, login: d.login }, 'Связь есть');
+    };
+  }
+  if ($('f-onec-off')) {
+    $('f-onec-off').onclick = async () => {
+      if (await uiConfirm('Отключить 1С?\n\nZalPOS перестанет отправлять продажи. Документы, уже созданные в 1С, останутся.', { ok: 'Отключить' })) run({ action: 'disconnect' }, 'Отключено');
+    };
+  }
 }
 
 function bindAccMail(tenantId, redraw) {

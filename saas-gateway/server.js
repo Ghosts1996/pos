@@ -73,6 +73,7 @@ const { createBoard } = require("./board");
 const { createKiosk } = require("./kiosk");
 const { createTelephony } = require("./telephony");
 const { createEdo } = require("./edo");
+const { createOnec } = require("./onec");
 const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
 const { createAntifraud } = require("./antifraud");
@@ -11240,6 +11241,12 @@ const edo = createEdo({
   ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
 });
 
+// 1С по сети (OData): продажи за день документом «Отчёт о розничных продажах» прямо в базу 1С (onec.js).
+const onec = createOnec({
+  db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
+  encrypt: (v) => tgEncrypt(tgSecretKey(), v), decrypt: (v) => tgDecrypt(tgSecretKey(), v),
+});
+
 // Выгрузка для бухгалтера и 1С — сама на почту бухгалтеру (accounting-mail.js).
 const accountingMail = createAccountingMail({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, getMailer: () => getAuthMailer(),
@@ -11593,6 +11600,7 @@ const ROUTES = {
   "/aiReport": (req, res) => aiReports.handle(req, res),
   "/mercury": (req, res) => mercury.handle(req, res),
   "/edo": (req, res) => edo.handle(req, res),
+  "/onec": (req, res) => onec.handle(req, res),
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
   "/finance": (req, res) => finance.handle(req, res),
   "/antifraud": (req, res) => antifraud.handle(req, res),
@@ -11879,6 +11887,7 @@ scheduleDailyJob("antifraudWatch", 60 * 60 * 1000, () => antifraud.runAll(), 23 
 // Новые входящие ВСД «Меркурия» — владельцу в бот (гасить в течение рабочего дня).
 scheduleDailyJob("mercuryWatch", 60 * 60 * 1000, () => mercury.runAll(), 23 * 60 * 1000);
 scheduleDailyJob("edoWatch", 60 * 60 * 1000, () => edo.runAll(), 27 * 60 * 1000);
+scheduleDailyJob("onecSend", 60 * 60 * 1000, () => onec.runAll(), 33 * 60 * 1000);
 // Каждый час: кому пора (после 7:00 по времени заведения) — выгрузку бухгалтеру.
 if (require.main === module) {
   setTimeout(() => accountingMail.runAll().catch((e) => console.error("saas-gateway: выгрузка бухгалтеру:", e.message || e)), 9 * 60 * 1000).unref();
