@@ -704,6 +704,8 @@ class _CameraSheetState extends State<_CameraSheet> {
   bool _onvifOpen = false; // блок «логин и пароль» раскрыт
   bool _probing = false;
   OnvifInfo? _onvif;
+  String? _onvifMsg;
+  bool _onvifBad = false;
   int _rev = 0; // поля с initialValue перерисовываются после «Подключить»
   bool _busy = false;
   bool _scanning = false;
@@ -739,42 +741,87 @@ class _CameraSheetState extends State<_CameraSheet> {
   Future<void> _connect() async {
     final host = _hostCtrl.text.trim();
     final user = _camUser.text.trim();
-    if (host.isEmpty) {
-      setState(() => _problem = 'Сначала укажите адрес камеры в сети или найдите её значком справа');
-      return;
-    }
+    final pass = _camPass.text;
+    // Почта вместо логина — это аккаунт приложения (Tapo, Ezviz…), а камера
+    // по сети пускает только по своей «учётной записи камеры».
+    final mailHint = user.contains('@')
+        ? 'Похоже, это почта от аккаунта приложения. Камера по сети пускает по своей '
+            'учётной записи: в приложении Tapo — камера → «Расширенные настройки» → '
+            '«Учётная запись камеры» (свой логин и пароль, не почта).'
+        : null;
     if (user.isEmpty) {
-      setState(() => _problem = 'Впишите логин камеры (у многих камер — admin)');
+      setState(() => _say('Впишите логин камеры (у многих камер — admin)', bad: true));
       return;
     }
     setState(() {
       _probing = true;
       _problem = null;
       _onvif = null;
+      _say(host.isEmpty ? 'Адрес не указан — ищем камеру в сети заведения, до 15 секунд…' : 'Спрашиваем камеру…');
     });
     try {
-      final info = await CamerasScreen.onvif(host, user, _camPass.text);
-      await CameraSecrets.save(info.host, user: user, password: _camPass.text, rtsp: info.rtspUrl);
+      var hosts = [host];
+      if (host.isEmpty) {
+        List<LanCamera> found;
+        try {
+          found = await CamerasScreen.lanScan();
+        } catch (_) {
+          found = const [];
+        }
+        if (!mounted) return;
+        if (found.isEmpty) {
+          final hint = cameraNotFoundHint(await localNetworkInfo());
+          if (mounted) setState(() => _say('Камера в сети не найдена. $hint', bad: true));
+          return;
+        }
+        hosts = onvifCandidates(found);
+        setState(() => _say('Нашли в сети: ${found.length}. Пробуем логин и пароль…'));
+      }
+      OnvifInfo? info;
+      OnvifException? last;
+      for (final h in hosts) {
+        try {
+          info = await CamerasScreen.onvif(h, user, pass);
+          break;
+        } on OnvifException catch (e) {
+          last = e;
+          // Неверный пароль у найденной камеры — дальше не перебираем.
+          if (e.message.startsWith('Неверный')) break;
+        } catch (e) {
+          last = OnvifException('Камера не ответила: $e');
+        }
+      }
+      if (info == null) {
+        final why = last?.message ??
+            'Камера не ответила по ONVIF. Включите ONVIF в приложении камеры или укажите адрес вручную.';
+        if (mounted) setState(() => _say([why, if (mailHint != null) mailHint].join('\n\n'), bad: true));
+        return;
+      }
+      final got = info;
+      await CameraSecrets.save(got.host, user: user, password: pass, rtsp: got.rtspUrl);
       if (!mounted) return;
       setState(() {
-        _onvif = info;
+        _onvif = got;
+        _onvifMsg = null;
         _rev++;
-        final v = info.vendorId;
+        final v = got.vendorId;
         if (v.isNotEmpty && kCameraVendors.any((x) => x.id == v)) c.vendor = v;
         // Адрес — без порта ONVIF: ссылки на архив строятся по своим портам.
-        if (!host.contains(':')) c.host = info.host.split(':').first;
+        if (!host.contains(':')) c.host = got.host.split(':').first;
         _hostCtrl.text = c.host;
-        if (info.title.isNotEmpty && (c.name.trim().isEmpty || RegExp(r'^Камера \d+$').hasMatch(c.name.trim()))) c.name = info.title;
-        if (info.snapshotUrl.isNotEmpty && c.liveUrl.trim().isEmpty) c.liveUrl = info.snapshotUrl;
+        if (got.title.isNotEmpty && (c.name.trim().isEmpty || RegExp(r'^Камера \d+$').hasMatch(c.name.trim()))) c.name = got.title;
+        if (got.snapshotUrl.isNotEmpty && c.liveUrl.trim().isEmpty) c.liveUrl = got.snapshotUrl;
         if (c.channel.trim().isEmpty) c.channel = '1';
       });
-    } on OnvifException catch (e) {
-      if (mounted) setState(() => _problem = e.message);
-    } catch (e) {
-      if (mounted) setState(() => _problem = 'Камера не ответила: $e');
     } finally {
       if (mounted) setState(() => _probing = false);
     }
+  }
+
+  /// Сообщение подключения — прямо под кнопкой «Подключить камеру».
+  void _say(String text, {bool bad = false}) {
+    _onvifMsg = text;
+    _onvifBad = bad;
   }
 
   Future<void> _openRtsp(String rtsp) async {
@@ -825,7 +872,11 @@ class _CameraSheetState extends State<_CameraSheet> {
           controller: _camUser,
           autocorrect: false,
           enableSuggestions: false,
-          decoration: const InputDecoration(labelText: 'Логин камеры', hintText: 'admin'),
+          decoration: const InputDecoration(
+            labelText: 'Логин камеры',
+            hintText: 'admin',
+            helperText: 'Не почта от приложения, а логин самой камеры',
+          ),
         ),
         const SizedBox(height: 8),
         TextField(
@@ -853,8 +904,21 @@ class _CameraSheetState extends State<_CameraSheet> {
           icon: _probing
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.link),
-          label: Text(_probing ? 'Спрашиваем камеру…' : 'Подключить камеру'),
+          label: Text(_probing ? 'Подключаем…' : 'Подключить камеру'),
         ),
+        if (_onvifMsg != null) ...[
+          const SizedBox(height: 10),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(_onvifBad ? Icons.error_outline : Icons.hourglass_top,
+                size: 18, color: _onvifBad ? AppColors.danger : AppColors.brass),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(_onvifMsg!,
+                  key: const ValueKey('cam-onvif-msg'),
+                  style: TextStyle(fontSize: 13, height: 1.35, color: _onvifBad ? AppColors.danger : null)),
+            ),
+          ]),
+        ],
         if (i != null) ...[
           const SizedBox(height: 10),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

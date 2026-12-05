@@ -195,3 +195,20 @@ String cameraNotFoundHint(({List<String> own, bool vpn}) net) {
   if (net.vpn) b.write('На кассе включён VPN — выключите его на время поиска. ');
   return b.toString().trim();
 }
+
+/// В каком порядке спрашивать найденные камеры логином и паролем (ONVIF):
+/// сначала Tapo и всё, где открыт порт ONVIF (2020, 8899, 8000), потом
+/// остальные; не больше 6, чтобы «Подключить» не тянулось минутами.
+List<String> onvifCandidates(List<LanCamera> found) {
+  int score(LanCamera c) {
+    var s = 0;
+    if (c.vendor == 'tapo') s += 4;
+    if (c.ports.contains(2020) || c.ports.contains(8899)) s += 3;
+    if (c.ports.contains(8000)) s += 2;
+    if (c.ports.contains(554)) s += 1;
+    return s;
+  }
+
+  final list = [...found]..sort((a, b) => score(b).compareTo(score(a)));
+  return [for (final c in list.take(6)) c.host];
+}

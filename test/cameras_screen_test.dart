@@ -281,6 +281,59 @@ void main() {
       expect((await CameraSecrets.of('192.168.1.90'))?['password'], 'secret');
     });
 
+    testWidgets('логин и пароль без адреса: касса сама ищет камеру в сети, ошибки — под кнопкой', (t) async {
+      legal = true;
+      SharedPreferences.setMockInitialValues({});
+      CameraSecrets.debugReset();
+      final asked = <String>[];
+      CamerasScreen.lanScan = () async => const [
+            LanCamera('192.168.1.70', {554}, null),
+            LanCamera('192.168.1.88', {554, 2020}, 'tapo'),
+          ];
+      var good = false;
+      CamerasScreen.onvif = (h, u, p) async {
+        asked.add('$h|$u');
+        if (!good) throw const OnvifException('Неверный логин или пароль камеры');
+        return const OnvifInfo(manufacturer: 'TP-Link', model: 'Tapo C200', host: '192.168.1.88:2020', rtspUrl: 'rtsp://192.168.1.88:554/stream1');
+      };
+      await pump(t, 360, 1.6);
+      await t.tap(find.text('Камера'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Вручную'));
+      await t.pumpAndSettle();
+      if (!kSaasMode) return;
+      await t.ensureVisible(find.byKey(const ValueKey('cam-onvif-open')));
+      await t.tap(find.byKey(const ValueKey('cam-onvif-open')));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const ValueKey('cam-user')));
+      await t.enterText(find.byKey(const ValueKey('cam-user')), 'owner@example.com');
+      await t.enterText(find.byKey(const ValueKey('cam-pass')), 'cloud');
+      await t.ensureVisible(find.byKey(const ValueKey('cam-connect')));
+      await t.tap(find.byKey(const ValueKey('cam-connect')));
+      await t.pumpAndSettle();
+      // Сначала Tapo (порт ONVIF 2020), на неверном пароле перебор останавливается.
+      expect(asked, ['192.168.1.88|owner@example.com']);
+      final msg = find.byKey(const ValueKey('cam-onvif-msg'));
+      expect(msg, findsOneWidget);
+      expect((t.widget<Text>(msg)).data, allOf(contains('Неверный логин'), contains('Учётная запись камеры')));
+      good = true;
+      await t.enterText(find.byKey(const ValueKey('cam-user')), 'cam');
+      await t.ensureVisible(find.byKey(const ValueKey('cam-connect')));
+      await t.tap(find.byKey(const ValueKey('cam-connect')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('cam-onvif-msg')), findsNothing);
+      expect(find.textContaining('TP-Link Tapo C200'), findsWidgets);
+      expect(t.takeException(), isNull);
+    });
+
+    test('порядок перебора: сначала Tapo и порты ONVIF', () {
+      expect(onvifCandidates(const [
+        LanCamera('a', {554}, null),
+        LanCamera('b', {554, 8000}, 'hikvision'),
+        LanCamera('c', {2020}, 'tapo'),
+      ]), ['c', 'b', 'a']);
+    });
+
     testWidgets('Xiaomi: только время, адрес не обязателен, подсказка где запись', (t) async {
       legal = true;
       await pump(t, 412, 1);
