@@ -3606,6 +3606,14 @@ function fmtDateTime(ts) {
 const GRACE_PERIOD_DAYS = 10;
 
 /// «1 день», «2 дня», «5 дней».
+/** «1 касса», «2 кассы», «5 касс». */
+function pluralTills(n) {
+  const a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return 'касса';
+  if (a >= 2 && a <= 4 && (b < 10 || b >= 20)) return 'кассы';
+  return 'касс';
+}
+
 function pluralPoints(n) {
   const last = n % 10;
   const teen = n % 100 >= 11 && n % 100 <= 14;
@@ -5786,8 +5794,8 @@ function screenLanding() {
               <input type="range" id="calc-points" min="1" max="30" step="1" value="1"></label>
             <label class="calc-field"><span>Касс на&nbsp;точке: <b id="calc-tills-v">2</b></span>
               <input type="range" id="calc-tills" min="1" max="15" step="1" value="2"></label>
-            <label class="calc-field"><span>Платите сейчас за&nbsp;кассу, учёт и&nbsp;модули, ₽ в&nbsp;месяц за&nbsp;одну точку</span>
-              <input type="number" id="calc-current" min="0" step="100" value="7500" inputmode="numeric" autocomplete="off"></label>
+            <label class="calc-field"><span>Платите сейчас за&nbsp;одну кассу с&nbsp;учётом и&nbsp;модулями, ₽ в&nbsp;месяц</span>
+              <input type="number" id="calc-current" min="0" step="100" value="3750" inputmode="numeric" autocomplete="off"></label>
             <details class="calc-more">
               <summary>Учесть заказы через агрегаторы доставки</summary>
               <label class="calc-field"><span>Заказы через агрегаторы, ₽ в&nbsp;месяц: <b id="calc-delivery-v">0</b></span>
@@ -6239,7 +6247,7 @@ function screenLanding() {
     const out = $('calc-result');
     if (!out) return;
     const v = (id) => Number(($(id) || {}).value) || 0;
-    const r = savingsEstimate({ points: v('calc-points') || 1, tills: v('calc-tills'), currentMonthly: v('calc-current'), deliveryMonthly: v('calc-delivery'),
+    const r = savingsEstimate({ points: v('calc-points') || 1, tills: v('calc-tills'), currentPerTill: v('calc-current'), deliveryMonthly: v('calc-delivery'),
       commissionPct: v('calc-commission'), sharePct: v('calc-share') }, latestPlans);
     const rub = (n) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
     [['calc-points-v', v('calc-points') || 1], ['calc-tills-v', v('calc-tills')], ['calc-delivery-v', v('calc-delivery').toLocaleString('ru-RU')],
@@ -6255,6 +6263,7 @@ function screenLanding() {
         <small>${r.totalYear > 0 ? `≈ ${rub(r.totalYear / 12)} в месяц остаётся у вас` : 'Подписка и комиссии выходят примерно так же'}</small>
       </div>
       <div class="calc-lines">
+        <div><span>Сейчас: ${r.tills} ${pluralTills(r.tills)}${r.points > 1 ? ` × ${r.points} ${pluralPoints(r.points)}` : ''} × ${rub(r.perTill || 0)}</span><b class="num">${rub(r.currentMonthly)}/мес</b></div>
         <div><span>Подходящий тариф</span><b>${esc(r.plan.name || r.plan.id)}${r.points > 1 ? ` · ${r.points} ${pluralPoints(r.points)}` : ''} · ${rub(r.ourMonthly)}/мес</b></div>
         ${sub >= 0
           ? `<div class="good"><span>Ваша чистая экономия на подписке за год</span><b class="num">+${rub(sub)}</b></div>`

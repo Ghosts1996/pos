@@ -25,7 +25,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(Number(v)
 /**
  * Годовая экономия.
  *  tills — устройств с кассой;
- *  currentMonthly — сколько платите за кассу/учёт сейчас в месяц, ₽;
+ *  currentPerTill — сколько платите сейчас за одну кассу в месяц, ₽ (× касс × точек);
+ *  currentMonthly — то же за всю точку (старый вариант, если нет currentPerTill);
  *  deliveryMonthly — оборот доставки и заказов по QR через агрегаторы в месяц, ₽;
  *  commissionPct — комиссия агрегатора, %;
  *  sharePct — какая доля этих заказов перейдёт в свою доставку и QR, %.
@@ -60,8 +61,12 @@ export function planForVenues(plans, points, tills) {
 export function savingsEstimate(input, plans) {
   const tills = clamp(input.tills, 1, 50);
   const points = Math.floor(clamp(input.points == null ? 1 : input.points, 1, 50));
-  // currentMonthly — сколько платите сейчас за одну точку; на сеть — × точек.
-  const currentMonthly = clamp(input.currentMonthly, 0, 10_000_000) * points;
+  // Сейчас обычно платят за каждую кассу: currentPerTill — за одну кассу
+  // (× касс × точек). currentMonthly — по-старому, за одну точку (× точек).
+  const perTill = input.currentPerTill != null ? clamp(input.currentPerTill, 0, 1_000_000) : null;
+  const currentMonthly = perTill != null
+    ? perTill * tills * points
+    : clamp(input.currentMonthly, 0, 10_000_000) * points;
   const deliveryMonthly = clamp(input.deliveryMonthly, 0, 1_000_000_000);
   const commissionPct = clamp(input.commissionPct, 0, 60);
   const sharePct = clamp(input.sharePct, 0, 100);
@@ -69,7 +74,7 @@ export function savingsEstimate(input, plans) {
   const subscription = Math.round((currentMonthly - ourMonthly) * 12);
   const commission = Math.round(deliveryMonthly * (commissionPct / 100) * (sharePct / 100) * 12);
   return {
-    plan, tills, points, ourMonthly,
+    plan, tills, points, ourMonthly, currentMonthly, perTill,
     subscriptionYear: subscription, // может быть отрицательной: сейчас платите меньше
     commissionYear: commission,
     totalYear: subscription + commission,

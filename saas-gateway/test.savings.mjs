@@ -45,6 +45,18 @@ const net = savingsEstimate({ points: 5, tills: 2, currentMonthly: 6000, deliver
 assert.equal(net.subscriptionYear, (6000 * 5 - (2590 + 990 * 4)) * 12, 'сейчас платят за каждую точку'); n++;
 assert.equal(savingsEstimate({ points: 'x', tills: 1, currentMonthly: 0 }, PLANS).points, 1); n++;
 
+// Сейчас платят за каждую кассу: больше касс — больше нынешний расход
+// (владелец 05.12.2026: «от количества касс цена не меняется»).
+const t2 = savingsEstimate({ tills: 2, currentPerTill: 3750 }, PLANS);
+const t14 = savingsEstimate({ tills: 14, currentPerTill: 3750 }, PLANS);
+assert.equal(t2.currentMonthly, 7500);
+assert.equal(t14.currentMonthly, 3750 * 14);
+assert.equal(t14.subscriptionYear, (3750 * 14 - t14.ourMonthly) * 12);
+assert.ok(t14.subscriptionYear > t2.subscriptionYear, 'с ростом касс выгода растёт');
+const net2 = savingsEstimate({ points: 3, tills: 4, currentPerTill: 3000 }, PLANS);
+assert.equal(net2.currentMonthly, 3000 * 4 * 3, 'сеть: касс на точке × точек');
+assert.equal(savingsEstimate({ tills: 3, currentPerTill: -10 }, PLANS).currentMonthly, 0); n++;
+
 const rows = planTableRows(PLANS);
 assert.deepEqual(rows.map((x) => x.name), ['Старт', 'Бизнес', 'Про', 'Сеть', 'Сеть Про']); // архив скрыт, сети — после
 assert.equal(rows[0].month, `${(1790).toLocaleString('ru-RU')} ₽`);
