@@ -6,6 +6,7 @@ import '../../build_info.dart';
 import '../../models/employee.dart';
 import '../../models/session_model.dart';
 import '../../models/table_model.dart';
+import '../../services/camera_onvif.dart';
 import '../../services/firestore_service.dart';
 import '../../services/gateway_api.dart';
 import '../../services/printers/lan_scan.dart';
@@ -37,6 +38,10 @@ class CamerasScreen extends StatefulWidget {
 
   /// «Найти в сети» — поиск камер в сети заведения (тесты подменяют).
   static Future<List<LanCamera>> Function() lanScan = () => scanLanCameras();
+
+  /// Опрос камеры по ONVIF логином и паролем (тесты подменяют).
+  static Future<OnvifInfo> Function(String host, String user, String password) onvif =
+      (host, user, password) => onvifProbe(host, user: user, password: password);
 
   /// Открытые чеки для плашки под видео (тесты подменяют).
   static Stream<List<SessionModel>> Function() openChecks = () => FirestoreService().openChecksStream();
@@ -692,6 +697,14 @@ class _CameraSheetState extends State<_CameraSheet> {
   final _address = TextEditingController();
   final _login = TextEditingController();
   final _hostCtrl = TextEditingController();
+  // Логин и пароль камеры (ONVIF): только в памяти этого устройства.
+  final _camUser = TextEditingController();
+  final _camPass = TextEditingController();
+  bool _showPass = false;
+  bool _onvifOpen = false; // блок «логин и пароль» раскрыт
+  bool _probing = false;
+  OnvifInfo? _onvif;
+  int _rev = 0; // поля с initialValue перерисовываются после «Подключить»
   bool _busy = false;
   bool _scanning = false;
   List<_Cam> _found = const [];
@@ -707,6 +720,171 @@ class _CameraSheetState extends State<_CameraSheet> {
     _address.text = (widget.cfg['trassirAddress'] ?? '').toString();
     _login.text = (widget.cfg['trassirLogin'] ?? '').toString();
     _hostCtrl.text = c.host;
+    if (c.host.trim().isNotEmpty) {
+      CameraSecrets.of(c.host).then((v) {
+        if (!mounted || v == null) return;
+        setState(() {
+          _camUser.text = v['user'] ?? '';
+          _camPass.text = v['password'] ?? '';
+          _onvifOpen = true;
+        });
+      });
+    }
+  }
+
+  /// «Подключить камеру»: касса спрашивает камеру по ONVIF логином и
+  /// паролем — марка, модель, видео и снимок подставляются сами. Логин и
+  /// пароль остаются на этом устройстве, на сервер уходит только адрес и
+  /// ссылка на снимок без пароля.
+  Future<void> _connect() async {
+    final host = _hostCtrl.text.trim();
+    final user = _camUser.text.trim();
+    if (host.isEmpty) {
+      setState(() => _problem = 'Сначала укажите адрес камеры в сети или найдите её значком справа');
+      return;
+    }
+    if (user.isEmpty) {
+      setState(() => _problem = 'Впишите логин камеры (у многих камер — admin)');
+      return;
+    }
+    setState(() {
+      _probing = true;
+      _problem = null;
+      _onvif = null;
+    });
+    try {
+      final info = await CamerasScreen.onvif(host, user, _camPass.text);
+      await CameraSecrets.save(info.host, user: user, password: _camPass.text, rtsp: info.rtspUrl);
+      if (!mounted) return;
+      setState(() {
+        _onvif = info;
+        _rev++;
+        final v = info.vendorId;
+        if (v.isNotEmpty && kCameraVendors.any((x) => x.id == v)) c.vendor = v;
+        // Адрес — без порта ONVIF: ссылки на архив строятся по своим портам.
+        if (!host.contains(':')) c.host = info.host.split(':').first;
+        _hostCtrl.text = c.host;
+        if (info.title.isNotEmpty && (c.name.trim().isEmpty || RegExp(r'^Камера \d+$').hasMatch(c.name.trim()))) c.name = info.title;
+        if (info.snapshotUrl.isNotEmpty && c.liveUrl.trim().isEmpty) c.liveUrl = info.snapshotUrl;
+        if (c.channel.trim().isEmpty) c.channel = '1';
+      });
+    } on OnvifException catch (e) {
+      if (mounted) setState(() => _problem = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _problem = 'Камера не ответила: $e');
+    } finally {
+      if (mounted) setState(() => _probing = false);
+    }
+  }
+
+  Future<void> _openRtsp(String rtsp) async {
+    final url = withUserInfo(rtsp, _camUser.text.trim(), _camPass.text);
+    final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((Object _) => false);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет программы для видео — поставьте VLC из магазина приложений')));
+    }
+  }
+
+  Widget _onvifBox() {
+    final i = _onvif;
+    if (!_onvifOpen) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: OutlinedButton.icon(
+          key: const ValueKey('cam-onvif-open'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft),
+          onPressed: () => setState(() => _onvifOpen = true),
+          icon: Icon(Icons.key_outlined, color: AppColors.brass),
+          label: const Text('Подключить по логину и паролю — всё подставится само',
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+      );
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(Icons.key_outlined, size: 18, color: AppColors.brass),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Подключить по логину и паролю', style: TextStyle(fontWeight: FontWeight.w700))),
+        ]),
+        const SizedBox(height: 4),
+        Text('Касса сама узнает марку, модель, видео и снимок камеры (ONVIF). '
+            'Логин и пароль хранятся только на этом устройстве и на сервер ZalPOS не уходят.',
+            style: TextStyle(fontSize: 12.5, color: AppColors.textMuted, height: 1.35)),
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('cam-user'),
+          controller: _camUser,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(labelText: 'Логин камеры', hintText: 'admin'),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('cam-pass'),
+          controller: _camPass,
+          obscureText: !_showPass,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(
+            labelText: 'Пароль камеры',
+            helperText: 'Tapo: приложение Tapo → камера → «Расширенные настройки» → «Учётная запись камеры»',
+            helperMaxLines: 3,
+            suffixIcon: IconButton(
+              tooltip: _showPass ? 'Скрыть' : 'Показать',
+              onPressed: () => setState(() => _showPass = !_showPass),
+              icon: Icon(_showPass ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        FilledButton.tonalIcon(
+          key: const ValueKey('cam-connect'),
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          onPressed: _probing ? null : _connect,
+          icon: _probing
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.link),
+          label: Text(_probing ? 'Спрашиваем камеру…' : 'Подключить камеру'),
+        ),
+        if (i != null) ...[
+          const SizedBox(height: 10),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.check_circle, size: 18, color: AppColors.success),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                [
+                  'Подключено: ${i.title.isEmpty ? 'камера' : i.title}',
+                  if (i.firmware.isNotEmpty) 'прошивка ${i.firmware}',
+                  i.rtspUrl.isNotEmpty ? 'видео найдено' : 'видео по RTSP не найдено',
+                  i.snapshotUrl.isNotEmpty ? 'снимок для просмотра в кассе подставлен' : 'снимков камера не отдаёт — смотрите видео в VLC',
+                ].join(' · '),
+                key: const ValueKey('cam-onvif-result'),
+                style: const TextStyle(fontSize: 13, height: 1.35),
+              ),
+            ),
+          ]),
+          if (i.rtspUrl.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+              onPressed: () => _openRtsp(i.rtspUrl),
+              icon: const Icon(Icons.play_circle_outline),
+              label: const Text('Открыть видео в VLC'),
+            ),
+          ],
+        ],
+      ]),
+    );
   }
 
   @override
@@ -715,6 +893,8 @@ class _CameraSheetState extends State<_CameraSheet> {
     _address.dispose();
     _login.dispose();
     _hostCtrl.dispose();
+    _camUser.dispose();
+    _camPass.dispose();
     super.dispose();
   }
 
@@ -961,6 +1141,7 @@ class _CameraSheetState extends State<_CameraSheet> {
               ),
           ] else ...[
             TextFormField(
+              key: ValueKey('name-$_rev'),
               initialValue: c.name,
               maxLength: 40,
               textCapitalization: TextCapitalization.sentences,
@@ -1007,7 +1188,7 @@ class _CameraSheetState extends State<_CameraSheet> {
                 decoration: InputDecoration(
                   labelText: needsHost ? 'Адрес регистратора в сети заведения' : 'Адрес камеры в сети (необязательно)',
                   hintText: '192.168.1.64',
-                  helperText: 'Без логина и пароля; порт можно через двоеточие. Значок справа — найти в сети',
+                  helperText: 'Только адрес, порт можно через двоеточие. Значок справа — найти в сети',
                   helperMaxLines: 2,
                   suffixIcon: IconButton(
                     key: const ValueKey('cam-find-lan'),
@@ -1022,11 +1203,13 @@ class _CameraSheetState extends State<_CameraSheet> {
               ),
               if (needsHost) const SizedBox(height: 8),
               if (needsHost) TextFormField(
+                key: ValueKey('channel-$_rev'),
                 initialValue: c.channel,
                 decoration: const InputDecoration(labelText: 'Канал (номер камеры в регистраторе)', hintText: '1'),
                 onChanged: (v) => c.channel = v,
               ),
             ],
+            if (showHost && kSaasMode) _onvifBox(),
             if (c.vendor == 'template' || cloudManual) ...[
               const SizedBox(height: 8),
               TextFormField(
@@ -1046,6 +1229,7 @@ class _CameraSheetState extends State<_CameraSheet> {
             ],
             const SizedBox(height: 8),
             TextFormField(
+              key: ValueKey('live-$_rev'),
               initialValue: c.liveUrl,
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(

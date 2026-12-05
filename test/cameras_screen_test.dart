@@ -10,10 +10,13 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
+import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/screens/admin/cameras_screen.dart';
+import 'package:hookah_pos/services/camera_onvif.dart';
 import 'package:hookah_pos/services/printers/lan_scan.dart';
 import 'package:hookah_pos/utils/camera_links.dart';
 import 'package:hookah_pos/widgets/camera_live_view.dart';
@@ -169,6 +172,8 @@ void main() {
       await t.tap(find.byType(CheckboxListTile));
       await t.pump();
       expect(t.widget<FilledButton>(save).onPressed, isNotNull);
+      await t.ensureVisible(save);
+      await t.pumpAndSettle();
       await t.tap(save);
       await t.pumpAndSettle();
       final call = calls.lastWhere((c) => c['action'] == 'saveCameras');
@@ -221,6 +226,59 @@ void main() {
       await t.pumpAndSettle();
       final cam = ((calls.lastWhere((c) => c['action'] == 'saveCameras')['cameras'] as List).last as Map);
       expect([cam['host'], cam['vendor']], ['192.168.1.80', 'dahua']);
+    });
+
+    testWidgets('логин и пароль камеры: марка, название и снимок подставились сами, пароль не уходит на сервер', (t) async {
+      legal = true;
+      SharedPreferences.setMockInitialValues({});
+      CameraSecrets.debugReset();
+      String? asked;
+      CamerasScreen.onvif = (h, u, p) async {
+        asked = '$h|$u|$p';
+        return const OnvifInfo(
+          manufacturer: 'HIKVISION',
+          model: 'DS-2CD1023',
+          host: '192.168.1.90',
+          rtspUrl: 'rtsp://192.168.1.90:554/Streaming/Channels/101',
+          snapshotUrl: 'http://192.168.1.90/onvif-http/snapshot?Profile_1',
+          streams: 2,
+        );
+      };
+      await pump(t, 360, 1.6);
+      await t.tap(find.text('Камера'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Вручную'));
+      await t.pumpAndSettle();
+      if (!kSaasMode) {
+        expect(find.byKey(const ValueKey('cam-connect')), findsNothing);
+        return;
+      }
+      await t.enterText(find.widgetWithText(TextFormField, 'Адрес регистратора в сети заведения'), '192.168.1.90');
+      await t.ensureVisible(find.byKey(const ValueKey('cam-onvif-open')));
+      await t.tap(find.byKey(const ValueKey('cam-onvif-open')));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byKey(const ValueKey('cam-user')));
+      await t.enterText(find.byKey(const ValueKey('cam-user')), 'admin');
+      await t.enterText(find.byKey(const ValueKey('cam-pass')), 'secret');
+      await t.ensureVisible(find.byKey(const ValueKey('cam-connect')));
+      await t.tap(find.byKey(const ValueKey('cam-connect')));
+      await t.pumpAndSettle();
+      expect(asked, '192.168.1.90|admin|secret');
+      expect(find.textContaining('HIKVISION DS-2CD1023'), findsWidgets);
+      expect(find.text('Открыть видео в VLC'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      final save = find.widgetWithText(FilledButton, 'Сохранить');
+      await t.scrollUntilVisible(save, 200,
+          scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
+      await t.pumpAndSettle();
+      await t.tap(save);
+      await t.pumpAndSettle();
+      final call = calls.lastWhere((c) => c['action'] == 'saveCameras');
+      final cam = (call['cameras'] as List).last as Map;
+      expect([cam['vendor'], cam['host'], cam['name'], cam['liveUrl']],
+          ['hikvision', '192.168.1.90', 'HIKVISION DS-2CD1023', 'http://192.168.1.90/onvif-http/snapshot?Profile_1']);
+      expect(call.toString().contains('secret'), isFalse, reason: 'пароль камеры не уходит на сервер');
+      expect((await CameraSecrets.of('192.168.1.90'))?['password'], 'secret');
     });
 
     testWidgets('Xiaomi: только время, адрес не обязателен, подсказка где запись', (t) async {

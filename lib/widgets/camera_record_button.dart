@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../services/camera_onvif.dart';
+import '../build_info.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -79,7 +81,10 @@ class CameraRecordButton extends StatelessWidget {
     final url = cameraRecordUrl(cam.pattern, at);
     if (url.isNotEmpty) {
       try {
-        if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) return;
+        // Логин и пароль камеры с этого устройства — чтобы VLC не спрашивал
+        // их каждый раз (на экран и на сервер они не попадают).
+        final launch = kSaasMode ? await CameraSecrets.authorize(url) : url;
+        if (await launchUrl(Uri.parse(launch), mode: LaunchMode.externalApplication)) return;
       } catch (_) {
         // Нет программы для такой ссылки — покажем её ниже.
       }

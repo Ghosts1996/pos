@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../build_info.dart';
+import '../services/camera_onvif.dart';
 import '../theme/app_colors.dart';
 import '../utils/camera_links.dart';
 
@@ -23,9 +25,17 @@ Stream<Uint8List> defaultCameraFrames(String url, String kind) {
   final client = http.Client();
   var closed = false;
   Timer? poll;
+  // Логин и пароль камеры — только из памяти этого устройства (SaaS).
+  Map<String, String>? cred;
+  Future<Map<String, String>?> creds() async => cred ??= kSaasMode ? (await CameraSecrets.of(url) ?? const {}) : const {};
+  Future<http.StreamedResponse> get() async {
+    final c = await creds();
+    return cameraAuthSend(client, Uri.parse(url), user: c?['user'] ?? '', password: c?['password'] ?? '');
+  }
+
   Future<void> mjpeg() async {
     try {
-      final resp = await client.send(http.Request('GET', Uri.parse(url))).timeout(const Duration(seconds: 12));
+      final resp = await get();
       if (resp.statusCode != 200) throw Exception('камера ответила ${resp.statusCode}');
       final buf = BytesBuilder(copy: false);
       var data = Uint8List(0);
@@ -53,7 +63,8 @@ Stream<Uint8List> defaultCameraFrames(String url, String kind) {
 
   Future<void> snapshot() async {
     try {
-      final r = await client.get(Uri.parse(url)).timeout(const Duration(seconds: 8));
+      final r = await http.Response.fromStream(await get()).timeout(const Duration(seconds: 8));
+      if (r.statusCode == 401) throw Exception('камера просит логин и пароль — впишите их в окне камеры');
       if (r.statusCode != 200 || r.bodyBytes.length < 4) throw Exception('камера ответила ${r.statusCode}');
       if (!closed) out.add(r.bodyBytes);
     } catch (e) {
