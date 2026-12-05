@@ -15,6 +15,7 @@ import '../../utils/adaptive.dart';
 import '../../build_info.dart';
 import '../../widgets/camera_record_button.dart';
 import '../../widgets/empty_state_card.dart';
+import '../../widgets/closed_check_details.dart';
 
 enum _Period { today, week, month, custom }
 
@@ -248,6 +249,7 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
   }
 
   void _openDetails(SessionModel s) {
+    if (kSaasMode) return _openDetailsSaas(s);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -322,6 +324,61 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                 ],
                 FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _confirmRefund(s);
+                  },
+                  icon: const Icon(Icons.undo),
+                  label: const Text('Оформить возврат'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// SaaS: подробный чек — кто, когда, гости, позиции с добавками и
+  /// пожеланиями, скидка, все оплаты, чаевые и кассовый чек.
+  void _openDetailsSaas(SessionModel s) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => DraggableScrollableSheet(
+        initialChildSize: 0.85,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        expand: false,
+        builder: (context, scrollController) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 12 + MediaQuery.of(context).padding.bottom),
+          child: ClosedCheckDetails(
+            session: s,
+            controller: scrollController,
+            camera: s.closedAt != null ? CameraRecordButton(at: s.closedAt!) : null,
+            actions: [
+              if (s.refunded)
+                Center(
+                  child: Chip(
+                    label: Text(s.reopenedTo.isNotEmpty ? 'Чек переоткрыт и исправлен' : 'Возврат оформлен'),
+                    avatar: Icon(s.reopenedTo.isNotEmpty ? Icons.edit_note : Icons.undo, size: 16),
+                  ),
+                )
+              else ...[
+                if (widget.admin) ...[
+                  FilledButton.tonalIcon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _confirmReopen(s);
+                    },
+                    icon: const Icon(Icons.edit_note),
+                    label: const Text('Переоткрыть чек'),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size.fromHeight(52)),
                   onPressed: () {
                     Navigator.pop(context);
                     _confirmRefund(s);

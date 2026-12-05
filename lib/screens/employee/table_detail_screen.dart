@@ -32,6 +32,7 @@ import '../../services/venue_service.dart';
 import '../../utils/human_error.dart';
 import '../../utils/service_charge.dart';
 import '../../widgets/table_ai_tips_bar.dart';
+import '../../widgets/table_tips_card.dart';
 import '../../utils/money.dart';
 import '../../utils/kitchen_slips.dart';
 import '../../utils/time_cafe.dart';
@@ -1176,7 +1177,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       // На планшете содержимое не растягивается на всю ширину — так его
       // удобнее читать; на телефоне — стандартные поля 16.
       final side = box.maxWidth > 792 ? (box.maxWidth - 760) / 2 : 16.0;
-      return Column(
+      // Чаевые гостя из приложения видны прямо в счёте (SaaS), а не только
+      // на экране оплаты.
+      return SessionTipsWatch(sessionId: session.id, builder: (context, tips) => Column(
         children: [
           Expanded(
             child: ListView(
@@ -1200,17 +1203,19 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                   _orderList(session),
                 // Допродажи без ИИ: что чаще берут вместе (только SaaS).
                 if (kSaasMode && session.orderItems.isNotEmpty) TableAiTipsBar(session: session),
+                if (tips.isNotEmpty) TableTipsCard(tips: tips),
               ],
             ),
           ),
           _TotalBar(
             session: session,
             side: side,
+            tips: tipsOnBill(tips),
             onPay: () => _openPayment(session, takeaway: t.isTakeaway),
             onPrecheck: session.orderItems.isEmpty ? null : () => _printPrecheck(session),
           ),
         ],
-      );
+      ));
     });
   }
 
@@ -1767,7 +1772,9 @@ class _TotalBar extends StatelessWidget {
   final double side;
   final VoidCallback onPay;
   final VoidCallback? onPrecheck;
-  const _TotalBar({required this.session, required this.side, required this.onPay, this.onPrecheck});
+  /// Чаевые гостя «к счёту» — подпись под итогом.
+  final double tips;
+  const _TotalBar({required this.session, required this.side, required this.onPay, this.onPrecheck, this.tips = 0});
 
   @override
   Widget build(BuildContext context) {
@@ -1809,6 +1816,12 @@ class _TotalBar extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (tips > 0)
+                  Text('+ чаевые ${_money(tips)}',
+                      key: const Key('total-tips'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppColors.brass, fontSize: 13, fontWeight: FontWeight.w600)),
               ],
             ),
           ),
