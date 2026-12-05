@@ -596,6 +596,7 @@ ${appCta.replace('эта инструкция', 'есть подробная и�
   }
   // Страницы под вид заведения и «Переезд на ZalPOS».
   const landings = readLandings();
+  const trialDays = Number((plans || catalogPlans()).find((p) => Number(p.trialDays) > 0)?.trialDays) || 7;
   // Старые страницы — заново. Только свои папки: блог, инструкцию и файлы
   // кабинета в той же папке сайта не трогаем.
   const KEEP = new Set(['blog', 'guide', 'faq', 'fonts', 'vendor', 'demo-menu', 'map', 'app']);
@@ -629,6 +630,71 @@ ${appCta.replace('эта инструкция', 'есть подробная и�
   <a class="btn btn-ghost" href="/pereezd/">Переезд с другой кассы</a>
 </aside>`;
     const others = landings.filter((x) => x !== l);
+    if (Array.isArray(l.cards) && Array.isArray(l.checklist)) {
+      // Страница формата: первый экран, сценарии карточками, «всё включено»
+      // в 4 колонки (на телефоне — раскрывающиеся списки), вопросы, призыв.
+      const trialBtn = `<a class="btn" href="/#/signup">Попробовать ${trialDays} ${trialDays % 10 === 1 && trialDays % 100 !== 11 ? 'день' : trialDays % 10 >= 2 && trialDays % 10 <= 4 && (trialDays % 100 < 10 || trialDays % 100 >= 20) ? 'дня' : 'дней'} бесплатно</a>`;
+      const moveBtn = '<a class="btn btn-ghost" href="/pereezd/">Переезд с другой кассы</a>';
+      const fmtBody = `<nav class="crumbs"><a href="/">Главная</a> / ${esc(l.kicker || l.h1)}</nav>
+<article class="post fmt">
+  <header class="fmt-hero">
+    ${l.kicker ? `<p class="fmt-kicker">${esc(l.kicker)}</p>` : ''}
+    <h1>${typo(esc(l.h1))}</h1>
+    <p class="fmt-lead">${uiText(l.lead)}</p>
+    <div class="fmt-cta">${trialBtn}${moveBtn}</div>
+    <p class="fmt-note">Без привязки карты · всё включено с первого тарифа · перенос меню бесплатно</p>
+  </header>
+  <section class="fmt-sec">
+    <h2>Главные фишки для вашего формата</h2>
+    <div class="fmt-cards">${l.cards.map(([badge, h, t]) => `
+      <div class="fmt-card"><span class="fmt-badge"><i aria-hidden="true"></i>${esc(badge)}</span><h3>${typo(esc(h))}</h3><p>${uiText(t)}</p></div>`).join('')}
+    </div>
+  </section>
+  <section class="fmt-sec">
+    <h2>Всё, что уже включено для ${esc(l.format || l.kicker || '')}</h2>
+    <p class="fmt-sub">С первого тарифа, без доплат за модули. Включайте то, что нужно, остальное не мешает.</p>
+    <div class="fmt-check">${l.checklist.map(([h, items], i) => `
+      <details class="fmt-col"${i === 0 ? ' open' : ' data-open'}><summary>${typo(esc(h))}</summary>
+        <ul>${items.map((x) => `<li>${uiText(x)}</li>`).join('')}</ul></details>`).join('')}
+    </div>
+    <p class="fmt-more"><a href="/vozmozhnosti/">Все возможности</a> · <a href="/integracii/">Интеграции</a> · <a href="/podpiska/">Что входит в подписку</a></p>
+  </section>
+${faqL.length ? `  <section class="fmt-sec content">
+    <h2>Частые вопросы</h2>
+${faqL.map(([q, ans]) => `    <h3>${uiText(q)}</h3>\n    <p>${uiText(ans)}</p>`).join('\n')}
+  </section>` : ''}
+</article>
+<aside class="cta fmt-final">
+  <p class="fmt-final-h">Подключите за вечер — и проверьте в работе</p>
+  <p>Пробный период бесплатный, касса ставится на ваши телефоны, планшеты и компьютеры. Меню, склад и гостей из прежней программы перенесём бесплатно.</p>
+  <div class="fmt-cta">${trialBtn}${moveBtn}</div>
+</aside>
+<script>(function(){if(!window.matchMedia||!matchMedia('(min-width: 720px)').matches)return;document.querySelectorAll('.fmt-col[data-open]').forEach(function(d){d.open=true})})()</script>
+<section class="related"><p class="block-title">Ещё о ${BRAND}</p>${others.map((x) => `
+  <a class="rel" href="/${x.slug}/"><span>${typo(esc(x.h1))}</span></a>`).join('')}
+  <a class="rel" href="/guide/"><span>Инструкция ${BRAND}</span></a>
+</section>`;
+      page(out, `${l.slug}/index.html`, url, layout({
+        title: l.title, description: l.description, canonical: url, body: fmtBody, extraHead: head,
+        back: { href: '/', wide: 'На главную', narrow: 'Главная' },
+      }), '0.9');
+      // Прежние адреса: страница сразу уводит на новый (поисковики считают
+      // мгновенный refresh постоянным переездом), в карту сайта не входит.
+      for (const old of l.oldSlugs || []) {
+        if (!/^[a-z0-9/-]+$/.test(old) || old === l.slug) continue;
+        const f = path.join(out, old, 'index.html');
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, `<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>${esc(l.h1)} — ${BRAND}</title>
+<meta name="robots" content="noindex, follow">
+<link rel="canonical" href="${url}">
+<meta http-equiv="refresh" content="0; url=/${l.slug}/">
+<script>location.replace('/${l.slug}/' + location.search + location.hash)</script>
+</head><body><p>Страница переехала: <a href="/${l.slug}/">${esc(l.h1)}</a></p></body></html>
+`);
+      }
+      continue;
+    }
     const body = `<nav class="crumbs"><a href="/">Главная</a> / ${esc(l.h1)}</nav>
 <article class="post">
   <h1>${typo(esc(l.h1))}</h1>

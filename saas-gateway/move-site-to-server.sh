@@ -149,6 +149,11 @@ CONFEOF
         return 404;
     }
 
+    # Страница для лаунж-баров переехала (05.12.2026).
+    location ~ ^/dlya/kalyannoy(/.*)?\$ {
+        return 301 /dlya/launzha/;
+    }
+
     # Старый адрес статьи — как в firebase.json.
     location ~ ^/blog/alternativa-iiko-dlya-nebolshogo-kafe(/.*)?\$ {
         return 301 /blog/alternativa-iiko/;

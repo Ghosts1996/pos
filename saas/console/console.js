@@ -5927,7 +5927,7 @@ function screenLanding() {
           <h2 class="landing-h2">Создано под ритм вашего заведения</h2>
           <p class="landing-h2-sub">Одна система, но&nbsp;настройки и&nbsp;экраны под&nbsp;ваш формат.</p>
         </div>
-        <div class="rh-grid"><a class="rh-card" href="/dlya/kofeyni/"><b>Кофейня и пекарня</b><span>Быстрый чек у стойки, заказ с собой, бонусы и предзаказ из приложения.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/restorana/"><b>Ресторан и бар</b><span>Схема зала, курсы подачи, экран кухни, ЕГАИС и разливное пиво.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/kalyannoy/"><b>Лаунж и антикафе</b><span>Таймеры сеансов, депозиты, вызов мастера и полка миксов.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/dostavki/"><b>Доставка и дарк-китчен</b><span>Свой сайт заказа, курьеры с картой, Яндекс Еда и Купер на кассе.</span>${LI.arrow}</a><button type="button" class="rh-card" data-scroll="landing-pricing"><b>Сеть и франшиза</b><span>Общие гости и бонусы, сводная прибыль и бухгалтерия по точкам.</span>${LI.arrow}</button></div>
+        <div class="rh-grid"><a class="rh-card" href="/dlya/kofeyni/"><b>Кофейня и пекарня</b><span>Быстрый чек у стойки, заказ с собой, бонусы и предзаказ из приложения.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/restorana/"><b>Ресторан и бар</b><span>Схема зала, курсы подачи, экран кухни, ЕГАИС и разливное пиво.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/launzha/"><b>Лаунж и антикафе</b><span>Таймеры сеансов, депозиты, вызов мастера и полка миксов.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/dostavki/"><b>Доставка и дарк-китчен</b><span>Свой сайт заказа, курьеры с картой, Яндекс Еда и Купер на кассе.</span>${LI.arrow}</a><button type="button" class="rh-card" data-scroll="landing-pricing"><b>Сеть и франшиза</b><span>Общие гости и бонусы, сводная прибыль и бухгалтерия по точкам.</span>${LI.arrow}</button></div>
       </div>
     </section>
 
@@ -6449,7 +6449,7 @@ function siteFooterHtml({ home = false, top: topHtml = '', extraDocs = '' } = {}
           <div><div class="l-footer-h">Продукт</div>
             <a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="#/status">Статус сервиса</a></div>
           <div><div class="l-footer-h">Для кого</div>
-            <a href="/dlya/kalyannoy/">Для лаунж-бара</a><a href="/dlya/kofeyni/">Для кофейни</a><a href="/dlya/bara/">Для бара</a><a href="/dlya/restorana/">Для ресторана</a><a href="/dlya/dostavki/">Для доставки</a><a href="/pereezd/">Переезд на ZalPOS</a></div>
+            <a href="/dlya/launzha/">Для лаунж-бара</a><a href="/dlya/kofeyni/">Для кофейни</a><a href="/dlya/bara/">Для бара</a><a href="/dlya/restorana/">Для ресторана</a><a href="/dlya/dostavki/">Для доставки</a><a href="/pereezd/">Переезд на ZalPOS</a></div>
           <div><div class="l-footer-h">Документы</div>
             <a href="#/legal/offer">Оферта</a><a href="#/legal/payment">Оплата и возврат</a><a href="#/legal/privacy">Конфиденциальность</a>${extraDocs}<a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
           <div><div class="l-footer-h">Доверие</div>

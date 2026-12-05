@@ -187,7 +187,22 @@ check('страницы под вид заведения и «Переезд» �
     assert.ok(words >= 300, `короткая страница ${l.slug}: ${words}`);
     assert.ok(!/лучш(ий|ая|ее|ие|его|ей|их)\b|№\s?1\b/i.test(JSON.stringify(l)), `превосходная степень: ${l.slug}`);
     assert.ok(html.includes(`href="/${list[0].slug}/"`), 'нет ссылок «Для кого» в подвале');
+    if (l.cards) {
+      // Страница формата: 4–6 сценариев, ровно 4 колонки «всё включено»,
+      // без калькулятора и таблиц тарифов (они на главной).
+      assert.ok(l.cards.length >= 4 && l.cards.length <= 6, `сценариев 4–6: ${l.slug}`);
+      assert.equal(l.checklist.length, 4, `колонок «всё включено» — 4: ${l.slug}`);
+      assert.equal((html.match(/class="fmt-col"/g) || []).length, 4, l.slug);
+      assert.ok(!/calc-|plan-table|savings/.test(html), `калькулятор или тарифы на ${l.slug}`);
+      assert.ok(!/кальян|табак/i.test(html), `«кальян/табак» на ${l.slug}`);
+    }
+    for (const old of l.oldSlugs || []) {
+      const redirect = fs.readFileSync(path.join(out, old, 'index.html'), 'utf8');
+      assert.ok(redirect.includes(`url=/${l.slug}/`) && redirect.includes(`rel="canonical" href="https://zalpos.ru/${l.slug}/"`), `нет переадресации ${old}`);
+      assert.ok(!map.includes(`/${old}/</loc>`), `старый адрес в карте сайта: ${old}`);
+    }
   }
+  assert.ok(list.some((l) => l.slug === 'dlya/launzha' && (l.oldSlugs || []).includes('dlya/kalyannoy')), 'лаунж — /dlya/launzha/ с переадресацией со старого адреса');
   fs.rmSync(out, { recursive: true, force: true });
 });
 
