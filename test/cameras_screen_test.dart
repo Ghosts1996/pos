@@ -62,6 +62,8 @@ void main() {
     late bool legal;
     late StreamController<Uint8List> frames;
     setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      CameraSecrets.debugReset();
       calls = [];
       legal = false;
       stored = [
@@ -166,6 +168,8 @@ void main() {
       await t.enterText(find.widgetWithText(TextFormField, 'Адрес регистратора в сети заведения'), 'admin:12345@192.168.1.70');
       await t.enterText(find.widgetWithText(TextFormField, 'Название'), 'Бар');
       final save = find.widgetWithText(FilledButton, 'Сохранить');
+      await t.scrollUntilVisible(save, 200,
+          scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
       await t.ensureVisible(save);
       expect(t.widget<FilledButton>(save).onPressed, isNull, reason: 'без галочки — кнопка выключена');
       await t.ensureVisible(find.byType(CheckboxListTile));
@@ -276,7 +280,8 @@ void main() {
       final call = calls.lastWhere((c) => c['action'] == 'saveCameras');
       final cam = (call['cameras'] as List).last as Map;
       expect([cam['vendor'], cam['host'], cam['name'], cam['liveUrl']],
-          ['hikvision', '192.168.1.90', 'HIKVISION DS-2CD1023', 'http://192.168.1.90/onvif-http/snapshot?Profile_1']);
+          ['hikvision', '192.168.1.90', 'HIKVISION DS-2CD1023', 'rtsp://192.168.1.90:554/Streaming/Channels/101'],
+          reason: 'видео RTSP касса играет сама — оно лучше снимков');
       expect(call.toString().contains('secret'), isFalse, reason: 'пароль камеры не уходит на сервер');
       expect((await CameraSecrets.of('192.168.1.90'))?['password'], 'secret');
     });

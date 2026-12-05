@@ -26,16 +26,30 @@ class VenueCamera {
   final String liveUrl;
   final String liveKind;
 
+  /// Адрес видео для просмотра не из Wi-Fi заведения (rtsp через проброс
+  /// порта на роутере, KeenDNS/DDNS, VPN роутера). Видео идёт от роутера
+  /// заведения прямо на кассу — через серверы ZalPOS не проходит.
+  final String remoteUrl;
+
+  /// Марка (id из [kCameraVendors]) — подсказать, где смотреть запись.
+  final String vendor;
+
   /// Привязка: pos (касса), table (стол [bindId]), zone.
   final String bindKind;
   final String bindId;
   final String bindName;
 
   const VenueCamera(this.name, this.pattern,
-      {this.provider = 'local', this.liveUrl = '', this.liveKind = '', this.bindKind = '', this.bindId = '', this.bindName = ''});
+      {this.provider = 'local', this.liveUrl = '', this.liveKind = '', this.remoteUrl = '', this.vendor = '', this.bindKind = '', this.bindId = '', this.bindName = ''});
 
   bool get hasLink => pattern.isNotEmpty;
-  bool get hasLive => liveUrl.isNotEmpty;
+  bool get hasLive => liveUrl.isNotEmpty || remoteUrl.isNotEmpty;
+
+  /// Видео (RTSP), которое касса играет сама: в сети заведения и снаружи.
+  List<String> get videoUrls => [
+        for (final u in [liveUrl, remoteUrl])
+          if (u.isNotEmpty && liveKindOf(u) == 'rtsp') u,
+      ];
 
   static List<VenueCamera> fromDoc(Map<String, dynamic>? data) {
     final raw = data?['cameras'];
@@ -55,6 +69,8 @@ class VenueCamera {
       provider: (c['provider'] ?? 'local').toString(),
       liveUrl: live,
       liveKind: (c['liveKind'] ?? '').toString().isNotEmpty ? c['liveKind'].toString() : liveKindOf(live),
+      remoteUrl: (c['remoteUrl'] ?? '').toString(),
+      vendor: (c['vendor'] ?? '').toString(),
       bindKind: (b['kind'] ?? '').toString(),
       bindId: (b['id'] ?? '').toString(),
       bindName: (b['name'] ?? '').toString(),
@@ -66,10 +82,49 @@ class VenueCamera {
 String liveKindOf(String url) {
   final u = url.toLowerCase();
   if (u.isEmpty) return '';
+  if (u.startsWith('rtsp://') || u.startsWith('rtsps://')) return 'rtsp';
   if (RegExp(r'\.m3u8(\?|$)').hasMatch(u)) return 'hls';
   if (RegExp(r'mjpe?g|video\.cgi|faststream|action=stream|/stream(\?|$)').hasMatch(u)) return 'mjpeg';
   if (RegExp(r'\.(jpe?g)(\?|$)|snapshot|picture|image\.cgi|still').hasMatch(u)) return 'jpeg';
   return 'embed';
+}
+
+/// Адрес в сети заведения (10.x, 172.16–31.x, 192.168.x, *.local).
+bool isLanCameraHost(String host) =>
+    RegExp(r'^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|localhost$|[a-z0-9-]+\.local$)', caseSensitive: false)
+        .hasMatch(host);
+
+/// В каком порядке пробовать видео камеры. Касса в той же сети, что камера
+/// (первые три числа адреса совпадают), — сначала адрес в сети заведения;
+/// касса на другом Wi-Fi или мобильной связи — сначала адрес снаружи.
+List<String> cameraPlayOrder(List<String> urls, List<String> ownIps) {
+  final list = [...{...urls.where((u) => u.trim().isNotEmpty)}];
+  final nets = {for (final ip in ownIps) ip.split('.').take(3).join('.')};
+  bool near(String url) {
+    final h = Uri.tryParse(url)?.host ?? '';
+    if (!isLanCameraHost(h)) return false;
+    return nets.contains(h.split('.').take(3).join('.'));
+  }
+
+  int rank(String u) {
+    final h = Uri.tryParse(u)?.host ?? '';
+    if (near(u)) return 0;
+    if (!isLanCameraHost(h)) return 1; // адрес снаружи
+    return 2; // адрес чужой сети — вдруг VPN
+  }
+
+  final idx = {for (var i = 0; i < list.length; i++) list[i]: i};
+  list.sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : idx[a]! - idx[b]!);
+  return list;
+}
+
+/// Ссылка на запись с адресом «снаружи»: тот же путь и время, адрес и
+/// порт — из [remoteUrl] (если у записи и у адреса снаружи один протокол).
+String cameraRemoteTwin(String url, String remoteUrl) {
+  final a = Uri.tryParse(url);
+  final b = Uri.tryParse(remoteUrl);
+  if (a == null || b == null || !a.hasAuthority || !b.hasAuthority || a.scheme != b.scheme) return '';
+  return a.replace(host: b.host, port: b.hasPort ? b.port : null).toString();
 }
 
 String _two(int v) => v.toString().padLeft(2, '0');
@@ -172,6 +227,12 @@ const kCameraVendors = <CameraVendor>[
   CameraVendor('template', 'Другая марка — свой шаблон ссылки', 'template', 0, ''),
   CameraVendor('timeonly', 'Любая другая — показывать только время', 'timeonly', 0, '', app: 'программа регистратора или приложение камеры'),
 ];
+
+/// Где смотреть запись у камеры без ссылки на архив («приложение Tapo»).
+String cameraVendorApp(VenueCamera c) {
+  if (c.vendor.isEmpty) return '';
+  return kCameraVendors.where((v) => v.id == c.vendor).map((v) => v.app).firstWhere((a) => a.isNotEmpty, orElse: () => '');
+}
 
 CameraVendor cameraVendor(String id) => kCameraVendors.firstWhere((v) => v.id == id, orElse: () => kCameraVendors.first);
 

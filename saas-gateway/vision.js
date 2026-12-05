@@ -287,11 +287,12 @@ function deepLinks(cams, atMs, tz = "Europe/Moscow", only = null) {
 
 // ---------------------------------------------------------------- камеры Vision
 
-const LIVE_KINDS = ["mjpeg", "jpeg", "hls", "embed"];
+const LIVE_KINDS = ["rtsp", "mjpeg", "jpeg", "hls", "embed"];
 /** Вид живой ссылки: MJPEG/снимок показывает сама касса, HLS/страницу — плеер облака. */
 function liveKindOf(url) {
   const u = String(url || "").toLowerCase();
   if (!u) return "";
+  if (/^rtsps?:\/\//.test(u)) return "rtsp";
   if (/\.m3u8(\?|$)/.test(u)) return "hls";
   if (/mjpe?g|video\.cgi|faststream|action=stream|\/stream(\?|$)/.test(u)) return "mjpeg";
   if (/\.(jpe?g)(\?|$)|snapshot|picture|image\.cgi|still/.test(u)) return "jpeg";
@@ -299,17 +300,44 @@ function liveKindOf(url) {
 }
 
 const PRIVATE_HOST = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|localhost$|[a-z0-9-]+\.local$)/i;
-/** Ссылка онлайн-просмотра: https — любая; http — только адрес в сети заведения. */
+/**
+ * Логин и пароль из вставленной ссылки (rtsp://почта@mail.ru:пароль@адрес/…)
+ * сервер не хранит никогда: отрезаем всё до последней «@» адреса. Пароль
+ * остаётся только на кассе (CameraSecrets).
+ */
+function dropUserInfo(s) {
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)(.*)@([^@/?#\s]+)(.*)$/i.exec(s);
+  return m ? m[1] + m[3] + m[4] : s;
+}
+
+/**
+ * Ссылка онлайн-просмотра: https и rtsp/rtsps — любая (rtsp касса играет
+ * сама, сервер к камере не ходит); http — только адрес в сети заведения.
+ */
 function cleanLiveUrl(raw) {
-  const s = String(raw || "").trim();
+  const s = dropUserInfo(String(raw || "").trim());
   if (!s) return "";
   let u;
   try { u = new URL(s); } catch (_) { return null; }
   if (s.length > 600 || /[\s<>"']/.test(s)) return null;
   if (u.username || u.password) return null;
-  if (u.protocol === "https:") return u.toString();
+  if (u.protocol === "https:" || u.protocol === "rtsp:" || u.protocol === "rtsps:") return u.toString();
   if (u.protocol === "http:" && PRIVATE_HOST.test(u.hostname)) return u.toString();
   return null;
+}
+
+/**
+ * «Адрес снаружи» — смотреть камеру не из Wi-Fi заведения (проброс порта,
+ * KeenDNS/DDNS). Только rtsp/rtsps/https, без логина. Видео идёт от роутера
+ * заведения прямо на кассу.
+ */
+function cleanRemoteUrl(raw) {
+  const s = dropUserInfo(String(raw || "").trim());
+  if (!s) return "";
+  let u;
+  try { u = new URL(s); } catch (_) { return null; }
+  if (s.length > 600 || /[\s<>"']/.test(s) || u.username || u.password) return null;
+  return ["rtsp:", "rtsps:", "https:"].includes(u.protocol) ? u.toString() : null;
 }
 
 /**
@@ -343,6 +371,8 @@ function cleanVisionCameras(list) {
     const live = cleanLiveUrl(raw.liveUrl);
     if (live === null) continue;
     if (live) { cam.liveUrl = live; cam.liveKind = liveKindOf(live); }
+    const remote = cleanRemoteUrl(raw.remoteUrl);
+    if (remote) cam.remoteUrl = remote;
     const b = raw.bind && typeof raw.bind === "object" ? raw.bind : {};
     if (["pos", "table", "zone"].includes(b.kind)) {
       cam.bind = { kind: b.kind, id: String(b.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64), name: clip(b.name, 40) };
@@ -359,6 +389,7 @@ function publicCameras(cams) {
   return cams.map((c) => ({
     name: c.name, pattern: String(c.pattern || "").replace(/\{camera\}/g, encodeURIComponent(String(c.cameraId || ""))),
     provider: c.provider || "local", ...(c.liveUrl ? { liveUrl: c.liveUrl, liveKind: c.liveKind } : {}),
+    ...(c.remoteUrl ? { remoteUrl: c.remoteUrl } : {}), ...(c.vendor && c.vendor !== "template" ? { vendor: c.vendor } : {}),
     ...(c.bind ? { bind: c.bind } : {}), ...(c.zone ? { zone: c.zone } : {}),
   }));
 }
@@ -1220,7 +1251,7 @@ function createVision(deps) {
 }
 
 module.exports = {
-  createVision, scoreAudit, serialVoids, overstays, cashNear, deepLinks, cleanVisionCameras, publicCameras, cleanLiveUrl, liveKindOf,
+  createVision, scoreAudit, serialVoids, overstays, cashNear, deepLinks, cleanVisionCameras, publicCameras, cleanLiveUrl, cleanRemoteUrl, liveKindOf,
   verifySignature, parseInbound, collusion, signSvg, signHtml, discoverIvideon, discoverTrassir, mask, cleanRules, cleanChannels, alertTextOf,
   CODES, PROVIDERS, RULE_DEFAULTS, PREROLL_MS, LIVE_KINDS, VISION_SCHEMA,
 };

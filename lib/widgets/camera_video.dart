@@ -1,0 +1,245 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
+
+import '../services/camera_onvif.dart';
+import '../services/printers/lan_scan.dart';
+import '../utils/camera_links.dart';
+
+/// Видео с камеры (RTSP) прямо в кассе — только SaaS, Android.
+///
+/// Касса берёт поток у камеры сама: в Wi-Fi заведения — по адресу в сети,
+/// на другом Wi-Fi или мобильной связи — по адресу «снаружи» (проброс порта
+/// на роутере, KeenDNS/DDNS, VPN роутера). Через серверы ZalPOS видео не
+/// идёт и на устройстве не сохраняется. Логин и пароль камеры — из памяти
+/// этого устройства ([CameraSecrets]).
+class CameraVideo extends StatefulWidget {
+  /// Ссылки без пароля: адрес в сети заведения и/или снаружи.
+  final List<String> urls;
+  final bool active;
+
+  /// Идёт картинка (для плашки «LIVE»).
+  final ValueChanged<bool>? onPlaying;
+
+  const CameraVideo({super.key, required this.urls, this.active = true, this.onPlaying});
+
+  /// Умеет ли устройство играть RTSP внутри кассы (Windows — нет: там
+  /// кнопка «Открыть в VLC»).
+  static bool Function() supported = () => !kIsWeb && Platform.isAndroid;
+
+  /// Свои адреса устройства в локальной сети (тесты подменяют).
+  static Future<List<String>> Function() ownIps = () async => (await localNetworkInfo()).own;
+
+  /// Тесты: вместо настоящего плеера — этот виджет (ссылка без пароля);
+  /// бросает исключение — «камера не ответила».
+  static Widget Function(String url)? debugPlayer;
+
+  @override
+  State<CameraVideo> createState() => _CameraVideoState();
+}
+
+class _CameraVideoState extends State<CameraVideo> {
+  VideoPlayerController? _c;
+  String? _playing; // ссылка без пароля, которая играет
+  String? _error;
+  bool _busy = false;
+  int _run = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) _start();
+  }
+
+  @override
+  void didUpdateWidget(CameraVideo old) {
+    super.didUpdateWidget(old);
+    if (!listEquals(old.urls, widget.urls)) {
+      _stop();
+      _error = null;
+      if (widget.active) _start();
+      return;
+    }
+    if (old.active != widget.active) {
+      if (widget.active) {
+        if (_c != null) {
+          _c!.play();
+        } else if (_error == null) {
+          _start();
+        }
+      } else {
+        _c?.pause();
+      }
+    }
+  }
+
+  Future<void> _start() async {
+    if (!CameraVideo.supported() || widget.urls.isEmpty) return;
+    final run = ++_run;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    List<String> own;
+    try {
+      own = await CameraVideo.ownIps();
+    } catch (_) {
+      own = const [];
+    }
+    final order = cameraPlayOrder(widget.urls, own);
+    Object? last;
+    for (final url in order) {
+      if (!mounted || run != _run) return;
+      try {
+        if (CameraVideo.debugPlayer != null) {
+          CameraVideo.debugPlayer!(url);
+          _set(url, null);
+          return;
+        }
+        final full = await CameraSecrets.authorize(url);
+        final c = VideoPlayerController.networkUrl(Uri.parse(full),
+            videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: false, mixWithOthers: true));
+        try {
+          await c.initialize().timeout(const Duration(seconds: 12));
+        } catch (e) {
+          await c.dispose();
+          rethrow;
+        }
+        if (!mounted || run != _run) {
+          await c.dispose();
+          return;
+        }
+        await c.setVolume(0);
+        await c.play();
+        c.addListener(_watch);
+        _set(url, c);
+        return;
+      } catch (e) {
+        last = e;
+      }
+    }
+    if (!mounted || run != _run) return;
+    setState(() {
+      _busy = false;
+      _error = _human(last, own, order);
+    });
+    widget.onPlaying?.call(false);
+  }
+
+  void _set(String url, VideoPlayerController? c) {
+    setState(() {
+      _c = c;
+      _playing = url;
+      _busy = false;
+    });
+    widget.onPlaying?.call(true);
+  }
+
+  void _watch() {
+    final c = _c;
+    if (c == null || !mounted) return;
+    if (c.value.hasError) {
+      _stop();
+      setState(() => _error = 'Видео прервалось — нажмите «Повторить»');
+      widget.onPlaying?.call(false);
+    }
+  }
+
+  String _human(Object? e, List<String> own, List<String> order) {
+    final t = '$e'.toLowerCase();
+    if (t.contains('401') || t.contains('unauthor')) {
+      return 'Камера не пустила: проверьте логин и пароль камеры в её настройках';
+    }
+    final lanOnly = order.every((u) => isLanCameraHost(Uri.tryParse(u)?.host ?? ''));
+    if (lanOnly) {
+      final ip = own.isEmpty ? '' : ' (у этого устройства ${own.first})';
+      return 'Камера не отвечает$ip. В Wi-Fi заведения проверьте, что камера включена. '
+          'Чтобы смотреть с другого Wi-Fi или мобильной связи, впишите в настройках камеры «Адрес снаружи».';
+    }
+    return 'Камера не отвечает ни в сети заведения, ни по адресу снаружи — проверьте роутер заведения и интернет';
+  }
+
+  void _stop() {
+    _run++;
+    final c = _c;
+    _c = null;
+    _playing = null;
+    c?.removeListener(_watch);
+    c?.dispose();
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  Future<void> _openVlc() async {
+    if (widget.urls.isEmpty) return;
+    final url = await CameraSecrets.authorize(cameraPlayOrder(widget.urls, await CameraVideo.ownIps().catchError((Object _) => <String>[])).first);
+    final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((Object _) => false);
+    if (!ok && mounted) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('Нет программы для видео — поставьте VLC')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!CameraVideo.supported()) {
+      return _note(Icons.ondemand_video_outlined, 'На этом устройстве видео камеры открывается в VLC',
+          action: FilledButton.icon(onPressed: _openVlc, icon: const Icon(Icons.play_arrow), label: const Text('Открыть в VLC')));
+    }
+    if (_error != null) {
+      return _note(Icons.portable_wifi_off, _error!,
+          action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+              onPressed: _start,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Повторить'),
+            ),
+            TextButton(onPressed: _openVlc, child: const Text('Открыть в VLC', style: TextStyle(color: Colors.white70))),
+          ]));
+    }
+    if (_playing != null) {
+      final dbg = CameraVideo.debugPlayer;
+      if (dbg != null) return dbg(_playing!);
+      final c = _c;
+      if (c != null && c.value.isInitialized) {
+        final ratio = c.value.aspectRatio > 0 ? c.value.aspectRatio : 16 / 9;
+        return Center(child: AspectRatio(aspectRatio: ratio, child: VideoPlayer(c)));
+      }
+    }
+    if (!widget.active) return _note(Icons.pause_circle_outline, 'Пауза');
+    return const Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white70)),
+        SizedBox(height: 10),
+        Text('Подключаемся к камере…', style: TextStyle(color: Colors.white70, fontSize: 13)),
+      ]),
+    );
+  }
+
+  Widget _note(IconData icon, String text, {Widget? action}) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(14),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, color: Colors.white70, size: 30),
+            const SizedBox(height: 8),
+            Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.35)),
+            if (action != null) ...[const SizedBox(height: 10), action],
+          ]),
+        ),
+      );
+
+  /// Для отладки и тестов: что сейчас играет.
+  @visibleForTesting
+  String? get playingUrl => _playing;
+  @visibleForTesting
+  bool get busy => _busy;
+}

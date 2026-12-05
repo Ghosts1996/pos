@@ -53,6 +53,7 @@ dependencies:
   flutter_foreground_task: ^9.2.2      # 9.x: служба закрывается сама по лимиту Android 15 (onTimeout) — без «приложение снова вылетело»
   pointycastle: ^3.9.1                # RSA-SHA256 подпись запросов кассы OrangeData
   basic_utils: ^5.7.0                 # разбор PEM-сертификата/ключа кассы OrangeData
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:

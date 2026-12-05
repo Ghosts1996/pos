@@ -13,6 +13,7 @@ import '../../services/printers/lan_scan.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/camera_links.dart';
 import '../../utils/money.dart';
+import '../../widgets/camera_float.dart';
 import '../../widgets/camera_live_view.dart';
 
 /// Камеры заведения (касса, только SaaS): Админ → «Настройки» → «Камеры».
@@ -54,7 +55,7 @@ class CamerasScreen extends StatefulWidget {
 }
 
 class _Cam {
-  String name, vendor, host, channel, template, provider, cameraId, liveUrl, bindKind, bindId, bindName, status;
+  String name, vendor, host, channel, template, provider, cameraId, liveUrl, remoteUrl, bindKind, bindId, bindName, status;
   _Cam({
     this.name = '',
     this.vendor = 'hikvision',
@@ -64,6 +65,7 @@ class _Cam {
     this.provider = 'local',
     this.cameraId = '',
     this.liveUrl = '',
+    this.remoteUrl = '',
     this.bindKind = '',
     this.bindId = '',
     this.bindName = '',
@@ -80,6 +82,7 @@ class _Cam {
       provider: (m['provider'] ?? 'local').toString(),
       cameraId: (m['cameraId'] ?? '').toString(),
       liveUrl: (m['liveUrl'] ?? '').toString(),
+      remoteUrl: (m['remoteUrl'] ?? '').toString(),
       bindKind: (b['kind'] ?? '').toString(),
       bindId: (b['id'] ?? '').toString(),
       bindName: (b['name'] ?? '').toString(),
@@ -96,7 +99,8 @@ class _Cam {
         'channel': channel.trim().isEmpty ? '1' : channel.trim(),
         if (cameraVendor(vendor).isTemplate || cloud) 'template': template.trim(),
         if (cloud && cameraId.isNotEmpty) 'cameraId': cameraId,
-        if (liveUrl.trim().isNotEmpty) 'liveUrl': liveUrl.trim(),
+        if (liveUrl.trim().isNotEmpty) 'liveUrl': withoutUserInfo(liveUrl.trim()),
+        if (remoteUrl.trim().isNotEmpty) 'remoteUrl': withoutUserInfo(remoteUrl.trim()),
         if (bindKind.isNotEmpty) 'bind': {'kind': bindKind, 'id': bindId, 'name': bindName},
         if (status.isNotEmpty) 'status': status,
       };
@@ -105,10 +109,17 @@ class _Cam {
     final l = liveUrl.trim();
     if (l.isNotEmpty) {
       final u = Uri.tryParse(l);
-      final local = RegExp(r'^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|localhost$|[a-z0-9-]+\.local$)', caseSensitive: false);
-      if (u == null || !(u.scheme == 'https' || (u.scheme == 'http' && local.hasMatch(u.host))) || u.userInfo.isNotEmpty) {
-        return 'Ссылка просмотра: https://… (http — только адрес в сети заведения), без логина и пароля';
-      }
+      final ok = u != null &&
+          u.host.isNotEmpty &&
+          u.userInfo.isEmpty &&
+          (u.scheme == 'https' || u.scheme == 'rtsp' || u.scheme == 'rtsps' || (u.scheme == 'http' && isLanCameraHost(u.host)));
+      if (!ok) return 'Ссылка просмотра: rtsp://…, https://… или http:// в сети заведения';
+    }
+    final r = remoteUrl.trim();
+    if (r.isNotEmpty) {
+      final u = Uri.tryParse(r);
+      final ok = u != null && u.host.isNotEmpty && u.userInfo.isEmpty && (u.scheme == 'rtsp' || u.scheme == 'rtsps' || u.scheme == 'https');
+      if (!ok) return 'Адрес снаружи: rtsp://адрес-роутера:порт/… (логин и пароль — в полях камеры)';
     }
     if (cloud) {
       final t = template.trim();
@@ -124,7 +135,43 @@ class _Cam {
   }
 
   VenueCamera get view => VenueCamera(name, pattern,
-      provider: provider, liveUrl: liveUrl, liveKind: liveKindOf(liveUrl), bindKind: bindKind, bindId: bindId, bindName: bindName);
+      provider: provider,
+      liveUrl: withoutUserInfo(liveUrl.trim()),
+      liveKind: liveKindOf(liveUrl.trim()),
+      remoteUrl: withoutUserInfo(remoteUrl.trim()),
+      vendor: cloud ? '' : vendor,
+      bindKind: bindKind,
+      bindId: bindId,
+      bindName: bindName);
+
+  /// Ссылку вставили с логином и паролем — пароль остаётся только на этом
+  /// устройстве ([CameraSecrets]), в ссылке для сервера его нет. У адреса
+  /// снаружи — тот же логин, что у камеры в сети.
+  Future<void> keepSecretsOnDevice({String user = '', String password = ''}) async {
+    var u = user, p = password;
+    final pasted = splitCameraUrl(liveUrl).user.isNotEmpty || splitCameraUrl(remoteUrl).user.isNotEmpty;
+    if (!pasted && u.isEmpty && remoteUrl.trim().isEmpty) return;
+    for (final raw in [liveUrl, remoteUrl]) {
+      final x = splitCameraUrl(raw);
+      if (x.user.isNotEmpty) {
+        u = x.user;
+        p = x.password;
+      }
+    }
+    liveUrl = splitCameraUrl(liveUrl).url;
+    remoteUrl = splitCameraUrl(remoteUrl).url;
+    if (u.isEmpty) {
+      final known = await CameraSecrets.of(host.isNotEmpty ? host : liveUrl);
+      if (known == null || (known['user'] ?? '').isEmpty) return;
+      u = known['user']!;
+      p = known['password'] ?? '';
+    }
+    for (final where in {cleanCameraHost(host), liveUrl, remoteUrl}) {
+      if (where.trim().isEmpty) continue;
+      final prev = await CameraSecrets.of(where);
+      await CameraSecrets.save(where, user: u, password: p, rtsp: prev?['rtsp'] ?? '');
+    }
+  }
 
   String get subtitle {
     final parts = <String>[];
@@ -142,6 +189,7 @@ class _Cam {
     if (bindKind == 'pos') parts.add('касса${bindName.isNotEmpty ? ' «$bindName»' : ''}');
     if (bindKind == 'table') parts.add('стол «$bindName»');
     if (liveUrl.isNotEmpty) parts.add('онлайн');
+    if (remoteUrl.isNotEmpty) parts.add('снаружи');
     if (status == 'offline') parts.add('не в сети');
     return parts.join(' · ');
   }
@@ -227,7 +275,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
     }
   }
 
-  List<_Cam> get _liveCams => [for (final c in _cams ?? const <_Cam>[]) if (c.liveUrl.isNotEmpty) c];
+  List<_Cam> get _liveCams => [for (final c in _cams ?? const <_Cam>[]) if (c.liveUrl.isNotEmpty || c.remoteUrl.isNotEmpty) c];
 
   Future<void> _edit([int? index]) async {
     final cams = _cams ?? [];
@@ -567,16 +615,18 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
                                 tooltip: 'Действия',
                                 enabled: !_saving,
                                 onSelected: (v) {
+                                  if (v == 'watch') CameraFloat.show(context, cams[i].view);
                                   if (v == 'edit') _edit(i);
                                   if (v == 'bind') _bind(i);
                                   if (v == 'test') _test();
                                   if (v == 'remove') _remove(i);
                                 },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 'edit', child: Text('Изменить')),
-                                  PopupMenuItem(value: 'bind', child: Text('Привязать к кассе или столу')),
-                                  PopupMenuItem(value: 'test', child: Text('Проверить связь')),
-                                  PopupMenuItem(value: 'remove', child: Text('Убрать')),
+                                itemBuilder: (_) => [
+                                  if (cams[i].view.hasLive) const PopupMenuItem(value: 'watch', child: Text('Смотреть в окне')),
+                                  const PopupMenuItem(value: 'edit', child: Text('Изменить')),
+                                  const PopupMenuItem(value: 'bind', child: Text('Привязать к кассе или столу')),
+                                  const PopupMenuItem(value: 'test', child: Text('Проверить связь')),
+                                  const PopupMenuItem(value: 'remove', child: Text('Убрать')),
                                 ],
                               ),
                             ]),
@@ -702,6 +752,7 @@ class _CameraSheetState extends State<_CameraSheet> {
   final _camPass = TextEditingController();
   bool _showPass = false;
   bool _onvifOpen = false; // блок «логин и пароль» раскрыт
+  bool _remoteOpen = false; // поле «Адрес снаружи» раскрыто
   bool _probing = false;
   OnvifInfo? _onvif;
   String? _onvifMsg;
@@ -810,7 +861,10 @@ class _CameraSheetState extends State<_CameraSheet> {
         if (!host.contains(':')) c.host = got.host.split(':').first;
         _hostCtrl.text = c.host;
         if (got.title.isNotEmpty && (c.name.trim().isEmpty || RegExp(r'^Камера \d+$').hasMatch(c.name.trim()))) c.name = got.title;
-        if (got.snapshotUrl.isNotEmpty && c.liveUrl.trim().isEmpty) c.liveUrl = got.snapshotUrl;
+        // Видео (RTSP) касса теперь играет сама — оно лучше снимков.
+        if (c.liveUrl.trim().isEmpty || liveKindOf(c.liveUrl.trim()) == 'jpeg') {
+          c.liveUrl = got.rtspUrl.isNotEmpty ? got.rtspUrl : got.snapshotUrl;
+        }
         if (c.channel.trim().isEmpty) c.channel = '1';
       });
     } finally {
@@ -945,6 +999,15 @@ class _CameraSheetState extends State<_CameraSheet> {
               icon: const Icon(Icons.play_circle_outline),
               label: const Text('Открыть видео в VLC'),
             ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              key: const ValueKey('cam-watch-here'),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+              onPressed: () => CameraFloat.show(context,
+                  VenueCamera(c.name.trim().isEmpty ? 'Камера' : c.name.trim(), '', liveUrl: i.rtspUrl, liveKind: 'rtsp', remoteUrl: withoutUserInfo(c.remoteUrl.trim()), vendor: c.vendor)),
+              icon: const Icon(Icons.picture_in_picture_alt_outlined),
+              label: const Text('Смотреть в окне кассы'),
+            ),
           ],
         ],
       ]),
@@ -1064,7 +1127,21 @@ class _CameraSheetState extends State<_CameraSheet> {
     }
   }
 
+  Future<void> _saveSheet() async {
+    await c.keepSecretsOnDevice(user: _camUser.text.trim(), password: _camPass.text);
+    if (!mounted) return;
+    setState(() => _rev++);
+    final p = c.problem;
+    if (p != null) {
+      setState(() => _problem = p);
+      return;
+    }
+    Navigator.pop(context, _SheetResult(legal: _legal));
+  }
+
   Future<void> _check() async {
+    await c.keepSecretsOnDevice(user: _camUser.text.trim(), password: _camPass.text);
+    if (!mounted) return;
     final p = c.problem;
     setState(() => _problem = p);
     if (p != null) return;
@@ -1298,12 +1375,40 @@ class _CameraSheetState extends State<_CameraSheet> {
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(
                 labelText: 'Ссылка онлайн-просмотра (необязательно)',
-                hintText: 'http://192.168.1.64/mjpeg или https://…/live.m3u8',
-                helperText: 'MJPEG и снимок покажет касса, HLS и страница облака — плеер облака. Видео идёт мимо ZalPOS.',
-                helperMaxLines: 3,
+                hintText: 'rtsp://192.168.0.154:554/stream1',
+                helperText: 'rtsp:// и MJPEG касса покажет сама, HLS и страницу облака — плеер облака. '
+                    'Логин и пароль из ссылки останутся только на этом устройстве. Видео идёт мимо ZalPOS.',
+                helperMaxLines: 4,
               ),
               onChanged: (v) => c.liveUrl = v,
             ),
+            if (!c.cloud && !_remoteOpen && c.remoteUrl.trim().isEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const ValueKey('cam-remote-open'),
+                  onPressed: () => setState(() => _remoteOpen = true),
+                  icon: const Icon(Icons.public, size: 18),
+                  label: const Text('Смотреть с мобильной связи или другого Wi-Fi'),
+                ),
+              ),
+            if (!c.cloud && (_remoteOpen || c.remoteUrl.trim().isNotEmpty)) ...[
+              const SizedBox(height: 8),
+              TextFormField(
+                key: ValueKey('remote-$_rev'),
+                initialValue: c.remoteUrl,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Адрес снаружи — смотреть не из Wi-Fi заведения (необязательно)',
+                  hintText: 'rtsp://moe-kafe.keenetic.pro:5554/stream1',
+                  helperText: 'Чтобы смотреть камеру с мобильной связи или другого Wi-Fi: на роутере заведения '
+                      'пробросьте порт RTSP камеры наружу (или включите KeenDNS/DDNS, VPN роутера) и впишите адрес сюда. '
+                      'Касса сама выберет: в сети заведения — адрес в сети, снаружи — этот. Видео идёт от роутера прямо на кассу.',
+                  helperMaxLines: 6,
+                ),
+                onChanged: (v) => c.remoteUrl = v,
+              ),
+            ],
           ],
           if (widget.needLegal) _legalBox(),
           if (_problem != null)
@@ -1334,12 +1439,7 @@ class _CameraSheetState extends State<_CameraSheet> {
                           Navigator.pop(context, _SheetResult(legal: _legal, found: [for (final i in _picked) _found[i]]));
                           return;
                         }
-                        final p = c.problem;
-                        if (p != null) {
-                          setState(() => _problem = p);
-                          return;
-                        }
-                        Navigator.pop(context, _SheetResult(legal: _legal));
+                        _saveSheet();
                       },
                 child: Text(widget.isNew && _auto ? 'Добавить выбранные' : 'Сохранить', maxLines: 1, overflow: TextOverflow.ellipsis),
               ),

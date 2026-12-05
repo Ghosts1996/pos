@@ -89,6 +89,29 @@ String withUserInfo(String url, String user, String password) {
   return u.replace(userInfo: '${Uri.encodeComponent(user)}:${Uri.encodeComponent(password)}').toString();
 }
 
+/// Ссылку вставили вместе с логином и паролем (например, скопировали из
+/// VLC: rtsp://почта@mail.ru:пароль@192.168.0.154:554/stream1 — без
+/// кодирования, с «@» и «#» внутри). Делим её на ссылку без пароля и логин с
+/// паролем: адрес — после последней «@» перед первым «/» адреса.
+({String url, String user, String password}) splitCameraUrl(String raw) {
+  final s = raw.trim();
+  final m = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*://)(.*)@([^@/?#\s]+)(.*)$').firstMatch(s);
+  if (m == null) return (url: s, user: '', password: '');
+  final info = m[2]!;
+  final cut = info.indexOf(':');
+  String dec(String v) {
+    try {
+      return Uri.decodeComponent(v);
+    } catch (_) {
+      return v;
+    }
+  }
+
+  final user = dec(cut < 0 ? info : info.substring(0, cut));
+  final password = cut < 0 ? '' : dec(info.substring(cut + 1));
+  return (url: '${m[1]}${m[3]}${m[4]}', user: user, password: password);
+}
+
 /// Логины и пароли камер — только в памяти этого устройства, по адресу
 /// камеры (без порта). На сервер не уходят.
 class CameraSecrets {

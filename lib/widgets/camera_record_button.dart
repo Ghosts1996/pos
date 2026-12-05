@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/app_scope.dart';
 import '../theme/app_colors.dart';
 import '../utils/camera_links.dart';
+import 'camera_float.dart';
 
 /// SaaS: «Запись с камеры» у события журнала кассы. Камеры владелец
 /// вписывает в кабинете («Команда» → «Подозрительные действия») или на кассе (Админ → «Камеры»), касса
@@ -40,18 +41,37 @@ class CameraRecordButton extends StatelessWidget {
       builder: (context, snap) {
         final cams = snap.data ?? const <VenueCamera>[];
         if (cams.isEmpty) return const SizedBox.shrink();
-        return IconButton(
-          tooltip: 'Смотреть момент (−7 с)',
-          visualDensity: VisualDensity.compact,
-          icon: Icon(Icons.videocam_outlined, color: AppColors.primary),
-          onPressed: () => cams.length == 1 ? open(context, cams.first, at) : _pick(context, cams),
-        );
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          // Камера: окно прямо в кассе — запись этого момента (если камера её
+          // отдаёт) или эфир с подсказкой, где запись.
+          IconButton(
+            key: const ValueKey('cam-watch'),
+            tooltip: 'Смотреть камеру в кассе',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.videocam_outlined, color: AppColors.primary),
+            onPressed: () async {
+              final cam = cams.length == 1 ? cams.first : await _pick(context, cams, watch: true);
+              if (cam != null && context.mounted) watch(context, cam, at);
+            },
+          ),
+          // Часы: точное время события и ссылка на запись для VLC.
+          IconButton(
+            key: const ValueKey('cam-time'),
+            tooltip: 'Время события',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.schedule, color: AppColors.textMuted),
+            onPressed: () async {
+              final cam = cams.length == 1 ? cams.first : await _pick(context, cams, watch: false);
+              if (cam != null && context.mounted) await open(context, cam, at);
+            },
+          ),
+        ]);
       },
     );
   }
 
-  Future<void> _pick(BuildContext context, List<VenueCamera> cams) async {
-    final cam = await showModalBottomSheet<VenueCamera>(
+  Future<VenueCamera?> _pick(BuildContext context, List<VenueCamera> cams, {required bool watch}) {
+    return showModalBottomSheet<VenueCamera>(
       context: context,
       useSafeArea: true,
       builder: (ctx) => ListView(
@@ -62,13 +82,23 @@ class CameraRecordButton extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.videocam_outlined),
               title: Text(c.name),
-              subtitle: Text(c.hasLink ? 'Открыть запись этой минуты' : 'Показать точное время'),
+              subtitle: Text(watch
+                  ? (c.hasLive ? 'Смотреть в окне кассы' : 'Нет ссылки на видео — покажем время')
+                  : (c.hasLink ? 'Время и ссылка на запись' : 'Показать точное время')),
               onTap: () => Navigator.pop(ctx, c),
             ),
         ],
       ),
     );
-    if (cam != null && context.mounted) await open(context, cam, at);
+  }
+
+  /// Окно камеры в кассе. Нет видео ни в сети, ни снаружи — время события.
+  static void watch(BuildContext context, VenueCamera cam, DateTime at) {
+    if (!cam.hasLive && CameraFloat.playable(cam, at).liveUrl.isEmpty) {
+      open(context, cam, at, launch: false);
+      return;
+    }
+    CameraFloat.show(context, cam, at: at);
   }
 
   static String _time(DateTime t) {
@@ -77,14 +107,14 @@ class CameraRecordButton extends StatelessWidget {
     return '${two(l.day)}.${two(l.month)}.${l.year} ${two(l.hour)}:${two(l.minute)}:${two(l.second)}';
   }
 
-  static Future<void> open(BuildContext context, VenueCamera cam, DateTime at) async {
+  static Future<void> open(BuildContext context, VenueCamera cam, DateTime at, {bool launch = false}) async {
     final url = cameraRecordUrl(cam.pattern, at);
-    if (url.isNotEmpty) {
+    if (launch && url.isNotEmpty) {
       try {
         // Логин и пароль камеры с этого устройства — чтобы VLC не спрашивал
         // их каждый раз (на экран и на сервер они не попадают).
-        final launch = kSaasMode ? await CameraSecrets.authorize(url) : url;
-        if (await launchUrl(Uri.parse(launch), mode: LaunchMode.externalApplication)) return;
+        final full = kSaasMode ? await CameraSecrets.authorize(url) : url;
+        if (await launchUrl(Uri.parse(full), mode: LaunchMode.externalApplication)) return;
       } catch (_) {
         // Нет программы для такой ссылки — покажем её ниже.
       }
@@ -99,8 +129,8 @@ class CameraRecordButton extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             url.isEmpty
-                ? 'Откройте архив этой камеры в программе регистратора на это время — с минуты до события.'
-                : 'На этом устройстве нет программы для видео. Установите VLC или приложение регистратора и откройте ссылку:',
+                ? 'Запись этого момента — в ${cameraVendorApp(cam).isEmpty ? 'программе камеры или регистратора' : cameraVendorApp(cam)}: откройте архив на это время.'
+                : 'Ссылка на запись с 7 секунд до события (для VLC или программы регистратора):',
             style: TextStyle(color: AppColors.textMuted, fontSize: 13),
           ),
           if (url.isNotEmpty) ...[
@@ -116,6 +146,25 @@ class CameraRecordButton extends StatelessWidget {
                 Navigator.pop(ctx);
               },
               child: const Text('Скопировать ссылку'),
+            ),
+          if (url.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  final l = kSaasMode ? await CameraSecrets.authorize(url) : url;
+                  await launchUrl(Uri.parse(l), mode: LaunchMode.externalApplication);
+                } catch (_) {}
+              },
+              child: const Text('Открыть в VLC'),
+            ),
+          if (kSaasMode && (cam.hasLive || url.isNotEmpty))
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                CameraFloat.show(context, cam, at: at);
+              },
+              child: const Text('Смотреть в кассе'),
             ),
           FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно')),
         ],

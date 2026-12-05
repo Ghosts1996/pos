@@ -157,7 +157,9 @@ const settle = () => new Promise((r) => setTimeout(r, 60));
 
   // ---- приём
   assert.equal((await inbound("https://gw.test/saas/api/v1/connect/AAAA")).code, 404);
-  assert.equal((await inbound(`${inb.url.replace(/.$/, "Z")}`, { body: { type: "ping" } })).code, 404, "чужой ключ");
+  // Последний знак — заведомо другой (ключ случайный и сам может кончаться на «Z»).
+  const foreign = inb.url.replace(/.$/, (ch) => (ch === "Z" ? "Y" : "Z"));
+  assert.equal((await inbound(foreign, { body: { type: "ping" } })).code, 404, "чужой ключ");
   assert.equal((await inbound(inb.url, { body: { type: "expense" } })).code, 401, "без секрета");
   assert.equal((await inbound(inb.url, { body: "x", headers: { "Content-Type": "image/jpeg", Authorization: `Bearer ${inb.secret}` } })).code, 415);
   const auth = { Authorization: `Bearer ${inb.secret}` };

@@ -157,7 +157,8 @@ bool looksLikeCamera(Set<int> ports, {Map<int, String> roles = kCameraProbePorts
 Future<List<LanCamera>> scanLanCameras({
   List<String>? hosts,
   Map<int, String> ports = kCameraProbePorts,
-  Duration timeout = const Duration(milliseconds: 450),
+  // Камеры на Wi-Fi 2,4 ГГц (Tapo, Xiaomi) отвечают медленнее принтеров.
+  Duration timeout = const Duration(milliseconds: 900),
   int parallel = 96,
 }) async {
   final targets = hosts ?? await _subnetHosts();

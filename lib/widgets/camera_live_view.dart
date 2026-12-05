@@ -9,6 +9,7 @@ import '../build_info.dart';
 import '../services/camera_onvif.dart';
 import '../theme/app_colors.dart';
 import '../utils/camera_links.dart';
+import 'camera_video.dart';
 
 /// Источник кадров для онлайн-просмотра (тесты подменяют).
 ///
@@ -119,7 +120,10 @@ class _CameraLiveViewState extends State<CameraLiveView> {
   Uint8List? _frame;
   String? _error;
   Timer? _giveUp;
+  bool _videoLive = false;
 
+  /// RTSP (в сети заведения или снаружи) — играет сама касса.
+  bool get _video => widget.camera.videoUrls.isNotEmpty;
   bool get _native => widget.camera.liveKind == 'mjpeg' || widget.camera.liveKind == 'jpeg';
 
   @override
@@ -140,7 +144,7 @@ class _CameraLiveViewState extends State<CameraLiveView> {
   }
 
   void _sync() {
-    final want = widget.active && _native && widget.camera.liveUrl.isNotEmpty;
+    final want = widget.active && !_video && _native && widget.camera.liveUrl.isNotEmpty;
     if (want && _sub == null && _error == null) _start();
     if (!want) _stop();
   }
@@ -205,6 +209,15 @@ class _CameraLiveViewState extends State<CameraLiveView> {
           icon: Icons.videocam_off_outlined,
           text: 'У камеры нет ссылки онлайн-просмотра',
           hint: 'Добавьте её в настройках камеры');
+    } else if (_video) {
+      live = widget.active && _videoLive;
+      body = CameraVideo(
+        urls: cam.videoUrls,
+        active: widget.active,
+        onPlaying: (v) {
+          if (mounted && v != _videoLive) setState(() => _videoLive = v);
+        },
+      );
     } else if (!_native) {
       body = _Message(
         icon: Icons.live_tv_outlined,
@@ -246,7 +259,7 @@ class _CameraLiveViewState extends State<CameraLiveView> {
             child: Row(children: [
               if (live)
                 Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: _LivePill(short: widget.compact)))
-              else if (_native && cam.hasLive && _error == null)
+              else if (!_video && _native && cam.hasLive && _error == null)
                 Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: _WaitPill(short: widget.compact))),
               const SizedBox(width: 8),
               Flexible(

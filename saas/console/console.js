@@ -12242,7 +12242,9 @@ function visionBoxHtml(tenantId) {
           <label class="field"><span>Канал</span><input id="f-vis-channel" value="1"></label>
         </div>
         <label class="field"><span>Ссылка на архив (шаблон, необязательно)</span><input id="f-vis-tpl" placeholder="https://облако/archive/{camera}?from={start:unixms}"></label>
-        <label class="field"><span>Ссылка онлайн-просмотра (необязательно)</span><input id="f-vis-live" placeholder="https://…/live.m3u8 или http://192.168.1.64/mjpeg"></label>
+        <label class="field"><span>Ссылка онлайн-просмотра (необязательно)</span><input id="f-vis-live" placeholder="rtsp://192.168.0.154:554/stream1 или https://…/live.m3u8"></label>
+        <label class="field"><span>Адрес снаружи — смотреть не из Wi-Fi заведения (необязательно)</span><input id="f-vis-remote" placeholder="rtsp://moe-kafe.keenetic.pro:5554/stream1"></label>
+        <p class="muted small">Касса сама играет rtsp: в Wi-Fi заведения — по адресу в сети, с мобильной связи — по адресу снаружи (проброс порта на роутере, KeenDNS/DDNS или VPN роутера). Видео идёт от роутера заведения прямо на кассу, мимо ZalPOS. Логин и пароль камеры вписывают на кассе — они остаются на устройстве.</p>
       </div>
       <label class="field"><span>Привязка</span><select id="f-vis-bind"><option value="">Без привязки</option><option value="pos">Касса (денежный ящик)</option></select></label>
       ${legalOk ? `<p class="small muted">Галочка 152-ФЗ отмечена ${new Date(c.legal.acceptedAt).toLocaleDateString('ru-RU')}.</p>` : `
@@ -12343,10 +12345,10 @@ function bindVisionBox(tenantId, redraw) {
         if (!add.length) return toast('Сначала «Найти камеры автоматически» и отметьте нужные');
       } else {
         const v = (id) => ($(id) ? $(id).value.trim() : '');
-        if (/@/.test(v('f-vis-host') + v('f-vis-tpl') + v('f-vis-live'))) return toast('Логин и пароль в адрес не вписывайте — их спросит плеер');
+        if (/@/.test(v('f-vis-host') + v('f-vis-tpl') + v('f-vis-live') + v('f-vis-remote'))) return toast('Логин и пароль в адрес не вписывайте — их вписывают на кассе, они остаются на устройстве');
         add = [{ name: v('f-vis-name') || 'Камера', provider, ...(provider === 'local' ? { vendor: v('f-vis-vendor'), host: v('f-vis-host'), channel: v('f-vis-channel') || '1' } : {}),
           ...(v('f-vis-tpl') ? { template: v('f-vis-tpl'), ...(provider === 'local' ? { vendor: 'template' } : {}) } : {}),
-          ...(v('f-vis-live') ? { liveUrl: v('f-vis-live') } : {}), ...(bind ? { bind } : {}) }];
+          ...(v('f-vis-live') ? { liveUrl: v('f-vis-live') } : {}), ...(v('f-vis-remote') ? { remoteUrl: v('f-vis-remote') } : {}), ...(bind ? { bind } : {}) }];
       }
       const cams = [...(st.cfg.cameras || []), ...add];
       const d = await call({ action: 'saveCameras', cameras: cams, legalAccepted: !!st.legal || undefined, employeeName: 'Кабинет' });

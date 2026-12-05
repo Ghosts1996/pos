@@ -121,7 +121,25 @@ const min = 60000;
   // Ссылки просмотра: http — только в сети заведения, без паролей.
   assert.equal(V.cleanLiveUrl("http://192.168.1.64/mjpeg"), "http://192.168.1.64/mjpeg");
   assert.equal(V.cleanLiveUrl("http://example.ru/live"), null, "внешний http — нет");
-  assert.equal(V.cleanLiveUrl("https://u:p@example.ru/live"), null, "логин в ссылке — нет");
+  assert.equal(V.cleanLiveUrl("https://u:p@example.ru/live"), "https://example.ru/live", "логин и пароль из ссылки не хранятся");
+  // RTSP — касса играет сама; пароль из вставленной ссылки (почта с «@», «#» в пароле) отрезается.
+  assert.equal(V.cleanLiveUrl("rtsp://192.168.0.154:554/stream1"), "rtsp://192.168.0.154:554/stream1");
+  assert.equal(V.cleanLiveUrl("rtsp://me@mail.ru:#x7Pass@192.168.0.154:554/stream1"), "rtsp://192.168.0.154:554/stream1");
+  assert.equal(V.liveKindOf("rtsp://192.168.0.154:554/stream1"), "rtsp");
+  assert.equal(V.cleanRemoteUrl("rtsp://kafe.keenetic.pro:5554/stream1"), "rtsp://kafe.keenetic.pro:5554/stream1");
+  assert.equal(V.cleanRemoteUrl("rtsp://a:b@kafe.keenetic.pro:5554/s"), "rtsp://kafe.keenetic.pro:5554/s");
+  assert.equal(V.cleanRemoteUrl("http://kafe.ru/x"), null, "снаружи — только rtsp/https");
+  {
+    const cams = V.cleanVisionCameras([{ name: "Касса", provider: "local", vendor: "tapo", host: "192.168.0.154",
+      liveUrl: "rtsp://me@mail.ru:secret@192.168.0.154:554/stream1", remoteUrl: "rtsp://kafe.keenetic.pro:5554/stream1" }]);
+    assert.equal(cams.length, 1);
+    assert.equal(cams[0].liveUrl, "rtsp://192.168.0.154:554/stream1");
+    assert.ok(!JSON.stringify(cams).includes("secret"), "пароль камеры не попадает в базу");
+    const pub = V.publicCameras(cams)[0];
+    assert.equal(pub.remoteUrl, "rtsp://kafe.keenetic.pro:5554/stream1");
+    assert.equal(pub.vendor, "tapo");
+    assert.equal(pub.liveKind, "rtsp");
+  }
   assert.equal(V.cleanLiveUrl("javascript:alert(1)"), null);
   assert.equal(V.liveKindOf("http://10.0.0.5/video.cgi"), "mjpeg");
   assert.equal(V.liveKindOf("https://x.ru/snapshot.jpg"), "jpeg");
