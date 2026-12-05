@@ -961,6 +961,9 @@ service cloud.firestore {
     // только сервер (vision.js, antifraud.js); касса и сотрудники читают.
     // Vision AI: tenants/{t}/fraudEvents, tenants/{t}/antifraudSettings,
     // visionKeys, visionTenants — без match, то есть закрыты: только сервер.
+    // Бухгалтерия и коннекторы: tenants/{t}/ledgerEntries, ledgerSettings,
+    // accessEvents (проходы СКУД), pmsRooms (номера отеля), connectors,
+    // connectorState — тоже без match: пишет и читает только сервер.
     match /tenants/{tenantId}/meta/cameras {
       allow read: if isStaff(tenantId);
       allow write: if false;

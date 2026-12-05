@@ -12,6 +12,7 @@
 //   GET /api/v1/shifts?from=…&to=…
 //   GET /api/v1/stock
 //   GET /api/v1/accounting?from=…&to=…   — продажи для 1С по дням
+//   GET /api/v1/ledger?from=ГГГГ-ММ&to=ГГГГ-ММ — бухгалтерия: ОСВ, P&L, баланс, деньги
 //   Authorization: Bearer zp_<id>_<secret>
 //
 // Персональных данных гостей и сотрудников в ответах нет (имена, телефоны,
@@ -417,6 +418,16 @@ function createOpenApi(deps) {
       const range = parseRange(query, tz, HttpError, now);
       const { accountingJson } = require("./accounting-mail");
       return { data: await accountingJson(db, admin, tid, range.from, range.to, tz), from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() };
+    },
+    // Для систем бюджетирования: бухгалтерия ZalPOS (ledger.js) — ОСВ, прибыли
+    // и убытки по месяцам, баланс, движение денег, затраты по цехам. ?from=ГГГГ-ММ&to=ГГГГ-ММ (до 12 мес.).
+    async ledger(tid, tenant, query) {
+      if (typeof deps.ledgerReport !== "function") throw new HttpError(404, "Бухгалтерия недоступна");
+      const from = String(query.get("from") || "");
+      const to = String(query.get("to") || from);
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(from) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(to) || to < from) throw new HttpError(400, "Период: ?from=ГГГГ-ММ&to=ГГГГ-ММ");
+      const r = await deps.ledgerReport(tid, from, to);
+      return { data: { from: r.from, to: r.to, trial: r.trial, pnl: r.pnl, monthly: r.monthly, balance: r.balance, cashflow: r.cashflow, allocation: r.allocation } };
     },
     async shifts(tid, tenant, query) {
       const range = parseRange(query, await venueTz(tid), HttpError, now);

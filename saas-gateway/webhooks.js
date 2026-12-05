@@ -153,6 +153,8 @@ function createWebhooks(deps) {
     allowHttp = process.env.WEBHOOKS_ALLOW_HTTP === "1", allowPrivate = process.env.WEBHOOKS_ALLOW_PRIVATE === "1",
     retryMs = process.env.WEBHOOKS_RETRY_MS ? process.env.WEBHOOKS_RETRY_MS.split(",").map(Number) : RETRY_MS,
     timeoutMs = TIMEOUT_MS,
+    // Коннекторы (connectors.js): получают те же события и просят следить за своими точками.
+    onEvent = null, extraTenants = () => [],
   } = deps;
   const Timestamp = admin.firestore.Timestamp;
   const col = () => db().collection("webhooks");
@@ -202,8 +204,11 @@ function createWebhooks(deps) {
 
   async function emit(tid, type, data, at = now()) {
     const list = hooksOf(tid).filter((h) => (h.events || []).includes(type));
-    if (!list.length) return 0;
     const event = { id: `evt_${randomToken(20)}`, type, createdAt: new Date(at).toISOString(), venueId: tid, data };
+    if (typeof onEvent === "function") {
+      try { onEvent(tid, event); } catch (e) { console.error("webhooks onEvent:", e.message || e); }
+    }
+    if (!list.length) return 0;
     await Promise.all(list.map((h) => deliver(h, event)));
     return list.length;
   }
@@ -310,6 +315,7 @@ function createWebhooks(deps) {
 
   function syncWatchers() {
     const need = new Set([...hooks.values()].filter((h) => h.active !== false).map((h) => h.tenantId));
+    for (const tid of extraTenants() || []) need.add(tid);
     for (const tid of need) watchTenant(tid).catch((e) => console.error(`webhooks watch ${tid}:`, e.message || e));
     for (const tid of [...watchers.keys()]) if (!need.has(tid)) unwatchTenant(tid);
   }
@@ -412,7 +418,7 @@ function createWebhooks(deps) {
     throw new HttpError(400, "Неизвестное действие");
   }
 
-  return { handle, start, stop, emit, deliver, EVENTS, _hooks: hooks, _watchers: watchers };
+  return { handle, start, stop, emit, deliver, syncWatchers, EVENTS, _hooks: hooks, _watchers: watchers };
 }
 
-module.exports = { createWebhooks, sign, checkUrl, privateIp, resolvePublic, reservationOut, deliveryOut, EVENTS, SECRET_RE, MAX_HOOKS };
+module.exports = { createWebhooks, sign, checkUrl, privateIp, resolvePublic, post, reservationOut, deliveryOut, randomToken, EVENTS, SECRET_RE, MAX_HOOKS };

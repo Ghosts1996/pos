@@ -159,7 +159,8 @@ function createFinance(deps) {
     return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((e) => !e.deleted);
   }
 
-  async function report(tid, ym) {
+  // Данные месяца: свод (summarize) и то, из чего он собран, — для бухгалтерии (ledger.js).
+  async function monthData(tid, ym) {
     const tsnap = await tenant(tid).get();
     const tz = await venueTz(db, tid, tsnap.data() || {});
     const { from, to, days } = monthBounds(ym, tz);
@@ -189,6 +190,11 @@ function createFinance(deps) {
     }
     const expenses = expensesOf(list, ym, days);
     const sum = summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts });
+    return { tz, from, to, days, X, data, excludeTobacco, fifoRep, cashOps, settings, receipts, expenses, list, sum, stock };
+  }
+
+  async function report(tid, ym) {
+    const { tz, settings, expenses, list, sum, fifoRep } = await monthData(tid, ym);
     const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now()));
     return {
       month: ym, tz, settings: { acquiringPct: num(settings.acquiringPct) }, categories: CATEGORIES,
@@ -247,7 +253,7 @@ function createFinance(deps) {
     sendJson(res, 200, await report(tid, ym));
   }
 
-  return { handle, report };
+  return { handle, report, monthData };
 }
 
 module.exports = { createFinance, summarize, expensesOf, calendar, monthBounds, cleanExpense, recurringIn, CATEGORIES };

@@ -2107,6 +2107,30 @@ describe("Камеры для журнала кассы (meta/cameras)", () => {
     await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/meta/cameras")));
   });
 
+  // Бухгалтерия (ledger.js) и коннекторы (connectors.js): ручные проводки,
+  // настройки учёта, коннекторы с шифрами ключей, проходы СКУД и номера отеля —
+  // пишет и читает только сервер, клиенты — через API с проверкой роли.
+  it("бухгалтерия и коннекторы закрыты для всех клиентов", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/ledgerEntries/e1"), { debit: "60", credit: "51", amount: 100 });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/ledgerSettings/main"), { startMonth: "2026-11" });
+      await setDoc(doc(ctx.firestore(), "connectors/c1"), { tenantId: "tenantA", credEnc: "v1:xxx" });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/accessEvents/a1"), { dir: "in" });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/pmsRooms/214"), { occupied: true });
+    });
+    for (const who of ["ownerA", "empA", "guestA", "ownerB"]) {
+      await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/ledgerEntries/e1")));
+      await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/ledgerEntries/e2"), { debit: "50", credit: "90.01", amount: 1 }));
+      await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/ledgerSettings/main"), { closedUntil: "" }));
+      await assertFails(getDoc(doc(ctxFor(who), "connectors/c1")));
+      await assertFails(setDoc(doc(ctxFor(who), "connectors/c2"), { tenantId: "tenantA" }));
+      await assertFails(getDoc(doc(ctxFor(who), "connectorState/tenantA")));
+      await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/accessEvents/a1")));
+      await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/accessEvents/a2"), { dir: "in" }));
+      await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/pmsRooms/214")));
+    }
+  });
+
   // Vision AI (vision.js): события антифрода, настройки камер с шифрами ключей,
   // ключи входа событий камер — только сервер; даже владелец читает их через API.
   it("события и ключи видеоконтроля закрыты для всех клиентов", async () => {

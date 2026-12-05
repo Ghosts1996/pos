@@ -4483,7 +4483,8 @@ const LANDING_INTEGRATIONS = [
   ['Оплата онлайн', ['Т-Банк', 'Сбер', 'Альфа-Банк', 'ВТБ', 'МТС Банк', 'Райффайзенбанк', 'Робокасса', 'СБП']],
   ['Терминал в зале', ['любой банк: Сбер, ВТБ, Газпромбанк, ПСБ, Совкомбанк, Точка, Модульбанк, Озон Банк и ещё 20', 'Arcus', 'Ingenico', 'PAX', 'Verifone']],
   ['Доставка', ['Яндекс Еда', 'Купер', 'Яндекс Доставка', 'Достависта', 'свои курьеры']],
-  ['Учёт', ['1С', 'Диадок', 'СБИС', 'УПД', 'Excel', 'письмо бухгалтеру']],
+  ['Учёт', ['1С', 'Диадок', 'СБИС', 'УПД', 'Excel', 'письмо бухгалтеру', 'бухгалтерия: план счетов, ОСВ, баланс']],
+  ['Отели, СКУД, бюджетирование', ['Bnovo', 'TravelLine', 'Контур.Отель', 'PERCo', 'Sigur', 'Parsec', 'ПланФакт', 'Финтабло', 'Adesk', 'Albato и ApiX-Drive — сотни сервисов']],
   ['Связь и API', ['Telegram', 'MAX', 'Манго Офис', 'Новофон', 'Zadarma', 'вебхуки', 'открытый API']],
   ['Оборудование', ['принтеры 58/80 мм', 'USB, Wi-Fi, Windows', 'денежный ящик', 'весы Масса-К, CAS, Штрих', 'сканеры']],
 ];
@@ -6498,8 +6499,12 @@ function applyLegalMode(status) {
     // № 12 (5 декабря 2026 г.) — видеоконтроль кассы: только текст событий и
     // ссылки на архив заведения, видео и биометрию платформа не получает (оферта п. 7.10, политика 6.2).
     const ed12 = new Date('2026-12-05T00:00:00+03:00');
-    const num = Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
-    const top = num === 12 ? ed12 : base;
+    // № 13 (5 декабря 2026 г.) — бухгалтерия, коннекторы (отели, СКУД, бюджетирование),
+    // телефония, онлайн-оплата гостя, депозиты и долги, оценка риска без автоматических
+    // решений, сроки хранения (оферта п. 7.11, политика разделы 2, 5, 7).
+    const ed13 = new Date('2026-12-05T00:00:00+03:00');
+    const num = Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
+    const top = num >= 12 ? ed12 : base;
     const from = since > top ? since : top;
     LEGAL_EDITION = `Редакция № ${num} от ${from.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}`;
   }
@@ -6577,6 +6582,7 @@ function screenLegalOffer() {
         '<b>7.8. Подарки и предложения Гостям («Вернуть гостя»).</b> По поручению Заказчика Исполнитель показывает в приложении Заведения сообщения и начисляет бонусы Гостям, которые давно не приходили. Сообщения получают только Гости, давшие Исполнителю отдельное согласие на получение рекламы (ст. 18 Федерального закона «О рекламе»); Гость отказывается от них в профиле приложения, и направление прекращается сразу. Содержание сообщений и размер подарка определяет Заказчик как рекламодатель и отвечает за их соответствие законодательству; Платформа не принимает тексты с упоминанием табачной, никотинсодержащей и алкогольной продукции и ссылок. Исполнитель не передаёт Заказчику сведения о том, кто из Гостей получил сообщение, — только общие цифры.',
         '<b>7.9. Курьеры и приложение курьера.</b> Курьеров Заказчик подключает сам в личном кабинете (раздел «Доставка» → «Курьеры») в пределах числа активных курьеров по Тарифу; самостоятельной регистрации курьеров в Платформе нет, курьер видит заказы только Заведения, которое его подключило. Курьер входит в приложение курьера по адресу электронной почты и одноразовому коду из письма и при входе подписывает простой электронной подписью (ст. 5 Федерального закона от 06.04.2011 № 63-ФЗ) согласие с условиями использования приложения и согласие Заказчику на обработку своих персональных данных, в том числе на передачу местоположения во время смены; запись о согласии (дата и время, IP-адрес, адрес почты, редакция условий) хранится в Платформе. Оператором персональных данных курьеров является Заказчик; Исполнитель обрабатывает их только по поручению Заказчика (ч. 3 ст. 6 Федерального закона № 152-ФЗ) для работы Платформы, с соблюдением конфиденциальности и мер защиты, и с курьерами в договорных или иных отношениях не состоит. Курьер может сам в любой момент удалить свои данные и отозвать согласие кнопкой в приложении курьера — тогда его имя, почта, телефон и запись о согласии стираются, в истории поездок остаётся только номер курьера. Условия работы и оплаты курьера устанавливает Заказчик по договору с курьером (трудовому или гражданско-правовому); Исполнитель не является работодателем или заказчиком курьера, не оказывает услуги доставки, не принимает оплату от Гостей, не производит выплат курьерам и не рассматривает споры между Заказчиком и курьером. Заказчик отвечает за наличие договора с курьером и за то, что указанный адрес почты принадлежит курьеру, и своевременно блокирует доступ курьера, с которым прекращены отношения (блокировка действует сразу и освобождает место в лимите Тарифа). Наличные и оплату картой у двери курьер принимает от имени Заказчика; применение контрольно-кассовой техники при расчётах с Гостем — обязанность Заказчика.',
         '<b>7.10. Видеоконтроль кассы (ZalPOS Vision AI).</b> Модуль видеоконтроля — программная интеграция, которая передаёт только текстовые метаданные кассовых операций и событий (вид события, время, сумма, номер чека, условный номер сотрудника и кассы) и формирует ссылки на запись в облаке видеонаблюдения или видеорегистраторе Заказчика. Исполнитель не осуществляет сбор, запись, хранение, просмотр, обработку или передачу видеоизображений, кадров, аудиозаписей и биометрических персональных данных; видеопоток идёт от камер Заказчика к Заказчику, минуя серверы Исполнителя. Видеосъёмку ведёт Заказчик своими средствами; оператором персональных данных, содержащихся в видеозаписях, является Заказчик, и именно Заказчик обязан при необходимости уведомить Роскомнадзор об обработке персональных данных (в том числе указать цель видеонаблюдения), разместить уведомления о видеонаблюдении, ознакомить работников под подпись (ст. 74 ТК РФ) и не использовать распознавание лиц без оснований, предусмотренных ст. 11 Федерального закона № 152-ФЗ. Подключая камеры, Заказчик отмечает это в интерфейсе; Платформа сохраняет дату и время отметки, IP-адрес и учётную запись. Ключи доступа к облакам видеонаблюдения хранятся в Платформе в зашифрованном виде и показываются только в замаскированном виде. Оценка риска событий — подсказка для проверки записи, а не вывод о виновности работника; решения принимает Заказчик.',
+        '<b>7.11. Бухгалтерия, коннекторы, телефония.</b> Модули «Бухгалтерия», «Коннекторы», вебхуки, открытый API и телефонию Заказчик включает сам. «Бухгалтерия» — управленческий учёт по данным Платформы (проводки, оборотно-сальдовая ведомость, баланс, прибыли и убытки, движение денег); он не заменяет бухгалтерскую (финансовую) и налоговую отчётность, за которую отвечает Заказчик, а оценка налога в нём носит справочный характер. Подключая внешнюю систему (гостиничную, контроля доступа, бюджетирования, учёта, CRM, платформу интеграций), Заказчик поручает Исполнителю передавать в неё выбранные Заказчиком сведения и принимать из неё данные; договор с владельцем системы, законность обработки в ней данных работников Заказчика (в том числе уведомление работников о контроле доступа) и правильность принятых данных — на Заказчике. Имена, телефоны и адреса Гостей в коннекторы не передаются. Исполнитель не отвечает за работу внешних систем и за изменения их программных интерфейсов; ключи доступа к ним хранятся в зашифрованном виде.',
         'Обработка персональных данных самого Заказчика и его представителей осуществляется по Политике обработки персональных данных, опубликованной на сайте.',
       ])}
       ${legalSection('8. Интеллектуальная собственность и данные Заказчика', [
@@ -6695,10 +6701,10 @@ function screenLegalPrivacy() {
       ])}
       ${legalSection('2. Субъекты и состав данных', [
         '<b>Пользователи личного кабинета</b> (владельцы и представители заведений): email, имя, роль, сведения об оплатах, журнал действий в кабинете; при оплате по счёту — ФИО индивидуального предпринимателя или наименование организации, ИНН и КПП плательщика.',
-        '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен, сведения для расчёта зарплаты.',
+        '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен и график, сведения для расчёта зарплаты; журнал действий в кассе (отмены, скидки, возвраты, открытие денежного ящика и т. п. — кто и когда) и оценка риска таких действий; если заведение подключило систему контроля доступа — время проходов и отпечаток кода пропуска с четырьмя последними знаками (без фото и биометрии).',
         '<b>Курьеры заведений</b> (по поручению заведения, которое их подключило; самостоятельной регистрации курьеров нет): имя, адрес электронной почты, номер телефона, вид транспорта — их вносит заведение; местоположение телефона — только пока курьер на смене в приложении курьера; поездки (время, километры, результат), принятые у Гостей суммы и способ оплаты; модель устройства и IP-адрес при входе; сведения о согласии (дата и время, IP-адрес, адрес почты, редакция условий). Курьер входит по адресу почты и одноразовому коду и при входе подписывает согласие простой электронной подписью (ст. 5 Федерального закона № 63-ФЗ, ч. 4 ст. 9 Федерального закона № 152-ФЗ); условия для курьеров — в приложении курьера. Последняя точка курьера стирается в конце смены, в заказе — после вручения; в истории поездок остаются только километры, без координат. Оператор данных курьера — заведение, которое его подключило; платформа обрабатывает их только по его поручению. Курьер может сам удалить свои данные и отозвать согласие кнопкой «Удалить мои данные и отозвать согласие» в профиле приложения курьера; то же может сделать заведение — имя, почта, телефон, устройство и запись о согласии стираются, в истории поездок остаётся только номер курьера.',
         '<b>Менеджеры партнёрской программы</b>: email, имя, налоговый статус, реквизиты для выплат (номер телефона для СБП, банк, ФИО, ИНН), ссылки на чеки из приложения «Мой налог», сведения о начислениях и выплатах, идентификатор аккаунта в мессенджере (если менеджер подключил чат-бота).',
-        '<b>Гости заведений</b>: имя, номер телефона, день и месяц рождения (если Гость их укажет), адрес доставки и точка на карте для доставки (если Гость сам отметит её кнопкой «Где я» при заказе), сведения о бронированиях, заказах, посещениях, бонусах и отзывах.',
+        '<b>Гости заведений</b>: имя, номер телефона, день и месяц рождения (если Гость их укажет), адрес доставки и точка на карте для доставки (если Гость сам отметит её кнопкой «Где я» при заказе), сведения о бронированиях, заказах, посещениях, бонусах, депозитах и долгах перед заведением и отзывах; код для входа в свой профиль на другом устройстве (хранится только в защищённом виде); номер телефона при звонке в заведение, если заведение подключило телефонию.',
         'Специальные категории и биометрические персональные данные не обрабатываются. Платформа не предназначена для сбора данных лиц младше 14 лет.',
       ])}
       ${legalSection('3. Цели обработки', [
@@ -6716,6 +6722,10 @@ function screenLegalPrivacy() {
         'Доступ к данным Гостей заведения имеют его работники в пределах назначенных ролей и только в Платформе — по поручению Оператора, с обязанностью соблюдать конфиденциальность и не использовать данные в других целях. Персонал Оператора получает доступ только для технической поддержки и в необходимом объёме. Данные разных заведений изолированы друг от друга.',
         'Данные не передаются третьим лицам, кроме случаев, предусмотренных законом, и поставщиков инфраструктуры, указанных в разделе 6, действующих на условиях конфиденциальности.',
         `При оплате тарифа email плательщика и сведения о платеже передаются платёжному сервису ${PAYMENT_SERVICE} для приёма оплаты и отправки чека; данные банковской карты вводятся на странице платёжного сервиса и Оператору не передаются. При оплате по счёту реквизиты плательщика используются для выставления счёта и формирования чека с ИНН покупателя в приложении «Мой налог» (сведения о чеке передаются в ФНС России в силу Федерального закона № 422-ФЗ).`,
+        'Если Гость оплачивает счёт, заказ или предоплату брони онлайн, платёж проводит банк, подключённый заведением (Т-Банк, Сбербанк, Альфа-Банк, ВТБ, МТС Банк, Райффайзенбанк или Робокасса): банку передаются только сумма и номер заказа, данные карты Гость вводит на странице банка, Оператору они не передаются. Кассовый чек заведение пробивает своей контрольно-кассовой техникой; если Гость попросил электронный чек, его телефон или email передаются оператору фискальных данных заведения (Федеральный закон № 54-ФЗ).',
+        'Если заведение подключило телефонию, при входящем звонке АТС заведения передаёт Оператору номер звонящего, чтобы персонал увидел карточку гостя. Номер хранится только в справочнике персональных данных на сервере в РФ, запись о звонке удаляется через 2 суток; записи разговоров Оператор не получает, в мессенджер сведения о звонках не отправляются.',
+        'По решению заведения Платформа передаёт данные в информационные системы, которые заведение само подключило (раздел «Коннекторы», вебхуки, открытый API: гостиничные системы, системы контроля доступа, бюджетирования, учёта, CRM), — по договору заведения с владельцем такой системы. Передаются сведения о чеках, сменах, бронях, отзывах, складе и итоги дня и месяца — без имён, телефонов и адресов Гостей; выбор системы и законность обработки в ней данных своих работников — на заведении. От систем контроля доступа Платформа принимает только время прохода и код пропуска (хранится его отпечаток), от гостиничных систем — номер комнаты и даты заезда и выезда, без имён гостей отеля.',
+        'Оценка риска действий работников (подозрительные действия, видеоконтроль кассы) — подсказка руководителю заведения, какие операции проверить. Решения, порождающие юридические последствия для работника, на её основании автоматически не принимаются (ст. 16 Федерального закона № 152-ФЗ).',
         'Доставку заказа может выполнять курьер заведения или, по выбору заведения, российская служба доставки, с которой у заведения заключён договор (например, Яндекс Доставка, Достависта). Службе доставки передаются только сведения, нужные для доставки: имя и номер телефона Гостя, адрес и точка доставки, комментарий к доставке, номер и стоимость заказа. Пока курьер (заведения или службы) везёт заказ, Гость видит его местоположение на карте.',
         'Карты, районы и маршруты в приложениях и кабинете — собственные: их рисует и считает сервер Платформы в Российской Федерации по открытым картографическим данным OpenStreetMap; координаты и адреса точек (заведение, курьер, место доставки) сторонним картографическим сервисам не передаются. Только если курьер или сотрудник сам нажмёт «Открыть в Яндекс Картах», «Навигатор» или «2ГИС», выбранному им сервису (ООО «Яндекс», ООО «ДубльГИС», Российская Федерация) передаются адрес или координаты точки — без имён и телефонов.',
         'Если заведение подключило ИИ-помощников, запросы к ним обрабатывает провайдер ИИ, выбранный заведением, по договору заведения с этим провайдером. Провайдеру передаются текст вопроса и сведения, нужные для ответа (меню, занятость столов, брони); имена гостей заменяются первой буквой, телефоны и email гостей не передаются. Гостям не следует сообщать в чате ИИ-помощника свои персональные данные.',
@@ -6747,6 +6757,7 @@ function screenLegalPrivacy() {
       ])}
       ${legalSection('7. Сроки обработки и хранения', [
         'Данные обрабатываются в течение срока действия договора с заведением и 10 календарных дней после его прекращения, после чего уничтожаются, если более длительный срок не требуется по закону. Данные, обработка которых прекращена по требованию субъекта, уничтожаются в течение 10 рабочих дней.',
+        'Отдельные сроки: записи о входящих звонках — 2 суток; события видеоконтроля — до 180 дней, служебные титры чеков — 7 дней; проходы систем контроля доступа — 180 дней; журнал действий кассы, сведения о сменах, оплатах и бонусах — в течение срока действия договора с заведением.',
       ])}
     </div>
     <div class="card">
@@ -8561,6 +8572,7 @@ function watchDashboardData(tenantId) {
         ${role === 'owner' || role === 'admin' ? `<div id="f-onec-box">${onecBoxHtml(tenantId)}</div>` : ''}
       </div>
       ${role === 'owner' || role === 'admin' ? `<div id="f-fin-box">${financeBoxHtml(tenantId)}</div>` : ''}
+      ${role === 'owner' || role === 'admin' ? `<div id="f-led-box">${ledgerBoxHtml(tenantId, tenant)}</div>` : ''}
       ${menuAbcBoxHtml(tenantId)}
       <h2>Быстрый доступ</h2>
       <div class="quick-actions">
@@ -9228,6 +9240,10 @@ function watchDashboardData(tenantId) {
         <div class="card" id="f-api-box">${apiKeysBoxHtml(tenantId)}</div>
         <h2>Вебхуки</h2>
         <div class="card" id="f-wh-box">${webhooksBoxHtml(tenantId)}</div>
+      ` : ''}
+      ${role === 'owner' || role === 'admin' ? `
+        <h2>Коннекторы: отели, СКУД, бюджетирование</h2>
+        <div class="card" id="f-conn-box">${connBoxHtml(tenantId, employees || [], empName)}</div>
       ` : ''}
 
       ${canManage ? '</section>' : ''}
@@ -9903,6 +9919,7 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'overview' && $('f-accmail-box')) bindAccMail(tenantId, draw);
     if (activeTab === 'overview' && $('f-onec-box')) bindOnecBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-fin-box')) bindFinanceBox(tenantId, draw);
+    if (activeTab === 'overview' && $('f-led-box')) bindLedgerBox(tenantId, tenant, draw);
     if (activeTab === 'overview' && $('f-adv-box')) bindAdvisorBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-acc-export')) {
       $('f-acc-export').onclick = () => exportForAccountant(tenantId, tenant.name, generalSettings?.timezone || 'Europe/Moscow');
@@ -10532,6 +10549,7 @@ function watchDashboardData(tenantId) {
     if ($('f-agg-box')) bindAggBox(tenantId, draw);
     if ($('f-api-box')) bindApiKeysBox(tenantId, draw);
     if ($('f-wh-box')) bindWebhooksBox(tenantId, draw);
+    if ($('f-conn-box')) bindConnBox(tenantId, draw);
     if ($('f-backup-tenant')) $('f-backup-tenant').onclick = () => exportVenueBackup({ tenantId, fileKey: tenant.slug, label: tenant.name });
     if ($('f-backup-chain')) $('f-backup-chain').onclick = () => {
       const chain = state.tenants.find((t) => t.chainId === tenant.chainId) || {};
@@ -18544,4 +18562,464 @@ async function downloadBuild(jobId) {
     if (tab && !tab.closed) tab.close();
     toast(`Не удалось получить файл: ${e?.message || e}`);
   }
+}
+
+// ---------------------------------------------------------------- Бухгалтерия (ledger.js)
+// Кабинет · «Обзор» → «Бухгалтерия»: проводки из данных кассы, ОСВ, баланс,
+// прибыли и убытки, движение денег, косвенные затраты по цехам, ручные проводки,
+// настройки учёта, выгрузка в Excel, сводно по сети.
+const ledState = new Map(); // tenantId → { from, to, entity, account, data, error, loading, chain }
+const LED_SRC = { auto: 'авто', manual: 'вручную', close: 'закрытие', connector: 'из системы' };
+const ledRub = (v) => `${Number(v || 0) < 0 ? '−' : ''}${Math.abs(Number(v) || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function ledMonthLabel(ym) {
+  const [y, m] = String(ym).split('-').map(Number);
+  const s = new Date(y, m - 1, 1).toLocaleDateString('ru-RU', { month: 'short', year: '2-digit' });
+  return s.replace('.', '');
+}
+
+function ledgerBoxHtml(tenantId, tenant) {
+  const st = ledState.get(tenantId) || { from: finMonthNow(), to: finMonthNow(), entity: 'all' };
+  const opt = (sel) => accMonthOptions().replace(/ selected/g, '').replace(`value="${sel}"`, `value="${sel}" selected`);
+  const head = `<div class="acc-export-head"><b>Бухгалтерия</b>
+    <span class="small muted">Двойная запись по плану счетов: проводки собираются сами из чеков, склада, зарплаты, кассы и расходов.
+    Оборотно-сальдовая ведомость, баланс, прибыли и убытки, движение денег и затраты по цехам — за любой период до 12 месяцев.
+    Оплаты поставщикам, кредиты, налоги и всё прочее — ручной проводкой.</span></div>`;
+  const d = st.data;
+  const pick = `<div class="row acc-export-row led-pick">
+      <label class="small">с <select id="f-led-from" aria-label="С месяца">${opt(st.from)}</select></label>
+      <label class="small">по <select id="f-led-to" aria-label="По месяц">${opt(st.to)}</select></label>
+      ${d && d.settings && d.settings.hasEntity2 ? `<select id="f-led-entity" aria-label="Юрлицо">
+        <option value="all"${st.entity === 'all' ? ' selected' : ''}>Все юрлица</option>
+        <option value="1"${st.entity === '1' ? ' selected' : ''}>${esc(d.settings.entity1 || 'Основное юрлицо')}</option>
+        <option value="2"${st.entity === '2' ? ' selected' : ''}>${esc(d.settings.entity2 || 'Второе юрлицо')}</option></select>` : ''}
+      <button type="button" class="btn btn-primary" id="f-led-run" style="width:auto"${st.loading ? ' disabled aria-busy="true"' : ''}>${d ? 'Пересчитать' : 'Посчитать'}</button>
+    </div>`;
+  if (!d) {
+    return `<div class="card fin-card led-card">${head}${pick}
+      ${st.loading ? '<div class="small muted" style="margin-top:10px">Собираю проводки по месяцам…</div>' : ''}
+      ${st.error ? `<div class="small" style="color:var(--danger);margin-top:10px">${esc(st.error)}</div>` : ''}</div>`;
+  }
+  const p = d.pnl;
+  const s = d.settings || {};
+  const accOpts = [...(d.chart || []).map((a) => [a.acc, a.name]), ...(d.sub || []).map((a) => [a.acc, a.name])]
+    .sort((a, b) => a[0].localeCompare(b[0], 'ru', { numeric: true }))
+    .map(([acc, name]) => `<option value="${esc(acc)}">${esc(acc)} — ${esc(name)}</option>`).join('');
+  const months = d.monthly || [];
+  const pnlRow = (label, key, cls = '') => `<tr class="${cls}"><td>${label}</td>${months.map((m) => `<td class="num">${ledRub(m[key])}</td>`).join('')}${months.length > 1 ? `<td class="num"><b>${ledRub(p[key])}</b></td>` : ''}</tr>`;
+  const trialRows = d.trial.rows.map((r) => `<tr><td><b>${esc(r.acc)}</b></td><td>${esc(r.name)}</td>
+    <td class="num">${r.openD ? ledRub(r.openD) : ''}</td><td class="num">${r.openC ? ledRub(r.openC) : ''}</td>
+    <td class="num">${r.turnD ? ledRub(r.turnD) : ''}</td><td class="num">${r.turnC ? ledRub(r.turnC) : ''}</td>
+    <td class="num">${r.closeD ? ledRub(r.closeD) : ''}</td><td class="num">${r.closeC ? ledRub(r.closeC) : ''}</td></tr>`).join('');
+  const t = d.trial.totals;
+  const bal = d.balance;
+  const cf = d.cashflow;
+  const al = d.allocation;
+  const jr = d.journal || [];
+  const shown = jr.slice(-(st.jrMore ? 1500 : 60)).reverse();
+  const openingText = Object.entries(s.opening || {}).map(([a, v]) => `${a} ${v}`).join('\n');
+  const assetsText = (s.assets || []).map((a) => `${a.name}; ${a.cost}; ${a.months}; ${a.month}`).join('\n');
+  const tax = s.tax || { system: 'none', ratePct: 0 };
+  const taxOpt = (v, l) => `<option value="${v}"${tax.system === v ? ' selected' : ''}>${l}</option>`;
+  const baseOpt = (v, l) => `<option value="${v}"${(s.allocation || {}).base === v ? ' selected' : ''}>${l}</option>`;
+  return `<div class="card fin-card led-card">${head}${pick}
+    ${st.error ? `<div class="small" style="color:var(--danger);margin:8px 0">${esc(st.error)}</div>` : ''}
+    ${(d.warnings || []).map((w) => `<div class="small" style="color:var(--warning);margin:6px 0">${esc(w)}</div>`).join('')}
+    <div class="fin-kpis">
+      <div><span class="small muted">Выручка</span><b class="num">${ledRub(p.revenue)} ₽</b><span class="small muted">себестоимость ${ledRub(p.cogs)} ₽</span></div>
+      <div><span class="small muted">Чистая прибыль</span><b class="num" style="color:${p.net < 0 ? 'var(--danger)' : 'var(--success, #1f7a4d)'}">${ledRub(p.net)} ₽</b><span class="small muted">до налога ${ledRub(p.before)} ₽</span></div>
+      <div><span class="small muted">Деньги на конец</span><b class="num">${ledRub(cf.closing)} ₽</b><span class="small muted">${cf.net >= 0 ? '+' : ''}${ledRub(cf.net)} ₽ за период</span></div>
+      <div><span class="small muted">Баланс</span><b class="num">${ledRub(bal.totalAssets)} ₽</b><span class="small" style="color:${bal.ok ? 'var(--success, #1f7a4d)' : 'var(--danger)'}">${bal.ok ? 'актив = пассив' : 'не сходится'}</span></div>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin:6px 0">
+      <button type="button" class="btn btn-ghost" id="f-led-xlsx" style="width:auto">Скачать Excel</button>
+      ${tenant && tenant.chainId ? `<button type="button" class="btn btn-ghost" id="f-led-chain" style="width:auto">Сводно по сети</button>` : ''}
+    </div>
+    ${st.chain ? ledChainHtml(st.chain) : ''}
+    <details class="fin-details" open><summary><b>Прибыли и убытки</b></summary>
+      <div class="table-wrap"><table class="fin-table led-table"><thead><tr><th></th>${months.map((m) => `<th class="num">${esc(ledMonthLabel(m.ym))}</th>`).join('')}${months.length > 1 ? '<th class="num">Итого</th>' : ''}</tr></thead><tbody>
+        ${pnlRow('Выручка (90.01)', 'revenue')}
+        ${pnlRow('Себестоимость (90.02)', 'cogs')}
+        ${pnlRow('<b>Валовая прибыль</b>', 'gross', 'fin-sub')}
+        ${pnlRow('Расходы на продажу (44)', 'selling')}
+        ${pnlRow('<b>Прибыль от продаж</b>', 'sales', 'fin-sub')}
+        ${pnlRow('Прочие доходы (91.01)', 'otherIn')}
+        ${pnlRow('Прочие расходы (91.02)', 'otherOut')}
+        ${pnlRow('Налог (оценка)', 'tax')}
+        ${pnlRow('<b>Чистая прибыль</b>', 'net', 'fin-total')}
+      </tbody></table></div>
+    </details>
+    <details class="fin-details"><summary><b>Оборотно-сальдовая ведомость</b></summary>
+      <div class="table-wrap"><table class="fin-table led-table led-osv"><thead>
+        <tr><th rowspan="2">Счёт</th><th rowspan="2"></th><th colspan="2" class="num">На начало</th><th colspan="2" class="num">Обороты</th><th colspan="2" class="num">На конец</th></tr>
+        <tr><th class="num">Дт</th><th class="num">Кт</th><th class="num">Дт</th><th class="num">Кт</th><th class="num">Дт</th><th class="num">Кт</th></tr></thead>
+        <tbody>${trialRows}</tbody>
+        <tfoot><tr class="fin-total"><td colspan="2"><b>Итого</b></td><td class="num">${ledRub(t.openD)}</td><td class="num">${ledRub(t.openC)}</td><td class="num">${ledRub(t.turnD)}</td><td class="num">${ledRub(t.turnC)}</td><td class="num">${ledRub(t.closeD)}</td><td class="num">${ledRub(t.closeC)}</td></tr></tfoot>
+      </table></div>
+    </details>
+    <details class="fin-details"><summary><b>Баланс на конец периода</b></summary>
+      <div class="led-bal">
+        <div><div class="small muted">Актив</div>${bal.assets.map((x) => `<div class="led-line"><span>${esc(x.name)}</span><b class="num">${ledRub(x.amount)}</b></div>`).join('')}<div class="led-line fin-total"><span>Итого</span><b class="num">${ledRub(bal.totalAssets)}</b></div></div>
+        <div><div class="small muted">Пассив</div>${bal.liabilities.map((x) => `<div class="led-line"><span>${esc(x.name)}</span><b class="num">${ledRub(x.amount)}</b></div>`).join('')}<div class="led-line fin-total"><span>Итого</span><b class="num">${ledRub(bal.totalLiabilities)}</b></div></div>
+      </div>
+    </details>
+    <details class="fin-details"><summary><b>Движение денег</b></summary>
+      <div class="table-wrap"><table class="fin-table"><thead><tr><th></th><th class="num">Пришло</th><th class="num">Ушло</th></tr></thead><tbody>
+        <tr><td>Остаток на начало</td><td class="num" colspan="2">${ledRub(cf.opening)}</td></tr>
+        ${cf.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="num">${l.inflow ? ledRub(l.inflow) : ''}</td><td class="num">${l.outflow ? ledRub(l.outflow) : ''}</td></tr>`).join('')}
+        <tr class="fin-sub"><td>Операционная деятельность, итог</td><td class="num" colspan="2">${ledRub(cf.operating)}</td></tr>
+        <tr class="fin-total"><td>Остаток на конец</td><td class="num" colspan="2">${ledRub(cf.closing)}</td></tr>
+      </tbody></table></div>
+      <p class="small muted">Только движения через кассу, расчётный счёт и переводы в пути. Между своей кассой и счётом — не движение.</p>
+    </details>
+    <details class="fin-details"><summary><b>Затраты по цехам</b></summary>
+      <p class="small muted" style="margin:4px 0">Косвенные расходы (аренда, зарплата, коммунальные, амортизация — счёт 44, ${ledRub(al.indirect)} ₽) распределяются по цехам; себестоимость — по доле выручки.</p>
+      <div class="table-wrap"><table class="fin-table"><thead><tr><th>Цех</th><th class="num">Выручка</th><th class="num">Доля</th><th class="num">Себестоимость</th><th class="num">Косвенные</th><th class="num">Прибыль</th></tr></thead><tbody>
+        ${al.rows.map((r) => `<tr><td>${esc(r.name)}</td><td class="num">${ledRub(r.revenue)}</td><td class="num">${String(r.share).replace('.', ',')}%</td><td class="num">${ledRub(r.cogs)}</td><td class="num">${ledRub(r.overhead)}</td><td class="num"${r.profit < 0 ? ' style="color:var(--danger)"' : ''}>${ledRub(r.profit)}</td></tr>`).join('') || '<tr><td colspan="6" class="small muted">Нет продаж с цехами за период</td></tr>'}
+      </tbody></table></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label class="small">База распределения<select id="f-led-base">${baseOpt('revenue', 'по выручке')}${baseOpt('equal', 'поровну')}${baseOpt('manual', 'вручную, %')}</select></label>
+        ${['kitchen', 'bar', 'hookah'].map((k) => `<label class="small">${esc((d.centres || {})[k] || k)}, %<input class="f-led-man" data-k="${k}" type="number" min="0" max="100" step="1" style="width:76px" value="${esc(String(((s.allocation || {}).manual || {})[k] || ''))}"></label>`).join('')}
+        <button type="button" class="btn btn-ghost" id="f-led-base-save" style="width:auto">Сохранить</button>
+      </div>
+    </details>
+    <details class="fin-details" id="f-led-jr-det"${st.jrOpen ? ' open' : ''}><summary><b>Журнал проводок</b> <span class="small muted">${fmtInt(d.journalTotal)}</span></summary>
+      <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
+        <label class="small">Только счёт<select id="f-led-acc"><option value="">все счета</option>${accOpts.replace(`value="${esc(st.account || '')}"`, `value="${esc(st.account || '')}" selected`)}</select></label>
+      </div>
+      <div class="table-wrap"><table class="fin-table led-table"><thead><tr><th>Дата</th><th>Дт</th><th>Кт</th><th class="num">Сумма</th><th>Содержание</th><th></th></tr></thead><tbody>
+        ${shown.map((x) => `<tr><td style="white-space:nowrap">${esc(x.date.split('-').reverse().join('.'))}</td><td title="${esc(x.debitName)}"><b>${esc(x.debit)}</b></td><td title="${esc(x.creditName)}"><b>${esc(x.credit)}</b></td><td class="num">${ledRub(x.amount)}</td>
+          <td>${esc(x.text)} <span class="led-src led-src-${esc(x.src)}">${LED_SRC[x.src] || ''}</span>${x.entity === '2' ? ' <span class="led-src">юрлицо 2</span>' : ''}</td>
+          <td>${x.src === 'manual' && x.id ? `<button type="button" class="btn btn-ghost f-led-del" data-id="${esc(x.id)}" style="width:auto;padding:0 10px;color:var(--danger)" aria-label="Удалить проводку">×</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="small muted">Проводки «авто» собираются итогом месяца и датируются последним днём месяца; текущий месяц пересчитывается при каждом открытии.</p>
+      ${jr.length > 60 && !st.jrMore ? `<button type="button" class="btn btn-ghost" id="f-led-more" style="width:auto">Показать все (${fmtInt(jr.length)})</button>` : ''}
+    </details>
+    <details class="fin-details" id="f-led-add-det"${st.addOpen ? ' open' : ''}><summary><b>Ручная проводка</b></summary>
+      <div class="led-form">
+        <label class="small">Дата<input id="f-led-date" type="date" value="${esc(st.form?.date || `${st.to}-01`)}"></label>
+        <label class="small">Дебет<select id="f-led-debit">${accOpts}</select></label>
+        <label class="small">Кредит<select id="f-led-credit">${accOpts}</select></label>
+        <label class="small">Сумма, ₽<input id="f-led-amount" type="text" inputmode="decimal" placeholder="0,00" value="${esc(st.form?.amount || '')}"></label>
+        <label class="small led-wide">Содержание<input id="f-led-text" maxlength="200" placeholder="Например: оплата поставщику по счёту 15" value="${esc(st.form?.text || '')}"></label>
+        ${s.hasEntity2 ? `<label class="small">Юрлицо<select id="f-led-ent"><option value="1">${esc(s.entity1 || 'Основное')}</option><option value="2">${esc(s.entity2 || 'Второе')}</option></select></label>` : ''}
+      </div>
+      <p class="small muted">Частые: оплата поставщику — Дт 60 Кт 51; налог уплачен — Дт 68 Кт 51; деньги владельцу — Дт 75 Кт 51; кредит получен — Дт 51 Кт 66; покупка оборудования — Дт 01 Кт 51.</p>
+      <button type="button" class="btn btn-primary" id="f-led-add" style="width:auto">Провести</button>
+    </details>
+    <details class="fin-details" id="f-led-set-det"${st.setOpen ? ' open' : ''}><summary><b>Настройки учёта</b></summary>
+      <div class="led-form">
+        <label class="small">Начало учёта (месяц)<input id="f-led-start" type="month" value="${esc(d.startMonth || '')}"></label>
+        <label class="small">Закрыт период по<input id="f-led-closed" type="month" value="${esc(s.closedUntil || '')}"></label>
+        <label class="small">Налоговый режим (оценка)<select id="f-led-tax">${taxOpt('none', 'не считать')}${taxOpt('usn6', 'УСН «доходы»')}${taxOpt('usn15', 'УСН «доходы минус расходы»')}${taxOpt('psn', 'Патент (от выручки)')}${taxOpt('npd', 'НПД')}${taxOpt('osno', 'ОСНО (налог на прибыль)')}</select></label>
+        <label class="small">Ставка, %<input id="f-led-rate" type="number" min="0" max="30" step="0.1" value="${esc(String(tax.ratePct || ''))}"></label>
+        <label class="small">Инкассация уходит<select id="f-led-coll"><option value="57"${s.collectionTo !== '75' ? ' selected' : ''}>в банк (57 → 51)</option><option value="75"${s.collectionTo === '75' ? ' selected' : ''}>владельцу (75)</option></select></label>
+        <label class="small">Расходы оплачиваются<select id="f-led-expfrom"><option value="51"${s.expensesFrom !== '50' ? ' selected' : ''}>с расчётного счёта (51)</option><option value="50"${s.expensesFrom === '50' ? ' selected' : ''}>из кассы (50)</option></select></label>
+      </div>
+      <label class="small" style="display:block;margin-top:8px">Остатки на начало учёта — по строке «счёт сумма»: плюс — дебет, минус — кредит. Дебет должен равняться кредиту.
+        <textarea id="f-led-opening" rows="4" placeholder="50 15000&#10;51 250000&#10;10 80000&#10;60 -40000&#10;80 -305000">${esc(openingText)}</textarea></label>
+      <label class="small" style="display:block;margin-top:8px">Оборудование для амортизации — «название; стоимость; месяцев; ГГГГ-ММ покупки»
+        <textarea id="f-led-assets" rows="3" placeholder="Кофемашина; 240000; 36; 2026-09">${esc(assetsText)}</textarea></label>
+      <button type="button" class="btn btn-primary" id="f-led-set-save" style="width:auto;margin-top:8px">Сохранить настройки</button>
+    </details>
+  </div>`;
+}
+
+function ledChainHtml(c) {
+  if (c.error) return `<div class="small" style="color:var(--danger);margin:6px 0">${esc(c.error)}</div>`;
+  if (c.loading) return '<div class="small muted" style="margin:6px 0">Собираю отчёты точек…</div>';
+  return `<details class="fin-details" open><summary><b>Сводно по сети</b> <span class="small muted">${fmtInt(c.points.length)} точек</span></summary>
+    <div class="table-wrap"><table class="fin-table"><thead><tr><th>Точка (юрлицо)</th><th class="num">Выручка</th><th class="num">Чистая прибыль</th><th class="num">Деньги на конец</th><th class="num">Баланс</th></tr></thead><tbody>
+      ${c.points.map((x) => x.error ? `<tr><td>${esc(x.name)}</td><td colspan="4" class="small" style="color:var(--danger)">${esc(x.error)}</td></tr>`
+        : `<tr><td>${esc(x.name)}</td><td class="num">${ledRub(x.pnl.revenue)}</td><td class="num">${ledRub(x.pnl.net)}</td><td class="num">${ledRub(x.cashflow.closing)}</td><td class="num">${ledRub(x.balance.totalAssets)}</td></tr>`).join('')}
+      <tr class="fin-total"><td>Сеть</td><td class="num">${ledRub(c.pnl.revenue)}</td><td class="num">${ledRub(c.pnl.net)}</td><td></td><td class="num">${ledRub(c.balance.totalAssets)}</td></tr>
+    </tbody></table></div></details>`;
+}
+
+function bindLedgerBox(tenantId, tenant, redraw) {
+  const st = ledState.get(tenantId) || { from: finMonthNow(), to: finMonthNow(), entity: 'all' };
+  ledState.set(tenantId, st);
+  const run = async (extra = null, okText = '') => {
+    st.loading = true;
+    st.error = '';
+    redraw();
+    try {
+      if (extra) await callSaasGateway('ledger', { tenantId, ...extra });
+      if (okText) toast(okText);
+      st.data = (await callSaasGateway('ledger', { tenantId, action: 'report', from: st.from, to: st.to, entity: st.entity, account: st.account || '' })).data;
+      return true;
+    } catch (e) {
+      st.error = e && e.message ? e.message : 'Не удалось посчитать';
+      return false;
+    } finally {
+      st.loading = false;
+      redraw();
+    }
+  };
+  const sel = (id, f) => { const el = $(id); if (el) el.onchange = () => { f(el.value); if (st.data) run(); }; };
+  sel('f-led-from', (v) => { st.from = v; if (st.to < v) st.to = v; });
+  sel('f-led-to', (v) => { st.to = v; if (st.from > v) st.from = v; });
+  sel('f-led-entity', (v) => { st.entity = v; });
+  sel('f-led-acc', (v) => { st.account = v; st.jrOpen = true; });
+  if ($('f-led-run')) $('f-led-run').onclick = () => { st.from = $('f-led-from').value; st.to = $('f-led-to').value; if (st.to < st.from) [st.from, st.to] = [st.to, st.from]; run(); };
+  for (const [id, key] of [['f-led-jr-det', 'jrOpen'], ['f-led-add-det', 'addOpen'], ['f-led-set-det', 'setOpen']]) {
+    const det = $(id);
+    if (det) det.ontoggle = () => { st[key] = det.open; };
+  }
+  if ($('f-led-more')) $('f-led-more').onclick = () => { st.jrMore = true; st.jrOpen = true; redraw(); };
+  if ($('f-led-add')) $('f-led-add').onclick = async () => {
+    const entry = {
+      date: $('f-led-date').value, debit: $('f-led-debit').value, credit: $('f-led-credit').value,
+      amount: Number(String($('f-led-amount').value).replace(',', '.')), text: $('f-led-text').value.trim(),
+      entity: $('f-led-ent') ? $('f-led-ent').value : '1',
+    };
+    st.form = { date: entry.date, amount: $('f-led-amount').value, text: entry.text };
+    st.addOpen = true;
+    if (!(entry.amount > 0)) { toast('Впишите сумму проводки'); return; }
+    if (entry.debit === entry.credit) { toast('Дебет и кредит — разные счета'); return; }
+    if (await run({ action: 'add', entry }, 'Проводка добавлена')) st.form = { date: entry.date };
+  };
+  document.querySelectorAll('.f-led-del').forEach((b) => {
+    b.onclick = async () => {
+      if (!(await uiConfirm('Удалить ручную проводку?', { ok: 'Удалить', danger: true }))) return;
+      st.jrOpen = true;
+      run({ action: 'delete', id: b.dataset.id }, 'Проводка удалена');
+    };
+  });
+  if ($('f-led-base-save')) $('f-led-base-save').onclick = () => {
+    const manual = {};
+    document.querySelectorAll('.f-led-man').forEach((i) => { const v = Number(i.value); if (v > 0) manual[i.dataset.k] = v; });
+    run({ action: 'settings', settings: { allocation: { base: $('f-led-base').value, manual } } }, 'Сохранено');
+  };
+  if ($('f-led-set-save')) $('f-led-set-save').onclick = () => {
+    const opening = {};
+    const bad = [];
+    for (const line of $('f-led-opening').value.split('\n')) {
+      const m = /^\s*(\d{2}(?:\.\d{2})?)\s+([−-]?\s*[\d\s]+(?:[.,]\d{1,2})?)\s*$/.exec(line);
+      if (!line.trim()) continue;
+      if (!m) { bad.push(line.trim()); continue; }
+      opening[m[1]] = (opening[m[1]] || 0) + Number(m[2].replace('−', '-').replace(/\s/g, '').replace(',', '.'));
+    }
+    if (bad.length) { toast(`Не понял строку остатков: «${bad[0]}». Нужно «счёт сумма», например «51 250000».`); return; }
+    const assets = [];
+    for (const line of $('f-led-assets').value.split('\n')) {
+      if (!line.trim()) continue;
+      const [name, cost, monthsN, month] = line.split(';').map((x) => x.trim());
+      assets.push({ name, cost: Number(String(cost || '').replace(/\s/g, '').replace(',', '.')), months: Number(monthsN), month });
+    }
+    st.setOpen = true;
+    run({ action: 'settings', settings: {
+      startMonth: $('f-led-start').value || undefined, closedUntil: $('f-led-closed').value || '', opening, assets,
+      tax: { system: $('f-led-tax').value, ratePct: Number(String($('f-led-rate').value).replace(',', '.')) || 0 },
+      collectionTo: $('f-led-coll').value, expensesFrom: $('f-led-expfrom').value,
+    } }, 'Настройки учёта сохранены');
+  };
+  if ($('f-led-chain')) $('f-led-chain').onclick = async () => {
+    st.chain = { loading: true };
+    redraw();
+    try {
+      st.chain = (await callSaasGateway('ledger', { action: 'chain', chainId: tenant.chainId, from: st.from, to: st.to })).data;
+    } catch (e) {
+      st.chain = { error: e && e.message ? e.message : 'Не удалось собрать отчёт сети' };
+    }
+    redraw();
+  };
+  if ($('f-led-xlsx')) $('f-led-xlsx').onclick = () => {
+    const d = st.data;
+    if (!d) return;
+    const sheets = [
+      { name: 'ОСВ', rows: [['Счёт', 'Название', 'Сальдо нач. Дт', 'Сальдо нач. Кт', 'Оборот Дт', 'Оборот Кт', 'Сальдо кон. Дт', 'Сальдо кон. Кт'],
+        ...d.trial.rows.map((r) => [r.acc, r.name, r.openD, r.openC, r.turnD, r.turnC, r.closeD, r.closeC])] },
+      { name: 'Прибыли и убытки', rows: [['Месяц', 'Выручка', 'Себестоимость', 'Валовая прибыль', 'Расходы на продажу', 'Прибыль от продаж', 'Прочие доходы', 'Прочие расходы', 'Налог', 'Чистая прибыль'],
+        ...d.monthly.map((m) => [m.ym, m.revenue, m.cogs, m.gross, m.selling, m.sales, m.otherIn, m.otherOut, m.tax, m.net])] },
+      { name: 'Баланс', rows: [['Актив', 'Сумма'], ...d.balance.assets.map((x) => [x.name, x.amount]), ['Итого актив', d.balance.totalAssets], [], ['Пассив', 'Сумма'], ...d.balance.liabilities.map((x) => [x.name, x.amount]), ['Итого пассив', d.balance.totalLiabilities]] },
+      { name: 'Движение денег', rows: [['Статья', 'Пришло', 'Ушло'], ['Остаток на начало', d.cashflow.opening, ''], ...d.cashflow.lines.map((l) => [l.name, l.inflow, l.outflow]), ['Остаток на конец', d.cashflow.closing, '']] },
+      { name: 'Затраты по цехам', rows: [['Цех', 'Выручка', 'Себестоимость', 'Косвенные', 'Прибыль'], ...d.allocation.rows.map((r) => [r.name, r.revenue, r.cogs, r.overhead, r.profit])] },
+      { name: 'Журнал проводок', rows: [['Дата', 'Дебет', 'Кредит', 'Сумма', 'Содержание', 'Источник', 'Юрлицо'], ...d.journal.map((x) => [x.date, x.debit, x.credit, x.amount, x.text, LED_SRC[x.src] || '', x.entity || '1'])] },
+    ];
+    const blob = new Blob([buildXlsx(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${String((tenant && tenant.name) || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — бухгалтерия ${d.from}_${d.to}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+}
+
+// ---------------------------------------------------------------- Коннекторы (connectors.js)
+// Кабинет · «Настройки» → «Коннекторы»: каталог готовых шаблонов (отели, СКУД,
+// бюджетирование, бухгалтерия, CRM, Albato/ApiX-Drive), подключённые
+// коннекторы, проходы СКУД с привязкой карт к сотрудникам, номера отеля.
+const connState = new Map(); // tenantId → { catalog, list, error, q, cat, form, fresh, open: {id: 'access'|'rooms'}, extra: {id: data} }
+
+function connBoxHtml(tenantId, employees, nameOf) {
+  const st = connState.get(tenantId);
+  const intro = `<p class="small muted" style="margin-top:0">Обмен с другими системами без программистов: отели (PMS), СКУД и учёт рабочего времени,
+    бюджетирование, бухгалтерия, CRM. Сотни других сервисов — через Albato и ApiX-Drive (российские платформы интеграций).
+    ZalPOS отправляет события (чеки, смены, итоги дня и месяца) и принимает проходы, номера отеля, расходы и проводки — без имён и телефонов гостей.</p>`;
+  if (!st || !st.catalog) return `${intro}<div class="small muted">${st && st.error ? `<span style="color:var(--danger)">${esc(st.error)}</span> <button class="btn btn-ghost" id="f-conn-retry" style="width:auto">Повторить</button>` : 'Загрузка…'}</div>`;
+  const cat = st.catalog;
+  const list = st.list || [];
+  const q = (st.q || '').toLowerCase();
+  const presets = cat.catalog.filter((p) => (!st.cat || p.cat === st.cat) && (!q || p.name.toLowerCase().includes(q) || p.catName.toLowerCase().includes(q)));
+  const evName = (e) => cat.events[e] || e;
+  const fresh = st.fresh;
+  const form = st.form;
+  const preset = form ? cat.catalog.find((p) => p.id === form.preset) : null;
+  const empOpts = (sel) => `<option value="">— не сотрудник —</option>${employees.slice().sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ru')).map((e) => `<option value="${esc(e.id)}"${sel === e.id ? ' selected' : ''}>${esc(nameOf(e))}</option>`).join('')}`;
+  const authLabel = { bearer: 'Bearer-токен', header: 'Ключ в заголовке', basic: 'Логин:пароль (Basic)', none: 'Без ключа (адрес — секрет)', sign: 'Только подпись HMAC' };
+  return `${intro}
+    ${fresh ? `<div class="card" style="border-color:var(--accent);margin:8px 0">
+      <b>Сохраните — показываем один раз</b>
+      ${fresh.inbound ? `<p class="small" style="margin:6px 0">Адрес приёма (впишите в настройках системы):<br><code class="conn-code">${esc(fresh.inbound.url)}</code></p>
+        <p class="small" style="margin:6px 0">Секрет приёма (заголовок <code>Authorization: Bearer …</code> или подпись <code>X-ZalPOS-Signature</code>):<br><code class="conn-code">${esc(fresh.inbound.secret)}</code></p>` : ''}
+      ${fresh.signingSecret ? `<p class="small" style="margin:6px 0">Секрет подписи наших событий (проверка <code>X-ZalPOS-Signature</code> у вас):<br><code class="conn-code">${esc(fresh.signingSecret)}</code></p>` : ''}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        ${fresh.inbound ? '<button class="btn btn-ghost" id="f-conn-copy-url" style="width:auto">Скопировать адрес</button><button class="btn btn-ghost" id="f-conn-copy-sec" style="width:auto">Скопировать секрет</button>' : ''}
+        ${fresh.signingSecret ? '<button class="btn btn-ghost" id="f-conn-copy-sign" style="width:auto">Скопировать секрет подписи</button>' : ''}
+        <button class="btn btn-primary" id="f-conn-fresh-hide" style="width:auto">Я сохранил</button>
+      </div></div>` : ''}
+    ${list.length ? `<div class="conn-list">${list.map((c) => {
+      const p = cat.catalog.find((x) => x.id === c.preset) || {};
+      const op = (st.open || {})[c.id];
+      const ex = (st.extra || {})[c.id];
+      return `<div class="conn-item">
+        <div class="conn-top"><div><b>${esc(c.name)}</b> <span class="small muted">${esc(p.catName || '')}</span>
+          <div class="small ${c.active ? 'muted' : ''}" ${c.active ? '' : 'style="color:var(--danger)"'}>${c.active ? 'Работает' : `Выключен${c.disabledReason ? ` — ${esc(c.disabledReason)}` : ''}`}
+          ${c.url ? ` · отправка: ${c.lastStatus ? `ответ ${esc(String(c.lastStatus))}` : 'ещё не было'}` : ''}${c.accepts.length ? ` · приём: ${c.lastInboundAt ? new Date(c.lastInboundAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'ещё не было'}` : ''}</div>
+          ${c.events.length ? `<div class="small muted">Отправляет: ${c.events.map((e) => esc(evName(e))).join(', ')}</div>` : ''}
+          ${c.accepts.length ? `<div class="small muted">Принимает: ${c.accepts.map((k) => esc(cat.kinds[k] || k)).join(', ')} · адрес ${esc(c.inbound)}</div>` : ''}</div></div>
+        <div class="row conn-actions">
+          ${c.url ? `<button class="btn btn-ghost f-conn-test" data-id="${esc(c.id)}">Проверить</button>` : ''}
+          ${c.accepts.includes('skud') ? `<button class="btn btn-ghost f-conn-access" data-id="${esc(c.id)}">Проходы и карты</button>` : ''}
+          ${c.accepts.includes('pms') ? `<button class="btn btn-ghost f-conn-rooms" data-id="${esc(c.id)}">Номера</button>` : ''}
+          ${c.accepts.length ? `<button class="btn btn-ghost f-conn-rotate" data-id="${esc(c.id)}">Новый адрес приёма</button>` : ''}
+          <button class="btn btn-ghost f-conn-toggle" data-id="${esc(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Выключить' : 'Включить'}</button>
+          <button class="btn btn-ghost f-conn-del" data-id="${esc(c.id)}" style="color:var(--danger)">Удалить</button>
+        </div>
+        ${op === 'access' && ex ? `<div class="conn-extra">
+          ${ex.unknown && ex.unknown.length ? `<div class="small"><b>Новые карты</b> — укажите, чья карта:</div>${ex.unknown.map((u) => `<div class="row conn-map"><span class="small">Карта …${esc(u.codeTail)}</span><select class="f-conn-map" data-id="${esc(c.id)}" data-code="${esc(u.codeHash)}">${empOpts('')}</select></div>`).join('')}` : '<div class="small muted">Все карты сопоставлены.</div>'}
+          <div class="small" style="margin-top:8px"><b>Последние проходы</b></div>
+          ${(ex.events || []).slice(0, 30).map((e) => `<div class="small conn-row"><span>${new Date(e.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span><span>${e.dir === 'in' ? 'вход' : e.dir === 'out' ? 'выход' : 'проход'}</span><span>${e.employeeId ? esc(nameOf(employees.find((x) => x.id === e.employeeId) || { id: e.employeeId })) : `карта …${esc(e.codeTail)}`}</span>${e.door ? `<span class="muted">${esc(e.door)}</span>` : ''}</div>`).join('') || '<div class="small muted">Проходов пока не было.</div>'}
+        </div>` : ''}
+        ${op === 'rooms' && ex ? `<div class="conn-extra">${(ex.rooms || []).map((r) => `<div class="small conn-row"><span>Номер ${esc(r.room)}</span><span>${r.occupied ? `занят${r.checkout ? ` до ${esc(r.checkout.split('-').reverse().join('.'))}` : ''}` : 'свободен'}</span></div>`).join('') || '<div class="small muted">Отель пока не присылал заезды.</div>'}
+          <p class="small muted">Начисления ресторана на номер отель забирает сам: GET адрес_приёма/charges?room=214 — чеки столов «Номер 214».</p></div>` : ''}
+      </div>`;
+    }).join('')}</div>` : ''}
+    ${form && preset ? `<div class="card conn-form">
+      <b>${esc(preset.name)}</b> <span class="small muted">${esc(preset.catName)}</span>
+      <p class="small muted" style="margin:6px 0">${esc(preset.tip)}</p>
+      ${preset.mode === 'api' ? `<p class="small">Эта система сама читает данные: создайте ключ в «Открытом API» выше и укажите его в ней. Адреса — /api/v1/sales, /shifts, /stock, /accounting, /ledger.</p>` : `
+      <label class="small">Название<input id="f-conn-name" maxlength="60" value="${esc(form.name || preset.name)}"></label>
+      ${preset.mode === 'out' || preset.mode === 'both' ? `
+        <label class="small">Куда отправлять (адрес из кабинета системы)${preset.mode === 'both' ? ' — можно оставить пустым' : ''}<input id="f-conn-url" maxlength="500" inputmode="url" placeholder="https://…" value="${esc(form.url || '')}"></label>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <label class="small">Авторизация<select id="f-conn-auth">${Object.entries(authLabel).map(([k, l]) => `<option value="${k}"${(form.auth || preset.auth) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="small">Заголовок ключа<input id="f-conn-header" maxlength="40" placeholder="X-Api-Key" value="${esc(form.header || '')}" style="width:140px"></label>
+        </div>
+        <label class="small">Ключ / токен системы (хранится зашифрованным)<input id="f-conn-cred" maxlength="500" autocomplete="off" placeholder="вставьте ключ из кабинета системы"></label>
+        <div class="small" style="margin-top:6px">События:</div>
+        <div class="conn-events">${Object.entries(cat.events).map(([k, l]) => `<label class="small"><input type="checkbox" class="f-conn-ev" value="${esc(k)}"${(form.events || preset.events).includes(k) ? ' checked' : ''} style="width:auto"> ${esc(l)}</label>`).join('')}</div>
+        <details><summary class="small">Свой формат тела запроса (по документации системы)</summary>
+          <textarea id="f-conn-tpl" rows="5" maxlength="8000" placeholder='{"amount": {{data.paid}}, "comment": "Чек {{data.id}}", "date": "{{createdAt}}"}'>${esc(form.template || '')}</textarea>
+          <p class="small muted">Метки: {{type}}, {{createdAt}}, {{data.paid}}, {{data.room}}, {{data.revenue}}, {{data.pnl.net}}… Пусто — отправим событие ZalPOS как есть.</p></details>` : ''}
+      ${preset.accepts.length ? `<div class="small" style="margin-top:6px">Принимать: ${preset.accepts.map((k) => esc(cat.kinds[k])).join(', ')}. Адрес и секрет приёма появятся после сохранения.</div>` : ''}
+      <div class="row" style="gap:8px;margin-top:8px"><button class="btn btn-primary" id="f-conn-save" style="width:auto">Подключить</button><button class="btn btn-ghost" id="f-conn-cancel" style="width:auto">Отмена</button></div>`}
+    </div>` : `
+    ${list.length < (cat.max || 10) ? `<div class="row conn-filter">
+      <input id="f-conn-q" placeholder="Найти систему: Bnovo, PERCo, ПланФакт…" value="${esc(st.q || '')}">
+      <select id="f-conn-cat"><option value="">Все категории</option>${Object.entries(cat.categories).map(([k, l]) => `<option value="${k}"${st.cat === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    </div>
+    <div class="conn-presets">${presets.map((p) => `<button type="button" class="conn-preset f-conn-pick" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><span class="small muted">${esc(p.catName)}</span></button>`).join('') || '<div class="small muted">Ничего не нашлось — выберите «Свой сервер» или Albato.</div>'}</div>
+    <p class="small muted">${fmtInt(cat.catalog.length)} готовых шаблонов. Поля API у систем разные — при подключении сверьте их с документацией системы (формат тела можно поправить).</p>`
+    : `<p class="small muted">Не больше ${cat.max} коннекторов — удалите ненужный.</p>`}`}
+    <div id="f-conn-msg" class="small" style="margin-top:8px"></div>`;
+}
+
+function bindConnBox(tenantId, redraw) {
+  const st = connState.get(tenantId) || {};
+  connState.set(tenantId, st);
+  const msg = (t, bad) => { const el = $('f-conn-msg'); if (el) { el.textContent = t; el.style.color = bad ? 'var(--danger)' : ''; } };
+  const load = async () => {
+    try {
+      const [c, l] = await Promise.all([callSaasGateway('connectors', { tenantId, action: 'catalog' }), callSaasGateway('connectors', { tenantId, action: 'list' })]);
+      st.catalog = c.data;
+      st.list = l.data.connectors;
+      st.error = '';
+    } catch (e) {
+      st.error = e.message || 'Не удалось загрузить коннекторы';
+    }
+    redraw();
+  };
+  if (!st.catalog && !st.loading) { st.loading = true; load().finally(() => { st.loading = false; }); return; }
+  if ($('f-conn-retry')) $('f-conn-retry').onclick = () => { st.error = ''; redraw(); load(); };
+  const act = async (body, okText) => {
+    try {
+      const r = await callSaasGateway('connectors', { tenantId, ...body });
+      if (r.data.connectors) st.list = r.data.connectors;
+      if (okText) toast(okText);
+      redraw();
+      return r.data;
+    } catch (e) {
+      msg(e.message || 'Не получилось', true);
+      return null;
+    }
+  };
+  if ($('f-conn-q')) $('f-conn-q').oninput = (e) => { st.q = e.target.value; clearTimeout(st.qt); st.qt = setTimeout(() => { redraw(); const el = $('f-conn-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); };
+  if ($('f-conn-cat')) $('f-conn-cat').onchange = (e) => { st.cat = e.target.value; redraw(); };
+  document.querySelectorAll('.f-conn-pick').forEach((b) => { b.onclick = () => { st.form = { preset: b.dataset.id }; redraw(); }; });
+  if ($('f-conn-cancel')) $('f-conn-cancel').onclick = () => { st.form = null; redraw(); };
+  if ($('f-conn-save')) $('f-conn-save').onclick = async () => {
+    const preset = st.form.preset;
+    const config = { name: $('f-conn-name')?.value || '' };
+    if ($('f-conn-url')) {
+      Object.assign(config, {
+        url: $('f-conn-url').value.trim(), auth: $('f-conn-auth').value, header: $('f-conn-header').value.trim(),
+        credential: $('f-conn-cred').value.trim(), events: [...document.querySelectorAll('.f-conn-ev:checked')].map((x) => x.value),
+        template: $('f-conn-tpl') ? $('f-conn-tpl').value : '',
+      });
+      st.form = { ...st.form, ...config, credential: '' };
+    }
+    const r = await act({ action: 'create', preset, config }, 'Коннектор подключён');
+    if (r) { st.form = null; st.fresh = { inbound: r.inbound, signingSecret: r.signingSecret }; redraw(); }
+  };
+  if ($('f-conn-fresh-hide')) $('f-conn-fresh-hide').onclick = () => { st.fresh = null; redraw(); };
+  if ($('f-conn-copy-url')) $('f-conn-copy-url').onclick = () => copyToClipboard(st.fresh?.inbound?.url || '');
+  if ($('f-conn-copy-sec')) $('f-conn-copy-sec').onclick = () => copyToClipboard(st.fresh?.inbound?.secret || '');
+  if ($('f-conn-copy-sign')) $('f-conn-copy-sign').onclick = () => copyToClipboard(st.fresh?.signingSecret || '');
+  document.querySelectorAll('.f-conn-test').forEach((b) => {
+    b.onclick = async () => {
+      const r = await act({ action: 'test', id: b.dataset.id });
+      if (r) msg(r.ok ? 'Связь есть: система ответила.' : `Система не ответила как надо: ${r.result?.status || r.result?.error || 'нет ответа'}`, !r.ok);
+    };
+  });
+  document.querySelectorAll('.f-conn-toggle').forEach((b) => { b.onclick = () => act({ action: 'update', id: b.dataset.id, active: b.dataset.on === '1' }, b.dataset.on === '1' ? 'Включён' : 'Выключен'); });
+  document.querySelectorAll('.f-conn-del').forEach((b) => {
+    b.onclick = async () => { if (await uiConfirm('Удалить коннектор? Адрес приёма перестанет работать.', { ok: 'Удалить', danger: true })) act({ action: 'delete', id: b.dataset.id }, 'Удалён'); };
+  });
+  document.querySelectorAll('.f-conn-rotate').forEach((b) => {
+    b.onclick = async () => {
+      if (!(await uiConfirm('Выдать новый адрес и секрет приёма? Старые сразу перестанут работать.', { ok: 'Выдать новый' }))) return;
+      const r = await act({ action: 'rotate', id: b.dataset.id });
+      if (r) { st.fresh = { inbound: r.inbound }; redraw(); }
+    };
+  });
+  const openExtra = async (id, kind) => {
+    st.open = { ...(st.open || {}) };
+    if (st.open[id] === kind) { delete st.open[id]; redraw(); return; }
+    st.open[id] = kind;
+    const r = await act({ action: kind, id });
+    if (r) { st.extra = { ...(st.extra || {}), [id]: r }; redraw(); }
+  };
+  document.querySelectorAll('.f-conn-access').forEach((b) => { b.onclick = () => openExtra(b.dataset.id, 'access'); });
+  document.querySelectorAll('.f-conn-rooms').forEach((b) => { b.onclick = () => openExtra(b.dataset.id, 'rooms'); });
+  document.querySelectorAll('.f-conn-map').forEach((s) => {
+    s.onchange = async () => {
+      const r = await act({ action: 'map', id: s.dataset.id, codeHash: s.dataset.code, employeeId: s.value }, 'Карта привязана');
+      if (r) { const x = await act({ action: 'access', id: s.dataset.id }); if (x) { st.extra = { ...(st.extra || {}), [s.dataset.id]: x }; redraw(); } }
+    };
+  });
 }

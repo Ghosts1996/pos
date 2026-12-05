@@ -76,6 +76,8 @@ const { createEdo } = require("./edo");
 const { createOnec } = require("./onec");
 const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
+const { createLedger } = require("./ledger");
+const { createConnectors } = require("./connectors");
 const { createAntifraud } = require("./antifraud");
 const { createVision, cleanVisionCameras, VISION_SCHEMA, signSvg, signHtml } = require("./vision");
 const { createAdvisor } = require("./advisor");
@@ -11273,6 +11275,7 @@ const partners = createPartners({
 // только чтение (меню, стоп-лист, чеки, Z-отчёты, склад) без ПДн.
 const openApi = createOpenApi({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, writeAuditLog, clientIp,
+  ledgerReport: (tid, from, to) => ledger.report(tid, from, to),
 });
 
 // Вебхуки заведения: события (чек закрыт, смена, бронь, доставка, стоп-лист,
@@ -11281,6 +11284,9 @@ const webhooks = createWebhooks({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, writeAuditLog,
   secretKey: tgSecretKey, encrypt: tgEncrypt, decrypt: tgDecrypt,
   ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
+  // Коннекторы получают те же события и просят следить за своими точками.
+  onEvent: (tid, ev) => connectors && connectors.onEvent(tid, ev),
+  extraTenants: () => (connectors ? connectors.extraTenants() : []),
 });
 
 // Отзывы гостей: сводка и ссылки на Яндекс Карты/2ГИС для кабинета (reviews.js).
@@ -11410,6 +11416,29 @@ const accountingMail = createAccountingMail({
 
 // «Прибыль и деньги»: P&L, ДДС и платёжный календарь (finance.js).
 const finance = createFinance({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
+// Бухгалтерия: план счетов, проводки из данных кассы, ОСВ, баланс, P&L, деньги (ledger.js).
+const ledger = createLedger({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, requireChainRole, finance });
+// Коннекторы: отели (PMS), СКУД, бюджетирование, бухгалтерия, CRM, Albato/ApiX-Drive (connectors.js).
+// eslint-disable-next-line no-var
+var connectors = createConnectors({
+  db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, writeAuditLog,
+  encrypt: (v) => tgEncrypt(tgSecretKey(), v), decrypt: (v) => tgDecrypt(tgSecretKey(), v),
+  ownerAlert: (tid, text) => telegram.ownerAlert(tid, text), webhooks, ledger,
+  dailySummary: async (tid, ymd, tz) => {
+    const { collect, accountingExport } = require("./accounting-mail");
+    const { midnightIn } = require("./open-api");
+    const from = midnightIn(tz, ymd);
+    const to = from + 86400e3;
+    const X = await accountingExport();
+    const { data, excludeTobacco } = await collect(db, admin, tid, from, to);
+    const ses = data.sessions.filter((s) => !s.closedWithoutPayment && s.training !== true);
+    const n = (v) => Number(v) || 0;
+    const sum = (f) => Math.round(ses.reduce((a, s) => a + n(s[f]), 0) * 100) / 100;
+    const revenue = Math.round(ses.reduce((a, s) => a + X.checkTotal(s, excludeTobacco, X.BILL_TOBACCO_RE), 0) * 100) / 100;
+    const refunds = Math.round(data.refunds.filter((s) => s.training !== true).reduce((a, s) => a + X.checkTotal(s, excludeTobacco, X.BILL_TOBACCO_RE), 0) * 100) / 100;
+    return { revenue, refunds, checks: ses.length, payments: { cash: sum("paymentCash"), card: Math.round((sum("paymentCard") + sum("paymentTerminal")) * 100) / 100, online: sum("paymentOnline"), aggregator: sum("paymentAggregator"), comp: sum("paymentComp"), deposit: sum("paymentDeposit"), debt: sum("paymentDebt") } };
+  },
+});
 
 // «Что сделать сегодня»: советы в «Обзоре» с кнопкой «Сделать» — по цифрам
 // фудкоста, продаж, склада, антифрода, долгов и отзывов, без ИИ (advisor.js).
@@ -11759,6 +11788,8 @@ const ROUTES = {
   "/onec": (req, res) => onec.handle(req, res),
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
   "/finance": (req, res) => finance.handle(req, res),
+  "/ledger": (req, res) => ledger.handle(req, res),
+  "/connectors": (req, res) => connectors.handle(req, res),
   "/antifraud": (req, res) => antifraud.handle(req, res),
   "/vision": (req, res) => vision.handle(req, res),
   "/advisor": (req, res) => advisor.handle(req, res),
@@ -11985,6 +12016,11 @@ const server = http.createServer((req, res) => {
     if (req.method !== "POST") return sendJson(res, 405, { error: "Только POST" });
     return runHandler((rq, rs) => vision.handleInbound(rq, rs, urlPath.slice("/api/v1/vision/inbound/".length)), req, res);
   }
+  // Коннекторы: приём данных внешних систем (СКУД, отели, бюджетирование) по секретному адресу.
+  if (urlPath.startsWith("/api/v1/connect/")) {
+    if (req.method !== "POST" && req.method !== "GET") return sendJson(res, 405, { error: "Только GET или POST" });
+    return runHandler((rq, rs) => connectors.handleInbound(rq, rs, urlPath.slice("/api/v1/connect/".length)), req, res);
+  }
   // Открытый API заведения: GET по ключу заведения, см. open-api.js.
   if (urlPath === "/api/v1" || urlPath.startsWith("/api/v1/")) {
     return runHandler((rq, rs) => openApi.handleApi(rq, rs, urlPath), req, res);
@@ -12072,6 +12108,10 @@ if (require.main === module) {
 if (process.env.PORT !== "8099") {
   telegram.start();
   webhooks.start();
+  connectors.start();
+  // Итоги дня и месяца для бюджетирования — раз в час проверяем, не пора ли.
+  setTimeout(() => connectors.tick(), 11 * 60 * 1000).unref();
+  setInterval(() => connectors.tick(), 60 * 60 * 1000).unref();
   guestPay.startSweeper();
   guestDelivery.startFeeWatcher();
   courier.start();

@@ -1649,7 +1649,37 @@ Z.visionFeed = () => web('Команда', `<h3>Антифрод и видеок
   <div class="gx-hide" data-mark="watch" style="font-size:13px;margin-top:6px">Касса 1 · запись с 21:13:53 — открывается в вашем облаке</div>
   <div class="gx-hide" data-mark="rev" style="font-size:13px;margin-top:4px">${N.ok('Проверено: гость отказался')}</div>`)}`, {});
 
+// Бухгалтерия (ledger.js): ОСВ, баланс, ручная проводка.
+Z.ledger = () => web('Обзор', `<h3>Бухгалтерия</h3>${N.card('Декабрь 2026', `
+  ${Z.row('Выручка', 'Дт 50, 57, 62 — Кт 90.01', '1 245 300,00')}
+  ${Z.row('Чистая прибыль', 'после закрытия месяца: 90 → 99', N.ok('312 840,00'))}
+  ${Z.row('Баланс', 'актив = пассив', '2 118 400,00')}
+  <div style="margin-top:6px">${wBtn('Оборотно-сальдовая ведомость', { ghost: true, tap: 'osv' })}</div>
+  <div class="gx-hide" data-mark="osv" style="font-size:13px;margin-top:6px">50 Касса · оборот Дт 412 000 · Кт 398 500<br>60 Поставщики · сальдо Кт 84 200<br>90.01 Выручка · оборот Кт 1 245 300</div>`)}
+  ${N.card('Ручная проводка', `${Z.row('Дт 60 — Кт 51', 'Оплата поставщику по счёту 15', '84 200,00')}
+  <div style="margin-top:6px">${wBtn('Провести', { tap: 'add' })}<span class="gx-hide" data-mark="add" style="margin-left:10px;font-size:13px">${N.ok('Проводка добавлена')}</span></div>`)}`, {});
+// Коннекторы (connectors.js): отель, СКУД, бюджетирование.
+Z.connectors = () => web('Настройки', `<h3>Коннекторы</h3>${N.card('Подключить систему', `
+  ${Z.row('Bnovo', 'Отели (PMS) · чеки «Номер 214» на номер', wBtn('Подключить', { ghost: true, tap: 'pms' }))}
+  ${Z.row('PERCo', 'СКУД · проходы по картам', wBtn('Подключить', { ghost: true, tap: 'skud' }))}
+  ${Z.row('ПланФакт', 'Бюджетирование · итоги дня и месяца', wBtn('Подключить', { ghost: true, tap: 'bud' }))}
+  <div class="gx-hide" data-mark="pms" style="font-size:13px;margin-top:6px">${N.ok('Адрес и секрет приёма — показаны один раз')}</div>
+  <div class="gx-hide" data-mark="skud" style="font-size:13px;margin-top:4px">Карта …7788 — ${N.ok('Иван, бармен')}</div>
+  <div class="gx-hide" data-mark="bud" style="font-size:13px;margin-top:4px">${N.ok('Отправлено: итоги дня 05.12 · ответ 200')}</div>`)}`, {});
+
 export const SCENES = {
+  ledger: {
+    label: 'Бухгалтерия: проводки, ОСВ, баланс', device: 'web',
+    frames: [
+      { screen: Z.ledger(), cap: '«Обзор» → «Бухгалтерия»: проводки собираются сами из кассы и склада, месяц закрывается сам.', acts: [{ tap: 'osv', mark: 'osv' }, { wait: 900 }, { tap: 'add', mark: 'add' }, { wait: 900 }] },
+    ],
+  },
+  connectors: {
+    label: 'Коннекторы: отель, СКУД, бюджетирование', device: 'web',
+    frames: [
+      { screen: Z.connectors(), cap: '«Настройки» → «Коннекторы»: выбрали систему — получили адрес и секрет. Сотни других сервисов — через Albato и ApiX-Drive.', acts: [{ tap: 'pms', mark: 'pms' }, { wait: 700 }, { tap: 'skud', mark: 'skud' }, { wait: 700 }, { tap: 'bud', mark: 'bud' }, { wait: 900 }] },
+    ],
+  },
   vision: {
     label: 'Видеоконтроль кассы', device: 'web',
     frames: [

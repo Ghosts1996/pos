@@ -3127,3 +3127,39 @@ body.su-open { overflow: hidden; }
 .l-useful-card p { margin: 0; color: var(--muted); line-height: 1.5; flex: 1; }
 .l-useful-tag { align-self: flex-start; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); border: 1px solid var(--copper-line, var(--border)); border-radius: 999px; padding: 2px 10px; }
 @media (max-width: 760px) { .l-useful { grid-template-columns: 1fr; } }
+
+/* ---- Бухгалтерия и коннекторы (05.12.2026) */
+.led-card .led-pick { flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.led-card .led-pick label { display: flex; flex-direction: column; gap: 2px; }
+.led-card .led-table th, .led-card .led-table td { white-space: nowrap; font-size: .92rem; }
+.led-card .led-table td:nth-child(5) { white-space: normal; min-width: 180px; }
+.led-card .led-osv td:nth-child(2) { white-space: normal; min-width: 160px; }
+.led-card .led-bal { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 8px 0; }
+.led-card .led-line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.led-card .led-line.fin-total { border-bottom: 0; font-weight: 600; }
+.led-card .led-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 8px 0; }
+.led-card .led-form label { display: flex; flex-direction: column; gap: 2px; }
+.led-card .led-form .led-wide { grid-column: 1 / -1; }
+.led-card textarea { width: 100%; font-family: inherit; }
+.led-src { display: inline-block; font-size: .72rem; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.led-src-manual, .led-src-connector { color: var(--accent); border-color: var(--accent); }
+.conn-list { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 12px; }
+.conn-item { border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
+.conn-actions { gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.conn-actions .btn { width: auto; padding: 0 12px; min-height: 40px; }
+.conn-extra { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.conn-row { display: flex; gap: 12px; flex-wrap: wrap; padding: 3px 0; }
+.conn-map { gap: 8px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.conn-map select { max-width: 240px; }
+.conn-filter { gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.conn-filter input { flex: 1 1 220px; }
+.conn-filter select { flex: 0 1 260px; }
+.conn-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; max-height: 360px; overflow: auto; padding: 2px; }
+.conn-preset { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface, transparent); color: inherit; cursor: pointer; min-height: 44px; font: inherit; }
+.conn-preset:hover, .conn-preset:focus-visible { border-color: var(--accent); }
+.conn-form { margin: 8px 0; }
+.conn-form label { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
+.conn-form textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
+.conn-events { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 2px 12px; }
+.conn-events label { flex-direction: row !important; align-items: flex-start; gap: 6px !important; }
+.conn-code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; word-break: break-all; padding: 2px 6px; border-radius: 6px; background: var(--surface-2, rgba(0,0,0,.05)); }
