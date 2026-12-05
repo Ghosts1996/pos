@@ -30,18 +30,46 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(Number(v)
  *  commissionPct — комиссия агрегатора, %;
  *  sharePct — какая доля этих заказов перейдёт в свою доставку и QR, %.
  */
+/** Сетевые тарифы в продаже, от дешёвого к дорогому. */
+export function chainPlans(plans) {
+  return (plans || [])
+    .filter((p) => p && p.archived !== true && p.isChainPlan && Number(p.priceRub) > 0)
+    .sort((a, b) => Number(a.priceRub) - Number(b.priceRub));
+}
+
+/**
+ * Тариф и цена в месяц на [points] заведений по [tills] касс на точке:
+ * одно заведение — тариф по кассам, несколько — самый дешёвый сетевой, где
+ * хватает касс на точке: первая точка + каждая следующая по своей цене.
+ */
+export function planForVenues(plans, points, tills) {
+  const n = Math.max(1, Math.floor(Number(points) || 1));
+  const t = Math.max(1, Math.floor(Number(tills) || 1));
+  if (n === 1) {
+    const plan = planForTills(plans, t);
+    return { plan, monthly: plan ? Number(plan.priceRub) : 0 };
+  }
+  const list = chainPlans(plans);
+  const plan = list.find((p) => !Number(p.maxDevices) || Number(p.maxDevices) >= t) || list[list.length - 1] || null;
+  if (!plan) return { plan: null, monthly: 0 };
+  const first = Number(plan.priceRub) || 0;
+  const next = Number(plan.priceRubAdditional) || first;
+  return { plan, monthly: first + next * (n - 1) };
+}
+
 export function savingsEstimate(input, plans) {
   const tills = clamp(input.tills, 1, 50);
-  const currentMonthly = clamp(input.currentMonthly, 0, 10_000_000);
+  const points = Math.floor(clamp(input.points == null ? 1 : input.points, 1, 50));
+  // currentMonthly — сколько платите сейчас за одну точку; на сеть — × точек.
+  const currentMonthly = clamp(input.currentMonthly, 0, 10_000_000) * points;
   const deliveryMonthly = clamp(input.deliveryMonthly, 0, 1_000_000_000);
   const commissionPct = clamp(input.commissionPct, 0, 60);
   const sharePct = clamp(input.sharePct, 0, 100);
-  const plan = planForTills(plans, tills);
-  const ourMonthly = plan ? Number(plan.priceRub) : 0;
+  const { plan, monthly: ourMonthly } = planForVenues(plans, points, tills);
   const subscription = Math.round((currentMonthly - ourMonthly) * 12);
   const commission = Math.round(deliveryMonthly * (commissionPct / 100) * (sharePct / 100) * 12);
   return {
-    plan, tills, ourMonthly,
+    plan, tills, points, ourMonthly,
     subscriptionYear: subscription, // может быть отрицательной: сейчас платите меньше
     commissionYear: commission,
     totalYear: subscription + commission,

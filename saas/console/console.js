@@ -3606,6 +3606,14 @@ function fmtDateTime(ts) {
 const GRACE_PERIOD_DAYS = 10;
 
 /// «1 день», «2 дня», «5 дней».
+function pluralPoints(n) {
+  const last = n % 10;
+  const teen = n % 100 >= 11 && n % 100 <= 14;
+  if (!teen && last === 1) return 'точка';
+  if (!teen && last >= 2 && last <= 4) return 'точки';
+  return 'точек';
+}
+
 function pluralDays(n) {
   const last = n % 10;
   const teen = n % 100 >= 11 && n % 100 <= 14;
@@ -5204,6 +5212,8 @@ function renderLandingFacts(plans, recommendedId, chainPlans) {
   const cheapest = plans[0];
   const trials = plans.map((p) => Number(p.trialDays) || 7);
   // «Попробовать 7 дней бесплатно» — только если пробный срок у всех тарифов один.
+  const heroFrom = $('hero-from');
+  if (heroFrom && cheapest && Number(cheapest.priceRub) > 0) heroFrom.textContent = rub(Number(cheapest.priceRub));
   const heroTrial = $('hero-trial');
   if (heroTrial && trials.length) {
     const one = new Set(trials).size === 1;
@@ -5327,6 +5337,96 @@ function centerSwipeCard(box, card) {
 // чек оплачен, выручка в телефоне владельца выросла, через пару секунд —
 // следующий гость. Разметка — в шаблоне (её копирует пререндер), здесь —
 // только поведение.
+// Первый экран: один мокап, три вкладки — «Касса и зал», «Гость · Стол 3»
+// (меню гостя: «+» → «− 1 +», итог в кнопке «Перейти к чеку», вызовы,
+// трекер заказа) и «Прибыль и склад». Телефон владельца и подсказки — только
+// у кассы.
+function bindHeroTabs() {
+  const stage = document.querySelector('#screen .hero-stage');
+  if (!stage || stage.dataset.tabsBound) return;
+  stage.dataset.tabsBound = '1';
+  const tabs = [...stage.querySelectorAll('[data-hs-tab]')];
+  const show = (id) => {
+    stage.dataset.tab = id;
+    tabs.forEach((t) => { const on = t.dataset.hsTab === id; t.classList.toggle('on', on); t.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    stage.querySelector('.hs-pos').hidden = id !== 'pos';
+    stage.querySelectorAll('[data-hs-panel]').forEach((p) => { p.hidden = p.dataset.hsPanel !== id; });
+  };
+  tabs.forEach((t) => { t.onclick = () => show(t.dataset.hsTab); });
+  const app = stage.querySelector('.hg-app');
+  if (!app) return;
+  const cart = new Map();
+  const go = app.querySelector('.hg-go');
+  const money = (n) => `${Math.round(n).toLocaleString('ru-RU')}\u00a0₽`;
+  const paint = () => {
+    let n = 0;
+    let sum = 0;
+    app.querySelectorAll('.hg-buy').forEach((b) => {
+      const q = cart.get(b.dataset.hgId) || 0;
+      n += q;
+      sum += q * Number(b.dataset.hgPrice);
+      const price = money(Number(b.dataset.hgPrice));
+      b.innerHTML = q ? `<button type="button" class="hg-step" data-d="-1" aria-label="Убрать одну">−</button><b>${q}</b><button type="button" class="hg-step" data-d="1" aria-label="Добавить ещё">+</button>`
+        : `<em>${price}</em><button type="button" class="hg-plus" aria-label="Добавить">+</button>`;
+      b.classList.toggle('on', q > 0);
+    });
+    app.querySelector('.hg-n').textContent = String(n);
+    app.querySelector('.hg-sum').textContent = money(sum);
+    go.disabled = n === 0;
+  };
+  app.addEventListener('click', (e) => {
+    const step = e.target.closest('.hg-plus, .hg-step');
+    if (step) {
+      const id = step.closest('.hg-buy').dataset.hgId;
+      cart.set(id, Math.max(0, (cart.get(id) || 0) + (step.classList.contains('hg-plus') ? 1 : Number(step.dataset.d))));
+      paint();
+      return;
+    }
+    const cat = e.target.closest('[data-hg-show]');
+    if (cat) {
+      app.querySelectorAll('[data-hg-show]').forEach((c) => c.classList.toggle('on', c === cat));
+      let shown = 0;
+      app.querySelectorAll('.hg-card').forEach((c) => {
+        const on = c.dataset.hgCat.split(' ').includes(cat.dataset.hgShow);
+        c.hidden = !on;
+        if (on) shown += 1;
+      });
+      app.querySelector('.hg-empty').hidden = shown > 0;
+      return;
+    }
+    const call = e.target.closest('[data-hg-call]');
+    if (call && !call.classList.contains('done')) {
+      const was = call.textContent;
+      call.classList.add('done');
+      call.textContent = call.dataset.hgCall;
+      setTimeout(() => { call.classList.remove('done'); call.textContent = was; }, 2600);
+      return;
+    }
+    if (e.target.closest('.hg-go') && !go.disabled) {
+      const track = app.querySelector('.hg-track');
+      const steps = [...track.children];
+      track.hidden = false;
+      go.disabled = true;
+      go.textContent = 'Заказ отправлен на кухню';
+      steps.forEach((x, i) => x.classList.toggle('on', i === 0));
+      [1, 2].forEach((i) => setTimeout(() => steps.forEach((x, k) => x.classList.toggle('on', k <= i)), i * 1400));
+      setTimeout(() => { cart.clear(); track.hidden = true; go.innerHTML = 'Перейти к&nbsp;чеку · <span class="hg-n">0</span> поз. · <b class="hg-sum">0&nbsp;₽</b>'; paint(); }, 5200);
+    }
+  });
+}
+
+// «Всё работает в одном окне»: четыре вкладки вместо полотна карточек.
+function bindFeatureTabs() {
+  const box = document.querySelector('#screen #landing-ftabs');
+  if (!box) return;
+  box.querySelectorAll('[data-ft]').forEach((t) => {
+    t.onclick = () => {
+      box.querySelectorAll('[data-ft]').forEach((x) => { const on = x === t; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false'); });
+      box.querySelectorAll('[data-ft-panel]').forEach((p) => { p.hidden = p.dataset.ftPanel !== t.dataset.ft; });
+    };
+  });
+}
+
 function bindHeroPos() {
   const root = document.querySelector('.hs-pos');
   if (!root || root.dataset.bound) return;
@@ -5407,7 +5507,7 @@ function screenLanding() {
   // Тёмно-синяя тема только у лендинга, кабинет остаётся в своей.
   screenEl().classList.add('landing');
 
-  const LANDING_FAQ_PREVIEW = [FAQ_ITEMS[11], FAQ_ITEMS[19], FAQ_ITEMS[16], FAQ_ITEMS[17], FAQ_ITEMS[18], FAQ_ITEMS[12], FAQ_ITEMS[13], FAQ_ITEMS[14], FAQ_ITEMS[15], FAQ_ITEMS[0], FAQ_ITEMS[4], FAQ_ITEMS[8]];
+  const LANDING_FAQ_PREVIEW = [FAQ_ITEMS[19], FAQ_ITEMS[11], FAQ_ITEMS[16], FAQ_ITEMS[18], FAQ_ITEMS[4]];
 
   screenEl().innerHTML = `
     <nav class="landing-nav">
@@ -5415,10 +5515,9 @@ function screenLanding() {
         <a class="landing-logo" href="#/" aria-label="ZalPOS, на главную"><img class="landing-logo-icon" src="/icon-192.png" alt="" width="30" height="30">Zal<span>POS</span></a>
         <div class="landing-nav-links">
           <button type="button" data-scroll="landing-features">Возможности</button>
-          <button type="button" data-scroll="landing-compare">Сравнение</button>
-          <button type="button" data-scroll="landing-delivery" class="nav-wide">Доставка</button>
+          <button type="button" data-scroll="landing-calc">Калькулятор</button>
           <button type="button" data-scroll="landing-pricing">Тарифы</button>
-          <button type="button" data-scroll="landing-demo" class="nav-wide">Демо</button>
+          <button type="button" data-scroll="landing-showcase" class="nav-wide">Демо</button>
           <a href="#/guide" class="nav-wide">Обзор</a>
           <a href="/blog/">Блог</a>
           <button type="button" data-scroll="landing-faq">Вопросы</button>
@@ -5435,23 +5534,29 @@ function screenLanding() {
     <section class="landing-section landing-hero-section">
       <div class="landing-inner landing-hero-grid">
         <div class="landing-hero-copy">
-          <p class="hero-eyebrow"><i aria-hidden="true"></i>Для ресторанов, кафе, баров и&nbsp;лаунжей</p>
-          <h1>Касса, в&nbsp;которой персонал <em>разберётся за&nbsp;вечер</em></h1>
-          <p class="landing-hero-lede">Зал, кухня, склад, своя доставка и&nbsp;приложение гостя&nbsp;— одной подпиской на&nbsp;планшете,
-          который у&nbsp;вас уже есть. Процент с&nbsp;продаж не&nbsp;берём.</p>
+          <p class="hero-eyebrow"><i aria-hidden="true"></i>Для ресторанов, кафе, баров, лаунжей и&nbsp;доставки</p>
+          <h1>Учёт ресторана, который запускается <em>за&nbsp;вечер</em> и&nbsp;стоит от&nbsp;<span id="hero-from">1&nbsp;790&nbsp;₽</span></h1>
+          <p class="landing-hero-lede">Касса, глубокий склад, P&amp;L, доставка и&nbsp;приложение гостя&nbsp;— в&nbsp;одной подписке.
+          Без платных модулей, серверов и&nbsp;интеграторов.</p>
           <div class="landing-hero-actions">
             <button class="btn btn-primary btn-lg" id="f-landing-hero-cta"><span>Попробовать<span id="hero-trial"> 7&nbsp;дней</span> бесплатно</span></button>
-            <button class="btn btn-ghost btn-lg" type="button" id="f-landing-hero-demo">${LI.play}<span>Демо прямо на&nbsp;сайте</span></button>
+            <button class="btn btn-ghost btn-lg" type="button" id="f-landing-hero-demo">${LI.play}<span>Потыкать живое демо</span></button>
           </div>
+          <p class="hero-micro">Работает на&nbsp;планшете Android или моноблоке с&nbsp;Windows, которые уже есть в&nbsp;заведении.</p>
           <ul class="hero-trust">
             <li>${LI.check}<span>Без карты и&nbsp;звонка менеджера</span></li>
-            <li>${LI.check}<span>Меню и&nbsp;склад перенесём бесплатно</span></li>
+            <li>${LI.check}<span>Перенос базы бесплатно</span></li>
             <li>${LI.check}<span>Данные в&nbsp;России</span></li>
           </ul>
         </div>
 
-        <div class="hero-stage">
-          <div class="hs-tablet" role="group" aria-label="Пример кассы ZalPOS: нажмите на блюдо — оно попадёт в чек">
+        <div class="hero-stage" data-tab="pos">
+          <div class="hs-tabs" role="tablist" aria-label="Что показать">
+            <button type="button" role="tab" class="on" aria-selected="true" data-hs-tab="pos">Касса и&nbsp;зал</button>
+            <button type="button" role="tab" aria-selected="false" data-hs-tab="guest">Гость · Стол&nbsp;3</button>
+            <button type="button" role="tab" aria-selected="false" data-hs-tab="money">Прибыль и&nbsp;склад</button>
+          </div>
+          <div class="hs-tablet" role="group" aria-label="Пример ZalPOS: нажимайте кнопки">
             <div class="hs-screen hs-pos">
               <div class="hs-bar"><b>Стол №4 · 3 гостя</b><span class="hs-chip"><i class="ok"></i>Готово</span><span class="hs-chip"><i class="busy"></i>Готовится</span><span class="hs-chip"><i class="stop"></i>Стоп-лист</span></div>
               <div class="hs-pos-grid">
@@ -5474,6 +5579,55 @@ function screenLanding() {
                 </div>
               </div>
               <div class="hs-dock"><span class="hs-net"><i></i>Нет интернета</span><span>Касса работает · изменения уйдут, когда связь вернётся</span></div>
+            </div>
+            <div class="hs-screen hs-guest" data-hs-panel="guest" hidden>
+              <div class="hg-app">
+                <div class="hg-top"><b>Стол 3</b><span>У&nbsp;вас 420 бонусов · кэшбэк 5&nbsp;%</span></div>
+                <div class="hg-cats" role="group" aria-label="Разделы меню">
+                  <button type="button" class="on" data-hg-show="pop">Популярное</button><button type="button" data-hg-show="hot">Горячее</button><button type="button" data-hg-show="snack">Закуски</button><button type="button" data-hg-show="drink">Напитки</button><button type="button" data-hg-show="mix">Авторские миксы</button>
+                </div>
+                <div class="hg-grid">
+                  <div class="hg-card" data-hg-cat="hot pop"><img src="/demo-menu/carbonara.jpg" alt="" width="240" height="160" loading="lazy" decoding="async">
+                    <div class="hg-body"><b>Карбонара</b><span>320 г</span>
+                      <div class="hg-buy" data-hg-id="carbonara" data-hg-price="590"><em>590&nbsp;₽</em><button type="button" class="hg-plus" aria-label="Добавить: Карбонара">+</button></div></div></div>
+                  <div class="hg-card" data-hg-cat="hot pop"><img src="/demo-menu/tomyum.jpg" alt="" width="240" height="160" loading="lazy" decoding="async">
+                    <div class="hg-body"><b>Том Ям</b><span>400 мл</span>
+                      <div class="hg-buy" data-hg-id="tomyum" data-hg-price="540"><em>540&nbsp;₽</em><button type="button" class="hg-plus" aria-label="Добавить: Том Ям">+</button></div></div></div>
+                  <div class="hg-card" data-hg-cat="snack pop"><img src="/demo-menu/caesar.jpg" alt="" width="240" height="160" loading="lazy" decoding="async">
+                    <div class="hg-body"><b>Цезарь с курицей</b><span>280 г</span>
+                      <div class="hg-buy" data-hg-id="caesar" data-hg-price="520"><em>520&nbsp;₽</em><button type="button" class="hg-plus" aria-label="Добавить: Цезарь с курицей">+</button></div></div></div>
+                  <div class="hg-card" data-hg-cat="drink pop"><img src="/demo-menu/cappuccino.jpg" alt="" width="240" height="160" loading="lazy" decoding="async">
+                    <div class="hg-body"><b>Капучино</b><span>300 мл</span>
+                      <div class="hg-buy" data-hg-id="cappuccino" data-hg-price="240"><em>240&nbsp;₽</em><button type="button" class="hg-plus" aria-label="Добавить: Капучино">+</button></div></div></div>
+                  <div class="hg-card" data-hg-cat="pop"><img src="/demo-menu/cheesecake.jpg" alt="" width="240" height="160" loading="lazy" decoding="async">
+                    <div class="hg-body"><b>Чизкейк</b><span>150 г</span>
+                      <div class="hg-buy" data-hg-id="cheesecake" data-hg-price="380"><em>380&nbsp;₽</em><button type="button" class="hg-plus" aria-label="Добавить: Чизкейк">+</button></div></div></div>
+                  <div class="hg-card" data-hg-cat="drink"><img src="/demo-menu/lemonade.jpg" alt="" width="240" height="160" loading="lazy" decoding="async">
+                    <div class="hg-body"><b>Лимонад тархун</b><span>400 мл</span>
+                      <div class="hg-buy" data-hg-id="lemonade" data-hg-price="290"><em>290&nbsp;₽</em><button type="button" class="hg-plus" aria-label="Добавить: Лимонад тархун">+</button></div></div></div>
+                  <p class="hg-empty" hidden>Миксы мастер подбирает за&nbsp;столом&nbsp;— нажмите «Позвать официанта».</p>
+                </div>
+                <div class="hg-calls"><button type="button" data-hg-call="Официант идёт">Позвать официанта</button><button type="button" data-hg-call="Счёт несут">Попросить счёт</button><button type="button" data-hg-call="Мастер подойдёт">Обновить подачу</button></div>
+                <button type="button" class="hg-go" disabled>Перейти к&nbsp;чеку · <span class="hg-n">0</span> поз. · <b class="hg-sum">0&nbsp;₽</b></button>
+                <div class="hg-track" hidden><span class="on">Принят</span><span>Готовится</span><span>Несём за&nbsp;стол</span></div>
+              </div>
+            </div>
+            <div class="hs-screen hs-money" data-hs-panel="money" hidden>
+              <div class="hm-grid">
+                <div class="hm-card"><span>Прибыль за&nbsp;ноябрь</span><b>312&nbsp;840&nbsp;₽</b><em>маржа 25,1&nbsp;% · фудкост 26,4&nbsp;%</em></div>
+                <ul class="hm-lines">
+                  <li><span>Выручка</span><b>1&nbsp;245&nbsp;300</b></li>
+                  <li><span>Себестоимость по&nbsp;партиям</span><b>−329&nbsp;000</b></li>
+                  <li><span>Зарплата</span><b>−298&nbsp;000</b></li>
+                  <li><span>Аренда и&nbsp;расходы</span><b>−290&nbsp;260</b></li>
+                  <li><span>Комиссия банка</span><b>−15&nbsp;200</b></li>
+                </ul>
+                <ul class="hm-stock">
+                  <li><i class="ok"></i><span>Накладная №418 по&nbsp;фото · 12 строк проведено</span></li>
+                  <li><i class="warn"></i><span>Сливки 33&nbsp;% подорожали на&nbsp;6&nbsp;% к&nbsp;прошлой закупке</span></li>
+                  <li><i class="stop"></i><span>Партия моцареллы&nbsp;— годна до&nbsp;завтра</span></li>
+                </ul>
+              </div>
             </div>
           </div>
           <div class="hs-phone" aria-hidden="true">
@@ -5498,47 +5652,90 @@ function screenLanding() {
       <p class="landing-inner l-proof-line"><span>0&nbsp;% с&nbsp;продаж и&nbsp;доставки</span><span>Работает без&nbsp;интернета</span><span>Данные в&nbsp;России</span><span>Android и&nbsp;Windows</span></p>
     </section>
 
-    <section class="landing-section" id="landing-compare">
+
+    <section class="landing-section landing-section-alt" id="landing-calc">
       <div class="landing-inner">
         <div class="l-head l-head-row">
-          <h2 class="landing-h2">Сравнение без&nbsp;иллюзий</h2>
-          <p class="landing-h2-sub">Семь вопросов, которые стоит задать любой кассе до&nbsp;покупки. Слева&nbsp;— на&nbsp;что смотреть,
-          справа&nbsp;— как это устроено у&nbsp;нас.</p>
+          <h2 class="landing-h2">Посчитайте, сколько денег останется в&nbsp;бизнесе</h2>
+          <p class="landing-h2-sub">Подставьте свои цифры: сколько заведений, сколько касс на&nbsp;точке и&nbsp;сколько вы&nbsp;платите сейчас
+          за&nbsp;кассу, учёт и&nbsp;модули. Процент с&nbsp;продаж ZalPOS не&nbsp;берёт.</p>
         </div>
-        <div class="cmp" role="table" aria-label="Вопросы к кассе и ответы ZalPOS">
-          <div class="cmp-row cmp-headrow" role="row">
-            <span role="columnheader">Вопрос</span><span role="columnheader">На что смотреть</span><span role="columnheader" class="cmp-z"><b>Zal<i>POS</i></b></span>
+        <div class="savings-calc">
+          <div class="savings-calc-grid">
+            <label class="calc-field"><span>Заведений: <b id="calc-points-v">1</b></span>
+              <input type="range" id="calc-points" min="1" max="30" step="1" value="1"></label>
+            <label class="calc-field"><span>Касс на&nbsp;точке: <b id="calc-tills-v">2</b></span>
+              <input type="range" id="calc-tills" min="1" max="15" step="1" value="2"></label>
+            <label class="calc-field"><span>Платите сейчас за&nbsp;кассу, учёт и&nbsp;модули, ₽ в&nbsp;месяц за&nbsp;одну точку</span>
+              <input type="number" id="calc-current" min="0" step="100" value="6000" inputmode="numeric"></label>
+            <details class="calc-more">
+              <summary>Учесть заказы через агрегаторы доставки</summary>
+              <label class="calc-field"><span>Заказы через агрегаторы, ₽ в&nbsp;месяц: <b id="calc-delivery-v">0</b></span>
+                <input type="range" id="calc-delivery" min="0" max="3000000" step="10000" value="0"></label>
+              <label class="calc-field"><span>Комиссия агрегатора, %: <b id="calc-commission-v">25</b></span>
+                <input type="range" id="calc-commission" min="0" max="40" step="1" value="25"></label>
+              <label class="calc-field"><span>Сколько заказов перейдёт в&nbsp;свою доставку и&nbsp;QR, %: <b id="calc-share-v">30</b></span>
+                <input type="range" id="calc-share" min="0" max="100" step="5" value="30"></label>
+            </details>
           </div>
-          ${LANDING_COMPARE.map((r) => `<div class="cmp-row" role="row">
-            <b class="cmp-q" role="rowheader">${esc(r.q)}</b>
-            <span class="cmp-risk" role="cell">${esc(r.risk)}</span>
-            <span class="cmp-z" role="cell">${LI.check}<span${r.id ? ` id="${r.id}"` : ''}>${esc(r.ours)}</span></span>
-          </div>`).join('')}
+          <div class="savings-calc-result" id="calc-result" aria-live="polite"></div>
+          <p class="savings-calc-note"><b>Почему без доплат за&nbsp;модули?</b> Вы&nbsp;подключаетесь к&nbsp;облаку напрямую, без дилеров
+          и&nbsp;внедренцев, и&nbsp;платите только за&nbsp;работу системы. Не&nbsp;учтены эквайринг, ОФД и&nbsp;оплата своих курьеров&nbsp;— их&nbsp;вы
+          платите и&nbsp;сейчас.</p>
         </div>
       </div>
     </section>
 
-    <section class="landing-section landing-section-alt" id="landing-vision">
+    <section class="landing-section" id="landing-features">
       <div class="landing-inner">
         <div class="l-head l-head-row">
-          <h2 class="landing-h2">ZalPOS Vision AI: видеоконтроль кассы без&nbsp;сервера</h2>
-          <p class="landing-h2-sub">Касса отмечает подозрительные действия и&nbsp;даёт ссылку на&nbsp;запись ваших камер. Видео остаётся у&nbsp;вас&nbsp;— мы&nbsp;работаем только с&nbsp;текстом событий.</p>
+          <h2 class="landing-h2">Всё работает в&nbsp;одном окне</h2>
+          <p class="landing-h2-sub">Касса, склад, деньги и&nbsp;гости&nbsp;— в&nbsp;каждом тарифе, начиная со&nbsp;«Старта». Выберите, что
+          интересно, остальное&nbsp;— в&nbsp;полном списке.</p>
         </div>
-        <ol class="lv-points">
-          ${LANDING_VISION_POINTS.map(([t, d], i) => `<li><span class="feature-no">${String(i + 1).padStart(2, '0')}</span><div><h3>${esc(t)}</h3><p>${esc(d)}</p></div></li>`).join('')}
-        </ol>
-        <div class="cmp lv-cmp" role="table" aria-label="Видеоконтроль: обычная связка «касса + видео» и ZalPOS Vision AI">
-          <div class="cmp-row cmp-headrow" role="row">
-            <span role="columnheader">Вопрос</span><span role="columnheader">Обычная связка «касса + видео»</span><span role="columnheader" class="cmp-z"><b>ZalPOS <i>Vision AI</i></b></span>
+        <div class="ftabs" id="landing-ftabs">
+          <div class="ft-tabs" role="tablist" aria-label="Возможности"><button type="button" role="tab" class="ft-tab on" aria-selected="true" data-ft="hall">Зал и касса</button><button type="button" role="tab" class="ft-tab" aria-selected="false" data-ft="stock">Склад и кухня</button><button type="button" role="tab" class="ft-tab" aria-selected="false" data-ft="money">Деньги и 1С</button><button type="button" role="tab" class="ft-tab" aria-selected="false" data-ft="guests">Гости и доставка</button></div>
+          <div class="ft-panel" data-ft-panel="hall">
+            <ul class="ft-list"><li><b>Пропал интернет в пятницу</b> — касса принимает заказы и закрывает чеки, всё досылается само и без дублей.</li><li><b>Бар на ИП, кухня на ООО</b> — один счёт гостя сам делится на два чека по цехам, каждый — на свою кассу.</li><li><b>Лаунж и тайм-кафе</b> — таймер сеанса на каждом столе, цена часа считается сама.</li><li><b>Официант на другом конце зала</b> — вызов приходит на телефон, смарт-часы или фитнес-браслет, а недорогое Wi-Fi реле Sonoff включает звонок или лампу.</li></ul>
+            <div class="ft-ui bn-ui bn-ui-hall" aria-hidden="true">
+              <div class="bh-grid">
+                <span class="busy"><b>1</b><i>1:12</i></span><span class="free"><b>2</b><i>свободен</i></span><span class="call"><b>3</b><i>зовёт</i></span>
+                <span class="ending"><b>4</b><i>0:08</i></span><span class="busy"><b>5</b><i>0:47</i></span><span class="reserved"><b>6</b><i>21:30</i></span>
+              </div>
+              <div class="bh-off"><i></i><span><b>Стол 3 зовёт</b> · «Счёт, пожалуйста»</span></div>
+            </div>
           </div>
-          ${LANDING_VISION_COMPARE.map((r) => `<div class="cmp-row" role="row">
-            <b class="cmp-q" role="rowheader">${esc(r.q)}</b>
-            <span class="cmp-risk" role="cell">${esc(r.risk)}</span>
-            <span class="cmp-z" role="cell">${LI.check}<span>${esc(r.ours)}</span></span>
-          </div>`).join('')}
+          <div class="ft-panel" data-ft-panel="stock" hidden>
+            <ul class="ft-list"><li><b>Бумажная накладная</b> — сфотографировали — строки прочитаны сами, подорожание больше 5 % отмечено сразу.</li><li><b>Фудкост-сторож</b> — закупка подорожала и блюдо стало невыгодным — сообщение в Telegram или MAX с причиной.</li><li><b>Сложное производство</b> — полуфабрикаты до 8 уровней, акты разделки, партии по FIFO и сроки годности с сигналом за 48 часов.</li><li><b>Закупка без тетради</b> — заявка поставщику по расходу за 14 дней сама приходит в бот в нужный час.</li></ul>
+            <div class="ft-ui bn-ui bn-ui-stock" aria-hidden="true">
+              <div class="bs-row"><span>Сливки 33&nbsp;%</span><i style="--v:24%"></i><b>заказать 4&nbsp;л</b></div>
+              <div class="bs-row"><span>Пармезан</span><i style="--v:62%"></i><b>хватит</b></div>
+              <div class="bs-row warn"><span>Фудкост «Карбонара»</span><i style="--v:38%"></i><b>38&nbsp;% ↑</b></div>
+            </div>
+          </div>
+          <div class="ft-panel" data-ft-panel="money" hidden>
+            <ul class="ft-list"><li><b>Сколько заработали на самом деле</b> — P&L, движение денег и платёжный календарь собираются из данных кассы.</li><li><b>Бухгалтерия по плану счетов</b> — проводки собираются сами, оборотно-сальдовая ведомость и баланс сходятся.</li><li><b>1С без файлов</b> — продажи за день уходят прямо в базу 1С, накладные приходят из Диадока и СБИС.</li><li><b>Видеоконтроль кассы</b> — отмена или ящик без продажи — событие с риском и ссылкой на момент записи вашей камеры.</li></ul>
+            <div class="ft-ui bn-ui bn-ui-bot" aria-hidden="true">
+              <div class="bb-msg">
+                <b>Ноябрь · прибыль</b>
+                <span><i>Выручка</i><em>1 245 300 ₽</em></span>
+                <span><i>Себестоимость</i><em>−329 000 ₽</em></span>
+                <span><i>Чистая прибыль</i><em>312 840 ₽</em></span>
+                <span class="warn"><i>Отмена · Улун · камера</i><em>смотреть</em></span>
+              </div>
+            </div>
+          </div>
+          <div class="ft-panel" data-ft-panel="guests" hidden>
+            <ul class="ft-list"><li><b>Приложение гостя под вашим логотипом</b> — меню по QR, заказ со стола, счёт по СБП и бонусы — без комиссии за заказ.</li><li><b>Своя доставка</b> — приложение курьера с картой и маршрутом, цена по километрам сразу в счёте.</li><li><b>Агрегаторы на кассе</b> — заказы Яндекс Еды и Купера приходят прямо на кассу, без планшетов агрегаторов.</li><li><b>Боты заведения</b> — Telegram и MAX: заказы, отмены и итоги смены сразу после Z-отчёта.</li></ul>
+            <div class="ft-ui bn-ui bn-ui-guest" aria-hidden="true">
+              <span class="bg-pill on">Позвать официанта</span><span class="bg-pill">Счёт</span>
+              <div class="bg-card"><span>Ваши бонусы</span><b>420</b><em>Серебро</em></div>
+              <span class="bm-chip">Курьер №2 · 7 мин до гостя</span>
+            </div>
+          </div>
         </div>
-        <p class="small muted" style="margin-top:12px">Подключается в кабинете: «Настройки» → «Видеоконтроль». Ivideon, TRASSIR, регистраторы Hikvision, Dahua и других марок, умные камеры по вебхуку.
-          <a class="l-arrow-link" href="/blog/videokontrol-kassy-bez-servera-i-rkn/">Как это работает ${LI.arrow}</a></p>
+        <p class="ft-more"><a class="l-arrow-link" href="/vozmozhnosti/">Открыть полный список возможностей ${LI.arrow}</a>
+          <a class="l-arrow-link" href="/integracii/">Все интеграции ${LI.arrow}</a></p>
       </div>
     </section>
 
@@ -5583,240 +5780,30 @@ function screenLanding() {
       </div>
     </section>
 
-    <section class="landing-section" id="landing-features">
+    <section class="landing-section" id="landing-rhythm">
       <div class="landing-inner">
         <div class="l-head l-head-row">
-          <h2 class="landing-h2">Всё в&nbsp;одном окне. Без платных модулей</h2>
-          <p class="landing-h2-sub">Касса, зал, склад, доставка, приложение гостя и&nbsp;отчёты есть в&nbsp;каждом тарифе. Модулей
-          за&nbsp;отдельные деньги у&nbsp;нас нет и&nbsp;не&nbsp;будет.</p>
+          <h2 class="landing-h2">Создано под ритм вашего заведения</h2>
+          <p class="landing-h2-sub">Одна система, но&nbsp;настройки и&nbsp;экраны под&nbsp;ваш формат.</p>
         </div>
-        <div class="bento">
-          <article class="bn bn-hall">
-            <div class="bn-text">
-              <span class="bn-kicker">Касса и зал</span>
-              <h3>Схема зала, таймеры и&nbsp;брони на&nbsp;столах</h3>
-              <p>Столы любой формы, таймер у&nbsp;каждого, деление счёта и&nbsp;пересадка. Гость зовёт&nbsp;— стол загорается
-              на&nbsp;кассе, бронь сама встаёт на&nbsp;свой стол.</p>
-            </div>
-            <div class="bn-ui bn-ui-hall" aria-hidden="true">
-              <div class="bh-grid">
-                <span class="busy"><b>1</b><i>1:12</i></span><span class="free"><b>2</b><i>свободен</i></span>
-                <span class="call"><b>3</b><i>зовёт</i></span><span class="ending"><b>4</b><i>0:08</i></span>
-                <span class="busy"><b>5</b><i>0:47</i></span><span class="reserved"><b>6</b><i>21:30</i></span>
-                <span class="free"><b>7</b><i>свободен</i></span><span class="busy"><b>VIP</b><i>2:05</i></span><span class="busy"><b>Бар</b><i>2 чека</i></span>
-              </div>
-              <div class="bh-off"><i></i><span><b>Стол 3 зовёт</b> · «Счёт, пожалуйста»</span></div>
-            </div>
-          </article>
-          <article class="bn bn-guest">
-            <div class="bn-text">
-              <span class="bn-kicker">Приложение гостя · 0 ₽ доплат</span>
-              <h3>Заказ со&nbsp;стола без&nbsp;ожидания официанта</h3>
-              <p>QR на&nbsp;столе: меню с&nbsp;фото, заказ, вызов официанта, счёт по&nbsp;СБП, бонусы и&nbsp;чаевые. Под вашим логотипом.</p>
-            </div>
-            <div class="bn-ui bn-ui-guest" aria-hidden="true">
-              <span class="bg-pill on">Позвать официанта</span><span class="bg-pill">Счёт</span>
-              <div class="bg-card"><span>Ваши бонусы</span><b>240</b><em>Серебро</em></div>
-            </div>
-          </article>
-          <article class="bn bn-delivery">
-            <div class="bn-text">
-              <span class="bn-kicker">Своя доставка</span>
-              <h3>0&nbsp;% с&nbsp;заказа вместо комиссии агрегатору</h3>
-              <p>Заказ с&nbsp;сайта и&nbsp;из&nbsp;приложения, курьер едет по&nbsp;маршруту в&nbsp;своём приложении, вы видите его на&nbsp;карте.</p>
-            </div>
-            <div class="bn-ui bn-ui-map" aria-hidden="true">
-              <svg viewBox="0 0 240 110" preserveAspectRatio="none"><path class="bm-road" d="M-5 80 C 40 70, 60 30, 110 38 S 190 90, 245 20"/><path class="bm-road thin" d="M30 -5 L 70 115 M150 -5 L 175 115"/><path class="bm-route" d="M26 76 C 60 66, 70 36, 110 39 S 168 70, 205 40"/><circle class="bm-a" cx="26" cy="76" r="5"/><circle class="bm-b" cx="205" cy="40" r="5"/></svg>
-              <span class="bm-chip">Курьер №2 · 7 мин до гостя</span>
-            </div>
-          </article>
-          <article class="bn bn-stock">
-            <div class="bn-text">
-              <span class="bn-kicker">Склад и закупка</span>
-              <h3>Продукты списываются по&nbsp;техкартам</h3>
-              <p>Заявка поставщику по&nbsp;расходу за&nbsp;две недели, инвентаризация с&nbsp;телефона и&nbsp;сигнал, когда блюдо стало невыгодным.</p>
-            </div>
-            <div class="bn-ui bn-ui-stock" aria-hidden="true">
-              <div class="bs-row"><span>Сливки 33&nbsp;%</span><i style="--v:24%"></i><b>заказать 4&nbsp;л</b></div>
-              <div class="bs-row"><span>Пармезан</span><i style="--v:62%"></i><b>хватит</b></div>
-              <div class="bs-row warn"><span>Фудкост «Карбонара»</span><i style="--v:38%"></i><b>38&nbsp;% ↑</b></div>
-            </div>
-          </article>
-          <article class="bn bn-owner">
-            <div class="bn-text">
-              <span class="bn-kicker">Владельцу</span>
-              <h3>Выручка, смены и&nbsp;отмены&nbsp;— с&nbsp;телефона</h3>
-              <p>Бот заведения в&nbsp;Telegram или MAX присылает итоги смены сразу после Z-отчёта, отмены и&nbsp;недостачу. Зарплата
-              по&nbsp;ставкам и&nbsp;процентам, ABC-анализ меню.</p>
-            </div>
-            <div class="bn-ui bn-ui-bot" aria-hidden="true">
-              <div class="bb-msg">
-                <b>Итоги смены · 14:02–02:15</b>
-                <span><i>К оплате</i><em>48 320 ₽</em></span>
-                <span><i>Картой</i><em>31 900 ₽</em></span>
-                <span><i>Наличными</i><em>12 400 ₽</em></span>
-                <span class="warn"><i>Отмена · Улун</i><em>−290 ₽</em></span>
-              </div>
-            </div>
-          </article>
-          <article class="bn bn-move">
-            <div class="bn-text">
-              <span class="bn-kicker">Переезд</span>
-              <h3>Меню из&nbsp;старой кассы&nbsp;— за&nbsp;вечер</h3>
-              <p>Выгрузка Excel или CSV из&nbsp;iiko, r_keeper, Poster или любой другой кассы, схема зала&nbsp;— по&nbsp;фото.
-              Не&nbsp;хотите сами&nbsp;— перенесём бесплатно.</p>
-            </div>
-            <div class="bn-ui bn-ui-move" aria-hidden="true">
-              <span class="bv-file">menu.xlsx</span>${LI.arrow}<span class="bv-ok"><b>248</b> позиций · <b>36</b> техкарт</span>
-            </div>
-          </article>
-          <article class="bn bn-time">
-            <div class="bn-text">
-              <span class="bn-kicker">Лаунжи и тайм-кафе</span>
-              <h3>Время считается само</h3>
-              <p>Цена часа, первый час отдельно, стоп-чек; напоминание об&nbsp;углях после каждой перезабивки.</p>
-            </div>
-            <div class="bn-ui bn-ui-time" aria-hidden="true">
-              <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19"/><circle class="bt-arc" cx="22" cy="22" r="19" pathLength="100"/></svg>
-              <span><b>0:47</b> из 1:30<em>угли через 6 мин</em></span>
-            </div>
-          </article>
-        </div>
-        <a class="l-more" href="#/guide"><span class="l-more-ico">${LI.play}</span><span><b>Посмотрите, как это выглядит в работе</b>
-          <span>Обзор с анимацией: куда нажимать официанту, бармену и вам</span></span>${LI.arrow}</a>
-      </div>
-    </section>
-
-    <section class="landing-section" id="landing-apps">
-      <div class="landing-inner">
-        <div class="l-head l-head-row">
-          <h2 class="landing-h2">Три приложения&nbsp;— одна система</h2>
-          <p class="landing-h2-sub">Касса для зала и&nbsp;кухни, приложение гостя и&nbsp;приложение курьера работают с&nbsp;одними
-          данными и&nbsp;входят в&nbsp;каждый тариф. Сверху&nbsp;— главное, ниже&nbsp;— полный список возможностей.</p>
-        </div>
-        <div class="zapps-grid">
-          ${LANDING_APPS.map((a) => `<article class="zapp-card" id="app-${a.id}">
-            <div class="zapp-head"><span class="zapp-ico">${LI[a.icon] || ''}</span><span class="bn-kicker">${esc(a.kicker)}</span></div>
-            <h3>${esc(a.title)}</h3>
-            <p>${esc(a.lead)}</p>
-            <details class="zapp-spec">
-              <summary><span>Все возможности</span><small>${a.spec.length}</small></summary>
-              <dl>${a.spec.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-            </details>
-          </article>`).join('')}
-        </div>
-      </div>
-    </section>
-
-    <section class="landing-section landing-section-alt" id="landing-integrations">
-      <div class="landing-inner">
-        <div class="l-head l-head-row">
-          <h2 class="landing-h2">Официальные интеграции&nbsp;— в&nbsp;тарифе</h2>
-          <p class="landing-h2-sub">ЕГАИС, «Честный знак», онлайн-кассы, банки и&nbsp;1С заведение включает само&nbsp;— в&nbsp;кабинете
-          или на&nbsp;кассе, без выезда специалиста и&nbsp;без доплаты нам.</p>
-        </div>
-        <div class="itg">
-          ${LANDING_INTEGRATION_TILES.map((t) => `<a class="itg-tile${t.big ? ' big' : ''}" href="${t.href || `/integracii/${t.slug}/`}">
-            <span class="itg-top"><b>${esc(t.name)}</b><span class="itg-badge">В тарифе</span></span>
-            <span class="itg-text">${esc(t.text)}</span>
-            <span class="itg-chips">${t.chips.map((c) => `<span>${esc(c)}</span>`).join('')}</span>
-          </a>`).join('')}
-        </div>
-        <details class="int-all" id="landing-int-all">
-          <summary>Все подключения списком</summary>
-          <dl class="int-lines">
-            ${LANDING_INTEGRATIONS.map(([g, list]) => `<div><dt>${esc(g)}</dt><dd>${list.map((x) => `<span>${esc(x)}</span>`).join('')}</dd></div>`).join('')}
-          </dl>
-        </details>
-        <p class="int-note">Оплачиваются отдельно и&nbsp;не&nbsp;нам: онлайн-касса и&nbsp;ОФД, эквайринг банка, для алкоголя&nbsp;— УТМ
-        и&nbsp;электронная подпись. <a href="/integracii/">Подробно о&nbsp;каждой интеграции</a> · <a href="/vozmozhnosti/">все возможности</a></p>
-      </div>
-    </section>
-
-    <section class="landing-section" id="landing-roles">
-      <div class="landing-inner">
-        <div class="l-head l-head-row">
-          <h2 class="landing-h2">Каждому в&nbsp;команде&nbsp;— своё</h2>
-          <p class="landing-h2-sub">Владелец, управляющий, зал, гость и&nbsp;бухгалтер работают в&nbsp;одной системе.
-          Выберите, кто вы, и&nbsp;посмотрите, что меняется именно у&nbsp;вас.</p>
-        </div>
-        <div class="roles" id="landing-roles-box">
-          <div class="roles-tabs" role="tablist" aria-label="Для кого">
-            ${LANDING_ROLES.map((r, i) => `<button type="button" role="tab" class="roles-tab${i ? '' : ' on'}" id="role-tab-${i}"
-              aria-selected="${i ? 'false' : 'true'}" aria-controls="role-panel-${i}" data-role="${i}">${LI[r.icon] || ''}<span>${esc(r.tab)}</span></button>`).join('')}
-          </div>
-          ${LANDING_ROLES.map((r, i) => `<div class="roles-panel" role="tabpanel" id="role-panel-${i}" aria-labelledby="role-tab-${i}"${i ? ' hidden' : ''}>
-            <div class="roles-lead"><b>${esc(r.title)}</b><span>${esc(r.lead)}</span></div>
-            <ul class="roles-list">${r.points.map(([t, d]) => `<li><b>${esc(t.trim().replace(/\.$/, ''))}</b><span>${esc(d)}</span></li>`).join('')}</ul>
-          </div>`).join('')}
-        </div>
-      </div>
-    </section>
-
-    <section class="landing-section" id="landing-delivery">
-      <div class="landing-inner">
-        <div class="l-head l-head-row">
-          <h2 class="landing-h2">Своя доставка с&nbsp;приложением курьера</h2>
-          <p class="landing-h2-sub">Гость заказывает домой или навынос, вы подтверждаете, ваш курьер везёт по&nbsp;маршруту
-          в&nbsp;своём приложении — на&nbsp;Android или в&nbsp;браузере любого телефона.
-          Процент с&nbsp;заказов мы не&nbsp;берём, за&nbsp;онлайн-оплату платите только комиссию своему банку.
-          <span id="delivery-plan-note"></span></p>
-        </div>
-        <div class="dlv">
-          <ol class="dlv-path">
-            <li><b>Гость заказывает</b><span>«Доставка» или «заберу сам» в&nbsp;приложении с&nbsp;вашим логотипом. Цена доставки
-              по&nbsp;адресу сразу в&nbsp;счёте.</span></li>
-            <li><b>Вы подтверждаете</b><span>Заказ приходит на&nbsp;кассу с&nbsp;номером гостя. Одно нажатие&nbsp;— и&nbsp;он
-              уже на&nbsp;кухне и&nbsp;в&nbsp;чеке.</span></li>
-            <li><b>Курьер везёт</b><span>Берёт заказ в&nbsp;своём приложении и&nbsp;едет по&nbsp;маршруту. Вы видите курьеров
-              на&nbsp;карте в&nbsp;кабинете.</span></li>
-            <li><b>Гость получает</b><span>Оплата онлайн заранее или у&nbsp;двери: наличными со&nbsp;сдачей, картой или по&nbsp;QR.
-              Чек пробивается сам.</span></li>
-          </ol>
-          <div class="dlv-setup">
-            <div class="dlv-setup-title">Что настраиваете вы</div>
-            <dl class="menu-lines dlv-lines">
-              <div><dt>Карта и&nbsp;маршруты</dt><dd>свои, без&nbsp;рекламы</dd></div>
-              <div><dt>Цена доставки</dt><dd>районы, км, «бесплатно&nbsp;от»</dd></div>
-              <div><dt>Приложение курьера</dt><dd>Android и&nbsp;браузер</dd></div>
-              <div><dt>Вход курьера</dt><dd>по&nbsp;коду из&nbsp;письма</dd></div>
-              <div><dt>Нет своего курьера</dt><dd>Яндекс Доставка, Достависта</dd></div>
-              <div><dt>Процент с&nbsp;заказов</dt><dd>0&nbsp;%</dd></div>
-            </dl>
-          </div>
-        </div>
-        <p class="dlv-law">Алкоголь и товары 18+ с запретом дистанционной продажи в доставку не попадут.</p>
-        <div class="scale-strip">
-          <div><b>Онлайн-оплата через ваш банк</b><span>Т-Банк, Сбербанк, Альфа-Банк, ВТБ, МТС Банк, Райффайзенбанк,
-            Робокасса или другой банк на&nbsp;шлюзе RBS. Тот&nbsp;же банк показывает QR на&nbsp;экране кассы. Реквизиты
-            вписываются в&nbsp;кассе, кнопка «Проверить» сразу скажет, подходят&nbsp;ли они.</span></div>
-          <div><b>Тот же счёт за&nbsp;столом</b><span>Гость в&nbsp;зале тоже может заплатить сам, не&nbsp;дожидаясь официанта
-            с&nbsp;терминалом. На&nbsp;кассе появится «Оплачено онлайн», сумма подставится сама.</span></div>
-          <div><b>По&nbsp;закону</b><span>Чек по&nbsp;54-ФЗ пробивает ваша онлайн-касса. Имена, телефоны и&nbsp;адреса
-            гостей хранятся в&nbsp;России, а&nbsp;через 30&nbsp;дней после заказа мы их обезличиваем.</span></div>
-        </div>
-        <a class="l-more" href="#/guide"><span class="l-more-ico line">${LI.screens}</span><span><b>Как это выглядит у&nbsp;кассира и&nbsp;у&nbsp;гостя</b>
-          <span>Обзор с&nbsp;анимацией: заказ, звонок, подтверждение, оплата</span></span>${LI.arrow}</a>
+        <div class="rh-grid"><a class="rh-card" href="/dlya/kofeyni/"><b>Кофейня и пекарня</b><span>Быстрый чек у стойки, заказ с собой, бонусы и предзаказ из приложения.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/restorana/"><b>Ресторан и бар</b><span>Схема зала, курсы подачи, экран кухни, ЕГАИС и разливное пиво.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/kalyannoy/"><b>Лаунж и антикафе</b><span>Таймеры сеансов, депозиты, вызов мастера и полка миксов.</span>${LI.arrow}</a><a class="rh-card" href="/dlya/dostavki/"><b>Доставка и дарк-китчен</b><span>Свой сайт заказа, курьеры с картой, Яндекс Еда и Купер на кассе.</span>${LI.arrow}</a><button type="button" class="rh-card" data-scroll="landing-pricing"><b>Сеть и франшиза</b><span>Общие гости и бонусы, сводная прибыль и бухгалтерия по точкам.</span>${LI.arrow}</button></div>
       </div>
     </section>
 
     <section class="landing-section l-dark" id="landing-start">
       <div class="landing-inner">
         <div class="l-head l-head-row">
-          <h2 class="landing-h2">Как перейти за&nbsp;один вечер</h2>
+          <h2 class="landing-h2">Переезд за&nbsp;один вечер</h2>
           <p class="landing-h2-sub">Без выезда специалиста и&nbsp;без платного внедрения. Старую кассу можно не&nbsp;выключать,
           пока не&nbsp;убедитесь, что всё на&nbsp;месте.</p>
         </div>
-        <ol class="l-steps">
-          <li><i>1</i><b>Регистрация по&nbsp;почте</b><span>Две минуты: почта и&nbsp;название заведения. Пробный период
-            сразу, карта не&nbsp;нужна.</span></li>
-          <li><i>2</i><b>Перенос меню и&nbsp;склада</b><span>Загрузите выгрузку Excel или CSV из&nbsp;прежней кассы, а&nbsp;бумажное
-            меню и&nbsp;план зала&nbsp;— фото. Не&nbsp;хотите разбираться&nbsp;— пришлите файл, и&nbsp;мы перенесём меню, склад, техкарты
-            и&nbsp;сотрудников бесплатно.</span></li>
-          <li><i>3</i><b>Касса на&nbsp;своём устройстве</b><span>Скачайте кассу на&nbsp;планшет или компьютер и&nbsp;подключите
-            по&nbsp;коду из&nbsp;кабинета. Сотрудники входят по&nbsp;PIN, новичка можно посадить в&nbsp;учебный режим.</span></li>
-          <li><i>4</i><b>Первая смена</b><span>Гости сканируют QR на&nbsp;столах, курьер ставит приложение, итоги дня
-            приходят вам в&nbsp;бот. Вопросы&nbsp;— в&nbsp;чат поддержки прямо из&nbsp;кабинета.</span></li>
+        <ol class="l-steps l-steps-3">
+          <li><i>1</i><b>Бесплатный перенос базы</b><span>Меню, склад, техкарты и&nbsp;гостей переносим из&nbsp;выгрузки Excel
+            или CSV любой кассы, в&nbsp;том числе iiko и&nbsp;r_keeper. Бумажное меню и&nbsp;план зала&nbsp;— по&nbsp;фото.</span></li>
+          <li><i>2</i><b>Запуск на&nbsp;вашем железе</b><span>Касса ставится на&nbsp;планшет Android или компьютер с&nbsp;Windows,
+            которые уже есть. Принтер и&nbsp;онлайн-касса подключаются в&nbsp;«Интеграциях».</span></li>
+          <li><i>3</i><b>Обучение команды за&nbsp;15&nbsp;минут</b><span>Сотрудники входят по&nbsp;PIN, новичка сажают в&nbsp;учебный
+            режим&nbsp;— его чеки не&nbsp;идут в&nbsp;выручку. Инструкция с&nbsp;видео по&nbsp;каждой кнопке.</span></li>
         </ol>
         <div class="l-steps-cta">
           <button class="btn btn-primary" id="f-landing-steps-cta">Попробовать бесплатно</button>
@@ -5829,7 +5816,7 @@ function screenLanding() {
       <div class="landing-inner">
         <div class="l-head l-head-center">
           <h2 class="landing-h2">Сколько стоит</h2>
-          <p class="landing-h2-sub" id="landing-pricing-sub">Пробный период есть на любом тарифе, карта для него не нужна. Процент с продаж мы не берём.</p>
+          <p class="landing-h2-sub" id="landing-pricing-sub">Никаких урезанных версий: склад, бухгалтерия и приложение гостя есть даже в «Старте». Пробный период — без карты, процент с продаж не берём.</p>
         </div>
         <div class="pricing-switches">
           <div id="landing-pricing-toggle" class="landing-pricing-toggle" style="display:none">
@@ -5858,27 +5845,6 @@ function screenLanding() {
         </div>
         <p class="pricing-note">Оплачивается отдельно и не нам: онлайн-касса и ОФД, если пробиваете фискальные чеки, эквайринг банка,
         а для продажи алкоголя ещё УТМ и электронная подпись.</p>
-        <div class="savings-calc" id="landing-calc">
-          <div class="savings-calc-head">
-            <h3>Сколько вы сэкономите за год</h3>
-            <p>Подставьте свои цифры: сколько платите за кассу сейчас и сколько заказов идёт через агрегаторы доставки.
-            Процент с продаж ZalPOS не берёт.</p>
-          </div>
-          <div class="savings-calc-grid">
-            <label class="calc-field"><span>Устройств с кассой: <b id="calc-tills-v">2</b></span>
-              <input type="range" id="calc-tills" min="1" max="15" step="1" value="2"></label>
-            <label class="calc-field"><span>Платите за кассу и учёт сейчас, ₽ в месяц</span>
-              <input type="number" id="calc-current" min="0" step="100" value="5000" inputmode="numeric"></label>
-            <label class="calc-field"><span>Заказы через агрегаторы доставки, ₽ в месяц: <b id="calc-delivery-v">300 000</b></span>
-              <input type="range" id="calc-delivery" min="0" max="3000000" step="10000" value="300000"></label>
-            <label class="calc-field"><span>Комиссия агрегатора, %: <b id="calc-commission-v">25</b></span>
-              <input type="range" id="calc-commission" min="0" max="40" step="1" value="25"></label>
-            <label class="calc-field"><span>Сколько этих заказов перейдёт в свою доставку и QR, %: <b id="calc-share-v">30</b></span>
-              <input type="range" id="calc-share" min="0" max="100" step="5" value="30"></label>
-          </div>
-          <div class="savings-calc-result" id="calc-result" aria-live="polite"></div>
-          <p class="savings-calc-note">Расчёт по вашим цифрам. Не учтены эквайринг, ОФД и оплата своих курьеров — их вы платите и сейчас.</p>
-        </div>
       </div>
     </section>
 
@@ -5926,19 +5892,6 @@ function screenLanding() {
         </div>
         <p class="demo-foot">Через 3 дня демо само возвращается в&nbsp;исходный вид. Та же касса подключается и&nbsp;к&nbsp;вашему
         заведению — по&nbsp;коду из&nbsp;личного кабинета.</p>
-      </div>
-    </section>
-
-    <section class="landing-section" id="landing-useful">
-      <div class="landing-inner">
-        <div class="l-head l-head-row">
-          <h2 class="landing-h2">Полезное для владельцев заведений</h2>
-          <p class="small"><a class="l-arrow-link" href="/blog/">Все статьи блога ${LI.arrow}</a></p>
-        </div>
-        <div class="l-useful">
-          ${LANDING_USEFUL.map((a) => `<a class="l-useful-card" href="${a.href}"><span class="l-useful-tag">${esc(a.tag)}</span>
-            <h3>${esc(a.title)}</h3><p>${esc(a.text)}</p><span class="l-arrow-link">Читать ${LI.arrow}</span></a>`).join('')}
-        </div>
       </div>
     </section>
 
@@ -6106,6 +6059,11 @@ function screenLanding() {
   if ($('f-landing-error')?.textContent) scrollToEmail();
   if ($('f-landing-hero-demo')) $('f-landing-hero-demo').onclick = () => $('landing-showcase')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   bindHeroPos();
+  bindHeroTabs();
+  bindFeatureTabs();
+  document.querySelectorAll('#screen .rh-card[data-scroll]').forEach((el) => {
+    el.onclick = () => document.getElementById(el.dataset.scroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   // Телефон: карусели вместо стопок карточек — точки под ними (bindSwipeDots).
   document.querySelectorAll('#screen .bento, #screen .itg').forEach((box) => bindSwipeDots(box));
   if ($('f-landing-help')) $('f-landing-help').onclick = () => { if (!(supportChat && supportChat.open())) location.hash = '#/faq'; };
@@ -6140,10 +6098,10 @@ function screenLanding() {
     const out = $('calc-result');
     if (!out) return;
     const v = (id) => Number(($(id) || {}).value) || 0;
-    const r = savingsEstimate({ tills: v('calc-tills'), currentMonthly: v('calc-current'), deliveryMonthly: v('calc-delivery'),
+    const r = savingsEstimate({ points: v('calc-points') || 1, tills: v('calc-tills'), currentMonthly: v('calc-current'), deliveryMonthly: v('calc-delivery'),
       commissionPct: v('calc-commission'), sharePct: v('calc-share') }, latestPlans);
     const rub = (n) => `${Math.round(n).toLocaleString('ru-RU')} ₽`;
-    [['calc-tills-v', v('calc-tills')], ['calc-delivery-v', v('calc-delivery').toLocaleString('ru-RU')],
+    [['calc-points-v', v('calc-points') || 1], ['calc-tills-v', v('calc-tills')], ['calc-delivery-v', v('calc-delivery').toLocaleString('ru-RU')],
       ['calc-commission-v', v('calc-commission')], ['calc-share-v', v('calc-share')]].forEach(([id, t]) => { if ($(id)) $(id).textContent = String(t); });
     if (!r.plan) { out.innerHTML = '<p class="small muted">Тарифы загружаются…</p>'; return; }
     // Итог выгоды — главный: крупно, зелёным, со знаком «+». Если подписка
@@ -6156,14 +6114,14 @@ function screenLanding() {
         <small>${r.totalYear > 0 ? `≈ ${rub(r.totalYear / 12)} в месяц остаётся у вас` : 'Подписка и комиссии выходят примерно так же'}</small>
       </div>
       <div class="calc-lines">
-        <div><span>Подходящий тариф</span><b>${esc(r.plan.name || r.plan.id)} · ${rub(r.ourMonthly)}/мес</b></div>
+        <div><span>Подходящий тариф</span><b>${esc(r.plan.name || r.plan.id)}${r.points > 1 ? ` · ${r.points} ${pluralPoints(r.points)}` : ''} · ${rub(r.ourMonthly)}/мес</b></div>
         ${sub >= 0
           ? `<div class="good"><span>Ваша чистая экономия на подписке за год</span><b class="num">+${rub(sub)}</b></div>`
           : `<div><span>Подписка ZalPOS дороже за год на</span><b class="num">${rub(-sub)}</b></div>`}
         <div class="${r.commissionYear > 0 ? 'good' : ''}"><span>Комиссия, которую не отдадите агрегатору</span><b class="num">${r.commissionYear > 0 ? '+' : ''}${rub(r.commissionYear)}</b></div>
       </div>`;
   };
-  ['calc-tills', 'calc-current', 'calc-delivery', 'calc-commission', 'calc-share'].forEach((id) => {
+  ['calc-points', 'calc-tills', 'calc-current', 'calc-delivery', 'calc-commission', 'calc-share'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('input', renderCalc);
   });

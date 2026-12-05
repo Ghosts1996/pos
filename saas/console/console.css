@@ -3163,3 +3163,116 @@ body.su-open { overflow: hidden; }
 .conn-events { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 2px 12px; }
 .conn-events label { flex-direction: row !important; align-items: flex-start; gap: 6px !important; }
 .conn-code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; word-break: break-all; padding: 2px 6px; border-radius: 6px; background: var(--surface-2, rgba(0,0,0,.05)); }
+
+/* ===================== ЛЕНДИНГ 3.0 (05.12.2026): разгрузка главной =====================
+   Один мокап с вкладками, калькулятор, 4 вкладки возможностей, «под ритм», 3 шага.
+   Палитра прежняя: графит, шоколад, медь, слоновая кость. */
+.wrap.landing .landing-section { padding-top: clamp(56px, 8vw, 112px); padding-bottom: clamp(56px, 8vw, 112px); }
+.hero-micro { margin: 14px 0 0; font-size: 14px; color: var(--muted); max-width: 46ch; }
+.hs-tabs { position: relative; z-index: 3; display: flex; gap: 4px; width: max-content; max-width: 100%; margin: 0 0 14px;
+  padding: 4px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm); overflow-x: auto; scrollbar-width: none; }
+.hs-tabs::-webkit-scrollbar { display: none; }
+.hs-tabs button { flex: none; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--muted);
+  font: 600 13.5px/1 var(--sans, inherit); cursor: pointer; white-space: nowrap; transition: background-color .2s var(--ease, ease), color .2s ease; }
+.hs-tabs button.on { background: var(--text); color: var(--bg, #FAF6EF); }
+.hs-tabs button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.hero-stage:not([data-tab="pos"]) .hs-phone, .hero-stage:not([data-tab="pos"]) .hs-toast { display: none; }
+.hero-stage:not([data-tab="pos"]) { padding-bottom: 24px; }
+.hero-stage:not([data-tab="pos"]) .hs-tablet { transform: none; }
+/* Гость · Стол 3 — как приложение заведения: фото во всю ширину карточки. */
+.hs-guest { padding: 0; background: #F4EEE4; color: #1D1A16; }
+.hg-app { display: flex; flex-direction: column; gap: 10px; padding: 12px; max-height: 430px; overflow-y: auto; scrollbar-width: thin; }
+.hg-app > * { flex-shrink: 0; }
+.hg-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 9px 12px; border-radius: 12px; background: #1D1A16; color: #F1EBE1; font-size: 12px; }
+.hg-top b { font-family: var(--serif); font-size: 17px; font-weight: 600; }
+.hg-top span { color: #CFA567; font-weight: 600; text-align: right; }
+.hg-cats { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
+.hg-cats::-webkit-scrollbar { display: none; }
+.hg-cats button { flex: none; min-height: 34px; padding: 0 13px; border-radius: 999px; border: 1px solid rgba(29, 26, 22, .14); background: #fff;
+  color: #1D1A16; font: 600 12px/1 var(--sans, inherit); cursor: pointer; }
+.hg-cats button.on { background: #1D1A16; color: #F1EBE1; border-color: #1D1A16; }
+.hg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hg-card { display: flex; flex-direction: column; border-radius: 16px; background: #fff; overflow: hidden; box-shadow: 0 1px 2px rgba(29, 26, 22, .06), 0 8px 20px -14px rgba(29, 26, 22, .35); }
+.hg-card[hidden] { display: none; }
+.hg-card img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 16px 16px 0 0; background: #E9E1D4; }
+.hg-body { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px 10px; }
+.hg-body > b { font-size: 12.5px; line-height: 1.25; font-weight: 600; }
+.hg-body > span { font-size: 11px; color: #8A7F71; }
+.hg-buy { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 7px; min-height: 36px; }
+.hg-buy em { font-style: normal; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.hg-plus, .hg-step { width: 36px; height: 36px; border-radius: 999px; border: 0; background: #1D1A16; color: #F1EBE1; font: 600 19px/1 var(--sans, inherit); cursor: pointer;
+  transition: transform .12s ease; }
+.hg-plus:active, .hg-step:active { transform: scale(.94); }
+.hg-buy.on { justify-content: space-between; padding: 0 2px; border-radius: 999px; background: #F1EBE1; animation: hs-in .2s var(--ease, ease); }
+.hg-buy.on b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.hg-empty { grid-column: 1 / -1; margin: 6px 0; font-size: 12.5px; color: #6E6457; text-align: center; }
+.hg-calls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.hg-calls button { min-height: 44px; padding: 6px; border-radius: 12px; border: 1px solid rgba(29, 26, 22, .12); background: #fff; color: #1D1A16;
+  font: 600 11.5px/1.2 var(--sans, inherit); cursor: pointer; text-wrap: balance; }
+.hg-calls button.done { background: #2F5B43; color: #D9F2E2; border-color: #2F5B43; }
+.hg-go { position: sticky; bottom: 0; min-height: 46px; border: 0; border-radius: 14px; background: var(--primary, #B3592F); color: #FFF7EE;
+  font: 700 13.5px/1 var(--sans, inherit); cursor: pointer; box-shadow: 0 10px 20px -12px rgba(29, 26, 22, .6); }
+.hg-go:disabled { background: #CFC5B6; color: #6E6457; box-shadow: none; cursor: default; }
+.hg-go b { font-variant-numeric: tabular-nums; }
+.hg-track { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.hg-track span { padding: 8px 4px; border-radius: 10px; background: #fff; font-size: 11px; font-weight: 600; text-align: center; color: #8A7F71; transition: background-color .3s ease, color .3s ease; }
+.hg-track span.on { background: #2F5B43; color: #D9F2E2; }
+/* Прибыль и склад. */
+.hm-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.hm-card { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 3px; padding: 14px; border-radius: 14px; background: #1E1A16; border: 1px solid #3A332C; }
+.hm-card span { font-size: 11.5px; color: #A99E8F; }
+.hm-card b { font-family: var(--serif); font-size: 32px; font-weight: 600; color: #F1EBE1; font-feature-settings: 'lnum' 1, 'tnum' 1; }
+.hm-card em { font-style: normal; font-size: 12px; color: #8FD0A8; font-weight: 600; }
+.hm-lines, .hm-stock { list-style: none; margin: 0; padding: 10px; border-radius: 12px; background: #1B1713; border: 1px solid #2E2823; display: flex; flex-direction: column; gap: 7px; }
+.hm-lines li { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: #A99E8F; }
+.hm-lines li b { color: #F1EBE1; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hm-stock li { display: grid; grid-template-columns: 8px 1fr; gap: 8px; align-items: start; font-size: 11.5px; color: #D8CFC2; line-height: 1.35; }
+.hm-stock i { width: 7px; height: 7px; border-radius: 50%; margin-top: 4px; background: #7FB894; }
+.hm-stock i.warn { background: #EAC77E; } .hm-stock i.stop { background: #E07A66; }
+@media (max-width: 559px) {
+  .hs-phone, .hs-toast { display: none; }
+  .hero-stage { padding-bottom: 8px; }
+  .hm-grid { grid-template-columns: 1fr; }
+  .hg-app { max-height: 460px; }
+  .hs-tabs button { padding: 0 12px; font-size: 13px; }
+}
+/* Калькулятор. */
+#landing-calc .savings-calc { margin-top: 0; }
+.calc-more { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 12px; }
+.calc-more summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.calc-more[open] { display: grid; gap: 14px; }
+/* Возможности — 4 вкладки. */
+.ftabs { border: 1px solid var(--border); border-radius: var(--radius-lg, 20px); background: var(--surface); box-shadow: var(--shadow-md); overflow: hidden; }
+.ft-tabs { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.ft-tabs::-webkit-scrollbar { display: none; }
+.ft-tab { flex: 1 0 auto; min-height: 48px; padding: 0 18px; border: 0; border-radius: 12px; background: transparent; color: var(--muted);
+  font: 600 15px/1 var(--sans, inherit); cursor: pointer; white-space: nowrap; transition: background-color .2s ease, color .2s ease; }
+.ft-tab.on { background: var(--copper-soft); color: var(--text); }
+.ft-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.ft-panel { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(20px, 4vw, 48px); padding: clamp(20px, 4vw, 40px); align-items: center; }
+.ft-panel[hidden] { display: none; }
+.ft-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.ft-list li { font-size: 16px; line-height: 1.55; color: var(--muted); padding-left: 18px; position: relative; }
+.ft-list li::before { content: ''; position: absolute; left: 0; top: .62em; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+.ft-list li b { color: var(--text); font-weight: 600; }
+.ft-ui { min-height: 180px; }
+.ft-more { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 20px; }
+@media (max-width: 759px) {
+  .ft-panel { grid-template-columns: 1fr; }
+  .ft-tab { flex: none; font-size: 14px; padding: 0 14px; }
+  .ft-ui { min-height: 0; }
+}
+/* «Создано под ритм вашего заведения». */
+.rh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.rh-card { position: relative; display: flex; flex-direction: column; gap: 8px; min-height: 150px; padding: 20px 20px 44px; border-radius: 18px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: left; text-decoration: none; font: inherit; cursor: pointer;
+  transition: border-color .2s ease, transform .2s var(--ease, ease), box-shadow .2s ease; }
+.rh-card b { font-family: var(--serif); font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.rh-card span { font-size: 14px; line-height: 1.5; color: var(--muted); }
+.rh-card .li { position: absolute; right: 18px; bottom: 16px; width: 18px; height: 18px; color: var(--primary); }
+.rh-card:hover { border-color: var(--primary); transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.rh-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.l-steps.l-steps-3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.hs-tabs button, .ft-tab, .hg-cats button, .hg-calls button, .hg-plus, .hg-step { width: auto; }
+.hs-tabs + .hs-tablet ~ .hs-t1 { top: 70px; }
+.hero-stage .hs-t1 { top: 64px; }

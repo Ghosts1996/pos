@@ -1,7 +1,7 @@
 // Калькулятор экономии и таблица тарифов на главной (saas/console/savings.js).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planForTills, savingsEstimate, planTableRows } from '../saas/console/savings.js';
+import { planForTills, planForVenues, savingsEstimate, planTableRows } from '../saas/console/savings.js';
 
 // Сетка тарифов — как в каталоге сервера (PLAN_CATALOG в server.js).
 const PLANS = [
@@ -36,6 +36,14 @@ const junk = savingsEstimate({ tills: 'abc', currentMonthly: -5, deliveryMonthly
 assert.ok(Number.isFinite(junk.totalYear));
 assert.equal(junk.tills, 1);
 assert.equal(junk.commissionYear, 0); n++;
+
+// Сеть: первая точка + каждая следующая; касс больше 5 на точке — «Сеть Про».
+assert.deepEqual([planForVenues(PLANS, 3, 2).plan.id, planForVenues(PLANS, 3, 2).monthly], ['chain', 2590 + 990 * 2]); n++;
+assert.deepEqual([planForVenues(PLANS, 4, 8).plan.id, planForVenues(PLANS, 4, 8).monthly], ['chain-pro', 3990 + 1290 * 3]); n++;
+assert.equal(planForVenues(PLANS, 1, 2).plan.id, 'start'); n++;
+const net = savingsEstimate({ points: 5, tills: 2, currentMonthly: 6000, deliveryMonthly: 0 }, PLANS);
+assert.equal(net.subscriptionYear, (6000 * 5 - (2590 + 990 * 4)) * 12, 'сейчас платят за каждую точку'); n++;
+assert.equal(savingsEstimate({ points: 'x', tills: 1, currentMonthly: 0 }, PLANS).points, 1); n++;
 
 const rows = planTableRows(PLANS);
 assert.deepEqual(rows.map((x) => x.name), ['Старт', 'Бизнес', 'Про', 'Сеть', 'Сеть Про']); // архив скрыт, сети — после
