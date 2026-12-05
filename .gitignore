@@ -36,6 +36,7 @@ saas/console/faq/
 # Страницы под вид заведения и «Переезд» (saas/blog/landings.js) — тоже.
 saas/console/dlya/
 saas/console/pereezd/
+saas/console/sklad-i-finansy/
 saas/console/podpiska/
 saas/console/integracii/
 saas/console/vozmozhnosti/
