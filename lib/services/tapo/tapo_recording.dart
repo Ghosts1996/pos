@@ -13,7 +13,11 @@ class TapoClip {
   /// Начало отрезка — местное время кассы.
   final DateTime start;
   final double seconds;
-  const TapoClip(this.file, this.start, this.seconds);
+
+  /// Размер файла и способ, которым камера отдала запись (для подсказок).
+  final int bytes;
+  final String method;
+  const TapoClip(this.file, this.start, this.seconds, {this.bytes = 0, this.method = 'download'});
 }
 
 /// Запись момента события с карты памяти камеры Tapo (только SaaS).
@@ -41,6 +45,7 @@ class TapoRecording {
     Duration before = const Duration(seconds: 7),
     Duration after = const Duration(seconds: 60),
     void Function(String status)? onStatus,
+    String? method,
   }) async {
     final client = scheme == 'https' && controlPort == 443
         ? TapoClient.forCamera(host, password)
@@ -79,7 +84,8 @@ class TapoRecording {
     final userId = await client.userId();
     final file = await _newFile();
     final want = (end - start).toDouble();
-    for (final method in ['download', 'playback']) {
+    final methods = method == null ? const ['download', 'playback'] : [method];
+    for (final method in methods) {
       onStatus?.call('Скачиваем запись из камеры…');
       final media = TapoMediaSession(host, password, port: mediaPort);
       try {
@@ -115,13 +121,15 @@ class TapoRecording {
         final wall = Stopwatch()..start();
         try {
           while (true) {
-            if (wall.elapsed > Duration(seconds: method == 'download' ? 90 : want.ceil() + 30)) break;
+            if (wall.elapsed > Duration(seconds: method == 'download' ? 120 : want.ceil() + 40)) break;
             final ch = await media.next();
             if (ch.type.startsWith('video/mp2t')) {
               sink.add(ch.data);
               bytes += ch.data.length;
               clock.feed(ch.data);
-              if (clock.seconds >= want + 2 || bytes > 80 << 20) break;
+              // Обычно камера сама пишет «finished»; это — страховка, если не написала.
+              if (bytes > 120 << 20) break;
+              if (bytes > 256 << 10 && clock.seconds >= want + (method == 'download' ? 10 : 2)) break;
               continue;
             }
             if (!ch.type.startsWith('application/json')) continue;
@@ -143,11 +151,14 @@ class TapoRecording {
         } finally {
           await sink.close();
         }
-        if (refused && method == 'download') continue; // старая прошивка — по-старому
+        if (refused && methods.length > 1 && method == 'download') continue; // старая прошивка — по-старому
+        if (refused) throw const TapoException('Камера не отдала запись этим способом');
+        // Почти пустой файл — пробуем второй способ, если он есть.
+        if (bytes < 32 << 10 && methods.length > 1 && method == 'download') continue;
         if (bytes == 0) throw const TapoException('Камера не прислала видео за это время');
         onStatus?.call('Готово');
         final startLocal = DateTime.fromMillisecondsSinceEpoch((start + corr) * 1000);
-        return TapoClip(file, startLocal, clock.seconds > 0 ? clock.seconds : want);
+        return TapoClip(file, startLocal, clock.seconds > 0 ? clock.seconds : want, bytes: bytes, method: method);
       } finally {
         await media.close();
       }

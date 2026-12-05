@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:video_player/video_player.dart';
 
 import '../data/server_clock.dart';
@@ -14,8 +15,7 @@ import '../utils/camera_links.dart';
 
 /// Камера Tapo без регистратора? Узнаём по марке или по ссылке эфира
 /// `rtsp://…:554/stream1|stream2` (так её подставляет ONVIF Tapo).
-bool isTapoCamera(VenueCamera c) =>
-    c.vendor == 'tapo' || RegExp(r':554/stream[12](\b|$)').hasMatch(c.liveUrl);
+bool isTapoCamera(VenueCamera c) => c.vendor == 'tapo' || RegExp(r':554/stream[12](\b|$)').hasMatch(c.liveUrl);
 
 /// Адрес Tapo в сети заведения (для скачивания записи) или ''.
 String tapoHostOf(VenueCamera c) {
@@ -61,7 +61,14 @@ class TapoMomentView extends StatefulWidget {
     required DateTime at,
     required DateTime now,
     void Function(String status)? onStatus,
+    String? method,
   })? debugFetch;
+
+  /// Тесты: вместо «открыть в другом плеере».
+  static Future<void> Function(File file)? debugOpenFile;
+
+  /// Пароль, который попросили не запоминать: живёт, пока касса открыта.
+  static final Map<String, String> _sessionPasswords = {};
 
   /// Тесты: вместо настоящего плеера — этот виджет.
   static Widget Function(File file)? debugClipPlayer;
@@ -81,6 +88,8 @@ class _TapoMomentViewState extends State<TapoMomentView> {
   VideoPlayerController? _c;
   final _pwd = TextEditingController();
   bool _show = false;
+  bool _remember = true;
+  bool _clipProblem = false;
   int _run = 0;
 
   String get _host => tapoHostOf(widget.camera);
@@ -117,7 +126,7 @@ class _TapoMomentViewState extends State<TapoMomentView> {
       _fail('Запись скачивается из камеры в сети заведения — впишите её адрес в сети (например, 192.168.0.154) в «Камерах»');
       return;
     }
-    final saved = await CameraSecrets.cloudOf(_host);
+    final saved = await CameraSecrets.cloudOf(_host) ?? TapoMomentView._sessionPasswords[_host];
     if (!mounted) return;
     if (saved == null) {
       setState(() => _st = _St.password);
@@ -127,17 +136,18 @@ class _TapoMomentViewState extends State<TapoMomentView> {
     await _fetch(saved);
   }
 
-  void _fail(String text, {bool wrong = false}) {
+  void _fail(String text, {bool wrong = false, bool clip = false}) {
     if (!mounted) return;
     setState(() {
       _st = _St.failed;
       _error = text;
       _wrongPassword = wrong;
+      _clipProblem = clip;
     });
     _note('Запись не скачалась — можно смотреть эфир');
   }
 
-  Future<void> _fetch(String password) async {
+  Future<void> _fetch(String password, {String? method}) async {
     final run = ++_run;
     setState(() {
       _st = _St.loading;
@@ -154,14 +164,22 @@ class _TapoMomentViewState extends State<TapoMomentView> {
         onStatus: (s) {
           if (mounted && run == _run) setState(() => _status = s);
         },
+        method: method,
       );
       if (!mounted || run != _run) return;
-      await CameraSecrets.saveCloud(_host, password);
+      if (_remember) {
+        await CameraSecrets.saveCloud(_host, password);
+      } else {
+        TapoMomentView._sessionPasswords[_host] = password;
+      }
       await _play(clip);
     } on TapoException catch (e) {
       if (!mounted || run != _run) return;
       final wrong = e.message.startsWith('Неверный пароль');
-      if (wrong) await CameraSecrets.saveCloud(_host, '');
+      if (wrong) {
+        await CameraSecrets.saveCloud(_host, '');
+        TapoMomentView._sessionPasswords.remove(_host);
+      }
       _fail(e.message, wrong: wrong);
     } catch (e) {
       if (!mounted || run != _run) return;
@@ -169,24 +187,46 @@ class _TapoMomentViewState extends State<TapoMomentView> {
     }
   }
 
+  static String _mb(int bytes) => bytes >= 1 << 20 ? '${(bytes / (1 << 20)).toStringAsFixed(1).replaceAll('.', ',')} МБ' : '${(bytes / 1024).ceil()} КБ';
+
+  String get _clipNote {
+    final c = _clip!;
+    return 'Запись с ${_hms(c.start.toLocal())} · событие в ${_hms(widget.at.toLocal())} · ${c.seconds.round()} с, ${_mb(c.bytes)}';
+  }
+
   Future<void> _play(TapoClip clip) async {
     _clip = clip;
-    final note = 'Запись с ${_hms(clip.start.toLocal())} · событие в ${_hms(widget.at.toLocal())} (через 7 с)';
     if (TapoMomentView.debugClipPlayer != null || kIsWeb) {
       setState(() => _st = _St.playing);
-      _note(note);
+      _note(_clipNote);
       return;
     }
     final c = VideoPlayerController.file(clip.file);
     try {
-      await c.initialize().timeout(const Duration(seconds: 12));
+      await c.initialize().timeout(const Duration(seconds: 15));
       await c.setVolume(0);
-      if (widget.active) await c.play();
-    } catch (_) {
+    } catch (e) {
       await c.dispose();
-      _fail('Запись скачана, но этот телефон не смог её открыть');
+      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер её не открыл. Откройте в другом плеере (VLC) или скачайте другим способом.', clip: true);
       return;
     }
+    if (c.value.duration < const Duration(seconds: 1) && clip.bytes < 64 << 10) {
+      await c.dispose();
+      _fail('Камера прислала почти пустую запись (${_mb(clip.bytes)}). Скачайте другим способом.', clip: true);
+      return;
+    }
+    if (c.value.size.isEmpty) {
+      await c.dispose();
+      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер не нашёл в ней картинку. Откройте в другом плеере (VLC) или скачайте другим способом.',
+          clip: true);
+      return;
+    }
+    c.addListener(() {
+      final v = c.value;
+      if (v.hasError && mounted && _c == c && _st == _St.playing) {
+        _fail('Встроенный плеер не смог показать запись (${_mb(clip.bytes)}). Откройте в другом плеере (VLC).', clip: true);
+      }
+    });
     if (!mounted) {
       await c.dispose();
       return;
@@ -197,7 +237,39 @@ class _TapoMomentViewState extends State<TapoMomentView> {
       _st = _St.playing;
     });
     await old?.dispose();
-    _note(note);
+    try {
+      await c.seekTo(Duration.zero);
+      if (widget.active) await c.play();
+    } catch (_) {}
+    _note(_clipNote);
+  }
+
+  Future<void> _openOutside() async {
+    final f = _clip?.file;
+    if (f == null) return;
+    _c?.pause();
+    try {
+      final dbg = TapoMomentView.debugOpenFile;
+      if (dbg != null) {
+        await dbg(f);
+        return;
+      }
+      final r = await OpenFilex.open(f.path, type: 'video/mp2t');
+      if (r.type != ResultType.done && mounted) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('Нет программы для видео. Установите VLC из магазина приложений и нажмите ещё раз.')));
+      }
+    } catch (_) {}
+  }
+
+  /// Скачать тем способом, которым ещё не пробовали.
+  Future<void> _otherWay() async {
+    final pwd = await CameraSecrets.cloudOf(_host) ?? TapoMomentView._sessionPasswords[_host];
+    if (pwd == null) {
+      setState(() => _st = _St.password);
+      return;
+    }
+    await _fetch(pwd, method: _clip?.method == 'playback' ? 'download' : 'playback');
   }
 
   void _toLive() {
@@ -211,7 +283,7 @@ class _TapoMomentViewState extends State<TapoMomentView> {
     if (_clip != null && (_c != null || TapoMomentView.debugClipPlayer != null)) {
       setState(() => _st = _St.playing);
       _c?.play();
-      _note('Запись с ${_hms(_clip!.start.toLocal())} · событие в ${_hms(widget.at.toLocal())} (через 7 с)');
+      _note(_clipNote);
       return;
     }
     setState(() => _st = _St.checking);
@@ -230,6 +302,7 @@ class _TapoMomentViewState extends State<TapoMomentView> {
         return Stack(children: [
           Positioned.fill(child: _player()),
           Positioned(top: 6, left: 6, child: _chip(Icons.videocam, 'Эфир', _toLive, 'tapo-to-live')),
+          Positioned(top: 6, right: 6, child: _chip(Icons.open_in_new, 'Другой плеер', _openOutside, 'tapo-open-outside')),
         ]);
       case _St.checking:
       case _St.loading:
@@ -252,7 +325,8 @@ class _TapoMomentViewState extends State<TapoMomentView> {
           ),
           const SizedBox(height: 8),
           _pwdField(),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
+          _rememberBox(),
           Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: [
             FilledButton(
               key: const ValueKey('tapo-pwd-go'),
@@ -272,23 +346,49 @@ class _TapoMomentViewState extends State<TapoMomentView> {
         return _panel([
           Icon(_wrongPassword ? Icons.lock_outline : Icons.info_outline, color: AppColors.brass, size: 24),
           const SizedBox(height: 6),
-          Text(_error, key: const ValueKey('tapo-error'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.3)),
+          Text(_error,
+              key: const ValueKey('tapo-error'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.3)),
           const SizedBox(height: 8),
           Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: [
-            _textBtn(_wrongPassword ? 'Вписать пароль' : 'Повторить', () {
-              if (_wrongPassword) {
-                _pwd.clear();
-                setState(() => _st = _St.password);
-              } else {
-                setState(() => _st = _St.checking);
-                _begin();
-              }
-            }, 'tapo-retry'),
+            if (_clipProblem && _clip != null) _textBtn('Открыть в другом плеере', _openOutside, 'tapo-open-outside'),
+            if (_clipProblem) _textBtn('Скачать другим способом', _otherWay, 'tapo-other-way'),
+            if (!_clipProblem)
+              _textBtn(_wrongPassword ? 'Вписать пароль' : 'Повторить', () {
+                if (_wrongPassword) {
+                  _pwd.clear();
+                  setState(() => _st = _St.password);
+                } else {
+                  setState(() => _st = _St.checking);
+                  _begin();
+                }
+              }, 'tapo-retry'),
             _textBtn('Смотреть эфир', _toLive, 'tapo-live'),
           ]),
         ]);
     }
   }
+
+  Widget _rememberBox() => InkWell(
+        key: const ValueKey('tapo-remember'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() => _remember = !_remember),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Checkbox(
+              value: _remember,
+              onChanged: (v) => setState(() => _remember = v ?? true),
+              activeColor: AppColors.brass,
+              checkColor: Colors.black,
+              side: const BorderSide(color: Colors.white54),
+            ),
+            const Flexible(
+              child: Text('Запомнить пароль на этом устройстве', style: TextStyle(color: Colors.white, fontSize: 12.5)),
+            ),
+            const SizedBox(width: 8),
+          ]),
+        ),
+      );
 
   Widget _pwdField() => SizedBox(
         width: 320,
@@ -361,7 +461,18 @@ class _TapoMomentViewState extends State<TapoMomentView> {
     final c = _c;
     if (c == null || !c.value.isInitialized) return const ColoredBox(color: Colors.black);
     return GestureDetector(
-      onTap: () => setState(() => c.value.isPlaying ? c.pause() : c.play()),
+      onTap: () async {
+        final v = c.value;
+        if (v.isPlaying) {
+          await c.pause();
+        } else {
+          if (v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 300)) {
+            await c.seekTo(Duration.zero);
+          }
+          await c.play();
+        }
+        if (mounted) setState(() {});
+      },
       child: ColoredBox(
         color: Colors.black,
         child: Stack(children: [
@@ -379,9 +490,7 @@ class _TapoMomentViewState extends State<TapoMomentView> {
           ),
           ValueListenableBuilder<VideoPlayerValue>(
             valueListenable: c,
-            builder: (_, v, __) => v.isPlaying
-                ? const SizedBox.shrink()
-                : const Center(child: Icon(Icons.play_circle_fill, color: Colors.white70, size: 48)),
+            builder: (_, v, __) => v.isPlaying ? const SizedBox.shrink() : const Center(child: Icon(Icons.play_circle_fill, color: Colors.white70, size: 48)),
           ),
         ]),
       ),

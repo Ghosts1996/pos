@@ -64,7 +64,7 @@ class FakeTapo {
     http.listen(_handle);
     media = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     media.listen(_mediaConn);
-    videoChunks = [for (var i = 0; i < 120; i++) _tsChunk(i)];
+    videoChunks = [for (var i = 0; i < 120; i++) _bigChunk(i)];
   }
 
   Future<void> stop() async {
@@ -242,6 +242,21 @@ class FakeTapo {
 
   // ---------------------------------------------------------------- порт записи
 
+  /// Кусок как у камеры: пакет с меткой времени и пустые пакеты (PID 0x1FFF).
+  static Uint8List _bigChunk(int i) {
+    final out = BytesBuilder()..add(_tsChunk(i));
+    final nul = Uint8List(188)
+      ..fillRange(0, 188, 0xff)
+      ..[0] = 0x47
+      ..[1] = 0x1f
+      ..[2] = 0xff
+      ..[3] = 0x10;
+    for (var k = 0; k < 199; k++) {
+      out.add(nul);
+    }
+    return out.toBytes();
+  }
+
   static Uint8List _tsChunk(int i) {
     // Один пакет TS 188 байт: PES видео с PTS = i * 0,5 с.
     final pts = 90000 + i * 45000;
@@ -355,6 +370,8 @@ void main() {
       final bytes = await clip.file.readAsBytes();
       expect(bytes, [for (final c in cam.videoChunks) ...c], reason: 'файл = расшифрованные куски подряд');
       expect(clip.seconds, closeTo(59.5, 0.01));
+      expect(clip.method, 'download');
+      expect(clip.bytes, 120 * 200 * 188);
       // Начало отрезка — за 7 секунд до события, по часам кассы.
       expect(clip.start.difference(now.subtract(const Duration(minutes: 5))).inSeconds, inInclusiveRange(-8, -6));
       expect(cam.acks, greaterThanOrEqualTo(2), reason: 'касса подтверждает окна по 50 кусков');
@@ -395,6 +412,16 @@ void main() {
     addTearDown(cam.stop);
     final c = TapoClient('127.0.0.1', 'wrong', port: cam.http.port, scheme: 'http', random: Random(1));
     await expectLater(c.login(), throwsA(isA<TapoException>().having((e) => e.message, 'm', contains('Неверный пароль'))));
+  });
+
+  test('мусор в потоке не ломает длительность (раньше запись обрывалась сразу)', () {
+    final clock = TsClock();
+    clock.feed(FakeTapo._bigChunk(0));
+    // Метка «назад во времени» (B-кадр) и случайный пакет с чужой меткой.
+    final back = FakeTapo._tsChunk(0);
+    final garbage = Uint8List.fromList(back)..[13] = 0xff;
+    clock.feed(Uint8List.fromList([...FakeTapo._tsChunk(3), ...garbage, ...FakeTapo._tsChunk(1)]));
+    expect(clock.seconds, closeTo(1.5, 0.01));
   });
 
   test('длительность по меткам PTS', () {

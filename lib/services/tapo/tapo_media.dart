@@ -301,27 +301,41 @@ class TapoMediaSession {
 
 /// Сколько секунд видео пришло — по меткам времени PES (90 кГц).
 class TsClock {
-  int? _first, _last;
-  double get seconds => (_first == null || _last == null) ? 0 : ((_last! - _first!) & 0x1ffffffff) / 90000.0;
+  /// Принятые метки (90 кГц): от первой — не дальше 30 минут, иначе мусор.
+  int? _first, _min, _max;
+  static const _mask = 0x1ffffffff;
+  static const _window = 30 * 60 * 90000;
+
+  double get seconds => (_min == null || _max == null) ? 0 : (_max! - _min!) / 90000.0;
 
   void feed(Uint8List ts) {
     for (var i = 0; i + 188 <= ts.length; i += 188) {
       if (ts[i] != 0x47) continue;
+      // Пакеты идут подряд: следующий тоже начинается с 0x47 (иначе это не начало пакета).
+      if (i + 188 < ts.length && ts[i + 188] != 0x47) continue;
       final pusi = (ts[i + 1] & 0x40) != 0;
       if (!pusi) continue;
       final afc = (ts[i + 3] >> 4) & 3;
       var p = i + 4;
-      if (afc == 2) continue;
+      if (afc == 0 || afc == 2) continue;
       if (afc == 3) p += 1 + ts[p];
       if (p + 14 > i + 188) continue;
       if (ts[p] != 0 || ts[p + 1] != 0 || ts[p + 2] != 1) continue;
       final sid = ts[p + 3];
       if (sid < 0xe0 || sid > 0xef) continue; // только видео
+      if ((ts[p + 6] & 0xc0) != 0x80) continue; // не заголовок PES
       if ((ts[p + 7] & 0x80) == 0) continue; // нет PTS
       final b = ts.sublist(p + 9, p + 14);
+      if ((b[0] & 1) == 0 || (b[2] & 1) == 0 || (b[4] & 1) == 0) continue; // нет маркеров
       final pts = ((b[0] & 0x0e) << 29) | (b[1] << 22) | ((b[2] & 0xfe) << 14) | (b[3] << 7) | (b[4] >> 1);
       _first ??= pts;
-      _last = pts;
+      // Расстояние от первой метки со знаком (с учётом перехода через ноль).
+      var d = (pts - _first!) & _mask;
+      if (d > _mask ~/ 2) d -= _mask + 1;
+      if (d.abs() > _window) continue;
+      final v = _first! + d;
+      if (_min == null || v < _min!) _min = v;
+      if (_max == null || v > _max!) _max = v;
     }
   }
 }

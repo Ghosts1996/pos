@@ -131,15 +131,16 @@ void main() {
       CameraVideo.ownIps = () async => <String>['192.168.0.119'];
       CameraVideo.debugPlayer = (url) => Text('эфир: $url', key: const ValueKey('fake-video'));
       TapoMomentView.debugClipPlayer = (f) => Text('запись: ${f.path}', key: const ValueKey('fake-clip'));
-      TapoMomentView.debugFetch = ({required host, required password, required at, required now, onStatus}) async {
-        calls.add({'host': host, 'password': password, 'at': at});
+      TapoMomentView.debugFetch = ({required host, required password, required at, required now, onStatus, method}) async {
+        calls.add({'host': host, 'password': password, 'at': at, 'method': method ?? ''});
         onStatus?.call('Скачиваем запись из камеры…');
         if (wrong) throw const TapoException('Неверный пароль аккаунта Tapo', code: -40209);
-        return TapoClip(File('moment.ts'), at.subtract(const Duration(seconds: 7)), 67);
+        return TapoClip(File('moment.ts'), at.subtract(const Duration(seconds: 7)), 67, bytes: 6 << 20, method: method ?? 'download');
       };
     });
     tearDown(() {
       CameraVideo.debugPlayer = null;
+      TapoMomentView.debugOpenFile = null;
       TapoMomentView.debugFetch = null;
       TapoMomentView.debugClipPlayer = null;
       CameraFloat.close();
@@ -188,6 +189,12 @@ void main() {
         expect(calls.single['at'], at);
         expect(find.byKey(const ValueKey('fake-clip')), findsOneWidget);
         expect(find.textContaining('Запись с 00:07:35'), findsOneWidget);
+        expect(find.textContaining('6,0 МБ'), findsOneWidget);
+        final opened = <String>[];
+        TapoMomentView.debugOpenFile = (f) async => opened.add(f.path);
+        await t.tap(find.byKey(const ValueKey('tapo-open-outside')));
+        await t.pumpAndSettle();
+        expect(opened, ['moment.ts'], reason: 'запись можно открыть в VLC');
         expect(await CameraSecrets.cloudOf('192.168.0.154'), 'cloudPass1', reason: 'запомнен на устройстве');
 
         await t.tap(find.byKey(const ValueKey('tapo-to-live')));
@@ -206,6 +213,19 @@ void main() {
         expect(t.takeException(), isNull);
       });
     }
+
+    testWidgets('«Запомнить пароль» снят — пароль не сохраняется на устройстве', (t) async {
+      await open(t, 1.6);
+      expect(find.byKey(const ValueKey('tapo-remember')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('tapo-remember')));
+      await t.pump();
+      await t.enterText(find.byKey(const ValueKey('tapo-pwd')), 'oneTime');
+      await t.tap(find.byKey(const ValueKey('tapo-pwd-go')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-clip')), findsOneWidget);
+      expect(await CameraSecrets.cloudOf('192.168.0.154'), isNull);
+      expect(t.takeException(), isNull);
+    });
 
     testWidgets('пароль запомнен — запись качается сразу; неверный — забывается', (t) async {
       await CameraSecrets.save('192.168.0.154', user: 'cam', password: 'rtsp-pass');
