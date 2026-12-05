@@ -1667,7 +1667,119 @@ Z.connectors = () => web('Настройки', `<h3>Коннекторы</h3>${N
   <div class="gx-hide" data-mark="skud" style="font-size:13px;margin-top:4px">Карта …7788 — ${N.ok('Иван, бармен')}</div>
   <div class="gx-hide" data-mark="bud" style="font-size:13px;margin-top:4px">${N.ok('Отправлено: итоги дня 05.12 · ответ 200')}</div>`)}`, {});
 
+
+// Касса: курсы подачи и голос на кухне.
+Z.courses = () => X.scr('Стол 5', `${X.line('Цезарь с курицей', '590 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">курс подачи: сразу</div>
+  ${X.line('Стейк из говядины', '1 290 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">Курс 2 · ждёт</div>
+  ${X.line('Чизкейк', '390 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">Курс 3 · ждёт</div>
+  ${X.card(`<b style="font-size:13.5px"><span class="gx-show" data-mark="fire">Курс 2 ждёт команды · 1 шт.</span><span class="gx-alt" data-mark="fire">Курс 2 ушёл на кухню · дальше курс 3</span></b><div class="gx-mu" style="font-size:12px">Стейк из говядины · дальше: курс 3</div>`)}`,
+  { bottom: btn('Подать 2-й', { tap: 'fire', style: 'width:100%' }) });
+Z.kitchenVoice = () => X.scr('Кухня', `${X.card(`<b>Стол 5</b> <span class="gx-mu" style="font-size:12px">· курс 2</span><div style="font-size:13.5px;margin-top:4px">Стейк из говядины</div><div class="gx-mu" style="font-size:12px">Дальше курс 3: Чизкейк</div>`)}
+  ${btn('Микрофон', { kind: 'ghost', tap: 'mic', style: 'width:100%' })}
+  <div class="gx-hide" data-mark="mic" style="font-size:13px;margin-top:8px">«Стол пять готово» — ${N.ok('Стол 5: готово, официант получил сигнал')}</div>`);
+
+// Кабинет: партии и FIFO.
+Z.fifo = () => web('Склад', `<h3>Партии и FIFO</h3><div class="gx-cols wide2">${[['Остаток по FIFO', '214 380 ₽'], ['По средней цене', '209 950 ₽'], ['Себестоимость продаж · 30 дн.', '386 120 ₽'], ['Срок годности ≤ 48 ч', '2 партии']].map(([t, v]) =>
+  `<div class="gx-web-card" style="padding:10px 12px;margin:0"><div class="gx-mu" style="font-size:12px">${t}</div><b style="font-size:20px">${v}</b></div>`).join('')}</div>
+  ${N.card('Сливки 33 %', `${Z.row('Партия 28.11', 'Молочный двор · 412 ₽/л · осталось 2 л', Z.red('годен до 06.12'), 'b1')}
+  ${Z.row('Партия 03.12', 'Молочный двор · 438 ₽/л · осталось 10 л', 'годен до 14.12')}
+  <div style="margin-top:6px">${wBtn('Открыть партии', { ghost: true, tap: 'open' })}</div>
+  <div class="gx-hide" data-mark="open" style="font-size:13px;margin-top:6px">Расход идёт из партии 28.11 — ${N.ok('сначала старое')}</div>`)}`, {});
+
+// Касса: заготовка под заказ.
+Z.madeToOrder = () => X.scr('Соус терияки', `${X.line('Соевый соус', '300 мл')}${X.line('Сахар', '120 г')}${X.line('Имбирь', '40 г')}${X.line('Выход', '500 г', { b: true })}
+  <div style="display:flex;align-items:center;gap:10px;margin:12px 0"><span style="flex:1;font-size:14px">Готовим под заказ</span><span class="gx-sw" data-mark="on"></span>${btn('Вкл', { kind: 'sm', tap: 'on' })}</div>
+  <div class="gx-hide" data-mark="on" style="font-size:12.5px">${N.ok('Продали «Курицу терияки» (40 г соуса): списано 24 мл соевого соуса, 9,6 г сахара, 3,2 г имбиря')}</div>`);
+
+// Кабинет: прибыль и деньги.
+Z.finance = () => web('Обзор', `<h3>Прибыль и деньги · ноябрь</h3>${N.card('Прибыли и убытки', `
+  ${Z.row('Выручка', 'по чекам, без учебных', '1 245 300 ₽')}${Z.row('Себестоимость по партиям', 'фудкост 29,4 %', '−366 100 ₽')}
+  ${Z.row('Зарплата', 'выплаты и авансы', '−298 000 ₽')}${Z.row('Аренда и расходы', 'каждый месяц 5-го', '−210 000 ₽')}${Z.row('Комиссия банка', '1,8 % от карт', '−15 200 ₽')}
+  ${Z.row('Прибыль', 'маржа 28,5 %', N.ok('356 000 ₽'))}`)}
+  ${N.card('Расход', `<div class="gx-cols wide2">${wField('Название', { val: 'Аренда' })}${wField('Сумма', { val: '180 000' })}</div>${wCheck('Каждый месяц', 'rep')}
+  <div style="margin-top:6px">${wBtn('Добавить расход', { tap: 'add' })}<span class="gx-hide" data-mark="add" style="margin-left:10px;font-size:13px">${N.ok('В платёжном календаре: 5 января')}</span></div>`)}`, {});
+
+// Кабинет: «Что сделать сегодня».
+Z.advisor = () => web('Обзор', `<h3>Что сделать сегодня</h3>${N.card('Советы по цифрам · без ИИ', `
+  ${Z.row('Поднять цену «Том Ям» до 640 ₽', 'фудкост 41 % при пороге 35 %', wBtn('Сделать', { tap: 'price' }))}
+  <div class="gx-hide" data-mark="price" style="font-size:13px;margin:-2px 0 6px">${N.ok('Цена изменена на всех кассах')} · «Вернуть» — 7 дней</div>
+  ${Z.row('Заказать сливки и лайм', 'осталось меньше чем на день', wBtn('Отправить заявку', { ghost: true, tap: 'order' }))}
+  <div class="gx-hide" data-mark="order" style="font-size:13px;margin:-2px 0 6px">${N.ok('Заявка ушла в бот')}</div>
+  ${Z.row('3 позиции не продавались 30 дней', 'например, «Окрошка»', wBtn('В стоп-лист', { ghost: true }))}`)}`, {});
+
+// Кабинет: 1С по сети.
+Z.onec = () => web('Обзор', `<h3>Для бухгалтера · 1С по сети</h3>${N.card('Подключение', `
+  ${wField('Адрес публикации', { val: 'https://1c.example.ru/buh' })}<div class="gx-cols wide2">${wField('Логин', { val: 'zalpos' })}${wField('Пароль', { type: 'pw', ph: '••••••' })}</div>
+  <div style="margin-top:6px">${wBtn('Проверить связь', { tap: 'check' })}</div>
+  <div class="gx-hide" data-mark="check" style="font-size:13px;margin-top:6px">${N.ok('Связь есть')} · организация «ООО Ромашка» · склад «Основной» · НДС строкой</div>`)}
+  ${N.card('Отправка', `${wCheck('Каждый день автоматически (после 7:00)', 'auto')}<div style="margin-top:6px">${wBtn('Отправить день 04.12', { ghost: true, tap: 'send' })}</div>
+  <div class="gx-hide" data-mark="send" style="font-size:13px;margin-top:6px">${N.ok('Отчёт о розничных продажах № 412 · 58 строк · 96 430 ₽')}</div>`)}`, {});
+
+// Кабинет: заказ с сайта и соцсетей.
+Z.siteOrder = () => web('Брендинг', `<h3>Заказ с сайта и соцсетей</h3>${N.card('Ссылки по каналам', `
+  ${Z.row('Сайт', Z.code('romashka.zalpos.ru/app/?from=site#/menu'), wBtn('Скопировать', { ghost: true, tap: 'copy' }))}
+  ${Z.row('Карты', 'Яндекс Бизнес и 2ГИС', wBtn('Скопировать', { ghost: true }))}${Z.row('ВКонтакте', 'кнопка сообщества', wBtn('Скопировать', { ghost: true }))}
+  <div class="gx-hide" data-mark="copy" style="font-size:13px;margin-top:6px">${N.ok('Ссылка скопирована')}</div>
+  <div style="margin-top:6px">${wBtn('Код кнопки «Заказать онлайн»', { tap: 'code' })}</div>
+  <div class="gx-hide" data-mark="code" style="font-size:13px;margin-top:6px">Новый заказ на кассе: ${N.ok('С сайта · с собой · 1 180 ₽')}</div>`)}`, {});
+
+// Кабинет: распознавание без ИИ.
+Z.noAi = () => web('Склад', `<h3>Приход по накладной</h3>${N.card('Фото или PDF накладной', `
+  <div style="margin-bottom:6px">${wBtn('Выбрать фото', { tap: 'photo' })}</div>
+  <div class="gx-hide" data-mark="photo" style="font-size:13px;margin-bottom:6px">Распознано без ИИ — сверьте · ${N.ok('строк: 3')}</div>
+  ${Z.row('Сливки 33 % · 10 л', '438,00 × 10 = 4 380,00', 'Сливки 33 %')}${Z.row('Лайм · 2 кг', '320,00 × 2 = 640,00', 'Лайм')}${Z.row('Сахар · 5 кг', '89,00 × 5 = 445,00', 'Сахар')}
+  <div style="margin-top:6px">${wBtn('Провести приход', { tap: 'post' })}<span class="gx-hide" data-mark="post" style="margin-left:10px;font-size:13px">${N.ok('Остатки обновлены')}</span></div>`)}`, {});
+
 export const SCENES = {
+  courses: {
+    label: 'Курсы подачи и голос на кухне',
+    frames: [
+      { screen: Z.courses(), cap: 'Официант ставит курс у позиции. Курс 2 ждёт, пока не нажмут «Подать 2-й».', acts: [{ wait: 900 }, { tap: 'fire', mark: 'fire' }, { wait: 1200 }] },
+      { screen: Z.kitchenVoice(), enter: 'push', cap: 'Кухня видит курс и что будет дальше. Руки заняты — «Стол пять готово» голосом.', acts: [{ wait: 700 }, { tap: 'mic', mark: 'mic' }, { wait: 1400 }] },
+    ],
+  },
+  fifo: {
+    label: 'Партии, FIFO и сроки годности', device: 'web',
+    frames: [
+      { screen: Z.fifo(), cap: '«Склад» → «Партии и FIFO»: каждая поставка — своя партия, расход из самой старой, сроки под контролем.', acts: [{ wait: 800 }, { tap: 'open', mark: 'open' }, { wait: 1200 }] },
+    ],
+  },
+  'made-to-order': {
+    label: 'Полуфабрикаты под заказ',
+    frames: [
+      { screen: Z.madeToOrder(), cap: '«Готовим под заказ»: при продаже блюда списываются продукты соуса — на любую глубину вложенности.', acts: [{ wait: 800 }, { tap: 'on', mark: 'on' }, { wait: 1500 }] },
+    ],
+  },
+  finance: {
+    label: 'Прибыль и деньги', device: 'web',
+    frames: [
+      { screen: Z.finance(), cap: '«Обзор» → «Прибыль и деньги»: выручка, себестоимость по партиям, зарплата, аренда, комиссия банка — и прибыль.', acts: [{ wait: 900 }, { tap: 'rep', mark: 'rep' }, { tap: 'add', mark: 'add' }, { wait: 1200 }] },
+    ],
+  },
+  advisor: {
+    label: 'Что сделать сегодня', device: 'web',
+    frames: [
+      { screen: Z.advisor(), cap: '«Обзор» → «Что сделать сегодня»: советы по цифрам заведения, без ИИ, и кнопка «Сделать».', acts: [{ wait: 700 }, { tap: 'price', mark: 'price' }, { wait: 900 }, { tap: 'order', mark: 'order' }, { wait: 1100 }] },
+    ],
+  },
+  onec: {
+    label: '1С по сети', device: 'web',
+    frames: [
+      { screen: Z.onec(), cap: '«Для бухгалтера» → «1С по сети»: отчёт о розничных продажах сам приходит в базу 1С каждое утро.', acts: [{ type: 'pw', text: '••••••' }, { tap: 'check', mark: 'check' }, { wait: 800 }, { tap: 'auto', mark: 'auto' }, { tap: 'send', mark: 'send' }, { wait: 1100 }] },
+    ],
+  },
+  'site-order': {
+    label: 'Заказ с сайта, карт и соцсетей', device: 'web',
+    frames: [
+      { screen: Z.siteOrder(), cap: '«Брендинг» → «Заказ с сайта и соцсетей»: своя ссылка на каждый канал, заказ приходит на кассу с пометкой.', acts: [{ tap: 'copy', mark: 'copy' }, { wait: 700 }, { tap: 'code', mark: 'code' }, { wait: 1200 }] },
+    ],
+  },
+  'no-ai': {
+    label: 'Распознавание без ИИ', device: 'web',
+    frames: [
+      { screen: Z.noAi(), cap: 'Фото накладной читается и без ключа ИИ — на сервере ZalPOS. Строка берётся, если «количество × цена = сумма».', acts: [{ tap: 'photo', mark: 'photo' }, { wait: 900 }, { tap: 'post', mark: 'post' }, { wait: 1100 }] },
+    ],
+  },
   ledger: {
     label: 'Бухгалтерия: проводки, ОСВ, баланс', device: 'web',
     frames: [
