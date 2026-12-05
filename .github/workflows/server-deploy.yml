@@ -44,10 +44,27 @@ jobs:
         with:
           node-version: '22'
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Эмулятор Firestore для test.firestore-purge.js (уборка старой копии в Google).
+      - name: Кеш эмулятора Firestore
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firestore-emulator-v1.19.8
+
       - name: Зависимости
         run: |
           (cd saas-gateway && npm ci --no-audit --no-fund)
           (cd saas/test && npm ci --no-audit --no-fund)
+          jar=~/.cache/firebase/emulators/cloud-firestore-emulator-v1.19.8.jar
+          if [ ! -s "$jar" ]; then
+            mkdir -p "$(dirname "$jar")"
+            curl -fsSL --retry 3 -o "$jar" https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.19.8.jar
+          fi
 
       - name: Синтаксис кабинета и области видимости
         working-directory: saas-gateway

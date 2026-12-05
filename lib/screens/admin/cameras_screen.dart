@@ -278,7 +278,14 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
   Future<void> _test() async {
     try {
       final r = await CamerasScreen.gatewayPost('vision', {'action': 'test'});
+      // Тестовое событие проходит весь путь: запись, ссылка −7 с, тревога.
+      Map<String, dynamic>? ev;
+      try {
+        final t = await CamerasScreen.gatewayPost('vision', {'action': 'testEvent'});
+        ev = t['event'] is Map ? Map<String, dynamic>.from(t['event'] as Map) : null;
+      } catch (_) {}
       if (!mounted) return;
+      final links = (ev?['video_deep_links'] as List? ?? const []).whereType<Map>().toList();
       final cloud = r['cloud'] is Map ? r['cloud'] as Map : null;
       final last = (r['lastInboundAt'] as num?)?.toInt() ?? 0;
       final lines = <String>[
@@ -289,6 +296,10 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
               : 'Облако не ответило: ${cloud['error']}',
         if (r['inbound'] == true)
           last > 0 ? 'Последнее событие камеры: ${_dt(DateTime.fromMillisecondsSinceEpoch(last))}' : 'События от камер ещё не приходили',
+        if (ev != null)
+          links.isNotEmpty
+              ? 'Тестовое событие записано: «${links.first['camera']}», запись с ${links.first['local_time']} (за 7 с)'
+              : 'Тестовое событие записано — оно в кабинете: «Команда» → «Антифрод и видеоконтроль»',
       ];
       await showDialog<void>(
         context: context,

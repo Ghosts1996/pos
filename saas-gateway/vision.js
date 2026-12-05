@@ -1059,7 +1059,8 @@ function createVision(deps) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw new HttpError(400, "Не указано заведение");
     const action = String(body.action || "get");
     // Касса (устройство-сотрудник) и управляющий: настройки камер и «Смотреть момент».
-    const staffActions = ["get", "saveCameras", "discover", "test", "events"];
+    // testEvent — «Проверить связь» на кассе: помеченное тестовое событие проходит весь путь.
+    const staffActions = ["get", "saveCameras", "discover", "test", "events", "testEvent"];
     await requireTenantRole(tid, decoded.uid, staffActions.includes(action) ? ["owner", "admin", "manager", "employee"] : ["owner", "admin"]);
     const d = await rawCfg(tid);
     const v = d.vision || {};
@@ -1170,7 +1171,7 @@ function createVision(deps) {
       // Тестовое событие: проходит весь путь (запись, ссылки −7 с, доставка), помечено «тест».
       const st = await tenantState(tid, true) || { rules: cleanRules(v.rules), cams: cleanVisionCameras(d.cameras), tz: await tzOf(tid), channels: cleanChannels(v.channels), v };
       const at = now() - 5000;
-      const ev = await recordEvent(tid, { key: `test:${tid}:${at}`, code: "CASH_DRAWER_OPENED_NO_SALE", at, impact: 0, drawer: true, employee: "Тестовое событие", details: { reason: "test", test: true } }, st);
+      const ev = await recordEvent(tid, { key: `test:${tid}:${decoded.uid}:${at}`, code: "CASH_DRAWER_OPENED_NO_SALE", at, impact: 0, drawer: true, employee: "Тестовое событие", details: { reason: "test", test: true } }, st);
       return sendJson(res, 200, { ok: true, event: ev && { id: ev.id, occurred_at_utc: ev.occurred_at_utc, video_deep_links: ev.video_deep_links, delivery_status: ev.delivery_status } });
     }
 

@@ -327,6 +327,7 @@ const min = 60000;
   r = await call("owner", { action: "events", days: 7, unreviewed: true });
   assert.ok(!r.body.events.some((e) => e.id === id0));
   assert.equal((await call("kassa", { action: "review", eventId: id0 })).code, 403, "отмечает владелец или администратор");
+  assert.equal((await call("kassa", { action: "testEvent" })).code, 200, "«Проверить связь» на кассе пишет тестовое событие");
   r = await call("owner", { action: "testEvent" });
   assert.equal(r.code, 200);
   assert.equal(r.body.event.video_deep_links[0].start_utc, new Date(clock - 5000 - 7000).toISOString(), "тестовое событие: −7 с");
