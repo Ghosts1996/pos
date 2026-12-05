@@ -4975,7 +4975,16 @@ function venueHookahOn(vp) {
 // владельца. Модуль кассы и стили экранов (guide.css) грузятся, когда
 // витрина подъезжает к экрану.
 // «Дозаказать» в телефоне гостя — id блюд из меню kassa-demo.js.
-const FRI_MENU = [['tea', 'Улун', 290], ['lemonade', 'Лимонад манго', 390], ['cake', 'Чизкейк', 350], ['fondant', 'Шоколадный фондан', 380]];
+// [id в демо-кассе, название, цена, фото, выход, раздел, состав, КБЖУ на порцию —
+// пример для демо], «pop» — показывается в «Популярном».
+const FRI_MENU = [
+  ['pasta', 'Паста карбонара', 690, 'carbonara', '320 г', 'hot pop', 'Спагетти, гуанчиале, желток, пармезан, чёрный перец', '640 ккал · Б 26 · Ж 30 · У 64'],
+  ['caesar', 'Цезарь с курицей', 520, 'caesar', '280 г', 'snack pop', 'Романо, курица гриль, соус цезарь, гренки, пармезан', '410 ккал · Б 28 · Ж 24 · У 18'],
+  ['cake', 'Чизкейк', 350, 'cheesecake', '150 г', 'dessert pop', 'Сливочный сыр, песочная основа, ягодный соус', '390 ккал · Б 7 · Ж 26 · У 32'],
+  ['lemonade', 'Лимонад манго', 390, 'lemonade', '400 мл', 'drinks pop', 'Пюре манго, лайм, газированная вода', '160 ккал · Б 0 · Ж 0 · У 40'],
+  ['fondant', 'Шоколадный фондан', 380, 'fondant', '120 г', 'dessert', 'Тёмный шоколад, жидкий центр, шарик пломбира', '450 ккал · Б 6 · Ж 28 · У 44'],
+  ['tea', 'Улун', 290, 'oolong', '500 мл', 'drinks', 'Молочный улун, чайник на двоих', '0 ккал'],
+];
 
 function startFridayDemo() {
   const host = $('kassa-demo');
@@ -4994,7 +5003,31 @@ function startFridayDemo() {
   const bonusWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бонус' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'бонуса' : 'бонусов');
   const started = Date.now();
   const clock = () => { const d = new Date(); d.setHours(21, 0, 0, 0); d.setSeconds(d.getSeconds() + Math.floor((Date.now() - started) / 1000)); return d.toTimeString().slice(0, 5); };
+  // Гид из трёх шагов: шаг засчитывается по событиям демо-кассы.
+  const guide = (n) => {
+    const box = $('fri-guide');
+    if (!box) return;
+    box.querySelectorAll('li').forEach((li) => {
+      const k = Number(li.dataset.step);
+      li.classList.toggle('done', k < n || (n > 3 && k === 3));
+      li.classList.toggle('on', k === n);
+    });
+  };
+  let step = 1;
   const log = (text, kind = '') => {
+    if (step === 1 && /^Стол 3/.test(text) && /поз\. →|дозаказал|принят в чек/.test(text)) { step = 2; guide(2); }
+    else if (step === 2 && /^Стол 3: чек №/.test(text)) {
+      step = 3; guide(3);
+      setTimeout(() => {
+        logRaw('Чек разделён по юрлицам: кухня — ООО, бар — ИП', 'ok');
+        logRaw('Склад: продукты списаны по техкартам', 'ok');
+        document.querySelector('.fri-owner')?.classList.add('glow');
+        setTimeout(() => { step = 4; guide(4); document.querySelector('.fri-owner')?.classList.remove('glow'); }, 2600);
+      }, 200);
+    }
+    logRaw(text, kind);
+  };
+  const logRaw = (text, kind = '') => {
     const el = $('fri-log');
     if (!el) return;
     el.querySelector('.fri-empty')?.remove();
@@ -5014,6 +5047,9 @@ function startFridayDemo() {
     };
     requestAnimationFrame(step);
     revEl.classList.remove('bump'); void revEl.offsetWidth; revEl.classList.add('bump');
+    // Прибыль дня в демо — четверть выручки (маржа демо-заведения).
+    const pr = $('fri-profit');
+    if (pr) { pr.textContent = fmt(to * 0.25); pr.classList.remove('bump'); void pr.offsetWidth; pr.classList.add('bump'); }
   };
   if ($('fri-log')) $('fri-log').innerHTML = '<div class="fri-empty">Здесь появятся вызовы, заказы и оплаты</div>';
 
@@ -5053,6 +5089,7 @@ function startFridayDemo() {
         : g.items.map((i) => `<div><span>${esc(i.n)}${i.q > 1 ? ` ×${i.q}` : ''}</span><span>${fmt(i.sum)}</span></div>`).join('')
           + `<div class="mp-total"><span>${g.paidOnline ? 'Оплачено' : 'Итого'}</span><span>${fmt(g.total)}</span></div>`;
       if ($('fri-bonus')) $('fri-bonus').textContent = `Ваши бонусы: ${bonus}`;
+      if ($('fri-bonus-n')) $('fri-bonus-n').textContent = String(bonus);
       $('fri-phone')?.classList.toggle('is-paid', closed || g.paidOnline > 0);
       btns().forEach((x) => {
         x.disabled = closed || (x.dataset.fri === 'pay' && g.paidOnline > 0) || (x.dataset.fri === 'call' && g.call);
@@ -5076,7 +5113,12 @@ function startFridayDemo() {
     showcase.querySelectorAll('[data-fri]').forEach((b) => {
       b.onclick = () => {
         const act = b.dataset.fri;
-        if (act === 'call') api.guestCall();
+        if (act === 'call') {
+          if (api.guestState().call) return;
+          api.guestCall();
+          state(`<span class="fri-pill" id="fri-flash">${esc(b.dataset.say || 'Официант получил вызов')}</span>`);
+          setTimeout(() => { if ($('fri-flash')) state(''); }, 2400);
+        }
         else if (act === 'order') {
           const m = $('fri-menu');
           if (m) m.hidden = !m.hidden;
@@ -5098,14 +5140,64 @@ function startFridayDemo() {
         }
       };
     });
-    showcase.querySelectorAll('[data-fri-add]').forEach((b) => {
-      b.onclick = () => {
-        b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 200);
-        api.guestOrder(b.dataset.friAdd);
-        state('<span class="fri-pill" id="fri-flash">Заказ отправлен официанту</span>');
-        setTimeout(() => { if ($('fri-flash')) state(''); }, 2200);
-      };
+    // Меню гостя: «+» → «− 1 +», кнопка «Перейти к чеку» с суммой, шторка блюда.
+    const cart = new Map();
+    const MENU = new Map(FRI_MENU.map((m) => [m[0], m]));
+    const paintCart = () => {
+      let n = 0, sum = 0;
+      showcase.querySelectorAll('[data-fg-buy]').forEach((el) => {
+        const id = el.dataset.fgBuy;
+        const q = cart.get(id) || 0;
+        n += q; sum += q * MENU.get(id)[2];
+        el.classList.toggle('on', q > 0);
+        el.innerHTML = q ? `<button type="button" data-fg-d="-1" aria-label="Убрать одну">−</button><b>${q}</b><button type="button" data-fg-d="1" aria-label="Добавить ещё">+</button>`
+          : `<em>${fmt(MENU.get(id)[2])}</em><button type="button" data-fg-d="1" aria-label="Добавить">+</button>`;
+      });
+      const go = $('fri-go');
+      if (go && !go.dataset.busy) { go.disabled = n === 0; go.textContent = n ? `Перейти к чеку · ${n} поз. · ${fmt(sum)}` : 'Выберите блюда'; }
+    };
+    const phone = $('fri-phone');
+    const sheet = $('fri-sheet');
+    const openSheet = (id) => {
+      const [, name, price, img, w, , comp, kbju] = MENU.get(id);
+      sheet.innerHTML = `<div class="fg-sheet-card" role="dialog" aria-label="${esc(name)}">
+        <img src="/demo-menu/${img}.jpg" alt="">
+        <b>${esc(name)}</b><span class="muted">${esc(w)}</span>
+        <p>${esc(comp)}</p><p class="fg-kbju">${esc(kbju)}</p>
+        <div class="fg-mods"><span class="on">Обычная порция</span><span>Без лука</span><span>Острее</span></div>
+        <button type="button" class="fg-add" data-fg-sheet-add="${id}">Добавить · ${fmt(price)}</button>
+        <button type="button" class="fg-close" data-fg-close>Закрыть</button></div>`;
+      sheet.hidden = false;
+    };
+    phone?.addEventListener('click', (e) => {
+      const d = e.target.closest('[data-fg-d]');
+      if (d) { const id = d.closest('[data-fg-buy]').dataset.fgBuy; cart.set(id, Math.max(0, (cart.get(id) || 0) + Number(d.dataset.fgD))); paintCart(); return; }
+      const cat = e.target.closest('[data-fg-cat]');
+      if (cat) {
+        phone.querySelectorAll('[data-fg-cat]').forEach((c) => c.classList.toggle('on', c === cat));
+        phone.querySelectorAll('[data-fg-item]').forEach((c) => { c.hidden = !c.dataset.fgCats.split(' ').includes(cat.dataset.fgCat); });
+        return;
+      }
+      const add = e.target.closest('[data-fg-sheet-add]');
+      if (add) { const id = add.dataset.fgSheetAdd; cart.set(id, (cart.get(id) || 0) + 1); sheet.hidden = true; paintCart(); return; }
+      if (e.target.closest('[data-fg-close]') || e.target === sheet) { sheet.hidden = true; return; }
+      const card = e.target.closest('[data-fg-item]');
+      if (card) openSheet(card.dataset.fgItem);
     });
+    const go = $('fri-go');
+    if (go) go.onclick = () => {
+      if (!api.guestState().open || !cart.size) return;
+      cart.forEach((q, id) => { if (q > 0) api.guestOrder(id, q); });
+      cart.clear();
+      go.dataset.busy = '1'; go.disabled = true; go.textContent = 'Заказ отправлен официанту';
+      const track = $('fri-track');
+      const steps = track ? [...track.children] : [];
+      if (track) track.hidden = false;
+      [0, 1, 2].forEach((i) => setTimeout(() => steps.forEach((x, k) => x.classList.toggle('on', k <= i)), i * 1500));
+      setTimeout(() => { delete go.dataset.busy; if (track) track.hidden = true; paintCart(); }, 6000);
+      paintCart();
+    };
+    paintCart();
     const tick = setInterval(() => {
       if (!document.body.contains(host)) { clearInterval(tick); return; }
       const g = api.guestState();
@@ -5746,6 +5838,11 @@ function screenLanding() {
           <p class="landing-h2-sub">Слева&nbsp;— касса официанта, те&nbsp;же экраны, что в&nbsp;приложении. Откройте стол, добавьте блюда,
           отправьте на&nbsp;кухню и&nbsp;закройте счёт. Справа&nbsp;— телефон гостя за&nbsp;третьим столом и&nbsp;телефон владельца.</p>
         </div>
+        <ol class="fri-guide" id="fri-guide" aria-label="Три шага по демо">
+          <li class="on" data-step="1"><b>1</b><span>Откройте занятый стол №3, добавьте блюдо и&nbsp;нажмите «На&nbsp;кухню» (или закажите с&nbsp;телефона гостя)</span></li>
+          <li data-step="2"><b>2</b><span>«Закрыть стол» → «Оплатить»: чек разделится на&nbsp;два юрлица, продукты спишутся со&nbsp;склада</span></li>
+          <li data-step="3"><b>3</b><span>Посмотрите на&nbsp;телефон владельца: прибыль за&nbsp;день обновилась</span></li>
+        </ol>
         <div class="fri">
           <div class="kd-host loading" id="kassa-demo" aria-label="Демо-касса официанта: нажимайте кнопки">
             <div class="kd-skel"><span></span></div>
@@ -5753,24 +5850,34 @@ function screenLanding() {
           <div class="fri-side">
             <div class="mock-phone fri-phone" id="fri-phone">
               <div class="mp-notch"></div>
-              <div class="mp-title">Стол 3 <small>приложение гостя</small></div>
+              <div class="fg-top"><b>Стол 3</b><span>У&nbsp;вас <i id="fri-bonus-n">240</i> бонусов · кэшбэк 5&nbsp;%</span></div>
               <div class="mp-timer"><span>Сеанс 1,5 часа · прошло</span><b id="fri-timer">47:00</b><i class="fri-bar"><i id="fri-bar"></i></i></div>
               <div class="fri-state" id="fri-state" aria-live="polite"></div>
-              <div class="mp-btns" id="fri-btns">
-                <button type="button" class="mp-btn" data-fri="call">Позвать официанта</button>
-                <button type="button" class="mp-btn" data-fri="order">Дозаказать</button>
-                <button type="button" class="mp-btn mp-pay" data-fri="pay">Оплатить по&nbsp;СБП</button>
+              <div class="fg-calls" id="fri-btns">
+                <button type="button" data-fri="call" data-say="Официант уже идёт">Позвать официанта</button>
+                <button type="button" data-fri="call" data-say="Счёт несут">Попросить счёт</button>
+                <button type="button" data-fri="call" data-say="Мастер подойдёт">Обновить подачу</button>
               </div>
-              <div class="fri-menu" id="fri-menu" hidden>
-                ${FRI_MENU.map(([id, name, price]) => `<button type="button" class="fri-add" data-fri-add="${id}"><span>${esc(name)}</span><b>+${price.toLocaleString('ru-RU')} ₽</b></button>`).join('')}
+              <div class="fg-cats" role="group" aria-label="Разделы меню">
+                <button type="button" class="on" data-fg-cat="pop">Популярное</button><button type="button" data-fg-cat="hot">Горячее</button><button type="button" data-fg-cat="snack">Закуски</button><button type="button" data-fg-cat="dessert">Десерты</button><button type="button" data-fg-cat="drinks">Напитки</button>
               </div>
+              <div class="fg-grid" id="fri-grid">
+                ${FRI_MENU.map(([id, name, price, img, w, cat]) => `<div class="fg-card" data-fg-item="${id}" data-fg-cats="${cat}"${cat.includes('pop') ? '' : ' hidden'}>
+                  <img src="/demo-menu/${img}.jpg" alt="" width="200" height="134" loading="lazy" decoding="async">
+                  <div class="fg-body"><b>${esc(name)}</b><span>${esc(w)}</span><div class="fg-buy" data-fg-buy="${id}"></div></div></div>`).join('')}
+              </div>
+              <button type="button" class="fg-go" id="fri-go" disabled>Выберите блюда</button>
+              <div class="fg-track" id="fri-track" hidden><span>Принят</span><span>Готовится</span><span>Несём за&nbsp;стол</span></div>
               <div class="mp-bill" id="fri-bill"></div>
+              <button type="button" class="mp-btn mp-pay" data-fri="pay">Оплатить по&nbsp;СБП</button>
               <div class="mp-bonus" id="fri-bonus"></div>
+              <div class="fg-sheet" id="fri-sheet" hidden></div>
             </div>
             <div class="fri-owner">
               <div class="fri-owner-head"><span class="live-dot"></span>Телефон владельца · сегодня</div>
               <div class="fri-owner-sum" id="fri-rev">48 320 ₽</div>
               <div class="fri-owner-sub"><span id="fri-checks">37</span> чеков · смена с&nbsp;17:40</div>
+              <div class="fri-owner-profit"><span>Чистая прибыль сегодня</span><b id="fri-profit">12 080 ₽</b></div>
               <div class="fri-log" id="fri-log" aria-live="polite"></div>
             </div>
           </div>

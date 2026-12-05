@@ -7,7 +7,7 @@
 // только в памяти страницы, на сервер ничего не уходит.
 //
 //   mountKassaDemo(элемент, { onEvent(text, kind), onRevenue(total, checks) })
-//   → { guestCall(), guestOrder(itemId), guestPay(), guestState(), onGuest(fn) }
+//   → { guestCall(), guestOrder(itemId, qty), guestPay(), guestState(), onGuest(fn) }
 
 const P = {
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -693,13 +693,14 @@ export function mountKassaDemo(root, hooks = {}) {
       else if (stack[stack.length - 1].id === 't3') refresh();
       toast('Стол 3 зовёт официанта');
     },
-    guestOrder(itemId) {
+    guestOrder(itemId, qty = 1) {
       const t = t3();
+      const k = Math.max(1, Math.min(20, Math.floor(Number(qty) || 1)));
       if (!t.open || !ITEM.has(itemId)) return;
       const open = queue.find((q) => q.kind === 'order' && !q.done && q.tid === 't3');
-      if (open) { const it = open.items.find(([i]) => i === itemId); if (it) it[1] += 1; else open.items.push([itemId, 1]); }
-      else queue.push({ id: ++qid, kind: 'order', tid: 't3', table: t.n, time: timeNow(), items: [[itemId, 1]] });
-      ev(`Стол 3 дозаказал из приложения: ${ITEM.get(itemId).n}`);
+      if (open) { const it = open.items.find(([i]) => i === itemId); if (it) it[1] += k; else open.items.push([itemId, k]); }
+      else queue.push({ id: ++qid, kind: 'order', tid: 't3', table: t.n, time: timeNow(), items: [[itemId, k]] });
+      ev(`Стол 3 дозаказал из приложения: ${ITEM.get(itemId).n}${k > 1 ? ` ×${k}` : ''}`);
       if (!over && ['hall', 'queue'].includes(stack[stack.length - 1].name)) refresh();
       toast('Новый заказ из приложения гостя');
     },
