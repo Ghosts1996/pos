@@ -24,7 +24,14 @@ class ReceiptLine {
   final String left;
   final String right;
   final bool bold;
-  const ReceiptLine(this.left, {this.right = '', this.bold = false});
+
+  /// Позиция чека (ZalPOS): название, количество и цена за штуку — чек
+  /// печатает «Название» и под ним «2 x 250 ....... 500». Без них строка —
+  /// просто текст [left] и сумма [right] (пожелание, тестовая строка).
+  final String? name;
+  final num? qty;
+  final double? price;
+  const ReceiptLine(this.left, {this.right = '', this.bold = false, this.name, this.qty, this.price});
 }
 
 /// Данные для печати одного чека — экран оплаты собирает эту структуру
@@ -361,6 +368,7 @@ Future<String?> beepStationPrinter(String station, {String? mode, int? times}) a
 /// доставки (Bluetooth/сеть), поэтому вынесена отдельно и переиспользуется
 /// обеими реализациями ниже.
 Future<List<int>> buildReceiptBytes(ReceiptData data, {PaperSize? paper}) async {
+  if (kSaasMode) return _buildReceiptSaas(data, paper: paper);
   final profile = await CapabilityProfile.load();
   // По умолчанию библиотека кодирует текст в latin1, где кириллицы нет
   // вовсе: любой русский чек падал с «Contains invalid characters» и не
@@ -413,6 +421,84 @@ Future<List<int>> buildReceiptBytes(ReceiptData data, {PaperSize? paper}) async 
   bytes.addAll(generator.feed(1));
   bytes.addAll(generator.text(data.footerNote, styles: const PosStyles(align: PosAlign.center)));
   bytes.addAll(generator.cut());
+  return bytes;
+}
+
+/// Строка «слева ..... справа» ровно в [chars] знаков — без команды
+/// «позиция печати» (ESC $): дешёвые принтеры (Xprinter, POS-58) её не
+/// понимают и печатают сумму строкой выше названия. Не помещается — левая
+/// часть своей строкой, сумма — следующей, прижатой вправо.
+List<String> receiptPadRow(String left, String right, int chars) {
+  final l = left.trimRight();
+  final r = right.trim();
+  if (r.isEmpty) return [l];
+  if (l.length + 1 + r.length <= chars) return ['$l${' ' * (chars - l.length - r.length)}$r'];
+  return [l, r.padLeft(chars)];
+}
+
+/// Знаков в строке обычного шрифта: 58 мм — 32, 80 мм — 48 (шрифт 12 точек).
+int receiptChars(PaperSize? paper) => (paper ?? printPaper) == PaperSize.mm80 ? 48 : 32;
+
+/// Чек ZalPOS после оплаты — как в ресторане: название заведения крупно,
+/// стол и официант, у каждой позиции «кол-во x цена ....... сумма» одной
+/// строкой, «ИТОГО» крупно, способ оплаты. Строки собираются пробелами
+/// (см. [receiptPadRow]) — одинаково ровно и текстом, и картинкой.
+Future<List<int>> _buildReceiptSaas(ReceiptData d, {PaperSize? paper}) async {
+  final profile = await CapabilityProfile.load();
+  final (g, codeTable) = escPosGenerator(profile, paper: paper);
+  final bytes = <int>[...codeTable];
+  final chars = receiptChars(paper);
+  String two(int v) => v.toString().padLeft(2, '0');
+  const big = PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2);
+  const tallC = PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2);
+  const tall = PosStyles(bold: true, height: PosTextSize.size2);
+  const tallPlain = PosStyles(height: PosTextSize.size2);
+  const center = PosStyles(align: PosAlign.center);
+  void line(String text, [PosStyles st = const PosStyles()]) => bytes.addAll(g.text(text, styles: st));
+  void pad(String left, String right, [PosStyles st = const PosStyles()]) {
+    for (final t in receiptPadRow(left, right, chars)) {
+      line(t, st);
+    }
+  }
+
+  if (d.venueName.isNotEmpty) line(d.venueName, big);
+  if (d.title.isNotEmpty) line(d.title, tallC);
+  line('ЧЕК', center);
+  bytes.addAll(g.hr());
+  line('Стол: ${d.tableName}', tallC);
+  if (d.employeeName.trim().isNotEmpty) line('Официант: ${d.employeeName.trim()}', center);
+  pad('${two(d.closedAt.day)}.${two(d.closedAt.month)}.${d.closedAt.year}', '${two(d.closedAt.hour)}:${two(d.closedAt.minute)}');
+  bytes.addAll(g.hr());
+  var pieces = 0;
+  for (final l in d.items) {
+    if (l.name != null && l.qty != null) {
+      line(l.name!, tall);
+      final q = l.qty!;
+      pieces += q is int ? q : q.ceil();
+      final qty = q == q.roundToDouble() ? '${q.round()}' : q.toString();
+      final each = l.price == null ? '' : ' x ${precheckMoney(l.price!)}';
+      pad('  $qty$each', l.right, tallPlain);
+    } else {
+      pad(l.left, l.right, l.bold ? tall : const PosStyles());
+    }
+  }
+  bytes.addAll(g.hr());
+  if (pieces > 0) line('Позиций: $pieces', center);
+  bytes.addAll(g.feed(1));
+  line('ИТОГО', tallC);
+  line('${precheckMoney(d.total)} р.', big);
+  bytes.addAll(g.feed(1));
+  bytes.addAll(g.hr());
+  // Счёт напечатан двумя чеками — оплата указана за весь счёт.
+  line(d.title.isNotEmpty ? 'Оплата всего счёта:' : 'Оплата:', center);
+  line(d.paymentMethod, center);
+  bytes.addAll(g.hr());
+  line('Не является кассовым чеком', center);
+  bytes.addAll(g.feed(1));
+  if (d.footerNote.isNotEmpty) line(d.footerNote, tallC);
+  // Запас бумаги до ножа: последние строки не уходят под отрезку.
+  bytes.addAll(g.feed(4));
+  bytes.addAll(g.cut());
   return bytes;
 }
 

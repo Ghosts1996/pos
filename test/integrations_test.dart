@@ -61,7 +61,8 @@ void main() {
       expect(contains(Cp866Codec.encodeString('Лаунж')), isTrue);
       expect(contains(Cp866Codec.encodeString('Официант: Анна')), isTrue);
       expect(contains(Cp866Codec.encodeString('Кальян x1')), isTrue);
-      expect(contains(Cp866Codec.encodeString('1500 р.')), isTrue);
+      // ZalPOS пишет тысячи через пробел: «1 500 р.».
+      expect(contains(Cp866Codec.encodeString('1500 р.')) || contains(Cp866Codec.encodeString('1 500 р.')), isTrue);
     });
   });
 

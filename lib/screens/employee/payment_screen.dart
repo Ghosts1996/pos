@@ -951,10 +951,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
         } catch (_) {}
       }
       if (venueName.isEmpty) venueName = AppScope.branding?.appName.trim() ?? '';
-      final name = venueName.isEmpty ? 'Кальянная' : venueName;
+      final name = venueName.isEmpty ? (kSaasMode ? 'Спасибо за визит' : 'Кальянная') : venueName;
       final closedAt = DateTime.now();
       final method = paidVia.isEmpty ? 'Наличные' : paidVia;
-      ReceiptLine line(OrderItem i) => ReceiptLine('${i.displayName} x${i.qty}', right: i.total.toStringAsFixed(0));
+      ReceiptLine line(OrderItem i) => kSaasMode
+          ? ReceiptLine('${i.displayName} x${i.qty}',
+              right: precheckMoney(i.total), name: i.displayName, qty: i.qty, price: i.qty == 0 ? null : i.total / i.qty)
+          : ReceiptLine('${i.displayName} x${i.qty}', right: i.total.toStringAsFixed(0));
       // Пожелание — строкой под позицией («  без льда»).
       List<ReceiptLine> lines(List<OrderItem> list) => [
             for (final i in list) ...[line(i), if (i.note.isNotEmpty) ReceiptLine('  ${i.note}')],
