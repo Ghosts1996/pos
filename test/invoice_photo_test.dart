@@ -73,4 +73,28 @@ void main() {
     await expectLater(InvoicePhotoService.recognizePages([{'mediaType': 'image/jpeg', 'data': 'AA=='}]),
         throwsA(isA<GatewayException>().having((e) => e.message, 'message', contains('не смог прочитать'))));
   });
+
+  test('без ИИ: пометка способа, накладная вручную', () async {
+    InvoicePhotoService.pollEvery = Duration.zero;
+    InvoicePhotoService.gatewayPost = (path, body, timeout) async => body['action'] == 'start'
+        ? {'job': 'j3'}
+        : {
+            'status': 'done',
+            'doc': {
+              'via': 'ocr', 'number': '9',
+              'lines': [{'name': 'Сахар', 'qty': 5, 'unitLabel': 'кг', 'price': 70}],
+            },
+          };
+    final doc = await InvoicePhotoService.recognizePages([{'mediaType': 'image/jpeg', 'data': 'AA=='}]);
+    expect(doc.via, 'ocr', reason: 'касса показывает «распознано без ИИ — сверьте»');
+    expect(InvoiceDoc.fromServer({'lines': []}).via, 'ai', reason: 'старый сервер — как раньше');
+    final manual = InvoiceDoc.manual();
+    expect(manual.via, 'manual');
+    expect(manual.lines, isEmpty);
+    manual
+      ..supplier = 'ИП Петров'
+      ..number = '15'
+      ..date = '05.12.2026';
+    expect(manual.key, 'ИП Петров|15|05.12.2026', reason: 'повтор ручной накладной тоже узнаётся');
+  });
 }

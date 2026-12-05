@@ -69,12 +69,8 @@ function cleanText(v, max) {
   return String(v == null ? "" : v).replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-// Обязательные предупреждения о вреде на банках («СЛЕПОТА», «ИНФАРКТ»…) —
-// не вкус. ИИ иногда берёт их за название, поэтому проверяем сами.
-const WARNING_RE = /(слепот|импотенц|инфаркт|инсульт|гангрен|бесплод|мучительн|(?:^|[^а-яё])смерть(?:$|[^а-яё])|курение убива|системн\S* яд|канцероген|рак (горла|л[её]гких|полости)|выкидыш|пародонт|преждевременн|вред(ит)? здоров)/i;
-function isWarning(text) {
-  return WARNING_RE.test(String(text || ""));
-}
+const { isWarning } = require("./tobacco-warning");
+const tobaccoOcr = require("./tobacco-ocr");
 
 /** Ответ ИИ → аккуратный список банок (без повторов). */
 function itemsFromAi(parsed) {
@@ -163,7 +159,7 @@ function createTobacco(deps) {
     jobs.set(id, job);
     // Проверки (размер, лимит, ИИ подключён) — сразу, ошибка уйдёт в ответ.
     const run = scan(tid, body);
-    run.then((r) => { job.status = "done"; job.items = r.items; job.at = now(); },
+    run.then((r) => { job.status = "done"; job.items = r.items; job.via = r.via; job.at = now(); },
       (e) => { job.status = "failed"; job.error = String((e && e.message) || e).slice(0, 300); job.code = e && e.status; job.at = now(); });
     return { job: id };
   }
@@ -173,7 +169,7 @@ function createTobacco(deps) {
     if (j.status === "running") return { status: "running" };
     jobs.delete(String(body.job));
     if (j.status === "failed") return { status: "failed", error: j.error };
-    return { status: "done", items: j.items };
+    return { status: "done", items: j.items, via: j.via || "ai" };
   }
 
   async function scan(tid, body) {
@@ -194,8 +190,17 @@ function createTobacco(deps) {
     if (!lim || lim.resetAt <= t) limiter.set(tid, { count: 1, resetAt: t + 3600000 });
     else if (lim.count + 1 > 60) throw new HttpError(429, "За час можно распознать до 60 снимков — продолжите позже");
     else lim.count += 1;
-    const vendor = await aiVendor(tid);
-    if (!vendor) throw new HttpError(412, "Подключите ИИ в кабинете (раздел «ИИ») — полка распознаётся через ключ заведения");
+    // Без ИИ — надписи читает распознавание на нашем сервере, банку узнаём
+    // по справочнику марок и вкусов (tobacco-ocr.js). ИИ не справился — тоже.
+    const byOcr = async () => {
+      const items = await tobaccoOcr.readPages(pages);
+      if (items === null) throw new HttpError(412, "Распознавание снимков на сервере сейчас недоступно — добавьте банки вручную или подключите ИИ в кабинете (раздел «ИИ»)");
+      const list = itemsFromAi({ items });
+      if (!list.length) throw new HttpError(422, "Без ИИ не удалось прочитать банки — снимите банку ближе, надписью к камере, или добавьте вручную");
+      return { items: list, via: "ocr" };
+    };
+    const vendor = body.noAi === true ? null : await aiVendor(tid);
+    if (!vendor) return byOcr();
     let parsed;
     try {
       const text = await aiComplete(vendor, {
@@ -208,11 +213,15 @@ function createTobacco(deps) {
       });
       parsed = extractJson(text);
     } catch (e) {
+      try { return await byOcr(); } catch (_) { /* ниже — ошибка ИИ */ }
       throw new HttpError(502, `ИИ не распознал полку: ${String(e.message || e).slice(0, 160)}`);
     }
     const items = itemsFromAi(parsed);
-    if (!items.length) throw new HttpError(422, "Не удалось прочитать банки — снимите ближе и при хорошем свете");
-    return { items };
+    if (!items.length) {
+      try { return await byOcr(); } catch (_) { /* ниже */ }
+      throw new HttpError(422, "Не удалось прочитать банки — снимите ближе и при хорошем свете");
+    }
+    return { items, via: "ai" };
   }
 
   /**

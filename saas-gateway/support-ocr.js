@@ -113,4 +113,46 @@ function recognize(buffer) {
   return job;
 }
 
-module.exports = { available, recognize, clean };
+/**
+ * Для распознавания без ИИ (ocr.js), когда на сервере нет программы
+ * tesseract: весь текст и слова с местами. psm — режим разбивки страницы
+ * (4 — колонки, 11 — разрозненные надписи).
+ */
+function recognizeRaw(buffer, { psm = 4, words = false, timeoutMs = 60000 } = {}) {
+  if (!available() || !buffer || !buffer.length || buffer.length > 24 * 1024 * 1024) return Promise.resolve(null);
+  const job = queue.then(async () => {
+    const w = await getWorker();
+    let timer;
+    try {
+      await w.setParameters({ tessedit_pageseg_mode: String(psm), user_defined_dpi: "300" });
+      const res = await Promise.race([
+        w.recognize(buffer, {}, { text: true, blocks: !!words }),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("распознавание дольше минуты")), timeoutMs); }),
+      ]);
+      const data = (res && res.data) || {};
+      const out = { text: String(data.text || "") };
+      if (words) {
+        out.words = [];
+        for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
+          const bb = wd.bbox || {};
+          out.words.push({ text: String(wd.text || "").trim(), conf: Number(wd.confidence) || 0, x: bb.x0, y: bb.y0, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0 });
+        }
+      }
+      return out;
+    } catch (e) {
+      const old = worker;
+      worker = null;
+      if (old) old.terminate().catch(() => {});
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      // Скриншоты поддержки ждут обычный режим разбивки.
+      if (worker) await worker.setParameters({ tessedit_pageseg_mode: "3" }).catch(() => {});
+      touch();
+    }
+  });
+  queue = job.catch(() => {});
+  return job;
+}
+
+module.exports = { available, recognize, recognizeRaw, clean };

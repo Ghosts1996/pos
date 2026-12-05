@@ -135,4 +135,26 @@ void main() {
     final exp = (await fs.expiringStock()).where((e) => e.$1.id == sugar.id).toList();
     expect(exp.single.$2.left, 5);
   });
+
+  test('накладная вручную: новая позиция без названия — понятная ошибка; с названием — создаётся', () async {
+    final fs = FirestoreService();
+    final tag = DateTime.now().microsecondsSinceEpoch;
+    final word = String.fromCharCodes('$tag'.split('').reversed.map((d) => 0x430 + int.parse(d)));
+    final stock = {for (final i in await fs.inventoryItemsStream().first) i.id: i};
+    final doc = InvoiceDoc.manual()
+      ..supplier = 'ИП Сидоров'
+      ..number = 'R$tag';
+    doc.lines.add(InvoiceLine(name: '', qty: 3, unitLabel: 'кг', unit: InventoryUnit.kg, price: 120));
+    await expectLater(InvoicePhotoService.post(doc, stock, employeeName: 'Анна'), throwsA(isA<StateError>()));
+    doc.lines.first.name = 'Гречка $word';
+    final (n, created) = await InvoicePhotoService.post(doc, stock, employeeName: 'Анна');
+    expect((n, created), (1, 1));
+    InventoryItem? made;
+    for (var k = 0; k < 30 && made == null; k++) {
+      made = (await fs.inventoryItemsStream().first).where((i) => i.name == 'Гречка $word').firstOrNull;
+      if (made == null) await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(made!.quantity, 3);
+    expect(made.costPrice, 120);
+  });
 }

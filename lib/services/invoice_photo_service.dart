@@ -25,14 +25,21 @@ class InvoiceLine {
   InvoiceLine({required this.name, required this.qty, required this.unitLabel, required this.price, this.unit});
 }
 
-/// Распознанная накладная.
+/// Распознанная (или введённая вручную) накладная.
 class InvoiceDoc {
-  final String supplier;
-  final String inn;
-  final String number;
-  final String date;
+  String supplier;
+  String inn;
+  String number;
+  String date;
   final List<InvoiceLine> lines;
-  InvoiceDoc({this.supplier = '', this.inn = '', this.number = '', this.date = '', required this.lines});
+
+  /// Как получены строки: ai — ИИ заведения, ocr — распознавание на сервере
+  /// без ИИ, text — текст PDF, manual — введены на кассе.
+  final String via;
+  InvoiceDoc({this.supplier = '', this.inn = '', this.number = '', this.date = '', required this.lines, this.via = 'ai'});
+
+  /// Пустая накладная для ввода вручную (без снимка, без ИИ и без связи).
+  factory InvoiceDoc.manual() => InvoiceDoc(lines: [], via: 'manual');
 
   /// Ключ против повторного проведения — как в кабинете (upd-import).
   String get key => number.isEmpty ? '' : [inn.isNotEmpty ? inn : supplier, number, date].join('|');
@@ -44,6 +51,7 @@ class InvoiceDoc {
       inn: (sup['inn'] ?? '').toString(),
       number: (d['number'] ?? '').toString(),
       date: (d['date'] ?? '').toString(),
+      via: (d['via'] ?? 'ai').toString(),
       lines: [
         for (final l in (d['lines'] as List? ?? const []))
           if (l is Map)
@@ -67,8 +75,9 @@ class InvoiceDoc {
 }
 
 /// Приход по фото бумажной накладной на кассе (только SaaS): снимки →
-/// ИИ заведения на сервере (/invoiceImportAi заданием) → проверка на
-/// кассе → приход теми же строками журнала, что у кабинета.
+/// сервер (/invoiceImportAi заданием: ИИ заведения, без ИИ — распознавание
+/// на сервере) → проверка на кассе → приход теми же строками журнала, что у
+/// кабинета. Или строки вручную — без снимка и без связи.
 class InvoicePhotoService {
   InvoicePhotoService._();
 
@@ -120,10 +129,10 @@ class InvoicePhotoService {
         case 'done':
           return InvoiceDoc.fromServer(Map<String, dynamic>.from(r['doc'] as Map));
         case 'failed':
-          throw GatewayException((r['error'] ?? 'ИИ не прочитал накладную').toString());
+          throw GatewayException((r['error'] ?? 'Накладная не прочитана').toString());
       }
     }
-    throw GatewayException('ИИ читает накладную дольше 4 минут — сфотографируйте по одной странице');
+    throw GatewayException('Накладная читается дольше 4 минут — сфотографируйте по одной странице или введите вручную');
   }
 
   /// Эта накладная уже проводилась (тот же поставщик, номер и дата)?
@@ -145,7 +154,7 @@ class InvoicePhotoService {
     final now = DateTime.now();
     final ts = Timestamp.fromDate(now);
     final batch = AppDb.instance.batch();
-    final reason = 'Накладная (по фото) № ${doc.number.isEmpty ? '—' : doc.number} от ${doc.date.isEmpty ? '—' : doc.date}'
+    final reason = 'Накладная (${doc.via == 'manual' ? 'вручную' : 'по фото'}) № ${doc.number.isEmpty ? '—' : doc.number} от ${doc.date.isEmpty ? '—' : doc.date}'
         '${doc.supplier.isEmpty ? '' : ', ${doc.supplier}'}';
     final key = doc.key.isEmpty ? 'photo|${now.millisecondsSinceEpoch}' : doc.key;
     var added = 0, created = 0;
@@ -158,6 +167,7 @@ class InvoicePhotoService {
         if (l.expires != null) 'expiresAt': ymdOf(l.expires!),
       };
       final it = l.itemId == null ? null : current[l.itemId];
+      if (it == null && l.name.trim().isEmpty) throw StateError('У новой позиции нет названия — впишите его или выберите позицию склада');
       if (it == null) {
         final unit = l.unit ?? InventoryUnit.pcs;
         final cost = costPerPriceUnit(l.price, unit, unit);

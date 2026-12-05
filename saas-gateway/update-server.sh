@@ -154,6 +154,15 @@ echo "ok"
 
 say "saas-gateway"
 command -v rsync >/dev/null || apt-get install -y rsync >/dev/null
+# Распознавание накладных без ИИ (invoice-ocr.js): Tesseract с русским языком
+# и ImageMagick для подготовки снимка. Не поставились — сервер просто
+# предложит приход вручную, остальное работает.
+if ! command -v tesseract >/dev/null || ! command -v convert >/dev/null || ! ls /usr/share/tesseract-ocr/*/tessdata/rus.traineddata >/dev/null 2>&1; then
+  echo "ставлю распознавание накладных без ИИ (tesseract, imagemagick)"
+  timeout 600 apt-get install -y -q -o DPkg::Lock::Timeout=120 tesseract-ocr tesseract-ocr-rus imagemagick >/dev/null 2>&1 \
+    || { timeout 300 apt-get update -q >/dev/null 2>&1; timeout 600 apt-get install -y -q -o DPkg::Lock::Timeout=120 tesseract-ocr tesseract-ocr-rus imagemagick >/dev/null 2>&1; } \
+    || echo "  не поставилось — накладные без ИИ только вручную"
+fi
 rsync -a --exclude node_modules "$REPO/saas-gateway/" /opt/saas-gateway/
 # Инструкция и частые вопросы кабинета — база знаний ИИ-бота поддержки (support-bot.js).
 mkdir -p /opt/saas-gateway/kb

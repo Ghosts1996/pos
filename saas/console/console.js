@@ -2330,9 +2330,10 @@ function hallImportBoxHtml(tenantId) {
       (${st.undo.mode === 'replace' ? 'замена' : 'добавление'}, ${esc(st.undo.zones.join(', '))}).
       <button class="btn-link" id="f-hall-undo" style="width:auto">Отменить импорт</button></p>` : '';
   const head = `
-    <div class="small" style="font-weight:600;margin-bottom:4px">Схема зала по фото — распознает ИИ</div>
+    <div class="small" style="font-weight:600;margin-bottom:4px">Схема зала по фото</div>
     <p class="small muted" style="margin-top:0">Сфотографируйте план помещения: план БТИ, рисунок от руки, скриншот схемы из прежней
-    кассы или PDF. ИИ найдёт стены, столы с номерами и местами, зоны и подписи («Вход», «Бар»). Это черновик: проверьте его здесь,
+    кассы или PDF. С ИИ (раздел «ИИ») найдутся стены, столы с номерами и местами, зоны и подписи («Вход», «Бар»); без ИИ — столы
+    по номерам на плане и подписи, стены и форму столов поправите сами. Это черновик: проверьте его здесь,
     а точную расстановку доведите в кассе — Админ → «Схема зала». Не фотографируйте людей и документы с личными данными.</p>`;
   if (!st.plan) {
     return `<div class="card" style="margin-top:10px">${head}
@@ -2348,6 +2349,7 @@ function hallImportBoxHtml(tenantId) {
   const totalT = st.plan.zones.reduce((n, q) => n + q.tables.length, 0);
   const moved = st.plan.zones.reduce((n, q) => n + (q.moved || 0), 0);
   return `<div class="card" style="margin-top:10px">${head}
+    ${st.plan.via === 'ocr' ? '<div class="small" style="color:var(--warning);margin:6px 0 0">Распознано без ИИ: столы стоят по номерам с плана, квадратные на 4 места, стен нет — поправьте места здесь, форму и стены — в кассе.</div>' : ''}
     <div class="small" style="margin:6px 0 10px">Нашли: зон — <b>${st.plan.zones.length}</b>, столов — <b>${totalT}</b>${moved ? `; ${moved} ${moved === 1 ? 'стол сдвинут' : 'столов сдвинуто'}, чтобы не наезжали друг на друга` : ''}.</div>
     ${st.plan.zones.length > 1 ? `<div class="hp-zones">${st.plan.zones.map((q, i) => `<button type="button" class="hp-zone-tab${i === zi ? ' on' : ''}" data-zi="${i}">${esc(q.name)} · ${q.tables.length}</button>`).join('')}</div>` : ''}
     <div class="hp-grid">
@@ -9460,10 +9462,11 @@ function watchDashboardData(tenantId) {
             ${imp.error ? `<p class="small" style="color:var(--danger)">${esc(imp.error)}</p>` : ''}
           </div>
           <div class="card" style="margin-top:10px">
-            <div class="small" style="font-weight:600;margin-bottom:4px">Меню на фото или в PDF — распознает ИИ</div>
+            <div class="small" style="font-weight:600;margin-bottom:4px">Меню на фото или в PDF</div>
             <p class="small muted" style="margin-top:0">Сфотографируйте страницы меню (ровно, при хорошем свете) или загрузите PDF —
-            ИИ вашего заведения (раздел «ИИ») распознает разделы, названия, цены и граммовку. Дальше — обычный предпросмотр,
-            где всё можно поправить. До ${MENU_AI_PAGES} снимков или страниц за раз.</p>
+            разделы, названия, цены и граммовка встанут в таблицу. ИИ не обязателен: без него снимок прочитает распознавание
+            на нашем сервере, PDF из программы читается как текст. С ИИ (раздел «ИИ») точнее на рукописных и фигурных меню.
+            Дальше — обычный предпросмотр, где всё можно поправить. До ${MENU_AI_PAGES} снимков или страниц за раз.</p>
             <label class="field"><span>Фото меню (JPEG, PNG, WebP) или PDF</span>
               <input type="file" id="f-imp-ai" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/*,application/pdf,.pdf"></label>
             ${imp.aiBusy ? `<p class="small muted">${esc(imp.aiBusy)}</p>` : ''}
@@ -9637,7 +9640,7 @@ function watchDashboardData(tenantId) {
               <div style="margin-bottom:14px">
                 <b>${esc(d.supplier.name || 'Поставщик не указан')}</b>${d.supplier.inn ? ` <span class="small muted">ИНН ${esc(d.supplier.inn)}</span>` : ''}
                 <div class="small muted">Накладная № ${esc(d.number || '—')} от ${esc(d.date || '—')} · строк ${d.lines.length} · на сумму ${d.total.toLocaleString('ru-RU')} ₽ с НДС${d.dup ? ' · <b style="color:var(--danger)">уже проведена раньше</b>' : ''}</div>
-                ${d.photo ? '<div class="small" style="color:var(--warning);margin-top:4px">Распознано ИИ по снимку — сверьте количество и цены с бумагой, их можно поправить прямо в таблице.</div>' : ''}
+                ${d.photo ? `<div class="small" style="color:var(--warning);margin-top:4px">${d.via === 'ocr' ? 'Распознано без ИИ по снимку — внимательно сверьте названия, количество и цены с бумагой; строки, где числа не сошлись, не попали — добавьте их вручную' : d.via === 'text' ? 'Прочитано из текста PDF — сверьте количество и цены с бумагой' : 'Распознано ИИ по снимку — сверьте количество и цены с бумагой'}, всё можно поправить прямо в таблице.</div>` : ''}
                 ${upJumps(d) ? `<div class="small upd-jump up" style="margin-top:4px">Подорожало больше чем на 5 %: ${upJumps(d)} ${upJumps(d) === 1 ? 'позиция' : 'позиций'} — отмечены ▲</div>` : ''}
                 <div style="overflow-x:auto;margin-top:8px"><table class="table">
                   <thead><tr><th>Товар в накладной</th><th>Кол-во</th><th>Цена</th><th>Позиция склада</th></tr></thead>
@@ -9660,8 +9663,9 @@ function watchDashboardData(tenantId) {
           ${canPost ? `<input type="file" id="f-upd-file" accept=".xml,text/xml,application/xml" multiple>
             <div class="upd-photo">
               <b class="small">Бумажная накладная — по фото или PDF</b>
-              <p class="small muted" style="margin:4px 0 8px">ИИ вашего заведения прочитает строки (до 4 снимков или страниц одной накладной),
-                дальше — та же проверка: сопоставление, цены, сроки годности. Нужен подключённый ИИ в разделе «ИИ».</p>
+              <p class="small muted" style="margin:4px 0 8px">Строки прочитаются сами (до 4 снимков или страниц одной накладной),
+                дальше — та же проверка: сопоставление, цены, сроки годности. ИИ не обязателен: без него снимок читает распознавание
+                на нашем сервере, PDF из программы поставщика — как текст; с ИИ (раздел «ИИ») точнее на мятых и тёмных снимках.</p>
               <input type="file" id="f-upd-photo" accept="image/*,application/pdf" multiple ${upd.busy ? 'disabled' : ''}>
               ${upd.busy ? `<p class="small muted" style="margin-top:6px" role="status">${esc(upd.busy)}</p>` : ''}
             </div>` : '<p class="small muted">Проводить приход может владелец или администратор.</p>'}
@@ -10070,7 +10074,7 @@ function watchDashboardData(tenantId) {
               d = { number: p.number || '', date: p.date || '', supplier: { name: p.supplier?.name || '', inn: p.supplier?.inn || '' },
                 lines: (p.lines || []).map((l, i) => ({ n: i + 1, name: l.name, qty: Number(l.qty) || 0, unit: U.unitFrom('', l.unitLabel),
                   unitLabel: l.unitLabel || '', price: Number(l.price) || 0, sum: Number(l.sum) || 0, vat: l.vat || '' })),
-                total: Number(p.total) || 0, photo: true };
+                total: Number(p.total) || 0, photo: true, via: p.via || 'ai' };
             } else {
               try {
                 d = U.parseUpd(U.decodeXml(f.buf));
@@ -10108,6 +10112,18 @@ function watchDashboardData(tenantId) {
         upd = { step: 'pick', busy: 'Готовлю снимки…' };
         draw();
         try {
+          // PDF из программы поставщика — с текстом внутри: читаем текст, без снимка.
+          const pdfText = await pdfTextOf(files, (t) => { upd.busy = t; draw(); }).catch(() => '');
+          if (pdfText) {
+            upd.busy = 'Разбираю строки накладной…';
+            draw();
+            try {
+              const { data } = await callSaasGateway('invoiceImportAi', { tenantId, text: pdfText });
+              upd = { step: 'pick' };
+              await openUpdSources([{ name: files[0].name, parsed: data.doc }]);
+              return;
+            } catch (_) { /* не разобрали текст — читаем как снимок */ }
+          }
           const pages = (await menuPhotoPages(files, (t) => { upd.busy = t; draw(); })).slice(0, 4);
           if (!pages.length) throw new Error('не нашли ни одной картинки или страницы PDF');
           // Несколько страниц — одним запросом, общий предел 0,9 МБ: при нужде уменьшаем.
@@ -10116,7 +10132,7 @@ function watchDashboardData(tenantId) {
             sendPages = [];
             for (const p of pages) sendPages.push({ mediaType: 'image/jpeg', data: await shrinkB64Jpeg(p.data, Math.floor(940000 / pages.length)) });
           }
-          upd.busy = 'ИИ читает накладную… (до минуты)';
+          upd.busy = 'Читаю накладную… (до минуты)';
           draw();
           const { data } = await callSaasGateway('invoiceImportAi', { tenantId, pages: sendPages });
           upd = { step: 'pick' };
@@ -10293,16 +10309,28 @@ function watchDashboardData(tenantId) {
           imp = { step: 'pick', aiBusy: 'Готовлю снимки…' };
           draw();
           try {
-            const pages = await menuPhotoPages(files, (t) => { imp.aiBusy = t; draw(); });
-            if (!pages.length) throw new Error('не нашли ни одной картинки или страницы PDF');
             const rows = [['Категория', 'Название', 'Цена', 'Описание', 'Выход']];
             const seen = new Set();
             const failed = [];
+            let via = '';
+            // PDF меню с текстом внутри — без снимков и без ИИ.
+            const pdfText = await pdfTextOf(files, (t) => { imp.aiBusy = t; draw(); }).catch(() => '');
+            if (pdfText) {
+              try {
+                const { data } = await callSaasGateway('menuImportAi', { tenantId, text: pdfText });
+                rows.push(...(data.rows || []).slice(1));
+                via = 'text';
+              } catch (_) { /* читаем как снимки */ }
+            }
+            const pages = via ? [] : await menuPhotoPages(files, (t) => { imp.aiBusy = t; draw(); });
+            if (!via && !pages.length) throw new Error('не нашли ни одной картинки или страницы PDF');
             for (let i = 0; i < pages.length; i++) {
               imp.aiBusy = `Распознаю ${pages.length > 1 ? `снимок ${i + 1} из ${pages.length}` : 'снимок'}… (до минуты на каждый)`;
               draw();
               try {
                 const { data } = await callSaasGateway('menuImportAi', { tenantId, pages: [pages[i]] });
+                if (data.via === 'ocr' || data.via === 'mixed') via = 'ocr';
+                else if (!via) via = data.via || 'ai';
                 for (const r of (data.rows || []).slice(1)) {
                   const key = r.slice(0, 3).join('|').toLowerCase();
                   if (!seen.has(key)) { seen.add(key); rows.push(r); }
@@ -10313,7 +10341,8 @@ function watchDashboardData(tenantId) {
               }
             }
             if (rows.length < 2) throw new Error(failed.join('; ') || 'позиций с ценами не нашлось');
-            imp = { step: 'map', fileName: `Меню с ${pages.length > 1 ? `${pages.length} снимков` : 'снимка'} — распознано ИИ`,
+            const how = via === 'text' ? 'прочитано из текста PDF' : via === 'ocr' ? 'распознано без ИИ — сверьте названия и цены' : 'распознано ИИ';
+            imp = { step: 'map', fileName: via === 'text' ? `Меню из PDF — ${how}` : `Меню ${pages.length > 1 ? `с ${pages.length} снимков` : 'со снимка'} — ${how}`,
               sheets: [{ name: 'Меню', rows }], sheetIdx: 0, update: false };
             toMap('menu');
             if (failed.length) imp.error = `Часть снимков не распознана: ${failed.join('; ')}`;
@@ -11609,7 +11638,7 @@ const MENU_AI_PAGES = 10;
 const MENU_AI_MAX_B64 = 900000;
 
 async function canvasToJpegB64(canvas) {
-  for (const q of [0.85, 0.75, 0.65, 0.55, 0.45]) {
+  for (const q of [0.92, 0.85, 0.75, 0.65, 0.55, 0.45]) {
     const url = canvas.toDataURL('image/jpeg', q);
     const b64 = url.slice(url.indexOf(',') + 1);
     if (b64.length <= MENU_AI_MAX_B64) return b64;
@@ -11663,6 +11692,46 @@ async function loadPdfJs() {
   pdfjsLib = await import('./vendor/pdfjs/pdf.min.js');
   pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.js', import.meta.url).href;
   return pdfjsLib;
+}
+
+/**
+ * Текстовый слой PDF (накладная или меню, выгруженные из программы, а не
+ * скан): строки по положению на странице, колонки — через пробелы. Такой
+ * текст разбирается на сервере без ИИ и без распознавания снимка.
+ * "" — текста нет (скан) или его мало.
+ */
+async function pdfTextOf(files, progress) {
+  const out = [];
+  for (const file of files) {
+    if (!(file.type === 'application/pdf' || /\.pdf$/i.test(file.name))) return '';
+    progress(`Читаю текст PDF «${file.name}»…`);
+    const pdfjs = await loadPdfJs();
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    for (let n = 1; n <= Math.min(doc.numPages, 30); n++) {
+      const page = await doc.getPage(n);
+      const tc = await page.getTextContent();
+      const rows = new Map();
+      for (const it of tc.items || []) {
+        const str = String(it.str || '').trim();
+        if (!str || !it.transform) continue;
+        const y = Math.round(it.transform[5] / 3);
+        if (!rows.has(y)) rows.set(y, []);
+        rows.get(y).push({ x: it.transform[4], w: it.width || 0, str });
+      }
+      for (const y of [...rows.keys()].sort((a, b) => b - a)) {
+        const cells = rows.get(y).sort((a, b) => a.x - b.x);
+        let line = '';
+        let end = null;
+        for (const c of cells) {
+          line += line ? (end !== null && c.x - end > 12 ? '   ' : ' ') + c.str : c.str;
+          end = c.x + c.w;
+        }
+        out.push(line);
+      }
+    }
+  }
+  const text = out.join('\n');
+  return out.filter((l) => /\d/.test(l) && /[а-яёa-z]{2}/i.test(l)).length >= 3 ? text : '';
 }
 
 async function menuPhotoPages(files, progress) {

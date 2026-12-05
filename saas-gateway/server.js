@@ -79,6 +79,8 @@ const { createFinance } = require("./finance");
 const { createAntifraud } = require("./antifraud");
 const { createAdvisor } = require("./advisor");
 const { INVOICE_AI_PROMPT, invoiceFromAi } = require("./invoice-ai");
+const invoiceOcr = require("./invoice-ocr");
+const menuOcr = require("./menu-ocr");
 const { createAggregators } = require("./aggregators");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -9226,6 +9228,13 @@ async function handleMenuImportAi(req, res, { complete = venueAiComplete, vendor
   const { tenantId } = body;
   if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
   await requireTenantRole(tenantId, decoded.uid, ["owner", "manager"]);
+  // Готовый текст (текстовый слой PDF, вставка) — разбор без ИИ и без снимков.
+  if (typeof body.text === "string" && body.text.trim()) {
+    if (body.text.length > 300000) throw new HttpError(413, "Текст меню слишком длинный — не больше 300 000 знаков");
+    const rows = menuAiRows(menuOcr.menuFromText(body.text));
+    if (rows.length < 2) throw new HttpError(422, "В тексте не нашлось строк «название — цена»");
+    return sendJson(res, 200, { rows, failed: [], via: "text" });
+  }
   const pages = Array.isArray(body.pages) ? body.pages : [];
   if (!pages.length) throw new HttpError(400, "Нет снимков меню");
   if (pages.length > MENU_AI_MAX_PAGES) throw new HttpError(400, `Не больше ${MENU_AI_MAX_PAGES} снимков или страниц за раз`);
@@ -9240,26 +9249,38 @@ async function handleMenuImportAi(req, res, { complete = venueAiComplete, vendor
   if (!lim || lim.resetAt <= now) menuAiLimiter.set(tenantId, { count: pages.length, resetAt: now + 3600000 });
   else if (lim.count + pages.length > 60) throw new HttpError(429, "За час можно распознать до 60 снимков — продолжите позже");
   else lim.count += pages.length;
-  const vendor = await vendorOf(tenantId);
-  if (!vendor) throw new HttpError(412, "Подключите ИИ в разделе «ИИ» кабинета — распознавание меню идёт через ваш ключ");
+  // Без ИИ (ключ не подключён или заведение не хочет его тратить) — меню
+  // читает распознавание на нашем сервере; ИИ не справился со снимком — тоже.
+  const vendor = body.noAi === true ? null : await vendorOf(tenantId);
   const all = [];
   const failed = [];
+  let via = vendor ? "ai" : "ocr";
   for (let i = 0; i < pages.length; i++) {
-    try {
-      const text = await complete(vendor, {
-        system: "Ты аккуратно переносишь меню заведения в таблицу. Отвечай только JSON.",
-        content: [{ type: "text", text: MENU_AI_PROMPT }, { type: "image", mediaType: pages[i].mediaType, data: pages[i].data }],
-        maxTokens: 8000, heavy: true,
-      });
-      const parsed = extractJson(text);
-      all.push(...(Array.isArray(parsed) ? parsed : Array.isArray(parsed.items) ? parsed.items : []));
-    } catch (e) {
-      failed.push(`снимок ${i + 1}: ${String(e.message || e).slice(0, 120)}`);
+    if (vendor) {
+      try {
+        const text = await complete(vendor, {
+          system: "Ты аккуратно переносишь меню заведения в таблицу. Отвечай только JSON.",
+          content: [{ type: "text", text: MENU_AI_PROMPT }, { type: "image", mediaType: pages[i].mediaType, data: pages[i].data }],
+          maxTokens: 8000, heavy: true,
+        });
+        const parsed = extractJson(text);
+        const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed.items) ? parsed.items : [];
+        if (list.length) { all.push(...list); continue; }
+      } catch (e) {
+        failed.push(`снимок ${i + 1}: ${String(e.message || e).slice(0, 120)}`);
+      }
     }
+    const items = await menuOcr.readPage(pages[i]);
+    if (items === null) {
+      if (!vendor) throw new HttpError(412, "Распознавание снимков на сервере сейчас недоступно — загрузите таблицу Excel или подключите ИИ в разделе «ИИ»");
+      continue;
+    }
+    if (vendor && items.length) via = "mixed";
+    all.push(...items);
   }
   const rows = menuAiRows(all);
-  if (rows.length < 2) throw new HttpError(422, failed.length ? `ИИ не распознал меню (${failed.join("; ")})` : "На снимках не нашлось позиций с ценами — сфотографируйте меню ближе и ровнее");
-  sendJson(res, 200, { rows, failed });
+  if (rows.length < 2) throw new HttpError(422, failed.length ? `Меню не распознано (${failed.join("; ")})` : "На снимках не нашлось позиций с ценами — сфотографируйте меню ближе и ровнее");
+  sendJson(res, 200, { rows, failed, via });
 }
 
 /**
@@ -9307,6 +9328,14 @@ async function handleInvoiceImportAi(req, res, { complete = venueAiComplete, ven
 }
 
 async function readInvoice(body, tenantId, { complete, vendorOf }) {
+  // Готовый текст (текстовый слой PDF, вставка из письма или Excel) —
+  // разбор без ИИ и без распознавания снимка.
+  if (typeof body.text === "string" && body.text.trim()) {
+    if (body.text.length > 200000) throw new HttpError(413, "Текст накладной слишком длинный — не больше 200 000 знаков");
+    const doc = invoiceFromAi(invoiceOcr.asAiShape(invoiceOcr.invoiceFromText(body.text)));
+    if (!doc.lines.length) throw new HttpError(422, "В тексте не нашлось строк «название — количество — цена — сумма». Проверьте, что это накладная, или введите строки вручную");
+    return { ...doc, via: "text" };
+  }
   const pages = Array.isArray(body.pages) ? body.pages : [];
   if (!pages.length) throw new HttpError(400, "Нет снимков накладной");
   if (pages.length > 4) throw new HttpError(400, "Не больше 4 снимков или страниц накладной за раз");
@@ -9321,8 +9350,17 @@ async function readInvoice(body, tenantId, { complete, vendorOf }) {
   if (!lim || lim.resetAt <= now) menuAiLimiter.set(tenantId, { count: pages.length, resetAt: now + 3600000 });
   else if (lim.count + pages.length > 60) throw new HttpError(429, "За час можно распознать до 60 снимков — продолжите позже");
   else lim.count += pages.length;
-  const vendor = await vendorOf(tenantId);
-  if (!vendor) throw new HttpError(412, "Подключите ИИ в разделе «ИИ» кабинета — накладная распознаётся через ваш ключ");
+  // Без ИИ (ключ не подключён или заведение просит не тратить его) —
+  // распознавание на нашем сервере; ИИ не справился — тоже оно.
+  const byOcr = async (why) => {
+    const raw = await invoiceOcr.readPages(pages);
+    if (!raw) throw new HttpError(412, why || "Распознавание снимков на сервере сейчас недоступно — введите строки вручную или подключите ИИ в разделе «ИИ»");
+    const doc = invoiceFromAi(invoiceOcr.asAiShape(raw));
+    if (!doc.lines.length) throw new HttpError(422, "Без ИИ не удалось прочитать строки — сфотографируйте накладную ровно сверху, при хорошем свете, или введите строки вручную");
+    return { ...doc, via: "ocr" };
+  };
+  const vendor = body.noAi === true ? null : await vendorOf(tenantId);
+  if (!vendor) return byOcr();
   let text;
   try {
     text = await complete(vendor, {
@@ -9334,17 +9372,17 @@ async function readInvoice(body, tenantId, { complete, vendorOf }) {
       maxTokens: 8000, heavy: true,
     });
   } catch (e) {
+    try { return await byOcr(); } catch (_) { /* ниже — ошибка ИИ */ }
     throw new HttpError(502, `ИИ не ответил: ${String(e.message || e).slice(0, 160)}`);
   }
-  let parsed;
-  try {
-    parsed = extractJson(text);
-  } catch (_) {
-    throw new HttpError(422, "ИИ не смог прочитать накладную — сфотографируйте ровнее, при хорошем свете, чтобы строки были видны целиком");
+  let doc = null;
+  try { doc = invoiceFromAi(extractJson(text)); } catch (_) { /* ниже */ }
+  if (!doc || !doc.lines.length) {
+    try { return await byOcr(); } catch (_) { /* ниже — ошибка ИИ */ }
+    if (!doc) throw new HttpError(422, "ИИ не смог прочитать накладную — сфотографируйте ровнее, при хорошем свете, чтобы строки были видны целиком");
+    throw new HttpError(422, "На снимке не нашлось строк товаров с количеством — сфотографируйте накладную ближе");
   }
-  const doc = invoiceFromAi(parsed);
-  if (!doc.lines.length) throw new HttpError(422, "На снимке не нашлось строк товаров с количеством — сфотографируйте накладную ближе");
-  return doc;
+  return { ...doc, via: "ai" };
 }
 
 async function handleGuestMenuTranslate(req, res) {

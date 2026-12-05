@@ -1,4 +1,6 @@
 "use strict";
+// Ответы «ИИ не подключён» — при выключенном распознавании без ИИ (его проверяет test.ocr.js).
+process.env.ZAL_OCR = "0";
 // ИИ-импорт меню из фото/PDF («Перенос данных»): права, проверка снимков,
 // «ИИ не подключён», распознавание (подставной ИИ) → строки предпросмотра.
 const fs = require("fs");
@@ -52,7 +54,7 @@ const jpeg = Buffer.from("ffd8ffe000104a464946", "hex").toString("base64");
   // ИИ в заведении не подключён — понятная 412.
   r = await post("/menuImportAi", { tenantId: "mai1", pages: [{ mediaType: "image/jpeg", data: jpeg }] }, owner.idToken);
   assert.strictEqual(r.status, 412);
-  assert.match(r.json.error, /Подключите ИИ/); n++;
+  assert.match(r.json.error, /подключите ИИ/i); n++;
 
   // Распознавание: подставной ИИ отвечает JSON в ```json, с дублем и мусором.
   const seen = [];

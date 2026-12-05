@@ -143,7 +143,7 @@ async function handler() {
   Object.assign(process.env, {
     PORT: "8097", DATA_BACKEND: "local", AUTH_BACKEND: "own", DATA_AUTO_MIGRATE: "0",
     DATA_DB_FILE: path.join(dir, "data.sqlite"), AUTH_DB_FILE: path.join(dir, "auth.json"), SUPPORT_DB_FILE: path.join(dir, "support-db.json"),
-    TELEGRAM_SECRET_KEY: "test-secret-key-for-invoice-ai-0123456789",
+    TELEGRAM_SECRET_KEY: "test-secret-key-for-invoice-ai-0123456789", ZAL_OCR: "0",
   });
   const server = require("./server.js");
   await new Promise((r) => setTimeout(r, 300));

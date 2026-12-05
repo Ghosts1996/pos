@@ -20,6 +20,8 @@
 // новыми). Столы с открытыми чеками и «С собой» остаются. Прежняя схема
 // сохраняется (meta/hallImportUndo) — «Отменить импорт» возвращает её.
 
+const hallOcr = require("./hall-ocr");
+
 const BASIS = { w: 1000, h: 640 };
 const CANVAS = { w: 2496, h: 2080 };
 const TILE = 104;
@@ -274,8 +276,19 @@ function createHallImport(deps) {
     if (!lim || lim.resetAt <= t) limiter.set(tid, { count: 1, resetAt: t + 3600000 });
     else if (lim.count + 1 > 60) throw new HttpError(429, "За час можно распознать до 60 снимков — продолжите позже");
     else lim.count += 1;
-    const vendor = await aiVendor(tid);
-    if (!vendor) throw new HttpError(412, "Подключите ИИ в разделе «ИИ» кабинета — схема распознаётся через ваш ключ");
+    // Без ИИ — на плане ищем номера столов и подписи (hall-ocr.js): стены и
+    // форму столов не угадать, это черновик для правки. ИИ не справился — тоже.
+    const byOcr = async () => {
+      const raw = await hallOcr.readPlan(page);
+      if (raw === null) throw new HttpError(412, "Распознавание снимков на сервере сейчас недоступно — расставьте столы в кассе (Админ → «Схема зала») или подключите ИИ");
+      const plan = planFromAi(raw, body.aspect);
+      if (!plan.zones.length || !plan.zones[0].tables.length) {
+        throw new HttpError(422, "Без ИИ на плане не нашлось номеров столов — подпишите столы цифрами крупно или расставьте их в кассе");
+      }
+      return { ...plan, via: "ocr" };
+    };
+    const vendor = body.noAi === true ? null : await aiVendor(tid);
+    if (!vendor) return byOcr();
     let parsed;
     try {
       const text = await aiComplete(vendor, {
@@ -285,14 +298,16 @@ function createHallImport(deps) {
       });
       parsed = extractJson(text);
     } catch (e) {
+      try { return await byOcr(); } catch (_) { /* ниже — ошибка ИИ */ }
       throw new HttpError(502, `ИИ не распознал схему: ${String(e.message || e).slice(0, 160)}`);
     }
     const plan = planFromAi(parsed, body.aspect);
     const tables = plan.zones.reduce((s, z) => s + z.tables.length, 0);
     if (!plan.zones.length || (!tables && plan.zones.every((z) => z.walls.length < 1))) {
+      try { return await byOcr(); } catch (_) { /* ниже */ }
       throw new HttpError(422, "На снимке не нашлось ни столов, ни стен — сфотографируйте план ровнее и целиком");
     }
-    return plan;
+    return { ...plan, via: "ai" };
   }
 
   async function current(tid) {

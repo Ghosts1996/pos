@@ -219,10 +219,10 @@ class TobaccoShelf {
         case 'done':
           return r;
         case 'failed':
-          throw GatewayException((r['error'] ?? 'ИИ не прочитал полку').toString());
+          throw GatewayException((r['error'] ?? 'Полка не прочитана').toString());
       }
     }
-    throw GatewayException('ИИ читает полку дольше 4 минут — снимите полку частями, по одной-две полки');
+    throw GatewayException('Полка читается дольше 4 минут — снимите полку частями, по одной-две полки');
   }
 
   /// Запрос к серверу (тесты подменяют).
