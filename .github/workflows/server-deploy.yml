@@ -1,10 +1,17 @@
 name: Обновление сервера
 
-# После изменений в серверной части, сайте или веб-меню GitHub сам обновляет
-# сервер: заходит ключом SERVER_DEPLOY_KEY, которым можно только запустить
-# saas-gateway/auto-deploy.sh (forced-command, без shell) — см.
+# После изменений в серверной части, сайте, блоге или веб-меню GitHub сам
+# обновляет сервер: заходит ключом SERVER_DEPLOY_KEY, которым можно только
+# запустить saas-gateway/auto-deploy.sh (forced-command, без shell) — см.
 # saas-gateway/setup-auto-deploy.sh. Пока ключа нет, шаг пропускается с
 # подсказкой, а обновлять можно вручную: saas-gateway/update-server.sh.
+#
+# Порядок (05.12.2026): сначала автотесты (сервер, правила доступа, сайт и
+# блог, уязвимости библиотек) — красные тесты сервер не обновляют. Потом
+# выкладка: сервер сам тянет код, ставит зависимости, собирает сайт и
+# веб-версию гостя, перезапускается и при запуске переносит схему данных
+# (vision.migrate → /health «schema.vision»). Потом проверка снаружи: версия
+# и схема на /health, главная, блог, инструкция, API видеоконтроля.
 on:
   push:
     branches: [production]
@@ -13,6 +20,8 @@ on:
       - 'pii-gateway/**'
       - 'saas/console/**'
       - 'saas/guest-web/**'
+      - 'saas/blog/**'
+      - 'saas/scripts/**'
       - 'saas/firestore.rules'
       - 'saas/firestore.indexes.json'
       - 'saas/firebase.json'
@@ -24,7 +33,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  tests:
+    name: Автотесты
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Зависимости
+        run: |
+          (cd saas-gateway && npm ci --no-audit --no-fund)
+          (cd saas/test && npm ci --no-audit --no-fund)
+
+      - name: Синтаксис кабинета и области видимости
+        working-directory: saas-gateway
+        run: node test.web-syntax.js && node test.console-scope.js
+
+      - name: Тесты сервера, правил доступа и видеоконтроля
+        working-directory: saas-gateway
+        env:
+          # Распознавание без ИИ: в раннере нет tesseract — тесты со снимками пропускаются сами.
+          CI: 'true'
+        run: npm test
+
+      - name: Сайт и блог
+        run: node saas/scripts/test-blog.mjs
+
+      - name: Уязвимости библиотек (high и critical — нельзя)
+        run: |
+          (cd saas-gateway && npm audit --omit=dev --audit-level=high)
+          (cd pii-gateway && npm audit --omit=dev --audit-level=high)
+
   deploy:
+    name: Выкладка и проверка
+    needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -43,13 +89,44 @@ jobs:
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
             root@pii.zalpos.ru "$BRANCH"
 
-      - name: Проверить версию сервера
+      - name: Проверить версию сервера и перенос схемы данных
         env:
           SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
         run: |
           [ -z "$SSH_KEY" ] && exit 0
-          got="$(curl -fsS --max-time 20 https://pii.zalpos.ru/saas/health)"
-          echo "$got"
-          # Короткий хеш на сервере бывает длиннее 7 знаков — сверяем начало.
-          echo "$got" | grep -q "\"version\":\"${GITHUB_SHA::7}" \
-            || { echo "::error::Сервер отвечает, но версия не ${GITHUB_SHA::7}"; exit 1; }
+          # Схему сервер переносит через несколько секунд после запуска — ждём до 3 минут.
+          for i in $(seq 1 18); do
+            got="$(curl -fsS --max-time 20 https://pii.zalpos.ru/saas/health || true)"
+            echo "$got"
+            # Короткий хеш на сервере бывает длиннее 7 знаков — сверяем начало.
+            if echo "$got" | grep -q "\"version\":\"${GITHUB_SHA::7}" && echo "$got" | grep -Eq '"vision":[1-9]'; then
+              echo "Сервер обновлён, схема видеоконтроля перенесена"; exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Сервер не ответил версией ${GITHUB_SHA::7} со схемой видеоконтроля за 3 минуты"; exit 1
+
+      - name: Проверка снаружи — сайт, блог, инструкция, API видеоконтроля
+        env:
+          SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+        run: |
+          [ -z "$SSH_KEY" ] && exit 0
+          fail=0
+          check() { # адрес, ожидаемый код, строка в ответе (необязательно)
+            body="$(mktemp)"
+            code="$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 "${@:4}" "$1" || echo 000)"
+            if [ "$code" != "$2" ]; then echo "::error::$1 → $code (ждали $2)"; fail=1; return; fi
+            if [ -n "$3" ] && ! grep -q "$3" "$body"; then echo "::error::$1 — нет «$3»"; fail=1; return; fi
+            echo "ок $code $1"
+          }
+          check https://zalpos.ru/ 200 'ZalPOS'
+          check https://zalpos.ru/blog/ 200 'Блог'
+          check https://zalpos.ru/guide/videokontrol-kassy-i-rkn/ 200 'Роскомнадзор'
+          check https://zalpos.ru/llms.txt 200 'ZalPOS'
+          check https://pii.zalpos.ru/saas/vision/sign 200 'видеоконтроль'
+          check https://pii.zalpos.ru/saas/vision/sign.svg 200 'ВИДЕОКОНТРОЛЬ'
+          # Вход событий камер: неизвестный адрес — 404, не JSON (картинка) — 415, без входа — 401.
+          check https://pii.zalpos.ru/saas/api/v1/vision/inbound/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 404 '' -X POST -H 'Content-Type: application/json' --data '{"event":"test"}'
+          check https://pii.zalpos.ru/saas/api/v1/vision/inbound/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 415 '' -X POST -H 'Content-Type: image/jpeg' --data 'x'
+          check https://pii.zalpos.ru/saas/vision 401 '' -X POST -H 'Content-Type: application/json' --data '{"tenantId":"t1","action":"get"}'
+          exit $fail

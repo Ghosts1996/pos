@@ -2,19 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../build_info.dart';
 import '../../models/employee.dart';
+import '../../models/session_model.dart';
+import '../../models/table_model.dart';
+import '../../services/firestore_service.dart';
 import '../../services/gateway_api.dart';
 import '../../theme/app_colors.dart';
-import '../../utils/adaptive.dart';
 import '../../utils/camera_links.dart';
+import '../../utils/money.dart';
+import '../../widgets/camera_live_view.dart';
 
-/// Камеры заведения (касса, только SaaS): Админ → «Камеры». Те же камеры,
-/// что в кабинете («Команда» → «Подозрительные действия»): марка
-/// регистратора, адрес в сети заведения и канал — или свой шаблон ссылки,
-/// или «только время». По ним «Журнал действий» открывает запись момента
-/// события. Хранит сервер (/antifraud cameras/saveCameras), каждое изменение
-/// попадает в журнал действий. Логин и пароль регистратора не храним —
-/// программа просмотра спросит их сама. Видео в облако не уходит.
+/// Камеры заведения (касса, только SaaS): Админ → «Настройки» → «Камеры».
+///
+/// Сверху — онлайн-просмотр: картинка идёт прямо с камеры, регистратора или
+/// облака заведения (Ivideon, TRASSIR, своё), через серверы ZalPOS видео не
+/// проходит и нигде не сохраняется (Zero-Video Footprint). Пилюли камер и
+/// «Все 2×2», «LIVE», на весь экран, плашка открытого чека этой кассы или
+/// стола, пауза, когда касса свёрнута.
+///
+/// Снизу — те же камеры, что в кабинете («Настройки» → «Видеоконтроль»): одна
+/// база на сервере (vision.js). Добавить: найти в облаке по токену Ivideon или
+/// логину TRASSIR, или вручную — регистратор по адресу и каналу / ссылки
+/// облака. Первая камера сохраняется только с галочкой 152-ФЗ (сервер
+/// записывает кто, когда и с какого адреса). Каждое изменение — в журнал.
 class CamerasScreen extends StatefulWidget {
   final Employee employee;
   const CamerasScreen({super.key, required this.employee});
@@ -23,49 +34,160 @@ class CamerasScreen extends StatefulWidget {
   static Future<Map<String, dynamic>> Function(String path, Map<String, dynamic> body) gatewayPost =
       (path, body) => GatewayApi.post(path, body);
 
+  /// Открытые чеки для плашки под видео (тесты подменяют).
+  static Stream<List<SessionModel>> Function() openChecks = () => FirestoreService().openChecksStream();
+
+  /// Столы для привязки камеры (тесты подменяют).
+  static Stream<List<TableModel>> Function() tables = () => FirestoreService().tablesStream();
+
   @override
   State<CamerasScreen> createState() => _CamerasScreenState();
 }
 
 class _Cam {
-  String name, vendor, host, channel, template;
-  _Cam({this.name = '', this.vendor = 'hikvision', this.host = '', this.channel = '1', this.template = ''});
-  factory _Cam.from(Map m) => _Cam(
-        name: (m['name'] ?? '').toString(),
-        vendor: (m['vendor'] ?? 'hikvision').toString(),
-        host: (m['host'] ?? '').toString(),
-        channel: (m['channel'] ?? '1').toString(),
-        template: (m['template'] ?? '').toString(),
-      );
-  _Cam copy() => _Cam(name: name, vendor: vendor, host: host, channel: channel, template: template);
+  String name, vendor, host, channel, template, provider, cameraId, liveUrl, bindKind, bindId, bindName, status;
+  _Cam({
+    this.name = '',
+    this.vendor = 'hikvision',
+    this.host = '',
+    this.channel = '1',
+    this.template = '',
+    this.provider = 'local',
+    this.cameraId = '',
+    this.liveUrl = '',
+    this.bindKind = '',
+    this.bindId = '',
+    this.bindName = '',
+    this.status = '',
+  });
+  factory _Cam.from(Map m) {
+    final b = m['bind'] is Map ? m['bind'] as Map : const {};
+    return _Cam(
+      name: (m['name'] ?? '').toString(),
+      vendor: (m['vendor'] ?? 'hikvision').toString(),
+      host: (m['host'] ?? '').toString(),
+      channel: (m['channel'] ?? '1').toString(),
+      template: (m['template'] ?? '').toString(),
+      provider: (m['provider'] ?? 'local').toString(),
+      cameraId: (m['cameraId'] ?? '').toString(),
+      liveUrl: (m['liveUrl'] ?? '').toString(),
+      bindKind: (b['kind'] ?? '').toString(),
+      bindId: (b['id'] ?? '').toString(),
+      bindName: (b['name'] ?? '').toString(),
+      status: (m['status'] ?? '').toString(),
+    );
+  }
+  _Cam copy() => _Cam.from(toMap());
+  bool get cloud => provider != 'local';
   Map<String, dynamic> toMap() => {
         'name': name.trim().isEmpty ? 'Камера' : name.trim(),
-        'vendor': vendor,
-        if (vendor != 'template' && vendor != 'timeonly') 'host': cleanCameraHost(host),
+        'provider': provider,
+        if (!cloud) 'vendor': vendor,
+        if (!cloud && vendor != 'template' && vendor != 'timeonly') 'host': cleanCameraHost(host),
         'channel': channel.trim().isEmpty ? '1' : channel.trim(),
-        if (vendor == 'template') 'template': template.trim(),
+        if (vendor == 'template' || cloud) 'template': template.trim(),
+        if (cloud && cameraId.isNotEmpty) 'cameraId': cameraId,
+        if (liveUrl.trim().isNotEmpty) 'liveUrl': liveUrl.trim(),
+        if (bindKind.isNotEmpty) 'bind': {'kind': bindKind, 'id': bindId, 'name': bindName},
+        if (status.isNotEmpty) 'status': status,
       };
-  String get pattern => cameraPattern(vendor: vendor, host: host, channel: channel, template: template);
-  String? get problem => cameraProblem(vendor: vendor, host: host, channel: channel, template: template);
+  String get pattern => cloud ? template.trim().replaceAll('{camera}', Uri.encodeComponent(cameraId)) : cameraPattern(vendor: vendor, host: host, channel: channel, template: template);
+  String? get problem {
+    final l = liveUrl.trim();
+    if (l.isNotEmpty) {
+      final u = Uri.tryParse(l);
+      final local = RegExp(r'^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|localhost$|[a-z0-9-]+\.local$)', caseSensitive: false);
+      if (u == null || !(u.scheme == 'https' || (u.scheme == 'http' && local.hasMatch(u.host))) || u.userInfo.isNotEmpty) {
+        return 'Ссылка просмотра: https://… (http — только адрес в сети заведения), без логина и пароля';
+      }
+    }
+    if (cloud) {
+      final t = template.trim();
+      if (t.isEmpty) return null;
+      if (!RegExp(r'^(https|http|rtsp|rtsps)://[^\s@/]+', caseSensitive: false).hasMatch(t) || RegExp(r'''[\s@<>"']''').hasMatch(t)) {
+        return 'Ссылка на архив начинается с https:// и без логина и пароля';
+      }
+      final bad = RegExp(r'\{[^}]*\}').allMatches(t).map((m) => m[0]!).where(
+          (m) => !RegExp(r'^\{(camera|(start|end)(:(hik|dahua|compact|iso|unix|unixms|ru|date|time))?)\}$').hasMatch(m));
+      return bad.isEmpty ? null : 'Непонятная метка ${bad.first}';
+    }
+    return cameraProblem(vendor: vendor, host: host, channel: channel, template: template);
+  }
+
+  VenueCamera get view => VenueCamera(name, pattern,
+      provider: provider, liveUrl: liveUrl, liveKind: liveKindOf(liveUrl), bindKind: bindKind, bindId: bindId, bindName: bindName);
+
+  String get subtitle {
+    final parts = <String>[];
+    if (cloud) {
+      parts.add(const {'ivideon': 'Ivideon', 'trassir_cloud': 'TRASSIR', 'custom_cloud': 'Облако', 'webhook_only': 'Вебхук'}[provider] ?? provider);
+    } else if (vendor == 'timeonly') {
+      parts.add('Только время события');
+    } else if (vendor == 'template') {
+      parts.add('Свой шаблон ссылки');
+    } else {
+      parts.add('${cameraVendor(vendor).label.split(',').first} · $host · канал $channel');
+    }
+    if (bindKind == 'pos') parts.add('касса${bindName.isNotEmpty ? ' «$bindName»' : ''}');
+    if (bindKind == 'table') parts.add('стол «$bindName»');
+    if (liveUrl.isNotEmpty) parts.add('онлайн');
+    if (status == 'offline') parts.add('не в сети');
+    return parts.join(' · ');
+  }
 }
 
-class _CamerasScreenState extends State<CamerasScreen> {
+const _providerLabels = {
+  'local': 'Регистратор в заведении',
+  'ivideon': 'Ivideon',
+  'trassir_cloud': 'TRASSIR (сервер / Cloud)',
+  'custom_cloud': 'Другое облако — ссылки',
+  'webhook_only': 'Только события умных камер',
+};
+
+class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserver {
   List<_Cam>? _cams;
   String? _error;
   bool _saving = false;
+  bool _legal = false; // галочка 152-ФЗ уже стоит у заведения
+  bool _foreground = true;
+  bool _legalOpen = false;
+  int _tab = 0; // номер камеры с просмотром; -1 — «Все 2×2»
+  bool _checkOpen = true;
+  Map<String, dynamic> _cfg = const {};
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Аналог Page Visibility API: касса свёрнута — поток с камеры не тянем.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final fg = state == AppLifecycleState.resumed;
+    if (fg != _foreground && mounted) setState(() => _foreground = fg);
+  }
+
+  void _apply(Map<String, dynamic> r) {
+    _cfg = r;
+    _cams = [for (final c in (r['cameras'] as List? ?? const [])) if (c is Map) _Cam.from(c)];
+    _legal = r['legal'] is Map;
+    final live = _liveCams;
+    if (_tab >= live.length) _tab = live.isEmpty ? 0 : live.length - 1;
   }
 
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final r = await CamerasScreen.gatewayPost('antifraud', {'action': 'cameras'});
-      if (!mounted) return;
-      setState(() => _cams = [for (final c in (r['cameras'] as List? ?? const [])) if (c is Map) _Cam.from(c)]);
+      final r = await CamerasScreen.gatewayPost('vision', {'action': 'get'});
+      if (mounted) setState(() => _apply(r));
     } on GatewayException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
@@ -73,41 +195,67 @@ class _CamerasScreenState extends State<CamerasScreen> {
     }
   }
 
-  Future<void> _save(List<_Cam> next, String done) async {
+  Future<bool> _save(List<_Cam> next, String done, {bool legalAccepted = false}) async {
     setState(() => _saving = true);
     try {
-      final r = await CamerasScreen.gatewayPost('antifraud', {
+      final r = await CamerasScreen.gatewayPost('vision', {
         'action': 'saveCameras',
         'employeeName': widget.employee.name,
+        if (legalAccepted) 'legalAccepted': true,
         'cameras': [for (final c in next) c.toMap()],
       });
-      if (!mounted) return;
-      setState(() => _cams = [for (final c in (r['cameras'] as List? ?? const [])) if (c is Map) _Cam.from(c)]);
+      if (!mounted) return true;
+      setState(() => _apply(r));
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
+      return true;
     } on GatewayException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return false;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
+  List<_Cam> get _liveCams => [for (final c in _cams ?? const <_Cam>[]) if (c.liveUrl.isNotEmpty) c];
+
   Future<void> _edit([int? index]) async {
     final cams = _cams ?? [];
     final cam = index == null ? _Cam(name: 'Камера ${cams.length + 1}') : cams[index].copy();
-    final ok = await showModalBottomSheet<bool>(
+    final res = await showModalBottomSheet<_SheetResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) => _CameraSheet(cam: cam, isNew: index == null),
+      builder: (ctx) => _CameraSheet(cam: cam, isNew: index == null, needLegal: !_legal, cfg: _cfg),
     );
-    if (ok != true) return;
+    if (res == null) return;
     final next = [...cams];
-    if (index == null) {
+    if (res.found.isNotEmpty) {
+      for (final f in res.found) {
+        if (!next.any((c) => c.provider == f.provider && c.cameraId == f.cameraId)) next.add(f);
+      }
+    } else if (index == null) {
       next.add(cam);
     } else {
       next[index] = cam;
     }
-    await _save(next, index == null ? 'Камера добавлена' : 'Камера сохранена');
+    await _save(next, res.found.isNotEmpty ? 'Камер добавлено: ${res.found.length}' : index == null ? 'Камера добавлена' : 'Камера сохранена',
+        legalAccepted: res.legal);
+  }
+
+  Future<void> _bind(int index) async {
+    final cams = _cams ?? [];
+    final pick = await showModalBottomSheet<(String, String, String)>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (ctx) => _BindSheet(current: cams[index]),
+    );
+    if (pick == null) return;
+    final c = cams[index].copy()
+      ..bindKind = pick.$1
+      ..bindId = pick.$2
+      ..bindName = pick.$3;
+    await _save([...cams]..[index] = c, pick.$1.isEmpty ? 'Привязка снята' : 'Камера привязана');
   }
 
   Future<void> _remove(int index) async {
@@ -116,7 +264,7 @@ class _CamerasScreenState extends State<CamerasScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Убрать «${cams[index].name}»?'),
-        content: const Text('Кнопка записи с этой камеры пропадёт из журнала действий. Изменение запишется в журнал.'),
+        content: const Text('Просмотр и кнопка записи с этой камеры пропадут. Изменение запишется в журнал действий.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Убрать')),
@@ -127,12 +275,204 @@ class _CamerasScreenState extends State<CamerasScreen> {
     await _save([...cams]..removeAt(index), 'Камера убрана');
   }
 
+  Future<void> _test() async {
+    try {
+      final r = await CamerasScreen.gatewayPost('vision', {'action': 'test'});
+      if (!mounted) return;
+      final cloud = r['cloud'] is Map ? r['cloud'] as Map : null;
+      final last = (r['lastInboundAt'] as num?)?.toInt() ?? 0;
+      final lines = <String>[
+        'Камер в списке: ${r['cameras'] ?? 0}',
+        if (cloud != null)
+          cloud['ok'] == true
+              ? 'Облако отвечает: камер ${cloud['count']}, в сети ${cloud['online']}'
+              : 'Облако не ответило: ${cloud['error']}',
+        if (r['inbound'] == true)
+          last > 0 ? 'Последнее событие камеры: ${_dt(DateTime.fromMillisecondsSinceEpoch(last))}' : 'События от камер ещё не приходили',
+      ];
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Проверка связи'),
+          content: Text(lines.join('\n')),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
+        ),
+      );
+    } on GatewayException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _sign() async {
+    final url = '$kSaasGatewayUrl/vision/sign';
+    final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((Object _) => false);
+    if (!ok && mounted) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ссылка на табличку скопирована — откройте её в браузере')));
+    }
+  }
+
+  void _fullscreen(_Cam c) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (ctx) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(c.name)),
+        body: SafeArea(child: Padding(padding: const EdgeInsets.all(8), child: CameraLiveView(camera: c.view))),
+      ),
+    ));
+  }
+
+  /// Плашка открытого чека этой кассы или стола поверх видео.
+  Widget _checkPlaque(_Cam c) {
+    if (c.bindKind != 'pos' && c.bindKind != 'table') return const SizedBox.shrink();
+    return StreamBuilder<List<SessionModel>>(
+      stream: CamerasScreen.openChecks(),
+      builder: (context, snap) {
+        var list = snap.data ?? const <SessionModel>[];
+        if (c.bindKind == 'table') list = [for (final s in list) if (s.tableId == c.bindId) s];
+        if (list.isEmpty) return const SizedBox.shrink();
+        final sum = list.fold<double>(0, (a, s) => a + s.totalWithDiscount);
+        final items = list.fold<int>(0, (a, s) => a + s.orderItems.fold<int>(0, (b, i) => b + i.qty));
+        return GestureDetector(
+          onTap: () => setState(() => _checkOpen = !_checkOpen),
+          child: Container(
+            color: Colors.black.withValues(alpha: .62),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Row(children: [
+              Icon(Icons.receipt_long, color: AppColors.brass, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _checkOpen
+                      ? (c.bindKind == 'table'
+                          ? 'Открытый чек · ${c.bindName} · $items поз. · ${rub(sum)}'
+                          : 'Открытых чеков: ${list.length} · ${rub(sum)}')
+                      : 'Чек',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Icon(_checkOpen ? Icons.expand_more : Icons.expand_less, color: Colors.white70, size: 18),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _player(BuildContext context) {
+    final live = _liveCams;
+    if (live.isEmpty) return const SizedBox.shrink();
+    final active = _foreground && (TickerMode.valuesOf(context).enabled);
+    final pills = <Widget>[
+      for (var i = 0; i < live.length; i++)
+        _Pill(label: live[i].name, selected: _tab == i, onTap: () => setState(() => _tab = i)),
+      if (live.length >= 2) _Pill(label: 'Все 2×2', selected: _tab == -1, onTap: () => setState(() => _tab = -1)),
+    ];
+    Widget view;
+    if (_tab == -1) {
+      final four = live.take(4).toList();
+      view = GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 6,
+        crossAxisSpacing: 6,
+        childAspectRatio: 16 / 9,
+        children: [for (final c in four) CameraLiveView(camera: c.view, active: active, compact: true, onFullscreen: () => _fullscreen(c))],
+      );
+    } else {
+      final c = live[_tab.clamp(0, live.length - 1)];
+      view = AspectRatio(
+        aspectRatio: 16 / 9,
+        child: CameraLiveView(camera: c.view, active: active, onFullscreen: () => _fullscreen(c), overlay: _checkPlaque(c)),
+      );
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      view,
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 40,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: pills.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 6),
+          itemBuilder: (_, i) => pills[i],
+        ),
+      ),
+      const SizedBox(height: 14),
+    ]);
+  }
+
+  Widget _legalCard() {
+    final muted = TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.4);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          InkWell(
+            onTap: () => setState(() => _legalOpen = !_legalOpen),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(children: [
+                Icon(Icons.gavel_outlined, color: AppColors.brass, size: 20),
+                const SizedBox(width: 10),
+                const Expanded(child: Text('152-ФЗ: кто отвечает за съёмку', style: TextStyle(fontWeight: FontWeight.w600))),
+                Icon(_legalOpen ? Icons.expand_less : Icons.expand_more, color: AppColors.textMuted),
+                const SizedBox(width: 6),
+              ]),
+            ),
+          ),
+          if (_legalOpen) ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Text(
+                  'ZalPOS не записывает и не хранит видео — съёмку ведёт заведение. Если в кадр попадают лица гостей '
+                  'или сотрудников, заведение — оператор персональных данных: табличка «Ведётся видеонаблюдение», '
+                  'ознакомление сотрудников под подпись (ст. 74 ТК РФ) и видеонаблюдение в своём уведомлении в '
+                  'Роскомнадзор. Камера строго сверху на руки и денежный ящик, без лиц — уведомление не нужно.\n\n'
+                  'Отдельное заявление о трансграничной передаче не нужно, если облако российское (Ivideon, TRASSIR, '
+                  'Ростелеком, Camdrive) или регистратор в заведении, распознавание лиц выключено, а тревоги со '
+                  'ссылками на видео идут в ZalPOS, MAX или на российскую почту. В Telegram уходят только сводки без видео.',
+                  style: muted),
+            ),
+            const SizedBox(height: 8),
+            Text(_legal ? 'Галочка 152-ФЗ отмечена.' : 'При добавлении первой камеры нужно отметить галочку.',
+                style: TextStyle(color: _legal ? AppColors.success : AppColors.warning, fontSize: 13)),
+          ],
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: _sign,
+              icon: const Icon(Icons.download_outlined, size: 18),
+              label: const Text('Табличка для кассы'),
+            ),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () => launchUrl(Uri.parse('https://zalpos.ru/guide/videokontrol-kassy-i-rkn/'), mode: LaunchMode.externalApplication)
+                  .catchError((Object _) => false),
+              icon: const Icon(Icons.menu_book_outlined, size: 18),
+              label: const Text('Как подать уведомление в РКН'),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final muted = TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4);
     final cams = _cams;
     return Scaffold(
-      appBar: AppBar(title: const Text('Камеры')),
+      appBar: AppBar(title: const Text('Камеры'), actions: [
+        if (cams != null && cams.isNotEmpty)
+          IconButton(tooltip: 'Проверить связь', onPressed: _test, icon: const Icon(Icons.network_check)),
+      ]),
       floatingActionButton: cams == null || cams.length >= 32
           ? null
           : FloatingActionButton.extended(
@@ -140,77 +480,187 @@ class _CamerasScreenState extends State<CamerasScreen> {
               icon: const Icon(Icons.add),
               label: const Text('Камера'),
             ),
-      body: CenteredBody(
-        maxWidth: 760,
-        child: cams == null
-            ? Center(
-                child: _error == null
-                    ? const CircularProgressIndicator()
-                    : Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          Text(_error!, textAlign: TextAlign.center),
-                          const SizedBox(height: 12),
-                          OutlinedButton(onPressed: _load, child: const Text('Повторить')),
-                        ]),
-                      ),
-              )
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                children: [
-                  Text('У событий в «Активности и журнале» появится кнопка записи: касса откроет запись с камеры '
-                      'за минуту до события и две после — в VLC или программе вашего регистратора. Видео остаётся '
-                      'в заведении. Логин и пароль регистратора сюда не вписывайте — программа спросит их сама.',
-                      style: muted),
-                  const SizedBox(height: 12),
-                  if (cams.isEmpty)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text('Камер пока нет. Нажмите «＋ Камера» и выберите марку регистратора.', style: muted),
-                      ),
-                    ),
-                  for (var i = 0; i < cams.length; i++)
-                    Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: ListTile(
-                        minVerticalPadding: 12,
-                        leading: CircleAvatar(
-                          backgroundColor: AppColors.brass.withValues(alpha: .16),
-                          child: Icon(Icons.videocam_outlined, color: AppColors.brass),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: cams == null
+                ? Center(
+                    child: _error == null
+                        ? const CircularProgressIndicator()
+                        : Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(mainAxisSize: MainAxisSize.min, children: [
+                              Text(_error!, textAlign: TextAlign.center),
+                              const SizedBox(height: 12),
+                              OutlinedButton(onPressed: _load, child: const Text('Повторить')),
+                            ]),
+                          ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                    children: [
+                      _player(context),
+                      _legalCard(),
+                      if (cams.isEmpty)
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                                'Камер пока нет. Нажмите «＋ Камера»: найдите камеры в Ivideon или TRASSIR по токену или '
+                                'добавьте регистратор по адресу. Ссылка онлайн-просмотра покажет видео прямо здесь.',
+                                style: muted),
+                          ),
                         ),
-                        title: Text(cams[i].name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text(
-                          cams[i].vendor == 'timeonly'
-                              ? 'Только время события'
-                              : cams[i].vendor == 'template'
-                                  ? 'Свой шаблон ссылки'
-                                  : '${cameraVendor(cams[i].vendor).label.split(',').first} · ${cams[i].host} · канал ${cams[i].channel}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                      for (var i = 0; i < cams.length; i++)
+                        Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+                            child: Row(children: [
+                              Expanded(
+                                child: InkWell(
+                                  onTap: _saving ? null : () => _edit(i),
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                                    child: Row(children: [
+                                      CircleAvatar(
+                                        backgroundColor: AppColors.brass.withValues(alpha: .16),
+                                        child: Icon(cams[i].cloud ? Icons.cloud_outlined : Icons.videocam_outlined, color: AppColors.brass),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                          Text(cams[i].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                          const SizedBox(height: 2),
+                                          Text(cams[i].subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted.copyWith(fontSize: 12.5)),
+                                        ]),
+                                      ),
+                                    ]),
+                                  ),
+                                ),
+                              ),
+                              PopupMenuButton<String>(
+                                tooltip: 'Действия',
+                                enabled: !_saving,
+                                onSelected: (v) {
+                                  if (v == 'edit') _edit(i);
+                                  if (v == 'bind') _bind(i);
+                                  if (v == 'test') _test();
+                                  if (v == 'remove') _remove(i);
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'edit', child: Text('Изменить')),
+                                  PopupMenuItem(value: 'bind', child: Text('Привязать к кассе или столу')),
+                                  PopupMenuItem(value: 'test', child: Text('Проверить связь')),
+                                  PopupMenuItem(value: 'remove', child: Text('Убрать')),
+                                ],
+                              ),
+                            ]),
+                          ),
                         ),
-                        onTap: _saving ? null : () => _edit(i),
-                        trailing: IconButton(
-                          tooltip: 'Убрать',
-                          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                          onPressed: _saving ? null : () => _remove(i),
-                          icon: Icon(Icons.close, color: AppColors.textMuted),
-                        ),
-                      ),
-                    ),
-                  if (_saving) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
-                ],
-              ),
+                      if (_saving) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
+                    ],
+                  ),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// Окно камеры: название, марка, адрес и канал (или шаблон), проверка ссылки.
+String _dt(DateTime t) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${two(t.day)}.${two(t.month)} ${two(t.hour)}:${two(t.minute)}';
+}
+
+class _Pill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  const _Pill({required this.label, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? AppColors.brass : AppColors.surface,
+        shape: StadiumBorder(side: BorderSide(color: selected ? AppColors.brass : AppColors.border)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40, maxWidth: 180),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Center(
+                widthFactor: 1,
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600, color: selected ? const Color(0xFF1A1A1A) : AppColors.textPrimary)),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Привязка камеры: касса (кассовая зона), стол или без привязки.
+class _BindSheet extends StatelessWidget {
+  final _Cam current;
+  const _BindSheet({required this.current});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<TableModel>>(
+        stream: CamerasScreen.tables(),
+        builder: (context, snap) {
+          final tables = snap.data ?? const <TableModel>[];
+          return ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 12, 8, 16), children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text('Привязка «${current.name}»', style: Theme.of(context).textTheme.titleMedium),
+            ),
+            ListTile(
+              leading: const Icon(Icons.point_of_sale),
+              title: const Text('Касса (денежный ящик)'),
+              subtitle: const Text('События ящика и чеки кассы'),
+              selected: current.bindKind == 'pos',
+              onTap: () => Navigator.pop(context, ('pos', 'kassa', 'Касса')),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link_off),
+              title: const Text('Без привязки'),
+              selected: current.bindKind.isEmpty,
+              onTap: () => Navigator.pop(context, ('', '', '')),
+            ),
+            if (tables.isNotEmpty) const Divider(),
+            for (final t in tables)
+              ListTile(
+                leading: const Icon(Icons.table_bar_outlined),
+                title: Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                selected: current.bindKind == 'table' && current.bindId == t.id,
+                onTap: () => Navigator.pop(context, ('table', t.id, t.name)),
+              ),
+          ]);
+        },
+      );
+}
+
+class _SheetResult {
+  final bool legal;
+  final List<_Cam> found;
+  const _SheetResult({this.legal = false, this.found = const []});
+}
+
+/// Окно камеры: найти в облаке (Ivideon / TRASSIR) или вручную; галочка
+/// 152-ФЗ для первой камеры — без неё «Сохранить» не нажимается.
 class _CameraSheet extends StatefulWidget {
   final _Cam cam;
   final bool isNew;
-  const _CameraSheet({required this.cam, required this.isNew});
+  final bool needLegal;
+  final Map<String, dynamic> cfg;
+  const _CameraSheet({required this.cam, required this.isNew, required this.needLegal, required this.cfg});
 
   @override
   State<_CameraSheet> createState() => _CameraSheetState();
@@ -218,24 +668,87 @@ class _CameraSheet extends StatefulWidget {
 
 class _CameraSheetState extends State<_CameraSheet> {
   String? _problem;
+  bool _legal = false;
+  bool _auto = false;
+  String _cloud = 'ivideon';
+  final _token = TextEditingController();
+  final _address = TextEditingController();
+  final _login = TextEditingController();
+  bool _busy = false;
+  List<_Cam> _found = const [];
+  final Set<int> _picked = {};
 
   _Cam get c => widget.cam;
+  bool get _canSave => !widget.needLegal || _legal;
+
+  @override
+  void initState() {
+    super.initState();
+    _auto = widget.isNew;
+    _address.text = (widget.cfg['trassirAddress'] ?? '').toString();
+    _login.text = (widget.cfg['trassirLogin'] ?? '').toString();
+  }
+
+  @override
+  void dispose() {
+    _token.dispose();
+    _address.dispose();
+    _login.dispose();
+    super.dispose();
+  }
+
+  Future<void> _discover() async {
+    setState(() {
+      _busy = true;
+      _problem = null;
+      _found = const [];
+      _picked.clear();
+    });
+    try {
+      final r = await CamerasScreen.gatewayPost('vision', {
+        'action': 'discover',
+        'provider': _cloud,
+        if (_token.text.trim().isNotEmpty) 'apiKey': _token.text.trim(),
+        if (_cloud == 'trassir_cloud') 'trassirAddress': _address.text.trim(),
+        if (_cloud == 'trassir_cloud') 'trassirLogin': _login.text.trim(),
+      });
+      final list = [
+        for (final f in (r['cameras'] as List? ?? const []))
+          if (f is Map)
+            _Cam(
+              name: (f['name'] ?? 'Камера').toString(),
+              provider: _cloud,
+              cameraId: (f['cameraId'] ?? '').toString(),
+              status: (f['status'] ?? '').toString(),
+              vendor: 'template',
+            ),
+      ];
+      if (!mounted) return;
+      setState(() {
+        _found = list;
+        _picked.addAll(List.generate(list.length, (i) => i));
+        if (list.isEmpty) _problem = 'Камер не нашлось — проверьте токен или добавьте вручную';
+      });
+    } on GatewayException catch (e) {
+      if (mounted) setState(() => _problem = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _check() async {
     final p = c.problem;
     setState(() => _problem = p);
     if (p != null) return;
-    final at = DateTime.now().subtract(const Duration(minutes: 5));
-    final url = cameraRecordUrl(c.pattern, at);
+    final url = cameraRecordUrl(c.pattern, DateTime.now().subtract(const Duration(minutes: 5)));
     if (url.isEmpty) {
-      setState(() => _problem = null);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('У этой камеры только время — запись ищут в программе регистратора')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('У этой камеры только время — запись ищут в программе регистратора или облака')));
       return;
     }
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Запись 5 минут назад'),
+        title: const Text('Запись 5 минут назад (−7 с)'),
         content: SelectableText(url, style: const TextStyle(fontSize: 13)),
         actions: [
           TextButton(
@@ -261,9 +774,35 @@ class _CameraSheetState extends State<_CameraSheet> {
     );
   }
 
+  Widget _legalBox() => Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Material(
+          color: AppColors.warning.withValues(alpha: .10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: AppColors.warning.withValues(alpha: .45)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 10, 8),
+            child: CheckboxListTile(
+          value: _legal,
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          onChanged: (v) => setState(() => _legal = v ?? false),
+          title: const Text(
+              'Съёмку ведёт наше заведение. Если в кадр попадают лица, мы размещаем табличку, знакомим сотрудников '
+              'под подпись и указываем видеонаблюдение в уведомлении в Роскомнадзор (152-ФЗ). ZalPOS видео не хранит.',
+              style: TextStyle(fontSize: 13, height: 1.35)),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final needsHost = c.vendor != 'template' && c.vendor != 'timeonly';
+    final cloudManual = c.provider != 'local';
+    final needsHost = !cloudManual && c.vendor != 'template' && c.vendor != 'timeonly';
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: ListView(
@@ -271,59 +810,148 @@ class _CameraSheetState extends State<_CameraSheet> {
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
         children: [
           Text(widget.isNew ? 'Новая камера' : 'Камера', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          TextFormField(
-            initialValue: c.name,
-            maxLength: 40,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Название', hintText: 'Касса, Бар, Вход'),
-            onChanged: (v) => c.name = v,
-          ),
-          DropdownButtonFormField<String>(
-            initialValue: cameraVendor(c.vendor).id,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Марка регистратора'),
-            items: [for (final v in kCameraVendors) DropdownMenuItem(value: v.id, child: Text(v.label, overflow: TextOverflow.ellipsis))],
-            onChanged: (v) => setState(() {
-              c.vendor = v ?? 'hikvision';
-              _problem = null;
-            }),
-          ),
-          if (needsHost) ...[
-            const SizedBox(height: 8),
-            TextFormField(
-              initialValue: c.host,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Адрес регистратора в сети заведения',
-                hintText: '192.168.1.64',
-                helperText: 'Без логина и пароля; порт можно через двоеточие',
-              ),
-              onChanged: (v) => c.host = v,
-            ),
-            const SizedBox(height: 8),
-            TextFormField(
-              initialValue: c.channel,
-              decoration: const InputDecoration(labelText: 'Канал (номер камеры в регистраторе)', hintText: '1'),
-              onChanged: (v) => c.channel = v,
+          if (widget.isNew) ...[
+            const SizedBox(height: 10),
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: true, label: Text('Найти в облаке')),
+                ButtonSegment(value: false, label: Text('Вручную')),
+              ],
+              selected: {_auto},
+              onSelectionChanged: (s) => setState(() {
+                _auto = s.first;
+                _problem = null;
+              }),
             ),
           ],
-          if (c.vendor == 'template') ...[
+          const SizedBox(height: 12),
+          if (widget.isNew && _auto) ...[
+            DropdownButtonFormField<String>(
+              initialValue: _cloud,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Облако'),
+              items: const [
+                DropdownMenuItem(value: 'ivideon', child: Text('Ivideon — по токену')),
+                DropdownMenuItem(value: 'trassir_cloud', child: Text('TRASSIR — адрес сервера и логин')),
+              ],
+              onChanged: (v) => setState(() => _cloud = v ?? 'ivideon'),
+            ),
+            if (_cloud == 'trassir_cloud') ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _address,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(labelText: 'Адрес сервера TRASSIR', hintText: 'https://trassir.example.ru:8080'),
+              ),
+              const SizedBox(height: 8),
+              TextField(controller: _login, decoration: const InputDecoration(labelText: 'Логин пользователя TRASSIR')),
+            ],
+            const SizedBox(height: 8),
+            TextField(
+              controller: _token,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: _cloud == 'ivideon' ? 'Токен Ivideon' : 'Пароль пользователя TRASSIR',
+                helperText: 'Хранится на сервере зашифрованным, на экран — только ****',
+                helperMaxLines: 2,
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: _busy ? null : _discover,
+              icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search),
+              label: const Text('Найти камеры автоматически'),
+            ),
+            for (var i = 0; i < _found.length; i++)
+              CheckboxListTile(
+                value: _picked.contains(i),
+                contentPadding: EdgeInsets.zero,
+                onChanged: (v) => setState(() => v == true ? _picked.add(i) : _picked.remove(i)),
+                title: Text(_found[i].name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(_found[i].status == 'online' ? 'в сети' : _found[i].status == 'offline' ? 'не в сети' : 'состояние неизвестно'),
+              ),
+          ] else ...[
+            TextFormField(
+              initialValue: c.name,
+              maxLength: 40,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(labelText: 'Название', hintText: 'Касса 1, Бар, Зал'),
+              onChanged: (v) => c.name = v,
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: _providerLabels.containsKey(c.provider) ? c.provider : 'local',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Где запись'),
+              items: [for (final e in _providerLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+              onChanged: (v) => setState(() {
+                c.provider = v ?? 'local';
+                _problem = null;
+              }),
+            ),
+            if (!cloudManual) ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: cameraVendor(c.vendor).id,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Марка регистратора'),
+                items: [for (final v in kCameraVendors) DropdownMenuItem(value: v.id, child: Text(v.label, overflow: TextOverflow.ellipsis))],
+                onChanged: (v) => setState(() {
+                  c.vendor = v ?? 'hikvision';
+                  _problem = null;
+                }),
+              ),
+            ],
+            if (needsHost) ...[
+              const SizedBox(height: 8),
+              TextFormField(
+                initialValue: c.host,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Адрес регистратора в сети заведения',
+                  hintText: '192.168.1.64',
+                  helperText: 'Без логина и пароля; порт можно через двоеточие',
+                ),
+                onChanged: (v) => c.host = v,
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                initialValue: c.channel,
+                decoration: const InputDecoration(labelText: 'Канал (номер камеры в регистраторе)', hintText: '1'),
+                onChanged: (v) => c.channel = v,
+              ),
+            ],
+            if (c.vendor == 'template' || cloudManual) ...[
+              const SizedBox(height: 8),
+              TextFormField(
+                initialValue: c.template,
+                maxLines: 3,
+                minLines: 1,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  labelText: cloudManual ? 'Ссылка на архив (необязательно)' : 'Шаблон ссылки на запись',
+                  hintText: cloudManual ? 'https://облако/archive/{camera}?from={start:unixms}' : 'rtsp://192.168.1.10/playback?start={start:iso}',
+                  helperText: 'Время: {start:формат}, {end:формат} — hik, dahua, compact, iso, unix, unixms, ru, date, time'
+                      '${cloudManual ? '; {camera} — номер камеры в облаке' : ''}',
+                  helperMaxLines: 3,
+                ),
+                onChanged: (v) => c.template = v,
+              ),
+            ],
             const SizedBox(height: 8),
             TextFormField(
-              initialValue: c.template,
-              maxLines: 3,
+              initialValue: c.liveUrl,
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(
-                labelText: 'Шаблон ссылки на запись',
-                hintText: 'rtsp://192.168.1.10/playback?start={start:iso}&end={end:iso}',
-                helperText: 'Из инструкции регистратора. Время: {start:формат}, {end:формат} — '
-                    'hik, dahua, compact, iso, unix, ru, date, time',
+                labelText: 'Ссылка онлайн-просмотра (необязательно)',
+                hintText: 'http://192.168.1.64/mjpeg или https://…/live.m3u8',
+                helperText: 'MJPEG и снимок покажет касса, HLS и страница облака — плеер облака. Видео идёт мимо ZalPOS.',
                 helperMaxLines: 3,
               ),
-              onChanged: (v) => c.template = v,
+              onChanged: (v) => c.liveUrl = v,
             ),
           ],
+          if (widget.needLegal) _legalBox(),
           if (_problem != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -331,27 +959,35 @@ class _CameraSheetState extends State<_CameraSheet> {
             ),
           const SizedBox(height: 16),
           Row(children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: _check,
-                icon: const Icon(Icons.play_circle_outline),
-                label: const Text('Проверить ссылку'),
+            if (!(widget.isNew && _auto)) ...[
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  onPressed: _check,
+                  icon: const Icon(Icons.play_circle_outline),
+                  label: const Text('Проверить ссылку', maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
+              const SizedBox(width: 10),
+            ],
             Expanded(
               child: FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: () {
-                  final p = c.problem;
-                  if (p != null) {
-                    setState(() => _problem = p);
-                    return;
-                  }
-                  Navigator.pop(context, true);
-                },
-                child: const Text('Сохранить'),
+                onPressed: !_canSave || (widget.isNew && _auto && _picked.isEmpty)
+                    ? null
+                    : () {
+                        if (widget.isNew && _auto) {
+                          Navigator.pop(context, _SheetResult(legal: _legal, found: [for (final i in _picked) _found[i]]));
+                          return;
+                        }
+                        final p = c.problem;
+                        if (p != null) {
+                          setState(() => _problem = p);
+                          return;
+                        }
+                        Navigator.pop(context, _SheetResult(legal: _legal));
+                      },
+                child: Text(widget.isNew && _auto ? 'Добавить выбранные' : 'Сохранить', maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ),
           ]),

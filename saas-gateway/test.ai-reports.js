@@ -35,6 +35,7 @@ const rep = createAiReports({
   requireTenantRole: async (tid, uid) => { if (!roles[uid]) throw new HttpError(403, "нет прав"); },
   aiVendor: async (tid) => (tid === "noai" ? null : { id: "v" }),
   aiComplete: (v, o) => answer(o),
+  visionContext: async (tid, days) => ({ text: `События за ${days} дн.: [E1] фантомная продажа · Сотрудник №1`, refs: { E1: { id: "ev1", video_deep_links: [{ url: "https://x.ru/a", preroll_sec: 7 }] } }, aliases: { "Сотрудник №1": "staff:e1" } }),
 });
 const flush = () => new Promise((r) => setTimeout(r, 20));
 let n = 0;
@@ -92,5 +93,18 @@ const body = (extra = {}) => ({ tenantId: "t1", action: "start", kind: "sales", 
     await flush();
   });
 
-  console.log(`ai-reports: ${n} из 5 проверок`);
+  await ok("видеоконтроль: данные события собирает сервер, метки [E1] и сотрудники номерами", async () => {
+    let got = null;
+    answer = async (o) => { got = o; return "Проверьте [E1] — Сотрудник №1"; };
+    const r = {};
+    await rep.handle({ uid: "u1", body: { tenantId: "t1", action: "start", kind: "vision", title: "Камеры", system: ["Ты аналитик"], user: "Что проверить?", days: 7 } }, r);
+    assert.equal(r.code, 200);
+    await flush();
+    assert.match(got.system, /События за 7 дн\.: \[E1\]/);
+    const d = docs.get(`tenants/t1/aiReports/${r.body.id}`);
+    assert.equal(d.status, "done");
+    assert.equal(d.refs.E1.video_deep_links[0].preroll_sec, 7);
+    assert.equal(d.aliases["Сотрудник №1"], "staff:e1");
+  });
+  console.log(`ai-reports: ${n} из 6 проверок`);
 })().catch((e) => { console.error(e); process.exit(1); });

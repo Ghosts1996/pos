@@ -1,3 +1,4 @@
+import '../../services/app_scope.dart';
 import '../../services/wallet_service.dart';
 import 'dart:async';
 
@@ -263,6 +264,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     if (choice == null) return;
     try {
       await _fs.extendSession(session.id, session.plannedEnd, choice, tableId: session.tableId);
+      // Таймер уменьшили — в журнал (антифрод, видеоконтроль TABLE_TIMER_MANIPULATION).
+      if (kSaasMode && choice < 0) {
+        unawaited(AuditLogService.instance.timerChanged(
+            employeeName: (_me ?? widget.employee).name, sessionId: session.id, minutes: choice,
+            tableName: session.tableName, tableId: session.tableId));
+      }
       if (!mounted) return;
       final end = session.plannedEnd.add(Duration(minutes: choice));
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -474,6 +481,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         return;
       }
       await _fs.applyDiscountCard(sessionId, card);
+      if (kSaasMode) {
+        unawaited(AuditLogService.instance.discountApplied(
+            employeeName: (_me ?? widget.employee).name, sessionId: sessionId,
+            percent: card.discountPercent, cardNumber: card.cardNumber));
+      }
     } catch (e) {
       _showError('Не удалось применить карту — проверьте интернет');
     }
@@ -882,6 +894,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         discountPercent: session.discountPercent,
         total: session.totalWithDiscount,
       ));
+      // Отметка «предчек был» (SaaS): позиция, убранная после него, — событие видеоконтроля.
+      if (kSaasMode && session.precheckAt == null) {
+        AppScope.col('sessions').doc(session.id)
+            .update({'precheckAt': AuditLogService.nowForLog().millisecondsSinceEpoch})
+            .then((_) {}, onError: (Object _) {});
+      }
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Предчек напечатан')));
     } catch (e) {
       if (!mounted) return;
@@ -900,7 +918,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final approved = delta < 0 && voidNeedsApproval(line);
     if (approved) {
       final ok = await confirmVoid(context,
-          employee: widget.employee, line: line, sessionId: session.id, tableName: session.tableName);
+          employee: widget.employee, line: line, sessionId: session.id, tableName: session.tableName,
+          afterPrecheck: kSaasMode && session.precheckAt != null);
       if (!ok) return;
     }
     try {
@@ -913,7 +932,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           itemName: line.displayName,
           qty: -delta,
           sum: line.price * -delta,
+          afterPrecheck: kSaasMode && session.precheckAt != null,
+          tableId: session.tableId,
         ));
+      }
+      if (delta < 0) {
+        AuditLogService.instance.noteRemoval(session, line, -delta,
+            employeeName: (_me ?? widget.employee).name, employeeId: (_me ?? widget.employee).id, how: approved ? 'void' : 'remove');
       }
     } catch (e) {
       _showError('Не удалось изменить заказ: ${humanError(e, lower: true)}');

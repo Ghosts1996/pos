@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../theme/app_colors.dart';
 import '../../models/session_model.dart';
 import '../../models/aggregator.dart';
+import '../../services/audit_log_service.dart';
 import '../../services/keg_service.dart';
 import '../../services/fiscal_queue.dart';
 import '../../services/firestore_service.dart';
@@ -758,6 +759,27 @@ class _PaymentScreenState extends State<PaymentScreen> {
         if (mounted) Navigator.of(context).pop(false);
         return;
       }
+      // Журнал кассы для антифрода и видеоконтроля (SaaS, без ожидания):
+      // закрыт без оплаты; часть счёта «за счёт заведения» без гостя — как
+      // ручная скидка (MANUAL_DISCOUNT_ABUSE считает процент от счёта).
+      if (kSaasMode && !_training) {
+        final who = AppLock.instance.employee?.name ?? widget.session.employeeName;
+        if (_closeWithoutPayment) {
+          unawaited(AuditLogService.instance.log(
+              action: 'closed_without_payment', employeeName: who, sessionId: widget.session.id,
+              tableName: widget.session.tableName, amount: widget.session.totalWithDiscount,
+              employeeId: AppLock.instance.employee?.id ?? ''));
+        } else {
+          final comp = _comp.parse();
+          final base = widget.session.totalWithDiscount;
+          if (comp > 0.004 && base > 0.004) {
+            unawaited(AuditLogService.instance.discountApplied(
+                employeeName: who, sessionId: widget.session.id, tableName: widget.session.tableName,
+                percent: double.parse((comp / base * 100).toStringAsFixed(1)), amount: comp,
+                cardNumber: _clientUid, kind: 'comp'));
+          }
+        }
+      }
       // Депозит и долг гостя (SaaS): списать с депозита, записать долг,
       // погасить долг вместе со счётом — после того, как чек закрыт.
       if (_walletOn && _clientUid.isNotEmpty && !_closeWithoutPayment) {
@@ -843,6 +865,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       // принимает два задания разом.
       if (kSaasMode && drawerOnCash && !_training && !_closeWithoutPayment && _cashNet > 0.004) {
         final err = await openCashDrawer().timeout(const Duration(seconds: 8), onTimeout: () => 'принтер не ответил');
+        // Ящик открыт наличной продажей — видеоконтроль сверяет с движением у ящика.
+        if (err == null) {
+          AuditLogService.instance.drawerOpened(
+              employeeName: AppLock.instance.employee?.name ?? widget.session.employeeName,
+              reason: 'cash_sale', sessionId: widget.session.id).ignore();
+        }
         if (err != null && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Денежный ящик не открылся: $err')));
         }

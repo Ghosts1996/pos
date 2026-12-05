@@ -77,6 +77,7 @@ const { createOnec } = require("./onec");
 const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
 const { createAntifraud } = require("./antifraud");
+const { createVision, cleanVisionCameras, VISION_SCHEMA, signSvg, signHtml } = require("./vision");
 const { createAdvisor } = require("./advisor");
 const { INVOICE_AI_PROMPT, invoiceFromAi } = require("./invoice-ai");
 const invoiceOcr = require("./invoice-ocr");
@@ -11292,10 +11293,33 @@ const foodcost = createFoodcost({
   ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
 });
 
+// ZalPOS Vision AI: события кассы и умных камер → риск 0–100, тревоги в
+// Telegram/MAX/почту, ссылки «Смотреть момент −7 с». Видео не принимаем и не
+// храним — только текст (vision.js).
+const vision = createVision({
+  db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, clientIp,
+  encrypt: (v) => tgEncrypt(tgSecretKey(), v), decrypt: (v) => tgDecrypt(tgSecretKey(), v),
+  ownerAlertTelegram: (tid, text) => tgBot.ownerAlert(tid, text),
+  ownerAlertMax: (tid, text) => maxBot.ownerAlert(tid, text),
+  getMailer: () => getAuthMailer(),
+});
+let visionSchemaReady = 0;
+if (require.main === module) {
+  setTimeout(() => vision.migrate().then((r) => { visionSchemaReady = r.version; if (r.moved) console.log(`vision: настройки камер перенесены — ${r.moved}`); })
+    .then(() => vision.start())
+    .catch((e) => console.warn(`vision: перенос настроек — ${e.message}`)), 4000).unref();
+  const tickVision = () => vision.tick().catch((e) => console.error("saas-gateway: видеоконтроль:", e.message || e));
+  setInterval(tickVision, 30 * 1000).unref();
+  // Журнал кассы читается окном 72 ч — раз в сутки окно сдвигаем.
+  setInterval(() => vision.restartWatchers(), 24 * 3600 * 1000).unref();
+}
+
 // Антифрод: подозрительные действия на кассе + ссылки на запись камер (antifraud.js).
 const antifraud = createAntifraud({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
   ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
+  cleanCams: cleanVisionCameras,
+  camerasApi: (tid, req, decoded, body) => vision.camerasApi(tid, req, decoded, body),
 });
 
 // График смен: сигнал владельцу, если сотрудник не вышел по графику (staff-schedule.js).
@@ -11345,6 +11369,7 @@ const tobacco = createTobacco({
 const aiReports = createAiReports({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
   aiVendor: (tid) => venueAiVendor(tid), aiComplete: (v, o) => venueAiComplete(v, o),
+  visionContext: (tid, days) => vision.aiContext(tid, days),
 });
 if (require.main === module) {
   // Разборы, прерванные перезапуском, — «не удался, создайте заново».
@@ -11735,6 +11760,7 @@ const ROUTES = {
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
   "/finance": (req, res) => finance.handle(req, res),
   "/antifraud": (req, res) => antifraud.handle(req, res),
+  "/vision": (req, res) => vision.handle(req, res),
   "/advisor": (req, res) => advisor.handle(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
@@ -11891,7 +11917,7 @@ const server = http.createServer((req, res) => {
     return sendJson(res, blocked.status, { error: blocked.error, code: blocked.code, gateway: true });
   }
 
-  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION });
+  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { vision: visionSchemaReady } });
   // Тарифы для сайта и файлов для ИИ (llms.txt): только то, что и так видно на zalpos.ru.
   if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
   if (req.method === "POST" && urlPath === "/clientError") return handleClientError(req, res);
@@ -11942,6 +11968,23 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && urlPath === "/guestPayRobokassa") return runHandler(handleAnyRobokassaResult, req, res);
   if (req.method === "GET" && urlPath === "/guestPayDone") return runHandler(handleAnyRobokassaReturn, req, res);
   if (req.method === "GET" && urlPath === "/guestPayDemo") return runHandler(guestPay.handleDemoPage, req, res);
+  // Табличка «Ведётся видеоконтроль» для кассы: страница для печати (PDF) и SVG, без данных.
+  if ((req.method === "GET" || req.method === "HEAD") && (urlPath === "/vision/sign" || urlPath === "/vision/sign.svg")) {
+    const svg = urlPath.endsWith(".svg");
+    const u = new URL(req.url, "http://x");
+    const body = Buffer.from(svg ? signSvg(u.searchParams.get("size") === "a5" ? "a5" : "a4") : signHtml(), "utf8");
+    res.writeHead(200, {
+      "Content-Type": svg ? "image/svg+xml; charset=utf-8" : "text/html; charset=utf-8",
+      "Content-Length": body.length, "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    });
+    return res.end(req.method === "HEAD" ? undefined : body);
+  }
+  // Vision AI: события умных камер заведения (только JSON с подписью HMAC-SHA256, без видео).
+  if (urlPath.startsWith("/api/v1/vision/inbound/")) {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "Только POST" });
+    return runHandler((rq, rs) => vision.handleInbound(rq, rs, urlPath.slice("/api/v1/vision/inbound/".length)), req, res);
+  }
   // Открытый API заведения: GET по ключу заведения, см. open-api.js.
   if (urlPath === "/api/v1" || urlPath.startsWith("/api/v1/")) {
     return runHandler((rq, rs) => openApi.handleApi(rq, rs, urlPath), req, res);

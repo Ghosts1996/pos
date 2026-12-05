@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../build_info.dart';
 import '../../services/ai/ai_agents.dart';
@@ -9,6 +11,7 @@ import '../../services/ai/ai_context_service.dart';
 import '../../services/ai/ai_settings.dart';
 import '../../services/app_scope.dart';
 import '../../services/gateway_api.dart';
+import '../../services/people_directory.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
@@ -35,6 +38,9 @@ final _kinds = <_Kind>[
   _Kind('marketing', 'Идеи акций', 'Акции под тихие часы и залежавшееся', Icons.campaign_outlined,
       () => AppColors.selection),
   _Kind('hostess', 'Брони на смену', 'Кого ждать и как рассадить', Icons.event_seat_outlined, () => AppColors.primary),
+  // SaaS: события видеоконтроля и «матрицу сговора» собирает сервер (vision.js).
+  if (kSaasMode)
+    _Kind('vision', 'Видеоконтроль и касса', 'Риски, сговор, что посмотреть на записи', Icons.videocam_outlined, () => AppColors.danger),
 ];
 
 /// «ИИ-разборы» для администратора. В SaaS разбор считает сервер
@@ -100,7 +106,49 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
     return null;
   }
 
+  /// Видеоконтроль: вопрос владельца — данные (события, сговор) сервер берёт сам.
+  Future<void> _createVision(_Kind kind) async {
+    final ctrl = TextEditingController(text: 'Что проверить на записях камер в первую очередь и почему?');
+    final q = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Вопрос по кассе и камерам'),
+        content: TextField(controller: ctrl, maxLines: 3, maxLength: 400, decoration: const InputDecoration(hintText: 'Например: кто чаще отменяет после предчека?')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Спросить')),
+        ],
+      ),
+    );
+    if (q == null || q.isEmpty) return;
+    setState(() {
+      _selected = kind.id;
+      _preparing = kind.id;
+      _error = null;
+    });
+    try {
+      await GatewayApi.post('aiReport', {
+        'action': 'start',
+        'kind': 'vision',
+        'title': kind.title,
+        'days': 30,
+        'system': [
+          'Ты — аналитик кассы и видеоконтроля заведения. Отвечай по-русски, коротко, по делу, без разметки. '
+              'Опирайся только на записи ниже. Когда говоришь о событии, ставь его метку в квадратных скобках, например [E2] — '
+              'у метки появится кнопка «Смотреть момент». Не обвиняй людей: предлагай проверить запись.',
+        ],
+        'user': q,
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = humanError(e));
+    } finally {
+      if (mounted) setState(() => _preparing = null);
+    }
+  }
+
   Future<void> _create(_Kind kind) async {
+    if (kind.id == 'vision') return _createVision(kind);
     setState(() {
       _selected = kind.id;
       _preparing = kind.id;
@@ -302,8 +350,12 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
       return _panel(kind, Text('${r['error'] ?? 'Разбор не удался'}', style: TextStyle(color: AppColors.danger)),
           action: 'Создать заново');
     }
-    final aliases = (r['aliases'] is Map) ? Map<String, String>.from((r['aliases'] as Map).map((k, v) => MapEntry('$k', '$v'))) : <String, String>{};
+    // Видеоконтроль: сервер подставляет номера сотрудников вида staff:<id> — имя из справочника.
+    final aliases = (r['aliases'] is Map)
+        ? Map<String, String>.from((r['aliases'] as Map).map((k, v) => MapEntry('$k', '$v'.startsWith('staff:') ? Pd.whoName('$v') : '$v')))
+        : <String, String>{};
     final text = AiPseudonyms.restoreWith('${r['text'] ?? ''}', aliases);
+    final refs = r['refs'] is Map ? Map<String, dynamic>.from(r['refs'] as Map) : const <String, dynamic>{};
     final period = r['period'] is Map ? r['period'] as Map : null;
     return _panel(
       kind,
@@ -319,9 +371,10 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
           ),
           const SizedBox(height: 12),
           AiRichText(text, style: TextStyle(color: AppColors.textPrimary, height: 1.45)),
+          if (refs.isNotEmpty) VisionMomentButtons(text: text, refs: refs),
         ],
       ),
-      action: 'Обновить разбор',
+      action: kind.id == 'vision' ? 'Задать вопрос' : 'Обновить разбор',
     );
   }
 
@@ -389,5 +442,76 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
     final hm = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
     if (d.year == now.year && d.month == now.month && d.day == now.day) return 'сегодня в $hm';
     return '${_fmt(d)} в $hm';
+  }
+}
+
+/// Кнопки «Смотреть момент (−7 с)» под ответом ИИ: по меткам [E1], [E2]…,
+/// которые ИИ упомянул в тексте. Ссылка — из облака/регистратора заведения
+/// (сервер построил её с прероллом 7 секунд); без ссылки — точное время.
+class VisionMomentButtons extends StatelessWidget {
+  final String text;
+  final Map<String, dynamic> refs;
+  const VisionMomentButtons({super.key, required this.text, required this.refs});
+
+  static List<String> mentioned(String text, Iterable<String> keys) {
+    final seen = <String>[];
+    for (final m in RegExp(r'\[(E\d{1,3})\]').allMatches(text)) {
+      final k = m.group(1)!;
+      if (keys.contains(k) && !seen.contains(k)) seen.add(k);
+    }
+    return seen.take(8).toList();
+  }
+
+  Future<void> _open(BuildContext context, Map ref) async {
+    final links = (ref['video_deep_links'] as List? ?? const []).whereType<Map>().toList();
+    final exact = links.where((l) => l['exact'] == true && '${l['url']}'.isNotEmpty).toList();
+    final link = exact.isNotEmpty ? exact.first : (links.isNotEmpty ? links.first : null);
+    final url = link == null ? '' : '${link['url']}';
+    if (link != null && link['exact'] == true && url.isNotEmpty) {
+      final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((Object _) => false);
+      if (ok) return;
+    }
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${ref['label'] ?? 'Событие'}'),
+        content: SelectableText([
+          if (link != null) 'Камера: ${link['camera']}',
+          if (link != null) 'Запись с ${link['local_time']} (за 7 секунд до события)',
+          if (url.isNotEmpty) url,
+          if (link == null) 'Камеры не подключены: Админ → «Настройки» → «Камеры».',
+        ].join('\n')),
+        actions: [
+          if (url.isNotEmpty)
+            TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: url));
+                  Navigator.pop(ctx);
+                },
+                child: const Text('Скопировать')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = mentioned(text, refs.keys);
+    if (keys.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final k in keys)
+          if (refs[k] is Map)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () => _open(context, refs[k] as Map),
+              icon: const Icon(Icons.play_circle_outline, size: 18),
+              label: Text('$k · Смотреть момент (−7 с)', maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+      ]),
+    );
   }
 }

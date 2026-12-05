@@ -648,9 +648,11 @@ a:hover { color: var(--primary-2); }
   .landing-logo { font-size: 26px; }
 }
 /* Пункты меню — только когда все помещаются в одну строку: с 1024 —
-   основные, с 1200 — и «Демо», «Обзор». Уже — логотип и кнопки. */
+   основные, с 1320 — и «Доставка», «Демо», «Обзор». Уже — логотип и кнопки. */
 @media (min-width: 1024px) { .landing-nav-links { display: flex; } }
-@media (min-width: 1200px) { .landing-nav-links { gap: 28px; } .landing-nav-links .nav-wide { display: inline-flex; } }
+@media (min-width: 1200px) { .landing-nav-links { gap: 28px; } }
+/* С «Блогом» в шапке все восемь пунктов помещаются с 1320 px. */
+@media (min-width: 1320px) { .landing-nav-links .nav-wide { display: inline-flex; } }
 
 /* ---- Первый экран ---- */
 .landing-hero-section { padding-top: 48px; padding-bottom: 72px; }
@@ -3067,3 +3069,61 @@ body.su-open { overflow: hidden; }
 .zapp-spec dt { font-weight: 600; font-size: 13.5px; margin-bottom: 2px; }
 .zapp-spec dd { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
 @media (max-width: 960px) { .zapps-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Видеоконтроль (vision.js): Настройки → «Видеоконтроль», Команда → лента ---------- */
+.vis-warn { border: 1px solid var(--warning); background: var(--warn-soft); border-radius: 14px; padding: 12px 14px; }
+.vis-warn b { display: block; margin-bottom: 4px; }
+.vis-warn p { margin: 6px 0; font-size: .88rem; line-height: 1.45; }
+.vis-warn-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.vis-warn-actions .btn { min-height: 44px; display: inline-flex; align-items: center; }
+.vis-cams { list-style: none; margin: 0 0 8px; padding: 0; }
+.vis-cam { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.vis-cam-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.vis-cam-name b, .vis-cam-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vis-cam-act { display: flex; gap: 10px; flex-shrink: 0; }
+.vis-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--border-strong); flex-shrink: 0; }
+.vis-dot.on { background: var(--success); }
+.vis-dot.off { background: var(--danger); }
+.vis-add, .vis-more { border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; margin: 10px 0; }
+.vis-add summary, .vis-more summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.vis-found { list-style: none; padding: 0; margin: 8px 0; }
+.vis-found li { padding: 4px 0; }
+.vis-legal { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--warning); background: var(--warn-soft); border-radius: 12px; padding: 10px 12px; margin: 10px 0; font-size: .88rem; line-height: 1.4; }
+.vis-legal input { width: 20px; height: 20px; flex-shrink: 0; margin-top: 2px; }
+.vis-opts { display: grid; gap: 8px; margin: 8px 0 10px; }
+.vis-opts input[type=number] { width: 80px; display: inline-block; }
+.vis-opts input[type=email] { max-width: 260px; display: inline-block; }
+.vis-inbound { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.vis-inbound code { word-break: break-all; }
+.vis-url { font-family: var(--mono, monospace); word-break: break-all; user-select: all; margin: 6px 0; font-size: .85rem; }
+.vis-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.vf-card .vf-sub { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; }
+.vf-coll { list-style: none; padding: 0; margin: 0; }
+.vf-coll li { display: flex; flex-direction: column; padding: 8px 10px; border: 1px solid var(--danger); background: var(--danger-soft); border-radius: 12px; margin-bottom: 6px; }
+.vf-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 6px; }
+.vf-filters select { width: auto; max-width: 100%; min-height: 40px; }
+.vf-score { display: inline-block; min-width: 28px; text-align: center; border-radius: 999px; padding: 0 7px; font-size: .75rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.vf-score.sev-critical { background: var(--danger-soft); color: var(--danger); }
+.vf-score.sev-high { background: var(--warn-soft); color: var(--warning); }
+.vf-btns { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: flex-end; }
+.vf-list .af-right { align-items: flex-end; }
+@media (max-width: 600px) {
+  .vis-cam { flex-wrap: wrap; }
+  .vis-cam-act { width: 100%; justify-content: flex-end; }
+  .af-card.vf-card .vf-list li { grid-template-columns: 1fr; gap: 4px; }
+  .vf-btns { justify-content: flex-start; }
+}
+
+/* ---------- Главная: ZalPOS Vision AI и «Полезное для владельцев» ---------- */
+.lv-points { list-style: none; margin: 0 0 22px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 26px; }
+.lv-points li { display: flex; gap: 14px; align-items: flex-start; min-width: 0; }
+.lv-points .feature-no { margin: 0; flex-shrink: 0; }
+.lv-points h3 { font-family: var(--serif); font-size: 1.2rem; margin: 2px 0 6px; }
+.lv-points p { margin: 0; color: var(--muted); line-height: 1.5; }
+.l-useful { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.l-useful-card { display: flex; flex-direction: column; gap: 8px; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); text-decoration: none; box-shadow: var(--shadow-sm); transition: transform .2s var(--ease), box-shadow .2s var(--ease); min-height: 44px; }
+.l-useful-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.l-useful-card h3 { font-family: var(--serif); font-size: 1.2rem; margin: 0; line-height: 1.25; }
+.l-useful-card p { margin: 0; color: var(--muted); line-height: 1.5; flex: 1; }
+.l-useful-tag { align-self: flex-start; font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); border: 1px solid var(--copper-line, var(--border)); border-radius: 999px; padding: 2px 10px; }
+@media (max-width: 760px) { .l-useful { grid-template-columns: 1fr; } }

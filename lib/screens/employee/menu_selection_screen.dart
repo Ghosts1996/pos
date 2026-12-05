@@ -504,7 +504,10 @@ class _CategoryItemsScreen extends StatelessWidget {
                       itemName: line.displayName,
                       qty: 1,
                       sum: line.price,
+                      afterPrecheck: kSaasMode && (snap.data ?? session).precheckAt != null,
+                      tableId: session.tableId,
                     ));
+                    AuditLogService.instance.noteRemoval(snap.data ?? session, line, 1, employeeName: employeeName, employeeId: employeeId);
                   } catch (e) {
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));

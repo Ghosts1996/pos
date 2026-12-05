@@ -1634,7 +1634,29 @@ Z.pd = () => web('Настройки', `<h3>Документы и Роскомн
   ${Z.row('Где хранятся данные', 'только сервер в России, за границу не передаются', N.ok('РФ'))}
   <div class="gx-hide" data-mark="tip" style="font-size:13px;margin-top:8px">Данные гостей — только в кассе ZalPOS, без тетрадей и таблиц.</div>`)}`, {});
 
+// Видеоконтроль кассы (vision.js): камеры, галочка 152-ФЗ, лента и «Смотреть момент».
+Z.vision = () => web('Настройки', `<h3>Видеоконтроль</h3>${N.card('152-ФЗ: съёмку ведёт заведение', `
+  ${N.mu('ZalPOS видео не хранит. Лица в кадре — табличка, подпись сотрудников, видеонаблюдение в своём уведомлении в РКН.')}
+  <div style="margin-top:6px">${wBtn('Скачать табличку для кассы', { ghost: true, tap: 'sign' })}</div>`)}
+  ${N.card('Камеры', `${wField('Токен Ivideon', { type: 'tok', ph: 'вставьте токен' })}
+  <div style="margin:6px 0">${wBtn('Найти камеры автоматически', { tap: 'find' })}</div>
+  <div class="gx-hide" data-mark="find">${Z.row('Касса 1', 'Ivideon · в сети', N.ok('добавить'))}${Z.row('Зал', 'Ivideon · в сети', N.ok('добавить'))}</div>
+  <div style="display:flex;gap:8px;align-items:flex-start;margin-top:6px">${wCheck('Съёмку ведёт наше заведение, ZalPOS видео не хранит', 'legal')}</div>
+  <div style="margin-top:6px">${wBtn('Сохранить', { tap: 'save' })}<span class="gx-hide" data-mark="save" style="margin-left:10px;font-size:13px">${N.ok('Камер: 2')}</span></div>`)}`, {});
+Z.visionFeed = () => web('Команда', `<h3>Антифрод и видеоконтроль</h3>${N.card('Лента событий', `
+  ${Z.row('Заказ очищен без чека · 95', 'Стол 4 · 1 250 ₽ · 21:14', wBtn('Смотреть момент (−7 сек)', { ghost: true, tap: 'watch' }))}
+  ${Z.row('Ящик открыт без продажи · 85', 'Касса 1 · 21:40', wBtn('Проверено', { ghost: true, tap: 'rev' }))}
+  <div class="gx-hide" data-mark="watch" style="font-size:13px;margin-top:6px">Касса 1 · запись с 21:13:53 — открывается в вашем облаке</div>
+  <div class="gx-hide" data-mark="rev" style="font-size:13px;margin-top:4px">${N.ok('Проверено: гость отказался')}</div>`)}`, {});
+
 export const SCENES = {
+  vision: {
+    label: 'Видеоконтроль кассы', device: 'web',
+    frames: [
+      { screen: Z.vision(), cap: '«Настройки» → «Видеоконтроль»: токен облака — и камеры находятся сами. Первая камера — только с галочкой 152-ФЗ.', acts: [{ type: 'tok', text: '••••••••1234' }, { tap: 'find', mark: 'find' }, { wait: 600 }, { tap: 'legal', mark: 'legal' }, { tap: 'save', mark: 'save' }, { wait: 900 }] },
+      { screen: Z.visionFeed(), cap: '«Команда» → «Антифрод и видеоконтроль»: риск 0–100 и «Смотреть момент» — запись с 7 секунд до события.', acts: [{ tap: 'watch', mark: 'watch' }, { wait: 900 }, { tap: 'rev', mark: 'rev' }, { wait: 900 }] },
+    ],
+  },
   login: {
     label: 'Вход в кассу по PIN',
     frames: [

@@ -4509,6 +4509,30 @@ const LANDING_COMPARE = [
     ours: 'Нет. Фиксированная подписка, обновления без доплаты.' },
 ];
 
+// Видеоконтроль кассы (ZalPOS Vision AI): сравнение — с обычной связкой
+// «касса + видео» в целом, без названий других систем (правило владельца 29.11).
+const LANDING_VISION_POINTS = [
+  ['Касса сама показывает момент', 'Подозрительное действие — ссылка на запись камеры с 7 секунд до события. Не нужно искать время и перематывать архив.'],
+  ['Без сервера и без видео у нас', 'Видео остаётся в облаке Ivideon, TRASSIR или на регистраторе. ZalPOS получает только текст событий кассы.'],
+  ['Риск 0–100 и матрица сговора', 'Фантомная продажа, отмена после предчека, ящик без продажи, таймер стола, скидки без карты, серии отмен — и пары сотрудников с подозрительно частыми инцидентами.'],
+  ['152-ФЗ без лишних бумаг', 'Камера сверху на руки и ящик — уведомление в РКН не нужно. Табличка для кассы и пошаговая инструкция — в кабинете.'],
+];
+const LANDING_VISION_COMPARE = [
+  { q: 'Нужен ли свой сервер или видеоплата?', risk: 'Часто нужен компьютер с программой видеосервера на точке.', ours: 'Нет. Облако или регистратор, который уже есть, плюс касса ZalPOS.' },
+  { q: 'Где хранится видео?', risk: 'Видео копируют на сервер поставщика — это новые персональные данные у третьего лица.', ours: 'Только у вас. ZalPOS видео, кадры и биометрию не принимает и не хранит.' },
+  { q: 'Как найти нужный момент?', risk: 'Титры на видео есть, но время ищут вручную.', ours: 'Кнопка «Смотреть момент (−7 сек)» в событии, в чеке и в ИИ-разборе.' },
+  { q: 'Что с лаунжем и тайм-кафе?', risk: 'Правка таймера стола обычно не отслеживается.', ours: 'Уменьшили таймер или сидят дольше оплаченного без заказа — событие с оценкой риска.' },
+  { q: 'Если пропал интернет?', risk: 'События теряются или приходят с временем отправки.', ours: 'Касса хранит событие с настоящим временем нажатия и отправит без дублей.' },
+  { q: 'Куда приходят тревоги?', risk: 'Ссылки на видео нередко уходят в иностранные мессенджеры.', ours: 'MAX, почта и кабинет — со ссылкой; в Telegram — только сводка без видео.' },
+  { q: 'Сколько стоит?', risk: 'Видеомодуль часто продают отдельной лицензией на каждую кассу.', ours: 'Входит в подписку, без доплаты за кассы и камеры.' },
+];
+// «Полезное для владельцев заведений» на главной — статьи блога.
+const LANDING_USEFUL = [
+  { href: '/blog/videokontrol-kassy-bez-servera-i-rkn/', tag: 'Новое', title: 'Видеоконтроль кассы без сервера и лишней бюрократии с РКН', text: 'Как связать кассу с камерами за 2 минуты и когда уведомление в Роскомнадзор не нужно.' },
+  { href: '/blog/vorovstvo-v-restorane/', tag: 'Деньги', title: 'Воровство в ресторане: где теряют деньги', text: 'Отмены, «без оплаты», скидки и недостача — что видно по кассе.' },
+  { href: '/blog/kak-poschitat-fudkost/', tag: 'Склад и меню', title: 'Как посчитать фудкост', text: 'Формула, техкарты и где обычно ошибаются.' },
+];
+
 // Плитки «Официальные интеграции» на лендинге — ведут на /integracii/<slug>/
 // (saas/blog/integrations.js). Только то, что касса и сервер умеют сейчас.
 const LANDING_INTEGRATION_TILES = [
@@ -5382,7 +5406,7 @@ function screenLanding() {
   // Тёмно-синяя тема только у лендинга, кабинет остаётся в своей.
   screenEl().classList.add('landing');
 
-  const LANDING_FAQ_PREVIEW = [FAQ_ITEMS[11], FAQ_ITEMS[12], FAQ_ITEMS[13], FAQ_ITEMS[14], FAQ_ITEMS[0], FAQ_ITEMS[4], FAQ_ITEMS[8]];
+  const LANDING_FAQ_PREVIEW = [FAQ_ITEMS[11], FAQ_ITEMS[12], FAQ_ITEMS[13], FAQ_ITEMS[14], FAQ_ITEMS[15], FAQ_ITEMS[0], FAQ_ITEMS[4], FAQ_ITEMS[8]];
 
   screenEl().innerHTML = `
     <nav class="landing-nav">
@@ -5391,10 +5415,11 @@ function screenLanding() {
         <div class="landing-nav-links">
           <button type="button" data-scroll="landing-features">Возможности</button>
           <button type="button" data-scroll="landing-compare">Сравнение</button>
-          <button type="button" data-scroll="landing-delivery">Доставка</button>
+          <button type="button" data-scroll="landing-delivery" class="nav-wide">Доставка</button>
           <button type="button" data-scroll="landing-pricing">Тарифы</button>
           <button type="button" data-scroll="landing-demo" class="nav-wide">Демо</button>
           <a href="#/guide" class="nav-wide">Обзор</a>
+          <a href="/blog/">Блог</a>
           <button type="button" data-scroll="landing-faq">Вопросы</button>
         </div>
         <div class="landing-nav-actions">
@@ -5489,6 +5514,30 @@ function screenLanding() {
             <span class="cmp-z" role="cell">${LI.check}<span${r.id ? ` id="${r.id}"` : ''}>${esc(r.ours)}</span></span>
           </div>`).join('')}
         </div>
+      </div>
+    </section>
+
+    <section class="landing-section landing-section-alt" id="landing-vision">
+      <div class="landing-inner">
+        <div class="l-head l-head-row">
+          <h2 class="landing-h2">ZalPOS Vision AI: видеоконтроль кассы без&nbsp;сервера</h2>
+          <p class="landing-h2-sub">Касса отмечает подозрительные действия и&nbsp;даёт ссылку на&nbsp;запись ваших камер. Видео остаётся у&nbsp;вас&nbsp;— мы&nbsp;работаем только с&nbsp;текстом событий.</p>
+        </div>
+        <ol class="lv-points">
+          ${LANDING_VISION_POINTS.map(([t, d], i) => `<li><span class="feature-no">${String(i + 1).padStart(2, '0')}</span><div><h3>${esc(t)}</h3><p>${esc(d)}</p></div></li>`).join('')}
+        </ol>
+        <div class="cmp lv-cmp" role="table" aria-label="Видеоконтроль: обычная связка «касса + видео» и ZalPOS Vision AI">
+          <div class="cmp-row cmp-headrow" role="row">
+            <span role="columnheader">Вопрос</span><span role="columnheader">Обычная связка «касса + видео»</span><span role="columnheader" class="cmp-z"><b>ZalPOS <i>Vision AI</i></b></span>
+          </div>
+          ${LANDING_VISION_COMPARE.map((r) => `<div class="cmp-row" role="row">
+            <b class="cmp-q" role="rowheader">${esc(r.q)}</b>
+            <span class="cmp-risk" role="cell">${esc(r.risk)}</span>
+            <span class="cmp-z" role="cell">${LI.check}<span>${esc(r.ours)}</span></span>
+          </div>`).join('')}
+        </div>
+        <p class="small muted" style="margin-top:12px">Подключается в кабинете: «Настройки» → «Видеоконтроль». Ivideon, TRASSIR, регистраторы Hikvision, Dahua и других марок, умные камеры по вебхуку.
+          <a class="l-arrow-link" href="/blog/videokontrol-kassy-bez-servera-i-rkn/">Как это работает ${LI.arrow}</a></p>
       </div>
     </section>
 
@@ -5876,6 +5925,19 @@ function screenLanding() {
         </div>
         <p class="demo-foot">Через 3 дня демо само возвращается в&nbsp;исходный вид. Та же касса подключается и&nbsp;к&nbsp;вашему
         заведению — по&nbsp;коду из&nbsp;личного кабинета.</p>
+      </div>
+    </section>
+
+    <section class="landing-section" id="landing-useful">
+      <div class="landing-inner">
+        <div class="l-head l-head-row">
+          <h2 class="landing-h2">Полезное для владельцев заведений</h2>
+          <p class="small"><a class="l-arrow-link" href="/blog/">Все статьи блога ${LI.arrow}</a></p>
+        </div>
+        <div class="l-useful">
+          ${LANDING_USEFUL.map((a) => `<a class="l-useful-card" href="${a.href}"><span class="l-useful-tag">${esc(a.tag)}</span>
+            <h3>${esc(a.title)}</h3><p>${esc(a.text)}</p><span class="l-arrow-link">Читать ${LI.arrow}</span></a>`).join('')}
+        </div>
       </div>
     </section>
 
@@ -6433,8 +6495,13 @@ function applyLegalMode(status) {
     const ed7 = new Date('2026-11-20T00:00:00+03:00');
     const ed11 = METRIKA_ON() ? new Date(`${window.ZalMetrika.since}T00:00:00+03:00`) : null;
     const base = ed11 && !Number.isNaN(ed11.getTime()) && ed11 >= ed7 ? ed11 : ed7;
-    const from = since > base ? since : base;
-    LEGAL_EDITION = `Редакция № ${base === ed7 ? 10 : 11} от ${from.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}`;
+    // № 12 (5 декабря 2026 г.) — видеоконтроль кассы: только текст событий и
+    // ссылки на архив заведения, видео и биометрию платформа не получает (оферта п. 7.10, политика 6.2).
+    const ed12 = new Date('2026-12-05T00:00:00+03:00');
+    const num = Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
+    const top = num === 12 ? ed12 : base;
+    const from = since > top ? since : top;
+    LEGAL_EDITION = `Редакция № ${num} от ${from.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}`;
   }
 }
 /** Яндекс Метрика включена (metrika.js: номер счётчика и дата включения). */
@@ -6509,6 +6576,7 @@ function screenLegalOffer() {
         '<b>7.7. ИИ-помощники</b> подключаются Заказчиком по собственному желанию с ключом выбранного им провайдера ИИ; договор с провайдером заключает Заказчик. Исполнитель передаёт провайдеру только сведения, нужные для ответа, без телефонов и email Гостей; имена Гостей — первой буквой, работников — условными обозначениями.',
         '<b>7.8. Подарки и предложения Гостям («Вернуть гостя»).</b> По поручению Заказчика Исполнитель показывает в приложении Заведения сообщения и начисляет бонусы Гостям, которые давно не приходили. Сообщения получают только Гости, давшие Исполнителю отдельное согласие на получение рекламы (ст. 18 Федерального закона «О рекламе»); Гость отказывается от них в профиле приложения, и направление прекращается сразу. Содержание сообщений и размер подарка определяет Заказчик как рекламодатель и отвечает за их соответствие законодательству; Платформа не принимает тексты с упоминанием табачной, никотинсодержащей и алкогольной продукции и ссылок. Исполнитель не передаёт Заказчику сведения о том, кто из Гостей получил сообщение, — только общие цифры.',
         '<b>7.9. Курьеры и приложение курьера.</b> Курьеров Заказчик подключает сам в личном кабинете (раздел «Доставка» → «Курьеры») в пределах числа активных курьеров по Тарифу; самостоятельной регистрации курьеров в Платформе нет, курьер видит заказы только Заведения, которое его подключило. Курьер входит в приложение курьера по адресу электронной почты и одноразовому коду из письма и при входе подписывает простой электронной подписью (ст. 5 Федерального закона от 06.04.2011 № 63-ФЗ) согласие с условиями использования приложения и согласие Заказчику на обработку своих персональных данных, в том числе на передачу местоположения во время смены; запись о согласии (дата и время, IP-адрес, адрес почты, редакция условий) хранится в Платформе. Оператором персональных данных курьеров является Заказчик; Исполнитель обрабатывает их только по поручению Заказчика (ч. 3 ст. 6 Федерального закона № 152-ФЗ) для работы Платформы, с соблюдением конфиденциальности и мер защиты, и с курьерами в договорных или иных отношениях не состоит. Курьер может сам в любой момент удалить свои данные и отозвать согласие кнопкой в приложении курьера — тогда его имя, почта, телефон и запись о согласии стираются, в истории поездок остаётся только номер курьера. Условия работы и оплаты курьера устанавливает Заказчик по договору с курьером (трудовому или гражданско-правовому); Исполнитель не является работодателем или заказчиком курьера, не оказывает услуги доставки, не принимает оплату от Гостей, не производит выплат курьерам и не рассматривает споры между Заказчиком и курьером. Заказчик отвечает за наличие договора с курьером и за то, что указанный адрес почты принадлежит курьеру, и своевременно блокирует доступ курьера, с которым прекращены отношения (блокировка действует сразу и освобождает место в лимите Тарифа). Наличные и оплату картой у двери курьер принимает от имени Заказчика; применение контрольно-кассовой техники при расчётах с Гостем — обязанность Заказчика.',
+        '<b>7.10. Видеоконтроль кассы (ZalPOS Vision AI).</b> Модуль видеоконтроля — программная интеграция, которая передаёт только текстовые метаданные кассовых операций и событий (вид события, время, сумма, номер чека, условный номер сотрудника и кассы) и формирует ссылки на запись в облаке видеонаблюдения или видеорегистраторе Заказчика. Исполнитель не осуществляет сбор, запись, хранение, просмотр, обработку или передачу видеоизображений, кадров, аудиозаписей и биометрических персональных данных; видеопоток идёт от камер Заказчика к Заказчику, минуя серверы Исполнителя. Видеосъёмку ведёт Заказчик своими средствами; оператором персональных данных, содержащихся в видеозаписях, является Заказчик, и именно Заказчик обязан при необходимости уведомить Роскомнадзор об обработке персональных данных (в том числе указать цель видеонаблюдения), разместить уведомления о видеонаблюдении, ознакомить работников под подпись (ст. 74 ТК РФ) и не использовать распознавание лиц без оснований, предусмотренных ст. 11 Федерального закона № 152-ФЗ. Подключая камеры, Заказчик отмечает это в интерфейсе; Платформа сохраняет дату и время отметки, IP-адрес и учётную запись. Ключи доступа к облакам видеонаблюдения хранятся в Платформе в зашифрованном виде и показываются только в замаскированном виде. Оценка риска событий — подсказка для проверки записи, а не вывод о виновности работника; решения принимает Заказчик.',
         'Обработка персональных данных самого Заказчика и его представителей осуществляется по Политике обработки персональных данных, опубликованной на сайте.',
       ])}
       ${legalSection('8. Интеллектуальная собственность и данные Заказчика', [
@@ -6671,6 +6739,11 @@ function screenLegalPrivacy() {
         'Менеджеры партнёрской программы ZalPOS могут направить владельцу заведения приглашение на почту — только если владелец дал менеджеру согласие на его получение (ст. 18 Федерального закона № 38-ФЗ «О рекламе»). Оператор обрабатывает адрес почты приглашённого, имя менеджера и отметку о согласии (дата, текст отметки) для отправки приглашения и учёта вознаграждения менеджера; эти данные хранятся только на сервере Оператора в РФ. В каждом письме есть ссылка отказа: после неё приглашения на этот адрес больше не направляются, а адрес хранится только в виде хеша для исполнения отказа. Приглашение действует 30 дней; после регистрации, отказа или окончания срока адрес в записи о приглашении заменяется скрытым (например, a***@mail.ru).',
         'Если владелец зарегистрировался по приглашению или по ссылке менеджера, менеджер видит только название заведения, тариф, даты и суммы оплат и своё вознаграждение — без адреса почты, телефона и других данных владельца. Для учёта перехода по ссылке менеджера в браузере (localStorage) на 30 дней сохраняется код ссылки.',
         'Реквизиты менеджера для выплат (телефон для СБП, банк, ФИО, ИНН) хранятся на сервере Оператора в РФ в зашифрованном виде и используются только для перевода вознаграждения, оформления договора и актов; менеджеру в кабинете видна их маска. Для проверки статуса самозанятого ИНН передаётся в открытый сервис ФНС России. Сотрудникам поддержки в мессенджере эти данные не передаются — только код ссылки менеджера и суммы.',
+      ])}
+      ${legalSection('6.2. Видеоконтроль кассы (интеграция с камерами заведения)', [
+        'Модуль видеоконтроля передаёт и хранит на сервере Оператора в России только текстовые сведения о кассовых операциях и событиях (вид события, время, сумма, номер чека, условный номер сотрудника и кассы) и ссылки на запись в облаке или регистраторе заведения. Видеоизображения, кадры, аудиозаписи и биометрические персональные данные Оператор не получает, не записывает, не хранит и не передаёт; распознавание лиц в Платформе не используется.',
+        'Видеосъёмку ведёт заведение (Заказчик) своими камерами и облаком видеонаблюдения; оператором персональных данных в видеозаписях является заведение. Оператор платформы новых категорий персональных данных, биометрии и трансграничной передачи в связи с этим модулем не осуществляет.',
+        'Тревоги со ссылками на запись Платформа отправляет только в личный кабинет, мессенджер MAX и на адрес электронной почты, указанный заведением. В иностранный мессенджер уходит только обезличенная сводка без ссылок на видео, названий камер и времени записи. События хранятся до 180 дней, служебные титры чеков — 7 дней.',
       ])}
       ${legalSection('7. Сроки обработки и хранения', [
         'Данные обрабатываются в течение срока действия договора с заведением и 10 календарных дней после его прекращения, после чего уничтожаются, если более длительный срок не требуется по закону. Данные, обработка которых прекращена по требованию субъекта, уничтожаются в течение 10 рабочих дней.',
@@ -7479,6 +7552,7 @@ const FAQ_ITEMS = [
   { q: 'Есть ли своя доставка и приложение для курьеров без комиссии агрегаторов?', a: 'Да. Гость заказывает доставку или самовывоз в приложении заведения или с вашего сайта, цена доставки по адресу сразу в счёте. Курьеры заведения работают в приложении курьера для Android или в браузере: свободные заказы или назначение из кабинета, маршрут на нашей карте, шаги доставки, оплата у двери наличными, картой или по QR. Процент с заказов мы не берём, за онлайн-оплату вы платите только комиссию своему банку. Нет своих курьеров — можно вызвать Яндекс Доставку или Достависту из кабинета.' },
   { q: 'Какие функции склада, техкарт и маркировки поддерживаются?', a: 'Техкарты с процентом отхода и вложенными заготовками, списание при продаже, партии по FIFO, сроки годности с напоминанием за 48 часов, акт разделки (одно сырьё — несколько выходов), инвентаризация, перемещение между баром, кухней и лаунж-зоной, заявка на закупку по расходу, накладные из ЭДО (Диадок, СБИС) и по фото. Маркировка: Честный ЗНАК через ТС ПИоТ в разрешительном режиме, разливное пиво по коду кеги, ЕГАИС через ваш УТМ, гашение ветеринарных сертификатов в «Меркурии».' },
   { q: 'Нужно ли покупать специальное оборудование?', a: 'Нет. Касса работает на любом планшете или телефоне с Android и на компьютере с Windows 10 или 11. Подходят обычные чековые принтеры 58 и 80 мм (по сети, USB или как принтер Windows), денежный ящик, весы «Масса-К» или с COM-портом. Для фискальных чеков нужна ваша онлайн-касса: АТОЛ в зале, АТОЛ Онлайн или OrangeData. Приложение гостя на iPhone и Android открывается в браузере по QR на столе.' },
+  { q: 'Можно ли подключить видеонаблюдение без сервера и кто отвечает перед РКН?', a: 'Да. ZalPOS Vision AI работает с облаком Ivideon или TRASSIR и с регистраторами в заведении: касса отмечает подозрительные действия и даёт ссылку на запись с 7 секунд до события. Видео, кадры и биометрию ZalPOS не принимает и не хранит — только текст событий. Съёмку ведёт заведение: если в кадре лица, оно вешает табличку, знакомит сотрудников под подпись и указывает видеонаблюдение в своём уведомлении в Роскомнадзор. Камера строго сверху на руки и денежный ящик — уведомление не нужно.' },
 ];
 
 function screenDashboard() {
@@ -9024,6 +9098,7 @@ function watchDashboardData(tenantId) {
         ` : ''}
       </div>
       ${canManage ? `<div id="f-af-box">${antifraudBoxHtml(tenantId, employees || [], empName)}</div>` : ''}
+      ${role === 'owner' || role === 'admin' ? `<div id="f-vf-box">${visionFeedHtml(tenantId, employees || [], empName)}</div>` : ''}
     `;
 
     const memberSince = (() => {
@@ -9134,6 +9209,8 @@ function watchDashboardData(tenantId) {
         <div class="card" id="f-agg-box">${aggBoxHtml(tenantId)}</div>` : ''}
       ${role === 'owner' || role === 'admin' ? `<h2>Телефония: звонки на кассу</h2>
         <div class="card" id="f-tel-box">${telBoxHtml(tenantId)}</div>` : ''}
+      ${role === 'owner' || role === 'admin' ? `<h2>Видеоконтроль</h2>
+        <div class="card vis-card" id="f-vision-box">${visionBoxHtml(tenantId)}</div>` : ''}
       </section>
 
       ${canManage ? `<section class="set-group" id="set-conn">
@@ -9838,6 +9915,7 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'branding') bindBookingPrepayCard(tenantId);
     if (activeTab === 'team') bindStaffSchedule(tenantId, employees || [], canManage, (e) => empName(e) || (rfMode() ? '…' : ''));
     if (activeTab === 'team' && $('f-af-box')) bindAntifraudBox(tenantId, draw);
+    if (activeTab === 'team' && $('f-vf-box')) bindVisionFeed(tenantId, draw);
     if (activeTab === 'guests') bindGuestsTab(tenantId, draw);
     if (activeTab === 'delivery') bindDeliveryTab(tenantId, draw);
     if (activeTab === 'stock') {
@@ -10450,6 +10528,7 @@ function watchDashboardData(tenantId) {
     if ($('f-board-box')) bindBoardBox(tenantId, draw);
     if ($('f-kiosk-box')) bindKioskBox(tenantId, draw);
     if ($('f-tel-box')) bindTelBox(tenantId, draw);
+    if ($('f-vision-box')) bindVisionBox(tenantId, draw);
     if ($('f-agg-box')) bindAggBox(tenantId, draw);
     if ($('f-api-box')) bindApiKeysBox(tenantId, draw);
     if ($('f-wh-box')) bindWebhooksBox(tenantId, draw);
@@ -11853,7 +11932,7 @@ function antifraudBoxHtml(tenantId, employees, nameOf) {
     ${d.incidents.length > shown.length ? `<button type="button" class="btn-link small" id="f-af-more" style="width:auto">Показать ещё · осталось ${d.incidents.length - shown.length}</button>` : ''}`}
     <div class="af-foot">
       <span class="small muted">${cams.length ? `Камеры: ${cams.map((c) => esc(c.name)).join(', ')}` : 'Камеры не подключены'}</span>
-      <button type="button" class="btn btn-ghost small" id="f-af-setup" style="width:auto">${st.camOpen ? 'Свернуть' : cams.length ? 'Камеры и настройки' : 'Подключить камеры'}</button>
+      <button type="button" class="btn btn-ghost small" id="f-af-setup" style="width:auto">${st.camOpen ? 'Свернуть' : 'Настройки'}</button>
     </div>
     ${st.camOpen ? afSetupHtml(d) : ''}
   </div>`;
@@ -11861,20 +11940,11 @@ function antifraudBoxHtml(tenantId, employees, nameOf) {
 
 function afSetupHtml(d) {
   const cams = d.settings.cameras || [];
-  const vendors = d.settings.vendors || [];
   return `<div class="af-setup">
-    <p class="small muted" style="margin-top:0">Подходит любая марка. Видео остаётся на вашем регистраторе — у события появится кнопка записи этой минуты,
-      в кабинете и в журнале действий кассы (касса в той же сети откроет запись сама). Логин и пароль не вписывайте — их спросит плеер.
-      Камеры можно добавить и прямо на кассе: Админ → «Камеры» — список общий.</p>
-    <div id="f-af-cams">${(cams.length ? cams : [{ name: 'Касса', vendor: 'hikvision', channel: '1' }]).map((c, k) => afCamRow(c, k, vendors)).join('')}</div>
-    <button type="button" class="btn-link small" id="f-af-cam-add" style="width:auto">+ Ещё камера</button>
-    <details class="af-help"><summary class="small">Моей марки нет в списке</summary>
-      <p class="small muted">Выберите «Другая марка — свой шаблон ссылки» и вставьте адрес записи из инструкции регистратора, заменив время метками:
-      <code>{start:формат}</code> и <code>{end:формат}</code>. Форматы: <code>hik</code> 20261204T202900Z · <code>dahua</code> 2026_12_04_20_29_00 ·
-      <code>compact</code> 20261204T202900 · <code>iso</code> 2026-12-04T20:29:00 · <code>unix</code> секунды · <code>ru</code> 04.12.2026 20:29:00 ·
-      <code>date</code> · <code>time</code>. Пример: <code>rtsp://192.168.1.20:554/playback?ch=2&amp;start={start:iso}&amp;end={end:iso}</code>.
-      Если ссылки на архив у регистратора нет — «Без ссылки — показывать только время»: касса и кабинет покажут камеру и точное время события.</p>
-    </details>
+    <p class="small muted" style="margin-top:0">Камеры подключаются в одном месте — «Настройки» → «Видеоконтроль» (и на кассе: Админ → «Настройки» → «Камеры»):
+      облака Ivideon и TRASSIR, регистраторы любой марки, умные камеры. Видео остаётся у вас — ZalPOS хранит только ссылки и время событий.
+      ${cams.length ? `Сейчас камер: ${cams.length}.` : ''}</p>
+    <button type="button" class="btn btn-ghost small" id="f-af-go-vision" style="width:auto">Открыть «Видеоконтроль»</button>
     <div class="af-opts">
       <label class="small"><input type="checkbox" id="f-af-alerts"${d.settings.alerts ? ' checked' : ''}> Важное — в бот заведения</label>
       <label class="small"><input type="checkbox" id="f-af-payout"${d.settings.payoutNoComment ? ' checked' : ''}> Выплаты без комментария</label>
@@ -11927,7 +11997,7 @@ function bindAntifraudBox(tenantId, redraw) {
       const when = new Date(ev.at).toLocaleString('ru-RU', { timeZone: st.data.tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const shown = uiDialog({
         title: `${ev.label} · ${when}`,
-        html: `<p class="small muted" style="margin-top:0">Ссылка открывает запись с минуты до события и две после. На компьютере в сети заведения: VLC → Медиа → Открыть URL, или программа регистратора. В кассе то же — кнопка камеры в «Журнале действий».</p>
+        html: `<p class="small muted" style="margin-top:0">Ссылка открывает запись с 7 секунд до события и две минуты после. На компьютере в сети заведения: VLC → Медиа → Открыть URL, или программа регистратора. В кассе то же — кнопка камеры в «Журнале действий».</p>
           ${ev.cameras.map((c) => c.url
             ? `<div class="af-link"><b>${esc(c.name)}</b><input readonly value="${esc(c.url)}" onfocus="this.select()"><button type="button" class="btn btn-secondary small" data-copy="${esc(c.url)}" style="width:auto">Скопировать</button></div>`
             : `<div class="af-link"><b>${esc(c.name)}</b><span class="small">Откройте архив этой камеры на ${esc(when)}</span></div>`).join('')}`,
@@ -11937,44 +12007,350 @@ function bindAntifraudBox(tenantId, redraw) {
       await shown;
     };
   });
-  const box = $('f-af-cams');
-  if (box) {
-    const vendorsOf = () => (st.data && st.data.settings.vendors) || [];
-    const wire = () => {
-      box.querySelectorAll('.af-cam').forEach((row) => {
-        const sel = row.querySelector('[data-f="vendor"]');
-        sel.onchange = () => {
-          const v = sel.value;
-          row.querySelector('[data-f="host"]').hidden = v === 'template' || v === 'timeonly';
-          row.querySelector('[data-f="channel"]').hidden = v === 'template' || v === 'timeonly';
-          row.querySelector('[data-f="template"]').hidden = v !== 'template';
-        };
-        row.querySelector('[data-af-del]').onclick = () => row.remove();
-      });
-    };
-    wire();
-    $('f-af-cam-add').onclick = () => {
-      if (box.children.length >= 32) return toast('Не больше 32 камер');
-      box.insertAdjacentHTML('beforeend', afCamRow({ name: '', vendor: 'hikvision', channel: String(box.children.length + 1) }, box.children.length, vendorsOf()));
-      wire();
-    };
+  if ($('f-af-go-vision')) $('f-af-go-vision').onclick = () => advGoTo('settings', 'f-vision-box');
+  if ($('f-af-save')) {
     $('f-af-save').onclick = async () => {
-      const cams = [...box.querySelectorAll('.af-cam')].map((r) => {
-        const v = (f) => r.querySelector(`[data-f="${f}"]`).value.trim();
-        return { name: v('name'), vendor: v('vendor'), host: v('host'), channel: v('channel') || '1', template: v('template') };
-      }).filter((c) => c.vendor === 'timeonly' ? c.name : c.vendor === 'template' ? c.template : c.host);
-      if (cams.some((c) => /@/.test(c.host) || /@/.test(c.template))) return toast('Логин и пароль камеры не вписывайте — их спросит плеер');
       const ok = await run({ action: 'settings', settings: {
         alerts: $('f-af-alerts').checked, payoutNoComment: $('f-af-payout').checked,
-        discountPct: Number($('f-af-disc').value) || 15, cameras: cams,
+        discountPct: Number($('f-af-disc').value) || 15,
       } });
-      if (!ok) return;
-      const got = st.data.settings.cameras.length;
-      if (got < cams.length) toast(`Сохранено камер: ${got} из ${cams.length} — проверьте адрес или шаблон у остальных`);
-      else { st.camOpen = false; toast('Сохранено'); redraw(); }
+      if (ok) { st.camOpen = false; toast('Сохранено'); redraw(); }
     };
   }
   if (!st.data && !st.loading && !st.error) run();
+}
+
+// ---------- Настройки → «Видеоконтроль» и Команда → «Антифрод и видеоконтроль»
+// (saas-gateway/vision.js). Видео ZalPOS не принимает и не хранит: облако или
+// регистратор заведения, у нас — только камеры (названия, ссылки) и текст
+// событий кассы. Ключи облаков — шифром на сервере, сюда — только ****1234.
+const visState = new Map(); // tenantId → { cfg, error, busy, found, legal, open }
+const VIS_PROVIDERS = [
+  ['local', 'Регистратор в заведении (Hikvision, Dahua и др.)'],
+  ['ivideon', 'Ivideon — по токену'],
+  ['trassir_cloud', 'TRASSIR — сервер или TRASSIR Cloud'],
+  ['custom_cloud', 'Другое облако — ссылки по шаблону'],
+  ['webhook_only', 'Только события умных камер (вебхук)'],
+];
+const VIS_SEV = { CRITICAL: 'Критично', HIGH: 'Важно', MEDIUM: 'Средне', LOW: 'Низко' };
+
+function visWho(id, employees, nameOf) {
+  const raw = String(id || '');
+  if (!raw || raw === '—') return 'Не указан';
+  const who = raw.startsWith('staff:') ? raw : (employees || []).some((e) => e.id === raw) ? `staff:${raw}` : raw;
+  return afWhoName(who, employees, nameOf);
+}
+
+function visionBoxHtml(tenantId) {
+  const st = visState.get(tenantId) || {};
+  const warn = `<div class="vis-warn" role="note">
+    <b>152-ФЗ: съёмку ведёт заведение</b>
+    <p>ZalPOS не записывает, не принимает и не хранит видео, кадры и биометрию — только текст событий кассы и ссылки на ваш архив.
+    Если в кадр попадают лица гостей или сотрудников, заведение — оператор персональных данных и должно: 1) повесить табличку о видеонаблюдении;
+    2) ознакомить сотрудников под подпись (ст. 74 ТК РФ); 3) указать видеонаблюдение в своём уведомлении в Роскомнадзор (если заведение ещё не в реестре
+    или не указывало эту цель). Камера строго сверху — только руки кассира, ящик и стол выдачи, без лиц — уведомление не нужно.</p>
+    <p>Трансграничной передачи нет и отдельного заявления не нужно, если: облако российское (Ivideon, TRASSIR, Ростелеком, Camdrive) или регистратор в заведении;
+    распознавание лиц выключено; тревоги со ссылками на видео идут в кабинет, MAX или на российскую почту. В Telegram ZalPOS шлёт только сводку без ссылок на видео.</p>
+    <div class="vis-warn-actions">
+      <a class="btn btn-ghost small" href="/guide/videokontrol-kassy-i-rkn/" target="_blank" rel="noopener" style="width:auto">Как подать уведомление в РКН (пошагово)</a>
+      <a class="btn btn-ghost small" href="${SAAS_GATEWAY_URL}/vision/sign" target="_blank" rel="noopener" style="width:auto">Скачать табличку для кассы (PDF/SVG)</a>
+    </div>
+  </div>`;
+  if (!st.cfg) {
+    return `${warn}<p class="small ${st.error ? '' : 'muted'}" style="${st.error ? 'color:var(--danger)' : ''}">${st.error ? esc(st.error) : 'Загружаю…'}</p>
+      ${st.error ? '<button class="btn btn-ghost" id="f-vis-reload" style="width:auto">Повторить</button>' : ''}`;
+  }
+  const c = st.cfg;
+  const legalOk = !!c.legal;
+  const cams = c.cameras || [];
+  const prov = c.provider || 'local';
+  const ch = c.channels || {};
+  const r = c.rules || {};
+  const camRow = (x, k) => `<li class="vis-cam">
+      <span class="vis-dot ${x.status === 'online' ? 'on' : x.status === 'offline' ? 'off' : ''}" aria-hidden="true"></span>
+      <span class="vis-cam-name"><b>${esc(x.name)}</b><small class="muted">${esc([
+        (VIS_PROVIDERS.find((p) => p[0] === (x.provider || 'local')) || ['', ''])[1].split(' — ')[0].split(' (')[0],
+        x.bind ? (x.bind.kind === 'pos' ? 'касса' : x.bind.kind === 'table' ? `стол ${x.bind.name}` : x.bind.name) : '',
+        x.liveUrl ? 'онлайн-просмотр' : '', x.pattern ? 'ссылка на архив' : 'только время',
+      ].filter(Boolean).join(' · '))}</small></span>
+      <span class="vis-cam-act">
+        ${x.liveUrl ? `<a class="btn-link small" href="${esc(x.liveUrl)}" target="_blank" rel="noopener noreferrer" style="width:auto">Смотреть</a>` : ''}
+        <button type="button" class="btn-link small" data-vis-del="${k}" style="width:auto;color:var(--danger)">Убрать</button>
+      </span></li>`;
+  return `${warn}
+    <p class="small muted" style="margin:12px 0 6px">Камеры заведения — общий список с кассой (Админ → «Настройки» → «Камеры»). У событий кассы появится кнопка «Смотреть момент (−7 сек)».</p>
+    <ul class="vis-cams">${cams.length ? cams.map(camRow).join('') : '<li class="small muted">Камер пока нет.</li>'}</ul>
+    <details class="vis-add"${st.open ? ' open' : ''}><summary><b>+ Добавить камеру</b></summary>
+      <label class="field"><span>Где запись</span>
+        <select id="f-vis-prov">${VIS_PROVIDERS.map(([id, l]) => `<option value="${id}"${id === (st.prov || prov) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <div id="f-vis-auto"${['ivideon', 'trassir_cloud'].includes(st.prov || prov) ? '' : ' hidden'}>
+        <div id="f-vis-trassir"${(st.prov || prov) === 'trassir_cloud' ? '' : ' hidden'}>
+          <label class="field"><span>Адрес сервера TRASSIR</span><input id="f-vis-taddr" placeholder="https://trassir.example.ru:8080" value="${esc(c.trassirAddress || '')}"></label>
+          <label class="field"><span>Логин пользователя TRASSIR</span><input id="f-vis-tlogin" value="${esc(c.trassirLogin || '')}"></label>
+        </div>
+        <label class="field"><span>${(st.prov || prov) === 'trassir_cloud' ? 'Пароль TRASSIR' : 'Токен Ivideon'}${c.apiKeyMask ? ` · сохранён ${esc(c.apiKeyMask)}` : ''}</span>
+          <input id="f-vis-key" type="password" autocomplete="off" placeholder="${c.apiKeyMask ? 'оставьте пустым — возьмём сохранённый' : ''}"></label>
+        <button type="button" class="btn btn-ghost" id="f-vis-find" style="width:auto"${st.busy ? ' disabled' : ''}>Найти камеры автоматически</button>
+        ${(st.found || []).length ? `<ul class="vis-found">${st.found.map((f, i) => `<li><label class="small"><input type="checkbox" data-vis-pick="${i}" checked> ${esc(f.name)}
+          <span class="muted">${f.status === 'online' ? 'в сети' : f.status === 'offline' ? 'не в сети' : ''}</span></label></li>`).join('')}</ul>` : ''}
+      </div>
+      <div id="f-vis-manual"${['ivideon', 'trassir_cloud'].includes(st.prov || prov) ? ' hidden' : ''}>
+        <label class="field"><span>Название</span><input id="f-vis-name" maxlength="40" placeholder="Касса 1"></label>
+        <div id="f-vis-local"${(st.prov || prov) === 'local' ? '' : ' hidden'}>
+          <label class="field"><span>Марка регистратора</span><select id="f-vis-vendor">${(c.vendors || []).map((v) => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('')}</select></label>
+          <label class="field"><span>Адрес регистратора в сети заведения</span><input id="f-vis-host" placeholder="192.168.1.64"></label>
+          <label class="field"><span>Канал</span><input id="f-vis-channel" value="1"></label>
+        </div>
+        <label class="field"><span>Ссылка на архив (шаблон, необязательно)</span><input id="f-vis-tpl" placeholder="https://облако/archive/{camera}?from={start:unixms}"></label>
+        <label class="field"><span>Ссылка онлайн-просмотра (необязательно)</span><input id="f-vis-live" placeholder="https://…/live.m3u8 или http://192.168.1.64/mjpeg"></label>
+      </div>
+      <label class="field"><span>Привязка</span><select id="f-vis-bind"><option value="">Без привязки</option><option value="pos">Касса (денежный ящик)</option></select></label>
+      ${legalOk ? `<p class="small muted">Галочка 152-ФЗ отмечена ${new Date(c.legal.acceptedAt).toLocaleDateString('ru-RU')}.</p>` : `
+      <label class="vis-legal"><input type="checkbox" id="f-vis-legal"${st.legal ? ' checked' : ''}>
+        <span>Съёмку ведёт наше заведение. Если в кадр попадают лица, мы размещаем табличку, знакомим сотрудников под подпись и указываем
+        видеонаблюдение в уведомлении в Роскомнадзор (152-ФЗ). ZalPOS видео не хранит.</span></label>`}
+      <button type="button" class="btn btn-primary" id="f-vis-save" style="width:auto"${!legalOk && !st.legal ? ' disabled' : ''}>Сохранить</button>
+    </details>
+    <details class="vis-more"><summary><b>Тревоги, правила и умные камеры</b></summary>
+      <div class="vis-opts">
+        <label class="small"><input type="checkbox" id="f-vis-on"${c.enabled ? ' checked' : ''}> Видеоконтроль включён (события кассы → риск 0–100)</label>
+        <label class="small"><input type="checkbox" id="f-vis-max"${ch.max !== false ? ' checked' : ''}> MAX — со ссылкой «Смотреть момент»</label>
+        <label class="small"><input type="checkbox" id="f-vis-tg"${ch.telegram !== false ? ' checked' : ''}> Telegram — только сводка, без ссылок на видео</label>
+        <label class="small">Почта (Яндекс, Mail.ru): <input id="f-vis-email" type="email" value="${esc(ch.email || '')}" placeholder="owner@mail.ru"></label>
+        <label class="small">Фантом: заказ от <input id="f-vis-ph" type="number" min="0" value="${esc(String(r.phantomMinRub ?? 300))}"> ₽ и дольше <input id="f-vis-phs" type="number" min="0" value="${esc(String(r.phantomMinSec ?? 15))}"> с</label>
+        <label class="small">Скидка без карты больше <input id="f-vis-disc" type="number" min="1" max="100" value="${esc(String(r.discountPct ?? 15))}"> %</label>
+        <label class="small">Сидят после оплаченного времени больше <input id="f-vis-over" type="number" min="1" value="${esc(String(r.overstayMin ?? 15))}"> мин</label>
+        <label class="small">Тревога от риска <input id="f-vis-min" type="number" min="0" max="100" value="${esc(String(r.alertMinScore ?? 75))}"></label>
+      </div>
+      <button type="button" class="btn btn-primary small" id="f-vis-rules" style="width:auto">Сохранить правила</button>
+      <div class="vis-inbound">
+        <p class="small muted">Умные камеры (движение у денежного ящика): POST JSON на адрес ниже с подписью
+          <code>X-ZalPOS-Signature: t=…,v1=HMAC-SHA256(секрет, "t.тело")</code>. Пример тела:
+          <code>{"event":"motion","zone":"drawer","camera":"Касса","occurred_at":"2026-12-05T20:30:00+03:00","id":"…"}</code>. Картинки и видео не принимаются.</p>
+        ${c.inbound ? `<div class="vis-url">${esc(SAAS_GATEWAY_URL)}/api/v1/vision/inbound/${esc(c.inbound.token)}</div>
+          <p class="small muted">Секрет: ${esc(st.secret || c.inbound.secretMask)}${st.secret ? ' — скопируйте сейчас, больше не покажем' : ''}</p>` : ''}
+        <button type="button" class="btn btn-ghost small" id="f-vis-inbound" style="width:auto">${c.inbound ? 'Новый адрес и секрет' : 'Получить адрес для камер'}</button>
+      </div>
+    </details>
+    <div class="vis-actions">
+      <button type="button" class="btn btn-ghost small" id="f-vis-test" style="width:auto">Проверить связь (тест)</button>
+      <button type="button" class="btn btn-ghost small" id="f-vis-tevent" style="width:auto">Тестовое событие</button>
+    </div>
+    ${st.msg ? `<p class="small" style="margin:8px 0 0">${esc(st.msg)}</p>` : ''}
+    ${st.error ? `<p class="small" style="color:var(--danger);margin:8px 0 0">${esc(st.error)}</p>` : ''}`;
+}
+
+function bindVisionBox(tenantId, redraw) {
+  const st = visState.get(tenantId) || {};
+  visState.set(tenantId, st);
+  const call = async (body, quiet) => {
+    st.error = '';
+    if (!quiet) { st.busy = true; redraw(); }
+    try {
+      return (await callSaasGateway('vision', { tenantId, ...body })).data;
+    } catch (e) {
+      st.error = e && e.message ? e.message : 'Не получилось';
+      return null;
+    } finally {
+      st.busy = false;
+      redraw();
+    }
+  };
+  const load = async () => { const d = await call({ action: 'get' }, true); if (d) { st.cfg = d; redraw(); } };
+  if (!st.cfg && !st.error && !st.loading) { st.loading = true; load().finally(() => { st.loading = false; }); }
+  if ($('f-vis-reload')) $('f-vis-reload').onclick = () => { st.error = ''; load(); };
+  const prov = $('f-vis-prov');
+  if (prov) prov.onchange = () => { st.prov = prov.value; st.open = true; st.found = []; redraw(); };
+  const add = document.querySelector('#f-vision-box details.vis-add');
+  if (add) add.ontoggle = () => { st.open = add.open; };
+  if ($('f-vis-legal')) $('f-vis-legal').onchange = (e) => { st.legal = e.target.checked; $('f-vis-save').disabled = !e.target.checked; };
+  if ($('f-vis-find')) {
+    $('f-vis-find').onclick = async () => {
+      const provider = $('f-vis-prov').value;
+      const d = await call({ action: 'discover', provider, apiKey: $('f-vis-key').value.trim() || undefined,
+        trassirAddress: $('f-vis-taddr') ? $('f-vis-taddr').value.trim() : undefined, trassirLogin: $('f-vis-tlogin') ? $('f-vis-tlogin').value.trim() : undefined });
+      if (!d) return;
+      st.found = (d.cameras || []).map((x) => ({ ...x, provider }));
+      st.open = true;
+      st.msg = st.found.length ? `Найдено камер: ${st.found.length}` : 'Камер не нашлось — проверьте токен';
+      await load();
+    };
+  }
+  document.querySelectorAll('[data-vis-del]').forEach((b) => {
+    b.onclick = async () => {
+      const cams = (st.cfg.cameras || []).slice();
+      const k = Number(b.dataset.visDel);
+      if (!(await uiConfirm(`Убрать камеру «${cams[k].name}»?`, { ok: 'Убрать' }))) return;
+      cams.splice(k, 1);
+      const d = await call({ action: 'saveCameras', cameras: cams, employeeName: 'Кабинет' });
+      if (d) { st.cfg = d; toast('Камера убрана'); }
+    };
+  });
+  if ($('f-vis-save')) {
+    $('f-vis-save').onclick = async () => {
+      const provider = $('f-vis-prov').value;
+      const bind = $('f-vis-bind').value === 'pos' ? { kind: 'pos', id: 'kassa', name: 'Касса' } : undefined;
+      let add = [];
+      if (provider === 'ivideon' || provider === 'trassir_cloud') {
+        add = (st.found || []).filter((_, i) => { const x = document.querySelector(`[data-vis-pick="${i}"]`); return x && x.checked; })
+          .map((f) => ({ name: f.name, provider, cameraId: f.cameraId, status: f.status, ...(bind ? { bind } : {}) }));
+        if (!add.length) return toast('Сначала «Найти камеры автоматически» и отметьте нужные');
+      } else {
+        const v = (id) => ($(id) ? $(id).value.trim() : '');
+        if (/@/.test(v('f-vis-host') + v('f-vis-tpl') + v('f-vis-live'))) return toast('Логин и пароль в адрес не вписывайте — их спросит плеер');
+        add = [{ name: v('f-vis-name') || 'Камера', provider, ...(provider === 'local' ? { vendor: v('f-vis-vendor'), host: v('f-vis-host'), channel: v('f-vis-channel') || '1' } : {}),
+          ...(v('f-vis-tpl') ? { template: v('f-vis-tpl'), ...(provider === 'local' ? { vendor: 'template' } : {}) } : {}),
+          ...(v('f-vis-live') ? { liveUrl: v('f-vis-live') } : {}), ...(bind ? { bind } : {}) }];
+      }
+      const cams = [...(st.cfg.cameras || []), ...add];
+      const d = await call({ action: 'saveCameras', cameras: cams, legalAccepted: !!st.legal || undefined, employeeName: 'Кабинет' });
+      if (d) { st.cfg = d; st.found = []; st.open = false; st.msg = `Сохранено. Камер: ${d.cameras.length}`; redraw(); }
+    };
+  }
+  if ($('f-vis-rules')) {
+    $('f-vis-rules').onclick = async () => {
+      const n = (id) => Number($(id).value);
+      const d = await call({ action: 'settings', legalAccepted: !!st.legal || undefined, settings: {
+        enabled: $('f-vis-on').checked,
+        channels: { max: $('f-vis-max').checked, telegram: $('f-vis-tg').checked, email: $('f-vis-email').value.trim() },
+        rules: { phantomMinRub: n('f-vis-ph'), phantomMinSec: n('f-vis-phs'), discountPct: n('f-vis-disc'), overstayMin: n('f-vis-over'), alertMinScore: n('f-vis-min') },
+      } });
+      if (d) { st.cfg = d; st.msg = 'Правила сохранены'; redraw(); }
+    };
+  }
+  if ($('f-vis-inbound')) {
+    $('f-vis-inbound').onclick = async () => {
+      if (st.cfg.inbound && !(await uiConfirm('Выдать новый адрес и секрет? Старые перестанут работать — впишите новые в камеры.', { ok: 'Выдать', danger: false }))) return;
+      const d = await call({ action: 'inbound' });
+      if (d) { st.secret = d.secret; await load(); }
+    };
+  }
+  if ($('f-vis-test')) {
+    $('f-vis-test').onclick = async () => {
+      const d = await call({ action: 'test' });
+      if (!d) return;
+      st.msg = [`Камер: ${d.cameras}`, d.cloud ? (d.cloud.ok ? `облако отвечает: ${d.cloud.count} камер, в сети ${d.cloud.online}` : `облако не ответило: ${d.cloud.error}`) : '',
+        d.inbound ? (d.lastInboundAt ? `последнее событие камеры ${new Date(d.lastInboundAt).toLocaleString('ru-RU')}` : 'от умных камер событий ещё не было') : ''].filter(Boolean).join(' · ');
+      redraw();
+    };
+  }
+  if ($('f-vis-tevent')) {
+    $('f-vis-tevent').onclick = async () => {
+      const d = await call({ action: 'testEvent' });
+      if (d && d.event) {
+        const l = (d.event.video_deep_links || [])[0];
+        st.msg = `Тестовое событие записано${l ? ` · запись с ${l.local_time} (за 7 с)` : ''}. Оно в ленте «Команда» → «Антифрод и видеоконтроль».`;
+        redraw();
+      }
+    };
+  }
+}
+
+const vfState = new Map(); // tenantId → { days, severity, code, unreviewed, data, error, loading }
+
+function visionFeedHtml(tenantId, employees, nameOf) {
+  const st = vfState.get(tenantId) || { days: 7 };
+  const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
+  const seg = `<div class="af-seg" role="tablist">${[[1, 'Сутки'], [7, '7 дней'], [30, '30 дней']].map(([d, l]) =>
+    `<button type="button" role="tab" aria-selected="${d === st.days}" class="${d === st.days ? 'on' : ''}" data-vf-days="${d}"${st.loading ? ' disabled' : ''}>${l}</button>`).join('')}</div>`;
+  const head = `<div class="af-head"><div><h3 style="margin:0">Антифрод и видеоконтроль</h3>
+    <div class="small muted">Риск 0–100 по кассе и камерам, «Смотреть момент» — запись с 7 секунд до события.</div></div>${seg}</div>`;
+  if (!st.data) {
+    return `<div class="card af-card vf-card">${head}<p class="small ${st.error ? '' : 'muted'}" style="margin:8px 0 0;${st.error ? 'color:var(--danger)' : ''}">${st.loading ? 'Загружаю события…' : st.error ? esc(st.error) : ''}</p></div>`;
+  }
+  const d = st.data;
+  const k = d.kpi;
+  const shown = d.events.slice(0, st.more || 6);
+  const filt = `<div class="vf-filters">
+    <select id="f-vf-sev" aria-label="Важность"><option value="">Вся важность</option>${Object.entries(VIS_SEV).map(([id, l]) => `<option value="${id}"${st.severity === id ? ' selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="f-vf-code" aria-label="Вид события"><option value="">Все события</option>${(d.codes || []).map((c) => `<option value="${esc(c.id)}"${st.code === c.id ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>
+    <label class="small"><input type="checkbox" id="f-vf-unrev"${st.unreviewed ? ' checked' : ''}> Не проверенные</label>
+  </div>`;
+  return `<div class="card af-card vf-card">${head}
+    <div class="fin-kpis">
+      <div><b class="num">${rub(k.loss)}</b><span class="small muted">возможные потери</span></div>
+      <div><b class="num${k.critical ? ' bad' : ''}">${fmtInt(k.critical)}</b><span class="small muted">критичных</span></div>
+      <div><b class="num">${fmtInt(k.unreviewed)}</b><span class="small muted">не проверено</span></div>
+    </div>
+    ${(d.people || []).length ? `<div class="vf-sub">Риск по сотрудникам</div><div class="af-people">${d.people.slice(0, 5).map((p) => `<div class="af-person">
+      <span class="af-score${p.risk >= 250 ? ' hi' : p.risk >= 120 ? ' mid' : ''}" title="Сумма оценок риска">${p.risk}</span>
+      <span class="af-pname"><b>${esc(visWho(p.who, employees, nameOf))}</b><small class="muted">${p.count} ${plural(p.count, 'событие', 'события', 'событий')}</small></span>
+      <span class="num small muted">${p.impact ? rub(p.impact) : ''}</span></div>`).join('')}</div>` : ''}
+    ${(d.collusion || []).length ? `<div class="vf-sub">Матрица сговора</div><ul class="vf-coll">${d.collusion.map((p) => `<li>
+      <b>${esc(visWho(p.a, employees, nameOf))} + ${esc(visWho(p.b, employees, nameOf))}</b>
+      <small class="muted">${p.incidents} ${plural(p.incidents, 'инцидент', 'инцидента', 'инцидентов')} за ${p.hours} ч вместе · в ${String(p.ratio).replace('.', ',')} раза чаще нормы</small></li>`).join('')}</ul>` : ''}
+    ${filt}
+    ${!d.events.length ? '<p class="small muted" style="margin:10px 0 0">Событий нет.</p>' : `<ul class="af-list vf-list">${shown.map((e) => `<li class="${e.severity === 'CRITICAL' ? 'hi' : ''}">
+      <span class="num af-time">${new Date(e.occurred_at_utc).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+      <span class="af-what"><b>${esc(e.label)}</b> <span class="vf-score sev-${e.severity.toLowerCase()}">${e.risk_score}</span>
+        <small class="muted">${[visWho(e.employee_id, employees, nameOf), e.details && e.details.table, e.is_reviewed ? `проверено${e.reviewer_comment ? `: ${e.reviewer_comment}` : ''}` : ''].filter(Boolean).map(esc).join(' · ')}</small></span>
+      <span class="af-right"><b class="num">${e.financial_impact ? rub(e.financial_impact) : ''}</b>
+        <span class="vf-btns"><button type="button" class="btn-link small" data-vf-watch="${esc(e.id)}" style="width:auto">Смотреть момент (−7 сек)</button>
+        ${e.is_reviewed ? '' : `<button type="button" class="btn-link small" data-vf-rev="${esc(e.id)}" style="width:auto">Проверено</button>`}</span></span>
+    </li>`).join('')}</ul>
+    ${d.events.length > shown.length ? `<button type="button" class="btn-link small" id="f-vf-more" style="width:auto">Показать ещё · осталось ${d.events.length - shown.length}</button>` : ''}`}
+  </div>`;
+}
+
+function bindVisionFeed(tenantId, redraw) {
+  const st = vfState.get(tenantId) || { days: 7 };
+  vfState.set(tenantId, st);
+  const run = async () => {
+    st.loading = true;
+    st.error = '';
+    redraw();
+    try {
+      st.data = (await callSaasGateway('vision', { tenantId, action: 'events', days: st.days, severity: st.severity || undefined, code: st.code || undefined, unreviewed: st.unreviewed || undefined })).data;
+    } catch (e) {
+      st.error = e && e.message ? e.message : 'Не загрузилось';
+    } finally {
+      st.loading = false;
+      redraw();
+    }
+  };
+  document.querySelectorAll('[data-vf-days]').forEach((b) => { b.onclick = () => { st.days = Number(b.dataset.vfDays); st.more = 0; run(); }; });
+  if ($('f-vf-sev')) $('f-vf-sev').onchange = (e) => { st.severity = e.target.value; run(); };
+  if ($('f-vf-code')) $('f-vf-code').onchange = (e) => { st.code = e.target.value; run(); };
+  if ($('f-vf-unrev')) $('f-vf-unrev').onchange = (e) => { st.unreviewed = e.target.checked; run(); };
+  if ($('f-vf-more')) $('f-vf-more').onclick = () => { st.more = (st.more || 6) + 10; redraw(); };
+  document.querySelectorAll('[data-vf-watch]').forEach((b) => {
+    b.onclick = async () => {
+      const e = st.data.events.find((x) => x.id === b.dataset.vfWatch);
+      if (!e) return;
+      await openVisionMoment(e);
+    };
+  });
+  document.querySelectorAll('[data-vf-rev]').forEach((b) => {
+    b.onclick = async () => {
+      const comment = await uiPrompt('Что увидели на записи? (необязательно)', '', { ok: 'Отметить «Проверено»', placeholder: 'Например: гость отказался, всё в порядке' });
+      if (comment === null) return;
+      try {
+        await callSaasGateway('vision', { tenantId, action: 'review', eventId: b.dataset.vfRev, comment });
+        toast('Отмечено: проверено');
+        run();
+      } catch (err) { toast(err.message || 'Не получилось'); }
+    };
+  });
+  if (!st.data && !st.loading && !st.error) run();
+}
+
+/** Окно «Смотреть момент (−7 сек)»: ссылки на архив камер (облако/регистратор заведения). */
+async function openVisionMoment(e) {
+  const links = e.video_deep_links || [];
+  const shown = uiDialog({
+    title: `${e.label} · риск ${e.risk_score}`,
+    html: `<p class="small muted" style="margin-top:0">Запись — с 7 секунд до события. Видео открывается в вашем облаке или программе регистратора,
+      через ZalPOS не проходит. RTSP-ссылку откройте в VLC (Медиа → Открыть URL) на компьютере в сети заведения.</p>
+      ${links.length ? links.map((l) => `<div class="af-link"><b>${esc(l.camera)}</b>
+        ${l.exact ? `<input readonly value="${esc(l.url)}" onfocus="this.select()">
+          ${/^https:/.test(l.url) ? `<a class="btn btn-secondary small" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" style="width:auto">Открыть</a>` : ''}
+          <button type="button" class="btn btn-secondary small" data-copy="${esc(l.url)}" style="width:auto">Скопировать</button>`
+        : `<span class="small">Откройте архив камеры на ${esc(l.local_time)}${l.url ? ` — <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">облако</a>` : ''}</span>`}</div>`).join('')
+        : '<p class="small">Камеры не подключены: «Настройки» → «Видеоконтроль».</p>'}`,
+    ok: 'Закрыть', cancel: '',
+  });
+  document.querySelectorAll('.zd-card [data-copy]').forEach((x) => { x.onclick = () => copyToClipboard(x.dataset.copy); });
+  await shown;
 }
 
 // ---------- «Прибыль и деньги» (saas-gateway/finance.js): P&L, ДДС, платёжный календарь.

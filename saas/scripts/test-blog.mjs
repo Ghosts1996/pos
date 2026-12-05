@@ -43,7 +43,10 @@ check('заголовки, описания и темы', () => {
 
 check('расписание: сегодня пачка, дальше по 2 поста каждые 2 дня', () => {
   const byDate = new Map();
-  for (const p of posts) byDate.set(p.date, (byDate.get(p.date) || 0) + 1);
+  for (const p of posts) if (!p.extra) byDate.set(p.date, (byDate.get(p.date) || 0) + 1);
+  // Внеочередных (extra: yes — новость о функции) не больше одного на дату.
+  const extras = posts.filter((p) => p.extra).map((p) => p.date);
+  assert.equal(new Set(extras).size, extras.length, 'внеочередных постов больше одного на дату');
   for (const [d, c] of byDate) {
     assert.ok(d >= FIRST_DAY, `${d}: раньше старта блога`);
     if (d === FIRST_DAY) continue;

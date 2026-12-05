@@ -16,13 +16,16 @@
  * от телефонов и почт (venueAiComplete → pii-scrub).
  */
 
-const KINDS = new Set(["sales", "restock", "reviews", "marketing", "hostess", "menu", "shift"]);
+const KINDS = new Set(["sales", "restock", "reviews", "marketing", "hostess", "menu", "shift", "vision"]);
 const MAX_SYSTEM = 120000; // символов данных на один разбор
 const PER_HOUR = 30; // разборов в час на заведение
 const STALE_MS = 15 * 60 * 1000; // «готовится» дольше — сервер перезапускался
 
 function createAiReports(deps) {
   const { db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, aiVendor, aiComplete, now = () => Date.now() } = deps;
+  // Видеоконтроль (vision.js): события и матрица сговора этой точки собирает
+  // сервер сам — касса присылает только вопрос владельца.
+  const visionContext = deps.visionContext || null;
   const hits = new Map(); // tenantId → [ms]
   const running = new Set(); // id разборов, которые сейчас считаются в этом процессе
 
@@ -43,6 +46,16 @@ function createAiReports(deps) {
     const kind = String(body.kind || "");
     if (!KINDS.has(kind)) throw new HttpError(400, "Неизвестный разбор");
     const system = (Array.isArray(body.system) ? body.system : [body.system]).map((s) => clean(s, MAX_SYSTEM)).filter(Boolean);
+    let refs = null;
+    let visionAliases = null;
+    if (kind === "vision") {
+      if (!visionContext) throw new HttpError(400, "Видеоконтроль недоступен");
+      const days = [1, 7, 30, 90].includes(Number(body.days)) ? Number(body.days) : 7;
+      const ctx = await visionContext(tenantId, days);
+      system.push(ctx.text);
+      refs = ctx.refs;
+      visionAliases = ctx.aliases;
+    }
     const user = clean(body.user, 4000);
     if (!user || !system.length) throw new HttpError(400, "Нет данных для разбора");
     if (system.join("\n").length > MAX_SYSTEM) throw new HttpError(413, "Слишком много данных — выберите период короче");
@@ -55,6 +68,7 @@ function createAiReports(deps) {
         if (/^Сотрудник №\d{1,4}$/.test(k)) aliases[k] = clean(v, 80);
       }
     }
+    if (visionAliases) Object.assign(aliases, visionAliases);
     const period = body.period && typeof body.period === "object"
       ? { from: clean(body.period.from, 30), to: clean(body.period.to, 30) } : null;
     const ref = col(tenantId).doc();
@@ -66,6 +80,7 @@ function createAiReports(deps) {
       createdAt: ts(now()),
       by: uid,
       aliases,
+      ...(refs ? { refs } : {}),
     });
     running.add(ref.id);
     // Считаем после ответа: касса может закрыться — разбор доделается здесь.

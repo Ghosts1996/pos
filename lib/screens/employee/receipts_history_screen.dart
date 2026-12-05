@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../services/audit_log_service.dart';
 import '../../theme/app_colors.dart';
 import 'package:flutter/material.dart';
 import '../../models/employee.dart';
@@ -12,6 +13,7 @@ import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
+import '../../widgets/camera_record_button.dart';
 import '../../widgets/empty_state_card.dart';
 
 enum _Period { today, week, month, custom }
@@ -147,6 +149,12 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
     if (confirm != true) return;
     try {
       final done = await _fs.refundSession(s.id, employeeName: widget.employee.name, employeeId: widget.employee.id);
+      // Журнал кассы: возврат — для антифрода и видеоконтроля (серия отмен).
+      if (done && kSaasMode) {
+        unawaited(AuditLogService.instance.refunded(
+            employeeName: widget.employee.name, employeeId: widget.employee.id,
+            sessionId: s.id, tableName: s.tableName, sum: s.totalWithDiscount));
+      }
       if (done && restock) {
         await _fs.restockRefundedSession(s.id, employeeName: widget.employee.name).catchError((Object _) => 0);
       }
@@ -254,10 +262,16 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
             children: [
               Text('${s.tableName} · ${s.employeeName}',
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              Text(
-                '${_formatDateTime(s.startTime)} — ${s.closedAt != null ? _formatDateTime(s.closedAt!) : ''}',
-                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-              ),
+              Row(children: [
+                Expanded(
+                  child: Text(
+                    '${_formatDateTime(s.startTime)} — ${s.closedAt != null ? _formatDateTime(s.closedAt!) : ''}',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                  ),
+                ),
+                // «Смотреть момент (−7 с)»: запись камеры на время закрытия чека (SaaS).
+                if (kSaasMode && s.closedAt != null) CameraRecordButton(at: s.closedAt!),
+              ]),
               const Divider(),
               Expanded(
                 child: ListView(

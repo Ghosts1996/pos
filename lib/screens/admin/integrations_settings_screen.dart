@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../services/audit_log_service.dart';
 import '../../services/app_scope.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -826,6 +827,10 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     });
     _applyActivePrinter();
     final err = await openCashDrawer().timeout(const Duration(seconds: 30), onTimeout: () => 'принтер не ответил');
+    // Ящик открыт без продажи — видеоконтроль видит это (CASH_DRAWER_OPENED_NO_SALE).
+    if (kSaasMode && err == null) {
+      AuditLogService.instance.drawerOpened(employeeName: 'Админ: проверка ящика', reason: 'manual').ignore();
+    }
     if (mounted) {
       setState(() {
         _testing = false;

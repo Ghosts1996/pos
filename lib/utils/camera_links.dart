@@ -1,30 +1,75 @@
 /// Камеры заведения (SaaS): ссылка на запись момента события по шаблону.
 ///
 /// Шаблон хранит сервер (saas-gateway/antifraud.js, документ meta/cameras):
-/// метки `{start:формат}` и `{end:формат}`; запись — с минуты до события и
-/// две минуты после. Форматы те же, что на сервере (время — местное, как
+/// метки `{start:формат}` и `{end:формат}`; запись — с 7 секунд до события
+/// (преролл, как в Vision AI на сервере) и две минуты после. Форматы те же, что на сервере (время — местное, как
 /// часы кассы и регистратора в заведении): hik 20261204T202900Z, dahua
 /// 2026_12_04_20_29_00, compact 20261204T202900, iso 2026-12-04T20:29:00,
-/// unix (секунды UTC), ru 04.12.2026 20:29:00 (в адресе — закодировано),
+/// unix (секунды UTC), unixms (миллисекунды UTC — облака), ru 04.12.2026
+/// 20:29:00 (в адресе — закодировано),
 /// date 2026-12-04, time 20:29:00. Пустой шаблон — «только время».
 library;
+
+/// Преролл «Смотреть момент»: запись с 7 секунд до события.
+const kCameraPreroll = Duration(seconds: 7);
+const kCameraAfter = Duration(minutes: 2);
 
 class VenueCamera {
   final String name;
   final String pattern;
-  const VenueCamera(this.name, this.pattern);
+
+  /// Провайдер (Vision AI): local, ivideon, trassir_cloud, custom_cloud, webhook_only.
+  final String provider;
+
+  /// Онлайн-просмотр прямо из облака/регистратора заведения (видео через
+  /// наш сервер не идёт): mjpeg/jpeg показывает касса, hls/embed — плеер облака.
+  final String liveUrl;
+  final String liveKind;
+
+  /// Привязка: pos (касса), table (стол [bindId]), zone.
+  final String bindKind;
+  final String bindId;
+  final String bindName;
+
+  const VenueCamera(this.name, this.pattern,
+      {this.provider = 'local', this.liveUrl = '', this.liveKind = '', this.bindKind = '', this.bindId = '', this.bindName = ''});
 
   bool get hasLink => pattern.isNotEmpty;
+  bool get hasLive => liveUrl.isNotEmpty;
 
   static List<VenueCamera> fromDoc(Map<String, dynamic>? data) {
     final raw = data?['cameras'];
     if (raw is! List) return const [];
     return [
       for (final c in raw)
-        if (c is Map && (c['name'] ?? '').toString().isNotEmpty)
-          VenueCamera(c['name'].toString(), (c['pattern'] ?? '').toString()),
+        if (c is Map && (c['name'] ?? '').toString().isNotEmpty) VenueCamera.fromMap(Map<String, dynamic>.from(c)),
     ];
   }
+
+  factory VenueCamera.fromMap(Map<String, dynamic> c) {
+    final b = c['bind'] is Map ? Map<String, dynamic>.from(c['bind'] as Map) : const <String, dynamic>{};
+    final live = (c['liveUrl'] ?? '').toString();
+    return VenueCamera(
+      (c['name'] ?? 'Камера').toString(),
+      (c['pattern'] ?? '').toString(),
+      provider: (c['provider'] ?? 'local').toString(),
+      liveUrl: live,
+      liveKind: (c['liveKind'] ?? '').toString().isNotEmpty ? c['liveKind'].toString() : liveKindOf(live),
+      bindKind: (b['kind'] ?? '').toString(),
+      bindId: (b['id'] ?? '').toString(),
+      bindName: (b['name'] ?? '').toString(),
+    );
+  }
+}
+
+/// Вид ссылки онлайн-просмотра — как liveKindOf на сервере (vision.js).
+String liveKindOf(String url) {
+  final u = url.toLowerCase();
+  if (u.isEmpty) return '';
+  if (RegExp(r'\.m3u8(\?|$)').hasMatch(u)) return 'hls';
+  if (RegExp(r'mjpe?g|video\.cgi|faststream|action=stream|/stream(\?|$)').hasMatch(u)) return 'mjpeg';
+  if (RegExp(r'\.(jpe?g)(\?|$)|snapshot|picture|image\.cgi|still').hasMatch(u)) return 'jpeg';
+  return 'embed';
 }
 
 String _two(int v) => v.toString().padLeft(2, '0');
@@ -37,6 +82,8 @@ String cameraTime(DateTime t, String fmt) {
   switch (fmt) {
     case 'unix':
       return (t.toUtc().millisecondsSinceEpoch ~/ 1000).toString();
+    case 'unixms':
+      return t.toUtc().millisecondsSinceEpoch.toString();
     case 'dahua':
       return '${y}_${m}_${d}_${h}_${mi}_$s';
     case 'hik':
@@ -54,13 +101,13 @@ String cameraTime(DateTime t, String fmt) {
   }
 }
 
-const _formats = {'hik', 'dahua', 'compact', 'iso', 'unix', 'ru', 'date', 'time'};
+const _formats = {'hik', 'dahua', 'compact', 'iso', 'unix', 'unixms', 'ru', 'date', 'time'};
 
 /// Ссылка на запись события в [at]. Пусто — у камеры только время.
 String cameraRecordUrl(String pattern, DateTime at) {
   if (pattern.isEmpty) return '';
   return pattern.replaceAllMapped(RegExp(r'\{(start|end)(?::([a-z]+))?\}'), (m) {
-    final t = m[1] == 'start' ? at.subtract(const Duration(minutes: 1)) : at.add(const Duration(minutes: 2));
+    final t = m[1] == 'start' ? at.subtract(kCameraPreroll) : at.add(kCameraAfter);
     final fmt = m[2] ?? 'compact';
     return cameraTime(t, _formats.contains(fmt) ? fmt : 'compact');
   });
@@ -115,7 +162,7 @@ String? cameraProblem({required String vendor, String host = '', String channel 
       return 'Шаблон начинается с rtsp://, http:// или https:// и без логина и пароля';
     }
     final bad = RegExp(r'\{[^}]*\}').allMatches(t).map((m) => m[0]!).where(
-        (m) => !RegExp(r'^\{(start|end)(:(hik|dahua|compact|iso|unix|ru|date|time))?\}$').hasMatch(m));
+        (m) => !RegExp(r'^\{(start|end)(:(hik|dahua|compact|iso|unix|unixms|ru|date|time))?\}$').hasMatch(m));
     if (bad.isNotEmpty) return 'Непонятная метка ${bad.first} — можно {start:формат} и {end:формат}';
     return null;
   }

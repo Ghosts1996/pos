@@ -21,6 +21,7 @@ Future<bool> confirmVoid(
   required OrderItem line,
   required String sessionId,
   String tableName = '',
+  bool afterPrecheck = false,
 }) async {
   final approved = await showDialog<(String, String, bool)>(
     context: context,
@@ -39,6 +40,7 @@ Future<bool> confirmVoid(
       'reason': approved.$1,
       'approvedBy': Pd.who(approved.$2),
       if (approved.$3) 'stockWrittenOff': true,
+      if (afterPrecheck) 'afterPrecheck': true,
     },
   );
   // Блюдо уже приготовили — продукты потрачены, списываем по рецепту:

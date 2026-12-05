@@ -39,7 +39,7 @@ class CameraRecordButton extends StatelessWidget {
         final cams = snap.data ?? const <VenueCamera>[];
         if (cams.isEmpty) return const SizedBox.shrink();
         return IconButton(
-          tooltip: 'Запись с камеры',
+          tooltip: 'Смотреть момент (−7 с)',
           visualDensity: VisualDensity.compact,
           icon: Icon(Icons.videocam_outlined, color: AppColors.primary),
           onPressed: () => cams.length == 1 ? open(context, cams.first, at) : _pick(context, cams),

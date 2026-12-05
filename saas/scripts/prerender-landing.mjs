@@ -123,7 +123,7 @@ const SCREEN_MARK = `<script>if(!document.documentElement.classList.contains('no
 // Вопросы, которые видны на главной (LANDING_FAQ_PREVIEW в console.js:
 // FAQ_ITEMS[11]…[14], [0], [4], [8]) — FAQPage только по ним: разметка должна
 // совпадать с текстом страницы.
-export const LANDING_FAQ_IDX = [11, 12, 13, 14, 0, 4, 8];
+export const LANDING_FAQ_IDX = [11, 12, 13, 14, 15, 0, 4, 8];
 
 export function withProductLd(html, productFile) {
   let ld;

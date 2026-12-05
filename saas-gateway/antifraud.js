@@ -10,7 +10,7 @@
 //
 // Камеры: запись остаётся в заведении (регистратор/камеры в его сети, наружу
 // видео не уходит — 152-ФЗ). Владелец вписывает адрес регистратора и канал;
-// у каждого события — ссылка RTSP на запись с минуты до события и две после
+// у каждого события — ссылка RTSP на запись с 7 секунд до события и две минуты после
 // (Hikvision, Dahua или свой шаблон), открывается в VLC/программе
 // регистратора внутри сети заведения. Пароль камеры не храним.
 //
@@ -33,9 +33,9 @@ function classify(a, cfg = DEFAULTS) {
     case "refund":
       return { kind: "refund", label: "Возврат чека", weight: 3, note: String(d.reason || "") };
     case "order_item_voided":
-      return { kind: "void", label: "Отмена позиции", weight: d.approvedBy ? 1 : 2, note: [d.item, d.reason].filter(Boolean).join(" · ") };
+      return { kind: "void", label: d.afterPrecheck ? "Отмена позиции после предчека" : "Отмена позиции", weight: (d.approvedBy ? 1 : 2) + (d.afterPrecheck ? 2 : 0), note: [d.item, d.reason].filter(Boolean).join(" · ") };
     case "order_item_removed":
-      return { kind: "removed", label: "Удалена позиция", weight: 1, note: [d.item, d.qty > 1 ? `×${d.qty}` : ""].filter(Boolean).join(" ") };
+      return { kind: "removed", label: d.afterPrecheck ? "Удалена позиция после предчека" : "Удалена позиция", weight: d.afterPrecheck ? 3 : 1, note: [d.item, d.qty > 1 ? `×${d.qty}` : ""].filter(Boolean).join(" ") };
     case "discount_applied": {
       const pct = num(d.percent);
       if (pct < cfg.discountPct || d.card) return null;
@@ -48,7 +48,16 @@ function classify(a, cfg = DEFAULTS) {
       const where = { login: "вход в кассу", lock: "разблокировка", admin: "подтверждение администратором" }[d.where] || "касса";
       return { kind: "pin", label: "Подбор PIN-кода", weight: 3, note: `${num(d.fails)} неверных подряд · ${where}` };
     }
+    case "cart_cleared":
+      // Касса: набранный заказ очищен без чека (Vision AI: PHANTOM_SALE).
+      if (d.receipt === true || num(a.amount) <= 0) return null;
+      return { kind: "cleared", label: "Заказ очищен без чека", weight: num(a.amount) > 300 && num(d.openSec) > 15 ? 4 : 2, note: `${num(d.items)} поз.` };
+    case "drawer_opened":
+      // Ящик открыт не продажей и не возвратом (Vision AI: CASH_DRAWER_OPENED_NO_SALE).
+      return ["cash_sale", "refund", "change", "cash_in", "cash_out"].includes(String(d.reason)) ? null
+        : { kind: "drawer", label: "Денежный ящик открыт без продажи", weight: 3, note: "" };
     case "timer_changed":
+      if (d.reset === true) return { kind: "timer", label: "Таймер стола сброшен", weight: 3, note: "" };
       return num(d.minutes) < 0 ? { kind: "timer", label: "Время стола уменьшено", weight: 2, note: `${d.minutes} мин` } : null;
     default:
       return null;
@@ -83,7 +92,10 @@ const CAMERA_VENDORS = {
   template: { label: "Другая марка — свой шаблон ссылки", port: 0, pattern: "" },
   timeonly: { label: "Без ссылки — показывать только время", port: 0, pattern: "" },
 };
-const FORMATS = ["hik", "dahua", "compact", "iso", "unix", "ru", "date", "time"];
+const FORMATS = ["hik", "dahua", "compact", "iso", "unix", "unixms", "ru", "date", "time"];
+// Запись «момента»: с 7 секунд до события (преролл) и две минуты после.
+const PREROLL_MS = 7000;
+const AFTER_MS = 120000;
 
 function localParts(t, tz) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
@@ -94,6 +106,7 @@ function localParts(t, tz) {
 /** Время в формате метки шаблона (местное время заведения). */
 function fmtTime(t, fmt, tz) {
   if (fmt === "unix") return String(Math.floor(t / 1000)); // секунды UTC — пояс не нужен
+  if (fmt === "unixms") return String(Math.floor(t)); // миллисекунды UTC (облака)
   const x = localParts(t, tz);
   switch (fmt) {
     case "dahua": return `${x.y}_${x.m}_${x.d}_${x.h}_${x.mi}_${x.s}`;
@@ -106,10 +119,10 @@ function fmtTime(t, fmt, tz) {
   }
 }
 
-/** Заполнить шаблон: запись с минуты до события и две минуты после. */
+/** Заполнить шаблон: запись с 7 секунд до события и две минуты после. */
 function fillPattern(pattern, atMs, tz = "Europe/Moscow") {
   if (!pattern) return "";
-  return pattern.replace(/\{(start|end)(?::([a-z]+))?\}/g, (_, which, fmt) => fmtTime(which === "start" ? atMs - 60000 : atMs + 120000, FORMATS.includes(fmt) ? fmt : "compact", tz));
+  return pattern.replace(/\{(start|end)(?::([a-z]+))?\}/g, (_, which, fmt) => fmtTime(which === "start" ? atMs - PREROLL_MS : atMs + AFTER_MS, FORMATS.includes(fmt) ? fmt : "compact", tz));
 }
 
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/;
@@ -124,7 +137,8 @@ function patternOf(c) {
 }
 
 function cameraLink(cam, atMs, tz = "Europe/Moscow") {
-  return fillPattern(cam && (cam.pattern || patternOf(cam)), atMs, tz);
+  const p = cam && (cam.pattern || (cam.provider && cam.provider !== "local" ? "" : patternOf(cam)));
+  return fillPattern(String(p || "").replace(/\{camera\}/g, encodeURIComponent(String((cam && cam.cameraId) || ""))), atMs, tz);
 }
 
 /** Камеры из кабинета: без логина и пароля, только понятные адреса. */
@@ -141,7 +155,7 @@ function cleanCameras(list) {
       template = String(c.template || "").trim().slice(0, 400);
       if (!/^(rtsp|rtsps|http|https):\/\/[^\s@/]+/i.test(template) || /[\s@<>"']/.test(template)) continue;
       // Метки — только известные; лишние {…} не пропускаем.
-      const bad = (template.match(/\{[^}]*\}/g) || []).some((m) => !/^\{(start|end)(:(hik|dahua|compact|iso|unix|ru|date|time))?\}$/.test(m));
+      const bad = (template.match(/\{[^}]*\}/g) || []).some((m) => !/^\{(start|end)(:(hik|dahua|compact|iso|unix|unixms|ru|date|time))?\}$/.test(m));
       if (bad) continue;
     } else if (vendor !== "timeonly") {
       const raw = String(c.host || "").trim();
@@ -234,6 +248,10 @@ function alertText(list, { venue = "Заведение", tz = "Europe/Moscow" } 
 
 function createAntifraud(deps) {
   const { db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, ownerAlert = async () => false, now = () => Date.now() } = deps;
+  // Камеры — общая база с Vision AI (vision.js): облачные камеры не теряются,
+  // сохранение — только с галочкой 152-ФЗ. Без него — прежние локальные камеры.
+  const cleanCams = deps.cleanCams || cleanCameras;
+  const camerasApi = deps.camerasApi || null;
   const { Timestamp } = admin.firestore;
   const tenant = (tid) => db().collection("tenants").doc(tid);
   const cfgRef = (tid) => tenant(tid).collection("antifraudSettings").doc("main");
@@ -244,7 +262,7 @@ function createAntifraud(deps) {
       alerts: d.alerts !== false,
       discountPct: Math.max(5, Math.min(100, Math.round(num(d.discountPct) || DEFAULTS.discountPct))),
       payoutNoComment: d.payoutNoComment !== false,
-      cameras: cleanCameras(d.cameras),
+      cameras: cleanCams(d.cameras),
       vendors: Object.entries(CAMERA_VENDORS).map(([id, v]) => ({ id, label: v.label })),
     };
   }
@@ -319,6 +337,10 @@ function createAntifraud(deps) {
     // Камеры правят и с кассы (Админ → «Камеры», вход в админку — по PIN
     // администратора): касса — устройство-сотрудник. Только список камер,
     // без сводки по людям; каждое изменение — в журнал действий.
+    if ((action === "cameras" || action === "saveCameras") && camerasApi) {
+      await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager", "employee"]);
+      return sendJson(res, 200, await camerasApi(tid, req, decoded, action === "saveCameras" ? body : null));
+    }
     if (action === "cameras" || action === "saveCameras") {
       await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager", "employee"]);
       if (action === "saveCameras") {
@@ -345,12 +367,19 @@ function createAntifraud(deps) {
         alerts: s.alerts !== false,
         discountPct: Math.max(5, Math.min(100, Math.round(num(s.discountPct) || DEFAULTS.discountPct))),
         payoutNoComment: s.payoutNoComment !== false,
-        cameras: cleanCameras(s.cameras),
       }, { merge: true });
-      // Касса (журнал действий) открывает запись сама — ей нужен только шаблон.
-      await tenant(tid).collection("meta").doc("cameras").set({
-        cameras: cleanCameras(s.cameras).map((c) => ({ name: c.name, pattern: c.pattern })),
-      });
+      // Камеры из этой карточки — через общую базу (галочка 152-ФЗ, облака).
+      if (Array.isArray(s.cameras)) {
+        if (camerasApi) {
+          await camerasApi(tid, req, decoded, { ...body, cameras: s.cameras, employeeName: "Кабинет" });
+        } else {
+          await cfgRef(tid).set({ cameras: cleanCameras(s.cameras) }, { merge: true });
+          // Касса (журнал действий) открывает запись сама — ей нужен только шаблон.
+          await tenant(tid).collection("meta").doc("cameras").set({
+            cameras: cleanCameras(s.cameras).map((c) => ({ name: c.name, pattern: c.pattern })),
+          });
+        }
+      }
     } else if (action !== "summary") {
       throw new HttpError(400, "Неизвестное действие");
     }
@@ -361,4 +390,4 @@ function createAntifraud(deps) {
   return { handle, report, checkTenant, runAll, settingsOf };
 }
 
-module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, fillPattern, patternOf, CAMERA_VENDORS, alertText, DEFAULTS };
+module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, fillPattern, patternOf, CAMERA_VENDORS, alertText, DEFAULTS, PREROLL_MS, FORMATS };

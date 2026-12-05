@@ -209,6 +209,9 @@ export function readPosts(dir = POSTS_DIR, warn = () => {}) {
         title: meta.title || '',
         description: meta.description || '',
         tags: (meta.tags || '').split(',').map((t) => t.trim()).filter(Boolean),
+        // Внеочередной пост (новость о новой функции): выходит в свою дату,
+        // в расписание «по 2 поста через день» не считается.
+        extra: meta.extra === 'yes',
         body: body.join('\n').trim(),
       };
       const problem = !/^\d{4}-\d{2}-\d{2}$/.test(post.date) ? 'нет даты'

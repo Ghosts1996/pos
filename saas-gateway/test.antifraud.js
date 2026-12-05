@@ -59,14 +59,15 @@ const t = store.collection("tenants").doc(TID);
   assert.equal(cams[0].host, "192.168.1.64", "логин и пароль не храним");
   const at = Date.UTC(2026, 11, 4, 17, 30, 0); // 20:30 по Москве
   const link = (k) => A.cameraLink(cams[k], at, "Europe/Moscow");
-  assert.equal(link(0), "rtsp://192.168.1.64:554/Streaming/tracks/201?starttime=20261204T202900Z&endtime=20261204T203200Z");
-  assert.equal(link(1), "rtsp://10.0.0.5:8554/cam/playback?channel=1&subtype=0&starttime=2026_12_04_20_29_00&endtime=2026_12_04_20_32_00");
-  assert.equal(link(2), `rtsp://192.168.1.70:554/c3/b${(at - 60000) / 1000}/e${(at + 120000) / 1000}/replay/`);
-  assert.equal(link(3), "http://192.168.1.10:8080/mobile?channelid=3f2a-9b&mode=archive&starttime=04.12.2026%2020%3A29%3A00&isForward=true");
-  assert.equal(link(4), "http://nvr.local:81/playback?cam=5&from=2026-12-04T20:29:00&to=2026-12-04T20:32:00");
+  // Преролл: запись с 7 секунд до события (Vision AI), конец — через 2 минуты.
+  assert.equal(link(0), "rtsp://192.168.1.64:554/Streaming/tracks/201?starttime=20261204T202953Z&endtime=20261204T203200Z");
+  assert.equal(link(1), "rtsp://10.0.0.5:8554/cam/playback?channel=1&subtype=0&starttime=2026_12_04_20_29_53&endtime=2026_12_04_20_32_00");
+  assert.equal(link(2), `rtsp://192.168.1.70:554/c3/b${(at - 7000) / 1000}/e${(at + 120000) / 1000}/replay/`);
+  assert.equal(link(3), "http://192.168.1.10:8080/mobile?channelid=3f2a-9b&mode=archive&starttime=04.12.2026%2020%3A29%3A53&isForward=true");
+  assert.equal(link(4), "http://nvr.local:81/playback?cam=5&from=2026-12-04T20:29:53&to=2026-12-04T20:32:00");
   assert.equal(link(5), "", "только время — без ссылки");
   // Тот же образец проверяет касса (test/camera_links_test.dart) — форматы должны совпадать.
-  assert.equal(A.fillPattern("x/{start:ru}/{end:date}/{start:time}/{start}", at, "Europe/Moscow"), "x/04.12.2026%2020%3A29%3A00/2026-12-04/20:29:00/20261204T202900");
+  assert.equal(A.fillPattern("x/{start:ru}/{end:date}/{start:time}/{start}", at, "Europe/Moscow"), "x/04.12.2026%2020%3A29%3A53/2026-12-04/20:29:53/20261204T202953");
 
   // Данные заведения
   await t.set({ name: "Кафе", status: "active", timezone: "Europe/Moscow" });

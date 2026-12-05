@@ -81,8 +81,6 @@ class AdminHomeScreen extends StatelessWidget {
       'Искусственный интеллект': [
         _AdminTile('ИИ-разборы', hint: 'Советы по продажам и смене', Icons.insights, (ctx) => const AiInsightsScreen(), needs: _Needs.ai),
         _AdminTile('Активность и журнал', hint: 'Кто и что менял', Icons.fact_check, (ctx) => const ActivityLogScreen()),
-        if (kSaasMode)
-          _AdminTile('Камеры', hint: 'Запись с камер в журнале', Icons.videocam_outlined, (ctx) => CamerasScreen(employee: employee)),
         _AdminTile('Настройки ИИ', hint: 'Ключ и помощники', Icons.auto_awesome, (ctx) => const AiSettingsScreen(), needs: _Needs.ai),
       ],
       'Настройки': [
@@ -90,6 +88,9 @@ class AdminHomeScreen extends StatelessWidget {
             (ctx) => const IntegrationsSettingsScreen()),
         _AdminTile('Звонки и сигналы', hint: 'Уведомления персоналу', Icons.notifications_active_outlined,
             (ctx) => const SignalsSettingsScreen()),
+        if (kSaasMode)
+          _AdminTile('Камеры', hint: 'Онлайн-просмотр и видеоконтроль касс', Icons.videocam_outlined,
+              (ctx) => CamerasScreen(employee: employee)),
       ],
     };
 

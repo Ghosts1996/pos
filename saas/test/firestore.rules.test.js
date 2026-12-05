@@ -2106,6 +2106,23 @@ describe("Камеры для журнала кассы (meta/cameras)", () => {
     await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/meta/cameras")));
     await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/meta/cameras")));
   });
+
+  // Vision AI (vision.js): события антифрода, настройки камер с шифрами ключей,
+  // ключи входа событий камер — только сервер; даже владелец читает их через API.
+  it("события и ключи видеоконтроля закрыты для всех клиентов", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/fraudEvents/e1"), { event_code: "PHANTOM_SALE", risk_score: 95 });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/antifraudSettings/main"), { vision: { apiKeyEnc: "v1:xxx" } });
+      await setDoc(doc(ctx.firestore(), "visionKeys/k1"), { tenantId: "tenantA" });
+    });
+    for (const who of ["ownerA", "empA", "guestA", "ownerB"]) {
+      await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/fraudEvents/e1")));
+      await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/fraudEvents/e2"), { event_code: "PHANTOM_SALE" }));
+      await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/antifraudSettings/main")));
+      await assertFails(getDoc(doc(ctxFor(who), "visionKeys/k1")));
+      await assertFails(setDoc(doc(ctxFor(who), "visionTenants/tenantA"), { enabled: true }));
+    }
+  });
 });
 
 describe("Входящие звонки (incomingCalls)", () => {

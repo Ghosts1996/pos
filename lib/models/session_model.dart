@@ -525,6 +525,9 @@ class SessionModel {
   final String _guestContact;
   String get guestContact => Pd.extra('session', id, 'guestContact', _guestContact);
   final bool closedWithoutPayment; // стол закрыт без фактической оплаты
+  /// Когда печатали предчек (SaaS): позиция, убранная после него, — событие
+  /// видеоконтроля ITEM_REMOVED_AFTER_PRECHECK. null — предчека не было.
+  final DateTime? precheckAt;
   /// Учебный чек стажёра (SaaS): без ОФД, склада и бонусов, вне выручки и отчётов.
   final bool training;
 
@@ -611,6 +614,7 @@ class SessionModel {
     this.deliveryOpen = false,
     String guestContact = '',
     this.closedWithoutPayment = false,
+    this.precheckAt,
     this.training = false,
     this.serviceOff = false,
     this.receiptPrinted = false,
@@ -684,6 +688,11 @@ class SessionModel {
       deliveryOpen: data['deliveryOpen'] == true,
       guestContact: asText(data['guestContact']),
       closedWithoutPayment: data['closedWithoutPayment'] ?? false,
+      precheckAt: data['precheckAt'] is num
+          ? DateTime.fromMillisecondsSinceEpoch((data['precheckAt'] as num).toInt())
+          : data['precheckAt'] is Timestamp
+              ? (data['precheckAt'] as Timestamp).toDate()
+              : null,
       training: data['training'] == true,
       serviceOff: data['serviceOff'] == true,
       receiptPrinted: data['receiptPrinted'] ?? false,
@@ -743,6 +752,7 @@ class SessionModel {
       if (paymentAggregator > 0) 'aggregatorCommission': aggregatorCommission,
       if (Pd.mirror) 'guestContact': guestContact,
       'closedWithoutPayment': closedWithoutPayment,
+      if (precheckAt != null) 'precheckAt': precheckAt!.millisecondsSinceEpoch,
       if (training) 'training': true,
       'receiptPrinted': receiptPrinted,
       'fiscalReceiptPrinted': fiscalReceiptPrinted,
