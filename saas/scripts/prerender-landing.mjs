@@ -71,19 +71,6 @@ export function landingHtml({ features = readArray('LANDING_FEATURES'), faq = re
   const top = hero || `<h1>Касса, в которой персонал разберётся за вечер</h1>`;
   return `<div id="prerender" class="pre">
 ${top}
-  <section class="landing-section pre-seo" id="pre-features">
-    <div class="landing-inner">
-      <h2 class="landing-h2">Что умеет ZalPOS</h2>
-      <div class="feature-grid">
-${features.filter((f) => f && f.title).map((f, i) => `        <div class="feature-card"><div class="feature-no">${String(i + 1).padStart(2, '0')}</div><h3 class="feature-title">${plain(f.title)}</h3><p class="feature-desc">${plain(f.desc)}</p></div>`).join('\n')}
-      </div>
-${apps.length ? `      <h2 class="landing-h2">Три приложения — одна система</h2>
-${apps.filter((a) => a && a.title && Array.isArray(a.spec)).map((a) => `      <article><h3>${plain(a.kicker)}: ${plain(a.title)}</h3><p>${plain(a.lead)}</p>
-        <dl>${a.spec.map(([k, v]) => `<dt>${plain(k)}</dt><dd>${plain(v)}</dd>`).join('')}</dl></article>`).join('\n')}
-` : ''}${integrations.length ? `      <h2 class="landing-h2">Подключения</h2>
-${integrations.filter((r) => Array.isArray(r) && Array.isArray(r[1])).map(([g, list]) => `      <p><b>${plain(g)}:</b> ${list.map(plain).join(', ')}</p>`).join('\n')}
-` : ''}    </div>
-  </section>
   <section class="landing-section pre-seo">
     <div class="landing-inner">
       <h2 class="landing-h2">Частые вопросы</h2>

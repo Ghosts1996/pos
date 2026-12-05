@@ -5003,30 +5003,58 @@ function startFridayDemo() {
   const bonusWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'бонус' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'бонуса' : 'бонусов');
   const started = Date.now();
   const clock = () => { const d = new Date(); d.setHours(21, 0, 0, 0); d.setSeconds(d.getSeconds() + Math.floor((Date.now() - started) / 1000)); return d.toTimeString().slice(0, 5); };
-  // Гид из трёх шагов: шаг засчитывается по событиям демо-кассы.
-  const guide = (n) => {
-    const box = $('fri-guide');
-    if (!box) return;
-    box.querySelectorAll('li').forEach((li) => {
-      const k = Number(li.dataset.step);
-      li.classList.toggle('done', k < n || (n > 3 && k === 3));
-      li.classList.toggle('on', k === n);
+  // Одна витрина, три вкладки (касса, гость, владелец) и подсказка по шагам:
+  // шаг засчитывается по событиям демо-кассы.
+  const TIPS = {
+    1: 'Откройте стол 3, добавьте блюдо и нажмите «На кухню» — или закажите во вкладке «Приложение гостя».',
+    2: 'В кассе: стол 3 → «Закрыть стол» → «Оплатить». Чек разделится на два юрлица, продукты спишутся со склада.',
+    3: 'Откройте «Телефон владельца»: выручка и прибыль за день уже обновились.',
+    4: 'Готово. Попробуйте остальное: «Разделить», «Скидка», «Пересадить», меню ☰ — очередь заказов, кухня, брони, X-отчёт.',
+  };
+  let tab = 'kassa';
+  const tabBtn = (name) => showcase.querySelector(`[data-fri-tab="${name}"]`);
+  const ping = (name) => { if (name !== tab) tabBtn(name)?.classList.add('ping'); };
+  const showTab = (name) => {
+    tab = name;
+    showcase.querySelectorAll('[data-fri-tab]').forEach((b) => {
+      const on = b.dataset.friTab === name;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
+      if (on) b.classList.remove('ping');
     });
+    showcase.querySelectorAll('[data-fri-pane]').forEach((p) => { p.hidden = p.dataset.friPane !== name; });
+  };
+  showcase.querySelector('.fri-tabs')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fri-tab]');
+    if (b) showTab(b.dataset.friTab);
+  });
+  const guide = (n) => {
+    const tip = $('fri-tip');
+    if (!tip) return;
+    tip.classList.toggle('done', n > 3);
+    tip.innerHTML = `<span class="fri-tip-n">${n > 3 ? 'Все шаги пройдены' : `Шаг ${n} из 3`}</span><span class="fri-tip-t">${esc(TIPS[n])}</span>`;
+    tip.classList.remove('flash'); void tip.offsetWidth; tip.classList.add('flash');
   };
   let step = 1;
   const log = (text, kind = '') => {
+    if (/^Стол 3 (дозаказал|зовёт|оплатил)/.test(text)) ping('kassa');
     if (step === 1 && /^Стол 3/.test(text) && /поз\. →|дозаказал|принят в чек/.test(text)) { step = 2; guide(2); }
     else if (step === 2 && /^Стол 3: чек №/.test(text)) {
       step = 3; guide(3);
       setTimeout(() => {
         logRaw('Чек разделён по юрлицам: кухня — ООО, бар — ИП', 'ok');
         logRaw('Склад: продукты списаны по техкартам', 'ok');
-        document.querySelector('.fri-owner')?.classList.add('glow');
-        setTimeout(() => { step = 4; guide(4); document.querySelector('.fri-owner')?.classList.remove('glow'); }, 2600);
+        ping('owner');
       }, 200);
     }
+    if (/чек №|оплатил/.test(text)) ping('owner');
     logRaw(text, kind);
   };
+  const ownerSeen = () => {
+    if (step !== 3) return;
+    document.querySelector('.fri-owner')?.classList.add('glow');
+    setTimeout(() => { document.querySelector('.fri-owner')?.classList.remove('glow'); step = 4; guide(4); }, 2200);
+  };
+  showcase.querySelector('.fri-tabs')?.addEventListener('click', (e) => { if (e.target.closest('[data-fri-tab="owner"]')) ownerSeen(); });
   const logRaw = (text, kind = '') => {
     const el = $('fri-log');
     if (!el) return;
@@ -5759,7 +5787,7 @@ function screenLanding() {
             <label class="calc-field"><span>Касс на&nbsp;точке: <b id="calc-tills-v">2</b></span>
               <input type="range" id="calc-tills" min="1" max="15" step="1" value="2"></label>
             <label class="calc-field"><span>Платите сейчас за&nbsp;кассу, учёт и&nbsp;модули, ₽ в&nbsp;месяц за&nbsp;одну точку</span>
-              <input type="number" id="calc-current" min="0" step="100" value="6000" inputmode="numeric"></label>
+              <input type="number" id="calc-current" min="0" step="100" value="7500" inputmode="numeric" autocomplete="off"></label>
             <details class="calc-more">
               <summary>Учесть заказы через агрегаторы доставки</summary>
               <label class="calc-field"><span>Заказы через агрегаторы, ₽ в&nbsp;месяц: <b id="calc-delivery-v">0</b></span>
@@ -5835,19 +5863,23 @@ function screenLanding() {
       <div class="landing-inner">
         <div class="l-head l-head-row">
           <h2 class="landing-h2">Пятница, 21:00. Полная посадка</h2>
-          <p class="landing-h2-sub">Слева&nbsp;— касса официанта, те&nbsp;же экраны, что в&nbsp;приложении. Откройте стол, добавьте блюда,
-          отправьте на&nbsp;кухню и&nbsp;закройте счёт. Справа&nbsp;— телефон гостя за&nbsp;третьим столом и&nbsp;телефон владельца.</p>
+          <p class="landing-h2-sub">Три вкладки&nbsp;— три роли: касса официанта, приложение гостя за&nbsp;третьим столом и&nbsp;телефон владельца.
+          Всё связано: заказ гостя приходит в&nbsp;кассу, оплата&nbsp;— владельцу.</p>
         </div>
-        <ol class="fri-guide" id="fri-guide" aria-label="Три шага по демо">
-          <li class="on" data-step="1"><b>1</b><span>Откройте занятый стол №3, добавьте блюдо и&nbsp;нажмите «На&nbsp;кухню» (или закажите с&nbsp;телефона гостя)</span></li>
-          <li data-step="2"><b>2</b><span>«Закрыть стол» → «Оплатить»: чек разделится на&nbsp;два юрлица, продукты спишутся со&nbsp;склада</span></li>
-          <li data-step="3"><b>3</b><span>Посмотрите на&nbsp;телефон владельца: прибыль за&nbsp;день обновилась</span></li>
-        </ol>
-        <div class="fri">
-          <div class="kd-host loading" id="kassa-demo" aria-label="Демо-касса официанта: нажимайте кнопки">
-            <div class="kd-skel"><span></span></div>
+        <div class="fri-tabs" role="tablist" aria-label="Роли в демо">
+          <button type="button" role="tab" class="on" aria-selected="true" data-fri-tab="kassa"><b>1</b><span>Касса официанта</span><i class="fri-dot" aria-hidden="true"></i></button>
+          <button type="button" role="tab" aria-selected="false" data-fri-tab="guest"><b>2</b><span>Приложение гостя</span><i class="fri-dot" aria-hidden="true"></i></button>
+          <button type="button" role="tab" aria-selected="false" data-fri-tab="owner"><b>3</b><span>Телефон владельца</span><i class="fri-dot" aria-hidden="true"></i></button>
+        </div>
+        <p class="fri-tip" id="fri-tip" aria-live="polite"><span class="fri-tip-n">Шаг 1 из 3</span><span class="fri-tip-t">Откройте стол&nbsp;3, добавьте блюдо и&nbsp;нажмите «На&nbsp;кухню»&nbsp;— или закажите во&nbsp;вкладке «Приложение гостя».</span></p>
+        <div class="fri fri-one">
+          <div class="fri-pane" data-fri-pane="kassa">
+            <div class="kd-host loading" id="kassa-demo" aria-label="Демо-касса официанта: нажимайте кнопки">
+              <div class="kd-skel"><span></span></div>
+            </div>
           </div>
-          <div class="fri-side">
+          
+          <div class="fri-pane" data-fri-pane="guest" hidden>
             <div class="mock-phone fri-phone" id="fri-phone">
               <div class="mp-notch"></div>
               <div class="fg-top"><b>Стол 3</b><span>У&nbsp;вас <i id="fri-bonus-n">240</i> бонусов · кэшбэк 5&nbsp;%</span></div>
@@ -5873,6 +5905,8 @@ function screenLanding() {
               <div class="mp-bonus" id="fri-bonus"></div>
               <div class="fg-sheet" id="fri-sheet" hidden></div>
             </div>
+          </div>
+          <div class="fri-pane" data-fri-pane="owner" hidden>
             <div class="fri-owner">
               <div class="fri-owner-head"><span class="live-dot"></span>Телефон владельца · сегодня</div>
               <div class="fri-owner-sum" id="fri-rev">48 320 ₽</div>

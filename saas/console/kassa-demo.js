@@ -59,6 +59,10 @@ const CATS = [
   { id: 'coffee', n: 'Кофе и чай', icon: 'cup', img: 'latte' },
   { id: 'drinks', n: 'Напитки', icon: 'cup', img: 'lemonade' },
 ];
+// Выход порции — под названием блюда, как в меню гостя.
+const WEIGHT = { pasta: '320 г', burger: '350 г', ramen: '450 мл', khachapuri: '380 г', caesar: '280 г', fries: '150 г', sticks: '160 г',
+  greek: '250 г', cake: '150 г', fondant: '120 г', syrniki: '220 г', latte: '350 мл', cappuccino: '250 мл', tea: '500 мл',
+  lemonade: '400 мл', mors: '300 мл', cola: '330 мл' };
 const ITEMS = [
   ['pasta', 'hot', 'Паста карбонара', 690, 'carbonara', true], ['burger', 'hot', 'Бургер с говядиной', 610, 'burger', true],
   ['ramen', 'hot', 'Рамен', 590, 'ramen', true], ['khachapuri', 'hot', 'Хачапури по-аджарски', 560, 'khachapuri', true],
@@ -70,7 +74,7 @@ const ITEMS = [
   ['tea', 'coffee', 'Улун', 290, 'oolong', false],
   ['lemonade', 'drinks', 'Лимонад манго', 390, 'lemonade', false], ['mors', 'drinks', 'Морс клюквенный', 220, 'mors', false],
   ['cola', 'drinks', 'Кола', 180, 'cola', false],
-].map(([id, cat, n, p, img, kitchen]) => ({ id, cat, n, p, img, kitchen }));
+].map(([id, cat, n, p, img, kitchen]) => ({ id, cat, n, p, img, kitchen, w: WEIGHT[id] || '' }));
 const ITEM = new Map(ITEMS.map((i) => [i.id, i]));
 
 // Зал — расстановка как в анимациях инструкции (холст 336 × 340).
@@ -311,11 +315,13 @@ export function mountKassaDemo(root, hooks = {}) {
       const title = cat === 'all' ? 'Всё меню' : CATS.find((c) => c.id === cat).n;
       const n = unsent(t);
       return `<div class="gx-app">${status()}${bar({ title })}
-        <div class="kd-scroll" data-scroll style="top:86px"><div class="gx-tiles" style="gap:10px">${list.map((it) => {
+        <div class="kd-catbar">${[['all', 'Всё меню'], ...CATS.map((c) => [c.id, c.n])].map(([id, nm]) =>
+          `<span class="kd-catchip${id === cat ? ' on' : ''}"${a('catSwap', id)}>${esc(nm)}</span>`).join('')}</div>
+        <div class="kd-scroll" data-scroll style="top:134px"><div class="gx-tiles" style="gap:10px">${list.map((it) => {
           const q = (t.items.get(it.id) || 0);
           return `<div class="gx-card kd-item"${a('add', it.id)}>
             <img src="/demo-menu/${it.img}.jpg" alt="" loading="lazy">
-            <div><b>${esc(it.n)}</b>
+            <div class="kd-item-body"><b>${esc(it.n)}</b>${it.w ? `<span class="kd-item-w">${esc(it.w)}</span>` : ''}
             <div class="kd-item-row"><span class="gx-brass" style="font-size:12.5px;font-weight:600">${rub(it.p)}</span>
             <span style="display:flex;align-items:center;gap:6px">${q ? `<span class="gx-qty on">${q}</span>` : ''}<span class="kd-plus">${ic('plus', 15, 2.4)}</span></span></div></div></div>`;
         }).join('')}</div><div style="height:96px"></div></div>
@@ -531,6 +537,13 @@ export function mountKassaDemo(root, hooks = {}) {
     },
     confirmBooking(id) { tables.get(id).booking.confirmed = true; ev(`Бронь ${tables.get(id).n} подтверждена`); refresh(); toast('Бронь подтверждена — гость увидит это в приложении'); },
     cat(id) { push('items', { cat: id }); },
+    catSwap(id) {
+      const top = stack[stack.length - 1];
+      if (top.name !== 'items' || top.cat === id) return;
+      top.cat = id; refresh();
+      const c = root.querySelector('.kd-catchip.on'), row = c?.parentElement;
+      if (row) row.scrollLeft = Math.max(0, c.offsetLeft - (row.clientWidth - c.offsetWidth) / 2);
+    },
     add(itemId) {
       const t = tables.get(curTable());
       if (!t.open) startSession(t.id);

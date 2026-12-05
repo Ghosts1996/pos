@@ -272,7 +272,7 @@ check('пререндер главной: первый экран — та же 
   for (const part of ['class="landing-nav"', 'class="landing-hero-lede"', 'class="hero-trust"', 'id="f-landing-hero-cta"', 'class="hero-stage"', 'class="theme-toggle"', '<svg class="li"'])
     assert.ok(html.includes(part), `в пререндере нет ${part} — разметка первого экрана в console.js разошлась с prerender-landing.mjs`);
   assert.ok(!html.includes('${'), 'в пререндере остались невычисленные ${…}');
-  assert.ok(/Что умеет ZalPOS[\s\S]*feature-card/.test(html) && html.includes('Частые вопросы'), 'нет текста для поисковиков');
+  assert.ok(html.includes('Частые вопросы') && !html.includes('Что умеет ZalPOS'), 'нет текста для поисковиков (или вернулся дубль «Что умеет»)');
 });
 
 console.log(`blog: ${n} проверок, постов ${posts.length}`);
