@@ -609,7 +609,7 @@ function createVision(deps) {
       inbound: v.inboundToken ? { token: v.inboundToken, secretMask: v.inboundSecretMask || "****" } : null,
       legal: v.legal_accepted_at ? { acceptedAt: ms(v.legal_accepted_at), acceptedIp: v.legal_accepted_ip || "", acceptedUserId: v.legal_accepted_user_id || "" } : null,
       rules: cleanRules(v.rules), channels: cleanChannels(v.channels),
-      cameras: cleanVisionCameras(d.cameras), vendors: Object.entries(CAMERA_VENDORS).map(([id, x]) => ({ id, label: x.label })),
+      cameras: cleanVisionCameras(d.cameras), vendors: Object.entries(CAMERA_VENDORS).map(([id, x]) => ({ id, label: x.label, family: x.family, ...(x.app ? { app: x.app } : {}) })),
       lastInboundAt: ms(v.lastInboundAt) || 0,
     };
   }

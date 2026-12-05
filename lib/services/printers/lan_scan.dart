@@ -98,3 +98,100 @@ Future<List<String>> _subnetHosts() async {
         if (!own.contains('$s.$i')) '$s.$i',
   ];
 }
+
+/// Камера или регистратор, найденные в сети заведения.
+class LanCamera {
+  final String host;
+  final Set<int> ports;
+
+  /// Марка по открытым портам (id из kCameraVendors) или null — неизвестно.
+  final String? vendor;
+  const LanCamera(this.host, this.ports, this.vendor);
+
+  /// Подпись в списке найденного.
+  String get label => switch (vendor) {
+        'hikvision' => 'Похоже на Hikvision / HiWatch',
+        'dahua' => 'Похоже на Dahua / Imou / RVi',
+        'xmeye' => 'Похоже на XMeye / iCSee',
+        'tapo' => 'Похоже на TP-Link Tapo',
+        'reolink' => 'Похоже на Reolink',
+        _ => 'Камера или регистратор (RTSP / ONVIF)',
+      };
+}
+
+/// Порты, по которым узнаём камеры: RTSP 554 — почти у всех; служебные порты
+/// марок — Hikvision 8000, Dahua 37777, XMeye 34567, Tapo 2020 (ONVIF),
+/// Reolink 9000; ONVIF у многих китайских камер — 8899.
+const kCameraProbePorts = <int, String>{
+  554: 'rtsp',
+  8000: 'hikvision',
+  37777: 'dahua',
+  34567: 'xmeye',
+  2020: 'tapo',
+  9000: 'reolink',
+  8899: 'onvif',
+};
+
+/// Марка по открытым портам ([roles] — порт → роль, как в
+/// [kCameraProbePorts]). Порт 9000 слишком распространён: Reolink — только
+/// вместе с RTSP.
+String? guessCameraVendor(Set<int> ports, {Map<int, String> roles = kCameraProbePorts}) {
+  final open = {for (final p in ports) roles[p]};
+  if (open.contains('hikvision')) return 'hikvision';
+  if (open.contains('dahua')) return 'dahua';
+  if (open.contains('xmeye')) return 'xmeye';
+  if (open.contains('tapo')) return 'tapo';
+  if (open.contains('reolink') && open.contains('rtsp')) return 'reolink';
+  return null;
+}
+
+/// Похоже ли на камеру: открыт хотя бы один «камерный» порт (9000 — только с
+/// RTSP: этот порт держат и другие устройства).
+bool looksLikeCamera(Set<int> ports, {Map<int, String> roles = kCameraProbePorts}) {
+  final open = {for (final p in ports) roles[p]};
+  return open.any((r) => r != null && r != 'reolink') || (open.contains('reolink') && open.contains('rtsp'));
+}
+
+/// «Найти в сети» у камер: перебирает свои подсети /24 и проверяет порты
+/// [ports] (по умолчанию [kCameraProbePorts]; тест передаёт свои).
+Future<List<LanCamera>> scanLanCameras({
+  List<String>? hosts,
+  Map<int, String> ports = kCameraProbePorts,
+  Duration timeout = const Duration(milliseconds: 450),
+  int parallel = 96,
+}) async {
+  final targets = hosts ?? await _subnetHosts();
+  final jobs = [for (final h in targets) for (final p in ports.keys) (h, p)];
+  final open = <String, Set<int>>{};
+  var next = 0;
+  Future<void> worker() async {
+    while (next < jobs.length) {
+      final (host, port) = jobs[next++];
+      try {
+        final s = await Socket.connect(host, port, timeout: timeout);
+        s.destroy();
+        (open[host] ??= <int>{}).add(port);
+      } catch (_) {}
+    }
+  }
+
+  await Future.wait([for (var i = 0; i < parallel && i < jobs.length; i++) worker()]);
+  final hostsFound = open.keys.where((h) => looksLikeCamera(open[h]!, roles: ports)).toList()..sort(_byAddress);
+  return [for (final h in hostsFound) LanCamera(h, open[h]!, guessCameraVendor(open[h]!, roles: ports))];
+}
+
+/// Подсказка, если камеры не нашлись.
+String cameraNotFoundHint(({List<String> own, bool vpn}) net) {
+  final b = StringBuffer('Камеры и регистраторы в сети не найдены. ');
+  if (net.own.isEmpty) {
+    b.write('Эта касса не подключена к Wi-Fi или сети заведения — подключите её к тому же роутеру, что и регистратор. ');
+  } else {
+    final p = net.own.first.split('.');
+    b.write('Адрес этой кассы: ${net.own.first} — у регистратора адрес должен начинаться так же: ${p[0]}.${p[1]}.${p[2]}.… '
+        'Адрес регистратора виден в его меню на мониторе: «Настройки» → «Сеть». '
+        'Если регистратор в другой сети или камеры только в облаке — впишите адрес вручную или выберите облако. '
+        'Камеры Xiaomi, Aqara и другие облачные часто не видны в сети — выберите их марку: касса будет показывать точное время события. ');
+  }
+  if (net.vpn) b.write('На кассе включён VPN — выключите его на время поиска. ');
+  return b.toString().trim();
+}

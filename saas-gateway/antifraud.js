@@ -80,18 +80,59 @@ function classify(a, cfg = DEFAULTS) {
 // 2026-12-04T20:29:00, unix (секунды UTC), ru 04.12.2026 20:29:00, date
 // 2026-12-04, time 20:29:00.
 
-const CAMERA_VENDORS = {
-  hikvision: { label: "Hikvision, HiWatch, Ezviz и совместимые", port: 554,
-    pattern: "rtsp://{host}/Streaming/tracks/{channel}01?starttime={start:hik}&endtime={end:hik}" },
-  dahua: { label: "Dahua, RVi, Imou, Amcrest, Lorex и совместимые", port: 554,
-    pattern: "rtsp://{host}/cam/playback?channel={channel}&subtype=0&starttime={start:dahua}&endtime={end:dahua}" },
-  uniview: { label: "Uniview (UNV) и совместимые", port: 554,
-    pattern: "rtsp://{host}/c{channel}/b{start:unix}/e{end:unix}/replay/" },
-  macroscop: { label: "Macroscop (сервер видеонаблюдения)", port: 8080,
-    pattern: "http://{host}/mobile?channelid={channel}&mode=archive&starttime={start:ru}&isForward=true" },
-  template: { label: "Другая марка — свой шаблон ссылки", port: 0, pattern: "" },
-  timeonly: { label: "Без ссылки — показывать только время", port: 0, pattern: "" },
+// Семейства — у кого есть ссылка на запись по времени. Марки ниже
+// ссылаются на семейство (family) или показывают «только время» с
+// подсказкой, где смотреть архив (app). Касса держит тот же список
+// (kCameraVendors в lib/utils/camera_links.dart) — менять вместе.
+const CAMERA_FAMILIES = {
+  hikvision: { port: 554, pattern: "rtsp://{host}/Streaming/tracks/{channel}01?starttime={start:hik}&endtime={end:hik}" },
+  dahua: { port: 554, pattern: "rtsp://{host}/cam/playback?channel={channel}&subtype=0&starttime={start:dahua}&endtime={end:dahua}" },
+  uniview: { port: 554, pattern: "rtsp://{host}/c{channel}/b{start:unix}/e{end:unix}/replay/" },
+  macroscop: { port: 8080, pattern: "http://{host}/mobile?channelid={channel}&mode=archive&starttime={start:ru}&isForward=true" },
 };
+// [id, подпись, семейство (или timeonly), где смотреть архив]
+const CAMERA_BRANDS = [
+  ["hikvision", "Hikvision, HiWatch, HiLook, Ezviz (регистратор)", "hikvision"],
+  ["dahua", "Dahua, Imou, Amcrest, Lorex, EZ-IP, KBVision (регистратор)", "dahua"],
+  ["uniview", "Uniview (UNV) и совместимые", "uniview"],
+  ["macroscop", "Macroscop (сервер видеонаблюдения)", "macroscop"],
+  ["rvi", "RVi (регистратор на Dahua)", "dahua"],
+  ["ltv", "LTV (регистратор на Hikvision)", "hikvision"],
+  ["annke", "Annke (регистратор на Hikvision)", "hikvision"],
+  ["xiaomi", "Xiaomi, Mi, Yi, Imilab", "timeonly", "приложение Mi Home (Xiaomi Home)"],
+  ["aqara", "Aqara", "timeonly", "приложение Aqara Home"],
+  ["tapo", "TP-Link Tapo", "timeonly", "приложение Tapo"],
+  ["vigi", "TP-Link VIGI", "timeonly", "приложение или регистратор VIGI"],
+  ["reolink", "Reolink", "timeonly", "приложение Reolink"],
+  ["ezviz-cloud", "Ezviz (облако, без регистратора)", "timeonly", "приложение EZVIZ"],
+  ["imou-cloud", "Imou (облако, без регистратора)", "timeonly", "приложение Imou Life"],
+  ["xmeye", "XMeye, iCSee, NetSurveillance (Falcon Eye, Satvision и др.)", "timeonly", "приложение XMEye или iCSee"],
+  ["polyvision", "Polyvision", "timeonly", "программа регистратора Polyvision"],
+  ["optimus", "Optimus", "timeonly", "программа регистратора Optimus"],
+  ["novicam", "Novicam", "timeonly", "приложение или регистратор Novicam"],
+  ["tantos", "Tantos", "timeonly", "программа регистратора Tantos"],
+  ["space", "Space Technology", "timeonly", "программа регистратора"],
+  ["beward", "Beward", "timeonly", "программа Beward"],
+  ["tiandy", "Tiandy", "timeonly", "приложение или регистратор Tiandy"],
+  ["hanwha", "Hanwha Vision (Wisenet, Samsung)", "timeonly", "программа Wisenet"],
+  ["axis", "Axis", "timeonly", "программа видеонаблюдения"],
+  ["bosch", "Bosch", "timeonly", "программа видеонаблюдения"],
+  ["milesight", "Milesight", "timeonly", "регистратор или программа Milesight"],
+  ["vivotek", "Vivotek", "timeonly", "программа видеонаблюдения"],
+  ["trassir-local", "TRASSIR (свой сервер в заведении)", "timeonly", "клиент TRASSIR"],
+  ["devline", "Линия (DevLine)", "timeonly", "программа «Линия»"],
+  ["axxon", "Axxon / «Интеллект»", "timeonly", "клиент Axxon"],
+  ["domination", "Domination", "timeonly", "клиент Domination"],
+  ["rt-cloud", "Облако провайдера (Ростелеком, МТС, Билайн и др.)", "timeonly", "личный кабинет провайдера"],
+  ["eufy", "Eufy, Arlo, Ring и другие облачные камеры", "timeonly", "приложение камеры"],
+  ["onvif", "Любая камера с ONVIF", "timeonly", "программа регистратора"],
+  ["template", "Другая марка — свой шаблон ссылки", "template"],
+  ["timeonly", "Любая другая — показывать только время", "timeonly", "программа регистратора или приложение камеры"],
+];
+const CAMERA_VENDORS = Object.fromEntries(CAMERA_BRANDS.map(([id, label, family, app]) => [id, {
+  label, family, ...(app ? { app } : {}),
+  port: (CAMERA_FAMILIES[family] || {}).port || 0, pattern: (CAMERA_FAMILIES[family] || {}).pattern || "",
+}]));
 const FORMATS = ["hik", "dahua", "compact", "iso", "unix", "unixms", "ru", "date", "time"];
 // Запись «момента»: с 7 секунд до события (преролл) и две минуты после.
 const PREROLL_MS = 7000;
@@ -130,8 +171,8 @@ const HOST_RE = /^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/;
 /** Шаблон ссылки камеры: из марки, адреса и канала или свой. "" — только время. */
 function patternOf(c) {
   const v = CAMERA_VENDORS[c.vendor] || CAMERA_VENDORS.hikvision;
-  if (c.vendor === "timeonly") return "";
-  if (c.vendor === "template") return c.template || "";
+  if (v.family === "timeonly") return "";
+  if (v.family === "template") return c.template || "";
   const host = c.host.includes(":") || !v.port ? c.host : `${c.host}:${v.port}`;
   return v.pattern.replace("{host}", host).replace("{channel}", encodeURIComponent(c.channel));
 }
@@ -157,11 +198,16 @@ function cleanCameras(list) {
       // Метки — только известные; лишние {…} не пропускаем.
       const bad = (template.match(/\{[^}]*\}/g) || []).some((m) => !/^\{(start|end)(:(hik|dahua|compact|iso|unix|unixms|ru|date|time))?\}$/.test(m));
       if (bad) continue;
-    } else if (vendor !== "timeonly") {
+    } else {
+      // У марок «только время» адрес в сети не обязателен (для поиска и
+      // подсказки), у остальных без адреса ссылку не собрать.
+      const optional = CAMERA_VENDORS[vendor].family === "timeonly";
       const raw = String(c.host || "").trim();
-      if (/\s|\.\./.test(raw)) continue;
-      host = raw.replace(/^[a-z]+:\/\//i, "").replace(/^[^@]*@/, "").replace(/\/.*$/, "");
-      if (!HOST_RE.test(host)) continue;
+      if (/\s|\.\./.test(raw)) { if (optional) host = ""; else continue; }
+      else {
+        host = raw.replace(/^[a-z]+:\/\//i, "").replace(/^[^@]*@/, "").replace(/\/.*$/, "");
+        if (!HOST_RE.test(host)) { if (optional) host = ""; else continue; }
+      }
     }
     const channel = String(c.channel == null ? "1" : c.channel).trim().slice(0, 64);
     if (!/^[A-Za-z0-9{}-]{1,64}$/.test(channel)) continue;
@@ -263,7 +309,7 @@ function createAntifraud(deps) {
       discountPct: Math.max(5, Math.min(100, Math.round(num(d.discountPct) || DEFAULTS.discountPct))),
       payoutNoComment: d.payoutNoComment !== false,
       cameras: cleanCams(d.cameras),
-      vendors: Object.entries(CAMERA_VENDORS).map(([id, v]) => ({ id, label: v.label })),
+      vendors: Object.entries(CAMERA_VENDORS).map(([id, v]) => ({ id, label: v.label, family: v.family, ...(v.app ? { app: v.app } : {}) })),
     };
   }
 
@@ -390,4 +436,4 @@ function createAntifraud(deps) {
   return { handle, report, checkTenant, runAll, settingsOf };
 }
 
-module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, fillPattern, patternOf, CAMERA_VENDORS, alertText, DEFAULTS, PREROLL_MS, FORMATS };
+module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, fillPattern, patternOf, CAMERA_VENDORS, CAMERA_BRANDS, alertText, DEFAULTS, PREROLL_MS, FORMATS };

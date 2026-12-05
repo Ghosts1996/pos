@@ -11976,10 +11976,19 @@ function afSetupHtml(d) {
   </div>`;
 }
 
+// Подсказка под маркой камеры: есть ли ссылка на запись или только время.
+function visVendorHint(v) {
+  if (!v) return '';
+  if (v.family === 'template') return 'Впишите шаблон ссылки на запись из инструкции регистратора.';
+  if (v.family === 'timeonly') return `Ссылки на архив у этой марки нет — ZalPOS покажет точное время события, запись смотрят в: ${v.app || 'программе камеры'}. Адрес в сети — необязательно. Найти камеру в сети можно на кассе: Админ → «Камеры» → значок поиска.`;
+  return 'Касса и кабинет откроют запись нужного момента по ссылке. Адрес регистратора можно найти на кассе: Админ → «Камеры» → значок поиска.';
+}
+
 function afCamRow(c, k, vendors) {
   const v = c.vendor || 'hikvision';
   const list = vendors && vendors.length ? vendors : [{ id: 'hikvision', label: 'Hikvision' }, { id: 'dahua', label: 'Dahua' }, { id: 'template', label: 'Свой шаблон' }, { id: 'timeonly', label: 'Только время' }];
-  const noHost = v === 'template' || v === 'timeonly';
+  const fam = (list.find((x) => x.id === v) || {}).family || v;
+  const noHost = fam === 'template' || fam === 'timeonly';
   return `<div class="af-cam" data-af-row="${k}">
     <input data-f="name" maxlength="40" placeholder="Название" aria-label="Название камеры" value="${esc(c.name || '')}">
     <select data-f="vendor" aria-label="Марка">${list.map((x) => `<option value="${esc(x.id)}"${x.id === v ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
@@ -12119,7 +12128,8 @@ function visionBoxHtml(tenantId) {
       <div id="f-vis-manual"${['ivideon', 'trassir_cloud'].includes(st.prov || prov) ? ' hidden' : ''}>
         <label class="field"><span>Название</span><input id="f-vis-name" maxlength="40" placeholder="Касса 1"></label>
         <div id="f-vis-local"${(st.prov || prov) === 'local' ? '' : ' hidden'}>
-          <label class="field"><span>Марка регистратора</span><select id="f-vis-vendor">${(c.vendors || []).map((v) => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('')}</select></label>
+          <label class="field"><span>Марка камеры или регистратора</span><select id="f-vis-vendor">${(c.vendors || []).map((v) => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('')}</select></label>
+          <p class="small muted" id="f-vis-vendor-hint">${esc(visVendorHint((c.vendors || [])[0]))}</p>
           <label class="field"><span>Адрес регистратора в сети заведения</span><input id="f-vis-host" placeholder="192.168.1.64"></label>
           <label class="field"><span>Канал</span><input id="f-vis-channel" value="1"></label>
         </div>
@@ -12186,6 +12196,12 @@ function bindVisionBox(tenantId, redraw) {
   const add = document.querySelector('#f-vision-box details.vis-add');
   if (add) add.ontoggle = () => { st.open = add.open; };
   if ($('f-vis-legal')) $('f-vis-legal').onchange = (e) => { st.legal = e.target.checked; $('f-vis-save').disabled = !e.target.checked; };
+  if ($('f-vis-vendor') && $('f-vis-vendor-hint')) {
+    $('f-vis-vendor').onchange = (e) => {
+      const v = ((st.cfg || {}).vendors || []).find((x) => x.id === e.target.value);
+      $('f-vis-vendor-hint').textContent = visVendorHint(v);
+    };
+  }
   if ($('f-vis-find')) {
     $('f-vis-find').onclick = async () => {
       const provider = $('f-vis-prov').value;

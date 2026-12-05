@@ -57,6 +57,19 @@ const t = store.collection("tenants").doc(TID);
   ]);
   assert.deepEqual(cams.map((c) => c.name), ["Касса", "Зал", "Бар", "Сервер", "Своя", "Старая"]);
   assert.equal(cams[0].host, "192.168.1.64", "логин и пароль не храним");
+  // 05.12.2026: любые марки — Xiaomi и другие облачные «только время», адрес не обязателен;
+  // LTV — семейство Hikvision; список марок отдаётся кабинету с семейством и подсказкой.
+  const more = A.cleanCameras([
+    { name: "Кухня", vendor: "xiaomi" },
+    { name: "Вход", vendor: "tapo", host: "192.168.1.90" },
+    { name: "Склад", vendor: "ltv", host: "192.168.1.50", channel: 2 },
+    { name: "Без адреса", vendor: "ltv" },
+  ]);
+  assert.deepEqual(more.map((c) => [c.name, c.vendor, c.host || "", c.pattern ? "link" : "time"]), [
+    ["Кухня", "xiaomi", "", "time"], ["Вход", "tapo", "192.168.1.90", "time"], ["Склад", "ltv", "192.168.1.50", "link"]]);
+  assert.match(more[2].pattern, /^rtsp:\/\/192\.168\.1\.50:554\/Streaming\/tracks\/201/);
+  assert.ok(Object.keys(A.CAMERA_VENDORS).length >= 30, "больше 30 марок");
+  assert.equal(A.CAMERA_VENDORS.xiaomi.app, "приложение Mi Home (Xiaomi Home)");
   const at = Date.UTC(2026, 11, 4, 17, 30, 0); // 20:30 по Москве
   const link = (k) => A.cameraLink(cams[k], at, "Europe/Moscow");
   // Преролл: запись с 7 секунд до события (Vision AI), конец — через 2 минуты.

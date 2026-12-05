@@ -8,6 +8,7 @@ import '../../models/session_model.dart';
 import '../../models/table_model.dart';
 import '../../services/firestore_service.dart';
 import '../../services/gateway_api.dart';
+import '../../services/printers/lan_scan.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/camera_links.dart';
 import '../../utils/money.dart';
@@ -33,6 +34,9 @@ class CamerasScreen extends StatefulWidget {
   /// Запрос к серверу (тесты подменяют).
   static Future<Map<String, dynamic>> Function(String path, Map<String, dynamic> body) gatewayPost =
       (path, body) => GatewayApi.post(path, body);
+
+  /// «Найти в сети» — поиск камер в сети заведения (тесты подменяют).
+  static Future<List<LanCamera>> Function() lanScan = () => scanLanCameras();
 
   /// Открытые чеки для плашки под видео (тесты подменяют).
   static Stream<List<SessionModel>> Function() openChecks = () => FirestoreService().openChecksStream();
@@ -83,9 +87,9 @@ class _Cam {
         'name': name.trim().isEmpty ? 'Камера' : name.trim(),
         'provider': provider,
         if (!cloud) 'vendor': vendor,
-        if (!cloud && vendor != 'template' && vendor != 'timeonly') 'host': cleanCameraHost(host),
+        if (!cloud && !cameraVendor(vendor).isTemplate && cleanCameraHost(host).isNotEmpty) 'host': cleanCameraHost(host),
         'channel': channel.trim().isEmpty ? '1' : channel.trim(),
-        if (vendor == 'template' || cloud) 'template': template.trim(),
+        if (cameraVendor(vendor).isTemplate || cloud) 'template': template.trim(),
         if (cloud && cameraId.isNotEmpty) 'cameraId': cameraId,
         if (liveUrl.trim().isNotEmpty) 'liveUrl': liveUrl.trim(),
         if (bindKind.isNotEmpty) 'bind': {'kind': bindKind, 'id': bindId, 'name': bindName},
@@ -121,9 +125,11 @@ class _Cam {
     final parts = <String>[];
     if (cloud) {
       parts.add(const {'ivideon': 'Ivideon', 'trassir_cloud': 'TRASSIR', 'custom_cloud': 'Облако', 'webhook_only': 'Вебхук'}[provider] ?? provider);
-    } else if (vendor == 'timeonly') {
-      parts.add('Только время события');
-    } else if (vendor == 'template') {
+    } else if (cameraVendor(vendor).timeOnly) {
+      final v = cameraVendor(vendor);
+      parts.add(v.id == 'timeonly' ? 'Только время события' : '${v.label.split(',').first} · только время');
+      if (host.isNotEmpty) parts.add(host);
+    } else if (cameraVendor(vendor).isTemplate) {
       parts.add('Свой шаблон ссылки');
     } else {
       parts.add('${cameraVendor(vendor).label.split(',').first} · $host · канал $channel');
@@ -685,7 +691,9 @@ class _CameraSheetState extends State<_CameraSheet> {
   final _token = TextEditingController();
   final _address = TextEditingController();
   final _login = TextEditingController();
+  final _hostCtrl = TextEditingController();
   bool _busy = false;
+  bool _scanning = false;
   List<_Cam> _found = const [];
   final Set<int> _picked = {};
 
@@ -698,6 +706,7 @@ class _CameraSheetState extends State<_CameraSheet> {
     _auto = widget.isNew;
     _address.text = (widget.cfg['trassirAddress'] ?? '').toString();
     _login.text = (widget.cfg['trassirLogin'] ?? '').toString();
+    _hostCtrl.text = c.host;
   }
 
   @override
@@ -705,7 +714,71 @@ class _CameraSheetState extends State<_CameraSheet> {
     _token.dispose();
     _address.dispose();
     _login.dispose();
+    _hostCtrl.dispose();
     super.dispose();
+  }
+
+  /// «Найти в сети»: камеры и регистраторы в Wi-Fi/LAN кассы — как у
+  /// чекового принтера. Выбор подставляет адрес и марку (по портам).
+  Future<void> _findLan() async {
+    setState(() {
+      _scanning = true;
+      _problem = 'Ищем камеры и регистраторы в сети заведения — до 15 секунд…';
+    });
+    List<LanCamera> found;
+    try {
+      found = await CamerasScreen.lanScan();
+    } catch (_) {
+      found = const [];
+    }
+    if (!mounted) return;
+    setState(() {
+      _scanning = false;
+      _problem = null;
+    });
+    if (found.isEmpty) {
+      final hint = cameraNotFoundHint(await localNetworkInfo());
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Камеры не найдены'),
+          content: Text(hint),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
+        ),
+      );
+      return;
+    }
+    final chosen = await showModalBottomSheet<LanCamera>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(title: Text('Найдено в сети: ${found.length}'), subtitle: const Text('Выберите камеру или регистратор')),
+            for (final f in found)
+              ListTile(
+                leading: const Icon(Icons.videocam_outlined),
+                title: Text(f.host),
+                subtitle: Text(f.label),
+                onTap: () => Navigator.of(ctx).pop(f),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() {
+      c.host = chosen.host;
+      _hostCtrl.text = chosen.host;
+      final g = chosen.vendor;
+      // Марку меняем, только если найденное другого семейства (LTV и
+      // Hikvision — одно), иначе выбор человека остаётся.
+      if (g != null && (cameraVendor(c.vendor).family != cameraVendor(g).family || cameraVendor(g).timeOnly)) c.vendor = g;
+      if (c.channel.trim().isEmpty) c.channel = '1';
+      _problem = null;
+    });
   }
 
   Future<void> _discover() async {
@@ -813,7 +886,11 @@ class _CameraSheetState extends State<_CameraSheet> {
   @override
   Widget build(BuildContext context) {
     final cloudManual = c.provider != 'local';
-    final needsHost = !cloudManual && c.vendor != 'template' && c.vendor != 'timeonly';
+    final vend = cameraVendor(c.vendor);
+    final needsHost = !cloudManual && vend.needsHost;
+    // Адрес в сети: обязателен, если из него собирается ссылка; у марок
+    // «только время» — по желанию (найти камеру, подсказка), у шаблона — нет.
+    final showHost = !cloudManual && !vend.isTemplate;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: ListView(
@@ -903,6 +980,7 @@ class _CameraSheetState extends State<_CameraSheet> {
             if (!cloudManual) ...[
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
+                key: ValueKey('vendor-${c.vendor}'),
                 initialValue: cameraVendor(c.vendor).id,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Марка регистратора'),
@@ -913,20 +991,37 @@ class _CameraSheetState extends State<_CameraSheet> {
                 }),
               ),
             ],
-            if (needsHost) ...[
+            if (!cloudManual && vend.timeOnly) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Ссылки на архив у этой марки нет: касса покажет точное время события, '
+                'запись смотрят в: ${vend.app.isEmpty ? 'программе камеры' : vend.app}.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            if (showHost) ...[
               const SizedBox(height: 8),
               TextFormField(
-                initialValue: c.host,
+                controller: _hostCtrl,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Адрес регистратора в сети заведения',
+                decoration: InputDecoration(
+                  labelText: needsHost ? 'Адрес регистратора в сети заведения' : 'Адрес камеры в сети (необязательно)',
                   hintText: '192.168.1.64',
-                  helperText: 'Без логина и пароля; порт можно через двоеточие',
+                  helperText: 'Без логина и пароля; порт можно через двоеточие. Значок справа — найти в сети',
+                  helperMaxLines: 2,
+                  suffixIcon: IconButton(
+                    key: const ValueKey('cam-find-lan'),
+                    tooltip: 'Найти в сети',
+                    onPressed: _scanning ? null : _findLan,
+                    icon: _scanning
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.wifi_find),
+                  ),
                 ),
                 onChanged: (v) => c.host = v,
               ),
-              const SizedBox(height: 8),
-              TextFormField(
+              if (needsHost) const SizedBox(height: 8),
+              if (needsHost) TextFormField(
                 initialValue: c.channel,
                 decoration: const InputDecoration(labelText: 'Канал (номер камеры в регистраторе)', hintText: '1'),
                 onChanged: (v) => c.channel = v,

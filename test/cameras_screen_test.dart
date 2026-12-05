@@ -14,6 +14,7 @@ import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/screens/admin/cameras_screen.dart';
+import 'package:hookah_pos/services/printers/lan_scan.dart';
 import 'package:hookah_pos/utils/camera_links.dart';
 import 'package:hookah_pos/widgets/camera_live_view.dart';
 
@@ -196,6 +197,53 @@ void main() {
       expect(saved.length, 4);
       expect((saved[2] as Map)['cameraId'], '100-b:0');
       expect(find.text('Камер добавлено: 2'), findsOneWidget);
+    });
+    testWidgets('«Найти в сети»: выбрали найденный регистратор — адрес и марка подставились', (t) async {
+      legal = true;
+      CamerasScreen.lanScan = () async => const [
+            LanCamera('192.168.1.64', {554, 8000}, 'hikvision'),
+            LanCamera('192.168.1.80', {554, 37777}, 'dahua'),
+          ];
+      await pump(t, 412, 1);
+      await t.tap(find.text('Камера'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Вручную'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('cam-find-lan')));
+      await t.pumpAndSettle();
+      expect(find.text('Похоже на Dahua / Imou / RVi'), findsOneWidget);
+      await t.tap(find.text('192.168.1.80'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextFormField, 'Название'), 'Бар');
+      final save = find.widgetWithText(FilledButton, 'Сохранить');
+      await t.ensureVisible(save);
+      await t.tap(save);
+      await t.pumpAndSettle();
+      final cam = ((calls.lastWhere((c) => c['action'] == 'saveCameras')['cameras'] as List).last as Map);
+      expect([cam['host'], cam['vendor']], ['192.168.1.80', 'dahua']);
+    });
+
+    testWidgets('Xiaomi: только время, адрес не обязателен, подсказка где запись', (t) async {
+      legal = true;
+      await pump(t, 412, 1);
+      await t.tap(find.text('Камера'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Вручную'));
+      await t.pumpAndSettle();
+      await t.tap(find.text(cameraVendor('hikvision').label).last);
+      await t.pumpAndSettle();
+      await t.tap(find.text(cameraVendor('xiaomi').label).last);
+      await t.pumpAndSettle();
+      expect(find.textContaining('Mi Home'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Адрес камеры в сети (необязательно)'), findsOneWidget);
+      await t.enterText(find.widgetWithText(TextFormField, 'Название'), 'Кухня');
+      final save = find.widgetWithText(FilledButton, 'Сохранить');
+      await t.ensureVisible(save);
+      await t.tap(save);
+      await t.pumpAndSettle();
+      final cam = ((calls.lastWhere((c) => c['action'] == 'saveCameras')['cameras'] as List).last as Map);
+      expect(cam['vendor'], 'xiaomi');
+      expect(cam.containsKey('host'), isFalse);
     });
   });
 }
