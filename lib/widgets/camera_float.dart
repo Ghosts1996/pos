@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../utils/camera_links.dart';
 import 'camera_live_view.dart';
+import 'tapo_moment_view.dart';
 
 /// Окно камеры поверх кассы (только SaaS): можно двигать пальцем,
 /// растягивать за уголок, свернуть в кнопку, развернуть на весь экран и
@@ -68,6 +69,10 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
   Offset? _pos;
   double? _width;
   bool _appActive = true;
+  String? _tapoNote;
+
+  /// Событие с камеры Tapo без ссылки на запись — касса скачает момент сама.
+  bool get _tapoMoment => widget.at != null && isTapoCamera(widget.camera) && CameraFloat.playable(widget.camera, widget.at).liveUrl == widget.camera.liveUrl;
 
   @override
   void initState() {
@@ -209,25 +214,43 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
     return Offset(o.dx.clamp(4.0, maxX).toDouble(), o.dy.clamp(pad.top + 4, maxY).toDouble());
   }
 
-  Widget _video(VenueCamera cam, {required bool compact}) => Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 4 : 0, 0, compact ? 4 : 0, compact ? 4 : 0),
-        child: CameraLiveView(
+  Widget _video(VenueCamera cam, {required bool compact}) {
+    Widget live() => CameraLiveView(
           key: ValueKey('${cam.liveUrl}|${cam.remoteUrl}'),
           camera: cam,
           active: _appActive,
           compact: compact,
-        ),
-      );
+        );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(compact ? 4 : 0, 0, compact ? 4 : 0, compact ? 4 : 0),
+      child: _tapoMoment
+          ? TapoMomentView(
+              // Один и тот же виджет в окне и на весь экран — запись не качается заново.
+              key: _tapoKey,
+              camera: widget.camera,
+              at: widget.at!,
+              active: _appActive,
+              compact: compact,
+              live: live,
+              onNote: (s) {
+                if (mounted && s != _tapoNote) setState(() => _tapoNote = s);
+              },
+            )
+          : live(),
+    );
+  }
+
+  final _tapoKey = GlobalKey();
 
   Widget _header(VenueCamera cam, bool recording, {required bool full}) => SizedBox(
         height: 44,
         child: Row(children: [
           const SizedBox(width: 10),
-          Icon(recording ? Icons.history : Icons.videocam, color: AppColors.brass, size: 18),
+          Icon(recording || _tapoMoment ? Icons.history : Icons.videocam, color: AppColors.brass, size: 18),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              recording ? '${widget.camera.name} · запись' : widget.camera.name,
+              recording || _tapoMoment ? '${widget.camera.name} · запись' : widget.camera.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14),
@@ -261,7 +284,9 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            recording
+            _tapoMoment && _tapoNote != null
+                ? _tapoNote!
+                : recording
                 ? 'Запись с $_atText (за 7 с до события)'
                 : 'Событие $_atText · сейчас эфир. Запись этого момента — ${app.isEmpty ? 'в программе камеры или регистратора' : 'в: $app'}',
             maxLines: 2,

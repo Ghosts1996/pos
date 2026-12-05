@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/services/camera_onvif.dart';
+import 'package:hookah_pos/services/tapo/tapo_client.dart';
+import 'package:hookah_pos/services/tapo/tapo_recording.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/utils/camera_links.dart';
 import 'package:hookah_pos/widgets/camera_float.dart';
 import 'package:hookah_pos/widgets/camera_video.dart';
+import 'package:hookah_pos/widgets/tapo_moment_view.dart';
 
 // Окно камеры поверх кассы: видео RTSP внутри кассы, в сети заведения и
 // снаружи (мобильная связь), свернуть/развернуть/на весь экран/закрыть.
@@ -86,12 +90,10 @@ void main() {
       CameraFloat.show(
           ctx,
           const VenueCamera('Касса', '',
-              liveUrl: 'rtsp://192.168.0.154:554/stream1', liveKind: 'rtsp', remoteUrl: 'rtsp://kafe.keenetic.pro:5554/stream1', vendor: 'tapo'),
-          at: DateTime(2026, 12, 6, 0, 7, 42));
+              liveUrl: 'rtsp://192.168.0.154:554/stream1', liveKind: 'rtsp', remoteUrl: 'rtsp://kafe.keenetic.pro:5554/stream1', vendor: 'tapo'));
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('cam-float')), findsOneWidget);
       expect(played.first, 'rtsp://kafe.keenetic.pro:5554/stream1', reason: 'не в Wi-Fi заведения — сначала адрес снаружи');
-      expect(find.textContaining('приложение Tapo'), findsOneWidget);
       expect(find.text('Зал'), findsOneWidget, reason: 'касса под окном работает');
       expect(t.takeException(), isNull);
 
@@ -116,6 +118,113 @@ void main() {
       expect(CameraFloat.isOpen, isFalse);
     });
   }
+
+  group('Tapo: запись момента прямо из камеры', () {
+    final calls = <Map<String, Object>>[];
+    var wrong = false;
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      CameraSecrets.debugReset();
+      calls.clear();
+      wrong = false;
+      CameraVideo.supported = () => true;
+      CameraVideo.ownIps = () async => <String>['192.168.0.119'];
+      CameraVideo.debugPlayer = (url) => Text('эфир: $url', key: const ValueKey('fake-video'));
+      TapoMomentView.debugClipPlayer = (f) => Text('запись: ${f.path}', key: const ValueKey('fake-clip'));
+      TapoMomentView.debugFetch = ({required host, required password, required at, required now, onStatus}) async {
+        calls.add({'host': host, 'password': password, 'at': at});
+        onStatus?.call('Скачиваем запись из камеры…');
+        if (wrong) throw const TapoException('Неверный пароль аккаунта Tapo', code: -40209);
+        return TapoClip(File('moment.ts'), at.subtract(const Duration(seconds: 7)), 67);
+      };
+    });
+    tearDown(() {
+      CameraVideo.debugPlayer = null;
+      TapoMomentView.debugFetch = null;
+      TapoMomentView.debugClipPlayer = null;
+      CameraFloat.close();
+    });
+
+    const tapo = VenueCamera('Касса', '', liveUrl: 'rtsp://192.168.0.154:554/stream1', liveKind: 'rtsp', vendor: 'tapo');
+    final at = DateTime(2026, 12, 6, 0, 7, 42);
+
+    Future<void> open(WidgetTester t, double scale) async {
+      t.view.physicalSize = const Size(390, 820);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      late BuildContext ctx;
+      await t.pumpWidget(MaterialApp(
+        theme: ThemeData(fontFamily: 'Onest'),
+        home: MediaQuery(
+          data: MediaQueryData(size: const Size(390, 820), textScaler: TextScaler.linear(scale)),
+          child: Scaffold(body: Builder(builder: (c) {
+            ctx = c;
+            return const Center(child: Text('Зал'));
+          })),
+        ),
+      ));
+      CameraFloat.show(ctx, tapo, at: at);
+      await t.pumpAndSettle();
+    }
+
+    test('Tapo узнаётся по марке и по ссылке ONVIF', () {
+      expect(isTapoCamera(tapo), isTrue);
+      expect(isTapoCamera(const VenueCamera('A', '', liveUrl: 'rtsp://10.0.0.7:554/stream2')), isTrue);
+      expect(isTapoCamera(const VenueCamera('A', '', liveUrl: 'rtsp://10.0.0.7/Streaming/Channels/101')), isFalse);
+      expect(tapoHostOf(tapo), '192.168.0.154');
+      expect(tapoHostOf(const VenueCamera('A', '', liveUrl: 'rtsp://kafe.keenetic.pro:5554/stream1')), '');
+    });
+
+    for (final scale in [1.0, 1.6]) {
+      testWidgets('пароль один раз → запись момента в окне, «Эфир» и обратно — шрифт ×$scale', (t) async {
+        await open(t, scale);
+        expect(find.byKey(const ValueKey('tapo-pwd')), findsOneWidget, reason: 'пароля ещё нет');
+        expect(t.takeException(), isNull);
+        await t.enterText(find.byKey(const ValueKey('tapo-pwd')), 'cloudPass1');
+        await t.tap(find.byKey(const ValueKey('tapo-pwd-go')));
+        await t.pumpAndSettle();
+        expect(calls.single['host'], '192.168.0.154');
+        expect(calls.single['password'], 'cloudPass1');
+        expect(calls.single['at'], at);
+        expect(find.byKey(const ValueKey('fake-clip')), findsOneWidget);
+        expect(find.textContaining('Запись с 00:07:35'), findsOneWidget);
+        expect(await CameraSecrets.cloudOf('192.168.0.154'), 'cloudPass1', reason: 'запомнен на устройстве');
+
+        await t.tap(find.byKey(const ValueKey('tapo-to-live')));
+        await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
+        await t.tap(find.byKey(const ValueKey('tapo-to-moment')));
+        await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('fake-clip')), findsOneWidget);
+        expect(calls, hasLength(1), reason: 'запись не качается заново');
+
+        // На весь экран — та же запись, без повторного скачивания.
+        await t.tap(find.byKey(const ValueKey('cam-float-full')));
+        await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('fake-clip')), findsOneWidget);
+        expect(calls, hasLength(1));
+        expect(t.takeException(), isNull);
+      });
+    }
+
+    testWidgets('пароль запомнен — запись качается сразу; неверный — забывается', (t) async {
+      await CameraSecrets.save('192.168.0.154', user: 'cam', password: 'rtsp-pass');
+      await CameraSecrets.saveCloud('192.168.0.154', 'old');
+      wrong = true;
+      await open(t, 1);
+      expect(calls.single['password'], 'old');
+      expect(find.byKey(const ValueKey('tapo-error')), findsOneWidget);
+      expect(find.textContaining('Неверный пароль'), findsOneWidget);
+      expect(await CameraSecrets.cloudOf('192.168.0.154'), isNull);
+      expect((await CameraSecrets.of('192.168.0.154'))?['password'], 'rtsp-pass', reason: 'пароль эфира не тронут');
+      await t.tap(find.byKey(const ValueKey('tapo-retry')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tapo-pwd')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('tapo-live')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
+    });
+  });
 
   testWidgets('нет плеера на устройстве (Windows) — кнопка «Открыть в VLC»', (t) async {
     CameraVideo.supported = () => false;

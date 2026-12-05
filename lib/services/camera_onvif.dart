@@ -161,7 +161,34 @@ class CameraSecrets {
     final k = hostKey(hostOrUrl);
     if (k.isEmpty) return;
     final all = await _load();
-    all[k] = {'user': user, 'password': password, if (rtsp.isNotEmpty) 'rtsp': withoutUserInfo(rtsp)};
+    final cloud = all[k]?['cloud'] ?? '';
+    all[k] = {
+      'user': user,
+      'password': password,
+      if (rtsp.isNotEmpty) 'rtsp': withoutUserInfo(rtsp),
+      if (cloud.isNotEmpty) 'cloud': cloud,
+    };
+    await _store();
+  }
+
+  /// Пароль аккаунта Tapo — нужен, чтобы касса скачала запись момента с
+  /// карты памяти камеры. Хранится только на этом устройстве.
+  static Future<String?> cloudOf(String hostOrUrl) async {
+    final v = (await of(hostOrUrl))?['cloud'] ?? '';
+    return v.isEmpty ? null : v;
+  }
+
+  static Future<void> saveCloud(String hostOrUrl, String password) async {
+    final k = hostKey(hostOrUrl);
+    if (k.isEmpty) return;
+    final all = await _load();
+    final m = Map<String, String>.from(all[k] ?? const {});
+    if (password.isEmpty) {
+      m.remove('cloud');
+    } else {
+      m['cloud'] = password;
+    }
+    all[k] = m;
     await _store();
   }
 
