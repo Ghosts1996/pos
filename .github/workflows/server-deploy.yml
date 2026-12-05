@@ -58,6 +58,8 @@ jobs:
 
       - name: Зависимости
         run: |
+          # pdfinfo/pdftoppm — проверка PDF тейбл-тентов (test.table-tents.mjs).
+          if ! command -v pdfinfo >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; fi
           (cd saas-gateway && npm ci --no-audit --no-fund)
           (cd saas/test && npm ci --no-audit --no-fund)
           jar=~/.cache/firebase/emulators/cloud-firestore-emulator-v1.19.8.jar
