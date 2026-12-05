@@ -16,7 +16,7 @@ import { build, readPosts, markdown, readGuide, readFaq, guideArticles, changedU
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAAS = path.resolve(HERE, '..');
 const TAGS = new Set(['Выбор системы', 'Сравнения', 'Законы и кассы', 'Финансы', 'Склад и меню', 'Персонал',
-  'Гости и маркетинг', 'Открытие заведения', 'Работа в ZalPOS', 'Кальянные', 'Сезон и праздники']);
+  'Гости и маркетинг', 'Открытие заведения', 'Работа в ZalPOS', 'Лаунж-бары', 'Сезон и праздники']);
 const FIRST_DAY = '2026-10-10';
 
 let n = 0;

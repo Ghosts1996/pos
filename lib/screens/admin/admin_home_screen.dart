@@ -20,6 +20,7 @@ import 'signals_settings_screen.dart';
 import 'ai_settings_screen.dart';
 import 'ai_insights_screen.dart';
 import 'activity_log_screen.dart';
+import 'cameras_screen.dart';
 import 'stories_editor_screen.dart';
 import 'reviews_screen.dart';
 import 'table_qr_screen.dart';
@@ -80,6 +81,8 @@ class AdminHomeScreen extends StatelessWidget {
       'Искусственный интеллект': [
         _AdminTile('ИИ-разборы', hint: 'Советы по продажам и смене', Icons.insights, (ctx) => const AiInsightsScreen(), needs: _Needs.ai),
         _AdminTile('Активность и журнал', hint: 'Кто и что менял', Icons.fact_check, (ctx) => const ActivityLogScreen()),
+        if (kSaasMode)
+          _AdminTile('Камеры', hint: 'Запись с камер в журнале', Icons.videocam_outlined, (ctx) => CamerasScreen(employee: employee)),
         _AdminTile('Настройки ИИ', hint: 'Ключ и помощники', Icons.auto_awesome, (ctx) => const AiSettingsScreen(), needs: _Needs.ai),
       ],
       'Настройки': [

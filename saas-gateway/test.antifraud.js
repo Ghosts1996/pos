@@ -13,7 +13,7 @@ const TID = "t1";
 const store = createLocalDb({ admin });
 let clock = Date.UTC(2026, 11, 4, 18); // 4 декабря, 21:00 по Москве
 const sent = [];
-const roles = { [`${TID}_owner`]: "owner", [`${TID}_mgr`]: "manager" };
+const roles = { [`${TID}_owner`]: "owner", [`${TID}_mgr`]: "manager", [`${TID}_kassa`]: "employee" };
 const af = A.createAntifraud({
   db: () => store, admin, now: () => clock, HttpError,
   verifyAuth: async (req) => ({ uid: req.uid }), parseJsonBody: async (req) => req.body || {},
@@ -114,6 +114,29 @@ const t = store.collection("tenants").doc(TID);
   await log("refund", "olga", { amount: 900, createdAt: ts(clock - min) });
   assert.equal(await af.checkTenant(TID, { venue: "Кафе" }), 1);
   assert.match(sent[1], /Возврат чека/);
+  // Камеры с кассы (Админ → «Камеры»): касса — устройство-сотрудник.
+  r = await call("kassa", { action: "cameras" });
+  assert.equal(r.code, 200);
+  assert.equal(r.body.cameras[0].name, "Касса");
+  assert.ok(r.body.vendors.some((v) => v.id === "dahua"));
+  assert.equal(r.body.incidents, undefined, "касса не видит сводку по людям");
+  r = await call("kassa", { action: "summary" });
+  assert.equal(r.code, 403, "сводка — только владельцу и администратору");
+  r = await call("kassa", { action: "saveCameras", employeeName: "Анна", cameras: [
+    { name: "Бар", vendor: "dahua", host: "admin:secret@192.168.1.70", channel: "2" },
+    { name: "Вход", vendor: "timeonly" },
+  ] });
+  assert.equal(r.code, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.cameras.map((c) => c.name), ["Бар", "Вход"]);
+  assert.equal(r.body.cameras[0].host, "192.168.1.70", "логин и пароль из адреса не сохраняем");
+  assert.deepEqual((await t.collection("meta").doc("cameras").get()).data().cameras[1], { name: "Вход", pattern: "" });
+  const logged = (await t.collection("auditLog").where("action", "==", "cameras_changed").get()).docs.map((d) => d.data());
+  assert.equal(logged.length, 1, "изменение камер — в журнал действий");
+  assert.equal(logged[0].employeeName, "Анна");
+  r = await call("kassa", { action: "saveCameras", cameras: [{ name: "X", vendor: "template", template: "rtsp://1.2.3.4/{cmd}" }] });
+  assert.equal(r.code, 400, "непонятный шаблон — не сохраняем молча");
+  r = await call("stranger", { action: "cameras" });
+  assert.equal(r.code, 403, "чужой — нет");
   console.log("antifraud: все проверки прошли");
   process.exit(0);
 })().catch((e) => { console.error("FAIL antifraud", e); process.exit(1); });

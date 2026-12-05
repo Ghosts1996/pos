@@ -567,8 +567,8 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
       if (kSaasMode && profile.showTobaccoShelf)
         _item(
           icon: Icons.local_fire_department_outlined,
-          title: 'Табак и миксы',
-          subtitle: 'Полка табака по фото, подбор микса под гостя',
+          title: 'Полка миксов',
+          subtitle: 'Полка по фото, подбор микса под гостя',
           tint: stockTint,
           onTap: () => _go(const TobaccoShelfScreen()),
         ),

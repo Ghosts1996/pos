@@ -273,6 +273,7 @@ class _AuditTabState extends State<_AuditTab> {
     'staff_shift_cancelled': 'Смена отменена',
     'pay_terms_changed': 'Изменены условия оплаты',
     'pin_bruteforce': 'Подбор PIN-кода: много неверных подряд',
+    'cameras_changed': 'Изменён список камер',
   };
 
   static String _title(Object? action) {

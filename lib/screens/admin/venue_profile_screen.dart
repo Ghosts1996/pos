@@ -270,7 +270,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
               contentPadding: EdgeInsets.zero,
               value: _hookah,
               onChanged: (v) => setState(() => _hookah = v),
-              title: const Text('Заведение с кальянами'),
+              title: Text(kSaasMode ? 'Лаунж-зона: вызов мастера и таймеры' : 'Заведение с кальянами'),
               subtitle: Text(_hookah
                   ? 'У гостя за столом есть кнопки «Позвать кальянщика», «Поменять угли» и '
                       '«Перезабивка», на кассе — перезабивка и напоминания про угли.'
@@ -285,7 +285,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 contentPadding: EdgeInsets.zero,
                 value: _tobaccoShelf,
                 onChanged: (v) => setState(() => _tobaccoShelf = v),
-                title: const Text('Табак и миксы'),
+                title: const Text('Полка миксов'),
                 subtitle: Text(
                   'Раздел в меню персонала: банки на полке по фото и подбор миксов из того, что есть. '
                   'Выключите — раздела не будет в меню кассы.',

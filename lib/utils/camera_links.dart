@@ -65,3 +65,63 @@ String cameraRecordUrl(String pattern, DateTime at) {
     return cameraTime(t, _formats.contains(fmt) ? fmt : 'compact');
   });
 }
+
+/// Марки регистраторов — те же, что на сервере (saas-gateway/antifraud.js
+/// CAMERA_VENDORS): шаблон ссылки собирается из адреса и канала.
+class CameraVendor {
+  final String id;
+  final String label;
+  final int port;
+  final String pattern;
+  const CameraVendor(this.id, this.label, this.port, this.pattern);
+}
+
+const kCameraVendors = <CameraVendor>[
+  CameraVendor('hikvision', 'Hikvision, HiWatch, Ezviz и совместимые', 554,
+      'rtsp://{host}/Streaming/tracks/{channel}01?starttime={start:hik}&endtime={end:hik}'),
+  CameraVendor('dahua', 'Dahua, RVi, Imou, Amcrest, Lorex и совместимые', 554,
+      'rtsp://{host}/cam/playback?channel={channel}&subtype=0&starttime={start:dahua}&endtime={end:dahua}'),
+  CameraVendor('uniview', 'Uniview (UNV) и совместимые', 554, 'rtsp://{host}/c{channel}/b{start:unix}/e{end:unix}/replay/'),
+  CameraVendor('macroscop', 'Macroscop (сервер видеонаблюдения)', 8080,
+      'http://{host}/mobile?channelid={channel}&mode=archive&starttime={start:ru}&isForward=true'),
+  CameraVendor('template', 'Другая марка — свой шаблон ссылки', 0, ''),
+  CameraVendor('timeonly', 'Без ссылки — показывать только время', 0, ''),
+];
+
+CameraVendor cameraVendor(String id) => kCameraVendors.firstWhere((v) => v.id == id, orElse: () => kCameraVendors.first);
+
+/// Адрес регистратора без схемы, логина/пароля и пути: «admin:1@192.168.1.64/x» → «192.168.1.64».
+String cleanCameraHost(String raw) => raw
+    .trim()
+    .replaceFirst(RegExp(r'^[a-z]+://', caseSensitive: false), '')
+    .replaceFirst(RegExp(r'^[^@]*@'), '')
+    .replaceFirst(RegExp(r'/.*$'), '');
+
+/// Шаблон ссылки камеры — как patternOf на сервере. '' — только время.
+String cameraPattern({required String vendor, String host = '', String channel = '1', String template = ''}) {
+  if (vendor == 'timeonly') return '';
+  if (vendor == 'template') return template.trim();
+  final v = cameraVendor(vendor);
+  final h = cleanCameraHost(host);
+  final withPort = h.contains(':') || v.port == 0 ? h : '$h:${v.port}';
+  return v.pattern.replaceFirst('{host}', withPort).replaceFirst('{channel}', Uri.encodeComponent(channel.trim().isEmpty ? '1' : channel.trim()));
+}
+
+/// Что не так с камерой (как cleanCameras на сервере); null — всё хорошо.
+String? cameraProblem({required String vendor, String host = '', String channel = '1', String template = ''}) {
+  if (vendor == 'template') {
+    final t = template.trim();
+    if (!RegExp(r'^(rtsp|rtsps|http|https)://[^\s@/]+', caseSensitive: false).hasMatch(t) || RegExp(r'''[\s@<>"']''').hasMatch(t)) {
+      return 'Шаблон начинается с rtsp://, http:// или https:// и без логина и пароля';
+    }
+    final bad = RegExp(r'\{[^}]*\}').allMatches(t).map((m) => m[0]!).where(
+        (m) => !RegExp(r'^\{(start|end)(:(hik|dahua|compact|iso|unix|ru|date|time))?\}$').hasMatch(m));
+    if (bad.isNotEmpty) return 'Непонятная метка ${bad.first} — можно {start:формат} и {end:формат}';
+    return null;
+  }
+  if (vendor == 'timeonly') return null;
+  final h = cleanCameraHost(host);
+  if (h.isEmpty || !RegExp(r'^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$').hasMatch(h)) return 'Впишите адрес регистратора, например 192.168.1.64';
+  if (!RegExp(r'^[A-Za-z0-9{}-]{1,64}$').hasMatch(channel.trim().isEmpty ? '1' : channel.trim())) return 'Канал — число или код канала';
+  return null;
+}

@@ -245,7 +245,7 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Табак и миксы'),
+        title: const Text('Полка миксов'),
         actions: [IconButton(tooltip: 'Новинки вкусов', icon: const Icon(Icons.new_releases_outlined), onPressed: _fresh)],
       ),
       body: StreamBuilder<List<TobaccoCan>>(

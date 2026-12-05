@@ -204,7 +204,7 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
                     contentPadding: EdgeInsets.zero,
                     value: _excludeTobacco,
                     onChanged: _setExcludeTobacco,
-                    title: const Text('Без скидок и бонусов на кальяны'),
+                    title: Text(kSaasMode ? 'Без скидок и бонусов на позиции 18+' : 'Без скидок и бонусов на кальяны'),
                     subtitle: Text(
                       _excludeTobacco
                           ? 'Кальяны и табак не получают скидку по картам и акциям, на них не '

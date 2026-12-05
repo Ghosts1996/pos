@@ -315,8 +315,30 @@ function createAntifraud(deps) {
     const body = await parseJsonBody(req);
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw new HttpError(400, "Не указано заведение");
-    await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
     const action = String(body.action || "summary");
+    // Камеры правят и с кассы (Админ → «Камеры», вход в админку — по PIN
+    // администратора): касса — устройство-сотрудник. Только список камер,
+    // без сводки по людям; каждое изменение — в журнал действий.
+    if (action === "cameras" || action === "saveCameras") {
+      await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager", "employee"]);
+      if (action === "saveCameras") {
+        if (!Array.isArray(body.cameras)) throw new HttpError(400, "Нет списка камер");
+        const cams = cleanCameras(body.cameras);
+        if (cams.length < Math.min(body.cameras.length, 32)) {
+          throw new HttpError(400, "Камера не сохранена: проверьте адрес (без логина и пароля), канал или шаблон ссылки");
+        }
+        await cfgRef(tid).set({ cameras: cams }, { merge: true });
+        await tenant(tid).collection("meta").doc("cameras").set({ cameras: cams.map((c) => ({ name: c.name, pattern: c.pattern })) });
+        const who = String(body.employeeName || "").replace(/[<>"]/g, "").trim().slice(0, 40) || "Касса";
+        await tenant(tid).collection("auditLog").add({
+          action: "cameras_changed", employeeName: who, sessionId: "", tableName: "", amount: 0,
+          details: { count: cams.length, names: cams.map((c) => c.name).slice(0, 32) }, createdAt: Timestamp.fromMillis(now()),
+        });
+      }
+      const cfg = await settingsOf(tid);
+      return sendJson(res, 200, { cameras: cfg.cameras, vendors: cfg.vendors });
+    }
+    await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
     if (action === "settings") {
       const s = body.settings || {};
       await cfgRef(tid).set({
