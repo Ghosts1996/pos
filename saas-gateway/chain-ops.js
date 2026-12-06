@@ -41,7 +41,7 @@ function remapItem(data, map) {
 }
 
 function createChainOps(deps) {
-  const { db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole } = deps;
+  const { db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole, requireTenantRole = null } = deps;
   const tenant = (tid) => db().collection("tenants").doc(tid);
   const ts = () => admin.firestore.FieldValue.serverTimestamp();
   const inc = (n) => admin.firestore.FieldValue.increment(n);
@@ -192,9 +192,26 @@ function createChainOps(deps) {
   async function handle(req, res) {
     const decoded = await verifyAuth(req);
     const body = await parseJsonBody(req);
-    const chainId = typeof body.chainId === "string" ? body.chainId.trim() : "";
-    if (!ID_RE.test(chainId)) throw new HttpError(400, "Не указана сеть");
-    await requireChainRole(chainId, decoded.uid, ["owner", "admin"]);
+    let chainId = typeof body.chainId === "string" ? body.chainId.trim() : "";
+    const action = String(body.action || "points");
+    // Касса точки (сотрудник или устройство): только свой склад и только
+    // отправка со своей точки. Сеть берём из самой точки, а не из запроса.
+    let pointOnly = null;
+    const tidIn = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
+    if (ID_RE.test(tidIn) && requireTenantRole && ["points", "stock", "transfer"].includes(action)) {
+      const own = (await tenant(tidIn).get()).data() || {};
+      if (own.chainId && (!chainId || chainId === own.chainId)) {
+        let chainOk = true;
+        try { await requireChainRole(own.chainId, decoded.uid, ["owner", "admin"]); } catch { chainOk = false; }
+        if (!chainOk) {
+          await requireTenantRole(tidIn, decoded.uid, ["owner", "admin", "manager", "employee"]);
+          pointOnly = tidIn;
+        }
+        chainId = own.chainId;
+      }
+    }
+    if (!ID_RE.test(chainId)) throw new HttpError(400, "Это заведение не в сети — перемещать некуда");
+    if (!pointOnly) await requireChainRole(chainId, decoded.uid, ["owner", "admin"]);
     const points = await pointsOf(chainId);
     const own = new Set(points.map((p) => p.id));
     const pick = (v) => {
@@ -202,7 +219,8 @@ function createChainOps(deps) {
       if (!ID_RE.test(id) || !own.has(id)) throw new HttpError(403, "Эта точка не из вашей сети");
       return id;
     };
-    const action = String(body.action || "points");
+    if (pointOnly && action === "stock" && body.tenantId !== pointOnly) throw new HttpError(403, "Склад другой точки смотрит владелец сети");
+    if (pointOnly && action === "transfer" && body.from !== pointOnly) throw new HttpError(403, "С кассы можно отправлять только со своего склада");
     if (action === "points") return sendJson(res, 200, { points });
     if (action === "stock") {
       const tid = pick(body.tenantId);

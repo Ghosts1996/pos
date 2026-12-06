@@ -12,6 +12,7 @@ const ops = createChainOps({
   db: () => store, admin, HttpError,
   verifyAuth: async (req) => ({ uid: req.uid }), parseJsonBody: async (req) => req.body || {},
   sendJson: (res, code, obj) => { res.code = code; res.body = obj; },
+  requireTenantRole: async (tid, uid, r) => { if (!r.includes(({ a_kassa: "employee" })[`${tid}_${uid}`])) throw new HttpError(403, "Недостаточно прав"); },
   requireChainRole: async (cid, uid, r) => { if (!r.includes(chainRoles[`${cid}_${uid}`])) throw new HttpError(403, "Недостаточно прав"); },
 });
 const call = async (uid, body) => {
@@ -68,5 +69,16 @@ const T = (t) => store.collection("tenants").doc(t);
   assert.equal(movA[0].type, "transfer"); assert.equal(movA[0].delta, -5);
   assert.equal(movB[0].delta, 5); assert.equal(movB[0].unitCost, 80);
   assert.ok(/Центр/.test(movB[0].reason));
+  // Касса точки: только свой склад и отправка со своей точки; меню — нельзя.
+  const kp = await call("kassa", { tenantId: "a", action: "points" });
+  assert.equal(kp.code, 200); assert.equal(kp.body.points.length, 2);
+  assert.equal((await call("kassa", { tenantId: "a", action: "stock" })).code, 200);
+  assert.equal((await call("kassa", { tenantId: "b", action: "stock" })).code, 403, "чужая касса");
+  assert.equal((await call("kassa", { tenantId: "a", action: "menuSync", chainId: "ch1", from: "a", to: ["b"] })).code, 403);
+  assert.equal((await call("kassa", { tenantId: "a", action: "transfer", from: "b", to: "a", lines: [{ itemId: "m2", qty: 1 }] })).code, 403);
+  assert.equal((await call("kassa", { tenantId: "a", chainId: "ch2", action: "points" })).code, 403, "чужая сеть в запросе");
+  const kt = await call("kassa", { tenantId: "a", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: 1 }] });
+  assert.equal(kt.code, 200, JSON.stringify(kt.body));
+  assert.equal((await T("a").collection("inventoryItems").doc("milk").get()).data().quantity, 14);
   console.log("chain-ops: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

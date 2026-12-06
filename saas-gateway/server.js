@@ -11428,7 +11428,7 @@ const accountingMail = createAccountingMail({
 const finance = createFinance({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 // Бухгалтерия: план счетов, проводки из данных кассы, ОСВ, баланс, P&L, деньги (ledger.js).
 const ledger = createLedger({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, requireChainRole, finance });
-const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole });
+const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole, requireTenantRole });
 // Коннекторы: отели (PMS), СКУД, бюджетирование, бухгалтерия, CRM, Albato/ApiX-Drive (connectors.js).
 // eslint-disable-next-line no-var
 var connectors = createConnectors({

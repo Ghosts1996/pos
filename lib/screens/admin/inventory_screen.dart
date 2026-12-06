@@ -9,6 +9,8 @@ import '../../theme/app_colors.dart';
 import 'inventory_item_detail_screen.dart';
 import 'inventory_count_screen.dart';
 import 'recipes_tab.dart';
+import 'chain_transfer_screen.dart';
+import '../../services/app_scope.dart';
 import 'processing_screen.dart';
 import 'invoice_photo_screen.dart';
 import '../../widgets/expiring_stock_banner.dart';
@@ -73,6 +75,12 @@ class InventoryScreen extends StatelessWidget {
                 tooltip: 'Накладная по фото',
                 icon: const Icon(Icons.document_scanner_outlined),
                 onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => InvoicePhotoScreen(employee: employee))),
+              ),
+            if (kSaasMode && AppScope.chainId != null)
+              IconButton(
+                tooltip: 'Перемещение в другую точку сети',
+                icon: const Icon(Icons.swap_horiz),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChainTransferScreen(employee: employee))),
               ),
             if (kSaasMode)
               IconButton(
