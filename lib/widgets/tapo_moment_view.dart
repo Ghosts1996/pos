@@ -217,13 +217,52 @@ class _TapoMomentViewState extends State<TapoMomentView> {
       return;
     }
     final info = report == null ? '' : '\n${report.summary}';
-    final c = VideoPlayerController.file(file);
-    try {
-      await c.initialize().timeout(const Duration(seconds: 15));
-      await c.setVolume(0);
-    } catch (e) {
-      await c.dispose();
-      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер её не открыл. Откройте в другом плеере (VLC) или скачайте другим способом.$info', clip: true);
+    // Размер кадра плеер иногда узнаёт только после первых кадров —
+    // запускаем и ждём картинку; нет — пробуем исходный файл.
+    VideoPlayerController? c, spare;
+    var opened = false;
+    for (final f in {file, clip.file}) {
+      final x = VideoPlayerController.file(f);
+      try {
+        await x.initialize().timeout(const Duration(seconds: 15));
+        await x.setVolume(0);
+        opened = true;
+      } catch (_) {
+        await x.dispose();
+        continue;
+      }
+      if (x.value.size.isEmpty) {
+        try {
+          await x.play();
+          for (var i = 0; i < 30 && x.value.size.isEmpty && !x.value.hasError; i++) {
+            await Future.delayed(const Duration(milliseconds: 250));
+          }
+          await x.pause();
+        } catch (_) {}
+      }
+      if (!x.value.size.isEmpty) {
+        c = x;
+        break;
+      }
+      // Без размера кадра — запасной: часть плееров узнаёт его, только
+      // когда видео уже на экране.
+      if (spare == null) {
+        spare = x;
+      } else {
+        await x.dispose();
+      }
+    }
+    if (c != null && spare != null) {
+      await spare.dispose();
+    }
+    c ??= spare;
+    final noSize = c != null && c.value.size.isEmpty;
+    if (c == null) {
+      _fail(
+          opened
+              ? 'Запись скачана (${_mb(clip.bytes)}), но встроенный плеер не нашёл в ней картинку. Откройте в другом плеере (VLC) или скачайте другим способом.$info'
+              : 'Запись скачана (${_mb(clip.bytes)}), но встроенный плеер её не открыл. Откройте в другом плеере (VLC) или скачайте другим способом.$info',
+          clip: true);
       return;
     }
     if (c.value.duration < const Duration(seconds: 1) && clip.bytes < 64 << 10) {
@@ -231,31 +270,35 @@ class _TapoMomentViewState extends State<TapoMomentView> {
       _fail('Камера прислала почти пустую запись (${_mb(clip.bytes)}). Скачайте другим способом.', clip: true);
       return;
     }
-    if (c.value.size.isEmpty) {
-      await c.dispose();
-      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер не нашёл в ней картинку. Откройте в другом плеере (VLC) или скачайте другим способом.$info',
-          clip: true);
-      return;
+    final ctl = c;
+    if (noSize) {
+      // Показываем как есть; через 10 с без картинки — понятная причина.
+      Timer(const Duration(seconds: 10), () {
+        if (mounted && _c == ctl && _st == _St.playing && ctl.value.size.isEmpty) {
+          _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер не нашёл в ней картинку. Откройте в другом плеере (VLC) или скачайте другим способом.$info',
+              clip: true);
+        }
+      });
     }
-    c.addListener(() {
-      final v = c.value;
-      if (v.hasError && mounted && _c == c && _st == _St.playing) {
+    ctl.addListener(() {
+      final v = ctl.value;
+      if (v.hasError && mounted && _c == ctl && _st == _St.playing) {
         _fail('Встроенный плеер не смог показать запись (${_mb(clip.bytes)}). Откройте в другом плеере (VLC).$info', clip: true);
       }
     });
     if (!mounted) {
-      await c.dispose();
+      await ctl.dispose();
       return;
     }
     final old = _c;
     setState(() {
-      _c = c;
+      _c = ctl;
       _st = _St.playing;
     });
     await old?.dispose();
     try {
-      await c.seekTo(Duration.zero);
-      if (widget.active) await c.play();
+      await ctl.seekTo(Duration.zero);
+      if (widget.active) await ctl.play();
     } catch (_) {}
     _note(_clipNote);
   }
