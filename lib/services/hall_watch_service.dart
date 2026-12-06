@@ -1,4 +1,6 @@
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+
+import 'cam_relay.dart';
 import 'package:flutter/painting.dart' show Color;
 
 import '../build_info.dart';
@@ -73,6 +75,10 @@ class HallWatchService {
   /// варианта свой id канала.
   Future<bool> _tryStart(
       NotificationChannelImportance importance, String suffix) async {
+    // Телефон передаёт камеры другим кассам (камера через кассу заведения):
+    // процессор и Wi-Fi не засыпают при заблокированном экране — иначе
+    // смотреть из дома не получится. Включает владелец в «Камерах».
+    final hold = await CamRelay.holdOn();
     try {
       FlutterForegroundTask.init(
         androidNotificationOptions: AndroidNotificationOptions(
@@ -107,8 +113,8 @@ class HallWatchService {
           // дать системе выгрузить приложение. Соединение с базой система
           // сама поднимает, когда устройство просыпается, поэтому вызов
           // гостя доходит и без круглосуточно включённого процессора.
-          allowWakeLock: false,
-          allowWifiLock: false,
+          allowWakeLock: hold,
+          allowWifiLock: hold,
         ),
       );
 

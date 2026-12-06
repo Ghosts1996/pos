@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_scope.dart';
 import 'camera_onvif.dart';
@@ -29,6 +30,23 @@ class CamRelay {
     {'urls': 'stun:pii.zalpos.ru:3478'},
     {'urls': 'stun:stun.sipnet.ru:3478'},
   ];
+
+  /// «Этот телефон передаёт камеры» — держать процессор и Wi-Fi, пока
+  /// экран заблокирован (память устройства).
+  static const holdKey = 'zal_cam_relay_hold';
+  static Future<bool> holdOn() async {
+    try {
+      return (await SharedPreferences.getInstance()).getBool(holdKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setHold(bool on) async {
+    try {
+      await (await SharedPreferences.getInstance()).setBool(holdKey, on);
+    } catch (_) {}
+  }
 
   static const _open = 1, _data = 2, _close = 3, _creds = 4;
 
@@ -275,7 +293,7 @@ class _Tunnel {
     });
     try {
       String? answer;
-      final until = DateTime.now().add(const Duration(seconds: 20));
+      final until = DateTime.now().add(const Duration(seconds: 30));
       while (answer == null && DateTime.now().isBefore(until)) {
         await Future.delayed(const Duration(milliseconds: 800));
         final d = (await ref.get()).data();

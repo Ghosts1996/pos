@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:hookah_pos/widgets/cam_relay_hold_card.dart';
 import 'package:hookah_pos/services/cam_relay.dart';
 
 // Камера через кассу заведения: кадры канала между кассами.
@@ -21,5 +24,16 @@ void main() {
 
   test('STUN — свой сервер в РФ первым', () {
     expect(CamRelay.iceServers.first['urls'], contains('zalpos.ru'));
+  });
+
+  testWidgets('«Этот телефон передаёт камеры»: переключатель запоминается', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    CamRelayHoldCard.supported = () => true;
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: CamRelayHoldCard())));
+    await t.pumpAndSettle();
+    expect(find.text('Этот телефон передаёт камеры'), findsOneWidget);
+    expect(await CamRelay.holdOn(), isFalse);
+    await CamRelay.setHold(true);
+    expect(await CamRelay.holdOn(), isTrue);
   });
 }

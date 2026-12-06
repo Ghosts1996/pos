@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../widgets/cam_relay_hold_card.dart';
 import '../../build_info.dart';
 import '../../models/employee.dart';
 import '../../models/session_model.dart';
@@ -573,6 +574,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
                     children: [
                       _player(context),
                       _legalCard(),
+                      const CamRelayHoldCard(),
                       if (cams.isEmpty)
                         Card(
                           child: Padding(

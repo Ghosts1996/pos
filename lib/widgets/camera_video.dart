@@ -218,7 +218,26 @@ class _CameraVideoState extends State<CameraVideo> {
 
   Future<void> _openVlc() async {
     if (widget.urls.isEmpty) return;
-    final url = await CameraSecrets.authorize(cameraPlayOrder(widget.urls, await CameraVideo.ownIps().catchError((Object _) => <String>[])).first);
+    final first = cameraPlayOrder(widget.urls, await CameraVideo.ownIps().catchError((Object _) => <String>[])).first;
+    var url = await CameraSecrets.authorize(first);
+    // Камера не видна отсюда (другая сеть) — через кассу заведения:
+    // VLC играет поток с этой кассы, касса берёт его у кассы в заведении.
+    final u = Uri.tryParse(first);
+    if (u != null && isLanCameraHost(u.host) &&
+        !await CamRelay.canReach(u.host, u.hasPort ? u.port : 554)) {
+      final m = ScaffoldMessenger.maybeOf(context);
+      m?.showSnackBar(const SnackBar(content: Text('Соединяемся с камерой через кассу заведения…')));
+      try {
+        url = await CamRelay.instance.tunnel(first);
+        if (Uri.parse(url).userInfo.isEmpty) url = await CameraSecrets.authorize(first).then((a) {
+          final au = Uri.parse(a);
+          return au.userInfo.isEmpty ? url : Uri.parse(url).replace(userInfo: au.userInfo).toString();
+        });
+      } catch (e) {
+        m?.showSnackBar(SnackBar(content: Text(e is String ? e : 'Не удалось соединиться с кассой заведения')));
+        return;
+      }
+    }
     final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((Object _) => false);
     if (!ok && mounted) {
       ScaffoldMessenger.maybeOf(context)

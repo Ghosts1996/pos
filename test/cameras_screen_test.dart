@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:hookah_pos/widgets/cam_relay_hold_card.dart';
 import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
@@ -36,6 +37,8 @@ List<int> base64Decode1x1() => const [
     ];
 
 void main() {
+  // Карточка «Этот телефон передаёт камеры» проверяется отдельно.
+  CamRelayHoldCard.supported = () => false;
   test('шаблон ссылки — как на сервере', () {
     expect(cameraPattern(vendor: 'hikvision', host: 'admin:1@192.168.1.64/x', channel: '1'),
         'rtsp://192.168.1.64:554/Streaming/tracks/101?starttime={start:hik}&endtime={end:hik}');
