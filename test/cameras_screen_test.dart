@@ -67,6 +67,7 @@ void main() {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
       CameraSecrets.debugReset();
+      CamerasScreen.scanSupported = () => false;
       calls = [];
       legal = false;
       stored = [
@@ -331,6 +332,45 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('cam-onvif-msg')), findsNothing);
       expect(find.textContaining('TP-Link Tapo C200'), findsWidgets);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('все камеры заведения сами: пароль подключённой подошёл — добавлена; не подошёл — «Подключить их»', (t) async {
+      legal = true;
+      stored = [
+        {'name': 'Касса', 'vendor': 'tapo', 'liveUrl': 'rtsp://192.168.1.88:554/stream1'},
+      ];
+      await CameraSecrets.save('192.168.1.88', user: 'cam', password: 'p1');
+      CamerasScreen.scanSupported = () => true;
+      CamerasScreen.lanScan = () async => const [
+            LanCamera('192.168.1.88', {554, 2020}, 'tapo'),
+            LanCamera('192.168.1.89', {554, 2020}, 'tapo'),
+            LanCamera('192.168.1.90', {554, 2020}, 'tapo'),
+          ];
+      CamerasScreen.onvif = (h, u, p) async {
+        final ip = h.split(':').first;
+        if (ip == '192.168.1.89' && p == 'p1') {
+          return const OnvifInfo(manufacturer: 'TP-Link', model: 'Tapo C200', host: '192.168.1.89:2020', rtspUrl: 'rtsp://192.168.1.89:554/stream1');
+        }
+        if (ip == '192.168.1.90' && p == 'p2') {
+          return const OnvifInfo(manufacturer: 'TP-Link', model: 'Tapo C210', host: '192.168.1.90:2020', rtspUrl: 'rtsp://192.168.1.90:554/stream1');
+        }
+        throw const OnvifException('Неверный логин или пароль камеры');
+      };
+      await pump(t, 360, 1.6);
+      await t.pumpAndSettle();
+      expect(stored.length, 2, reason: 'вторая камера добавлена сама');
+      expect(stored.last['liveUrl'], 'rtsp://192.168.1.89:554/stream1');
+      expect(find.byKey(const ValueKey('cam-pending')), findsOneWidget);
+      await t.ensureVisible(find.byKey(const ValueKey('cam-pending-connect')));
+      await t.tap(find.byKey(const ValueKey('cam-pending-connect')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const ValueKey('cam-all-pass')), 'p2');
+      await t.tap(find.text('Подключить'));
+      await t.pumpAndSettle();
+      expect(stored.length, 3);
+      expect(stored.toString(), isNot(contains('p2')), reason: 'пароль не уходит на сервер');
+      expect(find.byKey(const ValueKey('cam-pending')), findsNothing);
       expect(t.takeException(), isNull);
     });
 

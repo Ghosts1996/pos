@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -41,6 +44,9 @@ class CamerasScreen extends StatefulWidget {
 
   /// «Найти в сети» — поиск камер в сети заведения (тесты подменяют).
   static Future<List<LanCamera>> Function() lanScan = () => scanLanCameras();
+
+  /// Можно ли искать камеры в сети с этого устройства (тесты подменяют).
+  static bool Function() scanSupported = () => !kIsWeb;
 
   /// Опрос камеры по ONVIF логином и паролем (тесты подменяют).
   static Future<OnvifInfo> Function(String host, String user, String password) onvif =
@@ -249,11 +255,179 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
     try {
       final r = await CamerasScreen.gatewayPost('vision', {'action': 'get'});
       if (mounted) setState(() => _apply(r));
+      if (mounted && !_autoScanned) {
+        _autoScanned = true;
+        unawaited(_findAll(auto: true));
+      }
     } on GatewayException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
       if (mounted) setState(() => _error = 'Не загрузилось: $e');
     }
+  }
+
+  bool _autoScanned = false;
+  bool _scanning = false;
+  String? _scanMsg;
+  List<LanCamera> _pending = const []; // найдены, но пароль не подошёл
+
+  /// Все камеры в сети заведения — сами: касса ищет камеры, пробует
+  /// логин и пароль уже подключённых камер (ONVIF) и добавляет новые.
+  /// Не подошёл пароль — плашка «Найдено ещё N камер» спросит его один раз.
+  Future<void> _findAll({bool auto = false, String? user, String? pass}) async {
+    final cams = _cams;
+    if (cams == null || _scanning || !CamerasScreen.scanSupported()) return;
+    setState(() {
+      _scanning = true;
+      _scanMsg = auto ? null : 'Ищем камеры в сети заведения…';
+    });
+    try {
+      List<LanCamera> found;
+      try {
+        found = await CamerasScreen.lanScan();
+      } catch (_) {
+        found = const [];
+      }
+      if (!mounted) return;
+      String hostOf(String s) => cleanCameraHost(Uri.tryParse(s)?.host.isNotEmpty == true ? Uri.parse(s).host : s).split(':').first;
+      final known = <String>{
+        for (final c in cams) ...[hostOf(c.host), hostOf(c.liveUrl), hostOf(c.remoteUrl)]
+      }..remove('');
+      final fresh = [for (final f in found) if (!known.contains(f.host.split(':').first)) f];
+      if (fresh.isEmpty) {
+        final hint = found.isEmpty && !auto ? cameraNotFoundHint(await localNetworkInfo()) : '';
+        if (!mounted) return;
+        setState(() {
+          _pending = const [];
+          _scanMsg = auto ? null : (found.isEmpty ? 'Камеры в сети не найдены. $hint' : 'Все камеры заведения уже подключены (${found.length}).');
+        });
+        return;
+      }
+      // Логины и пароли: введённый сейчас и уже подключённых камер.
+      final creds = <(String, String)>[
+        if (user != null && user.isNotEmpty) (user, pass ?? ''),
+      ];
+      for (final h in known) {
+        final c = await CameraSecrets.of(h);
+        final u = c?['user'] ?? '';
+        if (u.isNotEmpty && !creds.any((x) => x.$1 == u && x.$2 == (c?['password'] ?? ''))) creds.add((u, c?['password'] ?? ''));
+      }
+      final added = <_Cam>[];
+      final left = <LanCamera>[];
+      var n = cams.length;
+      for (final f in fresh) {
+        OnvifInfo? info;
+        (String, String)? ok;
+        for (final cr in creds) {
+          for (final h in onvifCandidates([f])) {
+            try {
+              info = await CamerasScreen.onvif(h, cr.$1, cr.$2);
+              ok = cr;
+              break;
+            } catch (_) {}
+          }
+          if (info != null) break;
+        }
+        if (info == null || ok == null) {
+          left.add(f);
+          continue;
+        }
+        await CameraSecrets.save(info.host, user: ok.$1, password: ok.$2, rtsp: info.rtspUrl);
+        n++;
+        final v = info.vendorId;
+        added.add(_Cam(
+          name: info.title.isNotEmpty ? '${info.title} ($n)' : 'Камера $n',
+          vendor: v.isNotEmpty && kCameraVendors.any((x) => x.id == v) ? v : (f.vendor ?? 'onvif'),
+          host: f.host.split(':').first,
+          liveUrl: info.rtspUrl,
+        ));
+      }
+      if (!mounted) return;
+      if (added.isNotEmpty) {
+        if (!_legal) {
+          // Первая камера — только с отметкой о законе: добавить через «＋ Камера».
+          left.addAll(fresh.where((f) => !left.contains(f)));
+        } else {
+          await _save([...cams, ...added], 'Добавлено камер: ${added.length}');
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _pending = left;
+        _scanMsg = left.isEmpty
+            ? (added.isEmpty ? null : 'Подключены все камеры заведения: добавлено ${added.length}.')
+            : null;
+      });
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  /// Пароль для найденных камер, к которым не подошёл известный.
+  Future<void> _askPending() async {
+    final u = TextEditingController(text: 'admin');
+    final p = TextEditingController();
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Найдено ещё камер: ${_pending.length}'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Логин и пароль камеры (у Tapo — «Учётная запись камеры» в приложении Tapo, не почта). '
+              'Пароль останется только на этом устройстве.'),
+          const SizedBox(height: 8),
+          TextField(key: const ValueKey('cam-all-user'), controller: u, decoration: const InputDecoration(labelText: 'Логин камеры')),
+          TextField(key: const ValueKey('cam-all-pass'), controller: p, obscureText: true, decoration: const InputDecoration(labelText: 'Пароль камеры')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Подключить')),
+        ],
+      ),
+    );
+    if (go == true && mounted) await _findAll(user: u.text.trim(), pass: p.text);
+  }
+
+  Widget _scanCard() {
+    final muted = TextStyle(color: AppColors.textMuted, fontSize: 13);
+    if (_pending.isEmpty && _scanMsg == null && !_scanning) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: const ValueKey('cam-find-all'),
+          onPressed: _saving ? null : () => _findAll(),
+          icon: const Icon(Icons.travel_explore, size: 18),
+          label: const Text('Найти все камеры заведения'),
+        ),
+      );
+    }
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (_scanning)
+            Row(children: [
+              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 10),
+              Expanded(child: Text(_scanMsg ?? 'Проверяем камеры в сети заведения…', style: muted)),
+            ])
+          else if (_pending.isNotEmpty) ...[
+            Text('В сети заведения найдено ещё камер: ${_pending.length}',
+                key: const ValueKey('cam-pending'), style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(_pending.map((f) => '${f.host} · ${f.label}').join('\n'), style: muted),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              key: const ValueKey('cam-pending-connect'),
+              onPressed: _saving ? null : _askPending,
+              icon: const Icon(Icons.link),
+              label: const Text('Подключить их'),
+            ),
+          ] else if (_scanMsg != null)
+            Text(_scanMsg!, key: const ValueKey('cam-scan-msg'), style: muted),
+        ]),
+      ),
+    );
   }
 
   Future<bool> _save(List<_Cam> next, String done, {bool legalAccepted = false}) async {
@@ -575,6 +749,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
                     children: [
                       _player(context),
                       _legalCard(),
+                      _scanCard(),
                       const CamRelayHoldCard(),
                       if (cams.isEmpty)
                         Card(
