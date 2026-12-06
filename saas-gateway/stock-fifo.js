@@ -85,7 +85,7 @@ function fifoItem(item, moves, { now = Date.now(), from = now - 30 * DAY, to = n
       batches.push({
         at: m.at, qty: m.delta, left: m.delta, cost,
         source: m.type === "receipt" ? (m.supplier || m.reason || "Приход") : m.type === "refund" ? "Возврат на склад"
-          : m.type === "production" ? "Приготовили" : m.type === "processing" ? "Разделка" : "Излишек",
+          : m.type === "production" ? "Приготовили" : m.type === "processing" ? "Разделка" : m.type === "transfer" ? (m.supplier || "Перемещение") : "Излишек",
         estimated: !(own > 0),
         expires: ymdOf(m.expiresAt), moveId: typeof m.id === "string" ? m.id : "",
       });

@@ -1,0 +1,72 @@
+"use strict";
+// Сеть: общее меню и перемещения между точками (chain-ops.js).
+const assert = require("assert/strict");
+const admin = require("firebase-admin");
+const { createLocalDb } = require("./local-db");
+const { HttpError } = require("./test-helpers");
+const { createChainOps } = require("./chain-ops");
+
+const store = createLocalDb({ admin });
+const chainRoles = { ch1_owner: "owner", ch1_mgr: "manager", ch2_owner: "owner" };
+const ops = createChainOps({
+  db: () => store, admin, HttpError,
+  verifyAuth: async (req) => ({ uid: req.uid }), parseJsonBody: async (req) => req.body || {},
+  sendJson: (res, code, obj) => { res.code = code; res.body = obj; },
+  requireChainRole: async (cid, uid, r) => { if (!r.includes(chainRoles[`${cid}_${uid}`])) throw new HttpError(403, "Недостаточно прав"); },
+});
+const call = async (uid, body) => {
+  const res = {};
+  try { await ops.handle({ uid, body }, res); } catch (e) { res.code = e.status || 500; res.body = { error: e.message }; }
+  return res;
+};
+const T = (t) => store.collection("tenants").doc(t);
+
+(async () => {
+  for (const [id, chainId, name] of [["a", "ch1", "Центр"], ["b", "ch1", "Север"], ["x", "ch2", "Чужая"]]) await T(id).set({ chainId, name });
+  await T("a").collection("inventoryItems").doc("milk").set({ name: "Молоко", unit: "l", quantity: 20, costPrice: 80 });
+  await T("a").collection("inventoryItems").doc("beans").set({ name: "Зерно", unit: "kg", quantity: 5, costPrice: 1500 });
+  await T("b").collection("inventoryItems").doc("m2").set({ name: "молоко", unit: "l", quantity: 10, costPrice: 100 });
+  await T("a").collection("categories").doc("c1").set({ name: "Кофе" });
+  await T("a").collection("menuItems").doc("cap").set({ name: "Капучино", price: 250, categoryId: "c1", available: true,
+    components: [{ inventoryItemId: "milk", weight: 150, weightUnit: "ml" }, { inventoryItemId: "beans", weight: 18, weightUnit: "g" }] });
+  await T("b").collection("menuItems").doc("old").set({ name: "капучино", price: 270, available: false });
+
+  // Права: чужая сеть, менеджер, чужая точка.
+  assert.equal((await call("mgr", { chainId: "ch1", action: "points" })).code, 403);
+  assert.equal((await call("owner", { chainId: "ch1", action: "menuSync", from: "a", to: ["x"] })).code, 403);
+  const pts = await call("owner", { chainId: "ch1", action: "points" });
+  assert.deepEqual(pts.body.points.map((p) => p.id).sort(), ["a", "b"]);
+
+  // Общее меню: цена и стоп-лист точки остаются, техкарта — на продукты точки.
+  const sync = await call("owner", { chainId: "ch1", action: "menuSync", from: "a", to: ["b"] });
+  assert.equal(sync.code, 200, JSON.stringify(sync.body));
+  assert.deepEqual(sync.body.result[0], { tenantId: "b", added: 0, updated: 1, stockCreated: 1 });
+  const cap = (await T("b").collection("menuItems").doc("old").get()).data();
+  assert.equal(cap.price, 270);
+  assert.equal(cap.available, false);
+  assert.equal(cap.components[0].inventoryItemId, "m2", "молоко точки по названию");
+  const beansB = (await T("b").collection("inventoryItems").doc(cap.components[1].inventoryItemId).get()).data();
+  assert.equal(beansB.name, "Зерно");
+  assert.equal(beansB.quantity, 0, "новый продукт — с остатком 0");
+  assert.ok((await T("b").collection("categories").doc("c1").get()).exists);
+  await call("owner", { chainId: "ch1", action: "menuSync", from: "a", to: ["b"], prices: "copy" });
+  assert.equal((await T("b").collection("menuItems").doc("old").get()).data().price, 250, "цены как в точке-образце");
+
+  // Перемещение: минус у отправителя, плюс у получателя, средняя цена.
+  const bad = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: -3 }] });
+  assert.equal(bad.code, 400);
+  assert.equal((await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "x", lines: [{ itemId: "milk", qty: 1 }] })).code, 403);
+  const tr = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: 5 }], note: "на выходные" });
+  assert.equal(tr.code, 200, JSON.stringify(tr.body));
+  assert.equal(tr.body.total, 400);
+  assert.equal((await T("a").collection("inventoryItems").doc("milk").get()).data().quantity, 15);
+  const m2 = (await T("b").collection("inventoryItems").doc("m2").get()).data();
+  assert.equal(m2.quantity, 15);
+  assert.equal(m2.costPrice, 93.33, "(10×100 + 5×80) / 15");
+  const movA = (await T("a").collection("inventoryMovements").get()).docs.map((d) => d.data());
+  const movB = (await T("b").collection("inventoryMovements").get()).docs.map((d) => d.data());
+  assert.equal(movA[0].type, "transfer"); assert.equal(movA[0].delta, -5);
+  assert.equal(movB[0].delta, 5); assert.equal(movB[0].unitCost, 80);
+  assert.ok(/Центр/.test(movB[0].reason));
+  console.log("chain-ops: ok");
+})().catch((e) => { console.error(e); process.exit(1); });

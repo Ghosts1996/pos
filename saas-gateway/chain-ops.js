@@ -1,0 +1,239 @@
+"use strict";
+// Сеть заведений: общее меню и перемещения товара между точками.
+//
+// POST /chainOps {chainId, action}:
+//   points                         — точки сети (id, название);
+//   stock     {tenantId}           — склад точки для перемещения;
+//   menuSync  {from, to[], prices} — разослать меню точки на другие точки сети:
+//              разделы, позиции, добавки и техкарты; продукты склада подбираются
+//              по названию, недостающие создаются с остатком 0; цены у уже
+//              существующих позиций — «keep» (оставить) или «copy» (как в точке);
+//              стоп-лист и остатки точек не трогаются;
+//   transfer  {from, to, lines[{itemId, qty}], note} — перемещение со склада
+//              одной точки на склад другой: у отправителя минус, у получателя
+//              плюс (продукт подбирается по названию или создаётся), цена —
+//              средняя закупочная отправителя, обе строки журнала «Перемещение».
+// Права — владелец или администратор сети. Все точки — только этой сети.
+
+const MAX_LINES = 200;
+const MAX_TARGETS = 50;
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
+const r3 = (n) => Math.round(n * 1000) / 1000;
+const r2 = (n) => Math.round(n * 100) / 100;
+const key = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+
+/** Подмена ссылок на склад в позиции меню / заготовке по карте старый id → новый. */
+function remapItem(data, map) {
+  const out = { ...data };
+  const sw = (id) => (id && map[id] ? map[id] : id);
+  if (out.inventoryItemId) out.inventoryItemId = sw(out.inventoryItemId);
+  if (Array.isArray(out.components)) out.components = out.components.map((c) => ({ ...c, inventoryItemId: sw(c.inventoryItemId) }));
+  if (Array.isArray(out.recipe)) out.recipe = out.recipe.map((c) => ({ ...c, inventoryItemId: sw(c.inventoryItemId) }));
+  if (Array.isArray(out.modifierGroups)) {
+    out.modifierGroups = out.modifierGroups.map((g) => ({
+      ...g,
+      options: Array.isArray(g.options) ? g.options.map((o) => ({ ...o, inventoryItemId: sw(o.inventoryItemId) })) : g.options,
+    }));
+  }
+  return out;
+}
+
+function createChainOps(deps) {
+  const { db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole } = deps;
+  const tenant = (tid) => db().collection("tenants").doc(tid);
+  const ts = () => admin.firestore.FieldValue.serverTimestamp();
+  const inc = (n) => admin.firestore.FieldValue.increment(n);
+
+  async function pointsOf(chainId) {
+    const snap = await db().collection("tenants").where("chainId", "==", chainId).get();
+    return snap.docs
+      .filter((d) => !d.data().deleted && d.data().status !== "deleted")
+      .map((d) => ({ id: d.id, name: String(d.data().name || d.id) }));
+  }
+
+  async function commit(ops) {
+    for (let i = 0; i < ops.length; i += 400) {
+      const b = db().batch();
+      for (const op of ops.slice(i, i + 400)) op(b);
+      await b.commit();
+    }
+  }
+
+  /** Склад точки-получателя по названию; недостающие продукты — с остатком 0. */
+  async function stockMap(srcItems, dstTid, ops) {
+    const dst = (await tenant(dstTid).collection("inventoryItems").get()).docs;
+    const byName = new Map(dst.map((d) => [key(d.data().name), d.id]));
+    const ids = new Set(dst.map((d) => d.id));
+    const map = {};
+    let created = 0;
+    for (const s of srcItems) {
+      const found = byName.get(key(s.data.name));
+      if (found) { map[s.id] = found; continue; }
+      const id = ids.has(s.id) ? tenant(dstTid).collection("inventoryItems").doc().id : s.id;
+      map[s.id] = id;
+      ids.add(id);
+      byName.set(key(s.data.name), id);
+      created++;
+      const copy = { ...s.data, quantity: 0, updatedAt: ts() };
+      delete copy.lastCountAt;
+      ops.push({ item: copy, id });
+    }
+    return { map, created };
+  }
+
+  async function menuSync(chainId, from, to, prices) {
+    const [cats, items, inv] = await Promise.all([
+      tenant(from).collection("categories").get(),
+      tenant(from).collection("menuItems").get(),
+      tenant(from).collection("inventoryItems").get(),
+    ]);
+    const srcInv = inv.docs.map((d) => ({ id: d.id, data: d.data() }));
+    const result = [];
+    for (const tid of to) {
+      const ops = [];
+      const newStock = [];
+      const { map, created } = await stockMap(srcInv, tid, newStock);
+      for (const n of newStock) {
+        const data = remapItem(n.item, map);
+        ops.push((b) => b.set(tenant(tid).collection("inventoryItems").doc(n.id), data));
+      }
+      // Разделы: тот же id или тот же название.
+      const dCats = (await tenant(tid).collection("categories").get()).docs;
+      const catByName = new Map(dCats.map((d) => [key(d.data().name), d.id]));
+      const catIds = new Set(dCats.map((d) => d.id));
+      const catMap = {};
+      for (const c of cats.docs) {
+        const id = catIds.has(c.id) ? c.id : catByName.get(key(c.data().name)) || c.id;
+        catMap[c.id] = id;
+        ops.push((b) => b.set(tenant(tid).collection("categories").doc(id), { ...c.data(), id }, { merge: true }));
+      }
+      // Позиции: тот же id или то же название; стоп-лист и (по выбору) цены точки остаются.
+      const dItems = (await tenant(tid).collection("menuItems").get()).docs;
+      const itemById = new Map(dItems.map((d) => [d.id, d.data()]));
+      const itemByName = new Map(dItems.map((d) => [key(d.data().name), d.id]));
+      let added = 0, updated = 0;
+      for (const m of items.docs) {
+        const id = itemById.has(m.id) ? m.id : itemByName.get(key(m.data().name)) || m.id;
+        const cur = itemById.get(id);
+        const data = remapItem({ ...m.data(), id }, map);
+        if (data.categoryId) data.categoryId = catMap[data.categoryId] || data.categoryId;
+        if (cur) {
+          if ("available" in cur) data.available = cur.available;
+          if (prices !== "copy" && "price" in cur) data.price = cur.price;
+          if (prices !== "copy" && "deliveryPrice" in cur) data.deliveryPrice = cur.deliveryPrice;
+          updated++;
+        } else added++;
+        data.chainMenuFrom = from;
+        data.chainMenuAt = ts();
+        ops.push((b) => b.set(tenant(tid).collection("menuItems").doc(id), data, { merge: true }));
+      }
+      await commit(ops);
+      result.push({ tenantId: tid, added, updated, stockCreated: created });
+    }
+    return result;
+  }
+
+  async function transfer(chainId, from, to, lines, note, uid, points) {
+    const srcName = points.find((p) => p.id === from)?.name || from;
+    const dstName = points.find((p) => p.id === to)?.name || to;
+    const ids = [...new Set(lines.map((l) => l.itemId))];
+    const srcDocs = await Promise.all(ids.map((id) => tenant(from).collection("inventoryItems").doc(id).get()));
+    const src = new Map(srcDocs.filter((d) => d.exists).map((d) => [d.id, d.data()]));
+    const missing = ids.filter((id) => !src.has(id));
+    if (missing.length) throw new HttpError(400, "Часть продуктов не найдена на складе отправителя — обновите список");
+    const dst = (await tenant(to).collection("inventoryItems").get()).docs;
+    const dstByName = new Map(dst.map((d) => [key(d.data().name), { id: d.id, data: d.data() }]));
+    const at = admin.firestore.Timestamp.now();
+    const actId = `tr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const ops = [];
+    const out = [];
+    for (const l of lines) {
+      const s = src.get(l.itemId);
+      const qty = r3(l.qty);
+      const cost = num(s.costPrice);
+      const name = String(s.name || "");
+      let d = dstByName.get(key(name));
+      if (!d) {
+        const id = tenant(to).collection("inventoryItems").doc().id;
+        const copy = { ...s, quantity: 0, updatedAt: ts() };
+        delete copy.recipe; delete copy.recipeOutput; delete copy.lastCountAt;
+        ops.push((b) => b.set(tenant(to).collection("inventoryItems").doc(id), copy));
+        d = { id, data: copy, created: true };
+        dstByName.set(key(name), d);
+      }
+      const dq = num(d.data.quantity);
+      const dc = num(d.data.costPrice);
+      // Средняя цена у получателя: прежний остаток по своей цене + пришедшее по цене отправителя.
+      const newCost = cost > 0 ? r2(dq > 0 && dc > 0 ? (dq * dc + qty * cost) / (dq + qty) : cost) : dc;
+      const base = { itemName: name, unit: s.unit || "pcs", type: "transfer", createdAt: at, actId, employeeId: uid, chainId };
+      ops.push((b) => b.update(tenant(from).collection("inventoryItems").doc(l.itemId), { quantity: inc(-qty), updatedAt: ts() }));
+      ops.push((b) => b.set(tenant(from).collection("inventoryMovements").doc(), {
+        ...base, itemId: l.itemId, delta: -qty, resultingQty: r3(num(s.quantity) - qty),
+        reason: `Перемещение в «${dstName}»${note ? `: ${note}` : ""}`, transferTo: to,
+        ...(cost > 0 ? { unitCost: cost } : {}),
+      }));
+      ops.push((b) => b.set(tenant(to).collection("inventoryItems").doc(d.id), {
+        quantity: inc(qty), ...(newCost > 0 ? { costPrice: newCost } : {}), updatedAt: ts(),
+      }, { merge: true }));
+      ops.push((b) => b.set(tenant(to).collection("inventoryMovements").doc(), {
+        ...base, itemId: d.id, delta: qty, resultingQty: r3(dq + qty),
+        reason: `Перемещение из «${srcName}»${note ? `: ${note}` : ""}`, transferFrom: from, supplier: `Точка сети «${srcName}»`,
+        ...(cost > 0 ? { unitCost: cost } : {}),
+      }));
+      d.data = { ...d.data, quantity: dq + qty, costPrice: newCost };
+      out.push({ name, qty, unit: s.unit || "pcs", sum: r2(qty * cost), created: !!d.created });
+    }
+    await commit(ops);
+    return { actId, lines: out, total: r2(out.reduce((a, x) => a + x.sum, 0)) };
+  }
+
+  async function handle(req, res) {
+    const decoded = await verifyAuth(req);
+    const body = await parseJsonBody(req);
+    const chainId = typeof body.chainId === "string" ? body.chainId.trim() : "";
+    if (!ID_RE.test(chainId)) throw new HttpError(400, "Не указана сеть");
+    await requireChainRole(chainId, decoded.uid, ["owner", "admin"]);
+    const points = await pointsOf(chainId);
+    const own = new Set(points.map((p) => p.id));
+    const pick = (v) => {
+      const id = typeof v === "string" ? v.trim() : "";
+      if (!ID_RE.test(id) || !own.has(id)) throw new HttpError(403, "Эта точка не из вашей сети");
+      return id;
+    };
+    const action = String(body.action || "points");
+    if (action === "points") return sendJson(res, 200, { points });
+    if (action === "stock") {
+      const tid = pick(body.tenantId);
+      const snap = await tenant(tid).collection("inventoryItems").get();
+      const items = snap.docs.map((d) => ({ id: d.id, name: String(d.data().name || ""), unit: d.data().unit || "pcs", quantity: r3(num(d.data().quantity)), costPrice: num(d.data().costPrice) }))
+        .filter((x) => x.name).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+      return sendJson(res, 200, { items });
+    }
+    if (action === "menuSync") {
+      const from = pick(body.from);
+      const to = [...new Set((Array.isArray(body.to) ? body.to : []).map(pick))].filter((t) => t !== from);
+      if (!to.length) throw new HttpError(400, "Выберите точки, куда разослать меню");
+      if (to.length > MAX_TARGETS) throw new HttpError(400, "Слишком много точек за раз");
+      const prices = body.prices === "copy" ? "copy" : "keep";
+      return sendJson(res, 200, { ok: true, result: await menuSync(chainId, from, to, prices) });
+    }
+    if (action === "transfer") {
+      const from = pick(body.from);
+      const to = pick(body.to);
+      if (from === to) throw new HttpError(400, "Отправитель и получатель — одна точка");
+      const raw = Array.isArray(body.lines) ? body.lines : [];
+      if (!raw.length || raw.length > MAX_LINES) throw new HttpError(400, "Добавьте от 1 до 200 строк");
+      const lines = raw.map((l) => ({ itemId: String(l?.itemId || ""), qty: num(l?.qty) }));
+      if (lines.some((l) => !ID_RE.test(l.itemId) || !(l.qty > 0) || l.qty > 1e6)) throw new HttpError(400, "Количество — больше нуля");
+      const note = String(body.note || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120);
+      return sendJson(res, 200, { ok: true, ...(await transfer(chainId, from, to, lines, note, decoded.uid, points)) });
+    }
+    throw new HttpError(400, "Неизвестное действие");
+  }
+
+  return { handle, menuSync, transfer, pointsOf };
+}
+
+module.exports = { createChainOps, remapItem };

@@ -2245,6 +2245,87 @@ function fifoBoxHtml(tenantId) {
     </div>`;
 }
 
+// Сеть: общее меню на точки и перемещение товара между точками (/chainOps).
+const chainOpsCache = new Map(); // tenantId → { open, from, to, stock, lines, busy, msg, err }
+function chainOpsBoxHtml(tenantId, chainId, points) {
+  const st = chainOpsCache.get(tenantId) || {};
+  const head = '<h2>Сеть: общее меню и перемещения</h2>';
+  const others = points.filter((p) => p.id !== tenantId);
+  if (!others.length) return '';
+  if (!st.open) return `${head}<div class="card"><p class="small" style="margin-top:0;line-height:1.55">Разошлите меню этой точки на другие точки сети — разделы, позиции, добавки и техкарты; продукты склада подберутся по названию.
+    Перемещайте продукты между складами точек — минус у отправителя, плюс у получателя, по закупочной цене.</p>
+    <button class="btn btn-ghost" id="f-chops-open" style="width:auto">Открыть</button></div>`;
+  const name = (id) => esc((points.find((p) => p.id === id) || {}).name || id);
+  const U = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
+  const to = st.to || others[0].id;
+  const stock = st.stock || [];
+  const lines = st.lines || {};
+  const n = Object.values(lines).filter((q) => Number(q) > 0).length;
+  return `${head}<div class="card">
+    <h3 style="margin-top:0">Общее меню сети</h3>
+    <p class="small muted" style="margin-top:0">Меню «${name(tenantId)}» уйдёт на отмеченные точки. Стоп-лист и остатки точек не меняются, новые продукты склада появятся с остатком 0.</p>
+    <div class="row" style="gap:12px;flex-wrap:wrap">${others.map((p) => `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-chops-to="${esc(p.id)}" ${(st.targets || []).includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>
+    <label class="small" style="display:flex;gap:6px;align-items:center;margin:8px 0"><input type="checkbox" id="f-chops-prices" ${st.copyPrices ? 'checked' : ''}> Цены тоже как в этой точке (иначе у точек остаются свои)</label>
+    <button class="btn" id="f-chops-sync" style="width:auto" ${st.busy ? 'aria-busy="true" disabled' : ''}>Разослать меню</button>
+    <h3>Перемещение со склада этой точки</h3>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="small">Куда:</span>
+      <select id="f-chops-dst" style="width:auto">${others.map((p) => `<option value="${esc(p.id)}" ${p.id === to ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <input id="f-chops-note" placeholder="Комментарий" maxlength="120" value="${esc(st.note || '')}" style="flex:1;min-width:140px"></div>
+    ${st.stock === undefined ? '<p class="small muted">Загружаю склад…</p>' : !stock.length ? '<p class="small muted">На складе этой точки пока нет продуктов.</p>' : `
+    <div class="table-wrap" style="max-height:340px;overflow:auto;margin-top:8px"><table><thead><tr><th>Продукт</th><th>Остаток</th><th>Переместить</th></tr></thead><tbody>
+      ${stock.slice(0, 300).map((x) => `<tr><td>${esc(x.name)}</td><td style="white-space:nowrap">${Number(x.quantity).toLocaleString('ru-RU')} ${U[x.unit] || ''}</td>
+        <td><input type="number" min="0" step="any" inputmode="decimal" data-chops-qty="${esc(x.id)}" value="${lines[x.id] || ''}" style="width:96px"> ${U[x.unit] || ''}</td></tr>`).join('')}
+    </tbody></table></div>`}
+    <button class="btn" id="f-chops-go" style="width:auto;margin-top:8px" ${st.busy || !n ? 'disabled' : ''}>${n ? `Переместить ${n} поз.` : 'Укажите количество'}</button>
+    ${st.msg ? `<p class="small" style="color:var(--success, #1f7a4d)">${esc(st.msg)}</p>` : ''}
+    ${st.err ? `<p class="small" style="color:var(--danger)">${esc(st.err)}</p>` : ''}
+  </div>`;
+}
+function bindChainOps(tenantId, chainId, redraw) {
+  const st = () => chainOpsCache.get(tenantId) || {};
+  const set = (patch) => { chainOpsCache.set(tenantId, { ...st(), ...patch }); redraw(); };
+  const loadStock = async () => {
+    try {
+      const d = (await callSaasGateway('chainOps', { chainId, action: 'stock', tenantId })).data;
+      set({ stock: d.items || [] });
+    } catch (e) { set({ stock: [], err: e.message || 'Склад не загрузился' }); }
+  };
+  if ($('f-chops-open')) $('f-chops-open').onclick = () => { set({ open: true }); loadStock(); };
+  document.querySelectorAll('[data-chops-to]').forEach((b) => { b.onchange = () => {
+    const t = new Set(st().targets || []); if (b.checked) t.add(b.dataset.chopsTo); else t.delete(b.dataset.chopsTo);
+    chainOpsCache.set(tenantId, { ...st(), targets: [...t] });
+  }; });
+  if ($('f-chops-prices')) $('f-chops-prices').onchange = (e) => chainOpsCache.set(tenantId, { ...st(), copyPrices: e.target.checked });
+  if ($('f-chops-dst')) $('f-chops-dst').onchange = (e) => chainOpsCache.set(tenantId, { ...st(), to: e.target.value });
+  if ($('f-chops-note')) $('f-chops-note').oninput = (e) => chainOpsCache.set(tenantId, { ...st(), note: e.target.value });
+  document.querySelectorAll('[data-chops-qty]').forEach((i) => { i.onchange = () => {
+    const lines = { ...(st().lines || {}) }; const v = Number(String(i.value).replace(',', '.'));
+    if (v > 0) lines[i.dataset.chopsQty] = v; else delete lines[i.dataset.chopsQty];
+    set({ lines, msg: '', err: '' });
+  }; });
+  if ($('f-chops-sync')) $('f-chops-sync').onclick = async () => {
+    const to = st().targets || [];
+    if (!to.length) return set({ err: 'Отметьте точки, куда разослать меню', msg: '' });
+    set({ busy: true, err: '', msg: '' });
+    try {
+      const d = (await callSaasGateway('chainOps', { chainId, action: 'menuSync', from: tenantId, to, prices: st().copyPrices ? 'copy' : 'keep' })).data;
+      const r = d.result || [];
+      set({ busy: false, msg: `Меню разослано: ${r.map((x) => `новых ${x.added}, обновлено ${x.updated}${x.stockCreated ? `, продуктов склада добавлено ${x.stockCreated}` : ''}`).join('; ')}` });
+    } catch (e) { set({ busy: false, err: e.message || 'Не удалось разослать меню' }); }
+  };
+  if ($('f-chops-go')) $('f-chops-go').onclick = async () => {
+    const s = st(); const lines = Object.entries(s.lines || {}).map(([itemId, qty]) => ({ itemId, qty }));
+    const to = s.to || ($('f-chops-dst') && $('f-chops-dst').value);
+    if (!lines.length || !to) return;
+    set({ busy: true, err: '', msg: '' });
+    try {
+      const d = (await callSaasGateway('chainOps', { chainId, action: 'transfer', from: tenantId, to, lines, note: s.note || '' })).data;
+      set({ busy: false, lines: {}, msg: `Перемещено ${d.lines.length} поз. на ${Number(d.total).toLocaleString('ru-RU')} ₽` });
+      loadStock();
+    } catch (e) { set({ busy: false, err: e.message || 'Перемещение не прошло' }); }
+  };
+}
+
 function bindFifoBox(tenantId, redraw) {
   const load = async (days) => {
     const prev = fifoCache.get(tenantId);
@@ -9994,6 +10075,7 @@ function watchDashboardData(tenantId) {
         </div>
         <div id="f-fc-sec">${foodcostBoxHtml(tenantId, canPost)}</div>
         <div id="f-fifo-sec">${fifoBoxHtml(tenantId)}</div>
+        ${tenant && tenant.chainId && (role === 'owner' || role === 'admin') ? `<div id="f-chops-sec">${chainOpsBoxHtml(tenantId, tenant.chainId, state.tenants.filter((t) => t.chainId === tenant.chainId).map((t) => ({ id: t.id, name: t.name || t.id })))}</div>` : ''}
         ${mercuryBoxHtml(tenantId, role)}`;
     };
 
@@ -10058,6 +10140,7 @@ function watchDashboardData(tenantId) {
       if (!updCore) loadUpdCore().then(() => { if (activeTab === 'stock') draw(); }).catch(() => {});
       bindFoodcostBox(tenantId, draw);
       bindFifoBox(tenantId, draw);
+      if (tenant && tenant.chainId && (role === 'owner' || role === 'admin')) bindChainOps(tenantId, tenant.chainId, draw);
       bindMercuryBox(tenantId, role, draw);
       if ($('f-stock-filter')) $('f-stock-filter').oninput = (e) => { stockFilter = e.target.value; draw(); };
       const keepMove = () => {
