@@ -207,10 +207,12 @@ class _TapoMomentViewState extends State<TapoMomentView> {
     setState(() => _status = 'Готовим запись к показу…');
     TsReport? report;
     var file = clip.file;
+    File? mp4;
     try {
       final r = await TsDoctor.repairFile(clip.file).timeout(const Duration(seconds: 30));
       report = r.report;
       if (r.fixed != null) file = r.fixed!;
+      mp4 = r.mp4;
     } catch (_) {}
     if (report != null && report.codec == null) {
       _fail('Запись скачана (${_mb(clip.bytes)}), но в ней нет видео. ${report.summary}', clip: true);
@@ -221,7 +223,7 @@ class _TapoMomentViewState extends State<TapoMomentView> {
     // запускаем и ждём картинку; нет — пробуем исходный файл.
     VideoPlayerController? c, spare;
     var opened = false;
-    for (final f in {file, clip.file}) {
+    for (final f in {if (mp4 != null) mp4, file, clip.file}) {
       final x = VideoPlayerController.file(f);
       try {
         await x.initialize().timeout(const Duration(seconds: 15));

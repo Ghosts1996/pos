@@ -89,4 +89,27 @@ void main() {
     expect(r.fixed!.path, endsWith('moment_1_fixed.ts'));
     expect(TsDoctor.analyze(r.fixed!.readAsBytesSync()).pmtStreams, {0x100: 0x1b});
   });
+
+  test('запись в MP4 для плеера кассы: кадры, размер, B-кадры (образец ffmpeg)', () async {
+    final d = File('test/fixtures/tapo/h264_720p.ts').readAsBytesSync();
+    final r = TsDoctor.analyze(d);
+    final m = TsToMp4.convert(d, r)!;
+    String at(int i) => String.fromCharCodes(m.sublist(i, i + 4));
+    expect(at(4), 'ftyp');
+    final s = String.fromCharCodes(m);
+    for (final b in ['moov', 'avc1', 'avcC', 'stss', 'ctts', 'stco', 'mdat']) {
+      expect(s.contains(b), isTrue, reason: b);
+    }
+    expect(TsToMp4.spsSize(Uint8List.fromList([0x67, 0x42, 0xc0, 0x1e, 0xda, 0x02, 0x80, 0xbf, 0xe5, 0x84, 0x00])), isNotNull);
+    // Число кадров в stsz = 75 (3 с × 25 к/с).
+    final z = s.indexOf('stsz');
+    final n = ByteData.sublistView(m, z + 12, z + 16).getUint32(0);
+    expect(n, 75);
+    // Файл рядом с записью — для плеера.
+    final dir = await Directory.systemTemp.createTemp('mp4');
+    final f = File('${dir.path}/moment_2.ts')..writeAsBytesSync(d);
+    final rr = await TsDoctor.repairFile(f);
+    expect(rr.mp4!.path, endsWith('moment_2.mp4'));
+    await dir.delete(recursive: true);
+  });
 }

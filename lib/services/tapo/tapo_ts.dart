@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -48,15 +49,21 @@ class TsDoctor {
 
   /// Разбор и починка файла в отдельном изоляте (запись — десятки МБ).
   /// Возвращает отчёт и починенный файл (null — чинить нечего или не из чего).
-  static Future<({TsReport report, File? fixed})> repairFile(File file) async {
+  static Future<({TsReport report, File? fixed, File? mp4})> repairFile(File file) async {
     final path = file.path;
     return Isolate.run(() {
       final data = File(path).readAsBytesSync();
       final r = analyze(data);
+      final stem = path.replaceFirst(RegExp(r'\.ts$'), '');
+      File? mp4;
+      try {
+        final m = TsToMp4.convert(data, r);
+        if (m != null) mp4 = File('$stem.mp4')..writeAsBytesSync(m, flush: true);
+      } catch (_) {}
       final out = rebuild(data, r);
-      if (out == null) return (report: r, fixed: null);
-      final f = File('${path.replaceFirst(RegExp(r'\.ts$'), '')}_fixed.ts')..writeAsBytesSync(out, flush: true);
-      return (report: r, fixed: f);
+      if (out == null) return (report: r, fixed: null, mp4: mp4);
+      final f = File('${stem}_fixed.ts')..writeAsBytesSync(out, flush: true);
+      return (report: r, fixed: f, mp4: mp4);
     });
   }
 
@@ -281,5 +288,264 @@ class TsDoctor {
       }
     }
     return crc;
+  }
+}
+
+/// Запись камеры (MPEG-TS, H.264) → обычный MP4 — его встроенный плеер
+/// кассы открывает надёжно (MPEG-TS с камер у части телефонов играет
+/// «без картинки»). Только перекладка кадров, без перекодирования.
+class TsToMp4 {
+  TsToMp4._();
+
+  /// MP4 или null (не H.264 / нет ключевого кадра / нет SPS).
+  static Uint8List? convert(Uint8List d, TsReport r) {
+    final vpid = r.videoPid;
+    if (vpid == null || r.codec != 'h264') return null;
+    // 1. PES видеопотока.
+    final pes = <BytesBuilder>[];
+    for (final p in TsDoctor._packets(d, null)) {
+      if (TsDoctor._pid(d, p) != vpid) continue;
+      final o = TsDoctor._payload(d, p);
+      if (o < 0) continue;
+      if ((d[p + 1] & 0x40) != 0) pes.add(BytesBuilder(copy: false));
+      if (pes.isEmpty) continue;
+      pes.last.add(Uint8List.sublistView(d, o, p + 188));
+    }
+    // 2. Кадры: PTS/DTS и NAL.
+    Uint8List? sps, pps;
+    final samples = <({Uint8List data, int pts, int dts, bool key})>[];
+    int? lastPts;
+    for (final b in pes) {
+      final x = b.takeBytes();
+      if (x.length < 9 || x[0] != 0 || x[1] != 0 || x[2] != 1) continue;
+      final flags = x[7] >> 6;
+      final hl = x[8];
+      if (9 + hl > x.length) continue;
+      int ts(int i) => ((x[i] & 0x0e) << 29) | (x[i + 1] << 22) | ((x[i + 2] & 0xfe) << 14) | (x[i + 3] << 7) | (x[i + 4] >> 1);
+      final pts = (flags & 2) != 0 && hl >= 5 ? ts(9) : (lastPts ?? 0) + 3000;
+      final dts = flags == 3 && hl >= 10 ? ts(14) : pts;
+      lastPts = pts;
+      final out = BytesBuilder(copy: false);
+      var key = false;
+      for (final n in _nals(Uint8List.sublistView(x, 9 + hl))) {
+        if (n.isEmpty) continue;
+        final t = n[0] & 0x1f;
+        if (t == 7) {
+          sps ??= Uint8List.fromList(n);
+          continue;
+        }
+        if (t == 8) {
+          pps ??= Uint8List.fromList(n);
+          continue;
+        }
+        if (t == 9) continue;
+        if (t == 5) key = true;
+        out.add([(n.length >> 24) & 0xff, (n.length >> 16) & 0xff, (n.length >> 8) & 0xff, n.length & 0xff]);
+        out.add(n);
+      }
+      if (out.isEmpty) continue;
+      samples.add((data: out.takeBytes(), pts: pts, dts: dts, key: key));
+    }
+    final first = samples.indexWhere((s) => s.key);
+    if (sps == null || pps == null || first < 0) return null;
+    final s = samples.sublist(first);
+    if (s.length < 2) return null;
+    final size = spsSize(sps!) ?? (w: 1920, h: 1080);
+    // 3. Времена (90 кГц): длительность кадра = разница DTS.
+    final base = s.first.dts;
+    final durs = <int>[];
+    for (var i = 0; i < s.length; i++) {
+      var dd = i + 1 < s.length ? s[i + 1].dts - s[i].dts : (durs.isEmpty ? 3000 : durs.last);
+      if (dd <= 0 || dd > 90000 * 5) dd = durs.isEmpty ? 3000 : durs.last;
+      durs.add(dd);
+    }
+    final total = durs.fold<int>(0, (a, b) => a + b);
+    final ctts = [for (final x in s) max(0, x.pts - x.dts)];
+    final needCtts = ctts.any((v) => v != 0);
+    // 4. Коробки MP4.
+    Uint8List box(String type, List<List<int>> parts) {
+      final len = 8 + parts.fold<int>(0, (a, p) => a + p.length);
+      final b = BytesBuilder(copy: false)..add(_u32(len))..add(type.codeUnits);
+      for (final p in parts) {
+        b.add(p);
+      }
+      return b.takeBytes();
+    }
+
+    Uint8List full(String type, int v, int f, List<List<int>> parts) => box(type, [
+          [v, (f >> 16) & 0xff, (f >> 8) & 0xff, f & 0xff],
+          ...parts
+        ]);
+    const matrix = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0];
+    final durMs = total * 1000 ~/ 90000;
+    final mvhd = full('mvhd', 0, 0, [
+      _u32(0), _u32(0), _u32(1000), _u32(durMs), _u32(0x00010000), [1, 0], List.filled(10, 0), matrix, List.filled(24, 0), _u32(2)
+    ]);
+    final tkhd = full('tkhd', 0, 3, [
+      _u32(0), _u32(0), _u32(1), _u32(0), _u32(durMs), List.filled(8, 0), [0, 0, 0, 0], [0, 0, 0, 0], matrix,
+      _u32(size.w << 16), _u32(size.h << 16)
+    ]);
+    final mdhd = full('mdhd', 0, 0, [_u32(0), _u32(0), _u32(90000), _u32(total), [0x55, 0xc4, 0, 0]]);
+    final hdlr = full('hdlr', 0, 0, [_u32(0), 'vide'.codeUnits, List.filled(12, 0), 'VideoHandler'.codeUnits, [0]]);
+    final avcC = box('avcC', [
+      [1, sps![1], sps![2], sps![3], 0xff, 0xe1], _u16(sps!.length), sps!, [1], _u16(pps!.length), pps!
+    ]);
+    final avc1 = box('avc1', [
+      List.filled(6, 0), _u16(1), List.filled(16, 0), _u16(size.w), _u16(size.h), _u32(0x00480000), _u32(0x00480000),
+      _u32(0), _u16(1), List.filled(32, 0), _u16(0x18), [0xff, 0xff], avcC
+    ]);
+    final stsd = full('stsd', 0, 0, [_u32(1), avc1]);
+    // stts — подряд одинаковые длительности одной записью.
+    final sttsE = <List<int>>[];
+    for (var i = 0; i < durs.length;) {
+      var j = i;
+      while (j < durs.length && durs[j] == durs[i]) {
+        j++;
+      }
+      sttsE.add([..._u32(j - i), ..._u32(durs[i])]);
+      i = j;
+    }
+    final stts = full('stts', 0, 0, [_u32(sttsE.length), ...sttsE]);
+    final keys = [for (var i = 0; i < s.length; i++) if (s[i].key) i + 1];
+    final stss = full('stss', 0, 0, [_u32(keys.length), for (final k in keys) _u32(k)]);
+    final cttsBox = needCtts ? full('ctts', 0, 0, [_u32(s.length), for (final c in ctts) [..._u32(1), ..._u32(c)]]) : null;
+    final stsc = full('stsc', 0, 0, [_u32(1), _u32(1), _u32(s.length), _u32(1)]);
+    final stsz = full('stsz', 0, 0, [_u32(0), _u32(s.length), for (final x in s) _u32(x.data.length)]);
+    Uint8List moov(int off) {
+      final stco = full('stco', 0, 0, [_u32(1), _u32(off)]);
+      final stbl = box('stbl', [stsd, stts, stss, if (cttsBox != null) cttsBox, stsc, stsz, stco]);
+      final dinf = box('dinf', [full('dref', 0, 0, [_u32(1), full('url ', 0, 1, [])])]);
+      final minf = box('minf', [full('vmhd', 0, 1, [List.filled(8, 0)]), dinf, stbl]);
+      final mdia = box('mdia', [mdhd, hdlr, minf]);
+      return box('moov', [mvhd, box('trak', [tkhd, mdia])]);
+    }
+
+    final ftyp = box('ftyp', ['isom'.codeUnits, _u32(512), 'isomiso2avc1mp41'.codeUnits]);
+    final mdatLen = 8 + s.fold<int>(0, (a, x) => a + x.data.length);
+    final moovLen = moov(0).length;
+    final out = BytesBuilder(copy: false)
+      ..add(ftyp)
+      ..add(moov(ftyp.length + moovLen + 8))
+      ..add(_u32(mdatLen))
+      ..add('mdat'.codeUnits);
+    for (final x in s) {
+      out.add(x.data);
+    }
+    if (base < 0) return null;
+    return out.takeBytes();
+  }
+
+  static List<int> _u32(int v) => [(v >> 24) & 0xff, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff];
+  static List<int> _u16(int v) => [(v >> 8) & 0xff, v & 0xff];
+
+  /// NAL из потока Annex B (00 00 01 / 00 00 00 01).
+  static Iterable<Uint8List> _nals(Uint8List b) sync* {
+    var i = 0, start = -1;
+    while (i + 2 < b.length) {
+      if (b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1) {
+        if (start >= 0) {
+          var end = i;
+          while (end > start && b[end - 1] == 0) {
+            end--;
+          }
+          yield Uint8List.sublistView(b, start, end);
+        }
+        i += 3;
+        start = i;
+        continue;
+      }
+      i++;
+    }
+    if (start >= 0 && start < b.length) yield Uint8List.sublistView(b, start);
+  }
+
+  /// Размер кадра из SPS (H.264).
+  static ({int w, int h})? spsSize(Uint8List sps) {
+    try {
+      final rb = <int>[];
+      for (var i = 1; i < sps.length; i++) {
+        if (i >= 3 && sps[i] == 3 && sps[i - 1] == 0 && sps[i - 2] == 0) continue;
+        rb.add(sps[i]);
+      }
+      var bit = 0;
+      int u(int n) {
+        var v = 0;
+        for (var k = 0; k < n; k++) {
+          v = (v << 1) | ((rb[bit >> 3] >> (7 - (bit & 7))) & 1);
+          bit++;
+        }
+        return v;
+      }
+
+      int ue() {
+        var z = 0;
+        while (u(1) == 0) {
+          z++;
+          if (z > 31) throw 'sps';
+        }
+        return (1 << z) - 1 + u(z);
+      }
+
+      int se() {
+        final v = ue();
+        return v.isOdd ? (v + 1) ~/ 2 : -(v ~/ 2);
+      }
+
+      final profile = u(8);
+      u(16);
+      ue();
+      var chroma = 1;
+      if (const [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].contains(profile)) {
+        chroma = ue();
+        if (chroma == 3) u(1);
+        ue();
+        ue();
+        u(1);
+        if (u(1) == 1) {
+          for (var i = 0; i < (chroma == 3 ? 12 : 8); i++) {
+            if (u(1) == 1) {
+              var last = 8, next = 8;
+              for (var j = 0; j < (i < 6 ? 16 : 64); j++) {
+                if (next != 0) next = (last + se() + 256) % 256;
+                last = next == 0 ? last : next;
+              }
+            }
+          }
+        }
+      }
+      ue();
+      final poc = ue();
+      if (poc == 0) {
+        ue();
+      } else if (poc == 1) {
+        u(1);
+        se();
+        se();
+        final n = ue();
+        for (var i = 0; i < n; i++) {
+          se();
+        }
+      }
+      ue();
+      u(1);
+      final wm = ue(), hm = ue();
+      final fmo = u(1);
+      if (fmo == 0) u(1);
+      u(1);
+      var cl = 0, cr = 0, ct = 0, cb = 0;
+      if (u(1) == 1) {
+        cl = ue();
+        cr = ue();
+        ct = ue();
+        cb = ue();
+      }
+      final sw = chroma == 1 || chroma == 2 ? 2 : 1, sh = chroma == 1 ? 2 : 1;
+      final cx = chroma == 0 ? 1 : sw, cy = (chroma == 0 ? 1 : sh) * (2 - fmo);
+      final w = (wm + 1) * 16 - (cl + cr) * cx;
+      final h = (2 - fmo) * (hm + 1) * 16 - (ct + cb) * cy;
+      return w > 0 && h > 0 ? (w: w, h: h) : null;
+    } catch (_) {
+      return null;
+    }
   }
 }
