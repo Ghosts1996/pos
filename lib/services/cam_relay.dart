@@ -243,6 +243,7 @@ class _Tunnel {
   RTCDataChannel? _ch;
   ServerSocket? _server;
   final _socks = <int, Socket>{};
+  final _rw = <int, RtspRewriter>{};
   var _next = 1;
   String _user = '', _pass = '';
   bool alive = false;
@@ -274,8 +275,12 @@ class _Tunnel {
         } catch (_) {}
         if (!creds.isCompleted) creds.complete();
       } else if (f.type == CamRelay._data) {
-        _socks[f.id]?.add(f.body);
+        final s = _socks[f.id];
+        if (s == null) return;
+        final out = _rw[f.id]?.feed(f.body) ?? f.body;
+        if (out.isNotEmpty) s.add(out);
       } else if (f.type == CamRelay._close) {
+        _rw.remove(f.id);
         _socks.remove(f.id)?.destroy();
       }
     };
@@ -314,6 +319,9 @@ class _Tunnel {
     server.listen((s) {
       final id = _next++;
       _socks[id] = s;
+      // Камера пишет в ответах свой адрес в сети заведения (Content-Base,
+      // a=control) — плеер пошёл бы по нему мимо канала. Подменяем на наш.
+      _rw[id] = RtspRewriter(host, port, server.port);
       _send(CamRelay.frame(CamRelay._open, id));
       s.listen((chunk) {
         for (var i = 0; i < chunk.length; i += 16000) {
@@ -321,6 +329,7 @@ class _Tunnel {
         }
       }, onDone: () {
         _socks.remove(id);
+        _rw.remove(id);
         _send(CamRelay.frame(CamRelay._close, id));
       }, onError: (_) {
         _socks.remove(id);
@@ -348,5 +357,88 @@ class _Tunnel {
     _pc?.close();
     _ch = null;
     _pc = null;
+  }
+}
+
+/// Подмена адреса камеры в ответах RTSP, идущих через канал: камера пишет
+/// `rtsp://192.168.0.154:554/…` (Content-Base, a=control в SDP), плеер
+/// по этому адресу пошёл бы мимо канала и не нашёл камеру. Перемешанные
+/// с ответами двоичные кадры видео (`$`, канал, длина) проходят как есть.
+/// Поток не RTSP (снимки по http) — пропускается без изменений.
+class RtspRewriter {
+  final String host;
+  final int port, localPort;
+  RtspRewriter(this.host, this.port, this.localPort);
+
+  final _buf = BytesBuilder(copy: false);
+  Uint8List _pending = Uint8List(0);
+  bool? _rtsp;
+
+  Uint8List feed(List<int> chunk) {
+    if (_rtsp == false) return Uint8List.fromList(chunk);
+    _pending = _pending.isEmpty ? Uint8List.fromList(chunk) : (BytesBuilder(copy: false)..add(_pending)..add(chunk)).takeBytes();
+    if (_rtsp == null) {
+      if (_pending.length < 5) return Uint8List(0);
+      _rtsp = _pending[0] == 0x24 || latin1.decode(_pending.sublist(0, 5)) == 'RTSP/';
+      if (_rtsp == false) {
+        final all = _pending;
+        _pending = Uint8List(0);
+        return all;
+      }
+    }
+    var i = 0;
+    while (i < _pending.length) {
+      if (_pending[i] == 0x24) {
+        if (_pending.length - i < 4) break;
+        final len = (_pending[i + 2] << 8) | _pending[i + 3];
+        if (_pending.length - i < 4 + len) break;
+        _buf.add(Uint8List.sublistView(_pending, i, i + 4 + len));
+        i += 4 + len;
+        continue;
+      }
+      final end = _headEnd(_pending, i);
+      if (end < 0) {
+        if (_pending.length - i > 65536) {
+          // Не похоже на RTSP — дальше без подмены.
+          _rtsp = false;
+          _buf.add(Uint8List.sublistView(_pending, i));
+          i = _pending.length;
+        }
+        break;
+      }
+      final head = latin1.decode(Uint8List.sublistView(_pending, i, end));
+      final m = RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head);
+      final blen = m == null ? 0 : int.parse(m.group(1)!);
+      if (_pending.length - end < blen) break;
+      var body = utf8.decode(Uint8List.sublistView(_pending, end, end + blen), allowMalformed: true);
+      body = fix(body);
+      final bodyBytes = utf8.encode(body);
+      var h = fix(head);
+      if (m != null) {
+        h = h.replaceFirst(RegExp(r'^content-length:\s*\d+', caseSensitive: false, multiLine: true),
+            'Content-Length: ${bodyBytes.length}');
+      }
+      _buf.add(latin1.encode(h));
+      _buf.add(bodyBytes);
+      i = end + blen;
+    }
+    _pending = i >= _pending.length ? Uint8List(0) : Uint8List.fromList(Uint8List.sublistView(_pending, i));
+    return _buf.takeBytes();
+  }
+
+  /// Адрес камеры → `127.0.0.1:<наш порт>` (с портом и без, с логином и без).
+  String fix(String t) {
+    final h = RegExp.escape(host);
+    final local = '127.0.0.1:$localPort';
+    return t.replaceAllMapped(
+        RegExp('(rtsps?://)([^/@\\s"]*@)?$h(:$port)?(?=[/\\s";]|\$)', caseSensitive: false),
+        (m) => '${m[1]}${m[2] ?? ''}$local');
+  }
+
+  static int _headEnd(Uint8List b, int from) {
+    for (var k = from; k + 3 < b.length; k++) {
+      if (b[k] == 13 && b[k + 1] == 10 && b[k + 2] == 13 && b[k + 3] == 10) return k + 4;
+    }
+    return -1;
   }
 }

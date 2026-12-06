@@ -129,9 +129,12 @@ class _CameraVideoState extends State<CameraVideo> {
     if (CameraVideo.debugPlayer == null && mounted && run == _run) {
       final lan = order.where((u) => isLanCameraHost(Uri.tryParse(u)?.host ?? '')).toList();
       if (lan.isNotEmpty) {
+        var linked = false;
         try {
           if (mounted) setState(() => _status = 'Соединяемся с камерой через кассу заведения…');
           var local = await CamRelay.instance.tunnel(lan.first);
+          linked = true;
+          if (mounted) setState(() => _status = 'Касса заведения на связи, запускаем видео…');
           if (Uri.parse(local).userInfo.isEmpty) {
             final c = await CameraSecrets.of(lan.first);
             if (c != null && (c['user'] ?? '').isNotEmpty) local = withUserInfo(local, c['user']!, c['password'] ?? '');
@@ -139,7 +142,7 @@ class _CameraVideoState extends State<CameraVideo> {
           final c = VideoPlayerController.networkUrl(Uri.parse(local),
               videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: false, mixWithOthers: true));
           try {
-            await c.initialize().timeout(const Duration(seconds: 25));
+            await c.initialize().timeout(const Duration(seconds: 40));
           } catch (e) {
             await c.dispose();
             rethrow;
@@ -156,7 +159,14 @@ class _CameraVideoState extends State<CameraVideo> {
           return;
         } catch (e) {
           _status = null;
-          if (e is String) last = e;
+          if (e is String) {
+            last = e;
+          } else if (linked) {
+            last = 'Касса заведения на связи, но видео с камеры не пошло. Нажмите «Повторить». '
+                'Если не поможет — проверьте логин и пароль камеры на кассе в Wi-Fi заведения.';
+          } else {
+            last = 'Не удалось соединиться с кассой заведения: ${'$e'.split('\n').first}';
+          }
         }
       }
     }
