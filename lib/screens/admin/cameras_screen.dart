@@ -11,6 +11,7 @@ import '../../services/camera_onvif.dart';
 import '../../services/firestore_service.dart';
 import '../../services/gateway_api.dart';
 import '../../services/printers/lan_scan.dart';
+import '../../services/router_upnp.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/camera_links.dart';
 import '../../utils/money.dart';
@@ -755,6 +756,31 @@ class _CameraSheetState extends State<_CameraSheet> {
   bool _showPass = false;
   bool _onvifOpen = false; // блок «логин и пароль» раскрыт
   bool _remoteOpen = false; // поле «Адрес снаружи» раскрыто
+  bool _upnpBusy = false;
+  String? _upnpMsg;
+
+  /// «Адрес снаружи» сам: роутер открывает порт камеры (UPnP), внешний
+  /// адрес — у нашего STUN. Видео пойдёт от роутера прямо на кассу.
+  Future<void> _autoRemote() async {
+    final c = widget.cam;
+    final lan = c.liveUrl.trim().isNotEmpty
+        ? c.liveUrl.trim()
+        : (cleanCameraHost(c.host).isEmpty ? '' : 'rtsp://${cleanCameraHost(c.host)}:554/stream1');
+    setState(() {
+      _remoteOpen = true;
+      _upnpBusy = true;
+      _upnpMsg = 'Просим роутер заведения открыть камеру наружу…';
+    });
+    try {
+      final url = await RouterUpnp.exposeCamera(splitCameraUrl(lan).url);
+      c.remoteUrl = url;
+      _rev++;
+      _upnpMsg = 'Готово: $url. Нажмите «Сохранить». У камеры должен быть надёжный пароль.';
+    } catch (e) {
+      _upnpMsg = e is String ? e : 'Не получилось: $e';
+    }
+    if (mounted) setState(() => _upnpBusy = false);
+  }
   bool _probing = false;
   OnvifInfo? _onvif;
   String? _onvifMsg;
@@ -1389,7 +1415,7 @@ class _CameraSheetState extends State<_CameraSheet> {
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
                   key: const ValueKey('cam-remote-open'),
-                  onPressed: () => setState(() => _remoteOpen = true),
+                  onPressed: _autoRemote,
                   icon: const Icon(Icons.public, size: 18),
                   label: const Text('Смотреть с мобильной связи или другого Wi-Fi'),
                 ),
@@ -1410,6 +1436,19 @@ class _CameraSheetState extends State<_CameraSheet> {
                 ),
                 onChanged: (v) => c.remoteUrl = v,
               ),
+              const SizedBox(height: 6),
+              Row(children: [
+                TextButton.icon(
+                  key: const ValueKey('cam-remote-auto'),
+                  onPressed: _upnpBusy ? null : _autoRemote,
+                  icon: _upnpBusy
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.auto_fix_high, size: 18),
+                  label: const Text('Подставить сам'),
+                ),
+              ]),
+              if (_upnpMsg != null)
+                Text(_upnpMsg!, key: const ValueKey('cam-remote-msg'), style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
             ],
           ],
           if (widget.needLegal) _legalBox(),
