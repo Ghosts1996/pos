@@ -18,6 +18,17 @@ void main() {
     expect(MomentLinks.parse(null), isNull);
   });
 
+  test('время события: число мс (так пишет касса), секунды, строка, отметка базы', () {
+    final want = DateTime.fromMillisecondsSinceEpoch(1765000000000);
+    expect(MomentLinks.timeOf(1765000000000), want);
+    expect(MomentLinks.timeOf(1765000000), want);
+    expect(MomentLinks.timeOf('1765000000000'), want);
+    expect(MomentLinks.timeOf({'seconds': 1765000000}), want);
+    expect(MomentLinks.timeOf(want.toUtc().toIso8601String()), want);
+    expect(MomentLinks.timeOf(null), isNull);
+    expect(MomentLinks.timeOf('ерунда'), isNull);
+  });
+
   testWidgets('окно камеры открывается и от Overlay навигатора (ссылка из бота)', (t) async {
     final nav = GlobalKey<NavigatorState>();
     CameraVideo.supported = () => true;

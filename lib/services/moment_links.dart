@@ -39,6 +39,27 @@ class MomentLinks {
     return (tenantId: t, auditId: a);
   }
 
+  /// Время события: касса пишет `occurredAt` числом (мс), `createdAt` —
+  /// отметкой базы; бывает и строкой ISO или картой {seconds}.
+  static DateTime? timeOf(Object? v) {
+    if (v is Timestamp) return v.toDate();
+    if (v is DateTime) return v;
+    if (v is num && v > 0) {
+      final ms = v < 1e11 ? v * 1000 : v; // секунды или миллисекунды
+      return DateTime.fromMillisecondsSinceEpoch(ms.round());
+    }
+    if (v is String) {
+      final n = num.tryParse(v);
+      if (n != null) return timeOf(n);
+      return DateTime.tryParse(v)?.toLocal();
+    }
+    if (v is Map) {
+      final s = v['seconds'] ?? v['_seconds'];
+      if (s is num) return timeOf(s * 1000);
+    }
+    return null;
+  }
+
   Future<void> start() async {
     if (_sub != null) return;
     AppLock.instance.locked.addListener(_retry);
@@ -114,8 +135,7 @@ class MomentLinks {
         say('Событие не найдено в журнале кассы');
         return;
       }
-      final ts = d['occurredAt'] ?? d['createdAt'];
-      final at = ts is Timestamp ? ts.toDate() : (ts is DateTime ? ts : null);
+      final at = timeOf(d['occurredAt']) ?? timeOf(d['createdAt']);
       if (at == null) {
         say('У события нет времени — откройте его в журнале действий');
         return;
