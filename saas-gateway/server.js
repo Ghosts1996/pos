@@ -3820,7 +3820,11 @@ function scheduleBuildsSweep() {
  */
 const APP_ROLLOUT_DELAY_MS = 5 * 60 * 1000;
 const APP_ROLLOUT_CONCURRENCY = 2;
-const APP_ROLLOUT_STALE_MS = 90 * 60 * 1000; // «в очереди» дольше — сборка потерялась, место не держит
+// «В очереди» дольше — сборка потерялась (сервер не принял её отчёт, отменили
+// в GitHub, пропал раннер), место не держит. Сборка идёт 8–12 минут; при 90
+// минутах одна потерянная отметка задерживала обновление заведения на полтора
+// часа (06.12.2026). Опоздавший отчёт всё равно примется (handleCompleteBuildJob).
+const APP_ROLLOUT_STALE_MS = 40 * 60 * 1000;
 const appRolloutRef = () => db().collection("platformStatus").doc("appRollout");
 let appRolloutIdleUntil = 0;
 
