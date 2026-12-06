@@ -687,6 +687,15 @@ service cloud.firestore {
 
     // Облачная печать: телефон кладёт задание (ESC/POS в base64), касса с
     // принтером печатает и удаляет его (lib/services/print_hub.dart).
+    // Камера через кассу заведения: две кассы знакомятся (описание
+    // соединения, без видео и паролей), видео идёт между ними напрямую.
+    match /tenants/{tenantId}/camLinks/{doc} {
+      allow read, delete: if isStaff(tenantId);
+      allow create, update: if isStaff(tenantId) &&
+        request.resource.data.get('offer', '').size() <= 20000 &&
+        request.resource.data.get('answer', '').size() <= 20000;
+    }
+
     match /tenants/{tenantId}/printJobs/{doc} {
       allow read, delete: if isStaff(tenantId);
       allow create, update: if isStaff(tenantId) &&

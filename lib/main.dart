@@ -40,6 +40,7 @@ import 'widgets/app_update_banner.dart';
 import 'widgets/people_refresh.dart';
 import 'data/app_db.dart';
 import 'services/app_auth.dart';
+import 'services/cam_relay.dart';
 import 'services/moment_links.dart';
 
 // Данные проекта Supabase (Project Settings → API в Supabase Dashboard).
@@ -200,6 +201,11 @@ void main() async {
   // «🎥 Момент» из бота заведения: касса открывает окно камеры на событии.
   if (kSaasMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     unawaited(MomentLinks.instance.start());
+  }
+  // Камера через кассу заведения: эта касса передаёт поток другим кассам.
+  if (kSaasMode && !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows)) {
+    CamRelay.instance.start();
   }
 
   runApp(HookahPosApp(

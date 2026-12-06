@@ -54,6 +54,7 @@ dependencies:
   pointycastle: ^3.9.1                # RSA-SHA256 подпись запросов кассы OrangeData
   basic_utils: ^5.7.0                 # разбор PEM-сертификата/ключа кассы OrangeData
   video_player: ^2.14.1
+  flutter_webrtc: ^1.7.0
 
 dev_dependencies:
   flutter_test:

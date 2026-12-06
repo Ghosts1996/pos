@@ -10663,6 +10663,11 @@ for (const sig of ["SIGTERM", "SIGINT"]) {
 // обещание состояние не портит — пишем в журнал и работаем дальше.
 let unhandledCount = 0;
 // Только у настоящего сервера: тесты, подключающие server.js, должны падать на ошибках.
+// Свой STUN: кассы заведения соединяются напрямую (камера через кассу).
+if (require.main === module && process.env.STUN_PORT !== "0") {
+  try { require("./stun").startStun(Number(process.env.STUN_PORT || 3478), (m) => console.warn(m)); } catch (e) { console.warn("STUN:", e.message); }
+}
+
 if (require.main === module) process.on("unhandledRejection", (reason) => {
   unhandledCount++;
   if (unhandledCount <= 50 || unhandledCount % 100 === 0) {

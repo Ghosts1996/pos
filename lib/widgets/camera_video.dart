@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
+import '../services/cam_relay.dart';
 import '../services/camera_onvif.dart';
 import '../services/printers/lan_scan.dart';
 import '../utils/camera_links.dart';
@@ -46,6 +47,7 @@ class _CameraVideoState extends State<CameraVideo> {
   VideoPlayerController? _c;
   String? _playing; // ссылка без пароля, которая играет
   String? _error;
+  String? _status;
   bool _busy = false;
   int _run = 0;
 
@@ -122,10 +124,46 @@ class _CameraVideoState extends State<CameraVideo> {
         last = e;
       }
     }
+    // Камера не видна отсюда — просим кассу в заведении передать её
+    // напрямую (видео идёт между кассами, не через наш сервер).
+    if (CameraVideo.debugPlayer == null && mounted && run == _run) {
+      final lan = order.where((u) => isLanCameraHost(Uri.tryParse(u)?.host ?? '')).toList();
+      if (lan.isNotEmpty) {
+        try {
+          if (mounted) setState(() => _status = 'Соединяемся с камерой через кассу заведения…');
+          var local = await CamRelay.instance.tunnel(lan.first);
+          if (Uri.parse(local).userInfo.isEmpty) {
+            final c = await CameraSecrets.of(lan.first);
+            if (c != null && (c['user'] ?? '').isNotEmpty) local = withUserInfo(local, c['user']!, c['password'] ?? '');
+          }
+          final c = VideoPlayerController.networkUrl(Uri.parse(local),
+              videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: false, mixWithOthers: true));
+          try {
+            await c.initialize().timeout(const Duration(seconds: 25));
+          } catch (e) {
+            await c.dispose();
+            rethrow;
+          }
+          if (!mounted || run != _run) {
+            await c.dispose();
+            return;
+          }
+          await c.setVolume(0);
+          await c.play();
+          c.addListener(_watch);
+          _status = null;
+          _set(lan.first, c);
+          return;
+        } catch (e) {
+          _status = null;
+          if (e is String) last = e;
+        }
+      }
+    }
     if (!mounted || run != _run) return;
     setState(() {
       _busy = false;
-      _error = _human(last, own, order);
+      _error = last is String ? last : _human(last, own, order);
     });
     widget.onPlaying?.call(false);
   }
@@ -216,11 +254,12 @@ class _CameraVideoState extends State<CameraVideo> {
       }
     }
     if (!widget.active) return _note(Icons.pause_circle_outline, 'Пауза');
-    return const Center(
+    return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white70)),
-        SizedBox(height: 10),
-        Text('Подключаемся к камере…', style: TextStyle(color: Colors.white70, fontSize: 13)),
+        const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white70)),
+        const SizedBox(height: 10),
+        Text(_status ?? 'Подключаемся к камере…',
+            textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 13)),
       ]),
     );
   }

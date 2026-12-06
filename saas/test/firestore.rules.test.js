@@ -2088,6 +2088,28 @@ describe("Облачная печать (printJobs)", () => {
   });
 });
 
+describe("Камера через кассу заведения (camLinks)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenantMembers/tenantA_empA"), {
+        tenantId: "tenantA", userId: "empA", role: "employee", status: "active",
+      });
+    });
+  });
+
+  it("кассы заведения знакомятся; гость и чужое заведение — нет", async () => {
+    const emp = ctxFor("empA");
+    const link = { status: "offer", host: "192.168.0.154", port: 554, offer: "v=0", createdAt: 1 };
+    await assertSucceeds(setDoc(doc(emp, "tenants/tenantA/camLinks/l1"), link));
+    await assertSucceeds(updateDoc(doc(emp, "tenants/tenantA/camLinks/l1"), { status: "answered", answer: "v=0" }));
+    await assertSucceeds(deleteDoc(doc(emp, "tenants/tenantA/camLinks/l1")));
+    await assertFails(setDoc(doc(emp, "tenants/tenantA/camLinks/big"), { ...link, offer: "A".repeat(20001) }));
+    await assertFails(setDoc(doc(ctxFor("guestA"), "tenants/tenantA/camLinks/g1"), link));
+    await assertFails(setDoc(doc(ctxFor("ownerB"), "tenants/tenantA/camLinks/x1"), link));
+  });
+});
+
 describe("Камеры для журнала кассы (meta/cameras)", () => {
   beforeEach(async () => {
     await seedTwoTenants();
