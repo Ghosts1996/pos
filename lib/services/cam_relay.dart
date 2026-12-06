@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -151,10 +152,14 @@ class CamRelay {
       } catch (_) {}
     }
 
+    // Пароль камеры остаётся на этой кассе: она сама входит в камеру
+    // (RtspCamProxy), смотрящей кассе пароль не нужен.
+    Map<String, String>? creds;
+    final proxies = <int, RtspCamProxy>{};
     ch.onDataChannelState = (s) async {
       if (s == RTCDataChannelState.RTCDataChannelOpen) {
-        final c = await CameraSecrets.of(host);
-        send(frame(_creds, 0, utf8.encode(jsonEncode({'user': c?['user'] ?? '', 'pass': c?['password'] ?? ''}))));
+        creds = await CameraSecrets.of(host);
+        send(frame(_creds, 0, utf8.encode(jsonEncode({'user': '', 'pass': '', 'proxy': 1}))));
       } else if (s == RTCDataChannelState.RTCDataChannelClosed) {
         for (final s in sockets.values) {
           s.destroy();
@@ -169,12 +174,17 @@ class CamRelay {
       if (f == null) return;
       if (f.type == _open) {
         try {
+          creds ??= await CameraSecrets.of(host);
           final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
           sockets[f.id] = s;
+          final px = proxies[f.id] = RtspCamProxy(host, port, creds?['user'] ?? '', creds?['password'] ?? '');
           late StreamSubscription sub;
           sub = s.listen((chunk) async {
-            for (var i = 0; i < chunk.length; i += 16000) {
-              send(frame(_data, f.id, chunk.sublist(i, min(i + 16000, chunk.length))));
+            final r = px.fromCamera(chunk);
+            if (r.toCamera.isNotEmpty) s.add(r.toCamera);
+            final out = r.toClient;
+            for (var i = 0; i < out.length; i += 16000) {
+              send(frame(_data, f.id, out.sublist(i, min(i + 16000, out.length))));
             }
             // Канал не успевает — ждём, чтобы не копить память.
             if ((ch.bufferedAmount ?? 0) > 4 << 20) {
@@ -186,17 +196,23 @@ class CamRelay {
             }
           }, onDone: () {
             sockets.remove(f.id);
+            proxies.remove(f.id);
             send(frame(_close, f.id));
           }, onError: (_) {
             sockets.remove(f.id);
+            proxies.remove(f.id);
             send(frame(_close, f.id));
           });
         } catch (_) {
-          send(frame(_close, f.id));
+          send(frame(_close, f.id, utf8.encode('connect')));
         }
       } else if (f.type == _data) {
-        sockets[f.id]?.add(f.body);
+        final s = sockets[f.id];
+        if (s == null) return;
+        final out = proxies[f.id]?.fromClient(f.body) ?? f.body;
+        if (out.isNotEmpty) s.add(out);
       } else if (f.type == _close) {
+        proxies.remove(f.id);
         sockets.remove(f.id)?.destroy();
       }
     };
@@ -205,6 +221,14 @@ class CamRelay {
   // ------------------------------------------------- смотрящая касса
   final _mine = <String>{};
   final _tunnels = <String, _Tunnel>{};
+
+  /// Что последнее случилось в канале (для текста ошибки).
+  String? noteFor(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null) return null;
+    final port = u.hasPort ? u.port : (u.scheme == 'rtsp' ? 554 : 80);
+    return _tunnels['${u.host}:$port']?.lastNote;
+  }
 
   /// Ссылка `rtsp://логин:пароль@127.0.0.1:<порт>/…` на камеру [url] через
   /// кассу заведения. Не вышло — исключение с понятным текстом.
@@ -247,6 +271,7 @@ class _Tunnel {
   var _next = 1;
   String _user = '', _pass = '';
   bool alive = false;
+  String? lastNote;
 
   String local(Uri cam) {
     final auth = _user.isEmpty ? '' : '${Uri.encodeComponent(_user)}:${Uri.encodeComponent(_pass)}@';
@@ -277,10 +302,24 @@ class _Tunnel {
       } else if (f.type == CamRelay._data) {
         final s = _socks[f.id];
         if (s == null) return;
-        final out = _rw[f.id]?.feed(f.body) ?? f.body;
+        final rw = _rw[f.id];
+        final out = rw?.feed(f.body) ?? f.body;
+        if (rw != null && rw.firstStatus != null && !rw.firstStatus!.contains(' 200')) {
+          lastNote = 'камера ответила «${rw.firstStatus}»';
+        }
         if (out.isNotEmpty) s.add(out);
       } else if (f.type == CamRelay._close) {
-        _rw.remove(f.id);
+        if (utf8.decode(f.body, allowMalformed: true) == 'connect') {
+          lastNote = 'касса заведения не смогла открыть камеру по адресу $host:$port';
+        }
+        final rw = _rw.remove(f.id);
+        if (rw != null) {
+          if (rw.firstStatus != null) {
+            lastNote = 'камера ответила «${rw.firstStatus}», получено ${(rw.bytes / 1024).toStringAsFixed(0)} КБ';
+          } else if (rw.bytes == 0 && lastNote == null) {
+            lastNote = 'камера ничего не ответила';
+          }
+        }
         _socks.remove(f.id)?.destroy();
       }
     };
@@ -374,7 +413,13 @@ class RtspRewriter {
   Uint8List _pending = Uint8List(0);
   bool? _rtsp;
 
+  /// Для разбора сбоев: первая строка ответа камеры, не «200 OK» — первая
+  /// ошибка; сколько байт пришло.
+  String? firstStatus;
+  int bytes = 0;
+
   Uint8List feed(List<int> chunk) {
+    bytes += chunk.length;
     if (_rtsp == false) return Uint8List.fromList(chunk);
     _pending = _pending.isEmpty ? Uint8List.fromList(chunk) : (BytesBuilder(copy: false)..add(_pending)..add(chunk)).takeBytes();
     if (_rtsp == null) {
@@ -407,6 +452,8 @@ class RtspRewriter {
         break;
       }
       final head = latin1.decode(Uint8List.sublistView(_pending, i, end));
+      final line = head.split('\r\n').first;
+      if (line.startsWith('RTSP/') && (firstStatus == null || firstStatus!.contains(' 200'))) firstStatus = line.trim();
       final m = RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head);
       final blen = m == null ? 0 : int.parse(m.group(1)!);
       if (_pending.length - end < blen) break;
@@ -441,4 +488,156 @@ class RtspRewriter {
     }
     return -1;
   }
+}
+
+/// Касса заведения сама входит в камеру за смотрящую кассу: в запросах
+/// плеера адрес `127.0.0.1:<порт>` меняется на настоящий адрес камеры,
+/// чужой Authorization убирается, а на «401» камеры касса повторяет
+/// запрос со своим логином и паролем (Digest или Basic). Пароль камеры
+/// никуда не передаётся. Кадры `$` и поток не-RTSP идут как есть.
+class RtspCamProxy {
+  final String host, user, password;
+  final int port;
+  RtspCamProxy(this.host, this.port, this.user, this.password);
+
+  Uint8List _cin = Uint8List(0), _cam = Uint8List(0);
+  bool? _rtsp;
+  String? _challenge;
+  int _nc = 0;
+  final _reqs = <String, ({String head, Uint8List body, bool retried})>{};
+
+  static final _methods = RegExp(r'^(OPTIONS|DESCRIBE|SETUP|PLAY|PAUSE|TEARDOWN|GET_PARAMETER|SET_PARAMETER|ANNOUNCE|RECORD) ');
+
+  Uint8List fromClient(List<int> chunk) {
+    if (_rtsp == false) return Uint8List.fromList(chunk);
+    _cin = _join(_cin, chunk);
+    if (_rtsp == null) {
+      if (_cin.length < 8 && !_cin.contains(0x20)) return Uint8List(0);
+      _rtsp = _cin[0] == 0x24 || _methods.hasMatch(latin1.decode(_cin.sublist(0, min(_cin.length, 16)), allowInvalid: true));
+      if (_rtsp == false) {
+        final all = _cin;
+        _cin = Uint8List(0);
+        return all;
+      }
+    }
+    final out = BytesBuilder(copy: false);
+    var i = 0;
+    while (i < _cin.length) {
+      if (_cin[i] == 0x24) {
+        if (_cin.length - i < 4) break;
+        final len = (_cin[i + 2] << 8) | _cin[i + 3];
+        if (_cin.length - i < 4 + len) break;
+        out.add(Uint8List.sublistView(_cin, i, i + 4 + len));
+        i += 4 + len;
+        continue;
+      }
+      final end = RtspRewriter._headEnd(_cin, i);
+      if (end < 0) break;
+      final head = latin1.decode(Uint8List.sublistView(_cin, i, end));
+      final blen = int.tryParse(RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ?? '') ?? 0;
+      if (_cin.length - end < blen) break;
+      final body = Uint8List.fromList(Uint8List.sublistView(_cin, end, end + blen));
+      final clean = cleanRequest(head);
+      final cseq = RegExp(r'^cseq:\s*(\S+)', caseSensitive: false, multiLine: true).firstMatch(clean)?.group(1) ?? '';
+      _reqs[cseq] = (head: clean, body: body, retried: false);
+      if (_reqs.length > 32) _reqs.remove(_reqs.keys.first);
+      out.add(latin1.encode(_withAuth(clean)));
+      out.add(body);
+      i = end + blen;
+    }
+    _cin = i >= _cin.length ? Uint8List(0) : Uint8List.fromList(Uint8List.sublistView(_cin, i));
+    return out.takeBytes();
+  }
+
+  ({Uint8List toClient, Uint8List toCamera}) fromCamera(List<int> chunk) {
+    if (_rtsp != true || user.isEmpty) return (toClient: Uint8List.fromList(chunk), toCamera: Uint8List(0));
+    _cam = _join(_cam, chunk);
+    final toClient = BytesBuilder(copy: false), toCamera = BytesBuilder(copy: false);
+    var i = 0;
+    while (i < _cam.length) {
+      if (_cam[i] == 0x24) {
+        if (_cam.length - i < 4) break;
+        final len = (_cam[i + 2] << 8) | _cam[i + 3];
+        if (_cam.length - i < 4 + len) break;
+        toClient.add(Uint8List.sublistView(_cam, i, i + 4 + len));
+        i += 4 + len;
+        continue;
+      }
+      final end = RtspRewriter._headEnd(_cam, i);
+      if (end < 0) {
+        if (_cam.length - i > 65536) {
+          toClient.add(Uint8List.sublistView(_cam, i));
+          i = _cam.length;
+        }
+        break;
+      }
+      final head = latin1.decode(Uint8List.sublistView(_cam, i, end));
+      final blen = int.tryParse(RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ?? '') ?? 0;
+      if (_cam.length - end < blen) break;
+      final cseq = RegExp(r'^cseq:\s*(\S+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ?? '';
+      final req = _reqs[cseq];
+      if (head.startsWith('RTSP/1.0 401') && req != null && !req.retried) {
+        final ch = RegExp(r'^www-authenticate:\s*(.+)$', caseSensitive: false, multiLine: true)
+            .allMatches(head)
+            .map((m) => m.group(1)!.trim())
+            .toList();
+        if (ch.isNotEmpty) {
+          _challenge = ch.firstWhere((c) => c.toLowerCase().startsWith('digest'), orElse: () => ch.first);
+          _nc = 0;
+          _reqs[cseq] = (head: req.head, body: req.body, retried: true);
+          toCamera.add(latin1.encode(_withAuth(req.head)));
+          toCamera.add(req.body);
+          i = end + blen;
+          continue;
+        }
+      }
+      toClient.add(Uint8List.sublistView(_cam, i, end + blen));
+      i = end + blen;
+    }
+    _cam = i >= _cam.length ? Uint8List(0) : Uint8List.fromList(Uint8List.sublistView(_cam, i));
+    return (toClient: toClient.takeBytes(), toCamera: toCamera.takeBytes());
+  }
+
+  /// Адрес плеера → настоящий адрес камеры, без чужого Authorization.
+  String cleanRequest(String head) {
+    var h = head.replaceAllMapped(RegExp(r'(rtsps?://)([^/@\s]*@)?127\.0\.0\.1(:\d+)?', caseSensitive: false),
+        (m) => '${m[1]}$host:$port');
+    h = h.replaceAll(RegExp(r'^authorization:[^\r\n]*\r\n', caseSensitive: false, multiLine: true), '');
+    return h;
+  }
+
+  String _withAuth(String head) {
+    final c = _challenge;
+    if (c == null || user.isEmpty) return head;
+    final line = head.split('\r\n').first.split(' ');
+    if (line.length < 2) return head;
+    final auth = rtspAuthorization(c, line[0], line[1], user, password, ++_nc);
+    if (auth == null) return head;
+    return '${head.substring(0, head.length - 2)}Authorization: $auth\r\n\r\n';
+  }
+
+  static Uint8List _join(Uint8List a, List<int> b) =>
+      a.isEmpty ? Uint8List.fromList(b) : (BytesBuilder(copy: false)..add(a)..add(b)).takeBytes();
+}
+
+/// Authorization для RTSP (uri — как в строке запроса, RFC 2326/2617).
+String? rtspAuthorization(String challenge, String method, String uri, String user, String password, int nc) {
+  final h = challenge.trim();
+  if (h.toLowerCase().startsWith('basic')) return 'Basic ${base64.encode(utf8.encode('$user:$password'))}';
+  if (!h.toLowerCase().startsWith('digest')) return null;
+  final p = <String, String>{};
+  for (final m in RegExp(r'(\w+)=("([^"]*)"|[^,\s]+)').allMatches(h.substring(6))) {
+    p[m[1]!.toLowerCase()] = m[3] ?? m[2]!;
+  }
+  String md5s(String s) => md5.convert(utf8.encode(s)).toString();
+  final realm = p['realm'] ?? '', nonce = p['nonce'] ?? '';
+  final ha1 = md5s('$user:$realm:$password');
+  final ha2 = md5s('$method:$uri');
+  final auth = (p['qop'] ?? '').split(',').map((s) => s.trim()).contains('auth');
+  final ncs = nc.toRadixString(16).padLeft(8, '0');
+  final cn = md5s('$nc${DateTime.now().microsecondsSinceEpoch}').substring(0, 16);
+  final resp = auth ? md5s('$ha1:$nonce:$ncs:$cn:auth:$ha2') : md5s('$ha1:$nonce:$ha2');
+  return 'Digest username="$user", realm="$realm", nonce="$nonce", uri="$uri", response="$resp"'
+      '${auth ? ', qop=auth, nc=$ncs, cnonce="$cn"' : ''}'
+      '${p['opaque'] != null ? ', opaque="${p['opaque']}"' : ''}';
 }

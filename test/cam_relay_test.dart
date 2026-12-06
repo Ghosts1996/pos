@@ -47,6 +47,29 @@ void main() {
     expect(http.feed(latin1.encode('HTTP/1.1 200 OK 192.168.0.154')), latin1.encode('HTTP/1.1 200 OK 192.168.0.154'));
   });
 
+  test('касса заведения сама входит в камеру: адрес и Digest, 401 плееру не уходит', () {
+    final px = RtspCamProxy('192.168.0.154', 554, 'cam', 'secret');
+    final req = 'DESCRIBE rtsp://127.0.0.1:40123/stream1 RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\n\r\n';
+    final out1 = latin1.decode(px.fromClient(latin1.encode(req)));
+    expect(out1, startsWith('DESCRIBE rtsp://192.168.0.154:554/stream1 RTSP/1.0'));
+    expect(out1, isNot(contains('Authorization')));
+    final r401 = px.fromCamera(latin1.encode('RTSP/1.0 401 Unauthorized\r\nCSeq: 2\r\n'
+        'WWW-Authenticate: Digest realm="TP-Link IP-Camera", nonce="abc"\r\n\r\n'));
+    expect(r401.toClient, isEmpty);
+    final again = latin1.decode(r401.toCamera);
+    expect(again, startsWith('DESCRIBE rtsp://192.168.0.154:554/stream1'));
+    expect(again, contains('Authorization: Digest username="cam", realm="TP-Link IP-Camera", nonce="abc", uri="rtsp://192.168.0.154:554/stream1"'));
+    expect(again, endsWith('\r\n\r\n'));
+    // Следующие запросы — сразу с паролем, ответ 200 и видео — плееру.
+    final setup = latin1.decode(px.fromClient(latin1.encode(
+        'SETUP rtsp://127.0.0.1:40123/stream1/track1 RTSP/1.0\r\nCSeq: 3\r\nAuthorization: Basic eDp5\r\n\r\n')));
+    expect(setup, contains('uri="rtsp://192.168.0.154:554/stream1/track1"'));
+    expect(setup, isNot(contains('Basic eDp5')));
+    final ok = px.fromCamera([...latin1.encode('RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\n'), 0x24, 0, 0, 2, 7, 8]);
+    expect(latin1.decode(ok.toClient), startsWith('RTSP/1.0 200 OK'));
+    expect(ok.toClient.sublist(ok.toClient.length - 6), [0x24, 0, 0, 2, 7, 8]);
+  });
+
   test('STUN — свой сервер в РФ первым', () {
     expect(CamRelay.iceServers.first['urls'], contains('zalpos.ru'));
   });
