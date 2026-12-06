@@ -18,6 +18,20 @@ import '../utils/camera_links.dart';
 /// на роутере, KeenDNS/DDNS, VPN роутера). Через серверы ZalPOS видео не
 /// идёт и на устройстве не сохраняется. Логин и пароль камеры — из памяти
 /// этого устройства ([CameraSecrets]).
+/// Поток для показа через кассу заведения: у камер Tapo/ONVIF-путей
+/// «stream1» (2K) — лёгкий «stream2»; у Hikvision канал …01 → …02.
+String relayStream(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null || u.scheme != 'rtsp') return url;
+  final p = u.path;
+  String? q;
+  if (RegExp(r'/stream1/?$').hasMatch(p)) q = p.replaceFirstMapped(RegExp(r'stream1(/?)$'), (m) => 'stream2${m[1]}');
+  final hik = RegExp(r'^(/Streaming/Channels/\d*?)01/?$', caseSensitive: false).firstMatch(p);
+  if (hik != null) q = '${hik[1]}02';
+  if (q == null) return url;
+  return u.replace(path: q).toString();
+}
+
 class CameraVideo extends StatefulWidget {
   /// Ссылки без пароля: адрес в сети заведения и/или снаружи.
   final List<String> urls;
@@ -132,7 +146,9 @@ class _CameraVideoState extends State<CameraVideo> {
         var linked = false;
         try {
           if (mounted) setState(() => _status = 'Соединяемся с камерой через кассу заведения…');
-          var local = await CamRelay.instance.tunnel(lan.first);
+          // Через кассу заведения поток идёт по интернету — берём лёгкий
+          // (у Tapo stream2 вместо stream1): без рывков и подвисаний.
+          var local = await CamRelay.instance.tunnel(relayStream(lan.first));
           linked = true;
           if (mounted) setState(() => _status = 'Касса заведения на связи, запускаем видео…');
           if (Uri.parse(local).userInfo.isEmpty) {

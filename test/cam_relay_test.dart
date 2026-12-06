@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/widgets/cam_relay_hold_card.dart';
 import 'package:hookah_pos/services/cam_relay.dart';
+import 'package:hookah_pos/widgets/camera_video.dart';
 
 // Камера через кассу заведения: кадры канала между кассами.
 void main() {
@@ -68,6 +69,12 @@ void main() {
     final ok = px.fromCamera([...latin1.encode('RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\n'), 0x24, 0, 0, 2, 7, 8]);
     expect(latin1.decode(ok.toClient), startsWith('RTSP/1.0 200 OK'));
     expect(ok.toClient.sublist(ok.toClient.length - 6), [0x24, 0, 0, 2, 7, 8]);
+  });
+
+  test('через кассу заведения — лёгкий поток камеры', () {
+    expect(relayStream('rtsp://192.168.0.154:554/stream1'), 'rtsp://192.168.0.154:554/stream2');
+    expect(relayStream('rtsp://10.0.0.5:554/Streaming/Channels/101'), 'rtsp://10.0.0.5:554/Streaming/Channels/102');
+    expect(relayStream('rtsp://10.0.0.5:554/live'), 'rtsp://10.0.0.5:554/live');
   });
 
   test('STUN — свой сервер в РФ первым', () {
