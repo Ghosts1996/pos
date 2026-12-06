@@ -1444,6 +1444,66 @@ ${address ? `<a class="btn ghost" href="https://yandex.ru/maps/?text=${encodeURI
   }
   const whoButton = (tenantId, what, id) => ({ reply_markup: { inline_keyboard: [[{ text: "👤 Кто", url: whoUrl(tenantId, what, id) }]] } });
 
+  // «🎥 Момент»: страница на сервере в РФ открывает кассу на этом событии
+  // (окно камеры). В Telegram уходит только подписанная ссылка с номерами —
+  // без имён, видео, ссылок на архив и времени записи.
+  function momentUrl(tenantId, auditId) {
+    const exp = Date.now() + WHO_LINK_TTL_MS;
+    const k = whoSig(secretKey(), tenantId, "m", auditId, exp);
+    return `${publicUrl}/staffMoment?t=${encodeURIComponent(tenantId)}&id=${encodeURIComponent(auditId)}&e=${exp}&k=${k}`;
+  }
+  const camerasCache = new Map();
+  /** Есть ли у точки камеры (meta/cameras), кэш минута. */
+  async function hasCameras(tid) {
+    const hit = camerasCache.get(tid);
+    if (hit && hit.until > Date.now()) return hit.value;
+    const d = await tenantRef(tid).collection("meta").doc("cameras").get().catch(() => null);
+    const list = d && d.exists ? (d.data() || {}).cameras : null;
+    const value = Array.isArray(list) && list.length > 0;
+    camerasCache.set(tid, { value, until: Date.now() + 60000 });
+    return value;
+  }
+  /** Кнопки под сигналом журнала: «Кто» и «Момент» в одну строку. */
+  function auditButtons(tid, auditId, { who, moment }) {
+    const row = [];
+    if (who) row.push({ text: "👤 Кто", url: whoUrl(tid, "a", auditId) });
+    if (moment) row.push({ text: "🎥 Момент", url: momentUrl(tid, auditId) });
+    return row.length ? { reply_markup: { inline_keyboard: [row] } } : {};
+  }
+
+  /** Страница «Момент»: открыть кассу на событии журнала (окно камеры). */
+  async function handleMoment(req, res) {
+    const u = new URL(req.url, "http://x");
+    const t = u.searchParams.get("t") || "";
+    const id = u.searchParams.get("id") || "";
+    const exp = Number(u.searchParams.get("e")) || 0;
+    const page = (code, html) => htmlPage(res, code, "Момент с камеры", html);
+    const esc = escHtml;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(t) || !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+        || exp < Date.now() || !sigOk(u.searchParams.get("k"), whoSig(secretKey(), t, "m", id, exp))) {
+      return page(403, `<div class="empty"><div class="ava">!</div><h2>Ссылка устарела</h2>
+<p class="muted">Откройте её из свежего сообщения бота.</p></div>`);
+    }
+    const venue = await venueOf(t).catch(() => ({}));
+    const place = venueTitle(venue);
+    const a = (await tenantRef(t).collection("auditLog").doc(id).get()).data();
+    if (!a) return page(404, `<div class="empty"><h2>Событие не найдено</h2><p class="muted">Возможно, его уже удалили.</p></div>`);
+    const text = alertText(venue.name || "Заведение", { ...a, whoRole: "", approvedRole: "" }) || "Событие в кассе";
+    const at = toDate(a.occurredAt || a.createdAt || a.at);
+    const day = at ? new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: venue.timezone || "Europe/Moscow" }).format(at) : "";
+    const deep = `zalpos://moment?t=${encodeURIComponent(t)}&a=${encodeURIComponent(id)}`;
+    const back = `${publicUrl}/staffMoment?${u.searchParams.toString().replace(/&?nf=1/, "")}&nf=1`;
+    const intent = `intent://moment?t=${encodeURIComponent(t)}&a=${encodeURIComponent(id)}#Intent;scheme=zalpos;package=com.hookahpossaas;S.browser_fallback_url=${encodeURIComponent(back)};end`;
+    const noApp = u.searchParams.get("nf") === "1";
+    return page(200, `<div class="kicker">Момент в кассе${place ? ` · ${esc(place)}` : ""}</div><h2>Смотреть момент</h2>
+<div class="event">${esc(text).replace(/\n/g, "<br>")}</div>
+${at ? `<div class="rows" style="border-top:0"><div class="row"><span>Когда</span><b>${esc(day)}, ${esc(hhmm(at, venue.timezone))}</b></div></div>` : ""}
+${noApp ? `<p class="muted"><b>Касса не открылась.</b> На этом телефоне нет кассы ZalPOS этого заведения — откройте момент на кассе: Админ → «Журнал действий» → значок камеры у события.</p>` : ""}
+<a class="btn" href="${esc(intent)}">Открыть в кассе</a>
+<a class="btn ghost" href="${esc(deep)}">Если касса не открылась — нажмите здесь</a>
+<p class="muted" style="margin-top:14px">Видео идёт с камеры прямо в кассу заведения и не проходит через мессенджер и серверы ZalPOS. Открывается на телефоне или планшете с кассой этого заведения, после входа администратора по PIN.</p>`);
+  }
+
   /** Карточка сотрудника по полю «кто сделал»: ссылка staff:<id> (режим РФ) или имя. */
   async function employeeOf(tenantId, raw, employeeId = "") {
     const v = String(raw || "");
@@ -2815,7 +2875,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
             whoRole: await roleOfWho(tid, a.employeeName),
             approvedRole: d.approvedBy ? await roleOfWho(tid, d.approvedBy) : "",
           });
-          const extra = a.employeeName || d.approvedBy ? whoButton(tid, "a", ch.doc.id) : {};
+          const extra = auditButtons(tid, ch.doc.id, { who: !!(a.employeeName || d.approvedBy), moment: await hasCameras(tid) });
           for (const c of owners()) await say(bot, c.id, text, extra);
         }
         if (last) {
@@ -3103,7 +3163,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
   }
 
   return {
-    handleSetup, handleStatus, handleLinkCode, handleAccess, handleNotify, handleUnlink, handleJoinChain, handleAddress, handleWho, handleHook,
+    handleSetup, handleStatus, handleLinkCode, handleAccess, handleNotify, handleUnlink, handleJoinChain, handleAddress, handleWho, handleMoment, handleHook,
     handleCourierPage, handleCourierPing, start,
     deliveryEvent, ownerAlert, courierMoved, setCourierApi: (api_) => { courierApi = api_; },
     // Кабинет сохранил настройки доставки — бот берёт их сразу, а не через минуту.

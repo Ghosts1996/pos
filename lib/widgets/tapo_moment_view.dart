@@ -10,6 +10,7 @@ import '../data/server_clock.dart';
 import '../services/camera_onvif.dart';
 import '../services/tapo/tapo_client.dart';
 import '../services/tapo/tapo_recording.dart';
+import '../services/tapo/tapo_ts.dart';
 import '../theme/app_colors.dart';
 import '../utils/camera_links.dart';
 
@@ -201,13 +202,28 @@ class _TapoMomentViewState extends State<TapoMomentView> {
       _note(_clipNote);
       return;
     }
-    final c = VideoPlayerController.file(clip.file);
+    // Сырой поток Tapo плеер Android иногда открывает «без картинки» —
+    // сначала собираем чистый поток с одним видео (TsDoctor), не вышло — играем как есть.
+    setState(() => _status = 'Готовим запись к показу…');
+    TsReport? report;
+    var file = clip.file;
+    try {
+      final r = await TsDoctor.repairFile(clip.file).timeout(const Duration(seconds: 30));
+      report = r.report;
+      if (r.fixed != null) file = r.fixed!;
+    } catch (_) {}
+    if (report != null && report.codec == null) {
+      _fail('Запись скачана (${_mb(clip.bytes)}), но в ней нет видео. ${report.summary}', clip: true);
+      return;
+    }
+    final info = report == null ? '' : '\n${report.summary}';
+    final c = VideoPlayerController.file(file);
     try {
       await c.initialize().timeout(const Duration(seconds: 15));
       await c.setVolume(0);
     } catch (e) {
       await c.dispose();
-      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер её не открыл. Откройте в другом плеере (VLC) или скачайте другим способом.', clip: true);
+      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер её не открыл. Откройте в другом плеере (VLC) или скачайте другим способом.$info', clip: true);
       return;
     }
     if (c.value.duration < const Duration(seconds: 1) && clip.bytes < 64 << 10) {
@@ -217,14 +233,14 @@ class _TapoMomentViewState extends State<TapoMomentView> {
     }
     if (c.value.size.isEmpty) {
       await c.dispose();
-      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер не нашёл в ней картинку. Откройте в другом плеере (VLC) или скачайте другим способом.',
+      _fail('Запись скачана (${_mb(clip.bytes)}), но встроенный плеер не нашёл в ней картинку. Откройте в другом плеере (VLC) или скачайте другим способом.$info',
           clip: true);
       return;
     }
     c.addListener(() {
       final v = c.value;
       if (v.hasError && mounted && _c == c && _st == _St.playing) {
-        _fail('Встроенный плеер не смог показать запись (${_mb(clip.bytes)}). Откройте в другом плеере (VLC).', clip: true);
+        _fail('Встроенный плеер не смог показать запись (${_mb(clip.bytes)}). Откройте в другом плеере (VLC).$info', clip: true);
       }
     });
     if (!mounted) {

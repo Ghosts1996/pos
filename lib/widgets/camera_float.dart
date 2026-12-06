@@ -23,8 +23,14 @@ class CameraFloat {
   static bool get isOpen => _entry != null;
 
   static void show(BuildContext context, VenueCamera camera, {DateTime? at}) {
+    // Ссылка «Момент» из бота открывает окно от самого Overlay навигатора
+    // (MomentLinks): у него нет Overlay выше — берём его же.
+    var overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null && context is StatefulElement && context.state is OverlayState) {
+      overlay = context.state as OverlayState;
+    }
+    if (overlay == null) return;
     close();
-    final overlay = Overlay.of(context, rootOverlay: true);
     _entry = OverlayEntry(builder: (_) => _FloatWindow(key: _key, camera: camera, at: at, onClose: close));
     overlay.insert(_entry!);
   }

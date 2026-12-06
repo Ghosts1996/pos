@@ -368,6 +368,7 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   sent.length = 0;
   store.set("tenants/A/employees/e1", { name: "Анна", position: "waiter" });
   await new Promise((r) => setTimeout(r, 5));
+  store.set("tenants/A/meta/cameras", { cameras: [{ name: "Касса", pattern: "" }] });
   store.set("tenants/A/auditLog/a1", { action: "closed_without_payment", tableName: "Стол 1", amount: 1500, employeeName: "Анна", details: { reason: "ушли" }, createdAt: new TS(Date.now()) });
   store.set("tenants/A/staffShifts/sh1", { employeeId: "e1", employeeName: "Анна", status: "open", startedAt: new TS(Date.now()) });
   fire(); await tick(); await tick();
@@ -388,6 +389,25 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   await tg.handleWho({ url: alertMsg.body.reply_markup.inline_keyboard[0][0].url.replace(/^https?:\/\/[^/]+(\/saas)?/, "") }, res);
   assert.equal(res.code, 200); assert.match(res.body, /<span>Сотрудник<\/span>[\s\S]*?class="name">Анна</);
   assert.match(res.body, /Zal<em>POS<\/em>/, "страница — в стиле ZalPOS");
+  // «🎥 Момент» — рядом с «Кто», если у точки есть камеры: страница сервера
+  // открывает кассу (zalpos://moment); в Telegram только номера, без имён и видео.
+  const momentBtn = alertMsg.body.reply_markup.inline_keyboard[0][1];
+  assert.equal(momentBtn.text, "🎥 Момент");
+  assert.match(momentBtn.url, /\/staffMoment\?t=A&id=a1&e=\d+&k=[0-9a-f]{32}$/);
+  assert.ok(!/rtsp|Анна|starttime/i.test(momentBtn.url), "в ссылке нет видео, имён и времени записи");
+  res = mkRes();
+  await tg.handleMoment({ url: momentBtn.url.replace(/^https?:\/\/[^/]+(\/saas)?/, "") }, res);
+  assert.equal(res.code, 200);
+  assert.match(res.body, /intent:\/\/moment\?t=A&amp;a=a1#Intent;scheme=zalpos;package=com\.hookahpossaas;S\.browser_fallback_url=/);
+  assert.match(res.body, /zalpos:\/\/moment\?t=A&amp;a=a1/);
+  assert.match(res.body, /закрыт без оплаты/);
+  assert.ok(!/Анна/.test(res.body), "на странице момента имени нет");
+  res = mkRes();
+  await tg.handleMoment({ url: momentBtn.url.replace(/^https?:\/\/[^/]+(\/saas)?/, "").replace("id=a1", "id=a2") }, res);
+  assert.equal(res.code, 403, "подпись не подходит к другому событию");
+  res = mkRes();
+  await tg.handleMoment({ url: momentBtn.url.replace(/^https?:\/\/[^/]+(\/saas)?/, "") + "&nf=1" }, res);
+  assert.match(res.body, /Касса не открылась/);
   // Отчёт «Текущая смена» — должности и ссылка, без имён.
   sent.length = 0;
   await hookA({ message: { chat: { id: 501, type: "private" }, from: { id: 501 }, text: "👥 Текущая смена" } });

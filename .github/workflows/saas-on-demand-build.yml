@@ -216,6 +216,33 @@ jobs:
             sed -i '0,/<application/s//<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           fi
 
+          # Кнопка «🎥 Момент» в боте заведения: страница сервера открывает
+          # кассу ссылкой zalpos://moment?t=…&a=… (MomentLinks) — окно камеры
+          # на событии журнала. Разрешение владельца на правку — 06.12.2026.
+          if [ "${{ matrix.app }}" = "pos" ] && ! grep -q 'android:scheme="zalpos"' "$MANIFEST"; then
+            python3 - "$MANIFEST" <<'PYEOF'
+          import sys
+          path = sys.argv[1]
+          xml = open(path, encoding='utf-8').read()
+          block = (
+              '\n            <intent-filter>\n'
+              '                <action android:name="android.intent.action.VIEW" />\n'
+              '                <category android:name="android.intent.category.DEFAULT" />\n'
+              '                <category android:name="android.intent.category.BROWSABLE" />\n'
+              '                <data android:scheme="zalpos" android:host="moment" />\n'
+              '            </intent-filter>'
+          )
+          # Ссылку разбирает сама касса (app_links); навигатор Flutter её не
+          # трогает — иначе он открыл бы «/moment?…» как экран.
+          if 'flutter_deeplinking_enabled' not in xml:
+              block += ('\n            <meta-data android:name="flutter_deeplinking_enabled" '
+                        'android:value="false" />')
+          # Внутрь основной <activity> (MainActivity), перед её закрытием.
+          xml = xml.replace('</activity>', block + '\n        </activity>', 1)
+          open(path, 'w', encoding='utf-8').write(xml)
+          PYEOF
+          fi
+
           if ! grep -q "android.hardware.camera" "$MANIFEST"; then
             sed -i "/<manifest /a\\    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />" "$MANIFEST"
           fi

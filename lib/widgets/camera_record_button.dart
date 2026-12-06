@@ -70,7 +70,14 @@ class CameraRecordButton extends StatelessWidget {
     );
   }
 
-  Future<VenueCamera?> _pick(BuildContext context, List<VenueCamera> cams, {required bool watch}) {
+  /// Какую камеру смотреть: одна — сразу она, несколько — спросить.
+  static Future<VenueCamera?> pickForWatch(BuildContext context, List<VenueCamera> cams) async {
+    if (cams.isEmpty) return null;
+    if (cams.length == 1) return cams.first;
+    return _pick(context, cams, watch: true);
+  }
+
+  static Future<VenueCamera?> _pick(BuildContext context, List<VenueCamera> cams, {required bool watch}) {
     return showModalBottomSheet<VenueCamera>(
       context: context,
       useSafeArea: true,

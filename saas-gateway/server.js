@@ -11970,6 +11970,7 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && urlPath === "/courierTrack") return runHandler(telegram.handleCourierPage, req, res);
   if (req.method === "POST" && urlPath === "/courierPing") return runHandler(telegram.handleCourierPing, req, res);
   if (req.method === "GET" && urlPath === "/staffWho") return runHandler(telegram.handleWho, req, res);
+  if (req.method === "GET" && urlPath === "/staffMoment") return runHandler(telegram.handleMoment, req, res);
   // Документ поддержки по подписанной ссылке из обращения в кабинете.
   if (req.method === "GET" && urlPath === "/supportDoc") return runHandler(supportBot.handleDocDownload, req, res);
   // Вложение обращения в поддержку — по входу, только с доступом к обращению.

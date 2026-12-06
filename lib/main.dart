@@ -40,6 +40,7 @@ import 'widgets/app_update_banner.dart';
 import 'widgets/people_refresh.dart';
 import 'data/app_db.dart';
 import 'services/app_auth.dart';
+import 'services/moment_links.dart';
 
 // Данные проекта Supabase (Project Settings → API в Supabase Dashboard).
 // Используется ТОЛЬКО для хранения фото меню (Storage) — anon key публичный
@@ -195,6 +196,11 @@ void main() async {
   AppUpdateService.start(app: 'pos');
   // Windows: на весь экран без рамки (выбор кассира запоминается).
   unawaited(WindowMode.init());
+
+  // «🎥 Момент» из бота заведения: касса открывает окно камеры на событии.
+  if (kSaasMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    unawaited(MomentLinks.instance.start());
+  }
 
   runApp(HookahPosApp(
     ready: ready,
