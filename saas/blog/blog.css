@@ -84,6 +84,12 @@ a { color: var(--primary); text-underline-offset: 3px; }
   .top nav .cta-mini { padding: 7px 12px; }
   .logo { font-size: 20px; }
 }
+@media (max-width: 400px) {
+  .top .wrap { gap: 8px; }
+  .top nav { gap: 8px; font-size: 13px; }
+  .top nav .cta-mini { padding: 6px 10px; }
+  .logo { font-size: 18px; }
+}
 
 main { padding: 24px 16px 48px; }
 .crumbs { font-size: 14px; color: var(--muted); margin: 8px 0 18px; }

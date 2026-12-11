@@ -270,7 +270,7 @@ ${extraHead}</head>
 <body>
 <header class="top"><div class="wrap">
   <a class="logo" href="/">${BRAND}</a>
-  <nav><a href="${back.href}">← <span class="wide">${back.wide}</span><span class="narrow">${back.narrow}</span></a><a class="cta-mini" href="/">Подключить бесплатно</a></nav>
+  <nav><a href="${back.href}">← <span class="wide">${back.wide}</span><span class="narrow">${back.narrow}</span></a><a class="cta-mini" href="/">Подключить<span class="wide"> бесплатно</span></a></nav>
 </div></header>
 <main class="wrap">
 ${body}
