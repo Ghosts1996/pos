@@ -81,17 +81,23 @@ void main() {
   test('подсказка, когда никто не передаёт камеру', () {
     final now = DateTime(2026, 12, 11, 7, 36);
     expect(CamRelay.relaysHint(const [], now), contains('Это устройство передаёт камеры'));
-    final asleep = CamRelay.relaysHint([(device: 'Телефон Android · 192.168.0.163', hold: true, at: now.subtract(const Duration(hours: 9)))], now);
+    final asleep = CamRelay.relaysHint([(device: 'Телефон Android · 192.168.0.163', hold: true, at: now.subtract(const Duration(hours: 9)), last: '')], now);
     expect(asleep, allOf(contains('уснул'), contains('9 ч назад'), contains('передатчик')));
-    final alive = CamRelay.relaysHint([(device: 'Компьютер Windows', hold: false, at: now)], now);
+    final alive = CamRelay.relaysHint([(device: 'Компьютер Windows', hold: false, at: now, last: '')], now);
     expect(alive, contains('камеру не видит'));
     // Скриншот владельца 11.12: передатчик 192.168.10.166, камера 192.168.0.154.
-    final other = CamRelay.relaysHint([(device: 'Телефон/планшет Android · 192.168.10.166', hold: false, at: now)], now,
+    final other = CamRelay.relaysHint([(device: 'Телефон/планшет Android · 192.168.10.166', hold: false, at: now, last: '')], now,
         camHost: '192.168.0.154');
     expect(other, allOf(contains('в другой сети'), contains('192.168.10.x'), contains('192.168.0.x')));
-    final same = CamRelay.relaysHint([(device: 'Телефон · 192.168.0.20', hold: false, at: now)], now, camHost: '192.168.0.154');
+    final same = CamRelay.relaysHint([(device: 'Телефон · 192.168.0.20', hold: false, at: now, last: '')], now, camHost: '192.168.0.154');
     expect(same, contains('камеру не видит'));
     expect(CamRelay.subnetOf('Компьютер Windows'), '');
+    // Что передатчик сделал с просьбой — в тексте ошибки.
+    final seen = CamRelay.relaysHint([
+      (device: 'Телефон · 192.168.0.141', hold: true, at: now, last: 'просьбу видело, но камеру 192.168.0.154:554 не достаёт из своей сети'),
+      (device: 'Телефон · 192.168.0.142', hold: false, at: now, last: ''),
+    ], now, camHost: '192.168.0.154');
+    expect(seen, allOf(contains('не достаёт'), contains('просьбу не увидело')));
   });
 
   test('официальное приложение у каждой марки камеры', () {
