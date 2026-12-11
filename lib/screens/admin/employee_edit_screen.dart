@@ -216,7 +216,18 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
       if (e.pinCode.isEmpty) {
         // PIN не меняли — оставляем прежний (старый открытый — переводим в хэш).
         final old = _emp!;
-        e = e.copyWith(pinHash: old.pinHash.isNotEmpty ? old.pinHash : await PinHash.of(old.pinCode));
+        e = e.copyWith(
+          pinHash: old.pinHash.isNotEmpty
+              ? old.pinHash
+              : old.pinCode.isNotEmpty
+                  ? await PinHash.of(old.pinCode)
+                  : '',
+          pinHash2: old.pinHash2.isNotEmpty
+              ? old.pinHash2
+              : old.pinCode.isNotEmpty
+                  ? (await PinHash.of2(old.pinCode) ?? '')
+                  : '',
+        );
       } else if (await _fs.isPinTaken(e.pinCode, excludeId: _emp?.id)) {
         if (!mounted) return;
         setState(() {
@@ -232,7 +243,10 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
       });
       return;
     }
-    if (e.pinCode.isNotEmpty) e = e.copyWith(pinHash: await PinHash.of(e.pinCode), pinCode: '');
+    if (e.pinCode.isNotEmpty) {
+      final f = await PinHash.fields(e.pinCode);
+      e = e.copyWith(pinHash: f['pinHash'] ?? '', pinHash2: f['pinHash2'] ?? '', pinCode: '');
+    }
     if (mounted) Navigator.of(context).pop(e);
   }
 

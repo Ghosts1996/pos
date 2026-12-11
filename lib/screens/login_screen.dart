@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../services/pin_pepper.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../build_info.dart';
@@ -119,6 +120,8 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _start() async {
+    // Секрет для хеша PIN (SaaS) — заранее, пока сотрудник набирает PIN.
+    unawaited(PinPepper.ensure());
     final registered = await _staffDevice.isRegistered();
     if (!mounted) return;
     setState(() {

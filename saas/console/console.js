@@ -108,6 +108,36 @@ async function hashEmployeePin(pin, tenantId) {
   return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Хэш PIN с секретом заведения (pinHash2) — как PinHash.hashSync2 в кассе и
+ *  pinHash2 в saas-gateway/pin-pepper.js. Секрет выдаёт сервер только
+ *  владельцу, администратору и кассам заведения. */
+async function hashEmployeePin2(pin, tenantId, pepper) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(`zalpos-pin2:${tenantId}:${pepper}`), iterations: 20000 }, key, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+const pinPepperCache = new Map();
+async function pinPepperOf(tenantId) {
+  if (!pinPepperCache.has(tenantId)) {
+    pinPepperCache.set(tenantId, callSaasGateway('pinPepper', { tenantId })
+      .then((r) => ((r && r.data) || r || {}))
+      .catch((e) => { pinPepperCache.delete(tenantId); throw e; }));
+  }
+  return pinPepperCache.get(tenantId);
+}
+/** Поля PIN для документа сотрудника: pinHash2 и, пока в заведении есть
+ *  кассы старых версий, pinHash. Без секрета (нет прав) — ошибка: поставить
+ *  PIN может только владелец или администратор. */
+async function employeePinFields(pin, tenantId) {
+  const st = await pinPepperOf(tenantId);
+  const out = {};
+  if (st && typeof st.pepper === 'string' && st.pepper.length >= 32) out.pinHash2 = await hashEmployeePin2(pin, tenantId, st.pepper);
+  if (!out.pinHash2 || st.v1Off !== true) out.pinHash = await hashEmployeePin(pin, tenantId);
+  return out;
+}
+
 // ---------- Telegram-бот заведения ----------
 // Статус бота — один запрос на заведение, а не на каждую перерисовку.
 const tgStatusCache = new Map();
@@ -8320,18 +8350,19 @@ function watchDashboardData(tenantId) {
     } else if (plan.kind === 'staff') {
       // Сотрудников тариф не ограничивает — переносим всех.
       const list = plan.create;
-      const takenHashes = new Set((employees || []).map((e) => e.pinHash).filter(Boolean));
+      const takenHashes = new Set((employees || []).flatMap((e) => [e.pinHash, e.pinHash2]).filter(Boolean));
       const taken = new Set();
       const people = [];
       for (const it of list) {
         let pin;
-        let hash;
+        let f;
         do {
           pin = I.newPin(it.role, taken);
-          hash = await hashEmployeePin(pin, tenantId);
-        } while (takenHashes.has(hash));
-        takenHashes.add(hash);
-        people.push({ ...it, ref: doc(tcol('employees')), pin, hash });
+          f = await employeePinFields(pin, tenantId);
+        } while ((f.pinHash && takenHashes.has(f.pinHash)) || (f.pinHash2 && takenHashes.has(f.pinHash2)));
+        if (f.pinHash) takenHashes.add(f.pinHash);
+        if (f.pinHash2) takenHashes.add(f.pinHash2);
+        people.push({ ...it, ref: doc(tcol('employees')), pin, f });
       }
       // Имена — сначала в справочник в РФ (как при добавлении в «Команде»).
       for (let i = 0; i < people.length; i += 200) {
@@ -8340,7 +8371,7 @@ function watchDashboardData(tenantId) {
       for (const x of people) {
         staffNames.set(x.ref.id, x.name);
         ops.push({ type: 'set', ref: x.ref, data: {
-          role: x.role, pinHash: x.hash, position: x.position, hourlyRateEnabled: false, hourlyRate: 0,
+          role: x.role, ...x.f, position: x.position, hourlyRateEnabled: false, hourlyRate: 0,
           overtimeEnabled: false, overtimeThresholdHours: 8, overtimeMultiplier: 1.5, salesPercentEnabled: false, salesPercentRate: 0, importId,
         } });
         result.pins.push({ name: x.name, role: x.role, pin: x.pin });
@@ -11507,8 +11538,9 @@ function watchDashboardData(tenantId) {
         }
         $('f-emp-submit').disabled = true;
         try {
-          const pinHash = pin ? await hashEmployeePin(pin, tenantId) : '';
-          if (pin && (employees || []).some((e) => e.id !== editingEmployeeId && (e.pinHash === pinHash || e.pinCode === pin))) {
+          const pf = pin ? await employeePinFields(pin, tenantId) : {};
+          if (pin && (employees || []).some((e) => e.id !== editingEmployeeId &&
+            ((pf.pinHash && e.pinHash === pf.pinHash) || (pf.pinHash2 && e.pinHash2 === pf.pinHash2) || e.pinCode === pin))) {
             errEl.textContent = 'Этот PIN-код уже занят другим сотрудником';
             return;
           }
@@ -11521,7 +11553,8 @@ function watchDashboardData(tenantId) {
               staffNames.set(editingEmployeeId, name);
             }
             const upd = { name: rf ? deleteField() : name, role, position };
-            if (pinHash) Object.assign(upd, { pinHash, pinCode: deleteField() });
+            // Новый PIN: хеш, которого у него нет, убираем — иначе старый PIN открывал бы кассу.
+            if (pin) Object.assign(upd, { pinHash: pf.pinHash || deleteField(), pinHash2: pf.pinHash2 || deleteField(), pinCode: deleteField() });
             await updateDoc(doc(state.db, 'tenants', tenantId, 'employees', editingEmployeeId), upd);
             toast('Сотрудник обновлён');
           } else {
@@ -11532,7 +11565,7 @@ function watchDashboardData(tenantId) {
             }
             // Остальные поля — дефолты Employee() из lib/models/employee.dart.
             await setDoc(ref, {
-              ...(rf ? {} : { name }), role, pinHash, position,
+              ...(rf ? {} : { name }), role, ...pf, position,
               hourlyRateEnabled: false, hourlyRate: 0,
               overtimeEnabled: false, overtimeThresholdHours: 8, overtimeMultiplier: 1.5,
               salesPercentEnabled: false, salesPercentRate: 0,

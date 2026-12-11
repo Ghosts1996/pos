@@ -74,7 +74,16 @@ class _PinLockScreenState extends State<PinLockScreen> {
       return;
     }
     String? hash;
+    String? hash2;
+    var tried2 = false;
     Future<bool> matches(Employee e) async {
+      if (e.pinHash2.isNotEmpty) {
+        if (!tried2) {
+          tried2 = true;
+          hash2 = await PinHash.of2(pin);
+        }
+        if (hash2 != null) return e.pinHash2 == hash2;
+      }
       if (e.pinHash.isEmpty) return e.pinCode.isNotEmpty && e.pinCode == pin;
       return e.pinHash == (hash ??= await PinHash.of(pin));
     }

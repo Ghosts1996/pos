@@ -19,6 +19,10 @@ class Employee {
 
   /// Хэш PIN (см. PinHash) — так PIN хранится в базе.
   final String pinHash;
+
+  /// Хэш PIN с секретом заведения (PinHash.of2, SaaS) — его без секрета не
+  /// подобрать. Пока в заведении есть кассы старых версий, рядом лежит и pinHash.
+  final String pinHash2;
   final String role;    // 'admin' | 'employee'
 
   /// Специализация — официант/кальянщик/бармен/универсал (см.
@@ -69,6 +73,7 @@ class Employee {
     required String name,
     required this.pinCode,
     this.pinHash = '',
+    this.pinHash2 = '',
     required this.role,
     this.position = AppConstants.positionUniversal,
     this.hourlyRateEnabled = false,
@@ -141,6 +146,7 @@ class Employee {
         name: data['name'] ?? '',
         pinCode: data['pinCode'] ?? '',
         pinHash: (data['pinHash'] ?? '').toString(),
+        pinHash2: (data['pinHash2'] ?? '').toString(),
         role: data['role'] ?? 'employee',
         position: AppConstants.normalizePosition(data['position'] as String?),
         hourlyRateEnabled: data['hourlyRateEnabled'] ?? false,
@@ -171,6 +177,7 @@ class Employee {
   Map<String, dynamic> toMap() => {
         if (Pd.mirror) 'name': name,
         if (pinHash.isNotEmpty) 'pinHash': pinHash,
+        if (pinHash2.isNotEmpty) 'pinHash2': pinHash2,
         'role': role,
         'position': position,
         'hourlyRateEnabled': hourlyRateEnabled,
@@ -197,6 +204,7 @@ class Employee {
     String? name,
     String? pinCode,
     String? pinHash,
+    String? pinHash2,
     String? role,
     String? position,
     bool? hourlyRateEnabled,
@@ -221,6 +229,7 @@ class Employee {
       name: name ?? _name, // введённое, а не из справочника
       pinCode: pinCode ?? this.pinCode,
       pinHash: pinHash ?? this.pinHash,
+      pinHash2: pinHash2 ?? this.pinHash2,
       role: role ?? this.role,
       position: position ?? this.position,
       hourlyRateEnabled: hourlyRateEnabled ?? this.hourlyRateEnabled,

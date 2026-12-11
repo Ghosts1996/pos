@@ -50,6 +50,7 @@ import '../utils/streams.dart';
 import '../models/client_models.dart';
 import 'guest_link_service.dart';
 import '../build_info.dart';
+import 'pin_pepper.dart';
 import 'gateway_cache_service.dart';
 import '../data/app_db.dart';
 import '../data/local_firestore.dart';
@@ -2899,6 +2900,14 @@ class FirestoreService {
       final before = snap.exists ? Employee.fromDoc(snap) : e;
       // PIN открытым текстом в базе больше не держим.
       final update = <String, dynamic>{...e.toMap(), 'pinCode': FieldValue.delete()};
+      // Сменили PIN — хеш, которого у нового PIN нет, убираем: иначе старый
+      // PIN продолжал бы открывать кассу по оставшемуся хешу.
+      final pinChanged = (e.pinHash.isNotEmpty && e.pinHash != before.pinHash) ||
+          (e.pinHash2.isNotEmpty && e.pinHash2 != before.pinHash2);
+      if (pinChanged) {
+        if (e.pinHash2.isEmpty && before.pinHash2.isNotEmpty) update['pinHash2'] = FieldValue.delete();
+        if (e.pinHash.isEmpty && before.pinHash.isNotEmpty) update['pinHash'] = FieldValue.delete();
+      }
       if (before.payTerms != e.payTerms) {
         final history = [...before.payHistory];
         // Первая правка: записываем, как было до неё, — «с самого начала».
@@ -2953,14 +2962,30 @@ class FirestoreService {
   /// Вход по PIN: ищем по хэшу. Старую запись с PIN открытым текстом
   /// находим по нему и сразу переводим на хэш.
   Future<Employee?> findByPin(String pin) async {
+    // SaaS: сначала хеш с секретом заведения (pinHash2), потом старый.
+    await PinPepper.ensure(wait: true);
+    final hash2 = await PinHash.of2(pin);
+    if (hash2 != null) {
+      final snap2 = await AppScope.col('employees').where('pinHash2', isEqualTo: hash2).limit(1).get();
+      if (snap2.docs.isNotEmpty) return Employee.fromDoc(snap2.docs.first);
+    }
     final hash = await PinHash.of(pin);
     final snap = await AppScope.col('employees').where('pinHash', isEqualTo: hash).limit(1).get();
-    if (snap.docs.isNotEmpty) return Employee.fromDoc(snap.docs.first);
+    if (snap.docs.isNotEmpty) {
+      final doc = snap.docs.first;
+      // Вошли по старому хешу — дописываем новый (PIN сейчас известен).
+      if (hash2 != null) {
+        unawaited(_write(doc.reference.update({'pinHash2': hash2})).catchError((Object _) {}));
+        return Employee.fromDoc(doc).copyWith(pinHash2: hash2);
+      }
+      return Employee.fromDoc(doc);
+    }
     final legacy = await AppScope.col('employees').where('pinCode', isEqualTo: pin).limit(1).get();
     if (legacy.docs.isEmpty) return null;
     final doc = legacy.docs.first;
-    unawaited(_write(doc.reference.update({'pinHash': hash, 'pinCode': FieldValue.delete()})).catchError((Object _) {}));
-    return Employee.fromDoc(doc).copyWith(pinHash: hash, pinCode: '');
+    final f = await PinHash.fields(pin);
+    unawaited(_write(doc.reference.update({...f, 'pinCode': FieldValue.delete()})).catchError((Object _) {}));
+    return Employee.fromDoc(doc).copyWith(pinHash: f['pinHash'] ?? '', pinHash2: f['pinHash2'] ?? '', pinCode: '');
   }
 
   /// Перевод всех PIN заведения, ещё хранящихся открытым текстом, на хэши.
@@ -2971,7 +2996,7 @@ class FirestoreService {
       for (final d in snap.docs) {
         final pin = (d.data()['pinCode'] ?? '').toString();
         if (pin.isEmpty) continue;
-        await _write(d.reference.update({'pinHash': await PinHash.of(pin), 'pinCode': FieldValue.delete()}));
+        await _write(d.reference.update({...await PinHash.fields(pin), 'pinCode': FieldValue.delete()}));
       }
     } catch (_) {
       // Не критично: переведём при следующем входе сотрудника.
@@ -2982,9 +3007,11 @@ class FirestoreService {
   /// редактировании существующего сотрудника, чтобы не конфликтовать с самим собой)
   Future<bool> isPinTaken(String pin, {String? excludeId}) async {
     final hash = await PinHash.of(pin);
+    final hash2 = await PinHash.of2(pin);
     final snaps = await Future.wait([
       AppScope.col('employees').where('pinHash', isEqualTo: hash).get(),
       AppScope.col('employees').where('pinCode', isEqualTo: pin).get(),
+      if (hash2 != null) AppScope.col('employees').where('pinHash2', isEqualTo: hash2).get(),
     ]);
     return snaps.any((s) => s.docs.any((d) => d.id != excludeId));
   }

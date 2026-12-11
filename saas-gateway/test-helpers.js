@@ -62,6 +62,15 @@ function fakeDb() {
   }
   const db = {
     collection: (name) => col(name),
+    batch: () => {
+      const ops = [];
+      return {
+        set: (r, d, o) => ops.push(() => r.set(d, o)),
+        update: (r, d) => ops.push(() => applyUpdate(r.path, d)),
+        delete: (r) => ops.push(() => r.delete()),
+        commit: async () => { for (const op of ops) await op(); },
+      };
+    },
     runTransaction: async (fn) => fn({
       get: async (r) => r.get(),
       set: (r, d, o) => r.set(d, o),

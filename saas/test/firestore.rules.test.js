@@ -362,7 +362,23 @@ describe("Ролевая модель внутри одного заведени
       await setDoc(doc(db, "tenantMembers/tenantA_empA"), {
         tenantId: "tenantA", userId: "empA", role: "employee", status: "active",
       });
+      // empA — касса заведения (подключена по коду приглашения).
+      await setDoc(doc(db, "tenants/tenantA/devices/empA"), { status: "active", deviceType: "pos" });
     });
+  });
+
+  it("PIN сотрудника меняют только касса заведения и владелец/администратор, не управляющий из кабинета", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/employees/boss"), { name: "Админ", pinHash: "aaa", role: "admin" });
+    });
+    const manager = ctxFor("managerA");
+    await assertSucceeds(getDoc(doc(manager, "tenants/tenantA/employees/boss")));
+    await assertFails(updateDoc(doc(manager, "tenants/tenantA/employees/boss"), { pinHash2: "known" }));
+    await assertFails(updateDoc(doc(manager, "tenants/tenantA/employees/boss"), { pinHash: "known" }));
+    await assertFails(setDoc(doc(manager, "tenants/tenantA/employees/fake"), { name: "X", role: "admin", pinHash2: "known" }));
+    await assertSucceeds(updateDoc(doc(manager, "tenants/tenantA/employees/boss"), { position: "waiter" }), "остальное управляющий меняет");
+    await assertSucceeds(updateDoc(doc(ctxFor("empA"), "tenants/tenantA/employees/boss"), { pinHash2: "new" }), "касса — может");
+    await assertSucceeds(updateDoc(doc(ctxFor("ownerA"), "tenants/tenantA/employees/boss"), { pinHash2: "new2" }), "владелец — может");
   });
 
   it("employee читает столы, но не может менять брендинг", async () => {
@@ -1746,6 +1762,7 @@ describe("Зарплата: часы и ставки нельзя накрути
       await setDoc(doc(ctx.firestore(), "tenantMembers/tenantA_empA"), {
         tenantId: "tenantA", userId: "empA", role: "employee", status: "active",
       });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/devices/empA"), { status: "active", deviceType: "pos" });
     });
   });
 

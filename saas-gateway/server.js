@@ -78,6 +78,7 @@ const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
 const { createLedger } = require("./ledger");
 const { createChainOps } = require("./chain-ops");
+const { createPinPepper } = require("./pin-pepper");
 const { createConnectors } = require("./connectors");
 const { createAntifraud } = require("./antifraud");
 const { createVision, cleanVisionCameras, VISION_SCHEMA, signSvg, signHtml } = require("./vision");
@@ -11434,6 +11435,8 @@ const finance = createFinance({ db, admin, verifyAuth, parseJsonBody, sendJson, 
 // Бухгалтерия: план счетов, проводки из данных кассы, ОСВ, баланс, P&L, деньги (ledger.js).
 const ledger = createLedger({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, requireChainRole, finance });
 const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole, requireTenantRole });
+// Секрет заведения для хеша PIN — кассам и владельцу/администратору (pin-pepper.js).
+const pinPepper = createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError });
 // Коннекторы: отели (PMS), СКУД, бюджетирование, бухгалтерия, CRM, Albato/ApiX-Drive (connectors.js).
 // eslint-disable-next-line no-var
 var connectors = createConnectors({
@@ -11810,6 +11813,7 @@ const ROUTES = {
   "/vision": (req, res) => vision.handle(req, res),
   "/advisor": (req, res) => advisor.handle(req, res),
   "/chainOps": (req, res) => chainOps.handle(req, res),
+  "/pinPepper": (req, res) => pinPepper.handle(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
   "/kioskLink": (req, res) => kiosk.handleLink(req, res),
