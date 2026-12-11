@@ -145,7 +145,17 @@ service cloud.firestore {
         !('phoneOnFile' in d) &&
         !('adsConsent' in d) && !('adsConsentAt' in d) && !('adsConsentEdition' in d) &&
         !('promo' in d) && !('winbackAt' in d) && !('winbackSpent' in d) && !('winbackTries' in d) &&
-        !('depositBalance' in d) && !('debtBalance' in d) && !('debtLimit' in d) && !('debtSince' in d) && !('walletAt' in d);
+        !('depositBalance' in d) && !('debtBalance' in d) && !('debtLimit' in d) && !('debtSince' in d) && !('walletAt' in d) &&
+        guestVisitTimeOk(d);
+    }
+    // «Последний визит» веб-версия гостя ставит при посадке за стол — только
+    // «сейчас» (±сутки на сбитые часы телефона). Иначе гость ставил себе дату
+    // «40 дней назад» и раз в месяц получал подарок «Вернуть гостя».
+    function guestVisitTimeOk(d) {
+      return !('lastVisitAt' in d) ||
+        (d.lastVisitAt is timestamp &&
+         d.lastVisitAt >= request.time - duration.value(24, 'h') &&
+         d.lastVisitAt <= request.time + duration.value(24, 'h'));
     }
     // Согласие на рекламные сообщения (adsConsent*) и подарки «Вернуть гостя»
     // (promo, winback*) пишет только сервер (saas-gateway/guest-marketing.js):
@@ -154,7 +164,9 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['bonusBalance', 'tier', 'totalSpent', 'visits', 'discountPercent', 'discountCardId', 'phoneOnFile',
                  'adsConsent', 'adsConsentAt', 'adsConsentEdition', 'promo', 'winbackAt', 'winbackSpent', 'winbackTries',
-                 'depositBalance', 'debtBalance', 'debtLimit', 'debtSince', 'walletAt']);
+                 'depositBalance', 'debtBalance', 'debtLimit', 'debtSince', 'walletAt']) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastVisitAt']) ||
+         guestVisitTimeOk(request.resource.data));
     }
 
     // Номер похож на настоящий: 10–15 цифр, знаки форматирования не в счёт

@@ -205,9 +205,10 @@ function createAggregators(deps) {
     const lines = linesOf(items, menuMap);
     if (!lines.length) throw new HttpError(400, "В заказе нет позиций из меню заведения");
     if (lines.length > MAX_LINES) throw new HttpError(400, "Слишком много позиций");
-    const names = Object.fromEntries(Object.entries(catMap).map(([id, c]) => [id, String(c.name || "")]));
     let priced;
-    try { priced = priceItems(lines, menuMap, names); } catch (e) { throw new HttpError(409, e.message); }
+    // Категории целиком: запрет продажи на вынос узнаёт и цех «Кальяны» (kind),
+    // а не только слова в названии.
+    try { priced = priceItems(lines, menuMap, catMap); } catch (e) { throw new HttpError(409, e.message); }
     const sellItems = priced.items.filter((i) => (catMap[(menuMap[i.menuItemId] || {}).categoryId] || {}).kind !== "hookah");
     if (!sellItems.length) throw new HttpError(409, "Этих позиций нет в продаже через агрегатор");
     const ourTotal = round2(sellItems.reduce((a, i) => a + i.price * i.qty, 0));

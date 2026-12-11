@@ -902,7 +902,7 @@ class FirestoreService {
   }
 
   /// Позиции от гостя по текущему меню — см. [priceGuestItems].
-  Future<List<OrderItem>> menuPricedItems(List<OrderItem> items) async {
+  Future<List<OrderItem>> menuPricedItems(List<OrderItem> items, {bool skipWeighed = kSaasMode, bool skipUnavailable = kSaasMode}) async {
     final ids = items.map((i) => i.menuItemId).where((id) => id.isNotEmpty).toSet();
     if (ids.isEmpty) return const [];
     final docs = await Future.wait(ids.map((id) => AppScope.col('menuItems').doc(id).get()));
@@ -911,7 +911,8 @@ class FirestoreService {
     final cats = await Future.wait(catIds.map((id) => AppScope.col('menuCategories').doc(id).get()));
     final categoryNames = {for (final c in cats) c.id: (c.data()?['name'] ?? '').toString()};
     final categoryKinds = {for (final c in cats) c.id: SaleKind.normalize(c.data()?['kind'] as String?)};
-    return priceGuestItems(items, menu, categoryNames: categoryNames, categoryKinds: categoryKinds);
+    return priceGuestItems(items, menu,
+        categoryNames: categoryNames, categoryKinds: categoryKinds, skipWeighed: skipWeighed, skipUnavailable: skipUnavailable);
   }
 
   /// Изменить количество позиции в заказе на delta (может быть отрицательным).

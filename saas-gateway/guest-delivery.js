@@ -107,7 +107,9 @@ function priceItems(lines, menu, categoryNames, markup = null) {
   const banned = [];
   for (const line of lines) {
     const m = menu[line.menuItemId];
-    if (!m || m.available === false) throw new Error(`Позиции «${clean(line.name || "", 60) || "из корзины"}» больше нет в меню — обновите корзину`);
+    if (!m || m.available === false || m.archived === true) throw new Error(`Позиции «${clean(line.name || "", 60) || "из корзины"}» больше нет в меню — обновите корзину`);
+    // Весовая: цена за 1 кг, вес знает только касса с весами — «штукой» её не продаём.
+    if (m.byWeight === true) throw new Error(`«${clean(m.name || "", 60)}» продаётся на вес — закажите её в заведении`);
     const cat = categoryNames[m.categoryId] || "";
     if (remoteSaleBanned(m, cat)) {
       banned.push(m.name);

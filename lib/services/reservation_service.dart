@@ -640,7 +640,11 @@ class ReservationService {
     final resRef = _col.doc(reservation.id);
     final now = DateTime.now();
     // Предзаказ пишет приложение гостя — в чек он идёт по ценам меню.
-    final preOrder = await FirestoreService().menuPricedItems(reservation.preOrder);
+    // Меню банкета собирает персонал и оно уже оплачено — переносим как есть
+    // (стоп-лист в день посадки его не урезает); весовые от гостя — нет.
+    final banquet = reservation.kind == 'banquet';
+    final preOrder = await FirestoreService()
+        .menuPricedItems(reservation.preOrder, skipWeighed: kSaasMode && !banquet, skipUnavailable: false);
 
     await _db.runTransaction((tx) async {
       final freshRes = await tx.get(resRef);

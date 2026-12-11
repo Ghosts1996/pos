@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../build_info.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
 import 'promo_policy.dart';
@@ -17,16 +18,24 @@ const int kMaxGuestQty = 99;
 /// Позиции, которых нет в меню, выбрасываются; количество — целое от 1 до
 /// [kMaxGuestQty]; одинаковые позиции складываются в одну строку.
 /// [categoryNames] — названия категорий по id: по ним узнаётся табак.
+///
+/// [skipWeighed] (SaaS): весовые не принимаются — их цена за 1 кг, гость
+/// (веб-версию можно подправить) заказывал «штукой», и в счёт вставала цена
+/// килограмма за порцию без взвешивания. [skipUnavailable] (SaaS, заказ за
+/// столом): позиции из стоп-листа — кухня их всё равно не приготовит.
 List<OrderItem> priceGuestItems(
   Iterable<OrderItem> items,
   Map<String, MenuItem> menu, {
   Map<String, String> categoryNames = const {},
   Map<String, String> categoryKinds = const {},
+  bool skipWeighed = kSaasMode,
+  bool skipUnavailable = kSaasMode,
 }) {
   final out = <OrderItem>[];
   for (final item in items) {
     final m = menu[item.menuItemId];
     if (m == null || item.qty <= 0) continue;
+    if ((skipWeighed && m.byWeight) || (skipUnavailable && !m.available)) continue;
     final qty = math.min(item.qty, kMaxGuestQty);
     // Модификаторы — только те, что есть у позиции в меню; цена — по меню.
     final known = m.optionsNamed(item.mods).map((o) => o.name).toSet();

@@ -75,6 +75,22 @@ test("навынос нельзя: табак и кальяны, алкогол�
   assert.equal(gd.remoteSaleBanned({ name: "Ромашковый чай" }), false);
 });
 
+test("цены заказа навынос: весовые, архив и цех «Кальяны» по категории не проходят, цена — из меню", () => {
+  const menu = {
+    soup: { name: "Суп", price: 350, categoryId: "hot" },
+    kg: { name: "Креветки", price: 3000, byWeight: true, categoryId: "hot" },
+    old: { name: "Старое", price: 100, archived: true, categoryId: "hot" },
+    mix: { name: "Лето", price: 1500, categoryId: "mixes" },
+  };
+  const cats = { hot: { name: "Горячее" }, mixes: { name: "Миксы", kind: "hookah" } };
+  const r = gd.priceItems([{ menuItemId: "soup", qty: 2, price: 1 }, { menuItemId: "mix", qty: 1 }], menu, cats);
+  assert.deepEqual(r.items.map((i) => [i.menuItemId, i.price, i.qty]), [["soup", 350, 2]], "цена гостя «1 ₽» не принята");
+  assert.deepEqual(r.banned, ["Лето"], "позиция цеха «Кальяны» с нейтральным названием — запрет");
+  assert.throws(() => gd.priceItems([{ menuItemId: "kg", qty: 1 }], menu, cats), /на вес/);
+  assert.throws(() => gd.priceItems([{ menuItemId: "old", qty: 1 }], menu, cats), /больше нет в меню/);
+  assert.throws(() => gd.priceItems([{ menuItemId: "soup", qty: -3 }], menu, cats), /количество/);
+});
+
 test("кальянный цех категории: «Двойное яблоко» в «Миксах» — тоже кальян, навынос нельзя", async () => {
   assert.equal(gd.remoteSaleBanned({ name: "Двойное яблоко" }, { name: "Миксы", kind: "hookah" }), true);
   assert.equal(gd.remoteSaleBanned({ name: "Двойное яблоко" }, { name: "Миксы", kind: "bar" }), false);

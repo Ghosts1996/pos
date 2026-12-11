@@ -1652,6 +1652,18 @@ describe("Аудит безопасности: гость не накрутит 
     await assertFails(setDoc(ref, { name: "X", discountCardId: "card1" }));
   });
 
+  it("«последний визит» гость ставит только «сейчас», не дату в прошлом (подарок «Вернуть гостя»)", async () => {
+    const db = testEnv.authenticatedContext("visitor").firestore();
+    const ref = doc(db, "tenants/tenantA/clients/visitor");
+    const days = (n) => Timestamp.fromMillis(Date.now() - n * 86400000);
+    await assertFails(setDoc(ref, { name: "X", lastVisitAt: days(40) }));
+    await assertSucceeds(setDoc(ref, { name: "X", lastVisitAt: Timestamp.now() }));
+    await assertSucceeds(updateDoc(ref, { lastVisitAt: days(0.1) }), "часы телефона чуть сбиты — можно");
+    await assertFails(updateDoc(ref, { lastVisitAt: days(40) }));
+    await assertFails(updateDoc(ref, { lastVisitAt: "давно" }));
+    await assertSucceeds(updateDoc(ref, { name: "Y" }), "другие поля — как раньше");
+  });
+
   it("обычный профиль нового гостя (нули, как пишут приложения) создаётся", async () => {
     const db = testEnv.authenticatedContext("newbie").firestore();
     await assertSucceeds(setDoc(doc(db, "tenants/tenantA/clients/newbie"), {

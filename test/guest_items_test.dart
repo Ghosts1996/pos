@@ -35,6 +35,18 @@ void main() {
     expect(out.single.qty, kMaxGuestQty);
   });
 
+  test('SaaS: позиции из стоп-листа и весовые гость не закажет', () {
+    final m = {
+      ...menu,
+      'off': MenuItem(id: 'off', categoryId: 'drinks', name: 'Лимонад', price: 250, available: false),
+      'kg': MenuItem(id: 'kg', categoryId: 'drinks', name: 'Креветки', price: 3000, byWeight: true),
+    };
+    final out = priceGuestItems([item('off'), item('kg'), item('tea')], m, categoryNames: cats, skipWeighed: true, skipUnavailable: true);
+    expect(out.map((i) => i.menuItemId), ['tea']);
+    // Без SaaS (hookah-pos) — как раньше.
+    expect(priceGuestItems([item('off')], m, categoryNames: cats, skipWeighed: false, skipUnavailable: false).map((i) => i.menuItemId), ['off']);
+  });
+
   test('одинаковые позиции складываются в одну строку', () {
     final out = priceGuestItems([item('tea', qty: 2), item('tea', qty: 3)], menu, categoryNames: cats);
     expect(out.single.qty, 5);

@@ -126,9 +126,10 @@ function createKiosk(deps) {
     const { catMap } = await menuOf(tid);
     const docs = await Promise.all([...new Set(lines.map((l) => l.menuItemId))].map((id) => tenant(tid).collection("menuItems").doc(id).get()));
     const menuMap = Object.fromEntries(docs.filter((d) => d.exists).map((d) => [d.id, d.data()]));
-    const names = Object.fromEntries(Object.entries(catMap).map(([id, c]) => [id, String(c.name || "")]));
     let priced;
-    try { priced = priceItems(lines, menuMap, names); } catch (e) { throw new HttpError(409, e.message); }
+    // Категории целиком: запрет продажи на вынос узнаёт и цех «Кальяны» (kind),
+    // а не только слова в названии.
+    try { priced = priceItems(lines, menuMap, catMap); } catch (e) { throw new HttpError(409, e.message); }
     const items = priced.items.filter((i) => (catMap[(menuMap[i.menuItemId] || {}).categoryId] || {}).kind !== "hookah");
     if (!items.length) throw new HttpError(409, "Эти позиции в киоске не продаются — подойдите на кассу");
     const total = round2(items.reduce((a, i) => a + i.price * i.qty, 0));
