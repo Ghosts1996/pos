@@ -85,6 +85,13 @@ void main() {
     expect(asleep, allOf(contains('уснул'), contains('9 ч назад'), contains('передатчик')));
     final alive = CamRelay.relaysHint([(device: 'Компьютер Windows', hold: false, at: now)], now);
     expect(alive, contains('камеру не видит'));
+    // Скриншот владельца 11.12: передатчик 192.168.10.166, камера 192.168.0.154.
+    final other = CamRelay.relaysHint([(device: 'Телефон/планшет Android · 192.168.10.166', hold: false, at: now)], now,
+        camHost: '192.168.0.154');
+    expect(other, allOf(contains('в другой сети'), contains('192.168.10.x'), contains('192.168.0.x')));
+    final same = CamRelay.relaysHint([(device: 'Телефон · 192.168.0.20', hold: false, at: now)], now, camHost: '192.168.0.154');
+    expect(same, contains('камеру не видит'));
+    expect(CamRelay.subnetOf('Компьютер Windows'), '');
   });
 
   test('официальное приложение у каждой марки камеры', () {

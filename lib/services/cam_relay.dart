@@ -179,7 +179,7 @@ class CamRelay {
   }
 
   /// Подсказка, почему ни одно устройство не ответило.
-  static String relaysHint(List<({String device, bool hold, DateTime at})> list, DateTime now) {
+  static String relaysHint(List<({String device, bool hold, DateTime at})> list, DateTime now, {String camHost = ''}) {
     if (list.isEmpty) {
       return 'В заведении ещё нет ни одного устройства-передатчика. На кассе в Wi-Fi заведения откройте '
           'Админ → «Камеры» и включите «Это устройство передаёт камеры».';
@@ -194,6 +194,18 @@ class CamRelay {
 
     final lines = [for (final r in list.take(4)) '• ${r.device}${r.hold ? ' (передатчик)' : ''} — ${ago(r.at)}'];
     final alive = list.any((r) => now.difference(r.at).inMinutes < 2);
+    // Передатчики на связи, но все в другой сети, чем камера (два роутера,
+    // гостевой Wi-Fi) — до камеры они не достают.
+    final camNet = subnetOf(camHost);
+    final aliveNets = {for (final r in list) if (now.difference(r.at).inMinutes < 2) subnetOf(r.device)}..remove('');
+    if (alive && camNet.isNotEmpty && aliveNets.isNotEmpty && !aliveNets.contains(camNet)) {
+      return [
+        'Устройство заведения на связи, но оно в другой сети (${aliveNets.map((n) => '$n.x').join(', ')}), а камера — в $camNet.x ($camHost). '
+            'Подключите телефон или кассу-передатчик к тому Wi-Fi, где камера (обычно основной роутер, не гостевая сеть), '
+            'или включите «Это устройство передаёт камеры» на устройстве, которое видит камеру.',
+        ...lines,
+      ].join('\n');
+    }
     return [
       alive
           ? 'Устройство в заведении на связи, но камеру не видит — проверьте, что камера включена и в том же Wi-Fi.'
@@ -201,6 +213,12 @@ class CamRelay {
               'и разрешите работу без ограничений батареи (Админ → «Камеры»).',
       ...lines,
     ].join('\n');
+  }
+
+  /// Сеть /24 частного адреса в тексте («192.168.0.154» → «192.168.0»), иначе ''.
+  static String subnetOf(String text) {
+    final m = RegExp(r'\b(192\.168|10\.\d{1,3}|172\.\d{1,3})\.(\d{1,3})\.\d{1,3}\b').firstMatch(text);
+    return m == null ? '' : '${m.group(1)}.${m.group(2)}';
   }
 
   /// Видит ли эта касса камеру (TCP до адреса за 1,5 с).
@@ -272,6 +290,7 @@ class CamRelay {
     // Пароль камеры остаётся на этой кассе: она сама входит в камеру
     // (RtspCamProxy), смотрящей кассе пароль не нужен.
     Map<String, String>? creds;
+    Map<String, String>? viewerCreds;
     final proxies = <int, RtspCamProxy>{};
     ch.onDataChannelState = (s) async {
       if (s == RTCDataChannelState.RTCDataChannelOpen) {
@@ -289,9 +308,17 @@ class CamRelay {
       if (!m.isBinary) return;
       final f = unframe(m.binary);
       if (f == null) return;
-      if (f.type == _open) {
+      if (f.type == _creds) {
+        // Пароль от смотрящей кассы — только если своего нет, только в памяти.
+        try {
+          final j = jsonDecode(utf8.decode(f.body)) as Map;
+          final u = '${j['user'] ?? ''}';
+          if (u.isNotEmpty) viewerCreds = {'user': u, 'password': '${j['pass'] ?? ''}'};
+        } catch (_) {}
+      } else if (f.type == _open) {
         try {
           creds ??= await CameraSecrets.of(host);
+          if ((creds?['user'] ?? '').isEmpty && viewerCreds != null) creds = viewerCreds;
           final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
           sockets[f.id] = s;
           final px = proxies[f.id] = RtspCamProxy(host, port, creds?['user'] ?? '', creds?['password'] ?? '');
@@ -371,7 +398,7 @@ class CamRelay {
         last = e;
         if (t.noAnswer) {
           if (attempt == 0) {
-            final hint = relaysHint(await relays(), DateTime.now());
+            final hint = relaysHint(await relays(), DateTime.now(), camHost: u.host);
             throw 'Ни одно устройство заведения сейчас не передаёт эту камеру.\n$hint';
           }
           break;
@@ -488,6 +515,14 @@ class _Tunnel {
         throw 'Не удалось соединиться с устройством в заведении напрямую — сеть (часто мобильный оператор) не пропускает прямое соединение. Попробуйте другой Wi-Fi.';
       });
       await creds.future.timeout(const Duration(seconds: 3), onTimeout: () {});
+      // У передатчика может не быть пароля камеры (его вводили на этой
+      // кассе) — отдаём его по зашифрованному каналу напрямую передатчику,
+      // только в память; наш сервер его не видит.
+      final mineCreds = await CameraSecrets.of(host);
+      if ((mineCreds?['user'] ?? '').isNotEmpty) {
+        _send(CamRelay.frame(CamRelay._creds, 0,
+            utf8.encode(jsonEncode({'user': mineCreds!['user'], 'pass': mineCreds['password'] ?? ''}))));
+      }
     } finally {
       unawaited(ref.delete().catchError((Object _) {}));
     }
