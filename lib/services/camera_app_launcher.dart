@@ -1,3 +1,4 @@
+import 'package:android_intent_plus/android_intent.dart';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -33,9 +34,12 @@ CameraOfficialApp? cameraOfficialApp(String vendor) => kCameraOfficialApps[vendo
 /// нет — страница в магазине приложений. Тесты подменяют.
 Future<bool> Function(CameraOfficialApp app) openCameraApp = (app) async {
   final pkg = app.androidPackage;
+  // Установлено — открываем само приложение (MAIN/LAUNCHER нужного
+  // пакета). Раньше первым шёл market://launch — AppGallery и RuStore
+  // открывали на нём страницу в магазине, даже если приложение стоит.
+  if (await launchInstalledApp(pkg)) return true;
   final tries = <Uri>[
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
-      Uri.parse('market://launch?id=$pkg'),
       Uri.parse('rustore://apps.rustore.ru/app/$pkg'),
       Uri.parse('appmarket://details?id=$pkg'),
       Uri.parse('market://details?id=$pkg'),
@@ -48,4 +52,21 @@ Future<bool> Function(CameraOfficialApp app) openCameraApp = (app) async {
     } catch (_) {}
   }
   return false;
+};
+
+/// Запустить установленное приложение по пакету (только Android). Нет его —
+/// false (система отвечает ошибкой «не найдено», касса не падает).
+Future<bool> Function(String androidPackage) launchInstalledApp = (pkg) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+  try {
+    await AndroidIntent(
+      action: 'android.intent.action.MAIN',
+      category: 'android.intent.category.LAUNCHER',
+      package: pkg,
+      flags: const [0x10000000], // FLAG_ACTIVITY_NEW_TASK
+    ).launch();
+    return true;
+  } catch (_) {
+    return false;
+  }
 };

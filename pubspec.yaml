@@ -55,6 +55,7 @@ dependencies:
   basic_utils: ^5.7.0                 # разбор PEM-сертификата/ключа кассы OrangeData
   video_player: ^2.14.1
   flutter_webrtc: ^1.7.0
+  android_intent_plus: ^6.1.0         # открыть установленное приложение камеры (Tapo и др.) сразу, а не магазин
 
 dev_dependencies:
   flutter_test:
