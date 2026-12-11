@@ -95,6 +95,17 @@ class _InvoicePhotoScreenState extends State<InvoicePhotoScreen> {
   }
 
   Future<void> _post(InvoiceDoc doc, Map<String, InventoryItem> byId) async {
+    if (_posting) return;
+    // Пока проверяли строки, ту же накладную могли провести на другой кассе.
+    if (!_dup) {
+      setState(() => _posting = true);
+      final dup = await InvoicePhotoService.alreadyPosted(doc).timeout(const Duration(seconds: 5), onTimeout: () => false);
+      if (!mounted) return;
+      setState(() {
+        _posting = false;
+        _dup = dup;
+      });
+    }
     if (_dup) {
       final ok = await showDialog<bool>(
         context: context,

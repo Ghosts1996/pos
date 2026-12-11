@@ -15,7 +15,10 @@
 //              средняя закупочная отправителя, обе строки журнала «Перемещение».
 // Права — владелец или администратор сети. Все точки — только этой сети.
 
-const MAX_LINES = 200;
+// Перемещение пишется одной пачкой (≤400 операций, по 5 на строку): либо
+// всё, либо ничего — иначе при сбое второй пачки у отправителя списано, а
+// у получателя не пришло.
+const MAX_TRANSFER_LINES = 80;
 const MAX_TARGETS = 50;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -23,6 +26,21 @@ const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) 
 const r3 = (n) => Math.round(n * 1000) / 1000;
 const r2 = (n) => Math.round(n * 100) / 100;
 const key = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+
+// Единицы склада: количество — в своей единице, цена (costPrice) — за кг/л/шт.
+const UNITS = new Set(["g", "kg", "ml", "l", "pcs"]);
+const unitOf = (u) => (UNITS.has(u) ? u : "pcs");
+const familyOf = (u) => (u === "g" || u === "kg" ? "w" : u === "ml" || u === "l" ? "v" : "p");
+const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
+/** Перевод количества между единицами одного вида (г↔кг, мл↔л). */
+function convertQty(v, from, to) {
+  if (from === to) return v;
+  if (from === "g" && to === "kg") return v / 1000;
+  if (from === "kg" && to === "g") return v * 1000;
+  if (from === "ml" && to === "l") return v / 1000;
+  if (from === "l" && to === "ml") return v * 1000;
+  return v;
+}
 
 /** Подмена ссылок на склад в позиции меню / заготовке по карте старый id → новый. */
 function remapItem(data, map) {
@@ -154,7 +172,11 @@ function createChainOps(deps) {
       const qty = r3(l.qty);
       const cost = num(s.costPrice);
       const name = String(s.name || "");
+      const srcU = unitOf(s.unit);
       let d = dstByName.get(key(name));
+      if (d && familyOf(unitOf(d.data.unit)) !== familyOf(srcU)) {
+        throw new HttpError(400, `«${name}»: у «${dstName}» этот продукт в других единицах (${unitOf(d.data.unit)}, а здесь ${srcU}) — переименуйте или поправьте единицу`);
+      }
       if (!d) {
         const id = tenant(to).collection("inventoryItems").doc().id;
         const copy = { ...s, quantity: 0, updatedAt: ts() };
@@ -163,28 +185,38 @@ function createChainOps(deps) {
         d = { id, data: copy, created: true };
         dstByName.set(key(name), d);
       }
+      const dstU = unitOf(d.data.unit);
+      // У получателя — в его единицах (2 кг → 2000 г).
+      const dstQty = r3(convertQty(qty, srcU, dstU));
       const dq = num(d.data.quantity);
       const dc = num(d.data.costPrice);
-      // Средняя цена у получателя: прежний остаток по своей цене + пришедшее по цене отправителя.
-      const newCost = cost > 0 ? r2(dq > 0 && dc > 0 ? (dq * dc + qty * cost) / (dq + qty) : cost) : dc;
-      const base = { itemName: name, unit: s.unit || "pcs", type: "transfer", createdAt: at, actId, employeeId: uid, chainId };
+      // Средняя цена у получателя за кг/л/шт: прежний остаток по своей цене +
+      // пришедшее по цене отправителя (обе — за одну и ту же единицу цены).
+      const pu = priceUnit(dstU);
+      const dqP = convertQty(dq, dstU, pu);
+      const inP = convertQty(qty, srcU, pu);
+      const newCost = cost > 0 ? r2(dqP > 0 && dc > 0 ? (dqP * dc + inP * cost) / (dqP + inP) : cost) : dc;
+      const base = { itemName: name, type: "transfer", createdAt: at, actId, employeeId: uid, chainId };
       ops.push((b) => b.update(tenant(from).collection("inventoryItems").doc(l.itemId), { quantity: inc(-qty), updatedAt: ts() }));
       ops.push((b) => b.set(tenant(from).collection("inventoryMovements").doc(), {
-        ...base, itemId: l.itemId, delta: -qty, resultingQty: r3(num(s.quantity) - qty),
+        ...base, unit: srcU, itemId: l.itemId, delta: -qty, resultingQty: r3(num(s.quantity) - qty),
         reason: `Перемещение в «${dstName}»${note ? `: ${note}` : ""}`, transferTo: to,
         ...(cost > 0 ? { unitCost: cost } : {}),
       }));
       ops.push((b) => b.set(tenant(to).collection("inventoryItems").doc(d.id), {
-        quantity: inc(qty), ...(newCost > 0 ? { costPrice: newCost } : {}), updatedAt: ts(),
+        quantity: inc(dstQty), ...(newCost > 0 ? { costPrice: newCost } : {}), updatedAt: ts(),
       }, { merge: true }));
       ops.push((b) => b.set(tenant(to).collection("inventoryMovements").doc(), {
-        ...base, itemId: d.id, delta: qty, resultingQty: r3(dq + qty),
+        ...base, unit: dstU, itemId: d.id, delta: dstQty, resultingQty: r3(dq + dstQty),
         reason: `Перемещение из «${srcName}»${note ? `: ${note}` : ""}`, transferFrom: from, supplier: `Точка сети «${srcName}»`,
         ...(cost > 0 ? { unitCost: cost } : {}),
       }));
-      d.data = { ...d.data, quantity: dq + qty, costPrice: newCost };
-      out.push({ name, qty, unit: s.unit || "pcs", sum: r2(qty * cost), created: !!d.created });
+      d.data = { ...d.data, quantity: dq + dstQty, costPrice: newCost };
+      // Сумма — по цене за кг/л/шт: 500 г × 800 ₽/кг = 400 ₽, а не 400 000.
+      out.push({ name, qty, unit: srcU, sum: r2(convertQty(qty, srcU, priceUnit(srcU)) * cost), created: !!d.created });
     }
+    if (ops.length > 400) throw new HttpError(400, `За один раз — не больше ${MAX_TRANSFER_LINES} строк`);
+    // Одна пачка: перемещение целиком или никак.
     await commit(ops);
     return { actId, lines: out, total: r2(out.reduce((a, x) => a + x.sum, 0)) };
   }
@@ -242,7 +274,7 @@ function createChainOps(deps) {
       const to = pick(body.to);
       if (from === to) throw new HttpError(400, "Отправитель и получатель — одна точка");
       const raw = Array.isArray(body.lines) ? body.lines : [];
-      if (!raw.length || raw.length > MAX_LINES) throw new HttpError(400, "Добавьте от 1 до 200 строк");
+      if (!raw.length || raw.length > MAX_TRANSFER_LINES) throw new HttpError(400, `Добавьте от 1 до ${MAX_TRANSFER_LINES} строк`);
       const lines = raw.map((l) => ({ itemId: String(l?.itemId || ""), qty: num(l?.qty) }));
       if (lines.some((l) => !ID_RE.test(l.itemId) || !(l.qty > 0) || l.qty > 1e6)) throw new HttpError(400, "Количество — больше нуля");
       const note = String(body.note || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120);

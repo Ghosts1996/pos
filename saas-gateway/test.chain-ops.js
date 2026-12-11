@@ -80,5 +80,25 @@ const T = (t) => store.collection("tenants").doc(t);
   const kt = await call("kassa", { tenantId: "a", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: 1 }] });
   assert.equal(kt.code, 200, JSON.stringify(kt.body));
   assert.equal((await T("a").collection("inventoryItems").doc("milk").get()).data().quantity, 14);
+
+  // Единицы: у отправителя кг, у получателя тот же продукт в граммах — 2 кг → 2000 г,
+  // средняя цена — за кг, сумма — 2 × 1500 = 3000 ₽ (а не 2 × 1500 × 1000).
+  await T("b").collection("inventoryItems").doc("b2").set({ name: "зерно", unit: "g", quantity: 1000, costPrice: 1200 });
+  const u = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "beans", qty: 2 }] });
+  assert.equal(u.code, 200, JSON.stringify(u.body));
+  assert.equal(u.body.total, 3000);
+  const b2 = (await T("b").collection("inventoryItems").doc("b2").get()).data();
+  assert.equal(b2.quantity, 3000, "2 кг пришли как 2000 г");
+  assert.equal(b2.costPrice, 1400, "средняя: (1 кг × 1200 + 2 кг × 1500) / 3 кг");
+  // Разные виды единиц (штуки и килограммы) — отказ, ничего не списано.
+  await T("b").collection("inventoryItems").doc("m3").set({ name: "Сахар", unit: "pcs", quantity: 5 });
+  await T("a").collection("inventoryItems").doc("sug").set({ name: "сахар", unit: "kg", quantity: 4, costPrice: 90 });
+  const mix = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "sug", qty: 1 }] });
+  assert.equal(mix.code, 400);
+  assert.match(mix.body.error, /других единицах/);
+  assert.equal((await T("a").collection("inventoryItems").doc("sug").get()).data().quantity, 4);
+  // Строк больше, чем помещается в одну запись — отказ заранее, а не перемещение наполовину.
+  const many = Array.from({ length: 81 }, () => ({ itemId: "milk", qty: 0.01 }));
+  assert.equal((await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: many })).code, 400);
   console.log("chain-ops: ok");
 })().catch((e) => { console.error(e); process.exit(1); });
