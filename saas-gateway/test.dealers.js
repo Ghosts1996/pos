@@ -346,6 +346,23 @@ test("инструкция дилера — только дилерам", async 
   assert.ok(!/дилер/i.test(guideJs), "в общей инструкции (сайт) про дилеров нет");
 });
 
+test("контакты дилера для клиентов: только указанные дилером, видны в заведении, убираются", async () => {
+  const h = harness();
+  await setup(h);
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+  assert.strictEqual((await h.store.collection("tenants").doc("t1").get()).data().dealerContact, null, "по умолчанию ничего не показываем");
+  await assert.rejects(h.dealer({ action: "clientContacts", phone: "123" }), /10–15 цифр/);
+  await assert.rejects(h.dealer({ action: "clientContacts", email: "не почта" }), /почту/);
+  await h.dealer({ action: "clientContacts", phone: "+7 900 123-45-67", email: "Sales@Kassa.ru" });
+  assert.deepStrictEqual((await h.store.collection("tenants").doc("t1").get()).data().dealerContact, { phone: "+7 900 123-45-67", email: "sales@kassa.ru" });
+  await h.store.collection("tenants").doc("t3").set({ name: "Новое", ownerUserId: "owner1", status: "active" });
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t3" });
+  assert.strictEqual((await h.store.collection("tenants").doc("t3").get()).data().dealerContact.email, "sales@kassa.ru", "новое заведение получает контакты");
+  await h.dealer({ action: "clientContacts", phone: "", email: "" });
+  assert.strictEqual((await h.store.collection("tenants").doc("t1").get()).data().dealerContact, null, "убрал — не показываем");
+  assert.strictEqual((await h.store.collection("tenants").doc("t2").get()).data().dealerContact, undefined, "чужому заведению — ничего");
+});
+
 test("дилеру не начисляется процент менеджера с оплат его клиентов", async () => {
   const store = createLocalDb({ admin });
   await store.collection("partners").doc("D1").set({ uid: "u_dealer", kind: "dealer", status: "active", percent: 20, months: 0 });

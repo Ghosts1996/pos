@@ -4380,7 +4380,8 @@ function watchMemberships() {
         const chainName = cSnap.exists() ? cSnap.data().name : chainId;
         // Сеть дилера — «Оплату» ведёт дилер (dealers.js).
         const chainDealer = cSnap.exists() ? cSnap.data().dealerName || (cSnap.data().dealerId ? 'ваш дилер' : '') : '';
-        list.filter((t) => t.chainId === chainId).forEach((t) => { t.chainName = chainName; t.chainDealer = chainDealer; });
+        const chainDealerContact = cSnap.exists() && cSnap.data().dealerId ? cSnap.data().dealerContact || null : null;
+        list.filter((t) => t.chainId === chainId).forEach((t) => { t.chainName = chainName; t.chainDealer = chainDealer; t.chainDealerContact = chainDealerContact; });
       } catch (_) {
         list.filter((t) => t.chainId === chainId).forEach((t) => { t.chainName = chainId; });
       }
@@ -6931,7 +6932,7 @@ function screenLegalPrivacy() {
         '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен и график, сведения для расчёта зарплаты; журнал действий в кассе (отмены, скидки, возвраты, открытие денежного ящика и т. п. — кто и когда) и оценка риска таких действий; если заведение подключило систему контроля доступа — время проходов и отпечаток кода пропуска с четырьмя последними знаками (без фото и биометрии).',
         '<b>Курьеры заведений</b> (по поручению заведения, которое их подключило; самостоятельной регистрации курьеров нет): имя, адрес электронной почты, номер телефона, вид транспорта — их вносит заведение; местоположение телефона — только пока курьер на смене в приложении курьера; поездки (время, километры, результат), принятые у Гостей суммы и способ оплаты; модель устройства и IP-адрес при входе; сведения о согласии (дата и время, IP-адрес, адрес почты, редакция условий). Курьер входит по адресу почты и одноразовому коду и при входе подписывает согласие простой электронной подписью (ст. 5 Федерального закона № 63-ФЗ, ч. 4 ст. 9 Федерального закона № 152-ФЗ); условия для курьеров — в приложении курьера. Последняя точка курьера стирается в конце смены, в заказе — после вручения; в истории поездок остаются только километры, без координат. Оператор данных курьера — заведение, которое его подключило; платформа обрабатывает их только по его поручению. Курьер может сам удалить свои данные и отозвать согласие кнопкой «Удалить мои данные и отозвать согласие» в профиле приложения курьера; то же может сделать заведение — имя, почта, телефон, устройство и запись о согласии стираются, в истории поездок остаётся только номер курьера.',
         '<b>Менеджеры партнёрской программы</b>: email, имя, налоговый статус, реквизиты для выплат (номер телефона для СБП, банк, ФИО, ИНН), ссылки на чеки из приложения «Мой налог», сведения о начислениях и выплатах, идентификатор аккаунта в мессенджере (если менеджер подключил чат-бота).',
-        '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях, возвратах аванса и чеках, сведения о заключении договора в кабинете (дата и время, IP-адрес, браузер — доказательство простой электронной подписи), идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников.',
+        '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях, возвратах аванса и чеках, сведения о заключении договора в кабинете (дата и время, IP-адрес, браузер — доказательство простой электронной подписи), идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников. Телефон и почту для связи, которые дилер сам указал в кабинете как «Контакты для ваших клиентов», видят владельцы его заведений; дилер может убрать их в любой момент.',
         '<b>Гости заведений</b>: имя, номер телефона, день и месяц рождения (если Гость их укажет), адрес доставки и точка на карте для доставки (если Гость сам отметит её кнопкой «Где я» при заказе), сведения о бронированиях, заказах, посещениях, бонусах, депозитах и долгах перед заведением и отзывах; код для входа в свой профиль на другом устройстве (хранится только в защищённом виде); номер телефона при звонке в заведение, если заведение подключило телефонию.',
         'Специальные категории и биометрические персональные данные не обрабатываются. Платформа не предназначена для сбора данных лиц младше 14 лет.',
       ])}
@@ -8984,10 +8985,15 @@ function watchDashboardData(tenantId) {
       if (tenant?.chainId) return (state.tenants.find((t) => t.chainId === tenant.chainId) || {}).chainDealer || '';
       return tenant?.dealerName || (tenant?.dealerId ? 'ваш дилер' : '');
     };
+    const dealerContact = () => (tenant?.chainId ? (state.tenants.find((t) => t.chainId === tenant.chainId) || {}).chainDealerContact : tenant?.dealerContact) || null;
     const dealerBillingCard = () => `
       <div class="card">
         <div class="pt-kicker">Подписку оплачивает дилер</div>
         <p class="small" style="margin:6px 0 0">Ваше заведение подключено через дилера ZalPOS <b>${esc(dealerOf())}</b>. Продлевает подписку он — по договору с вами. Вопросы об оплате — к дилеру.</p>
+        ${dealerContact() ? `<div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">
+          ${dealerContact().phone ? `<a class="btn btn-ghost" style="width:auto" href="tel:${esc(dealerContact().phone.replace(/[^\d+]/g, ''))}">📞 ${esc(dealerContact().phone)}</a>` : ''}
+          ${dealerContact().email ? `<a class="btn btn-ghost" style="width:auto" href="mailto:${esc(dealerContact().email)}">✉️ ${esc(dealerContact().email)}</a>` : ''}
+        </div>` : ''}
         <p class="small muted" style="margin:8px 0 0">Хотите платить ZalPOS напрямую — напишите в поддержку: переведём без потери оплаченных дней.</p>
       </div>`;
     const billingHtml = () => `
@@ -14841,7 +14847,14 @@ function screenDealer() {
           <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><input type="date" id="f-dl-rec-from" value="${new Date().getFullYear()}-01-01" style="width:auto;margin:0"> — <input type="date" id="f-dl-rec-to" value="${new Date().toLocaleDateString('sv-SE')}" style="width:auto;margin:0">
             <button class="btn btn-ghost" id="f-dl-rec" style="width:auto">Скачать акт сверки</button></div>
         </div>`,
-      legal: `<div class="card">${dealerLegalForm(dl.legal || {})}</div>`,
+      legal: `<div class="card">
+          <div class="pt-kicker">Контакты для ваших клиентов</div>
+          <p class="small muted" style="margin:6px 0 10px">Их увидят владельцы ваших заведений в разделе «Оплата», чтобы связаться с вами о продлении. Не хотите показывать — оставьте пустыми.</p>
+          <div class="dl-grid"><label class="field"><span>Телефон</span><input id="f-dl-cphone" type="tel" maxlength="30" value="${esc((dl.clientContact || {}).phone || '')}" placeholder="+7 900 123-45-67"></label>
+          <label class="field"><span>Почта</span><input id="f-dl-cemail" type="email" maxlength="120" value="${esc((dl.clientContact || {}).email || '')}" placeholder="sales@example.ru"></label></div>
+          <button class="btn btn-ghost" id="f-dl-csave" style="width:auto">Сохранить контакты</button>
+        </div>
+        <div class="card">${dealerLegalForm(dl.legal || {})}</div>`,
       guide: dealerGuide ? dealerGuideHtml(dealerGuide, guideScenes) : '<div class="card"><div class="spinner"></div></div>',
     };
     renderKeepingInputs(screenEl(), shell(`
@@ -14925,6 +14938,13 @@ function screenDealer() {
       };
     }
     if ($$('f-dl-copy')) $$('f-dl-copy').onclick = () => copyToClipboard($$('f-dl-link').value);
+    if ($$('f-dl-csave')) $$('f-dl-csave').onclick = async () => {
+      try {
+        const r = await callSaasGateway('dealer', { action: 'clientContacts', phone: $$('f-dl-cphone').value, email: $$('f-dl-cemail').value });
+        toast(r.data.contact ? 'Контакты сохранены — клиенты увидят их в «Оплате»' : 'Контакты убраны — клиенты их не видят');
+        await load();
+      } catch (e) { toast(e?.message || String(e)); }
+    };
     if ($$('f-dl-refund')) $$('f-dl-refund').onclick = async () => {
       const v = await uiPrompt(`На балансе ${fmtMoney(d.dealer.balance)}. Сколько вернуть на ваш расчётный счёт? Пусто — весь остаток.`, String(d.dealer.balance), { title: 'Вернуть остаток', ok: 'Подать заявление', type: 'number' });
       if (v === null) return;

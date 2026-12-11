@@ -312,6 +312,8 @@ SaaS-касса и система управления для общепита (
 
 - **Инструкция для дилеров** (11.12.2026, «только для дилеров, чтобы другим не видна»): статьи — `saas-gateway/dealer-guide.js` (`DEALER_GUIDE`), отдаёт сервер только дилеру (`/dealer` action `guide`); кабинет дилера → вкладка «Инструкция» (`dealerGuideHtml`, сцены `dealer-start|topup|renew|invite|docs|bot` в `guide-scenes.js`, объект `D`). В общей инструкции (`guide.js`) и на сайте про дилеров не писать — тест в `test.dealers.js`.
 
+- **Контакты дилера для клиентов** (11.12.2026): дилер сам вписывает телефон и почту во вкладке «Реквизиты» → «Контакты для ваших клиентов» (`/dealer` action `clientContacts`, `dealerClientContact`); сервер кладёт их в заведения и сети дилера (`dealerContact`, при привязке — тоже), владелец видит кнопки «📞 / ✉️» в карточке «Подписку оплачивает дилер». Пусто — ничего не показывается (152-ФЗ: показываем только то, что дилер сам решил показать; политика — пункт о дилерах).
+
 ## 5. Как проверять
 
 - Тесты: `cd saas-gateway && npm test` (38 наборов, в т.ч. правила доступа `test.rules-local.js` — нужен `cd saas/test && npm ci`, и `saas/test/import-core.test.mjs`), `cd pii-gateway && PII_TEST_PG=postgres://postgres@127.0.0.1:5499/postgres npm test` (PostgreSQL 16 есть в песочнице: `initdb`/`pg_ctl` из `/usr/lib/postgresql/16/bin` от пользователя postgres, порт 5499). Тесты сервера поднимают его во временных папках (`DATA_DB_FILE`, `AUTH_DB_FILE`, `SUPPORT_DB_FILE`) — не в `state/`.
