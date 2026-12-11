@@ -326,7 +326,7 @@ function bookingPrepayDue(v, r) {
   return round2(Math.min(Math.max(sum, 0), 1e6));
 }
 
-function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, publicUrl, httpImpl, beforeBill = null }) {
+function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, publicUrl, httpImpl, beforeBill = null, onCredsChanged = null }) {
   const http = httpImpl || bankHttp;
   const tenantRef = (t) => db().collection("tenants").doc(t);
   const pendingCol = () => db().collection("pendingGuestPayments");
@@ -485,6 +485,20 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
   }
 
   /** Статус платежа в банке: 'paid' | 'failed' | 'pending'. */
+  /**
+   * Уведомлению банка одному не верим: пароль подписи могли узнать (сотрудник,
+   * украденная касса) и подписать «оплачено» сами. Банк не ответил — false:
+   * платёж останется ожидающим, его подхватит фоновая проверка (sweep).
+   */
+  async function bankSaysPaid(c, providerId) {
+    try {
+      return (await bankStatus(c, providerId)) === "paid";
+    } catch (e) {
+      console.warn(`guest-pay: банк не подтвердил статус ${c.provider}: ${e.message}`);
+      return false;
+    }
+  }
+
   async function bankStatus(c, providerId) {
     switch (c.provider) {
       case "tinkoff":
@@ -924,8 +938,12 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     }
     if (body.Status === "CONFIRMED" && body.Success !== false) {
       const id = String(body.PaymentId);
-      await markPaid(tenantId, id);
-      await kassaSettle(tenantId, id, "paid");
+      // Подпись — только допуск. Пароль терминала знает и касса (старый режим
+      // «СБП Т-Банка на кассе»), поэтому «оплачено» берём у самого банка.
+      if (await bankSaysPaid(creds, id)) {
+        await markPaid(tenantId, id);
+        await kassaSettle(tenantId, id, "paid");
+      }
     }
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end("OK");
@@ -955,10 +973,13 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const snap = await tenantRef(tenantId).collection("guestPayments")
       .where("providerId", "==", invId).limit(5).get();
     const doc = snap.docs.find((d) => d.data().provider === "robokassa");
-    if (doc) await markPaid(tenantId, doc.id);
     const kassa = (await tenantRef(tenantId).collection("kassaPayments")
       .where("providerId", "==", invId).limit(5).get()).docs.find((d) => d.data().provider === "robokassa");
-    if (kassa) await kassaSettle(tenantId, kassa.id, "paid");
+    // Подпись паролем №2 — только допуск: «оплачено» подтверждает сама Робокасса.
+    if ((doc || kassa) && await bankSaysPaid(creds, invId)) {
+      if (doc) await markPaid(tenantId, doc.id);
+      if (kassa) await kassaSettle(tenantId, kassa.id, "paid");
+    }
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end(`OK${invId}`);
   }
@@ -1065,7 +1086,13 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     }
     const r = await checkCreds(creds);
     // Кнопка оплаты у гостей — только с реквизитами, которые банк подтвердил.
+    const before = String(((await t.collection("settings").doc("integrations").get()).data() || {}).onlinePayVerified || "");
     await publish(r.ok ? creds.provider : "", r.ok ? credsPrint(creds) : "");
+    // Новые реквизиты подтверждены — владельцу сигнал: подменить счёт заведения
+    // на свой (сотрудником или с украденной кассы) молча не получится.
+    if (r.ok && before && before !== credsPrint(creds) && typeof onCredsChanged === "function") {
+      Promise.resolve(onCredsChanged(tenantId, decoded.uid, creds.provider)).catch(() => {});
+    }
     sendJson(res, 200, { ...r, enabled, sellerReady: seller });
   }
 

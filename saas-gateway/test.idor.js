@@ -107,6 +107,50 @@ async function main() {
   }
   check("ни один закрытый адрес не отвечает успехом на чужое заведение", !leaks.length, `\n  ${leaks.join("\n  ")}`);
 
+  // ---- 1б. Адреса с выбором действия: каждое действие отдельно. Иначе
+  // неизвестное «action» даёт 400 раньше проверки прав, и тест выше
+  // проходит впустую. Действия берём из кода всех модулей сервера.
+  const actions = new Set();
+  for (const f of fs.readdirSync(__dirname).filter((n) => n.endsWith(".js") && !n.startsWith("test") && !n.startsWith("e2e"))) {
+    for (const m of fs.readFileSync(path.join(__dirname, f), "utf8").matchAll(/action\s*===\s*"([a-zA-Z]+)"/g)) actions.add(m[1]);
+  }
+  check("действия найдены", actions.size > 40, String(actions.size));
+  const leaks2 = [];
+  const kinds = ["yandex", "kuper"];
+  for (const r of routes) {
+    if (PUBLIC.has(r)) continue;
+    for (const act of actions) {
+      for (const kind of kinds.slice(0, r === "/aggregatorLink" ? 2 : 1)) {
+        const res = await request("POST", r, { token: a.idToken, body: { ...foreign, action: act, kind, month: "2026-11", from: "2026-11-01", to: "2026-11-30" } });
+        if (res.status >= 200 && res.status < 300) leaks2.push(`${r} action=${act} → ${res.status} ${res.raw.slice(0, 120)}`);
+      }
+    }
+  }
+  check("каждое действие закрытых адресов на чужое заведение — отказ", !leaks2.length, `\n  ${leaks2.join("\n  ")}`);
+
+  // ---- 1в. Права ролей в своём заведении: официант (роль employee — так же
+  // входит касса-устройство) пробует все действия всех адресов. Успех — только
+  // там, где это нужно кассе; новое «можно официанту» — сознательно в список.
+  const emp = await sign("waiter-a@test.ru");
+  await set(`tenantMembers/tenA_${emp.uid}`, { tenantId: "tenA", userId: emp.uid, role: "employee", status: "active" });
+  const STAFF_OK = {
+    "/onlinePayCheck": null, "/chainPoints": null, "/chainPointJoin": null, "/invoiceImportAi": ["start"],
+    "/tobaccoShelf": ["catalog", "scanStart", "learn", "scanResult"], "/antifraud": ["cameras"],
+    "/vision": ["", "get", "test", "testEvent"], "/chainOps": ["", "stock", "points"],
+  };
+  const extra = [];
+  const ownBody = { tenantId: "tenA", chainId: "chA", sessionId: "s1", month: "2026-11", from: "2026-11-01", to: "2026-11-30", kind: "yandex" };
+  for (const r of routes) {
+    if (PUBLIC.has(r)) continue;
+    for (const act of ["", ...actions]) {
+      const res = await request("POST", r, { token: emp.idToken, body: act ? { ...ownBody, action: act } : ownBody });
+      if (res.status < 200 || res.status >= 300) continue;
+      const ok = Object.prototype.hasOwnProperty.call(STAFF_OK, r) && (STAFF_OK[r] === null || STAFF_OK[r].includes(act));
+      if (!ok) extra.push(`${r}${act ? ` action=${act}` : ""} → ${res.status}`);
+    }
+  }
+  check("официант не вызывает действия владельца в своём заведении", !extra.length, `\n  ${extra.join("\n  ")}`);
+
   // ---- 2. Прямой доступ к базе.
   for (const p of ["tenants/tenB/sessions/s1", "tenants/tenB/clients/g1", "tenants/tenB/settings/integrations", "tenants/tenB/guestPayments/p1", "couriers/kB", "subscriptions/chB"]) {
     const r = await request("POST", "/db/get", { token: a.idToken, body: { paths: [p] } });

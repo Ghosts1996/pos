@@ -9867,6 +9867,11 @@ const guestPay = createGuestPay({
   publicUrl: (process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, ""),
   // Строка «Доставка» — в чек до расчёта суммы (guestDelivery объявлен ниже).
   beforeBill: (tenantId, sessionId) => guestDelivery.ensureFee(tenantId, sessionId),
+  // Подтверждены другие реквизиты онлайн-оплаты — след и сигнал владельцу.
+  onCredsChanged: async (tenantId, uid, provider) => {
+    await writeAuditLog({ tenantId, actorId: uid, action: "onlinePayCredsChanged", metadata: { provider } });
+    await telegram.ownerAlert(tenantId, `🔐 Реквизиты онлайн-оплаты изменены и подтверждены банком (${provider}). Если это сделали не вы или не ваш администратор — проверьте «Интеграции» на кассе: деньги гостей могут уходить на чужой счёт.`);
+  },
 });
 
 /** Контакт гостя (имя, телефон, адрес) — в базу в РФ его же токеном, до заказа. */

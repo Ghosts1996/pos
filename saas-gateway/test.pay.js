@@ -8,7 +8,7 @@ const gp = require("./guest-pay");
 
 const { fakeDb, admin, HttpError } = require("./test-helpers");
 
-function makePay(responder) {
+function makePay(responder, extra = {}) {
   const { db, store } = fakeDb();
   const calls = [];
   const pay = gp.createGuestPay({
@@ -20,6 +20,7 @@ function makePay(responder) {
     requireTenantRole: async () => {},
     publicUrl: "https://pii.zalpos.ru/saas",
     httpImpl: async (url, opts = {}) => { calls.push({ url, ...opts }); return responder(url, opts, calls.length); },
+    ...extra,
   });
   return { pay, calls, store };
 }
@@ -116,7 +117,8 @@ test("статусы банков: оплачен / отказ / ждём", asyn
 });
 
 test("Result URL Робокассы: верная подпись — оплачено, «OK<InvId>»; чужая — 403", async () => {
-  const { pay, store } = makePay(() => ({ status: 200, text: "" }));
+  // OpStateExt: State 100 — Робокасса подтверждает оплату.
+  const { pay, store } = makePay((url) => ({ status: 200, text: /OpStateExt/.test(url) ? "<OperationStateResponse><Result><Code>0</Code></Result><State><Code>100</Code></State></OperationStateResponse>" : "" }));
   store.set("tenants/t1/settings/integrations", { onlinePayProvider: "robokassa", onlinePayLogin: "shop", onlinePayPassword: "p1", onlinePayPassword2: "p2" });
   store.set("tenants/t1/sessions/s1", { status: "active", orderType: "delivery", orderItems: [] });
   store.set("tenants/t1/guestPayments/p_x", { provider: "robokassa", providerId: "700000005", sessionId: "s1", amount: 500, status: "pending" });
@@ -170,6 +172,21 @@ test("кнопка оплаты — только когда банк подтв�
   store2.set("tenants/t1/meta/venueProfile", { guestSbpPay: true, onlinePay: "sber" });
   await pay2.handleCheck({ body: { tenantId: "t1" } }, {});
   assert.equal(store2.get("tenants/t1/meta/venueProfile").onlinePay, "");
+});
+
+test("смена подтверждённых реквизитов онлайн-оплаты — сигнал владельцу", async () => {
+  const alerts = [];
+  const { pay, store } = makePay((url) => ({ status: 200, text: JSON.stringify(/register\.do/.test(url) ? { orderId: "o-1", formUrl: "https://pay.example/o-1" } : { errorCode: "6", errorMessage: "Заказ не найден" }) }),
+    { onCredsChanged: (t, uid, provider) => alerts.push([t, uid, provider]) });
+  store.set("tenants/t1/settings/integrations", { onlinePayProvider: "sber", onlinePayLogin: "shop-api", onlinePayPassword: "pw" });
+  await pay.handleCheck({ body: { tenantId: "t1" } }, {});
+  assert.equal(alerts.length, 0, "первое подключение — без тревоги");
+  await pay.handleCheck({ body: { tenantId: "t1" } }, {});
+  assert.equal(alerts.length, 0, "повторная проверка тех же реквизитов — без тревоги");
+  store.set("tenants/t1/settings/integrations", { ...store.get("tenants/t1/settings/integrations"), onlinePayLogin: "other-shop" });
+  await pay.handleCheck({ body: { tenantId: "t1" } }, {});
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(alerts, [["t1", "guest1", "sber"]], "другой счёт подтверждён — владельцу сигнал");
 });
 
 test("демо-заведение: оплата проходит сразу, без банка и без денег", async () => {
@@ -359,7 +376,9 @@ test("Райффайзенбанк: проверка подключения — 
 });
 
 test("Т-Банк, страница оплаты: ссылка PaymentURL, возврат на guestPayDone, уведомления принимаются", async () => {
-  const { pay, calls, store } = makePay(() => ({ status: 200, text: JSON.stringify({ Success: true, PaymentId: 555, PaymentURL: "https://pay.tbank.ru/abc" }) }));
+  const { pay, calls, store } = makePay((url) => ({ status: 200, text: JSON.stringify(/GetState/.test(url)
+    ? { Success: true, PaymentId: 555, Status: "CONFIRMED" }
+    : { Success: true, PaymentId: 555, PaymentURL: "https://pay.tbank.ru/abc" }) }));
   const c = { provider: "tinkoff_form", login: "TK", password: "pw" };
   const r = await pay.createPayment(c, { tenantId: "t1", amount: 100, orderId: "g7", description: "Счёт" });
   assert.equal(r.url, "https://pay.tbank.ru/abc");
@@ -376,6 +395,37 @@ test("Т-Банк, страница оплаты: ссылка PaymentURL, во�
   await pay.handleNotify({ url: "/guestPayNotify?t=t1", raw: JSON.stringify(note) }, res);
   assert.equal(res.text, "OK");
   assert.equal(store.get("tenants/t1/guestPayments/555").status, "paid");
+});
+
+// Пароль подписи узнали (сотрудник, украденная касса) и подписали «оплачено» сами:
+// подпись верна, но банк говорит «не оплачен» — платёж остаётся ожидающим.
+test("поддельное «оплачено» с верной подписью: банк не подтвердил — не оплачено", async () => {
+  const tbankNew = () => ({ status: 200, text: JSON.stringify({ Success: true, Status: "NEW", PaymentId: 556 }) });
+  let { pay, store } = makePay(tbankNew);
+  store.set("tenants/t1/settings/integrations", { onlinePayProvider: "tinkoff", onlinePayLogin: "TK", onlinePayPassword: "pw" });
+  store.set("tenants/t1/sessions/s1", { status: "active", orderItems: [] });
+  store.set("tenants/t1/guestPayments/556", { provider: "tinkoff", providerId: "556", sessionId: "s1", amount: 100, status: "pending" });
+  const note = { TerminalKey: "TK", PaymentId: 556, Status: "CONFIRMED", Success: true, Amount: 10000 };
+  note.Token = gp.tbankToken(note, "pw");
+  const res = { writeHead(code) { this.code = code; }, end(t) { this.text = t; } };
+  await pay.handleNotify({ url: "/guestPayNotify?t=t1", raw: JSON.stringify(note) }, res);
+  assert.equal(res.text, "OK", "банку отвечаем OK, чтобы он не повторял");
+  assert.equal(store.get("tenants/t1/guestPayments/556").status, "pending");
+  assert.ok(!store.get("tenants/t1/sessions/s1").guestPaidTotal, "в счёт ничего не зачтено");
+  // Банк недоступен — тоже не «оплачено».
+  ({ pay, store } = makePay(() => { throw new Error("timeout"); }));
+  store.set("tenants/t1/settings/integrations", { onlinePayProvider: "tinkoff", onlinePayLogin: "TK", onlinePayPassword: "pw" });
+  store.set("tenants/t1/guestPayments/556", { provider: "tinkoff", providerId: "556", sessionId: "s1", amount: 100, status: "pending" });
+  await pay.handleNotify({ url: "/guestPayNotify?t=t1", raw: JSON.stringify(note) }, res);
+  assert.equal(store.get("tenants/t1/guestPayments/556").status, "pending");
+  // Робокасса: подпись паролем №2 верна, а State — 5 (не оплачен).
+  ({ pay, store } = makePay(() => ({ status: 200, text: "<r><Result><Code>0</Code></Result><State><Code>5</Code></State></r>" })));
+  store.set("tenants/t1/settings/integrations", { onlinePayProvider: "robokassa", onlinePayLogin: "shop", onlinePayPassword: "p1", onlinePayPassword2: "p2" });
+  store.set("tenants/t1/guestPayments/p_y", { provider: "robokassa", providerId: "700000006", sessionId: "s1", amount: 500, status: "pending" });
+  const sig = crypto.createHash("md5").update("500.00:700000006:p2:Shp_t=t1").digest("hex");
+  await pay.handleRobokassaResult({ method: "GET", url: `/guestPayRobokassa?OutSum=500.00&InvId=700000006&SignatureValue=${sig}&Shp_t=t1` }, res);
+  assert.equal(res.text, "OK700000006");
+  assert.equal(store.get("tenants/t1/guestPayments/p_y").status, "pending");
 });
 
 test("касса: QR через банк заведения — оплачено, отмена, деньги после закрытия окна", async () => {

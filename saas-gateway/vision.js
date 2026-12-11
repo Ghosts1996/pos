@@ -1091,8 +1091,22 @@ function createVision(deps) {
     const action = String(body.action || "get");
     // Касса (устройство-сотрудник) и управляющий: настройки камер и «Смотреть момент».
     // testEvent — «Проверить связь» на кассе: помеченное тестовое событие проходит весь путь.
-    const staffActions = ["get", "saveCameras", "discover", "test", "events", "testEvent"];
-    await requireTenantRole(tid, decoded.uid, staffActions.includes(action) ? ["owner", "admin", "manager", "employee"] : ["owner", "admin"]);
+    // events (лента нарушений с риском по каждому сотруднику) — только владелец и
+    // администратор: касса её не запрашивает, а официант не должен видеть, кого
+    // и за что отметил контроль.
+    const staffActions = ["get", "saveCameras", "discover", "test", "testEvent"];
+    // Касса — «Смотреть момент» у одного чека: события только этого чека,
+    // без сводки риска по людям и матрицы сговора.
+    const receiptOnly = action === "events" && typeof body.receiptId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.receiptId);
+    let narrow = false;
+    if (staffActions.includes(action)) {
+      await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager", "employee"]);
+    } else if (receiptOnly) {
+      await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager", "employee"]);
+      narrow = !(await requireTenantRole(tid, decoded.uid, ["owner", "admin"]).then(() => true, () => false));
+    } else {
+      await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
+    }
     const d = await rawCfg(tid);
     const v = d.vision || {};
 
@@ -1187,7 +1201,11 @@ function createVision(deps) {
       return sendJson(res, 200, out);
     }
 
-    if (action === "events") return sendJson(res, 200, await listEvents(tid, body));
+    if (action === "events") {
+      const list = await listEvents(tid, body);
+      if (!narrow) return sendJson(res, 200, list);
+      return sendJson(res, 200, { days: list.days, events: list.events.filter((e) => e.receipt_id === body.receiptId), codes: list.codes });
+    }
 
     if (action === "review") {
       const id = String(body.eventId || "");

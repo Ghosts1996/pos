@@ -375,6 +375,10 @@ const min = 60000;
   // Чек кассы: «Смотреть момент» по номеру чека.
   r = await call("kassa", { action: "events", days: 7, receiptId: "s-4" });
   assert.deepEqual(r.body.events.map((e) => e.event_code), ["PHANTOM_SALE"]);
+  assert.ok(!r.body.people && !r.body.collusion && !r.body.kpi, "касса не видит риск по сотрудникам и сговор");
+  // Вся лента нарушений — только владельцу и администратору.
+  r = await call("kassa", { action: "events", days: 7 });
+  assert.equal(r.code, 403, "лента нарушений без номера чека — не для кассы");
 
   // ------------------------------------------------------------ 10. поиск камер в облаках (подставные Ivideon и TRASSIR)
   const fake = http.createServer((req, res) => {
