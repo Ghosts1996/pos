@@ -1515,6 +1515,15 @@ D.docs = () => D.page(`${D.hero('8 047 ₽')}<div class="gx-hide" data-mark="ref
   ${Z.row('Акт сверки', 'с 01.01 по сегодня: внесли, продлили, осталось', wBtn('Скачать', { ghost: true, tap: 'rec' }))}
   <div class="gx-hide" data-mark="rec" style="font-size:13px;margin-top:6px">${N.ok('Акт_сверки.docx скачан')}</div>`)}`);
 
+// 5а. Сотрудники дилера и отчёт.
+D.staff = () => D.page(`${D.tabs('Сотрудники')}
+  ${N.card('Ваши сотрудники', `<div class="gx-cols wide2">${wField('Имя сотрудника', { type: 'stn', ph: 'Анна П.' })}${wField('Процент, %', { val: '10' })}</div>
+  <div style="margin-top:6px">${wBtn('Добавить сотрудника', { tap: 'add' })}</div>
+  <div class="gx-hide" data-mark="add">${Z.row('Анна П. · 10%', Z.code('zalpos.ru/?p=SKX7Q2MA'), wBtn('Скопировать ссылку', { ghost: true, tap: 'copy' }))}</div>
+  <div class="gx-hide" data-mark="copy" style="font-size:13px">${N.ok('Ссылка скопирована — отправьте сотруднику')}</div>`)}
+  <div class="gx-hide" data-mark="rep">${N.card('Отчёт · декабрь', `${Z.row('Анна П. · 10%', '3 заведения · 1 новое · 4 продления', `<b>${'1 116 ₽'}</b>`)}${Z.row('Без сотрудника', '5 заведений · 6 продлений', '—')}`)}</div>
+  <div style="margin-top:6px">${wBtn('Отчёт для расчёта', { ghost: true, tap: 'rep' })}</div>`);
+
 // 6. Telegram-бот дилера.
 D.bot = () => webPage(`<div class="gx-web-card gx-web-narrow" style="padding:14px 16px">
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><span style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#2AABEE,#229ED9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">Z</span><b>ZalPOS · дилеры</b></div>
@@ -2574,6 +2583,12 @@ export const SCENES = {
     label: 'Дилер: документы и возврат', device: 'web',
     frames: [
       { screen: D.docs(), cap: '«Документы»: договор, акт за месяц, акт сверки. «Вернуть остаток» — деньги вернутся на расчётный счёт.', acts: [{ tap: 'rec', mark: 'rec' }, { wait: 800 }, { tap: 'refund', mark: 'refund' }, { wait: 1200 }] },
+    ],
+  },
+  'dealer-staff': {
+    label: 'Дилер: сотрудники и отчёт', device: 'web',
+    frames: [
+      { screen: D.staff(), cap: '«Сотрудники»: у каждого своя ссылка; в отчёте — кто привёл заведения и сколько ему по его проценту.', acts: [{ type: 'stn', text: 'Анна П.' }, { tap: 'add', mark: 'add' }, { wait: 600 }, { tap: 'copy', mark: 'copy' }, { wait: 600 }, { tap: 'rep', mark: 'rep' }, { wait: 1200 }] },
     ],
   },
   'dealer-bot': {

@@ -6932,7 +6932,7 @@ function screenLegalPrivacy() {
         '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен и график, сведения для расчёта зарплаты; журнал действий в кассе (отмены, скидки, возвраты, открытие денежного ящика и т. п. — кто и когда) и оценка риска таких действий; если заведение подключило систему контроля доступа — время проходов и отпечаток кода пропуска с четырьмя последними знаками (без фото и биометрии).',
         '<b>Курьеры заведений</b> (по поручению заведения, которое их подключило; самостоятельной регистрации курьеров нет): имя, адрес электронной почты, номер телефона, вид транспорта — их вносит заведение; местоположение телефона — только пока курьер на смене в приложении курьера; поездки (время, километры, результат), принятые у Гостей суммы и способ оплаты; модель устройства и IP-адрес при входе; сведения о согласии (дата и время, IP-адрес, адрес почты, редакция условий). Курьер входит по адресу почты и одноразовому коду и при входе подписывает согласие простой электронной подписью (ст. 5 Федерального закона № 63-ФЗ, ч. 4 ст. 9 Федерального закона № 152-ФЗ); условия для курьеров — в приложении курьера. Последняя точка курьера стирается в конце смены, в заказе — после вручения; в истории поездок остаются только километры, без координат. Оператор данных курьера — заведение, которое его подключило; платформа обрабатывает их только по его поручению. Курьер может сам удалить свои данные и отозвать согласие кнопкой «Удалить мои данные и отозвать согласие» в профиле приложения курьера; то же может сделать заведение — имя, почта, телефон, устройство и запись о согласии стираются, в истории поездок остаётся только номер курьера.',
         '<b>Менеджеры партнёрской программы</b>: email, имя, налоговый статус, реквизиты для выплат (номер телефона для СБП, банк, ФИО, ИНН), ссылки на чеки из приложения «Мой налог», сведения о начислениях и выплатах, идентификатор аккаунта в мессенджере (если менеджер подключил чат-бота).',
-        '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях, возвратах аванса и чеках, сведения о заключении договора в кабинете (дата и время, IP-адрес, браузер — доказательство простой электронной подписи), идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников. Телефон и почту для связи, которые дилер сам указал в кабинете как «Контакты для ваших клиентов», видят владельцы его заведений; дилер может убрать их в любой момент.',
+        '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях, возвратах аванса и чеках, сведения о заключении договора в кабинете (дата и время, IP-адрес, браузер — доказательство простой электронной подписи), идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников. Телефон и почту для связи, которые дилер сам указал в кабинете как «Контакты для ваших клиентов», видят владельцы его заведений; дилер может убрать их в любой момент. Имена сотрудников дилера, которых он добавил в кабинет для отдельных ссылок и отчёта, Оператор хранит по поручению дилера (ч. 3 ст. 6 152-ФЗ); дилер — оператор этих данных.',
         '<b>Гости заведений</b>: имя, номер телефона, день и месяц рождения (если Гость их укажет), адрес доставки и точка на карте для доставки (если Гость сам отметит её кнопкой «Где я» при заказе), сведения о бронированиях, заказах, посещениях, бонусах, депозитах и долгах перед заведением и отзывах; код для входа в свой профиль на другом устройстве (хранится только в защищённом виде); номер телефона при звонке в заведение, если заведение подключило телефонию.',
         'Специальные категории и биометрические персональные данные не обрабатываются. Платформа не предназначена для сбора данных лиц младше 14 лет.',
       ])}
@@ -14652,6 +14652,13 @@ function screenDealer() {
   let pdash = null;
   let error = '';
   let tab = 'clients';
+  // Отчёт по сотрудникам дилера (за выбранный месяц).
+  let staffMonth = (() => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; })();
+  let staffRep = null;
+  const loadStaffRep = async () => {
+    try { staffRep = (await callSaasGateway('dealer', { action: 'staffReport', month: staffMonth })).data; } catch (e) { toast(e?.message || String(e)); staffRep = { month: staffMonth, rows: [], total: 0 }; }
+    if (tab === 'staff') draw();
+  };
   // Инструкция для дилеров — с сервера, только дилерам (на сайте её нет).
   let dealerGuide = null;
   let dealerGuideLoading = false;
@@ -14783,6 +14790,7 @@ function screenDealer() {
     const tabs = [
       ['clients', `Заведения${d.targets.length ? ` · ${d.targets.length}` : ''}`],
       ['invite', 'Пригласить'],
+      ['staff', `Сотрудники${(d.staff || []).length ? ` · ${d.staff.length}` : ''}`],
       ['ops', 'Операции'],
       ['invoices', `Счета${d.invoices.some((x) => x.status === 'issued') ? ' · ждут оплаты' : ''}`],
       ['docs', 'Документы'],
@@ -14856,6 +14864,37 @@ function screenDealer() {
         </div>
         <div class="card">${dealerLegalForm(dl.legal || {})}</div>`,
       guide: dealerGuide ? dealerGuideHtml(dealerGuide, guideScenes) : '<div class="card"><div class="spinner"></div></div>',
+      staff: (() => {
+        const base = (link || 'https://zalpos.ru/?p=').replace(/([?&]p=)[^&]*/, '$1');
+        const staffLink = (code) => base.includes('p=') ? `${base}${code}` : `https://zalpos.ru/?p=${code}`;
+        const rep = staffRep && staffRep.month === staffMonth ? staffRep : null;
+        return `
+        <div class="card">
+          <div class="pt-kicker">Ваши сотрудники</div>
+          <p class="small muted" style="margin:6px 0 10px">У каждого — своя ссылка. Заведение, зарегистрированное по ней, становится вашим, а в отчёте видно, кто его привёл. Процент сотрудника вы назначаете и выплачиваете сами — по вашему договору с ним; ZalPOS только считает.</p>
+          <div class="dl-grid"><label class="field"><span>Имя сотрудника</span><input id="f-st-name" maxlength="60" placeholder="Анна П."></label>
+          <label class="field"><span>Процент от цены сайта, %</span><input id="f-st-pct" type="number" min="0" max="100" step="0.5" value="10"></label></div>
+          <button class="btn btn-primary" id="f-st-add" style="width:auto"${stopped ? ' disabled' : ''}>Добавить сотрудника</button>
+        </div>
+        <div class="card pt-rows">${(d.staff || []).length ? d.staff.map((x) => `
+          <div class="pt-row"><div class="pt-row-main"><b>${esc(x.name)}</b>${x.status !== 'active' ? ' <span class="pt-badge off">ссылка выключена</span>' : ''}
+              <span class="small muted" style="word-break:break-all">${esc(staffLink(x.code))} · ${esc(String(x.percent))}%</span></div>
+            <div class="pt-row-side"><div class="row" style="gap:6px;flex-wrap:wrap">
+              <button type="button" class="pt-link-renew st-copy" data-link="${esc(staffLink(x.code))}" style="margin:0">Скопировать ссылку</button>
+              <button type="button" class="pt-link-renew st-edit" data-id="${esc(x.id)}" data-name="${esc(x.name)}" data-pct="${esc(String(x.percent))}" style="margin:0">Изменить</button>
+              <button type="button" class="pt-link-renew st-toggle" data-id="${esc(x.id)}" data-on="${x.status === 'active' ? '1' : ''}" style="margin:0">${x.status === 'active' ? 'Выключить ссылку' : 'Включить ссылку'}</button>
+            </div></div></div>`).join('') : '<p class="small muted" style="margin:0">Сотрудников пока нет.</p>'}</div>
+        <div class="card">
+          <div class="pt-kicker">Отчёт для расчёта с сотрудниками</div>
+          <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0"><select id="f-st-month" style="width:auto;margin:0">${months.map((m) => `<option value="${m}"${m === staffMonth ? ' selected' : ''}>${esc(monthLabel(m))}</option>`).join('')}</select>
+            <button class="btn btn-ghost" id="f-st-csv" style="width:auto">Скачать в Excel</button></div>
+          ${rep ? `<div style="overflow-x:auto"><table class="small" style="width:100%;border-collapse:collapse">
+            <tr class="muted"><td>Сотрудник</td><td style="text-align:right">Заведений</td><td style="text-align:right">Новых</td><td style="text-align:right">Продлений</td><td style="text-align:right">По цене сайта</td><td style="text-align:right">Сотруднику</td></tr>
+            ${rep.rows.map((r) => `<tr style="border-top:1px solid var(--border)"><td>${esc(r.name)}${r.id ? ` · ${esc(String(r.percent))}%` : ''}</td><td style="text-align:right">${r.venues}</td><td style="text-align:right">${r.newVenues}</td><td style="text-align:right">${r.renewals}</td><td style="text-align:right">${fmtMoney(r.retail)}</td><td style="text-align:right"><b>${r.id ? fmtMoney(r.earn) : '—'}</b></td></tr>`).join('')}
+            <tr style="border-top:1px solid var(--border)"><td colspan="5"><b>Всего сотрудникам за месяц</b></td><td style="text-align:right"><b>${fmtMoney(rep.total)}</b></td></tr>
+          </table></div>` : '<div class="spinner"></div>'}
+        </div>`;
+      })(),
     };
     renderKeepingInputs(screenEl(), shell(`
       ${stopped ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Дилерская программа для вас приостановлена: продление и пополнение недоступны. Вопросы — администратору ZalPOS.</p></div>' : ''}
@@ -14920,7 +14959,7 @@ function screenDealer() {
     const $$ = (id) => document.getElementById(id);
     if ($$('f-dl-signout')) $$('f-dl-signout').onclick = (e) => { e.preventDefault(); signOut(state.auth); };
     if ($$('f-dl-retry')) $$('f-dl-retry').onclick = () => { error = ''; load(); };
-    screenEl().querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { tab = b.dataset.dtab; draw(); if (tab === 'guide') loadDealerGuide(); }; });
+    screenEl().querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { tab = b.dataset.dtab; draw(); if (tab === 'guide') loadDealerGuide(); if (tab === 'staff' && (!staffRep || staffRep.month !== staffMonth)) loadStaffRep(); }; });
     screenEl().querySelectorAll('.dl-guide-item').forEach((el) => {
       el.addEventListener('toggle', () => {
         const fig = el.querySelector('figure.gx');
@@ -14938,6 +14977,32 @@ function screenDealer() {
       };
     }
     if ($$('f-dl-copy')) $$('f-dl-copy').onclick = () => copyToClipboard($$('f-dl-link').value);
+    if ($$('f-st-add')) $$('f-st-add').onclick = async () => {
+      try {
+        await callSaasGateway('dealer', { action: 'staffAdd', name: $$('f-st-name').value, percent: Number(String($$('f-st-pct').value).replace(',', '.')) });
+        toast('Сотрудник добавлен — скопируйте и отправьте ему его ссылку');
+        await load(); loadStaffRep();
+      } catch (e) { toast(e?.message || String(e)); }
+    };
+    screenEl().querySelectorAll('.st-copy').forEach((b) => { b.onclick = () => copyToClipboard(b.dataset.link); });
+    screenEl().querySelectorAll('.st-edit').forEach((b) => {
+      b.onclick = async () => {
+        const name = await uiPrompt('Имя сотрудника', b.dataset.name, { title: 'Изменить сотрудника', ok: 'Дальше' });
+        if (name === null) return;
+        const pct = await uiPrompt('Процент от цены сайта, %', b.dataset.pct, { title: 'Изменить сотрудника', ok: 'Сохранить', type: 'number' });
+        if (pct === null) return;
+        try { await callSaasGateway('dealer', { action: 'staffUpdate', id: b.dataset.id, name, percent: Number(String(pct).replace(',', '.')) }); toast('Сохранено'); await load(); loadStaffRep(); } catch (e) { toast(e?.message || String(e)); }
+      };
+    });
+    screenEl().querySelectorAll('.st-toggle').forEach((b) => {
+      b.onclick = async () => {
+        const on = b.dataset.on === '1';
+        if (on && !(await uiConfirm('Выключить ссылку? Новые заведения по ней не закрепятся; уже приведённые останутся вашими и в отчёте.', { ok: 'Выключить', danger: false }))) return;
+        try { await callSaasGateway('dealer', { action: 'staffUpdate', id: b.dataset.id, status: on ? 'off' : 'active' }); await load(); } catch (e) { toast(e?.message || String(e)); }
+      };
+    });
+    if ($$('f-st-month')) $$('f-st-month').onchange = () => { staffMonth = $$('f-st-month').value; staffRep = null; draw(); loadStaffRep(); };
+    if ($$('f-st-csv')) $$('f-st-csv').onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'staff', month: staffMonth }, `Сотрудники_${staffMonth}.csv`); toast('Отчёт скачан — откройте в Excel'); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
     if ($$('f-dl-csave')) $$('f-dl-csave').onclick = async () => {
       try {
         const r = await callSaasGateway('dealer', { action: 'clientContacts', phone: $$('f-dl-cphone').value, email: $$('f-dl-cemail').value });
