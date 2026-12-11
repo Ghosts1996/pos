@@ -3526,7 +3526,16 @@ async function supersedeOldBuilds(tenantId) {
     const bases = [];
     if (android) {
       const keep = apkDeltaKeep();
-      for (const d of list) {
+      // Сначала версии, которые стоят на устройствах, потом — самые новые.
+      const seen = apkSeenBuilds(tenantId, key.split("/")[0]);
+      const order = [...list].sort((a, b) => {
+        const sa = seen.indexOf(rank(a.data()));
+        const sb = seen.indexOf(rank(b.data()));
+        if ((sa >= 0) !== (sb >= 0)) return sa >= 0 ? -1 : 1;
+        if (sa >= 0) return sa - sb;
+        return rank(b.data()) - rank(a.data());
+      });
+      for (const d of order) {
         if (bases.length >= keep) break;
         const r = rank(d.data());
         if (d.id === newest.id || r <= 0 || r >= rank(newest.data())) continue;
@@ -3580,6 +3589,51 @@ const APK_DELTA_MIN_FREE_MEM = 500 * 1048576;
 // Сколько прошлых версий держать базами патчей: 3, а при нехватке места на
 // диске (<4 ГБ свободно) — одну, <1,5 ГБ — ни одной (только полный файл).
 const APK_DELTA_KEEP = Math.max(0, Math.min(5, Number(process.env.APK_DELTA_KEEP || 3)));
+/**
+ * Какие версии приложений реально стоят на устройствах (по запросам
+ * /appUpdate за 45 дней). Базы для патчей берём прежде всего из них: приложение
+ * гостя открывают редко, за это время выходит больше трёх ночных сборок, и
+ * «три последние» базы ему не подходили — гость качал весь файл (11.12.2026).
+ */
+const APK_SEEN_FILE = process.env.APK_SEEN_FILE || path.join(__dirname, "state", "apk-seen.json");
+const APK_SEEN_DAYS = 45;
+let apkSeen = null;
+let apkSeenTimer = null;
+function apkSeenMap() {
+  if (apkSeen) return apkSeen;
+  try { apkSeen = JSON.parse(fs.readFileSync(APK_SEEN_FILE, "utf8")) || {}; } catch (_) { apkSeen = {}; }
+  return apkSeen;
+}
+function noteApkSeen(tenantId, type, build) {
+  if (!Number.isInteger(build) || build <= 0) return;
+  const all = apkSeenMap();
+  const key = `${tenantId}/${type}`;
+  const row = all[key] || (all[key] = {});
+  const t = Date.now();
+  if (row[build] && t - row[build] < 3600 * 1000) return;
+  row[build] = t;
+  // Старше 45 дней — забываем; не больше 40 версий на приложение.
+  for (const [b, at] of Object.entries(row)) if (t - at > APK_SEEN_DAYS * 864e5) delete row[b];
+  const ks = Object.keys(row).sort((a, b) => row[b] - row[a]);
+  for (const b of ks.slice(40)) delete row[b];
+  if (apkSeenTimer) return;
+  apkSeenTimer = setTimeout(() => {
+    apkSeenTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(APK_SEEN_FILE), { recursive: true });
+      fs.writeFileSync(APK_SEEN_FILE, JSON.stringify(apkSeen));
+    } catch (e) { console.error(`saas-gateway: версии устройств: ${e.message || e}`); }
+  }, 20000);
+  if (apkSeenTimer.unref) apkSeenTimer.unref();
+}
+/** Номера сборок, которые видели на устройствах (свежие — первыми). */
+function apkSeenBuilds(tenantId, type) {
+  const row = apkSeenMap()[`${tenantId}/${type}`] || {};
+  const t = Date.now();
+  return Object.keys(row).filter((b) => t - row[b] <= APK_SEEN_DAYS * 864e5)
+    .sort((a, b) => row[b] - row[a]).map(Number);
+}
+
 function apkDeltaKeep() {
   try {
     const st = fs.statfsSync(TENANT_BUILDS_DIR);
@@ -4294,6 +4348,7 @@ async function handleAppUpdate(req, res) {
   const jobs = await latestTenantBuilds(tenantId);
   if (jobs === null) throw new HttpError(404, "Заведение не найдено");
   const candidates = jobs.filter((j) => j.type === type && j.platform === platform);
+  if (platform === "android" && candidates[0]) noteApkSeen(candidates[0].tenantId || tenantId, type, current);
   // Приложение гостя сети — только сборкой этой сети. Сборки до пометки
   // кодом сети (у точек сети они тоже сетевые) — если помеченных ещё нет.
   const chainSlug = type === "guest" && typeof body.chainSlug === "string" ? body.chainSlug : "";
@@ -11357,6 +11412,7 @@ const dealers = createDealers({
   platformLegal: async () => (await db().collection("platformConfig").doc("legal").get()).data() || {},
   writeAuditLog,
 });
+partners.setDealers(dealers);
 
 // Открытый API заведения: ключи создаёт владелец в кабинете, по ключу —
 // только чтение (меню, стоп-лист, чеки, Z-отчёты, склад) без ПДн.

@@ -4414,6 +4414,7 @@ const PUBLIC_ROUTES = {
   '#/guide': () => screenPublicGuide(),
   '#/demo-photos': () => screenDemoPhotos(),
   '#/partner-terms': () => screenPartnerTerms(),
+  '#/dealer-terms': () => screenDealerTerms(),
   '#/referral-terms': () => screenReferralTerms(),
 };
 
@@ -4573,8 +4574,8 @@ function isAccountRoute(h) {
 }
 
 function screenNotPartner() {
-  screenEl().innerHTML = `<div class="brand">ZalPOS</div><h1>Кабинет менеджера</h1>
-    <div class="card"><p class="small" style="margin:0">Этот аккаунт не подключён к партнёрской программе. Если вы менеджер ZalPOS — войдите под той почтой, на которую пришло письмо, или напишите администратору.</p></div>
+  screenEl().innerHTML = `<div class="brand">ZalPOS</div><h1>Кабинет дилера</h1>
+    <div class="card"><p class="small" style="margin:0">Этот аккаунт не подключён к дилерской программе. Если вы дилер ZalPOS — войдите под той почтой, на которую пришло письмо, или напишите администратору. Условия — <a href="#/dealer-terms">zalpos.ru/#/dealer-terms</a>.</p></div>
     <p class="small center muted"><a href="#/">← На главную</a></p>`;
 }
 
@@ -6726,8 +6727,10 @@ function applyLegalMode(status) {
     // телефония, онлайн-оплата гостя, депозиты и долги, оценка риска без автоматических
     // решений, сроки хранения (оферта п. 7.11, политика разделы 2, 5, 7).
     const ed13 = new Date('2026-12-05T00:00:00+03:00');
-    const num = Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
-    const top = num >= 12 ? ed12 : base;
+    // № 14 (11 декабря 2026 г.) — дилеры: данные дилеров (реквизиты, счета, баланс), что дилер видит о заведении.
+    const ed14 = new Date('2026-12-11T00:00:00+03:00');
+    const num = Date.now() >= ed14.getTime() ? 14 : Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
+    const top = num >= 14 ? ed14 : num >= 12 ? ed12 : base;
     const from = since > top ? since : top;
     LEGAL_EDITION = `Редакция № ${num} от ${from.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}`;
   }
@@ -6927,6 +6930,7 @@ function screenLegalPrivacy() {
         '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен и график, сведения для расчёта зарплаты; журнал действий в кассе (отмены, скидки, возвраты, открытие денежного ящика и т. п. — кто и когда) и оценка риска таких действий; если заведение подключило систему контроля доступа — время проходов и отпечаток кода пропуска с четырьмя последними знаками (без фото и биометрии).',
         '<b>Курьеры заведений</b> (по поручению заведения, которое их подключило; самостоятельной регистрации курьеров нет): имя, адрес электронной почты, номер телефона, вид транспорта — их вносит заведение; местоположение телефона — только пока курьер на смене в приложении курьера; поездки (время, километры, результат), принятые у Гостей суммы и способ оплаты; модель устройства и IP-адрес при входе; сведения о согласии (дата и время, IP-адрес, адрес почты, редакция условий). Курьер входит по адресу почты и одноразовому коду и при входе подписывает согласие простой электронной подписью (ст. 5 Федерального закона № 63-ФЗ, ч. 4 ст. 9 Федерального закона № 152-ФЗ); условия для курьеров — в приложении курьера. Последняя точка курьера стирается в конце смены, в заказе — после вручения; в истории поездок остаются только километры, без координат. Оператор данных курьера — заведение, которое его подключило; платформа обрабатывает их только по его поручению. Курьер может сам удалить свои данные и отозвать согласие кнопкой «Удалить мои данные и отозвать согласие» в профиле приложения курьера; то же может сделать заведение — имя, почта, телефон, устройство и запись о согласии стираются, в истории поездок остаётся только номер курьера.',
         '<b>Менеджеры партнёрской программы</b>: email, имя, налоговый статус, реквизиты для выплат (номер телефона для СБП, банк, ФИО, ИНН), ссылки на чеки из приложения «Мой налог», сведения о начислениях и выплатах, идентификатор аккаунта в мессенджере (если менеджер подключил чат-бота).',
+        '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях и чеках, идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников.',
         '<b>Гости заведений</b>: имя, номер телефона, день и месяц рождения (если Гость их укажет), адрес доставки и точка на карте для доставки (если Гость сам отметит её кнопкой «Где я» при заказе), сведения о бронированиях, заказах, посещениях, бонусах, депозитах и долгах перед заведением и отзывах; код для входа в свой профиль на другом устройстве (хранится только в защищённом виде); номер телефона при звонке в заведение, если заведение подключило телефонию.',
         'Специальные категории и биометрические персональные данные не обрабатываются. Платформа не предназначена для сбора данных лиц младше 14 лет.',
       ])}
@@ -7969,7 +7973,7 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
       ` : ''}
       ${state.partner ? `
         <a href="#/partner" class="nav-item" style="text-decoration:none">
-          ${navIconHtml('users', '#14B8A6')}<span>Кабинет менеджера</span>
+          ${navIconHtml('users', '#14B8A6')}<span>${state.partner && state.partner.kind !== 'dealer' ? 'Кабинет менеджера' : 'Кабинет дилера'}</span>
         </a>
       ` : ''}
       <div class="nav-divider"></div>
@@ -14778,6 +14782,12 @@ function screenDealer() {
           <p class="small muted" style="margin:6px 0 10px">Все продления подписки за месяц с розничной ценой и вашей ценой.</p>
           <div class="row" style="gap:8px;flex-wrap:wrap"><select id="f-dl-month" style="width:auto;margin:0">${months.map((m) => `<option value="${m}">${esc(monthLabel(m))}</option>`).join('')}</select>
             <button class="btn btn-ghost" id="f-dl-act" style="width:auto">Скачать акт</button></div>
+        </div>
+        <div class="card">
+          <div class="pt-kicker">Акт сверки</div>
+          <p class="small muted" style="margin:6px 0 10px">Сколько вы внесли, сколько ушло на продления и какой аванс остался — за выбранный период. Для вашего бухгалтера.</p>
+          <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><input type="date" id="f-dl-rec-from" value="${new Date().getFullYear()}-01-01" style="width:auto;margin:0"> — <input type="date" id="f-dl-rec-to" value="${new Date().toLocaleDateString('sv-SE')}" style="width:auto;margin:0">
+            <button class="btn btn-ghost" id="f-dl-rec" style="width:auto">Скачать акт сверки</button></div>
         </div>`,
       legal: `<div class="card">${dealerLegalForm(dl.legal || {})}</div>`,
     };
@@ -14881,6 +14891,7 @@ function screenDealer() {
       };
     });
     if ($$('f-dl-act')) {
+      if ($$('f-dl-rec')) $$('f-dl-rec').onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'reconcile', from: $$('f-dl-rec-from').value, to: $$('f-dl-rec-to').value }, 'Акт_сверки.docx'); toast('Акт сверки скачан'); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
       $$('f-dl-act').onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'act', month: $$('f-dl-month').value }, 'Акт.docx'); toast('Акт скачан'); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
     }
     screenEl().querySelectorAll('input[name="f-dl-type"]').forEach((r) => {
@@ -14924,6 +14935,35 @@ function screenDealer() {
   };
 
   load();
+}
+
+function screenDealerTerms() {
+  screenEl().innerHTML = publicPageWrapHtml('Дилерская программа ZalPOS', `
+    <p class="small muted">Редакция № 1 от 11 декабря 2026 г.</p>
+    <div class="card">
+      ${legalSection('1. Кто может стать дилером', [
+        'Дилер — индивидуальный предприниматель или организация, которая сама продаёт заведениям общепита доступ к программе ZalPOS: от своего имени, по своей цене и со своими договорами. Самозанятые (налог на профессиональный доход) дилерами быть не могут — им запрещено перепродавать имущественные права (п. 2 ч. 2 ст. 4 Федерального закона № 422-ФЗ).',
+        'Дилера подключает администратор платформы. С дилером заключается сублицензионный (дилерский) договор о предоставлении права использования программы с правом выдачи сублицензий (ст. 1238 ГК РФ) — его текст с реквизитами дилера формируется в кабинете дилера.',
+      ])}
+      ${legalSection('2. Как это работает', [
+        'Дилер приглашает заведения по своей ссылке или на почту (только с согласия получателя — ст. 18 Федерального закона «О рекламе»). Заведение регистрируется само и принимает правила использования и политику обработки персональных данных. В кабинете заведения видно, что подписку оплачивает дилер.',
+        'Дилер вносит аванс на баланс по счёту (от 1 000 ₽) безналичным переводом с расчётного счёта; баланс пополняется после поступления денег. Продление подписки заведению — в кабинете дилера: цена тарифа на сайте минус скидка дилера, сумма списывается с баланса, срок продлевается сразу. Можно включить автопродление — за 2 дня до конца срока.',
+        'Скидку дилера устанавливает договор (по умолчанию 30 %). Цену для заведения дилер определяет сам; ZalPOS цену дилера не контролирует.',
+      ])}
+      ${legalSection('3. Документы и расчёты', [
+        'Правообладатель применяет налог на профессиональный доход, НДС не облагается. На каждое поступление денег формируется чек в «Мой налог» с ИНН дилера. Ежемесячно — акт о предоставлении права использования (перечень оплаченных периодов); по запросу — акт сверки (аванс на начало, поступления, продления, остаток). Всё это скачивается в кабинете дилера.',
+        'Неиспользованный остаток аванса при прекращении договора возвращается дилеру по его заявлению в течение 10 рабочих дней.',
+      ])}
+      ${legalSection('4. Ответственность', [
+        'Дилер отвечает перед заведениями по своим договорам с ними и не вправе обещать функции, которых нет в программе. Объём прав заведения не может быть шире правил использования ZalPOS для выбранного тарифа (п. 2 ст. 1238 ГК РФ). При нарушении условий (рассылка без согласия, обман клиентов) администратор может приостановить дилерскую программу; оплаченные периоды доступа заведений сохраняются.',
+      ])}
+      ${legalSection('5. Персональные данные', [
+        'ZalPOS обрабатывает почту, название и реквизиты дилера (ИНН, ОГРН, банковские реквизиты, подписант) для исполнения договора, выставления счетов и документов; почту приглашённых лиц и отметку о согласии — для отправки приглашения. Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельца, гостей и сотрудников. Данные хранятся на сервере в Российской Федерации. Подробнее — в <a href="#/legal/privacy">политике обработки персональных данных</a>.',
+      ])}
+      <p class="small">Стать дилером — напишите в поддержку на сайте или на <span id="legal-requisites" data-kind="privacy">почту из реквизитов</span>.</p>
+    </div>
+  `);
+  fillLegalRequisites();
 }
 
 function screenPartnerTerms() {
@@ -14998,11 +15038,15 @@ function watchAdminPartners() {
   let dealers = { dealers: [], invoices: [] };
   let dealerOpen = null;
   let dealerDetail = null;
+  // Бухгалтерия дилерской программы: поступления за год, лимит НПД, сальдо.
+  let booksYear = new Date().getFullYear();
+  let books = null;
 
   const load = async () => {
     try {
       data = (await callSaasGateway('partnerAdminList', {})).data;
       dealers = (await callSaasGateway('dealerAdmin', { action: 'list' }).catch(() => ({ data: { dealers: [], invoices: [] } }))).data;
+      books = dealers.dealers.length ? (await callSaasGateway('dealerAdmin', { action: 'books', year: booksYear }).catch(() => ({ data: null }))).data : null;
       if (dealerOpen) dealerDetail = (await callSaasGateway('dealerAdmin', { action: 'dealer', id: dealerOpen }).catch(() => ({ data: null }))).data;
       if (openId) detail = (await callSaasGateway('partnerAdminPartner', { id: openId })).data;
     } catch (e) {
@@ -15056,9 +15100,12 @@ function watchAdminPartners() {
     if (!body || !body.isConnected) return;
     const s = data.settings || {};
     const bot = data.bot || {};
+    // Новых менеджеров нет (11.12.2026) — расчёт процентов показываем, только пока есть прежние.
+    const hasMgr = (data.partners || []).some((p) => p.kind !== 'dealer' && p.status !== 'removed');
     renderKeepingInputs(body, `
-      <div class="card">
-        <b>Расчёт вознаграждения</b>
+      ${hasMgr ? `<div class="card">
+        <b>Прежние менеджеры: расчёт вознаграждения</b>
+        <p class="small" style="color:var(--warning)">Новых менеджеров программа больше не принимает — только дилеров. Прежним менеджерам начисления идут по их договорам; чтобы перевести менеджера в дилеры (ИП/ООО), нажмите у него «Изменить» → «Кто это: Дилер» и заключите дилерский договор, а договор менеджера расторгните соглашением.</p>
         <p class="small muted">Процент менеджера считается от оплаты клиента после вашего налога и комиссии платёжной системы. Robokassa обычно присылает комиссию в уведомлении — тогда берётся она, иначе ставка ниже.</p>
         <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
           <label class="field grow" style="margin:0"><span>Ваш налог, %</span><input id="f-pa-tax" type="number" min="0" max="50" step="0.1" value="${esc(String(s.taxPct ?? 6))}"></label>
@@ -15072,13 +15119,36 @@ function watchAdminPartners() {
         </div>
         <p class="small muted" style="margin:14px 0 6px">Для бухгалтера: все выплаты за год — суммы, проверка статуса в ФНС, чеки самозанятых, назначение платежа.</p>
         <button class="btn btn-ghost" id="f-pa-csv" style="width:auto">Реестр выплат за ${new Date().getFullYear()} (Excel)</button>
-      </div>
+      </div>` : ''}
       <div class="card">
-        <b>Telegram-бот менеджеров</b>
-        ${bot.connected ? `<p class="small">✓ Подключён: @${esc(bot.username)}. Менеджеры подключают его кнопкой в своём кабинете.</p><button class="btn btn-ghost" id="f-pa-bot-off" style="width:auto">Отключить</button>`
-          : `<p class="small muted">Создайте бота в @BotFather (команда /newbot), вставьте токен. Бот сообщает менеджерам о новых клиентах, оплатах и выплатах; приглашения, доход, выплаты и чеки — кнопками. Описание и меню бот оформит сам; аватарку поставьте в @BotFather → /setuserpic.</p>
+        <b>Telegram-бот дилеров</b>
+        ${bot.connected ? `<p class="small">✓ Подключён: @${esc(bot.username)}. Дилеры подключают его кнопкой в своём кабинете.</p><button class="btn btn-ghost" id="f-pa-bot-off" style="width:auto">Отключить</button>`
+          : `<p class="small muted">Создайте бота в @BotFather (команда /newbot), вставьте токен. Бот показывает дилеру баланс, заведения и сроки подписок, счета; напоминает о продлениях и сообщает о пополнениях. Описание и меню бот оформит сам; аватарку поставьте в @BotFather → /setuserpic.</p>
             <div class="row" style="gap:8px;flex-wrap:wrap"><input id="f-pa-bot-token" class="grow" placeholder="123456789:AA…" autocomplete="off" style="margin:0;min-width:220px"><button class="btn btn-ghost" id="f-pa-bot-on" style="width:auto">Подключить</button></div>`}
       </div>
+      ${books ? (() => {
+        const MN = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+        const pct = Math.min(100, Math.round(books.received / books.npdLimit * 100));
+        return `<div class="card">
+        <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><b>Бухгалтерия дилеров</b>
+          <span class="row" style="gap:6px"><button class="btn-link f-bk-year" data-y="${books.year - 1}">← ${books.year - 1}</button><b>${books.year}</b>${books.year < new Date().getFullYear() ? `<button class="btn-link f-bk-year" data-y="${books.year + 1}">${books.year + 1} →</button>` : ''}</span></div>
+        <p class="small muted" style="margin:4px 0 10px">Доход для «Мой налог» — деньги, пришедшие от дилеров на расчётный счёт (по дате поступления). Продления с баланса — зачёт уже полученного аванса, повторно доходом не считаются.</p>
+        <div class="dl-grid" style="gap:10px 12px">
+          <div><div class="small muted">Поступило за год (доход)</div><div style="font-size:22px"><b>${fmtMoney(books.received)}</b></div></div>
+          <div><div class="small muted">Зачтено в продления</div><div style="font-size:22px">${fmtMoney(books.charged)}</div></div>
+          <div><div class="small muted">Аванс дилеров на балансах</div><div style="font-size:22px">${fmtMoney(books.advanceLeft)}</div></div>
+        </div>
+        <div class="small" style="margin-top:10px">Лимит самозанятого — ${fmtMoney(books.npdLimit)} в год (вместе с оплатами подписок картой): от дилеров уже ${pct}%</div>
+        <div style="height:6px;border-radius:3px;background:var(--border);margin:4px 0 10px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${pct >= 80 ? 'var(--danger)' : 'var(--accent, #B8763B)'}"></div></div>
+        ${books.noReceipt ? `<p class="small" style="color:var(--warning);margin:0 0 8px">🧾 Без чека «Мой налог»: ${books.noReceipt} ${plural(books.noReceipt, 'поступление', 'поступления', 'поступлений')} — чек нужно сформировать до 9-го числа следующего месяца (ст. 14 422-ФЗ), ниже «Прикрепить чек».</p>` : ''}
+        <div style="overflow-x:auto"><table class="small" style="width:100%;border-collapse:collapse">
+          <tr class="muted"><td>Месяц</td><td style="text-align:right">Поступило</td><td style="text-align:right">Продления</td></tr>
+          ${books.months.filter((m) => m.received || m.charged || m.refunded).map((m) => `<tr style="border-top:1px solid var(--border)"><td>${MN[m.month - 1]}</td><td style="text-align:right">${fmtMoney(m.received)}</td><td style="text-align:right">${fmtMoney(m.charged - m.refunded)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Движений за год нет</td></tr>'}
+        </table></div>
+        ${books.dealers.length ? `<div class="small" style="margin-top:10px"><b>Сальдо по дилерам</b> (аванс на начало года → поступило → продления → на конец)</div>
+          ${books.dealers.map((d) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--border);flex-wrap:wrap"><span>${esc(d.title)}${d.inn ? ` · ИНН ${esc(d.inn)}` : ''}</span><span>${fmtMoney(d.opening)} → +${fmtMoney(d.received)} → −${fmtMoney(d.charged - d.refunded)} → <b>${fmtMoney(d.closing)}</b> <button class="btn-link f-dlr-rec" data-id="${esc(d.id)}">Акт сверки</button></span></div>`).join('')}` : ''}
+        <button class="btn btn-ghost" id="f-bk-csv" style="width:auto;margin-top:10px">Реестр поступлений за ${books.year} (Excel)</button>
+      </div>`; })() : ''}
       ${dealers.invoices.length ? `<div class="card">
         <b>Счета дилеров</b>
         <p class="small muted">Дилер выставил себе счёт в кабинете. Пришли деньги на расчётный счёт — «Оплата пришла»: баланс пополнится сразу. Потом выбейте чек в «Мой налог» с ИНН дилера и вставьте ссылку.</p>
@@ -15091,11 +15161,11 @@ function watchAdminPartners() {
         </div>`).join('')}
       </div>` : ''}
       <div class="card">
-        <b>Добавить менеджера или дилера</b>
-        <p class="small muted">Придёт письмо «задайте пароль и войдите» — кабинет откроется по адресу zalpos.ru/#/partner.</p>
-        <label class="field"><span>Кто это</span><select id="f-pa-kind"><option value="manager">Менеджер — процент с оплат клиентов</option><option value="dealer">Дилер — продаёт сам, платит с баланса (ИП/ООО)</option></select></label>
-        <label class="field"><span>Почта</span><input id="f-pa-email" type="email" placeholder="manager@example.com"></label>
-        <label class="field"><span>Имя или название (будет в письмах клиентам)</span><input id="f-pa-name" maxlength="80" placeholder="Анна Петрова"></label>
+        <b>Добавить дилера</b>
+        <p class="small muted">Дилер — ИП или организация: продаёт доступ к ZalPOS заведениям от своего имени и по своей цене, а вам платит цену сайта минус свою скидку (с баланса). Придёт письмо «задайте пароль и войдите» — кабинет дилера откроется по адресу zalpos.ru/#/partner.</p>
+        <select id="f-pa-kind" hidden><option value="dealer" selected>Дилер</option></select>
+        <label class="field"><span>Почта дилера</span><input id="f-pa-email" type="email" placeholder="dealer@example.com"></label>
+        <label class="field"><span>Название (будет в письмах клиентам)</span><input id="f-pa-name" maxlength="80" placeholder="ООО «Касса-Сервис» или ИП Петрова"></label>
         <div class="row pa-mgr" style="gap:8px;flex-wrap:wrap">
           <label class="field grow"><span>Процент</span><input id="f-pa-percent" type="number" min="0" max="100" step="0.1" value="20"></label>
           <label class="field grow"><span>Срок, мес. (0 — бессрочно)</span><input id="f-pa-months" type="number" min="0" max="120" value="0"></label>
@@ -15136,8 +15206,8 @@ function watchAdminPartners() {
           <div class="row" style="gap:14px;flex-wrap:wrap;margin-top:8px">
             <button class="btn-link f-pa-open" data-id="${esc(p.id)}">${openId === p.id ? 'Скрыть' : 'Подробнее'}</button>
             <button class="btn-link f-pa-edit" data-id="${esc(p.id)}">Изменить</button>
-            ${p.kind === 'dealer' ? `<button class="btn-link f-dlr-doc" data-id="${esc(p.id)}" data-doc="contract">Дилерский договор (Word)</button>
-            <button class="btn-link f-dlr-doc" data-id="${esc(p.id)}" data-doc="act">Акт дилера за месяц</button>` : `<button class="btn-link f-pa-contract" data-id="${esc(p.id)}" data-code="${esc(p.code)}">Договор (Word)</button>
+            ${p.kind === 'dealer' ? `<button class="btn-link f-dlr-pdoc" data-id="${esc(p.id)}" data-doc="contract">Дилерский договор (Word)</button>
+            <button class="btn-link f-dlr-pdoc" data-id="${esc(p.id)}" data-doc="act">Акт дилера за месяц</button>` : `<button class="btn-link f-pa-contract" data-id="${esc(p.id)}" data-code="${esc(p.code)}">Договор (Word)</button>
             <button class="btn-link f-pa-act" data-id="${esc(p.id)}">Акт за месяц</button>`}
             <button class="btn-link f-pa-letter" data-email="${esc(p.email)}">Письмо для входа</button>
             ${!p.request && p.summary.unpaid > 0 ? `<button class="btn-link f-pa-pay" data-id="${esc(p.id)}" data-amount="${p.summary.unpaid}">Выплатить без запроса ${fmtMoney(p.summary.unpaid)}</button>` : ''}
@@ -15340,7 +15410,19 @@ function watchAdminPartners() {
       });
     });
     document.querySelectorAll('.f-pa-copy').forEach((el) => { el.onclick = () => copyToClipboard(el.dataset.text); });
-    document.querySelectorAll('.f-dlr-doc').forEach((el) => {
+    document.querySelectorAll('.f-bk-year').forEach((el) => { el.onclick = () => { booksYear = Number(el.dataset.y); load(); }; });
+    if ($('f-bk-csv')) $('f-bk-csv').onclick = act(async () => {
+      await downloadFromGateway('dealerAdminDoc', { doc: 'books', year: booksYear }, `Реестр_поступлений_дилеров_${booksYear}.csv`);
+      toast('Реестр скачан — откройте в Excel');
+    });
+    document.querySelectorAll('.f-dlr-rec').forEach((el) => {
+      el.onclick = act(async (b) => {
+        const y = booksYear;
+        await downloadFromGateway('dealerAdminDoc', { id: b.dataset.id, doc: 'reconcile', from: `${y}-01-01`, to: `${y}-12-31` }, `Акт_сверки_${y}.docx`);
+        toast('Акт сверки за год скачан');
+      });
+    });
+    document.querySelectorAll('.f-dlr-pdoc').forEach((el) => {
       el.onclick = act(async (b) => {
         if (b.dataset.doc === 'act') {
           const month = (await uiPrompt('Акт дилера за какой месяц? В виде ГГГГ-ММ:', prevMonthIso()));
@@ -15393,7 +15475,7 @@ const ADMIN_NAV = [
   { id: 'builds', icon: 'device', color: '#0EA5E9', label: 'Сборки APK' },
   { id: 'broadcasts', icon: 'bell', color: '#FB923C', label: 'Объявления' },
   { id: 'support', icon: 'chat', color: '#22C55E', label: 'Поддержка' },
-  { id: 'partners', icon: 'users', color: '#14B8A6', label: 'Менеджеры' },
+  { id: 'partners', icon: 'users', color: '#14B8A6', label: 'Дилеры' },
   { id: 'staff', icon: 'badge', color: '#F97316', label: 'Сотрудники платформы' },
   { id: 'audit', icon: 'list', color: '#94A3B8', label: 'Журнал' },
   { id: 'security', icon: 'lock', color: '#DC2626', label: 'Безопасность' },
@@ -15581,8 +15663,8 @@ function screenSuperAdmin() {
       </div>
 
       <div class="admin-tab-panel" data-panel="partners">
-        <h1>Менеджеры</h1>
-        <p class="small muted">Партнёрская программа: менеджеры приводят новые заведения по личной ссылке или приглашению на почту и получают процент с их оплат. Правила для менеджеров — <a href="#/partner-terms" target="_blank">zalpos.ru/#/partner-terms</a>.</p>
+        <h1>Дилеры</h1>
+        <p class="small muted">Дилерская программа: ИП и организации продают доступ к ZalPOS заведениям от своего имени, а вам платят цену сайта минус скидку — с баланса, который пополняют по счёту. Условия для дилеров — <a href="#/dealer-terms" target="_blank">zalpos.ru/#/dealer-terms</a>.</p>
         <div id="admin-partners"><div class="spinner"></div></div>
       </div>
 

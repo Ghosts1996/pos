@@ -1109,29 +1109,29 @@ function createPartners(deps) {
   }
 
   // Оформление бота: описание до /start, короткое в профиле, меню команд.
-  const BOT_PROFILE_VER = 4;
-  const BOT_SHORT = "Бот партнёров ZalPOS: клиенты, доход, выплаты и приглашения — в одном чате.";
+  const BOT_PROFILE_VER = 5;
+  const BOT_SHORT = "Бот дилеров ZalPOS: баланс, заведения, сроки подписок и счета — в одном чате.";
   const BOT_DESCRIPTION = [
-    "💼 Бот для менеджеров партнёрской программы ZalPOS.",
+    "💼 Бот для дилеров ZalPOS.",
     "",
-    "🎉 сообщает о новых клиентах и их оплатах",
-    "📊 показывает доход за месяц и за всё время",
-    "💸 запрос выплаты в два нажатия и приём чека из «Мой налог»",
-    "📨 приглашения заведений и ваша ссылка для клиентов",
-    "✍️ готовые тексты для владельцев заведений",
+    "💰 баланс и ваша скидка",
+    "🏪 ваши заведения и до какого числа оплачено",
+    "⏰ напоминания о сроках подписок за 7 и 3 дня",
+    "🧾 счета на пополнение и сообщение, когда оплата пришла",
+    "🖥 кабинет дилера прямо в Telegram: продление и автопродление",
     "",
-    "Чтобы начать, откройте кабинет менеджера на zalpos.ru и нажмите «Подключить Telegram».",
+    "Чтобы начать, откройте кабинет дилера на zalpos.ru и нажмите «Подключить Telegram».",
   ].join("\n");
   const BOT_COMMANDS = [
     { command: "start", description: "🚀 Начать" },
-    { command: "cabinet", description: "🖥 Личный кабинет" },
-    { command: "income", description: "💼 Мой доход" },
-    { command: "payouts", description: "💸 Выплаты и чеки" },
-    { command: "clients", description: "👥 Мои клиенты" },
+    { command: "cabinet", description: "🖥 Кабинет" },
+    { command: "balance", description: "💰 Баланс" },
+    { command: "clients", description: "🏪 Заведения" },
+    { command: "soon", description: "⏰ Сроки подписок" },
+    { command: "invoices", description: "🧾 Счета" },
+    { command: "topup", description: "➕ Пополнить баланс" },
+    { command: "link", description: "🔗 Моя ссылка" },
     { command: "invite", description: "📨 Пригласить заведение" },
-    { command: "link", description: "🔗 Моя ссылка для клиентов" },
-    { command: "pitch", description: "✍️ Текст для клиента" },
-    { command: "invites", description: "📋 Мои приглашения" },
     { command: "support", description: "🆘 Поддержка" },
     { command: "help", description: "❓ Что умеет бот" },
   ];
@@ -1398,6 +1398,81 @@ function createPartners(deps) {
 
 
 
+  // ------------------------------------------------------------ бот дилера
+  // Дилеры (dealers.js) — тот же бот, своё меню: баланс, заведения, сроки, счета.
+  let dealerApi = null;
+  const setDealers = (x) => { dealerApi = x; };
+  const DBTN = {
+    balance: "💰 Баланс", clients: "🏪 Заведения", soon: "⏰ Сроки подписок", invoices: "🧾 Счета",
+    topup: "➕ Пополнить баланс", link: "🔗 Моя ссылка", invite: "📨 Пригласить заведение", support: "🆘 Поддержка", help: "❓ Помощь",
+  };
+  const DMENU = {
+    keyboard: [
+      [{ text: "🖥 Кабинет дилера", web_app: { url: appUrl() } }],
+      [{ text: DBTN.balance }, { text: DBTN.clients }],
+      [{ text: DBTN.soon }, { text: DBTN.invoices }],
+      [{ text: DBTN.topup }, { text: DBTN.link }],
+      [{ text: DBTN.invite }],
+      [{ text: DBTN.support }, { text: DBTN.help }],
+    ],
+    resize_keyboard: true, is_persistent: false, input_field_placeholder: "Выберите действие",
+  };
+  const DHELP = [
+    "💼 <b>Бот дилеров ZalPOS</b>",
+    "",
+    `${DBTN.balance} — сколько на балансе, ваша скидка, сколько нужно на автопродления`,
+    `${DBTN.clients} — ваши заведения, тарифы и до какого числа оплачено`,
+    `${DBTN.soon} — у кого подписка кончается в ближайшие 7 дней`,
+    `${DBTN.invoices} — счета на пополнение и их оплата`,
+    `${DBTN.topup} — выставить счёт (в кабинете)`,
+    `${DBTN.link} / ${DBTN.invite} — привести новое заведение`,
+    "",
+    "<i>Продлить подписку заведению и включить автопродление — в кабинете (откроется прямо здесь). Бот сам напомнит о сроках за 7 и 3 дня и сообщит, когда пришла оплата счёта.</i>",
+  ].join("\n");
+  const dUntil = (x) => {
+    if (!x.paidUntil) return x.status === "trial" ? "пробный период" : "срок не задан";
+    const days = Math.ceil((x.paidUntil - now()) / 86400000);
+    return days < 0 ? `⚠️ закончилась ${fmtDate(x.paidUntil)}` : days <= 7 ? `⏰ до ${fmtDate(x.paidUntil)} (${days} дн.)` : `до ${fmtDate(x.paidUntil)}`;
+  };
+  async function onDealerMessage(chatId, p, text) {
+    const byButton = Object.keys(DBTN).find((k) => DBTN[k] === text);
+    const cmd = byButton || (text.match(/^\/(\w+)/) || [])[1] || "";
+    const open = (label = "🖥 Открыть кабинет") => ({ inline_keyboard: [[cabinetBtn(label)]] });
+    if (cmd === "support") return askSupport(chatId);
+    if (cmd === "cabinet") return say(chatId, `🖥 <b>Кабинет дилера</b> — откроется прямо в Telegram, вход без пароля.\n\n${VPN_HINT}`, { reply_markup: open() });
+    if (cmd === "link") return say(chatId, linkText(p).replace("закрепится за вами", "станет вашим заведением: подписку ему продлеваете вы"), { reply_markup: linkButtons(p) });
+    if (cmd === "invite") return say(chatId, "📨 <b>Пригласить заведение</b>\n\nПочту владельца введите в кабинете → «Пригласить» (только с его согласия). Так адрес сразу попадает на наш сервер в России, а не в переписку.", { reply_markup: open("📨 Открыть приглашение") });
+    if (cmd === "topup") return say(chatId, "➕ <b>Пополнить баланс</b>\n\nВ кабинете нажмите «Пополнить баланс», укажите сумму (от 1 000 ₽) — счёт скачается. Оплатите его с расчётного счёта; когда деньги придут, баланс пополнится, и бот сообщит.", { reply_markup: open("➕ Выставить счёт") });
+    if (!dealerApi || !["balance", "clients", "soon", "invoices"].includes(cmd)) return say(chatId, DHELP, { reply_markup: DMENU });
+    const d = await dealerApi.dashboard(p);
+    if (cmd === "balance") {
+      return say(chatId, [
+        "💰 <b>Баланс дилера</b>",
+        "",
+        `На балансе: <b>${fmtRub(d.dealer.balance)}</b>`,
+        `Ваша скидка: ${d.dealer.discountPct}% от цен сайта`,
+        `Списано в этом месяце: ${fmtRub(d.summary.spentMonth)}`,
+        ...(d.summary.need30 ? [`Нужно на автопродления за 30 дней: ${fmtRub(d.summary.need30)}${d.summary.shortfall ? ` — <b>не хватает ${fmtRub(d.summary.shortfall)}</b>` : " ✓"}`] : []),
+        "",
+        `Заведений: ${d.summary.clients} · оплачено: ${d.summary.active} · пробный: ${d.summary.trial} · закончилось: ${d.summary.expired}`,
+      ].join("\n"), { reply_markup: { inline_keyboard: [[{ text: DBTN.soon, callback_data: "dmenu_soon" }, { text: DBTN.topup, callback_data: "dmenu_topup" }], [cabinetBtn()]] } });
+    }
+    if (cmd === "clients" || cmd === "soon") {
+      const list = cmd === "soon" ? d.targets.filter((x) => !x.paidUntil || x.paidUntil - now() < 7 * 86400000) : d.targets;
+      if (!list.length) {
+        return say(chatId, cmd === "soon" ? "⏰ В ближайшие 7 дней ни у кого подписка не кончается." : "🏪 Пока нет ваших заведений. Отправьте владельцу свою ссылку или приглашение.",
+          { reply_markup: { inline_keyboard: [[{ text: DBTN.link, callback_data: "dmenu_link" }, cabinetBtn("🖥 Кабинет")]] } });
+      }
+      const lines = list.slice(0, 30).map((x) => `• <b>${h(x.name)}</b>${x.planName ? ` · ${h(x.planName)}` : ""}\n   ${dUntil(x)}${x.autoRenew && x.autoRenew.on ? " · автопродление ✓" : ""}`);
+      return say(chatId, `${cmd === "soon" ? "⏰ <b>Подписка кончается</b>" : "🏪 <b>Ваши заведения</b>"} (${list.length})\n\n${lines.join("\n")}${list.length > 30 ? "\n\n…остальные — в кабинете." : ""}\n\nПродлить — в кабинете.`, { reply_markup: open("🔄 Продлить в кабинете") });
+    }
+    // cmd === "invoices"
+    if (!d.invoices.length) return say(chatId, "🧾 Счетов пока нет.", { reply_markup: { inline_keyboard: [[{ text: DBTN.topup, callback_data: "dmenu_topup" }]] } });
+    const st = { issued: "⏳ ждёт оплаты", paid: "✅ оплачен", cancelled: "✖️ отменён" };
+    const lines = d.invoices.slice(0, 15).map((x) => `• Счёт ${h(x.number)} · ${fmtRub(x.amount)} · ${fmtDate(x.createdAt)}\n   ${st[x.status] || h(x.status)}${x.paidAt ? ` ${fmtDate(x.paidAt)}` : ""}`);
+    return say(chatId, `🧾 <b>Счета</b>\n\n${lines.join("\n")}\n\nСкачать счёт и акты — в кабинете → «Счета», «Документы».`, { reply_markup: open() });
+  }
+
   async function onMessage(msg) {
     const chatId = msg.chat.id;
     if (msg.chat.type !== "private") return;
@@ -1407,7 +1482,7 @@ function createPartners(deps) {
       const snap = await partnersCol().where("tgLinkCode", "==", start[1]).limit(1).get();
       const d = snap.empty ? null : snap.docs[0];
       if (!d || toMs(d.data().tgLinkUntil) < now()) {
-        return say(chatId, "Ссылка устарела. Откройте кабинет менеджера и нажмите «Подключить Telegram» ещё раз.", { reply_markup: { inline_keyboard: [[cabinetBtn()]] } });
+        return say(chatId, "Ссылка устарела. Откройте свой кабинет на zalpos.ru и нажмите «Подключить Telegram» ещё раз.", { reply_markup: { inline_keyboard: [[cabinetBtn()]] } });
       }
       // Один Telegram — один менеджер.
       const old = await partnerByChat(chatId);
@@ -1419,14 +1494,16 @@ function createPartners(deps) {
         mailer().send({ to: pd.email, ...letters.partnerTelegramLetter({ username: msg.chat.username || "", siteUrl: site }) })
           .catch((e) => console.error(`partners: письмо о Telegram: ${e.message || e}`));
       }
-      return say(chatId, `✅ Готово! Telegram подключён.\n\n${HELP}\n\nКнопки — внизу чата.`, { reply_markup: MENU });
+      const isDealer = pd.kind === "dealer";
+      return say(chatId, `✅ Готово! Telegram подключён.\n\n${isDealer ? DHELP : HELP}\n\nКнопки — внизу чата.`, { reply_markup: isDealer ? DMENU : MENU });
     }
     const p = await partnerByChat(chatId);
     if (!p || p.status === "removed") {
-      return say(chatId, "Этот бот — для менеджеров партнёрской программы ZalPOS. Подключите его в кабинете менеджера: «Подключить Telegram».", {
-        reply_markup: { inline_keyboard: [[cabinetBtn("🖥 Кабинет менеджера")]] },
+      return say(chatId, "Этот бот — для дилеров ZalPOS. Подключите его в кабинете дилера: «Подключить Telegram». Стать дилером — zalpos.ru/#/dealer-terms.", {
+        reply_markup: { inline_keyboard: [[cabinetBtn("🖥 Кабинет дилера")]] },
       });
     }
+    if (p.kind === "dealer") return onDealerMessage(chatId, p, text);
     const byButton = Object.keys(BTN).find((k) => BTN[k] === text);
     const cmd = byButton || (text.match(/^\/(\w+)/) || [])[1] || "";
     if (cmd === "support") return askSupport(chatId);
@@ -1558,6 +1635,8 @@ function createPartners(deps) {
       if (!p || p.status === "removed") return;
       return sayPitch(chatId, p, Number(pitch[1]) % PITCHES.length);
     }
+    const dmenu = String(q.data || "").match(/^dmenu_(\w+)$/);
+    if (dmenu && DBTN[dmenu[1]]) return onMessage({ chat: { id: chatId, type: "private" }, text: DBTN[dmenu[1]] });
     const menu = String(q.data || "").match(/^pmenu_(\w+)$/);
     if (menu && BTN[menu[1]]) return onMessage({ chat: { id: chatId, type: "private" }, text: BTN[menu[1]] });
     if (q.data === "plink_new") {
@@ -1653,7 +1732,8 @@ function createPartners(deps) {
       if (left > 3 * 86400000 || left < -7 * 86400000) continue;
       if (!partners.has(c.partnerId)) partners.set(c.partnerId, (await partnersCol().doc(c.partnerId).get()).data() || null);
       const p = partners.get(c.partnerId);
-      if (!p || p.status !== "active") continue;
+      // Дилеру о сроках пишет dealers.js (за 7, 3 дня и в день окончания).
+      if (!p || p.status !== "active" || p.kind === "dealer") continue;
       await d.ref.set({ renewRemindedFor: until }, { merge: true });
       const name = h(c.venueName || "клиента");
       await notify(c.partnerId, left > 0
@@ -1715,7 +1795,7 @@ function createPartners(deps) {
   }
 
   return {
-    start, attachOwner, onPayment, invite, notify, dashboardOf, computeAccrual, sweepInvites, remindRenewals, remindReceipts, remindRequests,
+    start, attachOwner, onPayment, invite, notify, setDealers, dashboardOf, computeAccrual, sweepInvites, remindRenewals, remindReceipts, remindRequests,
     handleMe, handleAcceptTerms, handleInvite, handleDashboard, handleInviteInfo, handleOptOut, handleTgLink, handleNewLink,
     handlePayoutDetails, handlePayoutRequest, handlePayoutReceipt, handleAdminPayoutReject,
     handlePayoutConfirm, handleAct, handleAdminAct, handleAdminPayoutsCsv, handleTgAuth, partnerInfo, notifyUid,

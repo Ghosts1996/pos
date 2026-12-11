@@ -253,6 +253,38 @@ test("панель: скидку дилера задаёт супер-админ
   }
 });
 
+test("бухгалтерия: реестр поступлений за год, сальдо дилеров, акт сверки", async () => {
+  const h = harness();
+  await setup(h);
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+  await h.dealer({ action: "acceptTerms", accept: true });
+  await h.dealer({ action: "legal", legal });
+  const inv = await h.dealer({ action: "topup", amount: 10000 });
+  await h.adminCall({ action: "invoicePaid", invoiceId: inv.id });
+  await h.dealer({ action: "renew", kind: "tenant", id: "t1", planId: "biz", billingPeriod: "monthly" });
+  const b = await h.adminCall({ action: "books", year: 2026 });
+  assert.strictEqual(b.received, 10000, "доход = поступившие деньги");
+  assert.strictEqual(b.charged, 1953, "продления — зачёт аванса");
+  assert.strictEqual(b.advanceLeft, 8047);
+  assert.strictEqual(b.noReceipt, 1, "чек «Мой налог» ещё не прикреплён");
+  assert.strictEqual(b.months[11].received, 10000);
+  assert.strictEqual(b.npdLimit, 2400000);
+  assert.strictEqual(b.dealers[0].closing, 8047);
+  await assert.rejects(h.call(h.dealers.handleAdmin, { uid: "u_dealer", body: { action: "books", year: 2026 } }), /супер-админ/);
+  let csv = null;
+  await h.dealers.handleAdminDoc({ uid: "sa", body: { doc: "books", year: 2026 } }, { writeHead: () => {}, end: (x) => { csv = x.toString("utf8"); } });
+  assert.match(csv, /Д-0001/);
+  assert.match(csv, /7707083893/);
+  assert.match(csv, /НЕТ ЧЕКА/);
+  let doc = null;
+  await h.dealers.handleDoc({ uid: "u_dealer", body: { doc: "reconcile", from: "2026-12-01", to: "2026-12-31" } }, { writeHead: () => {}, end: (x) => { doc = x; } });
+  assert.ok(doc && doc.slice(0, 2).toString() === "PK");
+  const { reconcileBlocks } = require("./dealer-contract");
+  const txt = JSON.stringify(reconcileBlocks({ dealer: { dealerLegal: legal }, from: 0, to: 1, opening: 500, rows: [{ at: 1, amount: 1000, text: "a" }, { at: 1, amount: -300, text: "b" }] }));
+  assert.match(txt, /1\s200,00/, "сальдо на конец = 500 + 1000 − 300");
+  await assert.rejects(h.dealers.handleDoc({ uid: "u_dealer", body: { doc: "reconcile", from: "2026-12-31", to: "2026-12-01" } }, {}), /период/i);
+});
+
 test("дилеру не начисляется процент менеджера с оплат его клиентов", async () => {
   const store = createLocalDb({ admin });
   await store.collection("partners").doc("D1").set({ uid: "u_dealer", kind: "dealer", status: "active", percent: 20, months: 0 });

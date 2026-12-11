@@ -16,7 +16,7 @@ Object.assign(process.env, {
   PORT: "8093", DATA_BACKEND: "local", AUTH_BACKEND: "own", DATA_DB_FILE: path.join(dir, "data.sqlite"),
   SUPPORT_DB_FILE: path.join(dir, "support-db.json"), AUTH_DB_FILE: path.join(dir, "auth.json"),
   BACKUP_DIR: path.join(dir, "backups"), DATA_AUTO_MIGRATE: "0", REJECTED_DIR: path.join(dir, "rejected"),
-  GITHUB_PAT: "", TENANT_BUILDS_DIR: buildsDir, APK_DELTAS: "1", BUILD_CALLBACK_SECRET: "cb-secret-apkdelta",
+  GITHUB_PAT: "", TENANT_BUILDS_DIR: buildsDir, APK_SEEN_FILE: path.join(dir, "apk-seen.json"), APK_DELTAS: "1", BUILD_CALLBACK_SECRET: "cb-secret-apkdelta",
   TELEGRAM_SECRET_KEY: process.env.TELEGRAM_SECRET_KEY || "apkdelta-secret-key-0123456789abcdef",
 });
 
@@ -189,20 +189,23 @@ async function main() {
     fs.writeFileSync(path.join(tdir, `${id}.apk`), vs[n]);
     await request("POST", "/completeBuildJob", { headers: { "x-callback-secret": "cb-secret-apkdelta" }, body: { jobId: id, status: "success", buildNumber: n } });
   }
-  const many = await waitFor(() => ["j5.from103", "j5.from102", "j5.from101"].every((x) => fs.existsSync(path.join(tdir, `${x}.json`))));
-  check("патчи к новой сборке от трёх прошлых версий", many, fs.readdirSync(tdir).join(","));
-  check("старше трёх версий — файл удалён, патча нет",
-    !fs.existsSync(path.join(tdir, "j1.apk")) && !fs.existsSync(path.join(tdir, "j5.from100.json")), fs.readdirSync(tdir).join(","));
+  // Устройство спрашивало обновление с версией 100 (выше) — она стоит на телефоне,
+  // поэтому остаётся базой, хотя старше трёх последних (приложение гостя
+  // открывают редко). Остальные базы — самые новые: 103 и 102.
+  const many = await waitFor(() => ["j5.from103", "j5.from102", "j5.from100"].every((x) => fs.existsSync(path.join(tdir, `${x}.json`))));
+  check("патчи к новой сборке: от версии с устройства и двух новых", many, fs.readdirSync(tdir).join(","));
+  check("версия, которой нет на устройствах и старше баз, — файл удалён",
+    !fs.existsSync(path.join(tdir, "j2.apk")) && !fs.existsSync(path.join(tdir, "j5.from101.json")), fs.readdirSync(tdir).join(","));
   check("патчи к прошлым сборкам убраны",
-    !fs.readdirSync(tdir).some((n) => /^j[234]\.from/.test(n)), fs.readdirSync(tdir).join(","));
-  for (const from of [101, 102, 103]) {
+    !fs.readdirSync(tdir).some((n) => /^j[1234]\.from/.test(n)), fs.readdirSync(tdir).join(","));
+  for (const from of [100, 102, 103]) {
     const r = await request("POST", "/appUpdate", { body: { tenantId: "tA", app: "guest", platform: "android", current: from } });
     const pt = r.json && r.json.patch;
     const ok = pt && applyPatch(vs[from], fs.readFileSync(path.join(tdir, `j5.from${from}.zpatch`))).equals(vs[104]);
     check(`устройство с версией ${from} получает патч до 104`, !!ok, JSON.stringify(r.json));
   }
-  const skipped = await request("POST", "/appUpdate", { body: { tenantId: "tA", app: "guest", platform: "android", current: 100 } });
-  check("пропустило больше трёх версий — целиком", skipped.json && skipped.json.update === true && !skipped.json.patch);
+  const skipped = await request("POST", "/appUpdate", { body: { tenantId: "tA", app: "guest", platform: "android", current: 101 } });
+  check("версии нет на диске — целиком", skipped.json && skipped.json.update === true && !skipped.json.patch);
 
   // Сборка только что вышла, а патч от версии устройства ещё строится —
   // устройство ждёт («готовится»), а не качает весь файл.

@@ -33,6 +33,8 @@ const docs = require("./dealer-contract");
 
 const DAY_MS = 24 * 3600 * 1000;
 const MIN_TOPUP = 1000;
+// Годовой лимит дохода самозанятого (ст. 4 422-ФЗ).
+const NPD_LIMIT = 2400000;
 const MAX_TOPUP = 5_000_000;
 const DEFAULT_DISCOUNT = 30;
 const MAX_DISCOUNT = 70;
@@ -426,9 +428,9 @@ function createDealers(deps) {
 
   // ------------------------------------------------------------ документы (Word)
 
-  function sendFile(res, file, name) {
+  function sendFile(res, file, name, type = DOCX) {
     res.writeHead(200, {
-      "Content-Type": DOCX,
+      "Content-Type": type,
       "Content-Disposition": `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(name)}`,
       "Content-Length": file.length,
       "Access-Control-Allow-Origin": "*",
@@ -463,7 +465,101 @@ function createDealers(deps) {
       }));
       return { file: docs.buildDealerAct({ platform, dealer, number, year, month, rows }), name: `Акт_${number}-${m[2]}.docx` };
     }
+    if (body.doc === "reconcile") {
+      const { from, to } = periodOf(body);
+      const all = (await opsCol().where("partnerId", "==", dealer.id).get()).docs.map((d) => d.data()).sort((a, b) => toMs(a.at) - toMs(b.at));
+      const opening = round2(all.filter((o) => toMs(o.at) < from).reduce((x, o) => x + (Number(o.amount) || 0), 0));
+      const rows = all.filter((o) => toMs(o.at) >= from && toMs(o.at) <= to).map((o) => ({ at: toMs(o.at), amount: round2(o.amount), text: opText(o) }));
+      return { file: docs.buildDealerReconcile({ platform, dealer, number, from, to, opening, rows }), name: `Акт_сверки_${number}.docx` };
+    }
     throw err(400, "Неизвестный документ");
+  }
+
+  /** Период «с … по …» (ГГГГ-ММ-ДД, по Москве), не больше 3 лет. */
+  function periodOf(body) {
+    const re = /^(\d{4})-(\d{2})-(\d{2})$/;
+    if (!re.test(String(body.from || "")) || !re.test(String(body.to || ""))) throw err(400, "Период — даты в виде 2026-12-01");
+    const from = Date.parse(`${body.from}T00:00:00+03:00`);
+    const to = Date.parse(`${body.to}T23:59:59+03:00`);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > 3 * 366 * DAY_MS) throw err(400, "Проверьте период");
+    return { from, to };
+  }
+
+  /** Строка операции для документов и реестров. */
+  function opText(o) {
+    const name = (o.target && o.target.name) || "заведение";
+    if (o.type === "topup") return `Пополнение по счёту ${o.invoiceNumber || ""}`.trim();
+    if (o.type === "charge") return `Продление: ${name} — ${o.planName || ""}, ${({ monthly: "1 мес.", semiannual: "6 мес.", yearly: "12 мес." })[o.billingPeriod] || ""}`;
+    if (o.type === "refund") return `Возврат на баланс: ${name}`;
+    if (o.type === "adjust") return `Корректировка: ${o.note || ""}`;
+    return o.note || o.type || "Операция";
+  }
+
+  /**
+   * Бухгалтерия дилерской программы за год (панель платформы).
+   * Доход для «Мой налог» — деньги, пришедшие на расчётный счёт (оплаченные
+   * счета, по дате поступления); продления с баланса — зачёт аванса, не доход.
+   */
+  async function books(year) {
+    const start = Date.parse(`${year}-01-01T00:00:00+03:00`);
+    const end = Date.parse(`${year + 1}-01-01T00:00:00+03:00`);
+    const [dealersSnap, paidSnap, opsSnap] = await Promise.all([
+      partnersCol().where("kind", "==", "dealer").get(),
+      invoicesCol().where("status", "==", "paid").get(),
+      opsCol().get(),
+    ]);
+    const names = new Map(dealersSnap.docs.map((d) => [d.id, d.data()]));
+    const mOf = (ms) => new Date(ms + 3 * 3600 * 1000).getUTCMonth();
+    const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, received: 0, charged: 0, refunded: 0 }));
+    const invoices = paidSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => toMs(x.paidAt) >= start && toMs(x.paidAt) < end)
+      .sort((a, b) => toMs(a.paidAt) - toMs(b.paidAt))
+      .map((x) => {
+        months[mOf(toMs(x.paidAt))].received = round2(months[mOf(toMs(x.paidAt))].received + x.amount);
+        const d = names.get(x.partnerId) || {};
+        return { id: x.id, number: x.number, amount: x.amount, paidAt: toMs(x.paidAt), dealerId: x.partnerId, dealer: dealerTitle(d), inn: ((x.payer || d.dealerLegal) || {}).inn || "", receiptUrl: x.receiptUrl || "" };
+      });
+    const perDealer = new Map();
+    for (const d of opsSnap.docs) {
+      const o = d.data();
+      const at = toMs(o.at);
+      const row = perDealer.get(o.partnerId) || { opening: 0, received: 0, charged: 0, refunded: 0, adjusted: 0 };
+      if (at < start) row.opening = round2(row.opening + (Number(o.amount) || 0));
+      else if (at < end) {
+        const m = months[mOf(at)];
+        if (o.type === "topup") row.received = round2(row.received + o.amount);
+        else if (o.type === "charge") { row.charged = round2(row.charged - o.amount); m.charged = round2(m.charged - o.amount); }
+        else if (o.type === "refund") { row.refunded = round2(row.refunded + o.amount); m.refunded = round2(m.refunded + o.amount); }
+        else row.adjusted = round2(row.adjusted + (Number(o.amount) || 0));
+      }
+      perDealer.set(o.partnerId, row);
+    }
+    const dealers = [...perDealer.entries()].filter(([id]) => names.has(id)).map(([id, r]) => ({
+      id, title: dealerTitle(names.get(id)), inn: (names.get(id).dealerLegal || {}).inn || "", ...r,
+      closing: round2(r.opening + r.received - r.charged + r.refunded + r.adjusted),
+    })).sort((a, b) => b.received - a.received);
+    const received = round2(invoices.reduce((x, i) => x + i.amount, 0));
+    const charged = round2(months.reduce((x, m) => x + m.charged - m.refunded, 0));
+    return {
+      year, months, invoices, dealers, received, charged,
+      advanceLeft: round2(dealers.reduce((x, d) => x + d.closing, 0)),
+      noReceipt: invoices.filter((i) => !i.receiptUrl).length,
+      npdLimit: NPD_LIMIT,
+    };
+  }
+
+  /** Реестр поступлений за год — CSV для «Мой налог» и бухгалтера. */
+  function booksCsv(b) {
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const num = (n) => (Math.round((Number(n) || 0) * 100) / 100).toFixed(2).replace(".", ",");
+    const day = (ms) => new Date(ms).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" });
+    const lines = [["Дата поступления", "Счёт", "Дилер", "ИНН покупателя", "Сумма, ₽", "Назначение", "Чек «Мой налог»"].map(q).join(";")];
+    for (const i of b.invoices) {
+      lines.push([day(i.paidAt), i.number, i.dealer, i.inn, num(i.amount), "Аванс лицензионного вознаграждения за право использования программы ZalPOS", i.receiptUrl || "НЕТ ЧЕКА — сформируйте в «Мой налог»"].map(q).join(";"));
+    }
+    lines.push("", [q("Итого поступило за год"), "", "", "", q(num(b.received))].join(";"));
+    lines.push([q("Зачтено в продления за год"), "", "", "", q(num(b.charged))].join(";"));
+    lines.push([q("Неиспользованный аванс дилеров на конец года"), "", "", "", q(num(b.advanceLeft))].join(";"));
+    return Buffer.from(`\uFEFF${lines.join("\r\n")}\r\n`, "utf8");
   }
 
   const handleDoc = wrap(async (req, res) => {
@@ -485,6 +581,11 @@ function createDealers(deps) {
       if (!d || d.kind !== "dealer") throw err(404, "Дилер не найден");
       return { id, ...d };
     };
+    if (action === "books") {
+      const y = Math.floor(Number(body.year) || new Date(now() + 3 * 3600 * 1000).getUTCFullYear());
+      if (y < 2024 || y > 2100) throw err(400, "Год — например 2026");
+      return sendJson(res, 200, await books(y));
+    }
     if (action === "list") {
       const [dealersSnap, invSnap, paidSnap] = await Promise.all([
         partnersCol().where("kind", "==", "dealer").get(),
@@ -561,6 +662,11 @@ function createDealers(deps) {
   const handleAdminDoc = wrap(async (req, res) => {
     await requireSuperAdmin(await verifyAuth(req));
     const body = await parseJsonBody(req);
+    if (body.doc === "books") {
+      const y = Math.floor(Number(body.year) || 0);
+      if (y < 2024 || y > 2100) throw err(400, "Год — например 2026");
+      return sendFile(res, booksCsv(await books(y)), `Реестр_поступлений_дилеров_${y}.csv`, "text/csv; charset=utf-8");
+    }
     const id = String(body.id || "");
     const d = /^[\w-]{1,64}$/.test(id) ? (await partnersCol().doc(id).get()).data() : null;
     if (!d || d.kind !== "dealer") throw err(404, "Дилер не найден");

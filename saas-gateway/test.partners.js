@@ -207,6 +207,30 @@ test("начисления: с каждой оплаты, повтор увед�
   await assert.rejects(h.partners.handleDashboard({ uid: "stranger" }, {}), /не подключены/);
 });
 
+test("бот дилера: своё меню — баланс, заведения, сроки, счета; менеджерских «доход/выплаты» нет", async () => {
+  const h = harness();
+  const { createDealers } = require("./dealers");
+  const dealers = createDealers({ ...h.deps, store: () => h.store, db: () => h.store, quoteSubscription: async () => ({ price: 2790, plan: { name: "Бизнес" }, locationCount: 1 }), applyPayment: async () => {}, notify: async () => {}, notifyAdmins: () => {} });
+  h.partners.setDealers(dealers);
+  await h.store.collection("partners").doc("D1").set({ uid: "u_d", email: "d@d.ru", name: "Дилер", code: "DEAL1", kind: "dealer", discountPct: 30, status: "active", dealerBalance: 5000, tgChatId: 901 });
+  await h.store.collection("tenants").doc("t1").set({ name: "Кафе Лето", ownerUserId: "o1", status: "active", dealerId: "D1" });
+  await h.store.collection("subscriptions").doc("t1").set({ status: "active", planId: "biz", currentPeriodEnd: admin.firestore.Timestamp.fromMillis(h.now() + 3 * 864e5) });
+  await h.call(h.partners.handleAdminBot, { uid: "sa", body: { token: "123456789:AAAbbbCCCdddEEEfffGGGhhhIIIjjjKKKlll" } });
+  const say = async (text) => { await h.partners._onMessage({ chat: { id: 901, type: "private" }, text }); return h.tg[h.tg.length - 1].body; };
+  const bal = await say("💰 Баланс");
+  assert.match(bal.text, /Баланс дилера/);
+  assert.match(bal.text, /5\s000/);
+  assert.match(bal.text, /30%/);
+  const soon = await say("⏰ Сроки подписок");
+  assert.match(soon.text, /Кафе Лето/);
+  assert.match(soon.text, /до/);
+  const help = await say("/income");
+  assert.match(help.text, /Бот дилеров/, "у дилера нет менеджерского «Мой доход»");
+  assert.ok(JSON.stringify(help.reply_markup).includes("Баланс"));
+  await h.partners._onCallback({ id: "q1", message: { chat: { id: 901 }, message_id: 5 }, data: "dmenu_invoices" });
+  assert.match(h.tg[h.tg.length - 1].body.text, /Счетов пока нет/);
+});
+
 test("бот: подключение по ссылке из кабинета, /income, /clients, /invite с подтверждением согласия, уведомление об оплате", async () => {
   const h = harness();
   await h.addManager({});
@@ -217,7 +241,7 @@ test("бот: подключение по ссылке из кабинета, /i
   // Оформление: описание (≤512), короткое (≤120), команды со значками, кнопка «Меню».
   const desc = h.tg.find((c) => c.method === "setMyDescription").body.description;
   const short = h.tg.find((c) => c.method === "setMyShortDescription").body.short_description;
-  assert.ok(desc.length <= 512 && /партнёрской программы ZalPOS/.test(desc), desc.length);
+  assert.ok(desc.length <= 512 && /дилеров ZalPOS/.test(desc), desc.length);
   assert.ok(short.length <= 120, short.length);
   const cmds = h.tg.find((c) => c.method === "setMyCommands").body.commands;
   assert.ok(cmds.every((c) => /^[a-z]{1,32}$/.test(c.command) && c.description.length <= 256));
@@ -227,7 +251,7 @@ test("бот: подключение по ссылке из кабинета, /i
   const chat = { id: 777, type: "private" };
   const msg = (text) => h.partners._onMessage({ chat, text });
   await h.partners._onMessage({ chat: { id: 555, type: "private" }, text: "/income" });
-  assert.match(h.tg[h.tg.length - 1].body.text, /для менеджеров/);
+  assert.match(h.tg[h.tg.length - 1].body.text, /для дилеров/);
   await msg(`/start pl_${code}`);
   assert.match(h.tg[h.tg.length - 1].body.text, /Telegram подключён/);
   // Почту владельца бот не принимает (сбор ПД — сначала в базу в РФ): ведёт в кабинет.

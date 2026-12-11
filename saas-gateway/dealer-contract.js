@@ -213,4 +213,33 @@ function actBlocks({ platform = {}, dealer = {}, number = "", year, month, rows 
 
 const buildDealerAct = (args) => docx(actBlocks(args));
 
-module.exports = { buildDealerContract, buildDealerInvoice, buildDealerAct, contractBlocks, invoiceBlocks, actBlocks, sumWords, PERIOD };
+/** Акт сверки расчётов с дилером за период: сальдо, пополнения, списания, возвраты. */
+function reconcileBlocks({ platform = {}, dealer = {}, number = "", from, to, opening = 0, rows = [] }) {
+  const p = platform || {};
+  const l = dealer.dealerLegal || {};
+  const inSum = Math.round(rows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0) * 100) / 100;
+  const outSum = Math.round(rows.filter((r) => r.amount < 0).reduce((s, r) => s - r.amount, 0) * 100) / 100;
+  const closing = Math.round((opening + inSum - outSum) * 100) / 100;
+  return [
+    { r: `к Договору № ${val(number)}` },
+    { h: "АКТ СВЕРКИ ВЗАИМНЫХ РАСЧЁТОВ" },
+    { c: `за период с ${day(from)} по ${day(to)}` },
+    `${cap(licensor(p))} (Лицензиар) и ${dealerParty(l)} (Дилер) составили настоящий акт о состоянии расчётов по Балансу (авансу) Дилера по данным Кабинета дилера:`,
+    { table: [
+      ["Дата", "Операция", "Поступило (аванс), ₽", "Зачтено в вознаграждение, ₽"],
+      ["", "Сальдо на начало периода (аванс Дилера)", money(opening), ""],
+      ...rows.map((r) => [day(r.at), r.text, r.amount > 0 ? money(r.amount) : "", r.amount < 0 ? money(-r.amount) : ""]),
+      ["", "Обороты за период", money(inSum), money(outSum)],
+      ["", "Сальдо на конец периода (аванс Дилера)", money(closing), ""],
+    ], widths: [1300, 4255, 1900, 1900] },
+    `На ${day(to)} неиспользованный аванс Дилера у Лицензиара составляет ${money(closing)} руб. (${sumWords(closing)}). НДС не облагается.`,
+    "Если в течение 10 рабочих дней Дилер не сообщит о расхождениях, акт считается подтверждённым.",
+    { table: [
+      ["Лицензиар", "Дилер"],
+      [`${LINE} / ${shortName(p.fullName)} /`, `${LINE} / ${dealerSigner(l)} /`],
+    ], widths: [4677, 4678] },
+  ];
+}
+const buildDealerReconcile = (args) => docx(reconcileBlocks(args));
+
+module.exports = { buildDealerContract, buildDealerInvoice, buildDealerAct, buildDealerReconcile, contractBlocks, invoiceBlocks, actBlocks, reconcileBlocks, sumWords, PERIOD };
