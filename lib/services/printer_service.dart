@@ -534,13 +534,17 @@ class PrintEncodingOption {
 
   List<int> encode(String text) => switch (charset) {
         'cp1251' => Cp1251Codec.encodeString(text),
-        'utf8' => utf8.encode(text),
+        'utf8' => utf8.encode(kSaasMode ? stripPrinterControls(text) : text),
         _ => Cp866Codec.encodeString(text),
       };
 
   /// Команды в начале документа.
   List<int> get prefix => [if (kanjiOff) ...const [0x1C, 0x2E], if (table != null) ...[0x1B, 0x74, table!]];
 }
+
+/// Управляющие символы (кроме перевода строки) — пробелом: в тексте чека
+/// и бегунка они стали бы командами принтера (ESC/POS).
+String stripPrinterControls(String s) => s.replaceAll(RegExp(r'[\x00-\x09\x0B-\x1F\x7F]'), ' ');
 
 /// Порядок — номера строк на полоске «Подобрать кодировку».
 const printEncodingOptions = [
@@ -659,6 +663,9 @@ class Cp1251Codec extends Encoding {
   Converter<String, List<int>> get encoder => const _Cp1251Encoder();
 
   static int? _byte(int c) {
+    // SaaS: управляющие байты (ESC, GS, DLE…) из текста — пробелом. Иначе
+    // комментарий гостя на бегунке мог открыть ящик или отрезать бумагу.
+    if (kSaasMode && ((c < 0x20 && c != 0x0A) || c == 0x7F)) return 0x20;
     if (c < 0x80) return c;
     if (c >= 0x0410 && c <= 0x044F) return c - 0x0410 + 0xC0; // А..я
     switch (c) {
@@ -722,6 +729,9 @@ class Cp866Codec extends Encoding {
   };
 
   static int? _byte(int c) {
+    // SaaS: управляющие байты (ESC, GS, DLE…) из текста — пробелом. Иначе
+    // комментарий гостя на бегунке мог открыть ящик или отрезать бумагу.
+    if (kSaasMode && ((c < 0x20 && c != 0x0A) || c == 0x7F)) return 0x20;
     if (c < 0x80) return c;
     if (c >= 0x0410 && c <= 0x043F) return c - 0x0410 + 0x80; // А..п
     if (c >= 0x0440 && c <= 0x044F) return c - 0x0440 + 0xE0; // р..я
