@@ -1467,6 +1467,62 @@ N.maxChat = () => webPage(`<div class="gx-web-card gx-web-narrow" style="padding
   <div class="gx-hide" data-mark="rev" style="background:var(--s2, rgba(127,127,127,.12));border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.55;margin-top:8px">💰 <b>Выручка сегодня</b> · 18 940 ₽ · 23 чека</div></div>`, { url: 'MAX' });
 
 
+/* ---- Кабинет дилера (#/partner): без меню кабинета заведения ---- */
+const D = {};
+D.page = (main) => webPage(`<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><div class="gx-web-brand">Zal<em>POS</em> <span class="gx-mu" style="font-size:11px;letter-spacing:.12em">ДЛЯ ДИЛЕРОВ</span></div><span class="gx-mu" style="font-size:12px">Выйти</span></div>${main}`);
+D.hero = (bal = '0 ₽', alt = '') => `<div style="background:#221E1A;color:#F3EDE4;border-radius:16px;padding:16px 18px;margin-bottom:10px">
+  <div style="font-size:11px;letter-spacing:.14em;opacity:.7">БАЛАНС</div>
+  <div style="font:600 30px/1.15 var(--serif, Georgia)">${alt ? `<span class="gx-show" data-mark="${alt}">${bal}</span><span class="gx-alt" data-mark="${alt}">20 000 ₽</span>` : bal}</div>
+  <div style="font-size:12.5px;opacity:.75;margin:2px 0 10px">ваша скидка 30% от цен сайта</div>
+  <span style="display:inline-block;background:#F3EDE4;color:#221E1A;border-radius:10px;padding:8px 14px;font-weight:600;font-size:13px"${tp('topup')}>Пополнить баланс</span>
+  <span style="display:inline-block;border:1px solid rgba(243,237,228,.35);border-radius:10px;padding:8px 14px;font-size:13px;margin-left:6px"${tp('refund')}>Вернуть остаток</span></div>`;
+D.tabs = (on) => `<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px">${['Заведения', 'Пригласить', 'Операции', 'Счета', 'Документы', 'Реквизиты'].map((t) => `<span style="padding:6px 10px;border-radius:9px;font-size:12.5px;${t === on ? 'background:var(--card, #fff);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)' : 'opacity:.7'}">${t}</span>`).join('')}</div>`;
+
+// 1. Условия и договор галочкой, реквизиты.
+D.start = () => D.page(`${N.card('Шаг 1 из 2 · Условия дилерской программы', `
+  ${N.mu('Вы продаёте доступ к ZalPOS заведениям от своего имени и по своей цене, а подписку продлеваете со своего баланса со скидкой 30% от цен сайта.')}
+  <div style="margin:8px 0">${wBtn('Скачать договор', { ghost: true })}</div>
+  ${wCheck('Принимаю условия и заключаю договор в электронной форме (простая электронная подпись)', 'acc')}
+  <div style="margin-top:8px">${wBtn('Начать работу', { tap: 'go' })}</div>
+  <div class="gx-hide" data-mark="go" style="font-size:13px;margin-top:6px">${N.ok('Договор заключён')} · дата, время и адрес входа сохранены</div>`)}
+  ${N.card('Реквизиты', `<div class="gx-cols wide2">${wField('Название', { val: 'ООО «Касса-Сервис»' })}${wField('ИНН', { type: 'inn', ph: '10 или 12 цифр' })}</div>
+  ${wField('Расчётный счёт', { val: '40702 810 0 0000 0000001' })}<div style="margin-top:6px">${wBtn('Сохранить реквизиты', { tap: 'save' })}</div>
+  <div class="gx-hide" data-mark="save" style="font-size:13px;margin-top:6px">${N.ok('Реквизиты сохранены — можно выставлять счёт')}</div>`)}`);
+
+// 2. Пополнение баланса по счёту.
+D.topup = () => D.page(`${D.hero('0 ₽', 'paid')}
+  <div class="gx-hide" data-mark="topup">${N.card('Пополнить баланс', `${wField('Сумма, ₽', { type: 'sum', ph: 'от 1 000' })}<div style="margin-top:6px">${wBtn('Выставить счёт', { tap: 'inv' })}</div>
+  <div class="gx-hide" data-mark="inv" style="font-size:13px;margin-top:6px">${N.ok('Счёт Д-0007 на 20 000 ₽ скачан')} · оплатите с расчётного счёта</div>`)}</div>
+  <div class="gx-hide" data-mark="paid" style="font-size:13px;margin-top:4px">${N.ok('Оплата пришла — баланс пополнен')} · бот прислал сообщение</div>`);
+
+// 3. Продление и автопродление.
+D.renew = () => D.page(`${D.hero('20 000 ₽')}${D.tabs('Заведения')}
+  ${N.card('Ваши заведения', `${Z.row('Кафе «Лето»', 'Бизнес · оплачено до <span class="gx-show" data-mark="ok">14.12.2026</span><span class="gx-alt" data-mark="ok">13.01.2027</span>', wBtn('Продлить', { tap: 'renew' }))}
+  ${Z.row('Бар «Север»', 'Старт · автопродление <span class="gx-show" data-mark="auto">выкл</span><span class="gx-alt" data-mark="auto">✓</span>', wBtn('Автопродление', { ghost: true, tap: 'auto' }))}`)}
+  <div class="gx-hide" data-mark="renew">${N.card('Продлить · Кафе «Лето»', `<div class="gx-cols wide2">${wField('Тариф', { val: 'Бизнес' })}${wField('Период', { val: '1 месяц' })}</div>
+  ${N.mu('По сайту: <s>2 790 ₽</s> · ваша цена: <b>1 953 ₽</b> (скидка 30%)')}<div style="margin-top:6px">${wBtn('Продлить', { tap: 'ok' })}</div>`)}</div>`);
+
+// 4. Привести заведение.
+D.invite = () => D.page(`${N.card('Ссылка для ваших клиентов', `${Z.row(Z.code('zalpos.ru/?p=KASSASERVIS'), 'заведение, зарегистрированное по ней, — ваше', wBtn('Скопировать', { tap: 'copy' }))}
+  <div class="gx-hide" data-mark="copy" style="font-size:13px">${N.ok('Ссылка скопирована')}</div>`)}${D.tabs('Пригласить')}
+  ${N.card('Пригласить по почте', `${wField('Почта владельца', { type: 'mail', ph: 'owner@cafe.ru' })}${wCheck('Владелец согласился получить письмо', 'cons')}
+  <div style="margin-top:6px">${wBtn('Отправить приглашение', { tap: 'send' })}</div><div class="gx-hide" data-mark="send" style="font-size:13px;margin-top:6px">${N.ok('Письмо отправлено, действует 30 дней')}</div>`)}`);
+
+// 5. Документы, сверка, возврат остатка.
+D.docs = () => D.page(`${D.hero('8 047 ₽')}<div class="gx-hide" data-mark="refund" style="font-size:13px;margin:-2px 0 8px">↩️ Заявление на возврат 8 047 ₽ — придут на расчётный счёт в течение 10 рабочих дней · <u>Отозвать</u></div>${D.tabs('Документы')}
+  ${N.card('Документы', `${Z.row('Договор', 'с вашими реквизитами, дата и адрес акцепта', wBtn('Скачать', { ghost: true }))}
+  ${Z.row('Акт за месяц', 'все продления с розничной ценой и вашей', wBtn('Скачать акт', { ghost: true, tap: 'act' }))}
+  ${Z.row('Акт сверки', 'с 01.01 по сегодня: внесли, продлили, осталось', wBtn('Скачать', { ghost: true, tap: 'rec' }))}
+  <div class="gx-hide" data-mark="rec" style="font-size:13px;margin-top:6px">${N.ok('Акт_сверки.docx скачан')}</div>`)}`);
+
+// 6. Telegram-бот дилера.
+D.bot = () => webPage(`<div class="gx-web-card gx-web-narrow" style="padding:14px 16px">
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><span style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#2AABEE,#229ED9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">Z</span><b>ZalPOS · дилеры</b></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${['💰 Баланс', '🏪 Заведения', '⏰ Сроки подписок', '🧾 Счета'].map((t, i) => wBtn(t, { ghost: true, tap: ['bal', '', 'soon', ''][i], style: 'justify-content:center;font-size:12.5px' })).join('')}</div>
+  <div class="gx-hide" data-mark="bal" style="background:var(--s2, rgba(127,127,127,.12));border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.55;margin-top:8px">💰 <b>Баланс дилера</b><br>На балансе: <b>18 047 ₽</b><br>Ваша скидка: 30%<br>Нужно на автопродления за 30 дней: 3 906 ₽ ✓</div>
+  <div class="gx-hide" data-mark="soon" style="background:var(--s2, rgba(127,127,127,.12));border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.55;margin-top:8px">⏰ <b>Подписка кончается</b><br>• <b>Кафе «Лето»</b> · Бизнес<br>&nbsp;&nbsp;⏰ до 14.12.2026 (3 дн.)</div></div>`, { url: 'Telegram' });
+
+
 /* ---- Иллюстрации к статьям, у которых раньше не было своей сцены ---- */
 const Z = {};
 Z.row = (t, s, v = '', k = '') => `<div class="gx-web-row"${tp(k)}><span style="flex:1"><b>${t}</b>${s ? `<br><span class="gx-mu" style="font-size:12px">${s}</span>` : ''}</span>${v ? `<span>${v}</span>` : ''}</div>`;
@@ -2488,6 +2544,42 @@ export const SCENES = {
     label: 'Заказы Яндекс Еды и Купера на кассу', device: 'web',
     frames: [
       { screen: N.agg(), cap: 'Кабинет → «Настройки» → «Яндекс Еда и Купер» → «Подключить». Секрет виден один раз — «Скопировать для менеджера» и отправьте менеджеру агрегатора.', acts: [{ tap: 'ya', mark: 'ya' }, { wait: 700 }, { tap: 'copy', mark: 'copy' }, { wait: 1000 }] },
+    ],
+  },
+  'dealer-start': {
+    label: 'Дилер: договор и реквизиты', device: 'web',
+    frames: [
+      { screen: D.start(), cap: 'Кабинет дилера: отметьте «Принимаю условия» — договор заключён без бумаги и подписи. Затем реквизиты.', acts: [{ tap: 'acc', mark: 'acc' }, { tap: 'go', mark: 'go' }, { wait: 600 }, { type: 'inn', text: '7707083893' }, { tap: 'save', mark: 'save' }, { wait: 900 }] },
+    ],
+  },
+  'dealer-topup': {
+    label: 'Дилер: пополнить баланс', device: 'web',
+    frames: [
+      { screen: D.topup(), cap: '«Пополнить баланс» → сумма → счёт скачается. Оплатили — ZalPOS отмечает поступление, баланс пополняется.', acts: [{ tap: 'topup', mark: 'topup' }, { type: 'sum', text: '20 000' }, { tap: 'inv', mark: 'inv' }, { wait: 900 }, { mark: 'paid' }, { wait: 1200 }] },
+    ],
+  },
+  'dealer-renew': {
+    label: 'Дилер: продлить подписку заведению', device: 'web',
+    frames: [
+      { screen: D.renew(), cap: '«Продлить»: тариф и период, ваша цена со скидкой — списывается с баланса, срок продлевается сразу.', acts: [{ tap: 'renew', mark: 'renew' }, { wait: 800 }, { tap: 'ok', mark: 'ok' }, { wait: 700 }, { tap: 'auto', mark: 'auto' }, { wait: 1000 }] },
+    ],
+  },
+  'dealer-invite': {
+    label: 'Дилер: привести заведение', device: 'web',
+    frames: [
+      { screen: D.invite(), cap: 'Своя ссылка или письмо-приглашение: зарегистрировавшееся заведение становится вашим.', acts: [{ tap: 'copy', mark: 'copy' }, { wait: 600 }, { type: 'mail', text: 'owner@cafe.ru' }, { tap: 'cons', mark: 'cons' }, { tap: 'send', mark: 'send' }, { wait: 1000 }] },
+    ],
+  },
+  'dealer-docs': {
+    label: 'Дилер: документы и возврат', device: 'web',
+    frames: [
+      { screen: D.docs(), cap: '«Документы»: договор, акт за месяц, акт сверки. «Вернуть остаток» — деньги вернутся на расчётный счёт.', acts: [{ tap: 'rec', mark: 'rec' }, { wait: 800 }, { tap: 'refund', mark: 'refund' }, { wait: 1200 }] },
+    ],
+  },
+  'dealer-bot': {
+    label: 'Дилер: бот в Telegram', device: 'web',
+    frames: [
+      { screen: D.bot(), cap: 'Бот дилеров: баланс, заведения, сроки подписок и счета — кнопками; сам напомнит о сроках и сообщит об оплате.', acts: [{ tap: 'bal', mark: 'bal' }, { wait: 1000 }, { tap: 'soon', mark: 'soon' }, { wait: 1200 }] },
     ],
   },
   'max-bot': {
