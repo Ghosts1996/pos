@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/fiscal_receipt.dart';
-import 'atol_local_kassa.dart';
 import 'kassa_service.dart';
 import 'net_status.dart';
 
@@ -38,7 +37,7 @@ class FiscalQueue {
   static Future<FiscalReceiptResult> send(FiscalReceipt receipt) async {
     // Регистратор в зале доступен и без интернета — его пробуем всегда.
     final kassa = kassaFor(receipt);
-    final cloud = kassa is! AtolLocalKassaService;
+    final cloud = kassa is! LocalKkt;
     if (cloud && !NetStatus.online.value) {
       await enqueue(receipt);
       return const FiscalReceiptResult.queued();

@@ -21,7 +21,7 @@ import 'kassa_service.dart';
 /// Номер задания — id чека ([FiscalReceipt.receiptId]): повторная отправка
 /// того же чека после обрыва связи не пробьёт его второй раз — веб-сервер
 /// ответит 409, и мы просто заберём результат первого задания.
-class AtolLocalKassaService implements KassaService {
+class AtolLocalKassaService implements KassaService, LocalKkt {
   /// Адрес веб-сервера: `192.168.1.50`, `192.168.1.50:16732` или полный URL.
   final String baseUrl;
   final FiscalTaxSystem taxSystem;
@@ -224,6 +224,7 @@ class AtolLocalKassaService implements KassaService {
   /// Отчёт о закрытии смены на регистраторе (Z-отчёт ККТ). Регистратор
   /// печатает его сам и отправляет в ОФД. Смена уже закрыта — тоже успех:
   /// закрывать нечего.
+  @override
   Future<ZFiscal> closeShift({String uuid = ''}) async {
     if (!isAvailable) return const ZFiscal(ok: false, error: 'Не указан адрес веб-сервера АТОЛ');
     final id = uuid.isEmpty ? 'z-${DateTime.now().millisecondsSinceEpoch}' : uuid;
@@ -264,6 +265,7 @@ class AtolLocalKassaService implements KassaService {
   }
 
   /// Проверка связи без чека: состояние регистратора (смена, бумага).
+  @override
   Future<String> checkStatus() async {
     if (!isAvailable) return 'Укажите адрес веб-сервера АТОЛ';
     final uuid = 'status-${DateTime.now().millisecondsSinceEpoch}';

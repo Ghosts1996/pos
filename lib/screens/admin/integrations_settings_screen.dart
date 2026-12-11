@@ -13,7 +13,6 @@ import 'egais_waybills_screen.dart';
 import 'second_legal_entity_screen.dart';
 import 'scale_settings_screen.dart';
 import '../../services/scales/scale.dart';
-import '../../services/atol_local_kassa.dart';
 import '../../services/kassa_service.dart';
 import '../../services/chestny_znak_api_service.dart';
 import '../../services/piot_service.dart';
@@ -68,7 +67,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   final _fsrarIdCtrl = TextEditingController();
   bool _egaisEnabled = false;
   List<EgaisIncomingDoc>? _egaisDocs;
-  String _kassaType = 'none'; // none | atol_local | atol_cloud | orange_data
+  String _kassaType = 'none'; // none | atol_local | atol_cloud | orange_data | kkmserver | cloudkassir | dreamkas
   final _kassaBaseUrlCtrl = TextEditingController();
   final _kassaGroupCodeCtrl = TextEditingController();
   final _kassaLoginCtrl = TextEditingController();
@@ -78,6 +77,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   final _kassaPaymentAddressCtrl = TextEditingController();
   final _kassaCashierCtrl = TextEditingController();
   final _kassaCashierInnCtrl = TextEditingController();
+  // Номер устройства: в kkmserver (0 — первое) или кассы в Кабинете Дримкас.
+  final _kassaDeviceCtrl = TextEditingController();
   String _kassaSno = 'osn';
   String _kassaVat = 'none';
   bool _deliveryAutoFiscal = true;
@@ -182,7 +183,13 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _egaisEnabled = data['egaisEnabled'] as bool? ?? (data['utmHost'] ?? '').toString().trim().isNotEmpty;
     final kassaType = (data['kassaType'] as String?) ?? 'none';
     // Старые «тестовый режим» и CloudKassir ничего не фискализировали.
-    _kassaType = const ['atol_local', 'atol_cloud', 'orange_data'].contains(kassaType) ? kassaType : 'none';
+    _kassaType = [
+      'atol_local', 'atol_cloud', 'orange_data',
+      // SaaS: kkmserver (ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор), CloudKassir, облако Дримкас.
+      if (kSaasMode) ...['kkmserver', 'cloudkassir', 'dreamkas'],
+    ].contains(kassaType)
+        ? kassaType
+        : 'none';
     _kassaBaseUrlCtrl.text = data['kassaBaseUrl'] ?? '';
     _kassaGroupCodeCtrl.text = data['kassaGroupCode'] ?? '';
     _kassaLoginCtrl.text = data['kassaLogin'] ?? '';
@@ -192,6 +199,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _kassaPaymentAddressCtrl.text = data['kassaPaymentAddress'] ?? '';
     _kassaCashierCtrl.text = data['kassaCashier'] ?? '';
     _kassaCashierInnCtrl.text = data['kassaCashierInn'] ?? '';
+    _kassaDeviceCtrl.text = (data['kassaDevice'] ?? '').toString();
     _kassaSno = data['kassaSno'] ?? 'osn';
     _kassaVat = FiscalVatRateX.fromId(data['kassaVat'] as String?).id;
     _deliveryAutoFiscal = data['deliveryAutoFiscal'] != false;
@@ -315,6 +323,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       'kassaPaymentAddress': _kassaPaymentAddressCtrl.text.trim(),
       'kassaCashier': _kassaCashierCtrl.text.trim(),
       'kassaCashierInn': _kassaCashierInnCtrl.text.trim(),
+      if (kSaasMode) 'kassaDevice': _kassaDeviceCtrl.text.trim(),
       'kassaSno': _kassaSno,
       'kassaVat': _kassaVat,
       if (kSaasMode) 'deliveryAutoFiscal': _deliveryAutoFiscal,
@@ -621,6 +630,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       'kassaPaymentAddress': _kassaPaymentAddressCtrl.text.trim(),
       'kassaCashier': _kassaCashierCtrl.text.trim(),
       'kassaCashierInn': _kassaCashierInnCtrl.text.trim(),
+      if (kSaasMode) 'kassaDevice': _kassaDeviceCtrl.text.trim(),
       'kassaSno': _kassaSno,
       'kassaVat': _kassaVat,
       if (kSaasMode) 'deliveryAutoFiscal': _deliveryAutoFiscal,
@@ -1042,7 +1052,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     });
     _applyActiveKassa();
     final local = kassaService;
-    if (local is AtolLocalKassaService) {
+    if (local is KassaStatusCheck) {
       // Регистратору не шлём тестовый чек — он был бы настоящим
       // фискальным документом. Спрашиваем только состояние.
       final status = await local.checkStatus();
@@ -1223,6 +1233,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _kassaPaymentAddressCtrl.dispose();
     _kassaCashierCtrl.dispose();
     _kassaCashierInnCtrl.dispose();
+    _kassaDeviceCtrl.dispose();
     _kassaOrangeKeyNameCtrl.dispose();
     _kassaOrangeCertPemCtrl.dispose();
     _kassaOrangeKeyPemCtrl.dispose();
@@ -1459,6 +1470,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     'atol_local': 'АТОЛ в заведении',
     'atol_cloud': 'Облачная · АТОЛ Онлайн',
     'orange_data': 'Облачная · OrangeData',
+    'kkmserver': 'В заведении · kkmserver',
+    'cloudkassir': 'Облачная · CloudKassir',
+    'dreamkas': 'Дримкас · через кабинет',
   };
 
   Widget _kassaSection() => _Section(
@@ -1478,6 +1492,13 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
               _Opt('atol_cloud', 'Облачная касса — АТОЛ Онлайн',
                   'Тот же протокол у Ferma, OFD.ru и других — со своим адресом API'),
               _Opt('orange_data', 'Облачная касса — OrangeData', 'ФФД 1.2, подходит для маркированных товаров'),
+              if (kSaasMode) ...const [
+                _Opt('kkmserver', 'ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор — через kkmserver',
+                    'Регистратор в заведении через программу kkmserver на компьютере; работает без интернета'),
+                _Opt('cloudkassir', 'Облачная касса — CloudKassir', 'Касса в облаке CloudPayments, ФФД 1.2'),
+                _Opt('dreamkas', 'Касса Дримкас через Кабинет Дримкас',
+                    'Чек уходит в облако Дримкас, касса печатает его сама'),
+              ],
             ],
             onChanged: (v) => setState(() => _kassaType = v),
           ),
@@ -1508,6 +1529,79 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             TextField(
               controller: _kassaCashierInnCtrl,
               decoration: const InputDecoration(labelText: 'ИНН кассира (необязательно)'),
+              keyboardType: TextInputType.number,
+            ),
+          ],
+          if (_kassaType == 'kkmserver') ...[
+            const _Hint('Поставьте kkmserver (kkmserver.ru) на компьютер в зале и подключите в нём регистратор: '
+                'ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор, Меркурий и другие. Касса шлёт чеки на этот компьютер по Wi-Fi '
+                'заведения — интернет для печати не нужен.'),
+            TextField(
+              controller: _kassaBaseUrlCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Адрес kkmserver',
+                hintText: '192.168.1.20',
+                helperText: 'IP компьютера с kkmserver; порт по умолчанию 5893',
+                helperMaxLines: 2,
+              ),
+            ),
+            TextField(controller: _kassaLoginCtrl, decoration: const InputDecoration(labelText: 'Логин kkmserver (если задан)')),
+            TextField(
+              controller: _kassaPasswordCtrl,
+              decoration: const InputDecoration(labelText: 'Пароль kkmserver (если задан)'),
+              obscureText: true,
+            ),
+            TextField(
+              controller: _kassaDeviceCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Номер устройства в kkmserver (необязательно)',
+                helperText: 'Пусто или 0 — первое устройство',
+              ),
+              keyboardType: TextInputType.number,
+            ),
+            TextField(
+              controller: _kassaCashierCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Кассир в чеке (необязательно)',
+                helperText: 'Пусто — кто провёл расчёт',
+              ),
+            ),
+            TextField(
+              controller: _kassaCashierInnCtrl,
+              decoration: const InputDecoration(labelText: 'ИНН кассира (необязательно)'),
+              keyboardType: TextInputType.number,
+            ),
+          ],
+          if (_kassaType == 'cloudkassir') ...[
+            TextField(controller: _kassaLoginCtrl, decoration: const InputDecoration(labelText: 'Public ID')),
+            TextField(
+              controller: _kassaPasswordCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Пароль для API',
+                helperText: 'Личный кабинет CloudKassir → Настройки → Доступ к API',
+                helperMaxLines: 2,
+              ),
+              obscureText: true,
+            ),
+          ],
+          if (_kassaType == 'dreamkas') ...[
+            const _Hint('Касса Дримкас должна быть подключена к Кабинету Дримкас. Чеки аванса, предоплаты и в долг '
+                'пробивайте на самой кассе.'),
+            TextField(
+              controller: _kassaPasswordCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Токен Кабинета Дримкас',
+                helperText: 'Кабинет Дримкас → Настройки → Токен для API',
+                helperMaxLines: 2,
+              ),
+              obscureText: true,
+            ),
+            TextField(
+              controller: _kassaDeviceCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Номер кассы в кабинете',
+                helperText: 'Кабинет Дримкас → Кассы → номер (ID) кассы',
+              ),
               keyboardType: TextInputType.number,
             ),
           ],
@@ -1597,7 +1691,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
           ],
           if (_kassaType != 'none') ...[
-            if (_kassaType != 'atol_local')
+            if (const ['atol_cloud', 'orange_data', 'cloudkassir'].contains(_kassaType))
               TextField(controller: _kassaInnCtrl, decoration: const InputDecoration(labelText: 'ИНН организации')),
             const _Label('Система налогообложения'),
             _Choice<String>(
@@ -1647,7 +1741,11 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           OutlinedButton.icon(
             onPressed: _testing ? null : _testKassa,
             icon: const Icon(Icons.receipt_long),
-            label: Text(_kassaType == 'atol_local' ? 'Проверить связь с регистратором' : 'Тестовый чек'),
+            label: Text(const ['atol_local', 'kkmserver'].contains(_kassaType)
+                ? 'Проверить связь с регистратором'
+                : const ['cloudkassir', 'dreamkas'].contains(_kassaType)
+                    ? 'Проверить подключение'
+                    : 'Тестовый чек'),
           ),
           if (_kassaResult != null) _Result(_kassaResult!),
         ],

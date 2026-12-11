@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 
 import '../../models/fiscal_receipt.dart';
 import '../../services/app_scope.dart';
-import '../../services/atol_local_kassa.dart';
 import '../../services/kassa_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
@@ -44,6 +43,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
   final _address = TextEditingController();
   final _cashier = TextEditingController();
   final _cashierInn = TextEditingController();
+  final _device = TextEditingController();
 
   @override
   void initState() {
@@ -53,7 +53,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _baseUrl, _group, _login, _password, _inn, _email, _address, _cashier, _cashierInn]) {
+    for (final c in [_name, _baseUrl, _group, _login, _password, _inn, _email, _address, _cashier, _cashierInn, _device]) {
       c.dispose();
     }
     super.dispose();
@@ -66,7 +66,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
       String s(String k) => m[k] as String? ?? '';
       setState(() {
         _enabled = m['enabled'] == true;
-        _type = const ['atol_local', 'atol_cloud'].contains(m['kassaType']) ? m['kassaType'] as String : 'atol_local';
+        _type = const ['atol_local', 'atol_cloud', 'kkmserver'].contains(m['kassaType']) ? m['kassaType'] as String : 'atol_local';
         _sno = (m['kassaSno'] as String?) ?? 'usn_income';
         _vat = FiscalVatRateX.fromId(m['kassaVat'] as String?).id;
         _apiVersion = m['kassaApiVersion'] == 'v4' ? 'v4' : 'v5';
@@ -85,6 +85,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
         _address.text = s('kassaPaymentAddress');
         _cashier.text = s('kassaCashier');
         _cashierInn.text = s('kassaCashierInn');
+        _device.text = s('kassaDevice');
         _loading = false;
       });
     } catch (e) {
@@ -109,6 +110,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
         'kassaPaymentAddress': _address.text.trim(),
         'kassaCashier': _cashier.text.trim(),
         'kassaCashierInn': _cashierInn.text.trim(),
+        'kassaDevice': _device.text.trim(),
         'kassaSno': _sno,
         'kassaVat': _vat,
         'kassaApiVersion': _apiVersion,
@@ -145,7 +147,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
     final kassa = kassaProviderFrom(_data);
     String text;
     try {
-      if (kassa is AtolLocalKassaService) {
+      if (kassa is KassaStatusCheck) {
         // Регистратору тестовый чек не шлём — он был бы настоящим.
         text = await kassa.checkStatus();
       } else if (!kassa.isAvailable) {
@@ -224,6 +226,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
                       _chips<String>(const [
                         ('atol_local', 'Регистратор АТОЛ в заведении'),
                         ('atol_cloud', 'АТОЛ Онлайн (облако)'),
+                        ('kkmserver', 'ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор — kkmserver'),
                       ], _type, (v) => _type = v),
                       if (_type == 'atol_local') ...[
                         TextField(
@@ -233,6 +236,24 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
                             hintText: 'http://192.168.1.50:16732',
                             helperText: 'Второй регистратор — свой адрес или свой порт',
                           ),
+                        ),
+                        TextField(controller: _cashier, decoration: const InputDecoration(labelText: 'Кассир (необязательно)')),
+                        TextField(controller: _cashierInn, decoration: const InputDecoration(labelText: 'ИНН кассира (необязательно)')),
+                      ] else if (_type == 'kkmserver') ...[
+                        TextField(
+                          controller: _baseUrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Адрес kkmserver',
+                            hintText: '192.168.1.20',
+                            helperText: 'Порт по умолчанию 5893',
+                          ),
+                        ),
+                        TextField(controller: _login, decoration: const InputDecoration(labelText: 'Логин kkmserver (если задан)')),
+                        TextField(controller: _password, decoration: const InputDecoration(labelText: 'Пароль kkmserver'), obscureText: true),
+                        TextField(
+                          controller: _device,
+                          decoration: const InputDecoration(labelText: 'Номер устройства второго юрлица в kkmserver'),
+                          keyboardType: TextInputType.number,
                         ),
                         TextField(controller: _cashier, decoration: const InputDecoration(labelText: 'Кассир (необязательно)')),
                         TextField(controller: _cashierInn, decoration: const InputDecoration(labelText: 'ИНН кассира (необязательно)')),
@@ -264,7 +285,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
                       OutlinedButton.icon(
                         onPressed: _testing ? null : _test,
                         icon: const Icon(Icons.receipt_long),
-                        label: Text(_type == 'atol_local' ? 'Проверить связь с регистратором' : 'Тестовый чек на 1 ₽'),
+                        label: Text(_type != 'atol_cloud' ? 'Проверить связь с регистратором' : 'Тестовый чек на 1 ₽'),
                       ),
                     ],
                     if (_result != null)

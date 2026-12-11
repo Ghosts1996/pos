@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../../models/employee.dart';
 import '../../models/shift_model.dart';
-import '../../services/atol_local_kassa.dart';
 import '../../services/firestore_service.dart';
 import '../../services/kassa_service.dart';
 import '../../services/printer_service.dart';
@@ -88,7 +87,7 @@ class _ZReportScreenState extends State<ZReportScreen> {
                                 ? 'Новая смена откроется, когда сотрудник начнёт работу. Отчёты закрытых смен — ниже.'
                                 : 'С ${ZReport.formatDate(shift.openedAt)} · ${shift.openedBy}. Z-отчёт подводит итог '
                                     'смены и закрывает её: пересчёт кассы, инкассация'
-                                    '${kassaService is AtolLocalKassaService ? ', закрытие смены на ККТ' : ''}.',
+                                    '${kassaService is LocalKkt ? ', закрытие смены на ККТ' : ''}.',
                             style: TextStyle(fontSize: 13, color: AppColors.textMuted),
                           ),
                           if (shift != null) ...[
@@ -172,7 +171,7 @@ class _ZReportDetailScreenState extends State<ZReportDetailScreen> {
 
   Future<void> _retryKkt() async {
     final kkt = kassaService;
-    if (kkt is! AtolLocalKassaService) return;
+    if (kkt is! LocalKkt) return;
     setState(() => _busy = true);
     final f = await kkt.closeShift(uuid: 'z-${widget.shift.id}-${DateTime.now().millisecondsSinceEpoch}');
     await _fs.saveZFiscal(widget.shift.id, f).catchError((Object _) {});
@@ -280,7 +279,7 @@ class _ZReportDetailScreenState extends State<ZReportDetailScreen> {
                             : 'Смена на ККТ не закрыта: ${f.error}',
                         style: const TextStyle(fontSize: 13.5),
                       ),
-                      if (!f.ok && kassaService is AtolLocalKassaService)
+                      if (!f.ok && kassaService is LocalKkt)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: OutlinedButton.icon(

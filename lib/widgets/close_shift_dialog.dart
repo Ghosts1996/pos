@@ -6,7 +6,6 @@ import '../models/employee.dart';
 import '../models/session_model.dart';
 import '../models/shift_model.dart';
 import '../screens/admin/z_report_screen.dart';
-import '../services/atol_local_kassa.dart';
 import '../services/firestore_service.dart';
 import '../services/kassa_service.dart';
 import '../theme/app_colors.dart';
@@ -65,7 +64,7 @@ Future<bool> closeShiftWithCashCount(BuildContext context,
     // закрывает провайдер сам.
     final kkt = kassaService;
     String fiscalNote = '';
-    if (kkt is AtolLocalKassaService && kkt.isAvailable) {
+    if (kkt is LocalKkt && kkt.isAvailable) {
       final f = await kkt.closeShift(uuid: 'z-${shift.id}');
       await fs.saveZFiscal(shift.id, f).catchError((Object _) {});
       fiscalNote = f.ok ? ' · смена на ККТ закрыта' : ' · ККТ: ${f.error}. Повторите в Админ → Z-отчёт';

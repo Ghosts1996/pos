@@ -9,6 +9,8 @@ import 'package:http/http.dart' as http;
 import 'package:pointycastle/export.dart';
 import '../models/fiscal_receipt.dart';
 import 'atol_local_kassa.dart';
+import 'kassa_more.dart';
+import '../utils/z_report.dart';
 import '../build_info.dart';
 
 /// Фискализация чека по 54-ФЗ. Экран оплаты знает только этот интерфейс,
@@ -31,6 +33,17 @@ import '../build_info.dart';
 abstract class KassaService {
   bool get isAvailable;
   Future<FiscalReceiptResult> sendReceipt(FiscalReceipt receipt);
+}
+
+/// Касса умеет проверить связь без чека (тестовый чек был бы настоящим).
+abstract class KassaStatusCheck implements KassaService {
+  Future<String> checkStatus();
+}
+
+/// Регистратор в зале (АТОЛ в зале, kkmserver): пробивает и без интернета,
+/// смену на нём закрывает Z-отчёт кассы.
+abstract class LocalKkt implements KassaStatusCheck {
+  Future<ZFiscal> closeShift({String uuid = ''});
 }
 
 /// Касса не подключена: заведение пробивает чеки на своей ККТ отдельно.
@@ -674,7 +687,7 @@ bool isNetworkError(Object e) =>
 
 class KassaException implements Exception {
   final String message;
-  KassaException(this.message);
+  const KassaException(this.message);
   @override
   String toString() => message;
 }
@@ -788,6 +801,35 @@ KassaService kassaProviderFrom(Map<String, dynamic> data) {
         ffd12: s('kassaApiVersion') != 'v4',
         cashierName: s('kassaCashier'),
         cashierInn: s('kassaCashierInn'),
+      );
+    // Регистраторы ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор, Меркурий — через
+    // программу kkmserver на компьютере в зале (kassa_more.dart).
+    case 'kkmserver':
+      return KkmServerKassaService(
+        address: s('kassaBaseUrl'),
+        login: s('kassaLogin'),
+        password: s('kassaPassword'),
+        numDevice: int.tryParse(s('kassaDevice')) ?? 0,
+        taxSystem: sno,
+        cashierName: s('kassaCashier'),
+        cashierInn: s('kassaCashierInn'),
+      );
+    case 'cloudkassir':
+      return CloudKassirKassaService(
+        baseUrl: s('kassaBaseUrl'),
+        publicId: s('kassaLogin'),
+        apiSecret: s('kassaPassword'),
+        inn: s('kassaInn'),
+        taxSystem: sno,
+        cashierName: s('kassaCashier'),
+      );
+    case 'dreamkas':
+      return DreamkasCloudKassaService(
+        baseUrl: s('kassaBaseUrl'),
+        token: s('kassaPassword'),
+        deviceId: int.tryParse(s('kassaDevice')) ?? 0,
+        taxSystem: sno,
+        cashierName: s('kassaCashier'),
       );
     default:
       return NoKassaService();
