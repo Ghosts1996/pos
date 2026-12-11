@@ -6931,7 +6931,7 @@ function screenLegalPrivacy() {
         '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен и график, сведения для расчёта зарплаты; журнал действий в кассе (отмены, скидки, возвраты, открытие денежного ящика и т. п. — кто и когда) и оценка риска таких действий; если заведение подключило систему контроля доступа — время проходов и отпечаток кода пропуска с четырьмя последними знаками (без фото и биометрии).',
         '<b>Курьеры заведений</b> (по поручению заведения, которое их подключило; самостоятельной регистрации курьеров нет): имя, адрес электронной почты, номер телефона, вид транспорта — их вносит заведение; местоположение телефона — только пока курьер на смене в приложении курьера; поездки (время, километры, результат), принятые у Гостей суммы и способ оплаты; модель устройства и IP-адрес при входе; сведения о согласии (дата и время, IP-адрес, адрес почты, редакция условий). Курьер входит по адресу почты и одноразовому коду и при входе подписывает согласие простой электронной подписью (ст. 5 Федерального закона № 63-ФЗ, ч. 4 ст. 9 Федерального закона № 152-ФЗ); условия для курьеров — в приложении курьера. Последняя точка курьера стирается в конце смены, в заказе — после вручения; в истории поездок остаются только километры, без координат. Оператор данных курьера — заведение, которое его подключило; платформа обрабатывает их только по его поручению. Курьер может сам удалить свои данные и отозвать согласие кнопкой «Удалить мои данные и отозвать согласие» в профиле приложения курьера; то же может сделать заведение — имя, почта, телефон, устройство и запись о согласии стираются, в истории поездок остаётся только номер курьера.',
         '<b>Менеджеры партнёрской программы</b>: email, имя, налоговый статус, реквизиты для выплат (номер телефона для СБП, банк, ФИО, ИНН), ссылки на чеки из приложения «Мой налог», сведения о начислениях и выплатах, идентификатор аккаунта в мессенджере (если менеджер подключил чат-бота).',
-        '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях и чеках, идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников.',
+        '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях, возвратах аванса и чеках, сведения о заключении договора в кабинете (дата и время, IP-адрес, браузер — доказательство простой электронной подписи), идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников.',
         '<b>Гости заведений</b>: имя, номер телефона, день и месяц рождения (если Гость их укажет), адрес доставки и точка на карте для доставки (если Гость сам отметит её кнопкой «Где я» при заказе), сведения о бронированиях, заказах, посещениях, бонусах, депозитах и долгах перед заведением и отзывах; код для входа в свой профиль на другом устройстве (хранится только в защищённом виде); номер телефона при звонке в заведение, если заведение подключило телефонию.',
         'Специальные категории и биометрические персональные данные не обрабатываются. Платформа не предназначена для сбора данных лиц младше 14 лет.',
       ])}
@@ -14676,7 +14676,8 @@ function screenDealer() {
             <li>Не обещайте клиентам функций, которых нет в тарифах ZalPOS.</li>
           </ul>
           <p class="small"><button type="button" class="pt-link-renew" id="f-dl-contract" style="margin:0">Скачать договор (Word)</button> · ${esc(dl.termsEdition)}</p>
-          <label class="row small pt-check"><input type="checkbox" id="f-dl-terms"> <span>Принимаю условия дилерской программы ZalPOS</span></label>
+          <label class="row small pt-check"><input type="checkbox" id="f-dl-terms"> <span>Принимаю условия дилерской программы и заключаю дилерский договор в электронной форме (ст. 434, 438 ГК РФ). Согласен, что мои действия в кабинете дилера подписаны простой электронной подписью (ст. 6 63-ФЗ).</span></label>
+          <p class="small muted" style="margin:4px 0 10px">Бумага и электронная подпись не нужны: договор заключается этим нажатием, дата, время и адрес входа сохраняются. Распечатать и подписать на бумаге можно по желанию — «Документы» → «Скачать договор».</p>
           <button class="btn btn-primary" id="f-dl-accept">Начать работу</button>
         </div>`);
       return bind();
@@ -14694,7 +14695,9 @@ function screenDealer() {
         ${s.shortfall > 0 ? `<div class="pt-hero-note" style="color:var(--warning);margin-top:10px">На автопродления в ближайшие 30 дней не хватает ${fmtMoney(s.shortfall)} — пополните баланс.</div>` : ''}
         <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:14px">
           <button type="button" class="btn pt-pay-btn" id="f-dl-topup"${stopped ? ' disabled' : ''}>Пополнить баланс</button>
+          ${dl.balance > 0 && !(d.refunds || []).some((r) => r.status === 'requested') ? '<button type="button" class="btn btn-ghost" id="f-dl-refund" style="width:auto">Вернуть остаток</button>' : ''}
         </div>
+        ${(d.refunds || []).filter((r) => r.status === 'requested').map((r) => `<div class="pt-hero-note" style="margin-top:10px">↩️ Заявление на возврат ${fmtMoney(r.amount)} от ${fmtDay(r.requestedAt)} — переведём на ваш расчётный счёт в течение 10 рабочих дней. <button type="button" class="btn-link dl-ref-cancel" data-id="${esc(r.id)}">Отозвать</button></div>`).join('')}
         <div class="venue-chips">
           <span class="venue-chip ${stopped ? 'bad' : ''}"><i></i>${stopped ? 'Приостановлено' : 'Активно'}</span>
           <span class="venue-chip">Договор ${esc(dl.contractNumber)}</span>
@@ -14740,6 +14743,8 @@ function screenDealer() {
       charge: `${o.auto ? 'Автопродление' : 'Продление'}: ${esc(o.target ? o.target.name : '')} — ${esc(o.planName)}, ${esc((DEALER_PERIODS.find((p) => p[0] === o.billingPeriod) || [])[1] || '')}`,
       refund: `Возврат на баланс: ${esc(o.target ? o.target.name : '')}${o.note ? ` — ${esc(o.note)}` : ''}`,
       adjust: `Корректировка: ${esc(o.note)}`,
+      withdraw: 'Возврат аванса на ваш расчётный счёт (заявление)',
+      withdrawCancel: `Возврат отменён — деньги снова на балансе${o.note ? ` (${esc(o.note)})` : ''}`,
     }[o.type] || esc(o.type));
     const panels = {
       clients: `<div class="card pt-rows">${d.targets.length ? d.targets.map((x) => `
@@ -14866,6 +14871,21 @@ function screenDealer() {
       };
     }
     if ($$('f-dl-copy')) $$('f-dl-copy').onclick = () => copyToClipboard($$('f-dl-link').value);
+    if ($$('f-dl-refund')) $$('f-dl-refund').onclick = async () => {
+      const v = await uiPrompt(`На балансе ${fmtMoney(d.dealer.balance)}. Сколько вернуть на ваш расчётный счёт? Пусто — весь остаток.`, String(d.dealer.balance), { title: 'Вернуть остаток', ok: 'Подать заявление', type: 'number' });
+      if (v === null) return;
+      try {
+        await callSaasGateway('dealer', { action: 'refundRequest', amount: String(v).trim() === '' ? undefined : Number(String(v).replace(',', '.')) });
+        toast('Заявление подано — деньги придут на расчётный счёт в течение 10 рабочих дней');
+        await load();
+      } catch (e) { toast(e?.message || String(e)); }
+    };
+    screenEl().querySelectorAll('.dl-ref-cancel').forEach((b) => {
+      b.onclick = async () => {
+        if (!(await uiConfirm('Отозвать заявление на возврат? Деньги вернутся на баланс.', { ok: 'Отозвать', danger: false }))) return;
+        try { await callSaasGateway('dealer', { action: 'refundCancel', id: b.dataset.id }); toast('Заявление отозвано'); await load(); } catch (e) { toast(e?.message || String(e)); }
+      };
+    });
     if ($$('f-dl-topup')) {
       $$('f-dl-topup').onclick = async () => {
         if (!d.dealer.legal || !d.dealer.legal.inn) { tab = 'legal'; draw(); toast('Сначала заполните реквизиты'); return; }
@@ -14944,7 +14964,7 @@ function screenDealerTerms() {
     <div class="card">
       ${legalSection('1. Кто может стать дилером', [
         'Дилер — индивидуальный предприниматель или организация, которая сама продаёт заведениям общепита доступ к программе ZalPOS: от своего имени, по своей цене и со своими договорами. Самозанятые (налог на профессиональный доход) дилерами быть не могут — им запрещено перепродавать имущественные права (п. 2 ч. 2 ст. 4 Федерального закона № 422-ФЗ).',
-        'Дилера подключает администратор платформы. С дилером заключается сублицензионный (дилерский) договор о предоставлении права использования программы с правом выдачи сублицензий (ст. 1238 ГК РФ) — его текст с реквизитами дилера формируется в кабинете дилера.',
+        'Дилера подключает администратор платформы. С дилером заключается сублицензионный (дилерский) договор о предоставлении права использования программы с правом выдачи сублицензий (ст. 1238 ГК РФ). Договор заключается в электронной форме: дилер принимает условия в своём кабинете (ст. 434, 438 ГК РФ), его действия в кабинете подписаны простой электронной подписью (ст. 6 Федерального закона № 63-ФЗ); бумага и квалифицированная подпись не нужны, но договор можно распечатать и подписать по желанию сторон.',
       ])}
       ${legalSection('2. Как это работает', [
         'Дилер приглашает заведения по своей ссылке или на почту (только с согласия получателя — ст. 18 Федерального закона «О рекламе»). Заведение регистрируется само и принимает правила использования и политику обработки персональных данных. В кабинете заведения видно, что подписку оплачивает дилер.',
@@ -14953,7 +14973,7 @@ function screenDealerTerms() {
       ])}
       ${legalSection('3. Документы и расчёты', [
         'Правообладатель применяет налог на профессиональный доход, НДС не облагается. На каждое поступление денег формируется чек в «Мой налог» с ИНН дилера. Ежемесячно — акт о предоставлении права использования (перечень оплаченных периодов); по запросу — акт сверки (аванс на начало, поступления, продления, остаток). Всё это скачивается в кабинете дилера.',
-        'Неиспользованный остаток аванса при прекращении договора возвращается дилеру по его заявлению в течение 10 рабочих дней.',
+        'Неиспользованный остаток аванса возвращается дилеру по заявлению в кабинете («Вернуть остаток») в течение 10 рабочих дней на его расчётный счёт; до перевода заявление можно отозвать.',
       ])}
       ${legalSection('4. Ответственность', [
         'Дилер отвечает перед заведениями по своим договорам с ними и не вправе обещать функции, которых нет в программе. Объём прав заведения не может быть шире правил использования ZalPOS для выбранного тарифа (п. 2 ст. 1238 ГК РФ). При нарушении условий (рассылка без согласия, обман клиентов) администратор может приостановить дилерскую программу; оплаченные периоды доступа заведений сохраняются.',
@@ -15129,13 +15149,13 @@ function watchAdminPartners() {
       </div>
       ${books ? (() => {
         const MN = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-        const pct = Math.min(100, Math.round(books.received / books.npdLimit * 100));
+        const pct = Math.min(100, Math.round((books.income ?? books.received) / books.npdLimit * 100));
         return `<div class="card">
         <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><b>Бухгалтерия дилеров</b>
           <span class="row" style="gap:6px"><button class="btn-link f-bk-year" data-y="${books.year - 1}">← ${books.year - 1}</button><b>${books.year}</b>${books.year < new Date().getFullYear() ? `<button class="btn-link f-bk-year" data-y="${books.year + 1}">${books.year + 1} →</button>` : ''}</span></div>
         <p class="small muted" style="margin:4px 0 10px">Доход для «Мой налог» — деньги, пришедшие от дилеров на расчётный счёт (по дате поступления). Продления с баланса — зачёт уже полученного аванса, повторно доходом не считаются.</p>
         <div class="dl-grid" style="gap:10px 12px">
-          <div><div class="small muted">Поступило за год (доход)</div><div style="font-size:22px"><b>${fmtMoney(books.received)}</b></div></div>
+          <div><div class="small muted">Поступило за год${books.returned ? ` (возвращено ${fmtMoney(books.returned)})` : ''}</div><div style="font-size:22px"><b>${fmtMoney(books.income ?? books.received)}</b></div></div>
           <div><div class="small muted">Зачтено в продления</div><div style="font-size:22px">${fmtMoney(books.charged)}</div></div>
           <div><div class="small muted">Аванс дилеров на балансах</div><div style="font-size:22px">${fmtMoney(books.advanceLeft)}</div></div>
         </div>
@@ -15150,6 +15170,16 @@ function watchAdminPartners() {
           ${books.dealers.map((d) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--border);flex-wrap:wrap"><span>${esc(d.title)}${d.inn ? ` · ИНН ${esc(d.inn)}` : ''}</span><span>${fmtMoney(d.opening)} → +${fmtMoney(d.received)} → −${fmtMoney(d.charged - d.refunded)} → <b>${fmtMoney(d.closing)}</b> <button class="btn-link f-dlr-rec" data-id="${esc(d.id)}">Акт сверки</button></span></div>`).join('')}` : ''}
         <button class="btn btn-ghost" id="f-bk-csv" style="width:auto;margin-top:10px">Реестр поступлений за ${books.year} (Excel)</button>
       </div>`; })() : ''}
+      ${(dealers.refunds || []).length ? `<div class="card">
+        <b>Возвраты дилерам</b>
+        <p class="small muted">Дилер попросил вернуть остаток аванса — сумма уже снята с его баланса. Переведите её со счёта ИП на расчётный счёт дилера (по договору — в течение 10 рабочих дней) и нажмите «Перевёл». Потом в «Мой налог» аннулируйте чек на это поступление с причиной «Возврат средств» и, если вернули не всё, выбейте новый чек на оставшуюся сумму.</p>
+        ${dealers.refunds.map((x) => `<div class="small" style="padding:10px 0;border-top:1px solid var(--border)">
+          <div><b>${esc(x.dealer)}</b> · вернуть <b>${fmtMoney(x.amount)}</b> · заявление от ${fmtDay(x.requestedAt)} · перевести до ${fmtDay(x.dueBy)}</div>
+          <div class="muted" style="margin-top:4px;word-break:break-word">Получатель: ${esc(x.payTo.name)}, ИНН ${esc(x.payTo.inn)}${x.payTo.kpp ? `, КПП ${esc(x.payTo.kpp)}` : ''} · р/с ${esc(x.payTo.account)} · ${esc(x.payTo.bank)}, БИК ${esc(x.payTo.bik)}, к/с ${esc(x.payTo.corrAccount)}</div>
+          <div class="muted" style="margin-top:4px">Назначение: ${esc(x.purpose)} <button class="btn-link f-pa-copy" data-text="${esc(x.purpose)}">Скопировать</button></div>
+          <div class="row" style="gap:12px;flex-wrap:wrap;margin-top:6px"><button class="btn btn-primary f-dlr-refpaid" data-id="${esc(x.id)}" data-sum="${x.amount}" style="width:auto">Перевёл — отметить</button><button class="btn-link f-dlr-refrej" data-id="${esc(x.id)}">Отклонить</button></div>
+        </div>`).join('')}
+      </div>` : ''}
       ${dealers.invoices.length ? `<div class="card">
         <b>Счета дилеров</b>
         <p class="small muted">Дилер выставил себе счёт в кабинете. Пришли деньги на расчётный счёт — «Оплата пришла»: баланс пополнится сразу. Потом выбейте чек в «Мой налог» с ИНН дилера и вставьте ссылку.</p>
@@ -15182,7 +15212,7 @@ function watchAdminPartners() {
             <div style="min-width:0">
               <b>${esc(p.name || p.email)}</b>${p.status !== 'active' ? ' <span class="small" style="color:var(--warning)">приостановлен</span>' : ''}
               <div class="small muted">${p.kind === 'dealer'
-                ? `${esc(p.email)}${p.telegram ? ' · Telegram ✓' : ''}${(dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt ? ' · условия дилера приняты' : ' · условия дилера ещё не приняты'}`
+                ? `${esc(p.email)}${p.telegram ? ' · Telegram ✓' : ''}${(dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt ? ` · договор заключён в кабинете ${fmtDay((dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt)}` : ' · договор ещё не заключён (условия не приняты)'}`
                 : `${esc(p.email)} · ${esc(String(p.percent))}%${p.months ? ` · ${p.months} мес.` : ' · бессрочно'} · ${esc(p.taxStatusLabel)}${p.telegram ? ' · Telegram ✓' : ''}${p.termsAcceptedAt ? '' : ' · правила ещё не приняты'}`}</div>
               <div class="small muted" style="word-break:break-all">${esc(p.link)}</div>
               ${p.kind === 'dealer' ? (() => { const dl = dealers.dealers.find((x) => x.id === p.id) || {}; return `<div class="small" style="margin-top:4px"><b>Дилер</b> · скидка ${esc(String(p.discountPct ?? 30))}% · баланс <b>${fmtMoney(dl.balance || 0)}</b>${dl.inn ? ` · ИНН ${esc(dl.inn)}` : ' · реквизиты не заполнены'}
@@ -15411,6 +15441,21 @@ function watchAdminPartners() {
       });
     });
     document.querySelectorAll('.f-pa-copy').forEach((el) => { el.onclick = () => copyToClipboard(el.dataset.text); });
+    document.querySelectorAll('.f-dlr-refpaid').forEach((el) => {
+      el.onclick = act(async (b) => {
+        if (!(await uiConfirm(`Вы перевели ${fmtMoney(Number(b.dataset.sum))} дилеру? Дилер получит сообщение.`, { ok: 'Перевёл', danger: false }))) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'refundPaid', id: b.dataset.id });
+        toast('Отмечено. Не забудьте аннулировать чек в «Мой налог»');
+      });
+    });
+    document.querySelectorAll('.f-dlr-refrej').forEach((el) => {
+      el.onclick = act(async (b) => {
+        const note = await uiPrompt('Почему отклоняете? Дилер увидит причину, деньги вернутся на его баланс.', '', { title: 'Отклонить возврат', ok: 'Отклонить' });
+        if (note === null) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'refundReject', id: b.dataset.id, note });
+        toast('Отклонено, деньги снова на балансе дилера');
+      });
+    });
     document.querySelectorAll('.f-bk-year').forEach((el) => { el.onclick = () => { booksYear = Number(el.dataset.y); load(); }; });
     if ($('f-bk-csv')) $('f-bk-csv').onclick = act(async () => {
       await downloadFromGateway('dealerAdminDoc', { doc: 'books', year: booksYear }, `Реестр_поступлений_дилеров_${booksYear}.csv`);

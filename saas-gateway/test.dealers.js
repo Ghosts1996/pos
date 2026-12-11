@@ -285,6 +285,56 @@ test("бухгалтерия: реестр поступлений за год, �
   await assert.rejects(h.dealers.handleDoc({ uid: "u_dealer", body: { doc: "reconcile", from: "2026-12-31", to: "2026-12-01" } }, {}), /период/i);
 });
 
+test("возврат остатка: заявление снимает сумму с баланса, «Перевёл» / «Отклонить» / «Отозвать», бухгалтерия и сверка", async () => {
+  const h = harness();
+  await setup(h);
+  await h.dealer({ action: "acceptTerms", accept: true });
+  await h.dealer({ action: "legal", legal });
+  const inv = await h.dealer({ action: "topup", amount: 10000 });
+  await h.adminCall({ action: "invoicePaid", invoiceId: inv.id });
+  await assert.rejects(h.dealer({ action: "refundRequest", amount: 20000 }), /больше вернуть нельзя/);
+  await assert.rejects(h.dealer({ action: "refundRequest", amount: -5 }), /нечего/);
+  const r1 = await h.dealer({ action: "refundRequest", amount: 4000 });
+  assert.strictEqual(r1.balance, 6000, "сумма сразу снята с баланса");
+  await assert.rejects(h.dealer({ action: "refundRequest", amount: 100 }), /уже подано/);
+  const list = await h.adminCall({ action: "list" });
+  assert.strictEqual(list.refunds.length, 1);
+  assert.strictEqual(list.refunds[0].payTo.account, legal.account, "в панели — счёт дилера для перевода");
+  assert.match(list.refunds[0].purpose, /Возврат неиспользованного аванса/);
+  await h.dealer({ action: "refundCancel", id: r1.id });
+  assert.strictEqual((await h.store.collection("partners").doc("D1").get()).data().dealerBalance, 10000, "отозвал — деньги на балансе");
+  const r2 = await h.dealer({ action: "refundRequest" });
+  assert.strictEqual(r2.balance, 0, "без суммы — весь остаток");
+  await assert.rejects(h.adminCall({ action: "refundReject", id: r2.id, note: "" }), /причину/);
+  await h.adminCall({ action: "refundPaid", id: r2.id });
+  await assert.rejects(h.adminCall({ action: "refundPaid", id: r2.id }), /уже обработано/);
+  await assert.rejects(h.call(h.dealers.handleAdmin, { uid: "u_dealer", body: { action: "refundPaid", id: r2.id } }), /супер-админ/);
+  const b = await h.adminCall({ action: "books", year: 2026 });
+  assert.strictEqual(b.returned, 10000);
+  assert.strictEqual(b.income, 0, "доход за вычетом возврата");
+  assert.strictEqual(b.advanceLeft, 0);
+  const dash = await h.dealer({ action: "dashboard" });
+  assert.ok(dash.refunds.some((x) => x.id === r2.id && x.status === "paid"));
+  // Другой дилер не отзовёт чужое заявление.
+  await h.store.collection("partners").doc("D2").set({ uid: "u_d2", kind: "dealer", status: "active", dealerBalance: 0, dealerTermsAcceptedAt: admin.firestore.Timestamp.fromMillis(h.now()) });
+  await assert.rejects(h.call(h.dealers.handle, { uid: "u_d2", body: { action: "refundCancel", id: r2.id } }), /не найдено/);
+});
+
+test("договор заключается в кабинете: принятие условий сохраняет дату, IP и почту, договор их печатает", async () => {
+  const h = harness();
+  await setup(h);
+  await h.call(h.dealers.handle, { uid: "u_dealer", email: "d@d.ru", headers: { "x-real-ip": "203.0.113.7", "user-agent": "Test" }, body: { action: "acceptTerms", accept: true } });
+  const d = (await h.store.collection("partners").doc("D1").get()).data();
+  assert.strictEqual(d.dealerTermsIp, "203.0.113.7");
+  assert.strictEqual(d.dealerTermsEmail, "d@d.ru");
+  const { contractBlocks } = require("./dealer-contract");
+  const txt = JSON.stringify(contractBlocks({ dealer: { ...d, dealerTermsAcceptedAtMs: d.dealerTermsAcceptedAt.toMillis() }, number: "ДЛ-1" }));
+  assert.match(txt, /Акцептован в Кабинете дилера/);
+  assert.match(txt, /203\.0\.113\.7/);
+  assert.match(txt, /простой электронной подписью/);
+  assert.match(txt, /не требует составления на бумаге/);
+});
+
 test("дилеру не начисляется процент менеджера с оплат его клиентов", async () => {
   const store = createLocalDb({ admin });
   await store.collection("partners").doc("D1").set({ uid: "u_dealer", kind: "dealer", status: "active", percent: 20, months: 0 });
@@ -305,7 +355,7 @@ test("дилеру не начисляется процент менеджера
       passed++;
     } catch (e) {
       failed++;
-      console.error(`✗ ${name}\n  ${e && e.stack ? e.stack.split("\n").slice(0, 3).join("\n  ") : e}`);
+      console.error(`✗ ${name}\n  ${e && e.stack ? e.stack.split("\n").slice(0, 9).join("\n  ") : e}`);
     }
   }
   console.log(`dealers: ${passed} прошло, ${failed} упало`);
