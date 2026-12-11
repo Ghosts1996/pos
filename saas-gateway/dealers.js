@@ -107,6 +107,24 @@ function dealerTitle(p) {
   return p.name || "дилер";
 }
 
+/** Контакты дилера для владельцев его заведений — только те, что дилер сам указал. */
+function dealerContactOf(d) {
+  const c = (d && d.dealerClientContact) || {};
+  return c.phone || c.email ? { phone: c.phone || "", email: c.email || "" } : null;
+}
+function cleanClientContact(body) {
+  const rawPhone = String(body.phone || "").trim();
+  const digits = rawPhone.replace(/\D/g, "");
+  let phone = "";
+  if (digits) {
+    if (digits.length < 10 || digits.length > 15) throw Object.assign(new Error("Телефон — 10–15 цифр, например +7 900 123-45-67"), { status: 400 });
+    phone = rawPhone.replace(/[^\d+()\- ]/g, "").slice(0, 30);
+  }
+  const email = String(body.email || "").trim().toLowerCase().slice(0, 120);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw Object.assign(new Error("Проверьте почту"), { status: 400 });
+  return { phone, email };
+}
+
 function createDealers(deps) {
   const {
     store, db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireSuperAdmin,
@@ -167,7 +185,7 @@ function createDealers(deps) {
     const doc = (await ref.get()).data();
     // Точка сети своей подписки не имеет — платит сеть.
     if (!doc || (!chainId && doc.chainId)) return null;
-    await ref.set({ dealerId: client.partnerId, dealerName: dealerTitle(p), dealerAt: ts(now()) }, { merge: true });
+    await ref.set({ dealerId: client.partnerId, dealerName: dealerTitle(p), dealerContact: dealerContactOf(p), dealerAt: ts(now()) }, { merge: true });
     notify(client.partnerId, `🏪 Новое заведение клиента: «${doc.name || "заведение"}». Пробный период — бесплатно; продлить подписку можно в кабинете дилера.`).catch(() => {});
     return { dealerId: client.partnerId };
   }
@@ -362,6 +380,7 @@ function createDealers(deps) {
         name: dealer.name || "", title: dealerTitle(dealer), discountPct: Number(dealer.discountPct ?? DEFAULT_DISCOUNT),
         balance: round2(dealer.dealerBalance || 0), legal: dealer.dealerLegal || null, contractNumber: contractNumber(dealer),
         termsAcceptedAt: toMs(dealer.dealerTermsAcceptedAt) || null, termsEdition: DEALER_TERMS_EDITION, status: dealer.status,
+        clientContact: dealerContactOf(dealer),
       },
       targets, ops: ops.slice(0, 300), invoices: invoices.slice(0, 100), plans, refunds: refunds.slice(0, 50),
       summary: {
@@ -405,6 +424,18 @@ function createDealers(deps) {
         }
       }
       return sendJson(res, 200, { ok: true, legal });
+    }
+    if (action === "clientContacts") {
+      // Дилер сам решает, какие контакты увидят владельцы его заведений.
+      let c;
+      try { c = cleanClientContact(body); } catch (e) { throw err(e.status || 400, e.message); }
+      const val = c.phone || c.email ? { ...c, at: ts(now()) } : null;
+      await partnersCol().doc(dealer.id).set({ dealerClientContact: val }, { merge: true });
+      const show = val ? { phone: c.phone, email: c.email } : null;
+      for (const x of await targetsOf(dealer.id)) {
+        await db().collection(x.kind === "chain" ? "chains" : "tenants").doc(x.id).set({ dealerContact: show }, { merge: true }).catch(() => {});
+      }
+      return sendJson(res, 200, { ok: true, contact: show });
     }
     if (action === "quote") return sendJson(res, 200, await quote(dealer, body));
     if (action === "renew") {
@@ -718,13 +749,13 @@ function createDealers(deps) {
       if (!doc) throw err(404, "Заведение не найдено");
       if (action === "detach") {
         if (!doc.dealerId) return sendJson(res, 200, { ok: true });
-        await ref.set({ dealerId: admin.firestore.FieldValue.delete(), dealerName: admin.firestore.FieldValue.delete(), dealerAutoRenew: admin.firestore.FieldValue.delete(), dealerDetachedAt: ts(now()) }, { merge: true });
+        await ref.set({ dealerId: admin.firestore.FieldValue.delete(), dealerName: admin.firestore.FieldValue.delete(), dealerContact: admin.firestore.FieldValue.delete(), dealerAutoRenew: admin.firestore.FieldValue.delete(), dealerDetachedAt: ts(now()) }, { merge: true });
         notify(doc.dealerId, `↪️ «${doc.name || "заведение"}» перешло на прямую оплату ZalPOS и больше не числится за вами. Оплаченный срок сохранён.`).catch(() => {});
         return sendJson(res, 200, { ok: true });
       }
       const d = await dealerDoc(body.id);
       if (kind === "tenant" && doc.chainId) throw err(412, "Точка сети — привяжите всю сеть");
-      await ref.set({ dealerId: d.id, dealerName: dealerTitle(d), dealerAt: ts(now()) }, { merge: true });
+      await ref.set({ dealerId: d.id, dealerName: dealerTitle(d), dealerContact: dealerContactOf(d), dealerAt: ts(now()) }, { merge: true });
       return sendJson(res, 200, { ok: true });
     }
     throw err(400, "Неизвестное действие");
