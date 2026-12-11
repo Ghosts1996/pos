@@ -381,6 +381,8 @@ function createDealers(deps) {
     const active = () => { if (dealer.status !== "active") throw err(403, "Дилерская программа для вас приостановлена — обратитесь к администратору"); };
     const termsOk = () => { if (!dealer.dealerTermsAcceptedAt) throw err(412, "Сначала примите условия дилерской программы"); };
     if (action === "dashboard") return sendJson(res, 200, await dashboard(dealer));
+    // Инструкция для дилеров — только дилерам (в общей инструкции и на сайте её нет).
+    if (action === "guide") return sendJson(res, 200, { guide: require("./dealer-guide").DEALER_GUIDE });
     if (action === "acceptTerms") {
       if (body.accept !== true) throw err(400, "Отметьте, что принимаете условия");
       // Доказательство акцепта (простая электронная подпись): кто, когда, откуда.

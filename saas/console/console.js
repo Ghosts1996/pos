@@ -14615,6 +14615,30 @@ function dealerLegalForm(l = {}) {
     <p class="small muted" style="margin:10px 0 0">Реквизиты нужны для договора, счетов и актов. Хранятся на сервере в России.</p>`;
 }
 
+/** Инструкция дилера (статьи с сервера + живые сцены из guide-scenes.js). */
+function dealerGuideHtml(guide, scenes) {
+  const ui = (t) => (scenes && scenes.uiText ? scenes.uiText(t) : esc(t));
+  if (!guide.length) return '<div class="card"><p class="small muted" style="margin:0">Инструкция пока недоступна — обновите страницу.</p></div>';
+  return `<div class="guide">${guide.map((sec) => `
+    <section class="guide-section">
+      <h3 class="guide-section-title">${esc(sec.title)}</h3>
+      <div class="guide-list">${sec.items.map((it) => {
+        const scene = it.scene && scenes && scenes.hasScene(it.scene) ? it.scene : '';
+        return `<details class="guide-item dl-guide-item">
+          <summary><span class="guide-item-head"><span class="guide-item-title">${esc(it.title)}</span></span><span class="guide-toggle" aria-hidden="true"></span></summary>
+          <div class="guide-item-body${scene ? ' has-scene' : ''}${scene && scenes.isWideScene(scene) ? ' wide' : ''}">
+            <div class="guide-text">
+              ${it.intro ? `<p class="guide-lede">${ui(it.intro)}</p>` : ''}
+              <ol class="guide-steps">${(it.steps || []).map((st) => `<li>${ui(st)}</li>`).join('')}</ol>
+              ${(it.tips || []).map((t) => `<p class="guide-tip">${ui(t)}</p>`).join('')}
+            </div>
+            ${scene ? `<figure class="gx" data-scene="${esc(scene)}"></figure>` : ''}
+          </div>
+        </details>`;
+      }).join('')}</div>
+    </section>`).join('')}</div>`;
+}
+
 function screenDealer() {
   markScreen();
   screenEl().innerHTML = `<div class="brand">ZalPOS</div><div class="spinner"></div>`;
@@ -14622,6 +14646,27 @@ function screenDealer() {
   let pdash = null;
   let error = '';
   let tab = 'clients';
+  // Инструкция для дилеров — с сервера, только дилерам (на сайте её нет).
+  let dealerGuide = null;
+  let dealerGuideLoading = false;
+  const loadDealerGuide = async () => {
+    if (dealerGuide || dealerGuideLoading) return;
+    dealerGuideLoading = true;
+    try {
+      const [g] = await Promise.all([
+        callSaasGateway('dealer', { action: 'guide' }),
+        import('./guide-scenes.js').then((m) => { guideScenes = guideScenes || m; }).catch(() => null),
+        loadGuideCss(),
+      ]);
+      dealerGuide = g.data.guide || [];
+    } catch (e) {
+      dealerGuide = [];
+      toast(`Инструкция не загрузилась: ${e?.message || e}`);
+    } finally {
+      dealerGuideLoading = false;
+    }
+    if (tab === 'guide') draw();
+  };
 
   const load = async () => {
     try {
@@ -14736,6 +14781,7 @@ function screenDealer() {
       ['invoices', `Счета${d.invoices.some((x) => x.status === 'issued') ? ' · ждут оплаты' : ''}`],
       ['docs', 'Документы'],
       ['legal', needLegal ? 'Реквизиты · заполнить' : 'Реквизиты'],
+      ['guide', 'Инструкция'],
     ];
     const months = [...new Set([monthIso(Date.now()), ...d.ops.map((o) => monthIso(o.at))])].sort().reverse().slice(0, 12);
     const opLabel = (o) => ({
@@ -14796,6 +14842,7 @@ function screenDealer() {
             <button class="btn btn-ghost" id="f-dl-rec" style="width:auto">Скачать акт сверки</button></div>
         </div>`,
       legal: `<div class="card">${dealerLegalForm(dl.legal || {})}</div>`,
+      guide: dealerGuide ? dealerGuideHtml(dealerGuide, guideScenes) : '<div class="card"><div class="spinner"></div></div>',
     };
     renderKeepingInputs(screenEl(), shell(`
       ${stopped ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Дилерская программа для вас приостановлена: продление и пополнение недоступны. Вопросы — администратору ZalPOS.</p></div>' : ''}
@@ -14860,7 +14907,14 @@ function screenDealer() {
     const $$ = (id) => document.getElementById(id);
     if ($$('f-dl-signout')) $$('f-dl-signout').onclick = (e) => { e.preventDefault(); signOut(state.auth); };
     if ($$('f-dl-retry')) $$('f-dl-retry').onclick = () => { error = ''; load(); };
-    screenEl().querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { tab = b.dataset.dtab; draw(); }; });
+    screenEl().querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { tab = b.dataset.dtab; draw(); if (tab === 'guide') loadDealerGuide(); }; });
+    screenEl().querySelectorAll('.dl-guide-item').forEach((el) => {
+      el.addEventListener('toggle', () => {
+        const fig = el.querySelector('figure.gx');
+        if (!fig || !guideScenes) return;
+        if (el.open) guideScenes.mountScene(fig); else guideScenes.unmountScene(fig);
+      });
+    });
     screenEl().querySelectorAll('#f-dl-contract').forEach((b) => {
       b.onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'contract' }, 'Договор.docx'); toast('Договор скачан'); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
     });

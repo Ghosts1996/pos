@@ -335,6 +335,17 @@ test("договор заключается в кабинете: приняти�
   assert.match(txt, /не требует составления на бумаге/);
 });
 
+test("инструкция дилера — только дилерам", async () => {
+  const h = harness();
+  await setup(h);
+  const g = await h.dealer({ action: "guide" });
+  assert.ok(g.guide.length >= 4 && g.guide.every((sec) => sec.items.every((it) => it.title && it.steps.length)));
+  await assert.rejects(h.call(h.dealers.handle, { uid: "u_manager", body: { action: "guide" } }), /не подключены как дилер/);
+  await assert.rejects(h.call(h.dealers.handle, { uid: "owner1", body: { action: "guide" } }), /не подключены как дилер/);
+  const guideJs = require("fs").readFileSync(require("path").join(__dirname, "..", "saas", "console", "guide.js"), "utf8");
+  assert.ok(!/дилер/i.test(guideJs), "в общей инструкции (сайт) про дилеров нет");
+});
+
 test("дилеру не начисляется процент менеджера с оплат его клиентов", async () => {
   const store = createLocalDb({ admin });
   await store.collection("partners").doc("D1").set({ uid: "u_dealer", kind: "dealer", status: "active", percent: 20, months: 0 });
