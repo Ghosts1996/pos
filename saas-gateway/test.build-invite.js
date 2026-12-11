@@ -24,7 +24,7 @@ assert.throws(() => decodeInvite(enc, "другой секрет"), "чужой 
 assert.throws(() => decodeInvite(enc, ""), /BUILD_CALLBACK_SECRET/);
 assert.throws(() => decodeInvite("enc1:" + Buffer.from("x").toString("base64url"), secret), /повреждён/);
 assert.equal(encryptBuildInvite("AB12cd34", "", true), "AB12cd34", "без секрета (стенд) — как раньше");
-assert.equal(encryptBuildInvite("AB12cd34", secret), "AB12cd34", "пока сборка не умеет расшифровывать — код как раньше");
+assert.ok(encryptBuildInvite("AB12cd34", secret).startsWith("enc1:"), "по умолчанию код уходит в сборку шифром");
 assert.equal(decodeInvite("AB12cd34", secret), "AB12cd34", "старый сервер шлёт код как есть");
 // Скрипт сборки: код скрыт в логе, в GITHUB_OUTPUT — для шага сборки.
 const out = path.join(dir, "gh_out");

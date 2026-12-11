@@ -112,7 +112,7 @@ jobs:
           id_ok "$IN_JOB_KOLIBRI" || fail job_id_kolibri
           id_ok "$IN_JOB_WIN" || fail job_id_pos_windows
           [[ -z "$IN_SLUG" || "$IN_SLUG" =~ ^[a-z0-9-]{1,63}$ ]] || fail tenant_slug
-          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ ]] || fail invite_code
+          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ || "$IN_INVITE" =~ ^enc1:[A-Za-z0-9_-]{20,300}$ ]] || fail invite_code
           [[ -z "$IN_CHAIN" || "$IN_CHAIN" =~ ^[a-z0-9-]{1,63}$ ]] || fail chain_slug
 
       - name: Checkout
@@ -552,6 +552,17 @@ jobs:
       - name: Unit tests
         run: flutter test
 
+      # Код приглашения кассы приходит шифром (saas-gateway encryptBuildInvite):
+      # расшифровываем секретом и сразу скрываем в логе — логи публичного
+      # репозитория видят все. Разрешение владельца — 11.12.2026.
+      - name: Код приглашения кассы (скрыт в логе)
+        id: invite
+        if: matrix.app == 'pos'
+        env:
+          INVITE_IN: ${{ inputs.invite_code }}
+          INVITE_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
+        run: node .github/scripts/invite-decode.js
+
       - name: Build APK (release, SaaS mode)
         env:
           SAAS_FIREBASE_API_KEY: ${{ secrets.SAAS_FIREBASE_API_KEY }}
@@ -568,7 +579,7 @@ jobs:
           TENANT_SLUG: ${{ inputs.tenant_slug }}
           # Код приглашения нужен только кассе: гостевой APK раздаётся публично,
           # и код в нём открыл бы любому доступ кассы к данным заведения.
-          INVITE_CODE: ${{ matrix.app == 'pos' && inputs.invite_code || '' }}
+          INVITE_CODE: ${{ matrix.app == 'pos' && steps.invite.outputs.code || '' }}
           # Приложение гостя точки сети — общее на сеть: при запуске гость
           # выбирает заведение (kSaasPresetChainSlug).
           CHAIN_SLUG: ${{ matrix.app == 'kolibri' && inputs.chain_slug || '' }}
@@ -636,13 +647,17 @@ jobs:
           mv build/app/outputs/flutter-apk/app-release.apk "$OUT"
           echo "path=$OUT" >> "$GITHUB_OUTPUT"
 
+      # Только приложение гостя (его и так раздают публично). APK кассы в
+      # артефакты не кладём: у публичного репозитория их скачивает любой, а в
+      # кассе зашит код приглашения заведения. Касса — только на сервер.
       - name: Upload APK artifact (GitHub Actions run log)
+        if: matrix.app != 'pos'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_prefix }}-${{ steps.jobid.outputs.value }}
           path: ${{ steps.rename.outputs.path }}
 
-      # Артефакт Actions виден только тем, у кого доступ к репозиторию, поэтому
+      # Артефакты Actions у публичного репозитория видны всем, поэтому
       # сборку кладём на сервер платформы, а владелец скачивает её через
       # saas-gateway с проверкой прав (handleDownloadBuild).
       #
@@ -724,7 +739,7 @@ jobs:
           id_ok "$IN_JOB_KOLIBRI" || fail job_id_kolibri
           id_ok "$IN_JOB_WIN" || fail job_id_pos_windows
           [[ -z "$IN_SLUG" || "$IN_SLUG" =~ ^[a-z0-9-]{1,63}$ ]] || fail tenant_slug
-          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ ]] || fail invite_code
+          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ || "$IN_INVITE" =~ ^enc1:[A-Za-z0-9_-]{20,300}$ ]] || fail invite_code
           [[ -z "$IN_CHAIN" || "$IN_CHAIN" =~ ^[a-z0-9-]{1,63}$ ]] || fail chain_slug
 
       - name: Checkout
@@ -789,6 +804,14 @@ jobs:
         shell: bash
         run: flutter test
 
+      - name: Код приглашения кассы (скрыт в логе)
+        id: invite
+        shell: bash
+        env:
+          INVITE_IN: ${{ inputs.invite_code }}
+          INVITE_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
+        run: node .github/scripts/invite-decode.js
+
       - name: Build Windows (release, SaaS mode)
         shell: bash
         env:
@@ -799,7 +822,7 @@ jobs:
           # shell-команды (workflow_dispatch technically можно дёрнуть и не
           # только через createBuildJob).
           TENANT_SLUG: ${{ inputs.tenant_slug }}
-          INVITE_CODE: ${{ inputs.invite_code }}
+          INVITE_CODE: ${{ steps.invite.outputs.code }}
           # CMakeLists Firebase C++ SDK требует cmake_minimum_required < 3.5, а
           # CMake 4.x на windows-latest считает это ошибкой.
           # CMAKE_POLICY_VERSION_MINIMUM — обходной путь из текста самой
@@ -934,7 +957,9 @@ jobs:
           Write-Host ("Установщик: {0} ({1:N1} МБ)" -f $setup, ((Get-Item $setup).Length / 1MB))
           echo "path=$setup" >> $env:GITHUB_OUTPUT
 
+      # Касса Windows — только на сервер (в ней код приглашения заведения).
       - name: Upload Windows build artifact (GitHub Actions run log)
+        if: false
         uses: actions/upload-artifact@v4
         with:
           name: zalpos-kassa-windows-${{ inputs.job_id_pos_windows }}

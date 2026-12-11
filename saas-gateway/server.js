@@ -1735,7 +1735,7 @@ async function handleSetBillingEventTest(req, res) {
 
 // Включается тем же коммитом, что и расшифровка в saas-on-demand-build.yml
 // (правка workflow — с разрешения владельца): без неё сборка не примет шифр.
-const BUILD_INVITE_ENCRYPTED = false;
+const BUILD_INVITE_ENCRYPTED = true;
 
 /** «enc1:» + base64url(iv|tag|шифр), AES-256-GCM, ключ — из BUILD_CALLBACK_SECRET. */
 function encryptBuildInvite(code, secret = process.env.BUILD_CALLBACK_SECRET || "", on = BUILD_INVITE_ENCRYPTED) {
