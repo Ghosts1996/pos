@@ -1733,6 +1733,20 @@ async function handleSetBillingEventTest(req, res) {
 
 // ----------------------------------------------------- createBuildJob
 
+// Включается тем же коммитом, что и расшифровка в saas-on-demand-build.yml
+// (правка workflow — с разрешения владельца): без неё сборка не примет шифр.
+const BUILD_INVITE_ENCRYPTED = false;
+
+/** «enc1:» + base64url(iv|tag|шифр), AES-256-GCM, ключ — из BUILD_CALLBACK_SECRET. */
+function encryptBuildInvite(code, secret = process.env.BUILD_CALLBACK_SECRET || "", on = BUILD_INVITE_ENCRYPTED) {
+  if (!secret || !on) return code; // без секрета (стенд) или до правки сборки — как раньше
+  const key = crypto.createHash("sha256").update(`zalpos-invite|${secret}`).digest();
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ct = Buffer.concat([c.update(String(code), "utf8"), c.final()]);
+  return `enc1:${Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64url")}`;
+}
+
 async function githubDispatchBuild({ tenantId, jobIdPos, jobIdKolibri, jobIdPosWindows, appLabel, logoUrl, tenantSlug, inviteCode, chainSlug }) {
   const token = process.env.GITHUB_PAT;
   if (!token) throw new Error("GITHUB_PAT не настроен на сервере");
@@ -1746,7 +1760,11 @@ async function githubDispatchBuild({ tenantId, jobIdPos, jobIdKolibri, jobIdPosW
   if (jobIdKolibri) inputs.job_id_kolibri = jobIdKolibri;
   if (logoUrl) inputs.logo_url = logoUrl;
   if (tenantSlug) inputs.tenant_slug = tenantSlug;
-  if (inviteCode) inputs.invite_code = inviteCode;
+  // Код приглашения — шифром: параметры запуска и логи публичного репозитория
+  // видят все, а код открывает подключение кассы к заведению. Сборка
+  // расшифровывает его тем же BUILD_CALLBACK_SECRET и скрывает в логе
+  // (.github/scripts/invite-decode.js).
+  if (inviteCode) inputs.invite_code = encryptBuildInvite(inviteCode);
   if (chainSlug) inputs.chain_slug = chainSlug;
   const dispatch = (withInputs) => fetch(
     `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/actions/workflows/${GITHUB_SAAS_WORKFLOW}/dispatches`,
@@ -12230,4 +12248,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
+Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
