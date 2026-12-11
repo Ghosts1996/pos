@@ -281,7 +281,7 @@ ${body}
     <a class="foot-home" href="/">← На главную</a>
   </div>
   <nav class="foot-cols" aria-label="Разделы сайта">
-    <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
+    <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/analogi/">Аналог кассы</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
     ${landingLinks() ? `<div><div class="foot-h">Для кого</div>${landingLinks()}</div>` : ''}
     <div><div class="foot-h">Документы</div><a href="/#/legal/offer">Оферта</a><a href="/#/legal/payment">Оплата и возврат</a><a href="/#/legal/privacy">Конфиденциальность</a><a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
     <div><div class="foot-h">Доверие</div><span>Персональные данные первично записываются на сервер в России (152-ФЗ)</span><span>Реквизиты исполнителя — в оферте, раздел 14</span></div>
@@ -478,6 +478,10 @@ function lastmodKeeper(out, today) {
 
 function buildHelpPages({ out, today, plans }) {
   const urls = [];
+  // Опубликованные сравнения с другими системами — для страницы «Аналоги»
+  // и файлов для ИИ-поисковиков (будущие посты не показываем).
+  const comparisons = readPosts().filter((p) => p.date <= today && /^(zalpos-vs-|alternativa-|sravnenie-)/.test(p.slug))
+    .sort((a, b) => a.slug.localeCompare(b.slug)).map((p) => ({ title: p.title, href: `/blog/${p.slug}/` }));
   const keep = lastmodKeeper(out, today);
   // Страница и её адрес в карте сайта: дата — по содержимому.
   const page = (dir, rel, url, html, priority) => {
@@ -701,6 +705,7 @@ ${faqL.map(([q, ans]) => `    <h3>${uiText(q)}</h3>\n    <p>${uiText(ans)}</p>`)
   <div class="content">
 <p class="lead">${uiText(l.lead)}</p>
 ${(l.parts || []).map(([h, items]) => `<h2>${uiText(h)}</h2>\n${moreBlocks(items)}`).join('\n')}
+${l.comparisons && comparisons.length ? `<h2>${uiText(l.comparisons)}</h2>\n<ul>${comparisons.map((c) => `<li><a href="${c.href}">${typo(esc(c.title))}</a></li>`).join('')}</ul>` : ''}
 ${faqL.length ? `<h2>Частые вопросы</h2>\n${faqL.map(([q, ans]) => `<h3>${uiText(q)}</h3>\n<p>${uiText(ans)}</p>`).join('\n')}` : ''}
   </div>
 </article>
@@ -848,6 +853,7 @@ ${guide.map((sec) => `<h2>${esc(sec.title)}</h2>
     faq,
     today,
     integrationPages: integrations,
+    comparisons,
   });
   fs.writeFileSync(path.join(out, 'llms.txt'), llmsTxt(facts));
   fs.writeFileSync(path.join(out, 'llms-full.txt'), llmsFullTxt(facts));
