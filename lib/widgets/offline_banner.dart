@@ -16,6 +16,7 @@ class OfflineBanner extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([
           NetStatus.online,
+          NetStatus.serverOnly,
           FiscalQueue.pending,
           if (AppDb.engine != null) AppDb.engine!.unsent,
           if (AppDb.engine != null) AppDb.engine!.lastRejected,
@@ -27,7 +28,14 @@ class OfflineBanner extends StatelessWidget {
           final rejected = AppDb.engine?.lastRejected.value;
           if (rejected != null) return _RejectedBar(rejected);
           final String? text;
-          if (!online) {
+          if (!online && NetStatus.serverOnly.value) {
+            // Интернет есть, сервер ZalPOS не отвечает — обычно зарубежный VPN.
+            text = 'Нет связи с сервером ZalPOS — интернет есть. Если включён VPN, выключите его '
+                'или добавьте zalpos.ru в исключения VPN. Касса работает: заказы и оплаты сохранены '
+                'и отправятся сами.'
+                '${unsent > 0 ? ' Ждут отправки: $unsent.' : ''}'
+                '${receipts > 0 ? ' Чеков ждут кассу: $receipts.' : ''}';
+          } else if (!online) {
             text = 'Нет интернета — касса работает. Заказы и оплаты сохранены на устройстве '
                 'и отправятся сами, когда связь вернётся.'
                 '${unsent > 0 ? ' Ждут отправки: $unsent.' : ''}'
