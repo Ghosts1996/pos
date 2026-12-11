@@ -4378,7 +4378,9 @@ function watchMemberships() {
       try {
         const cSnap = await getDoc(doc(state.db, 'chains', chainId));
         const chainName = cSnap.exists() ? cSnap.data().name : chainId;
-        list.filter((t) => t.chainId === chainId).forEach((t) => { t.chainName = chainName; });
+        // Сеть дилера — «Оплату» ведёт дилер (dealers.js).
+        const chainDealer = cSnap.exists() ? cSnap.data().dealerName || (cSnap.data().dealerId ? 'ваш дилер' : '') : '';
+        list.filter((t) => t.chainId === chainId).forEach((t) => { t.chainName = chainName; t.chainDealer = chainDealer; });
       } catch (_) {
         list.filter((t) => t.chainId === chainId).forEach((t) => { t.chainName = chainId; });
       }
@@ -8972,9 +8974,21 @@ function watchDashboardData(tenantId) {
       </div>
     `;
 
+    // Подписку оплачивает дилер (своё заведение или сеть) — кнопок оплаты нет.
+    const dealerOf = () => {
+      if (tenant?.chainId) return (state.tenants.find((t) => t.chainId === tenant.chainId) || {}).chainDealer || '';
+      return tenant?.dealerName || (tenant?.dealerId ? 'ваш дилер' : '');
+    };
+    const dealerBillingCard = () => `
+      <div class="card">
+        <div class="pt-kicker">Подписку оплачивает дилер</div>
+        <p class="small" style="margin:6px 0 0">Ваше заведение подключено через дилера ZalPOS <b>${esc(dealerOf())}</b>. Продлевает подписку он — по договору с вами. Вопросы об оплате — к дилеру.</p>
+        <p class="small muted" style="margin:8px 0 0">Хотите платить ZalPOS напрямую — напишите в поддержку: переведём без потери оплаченных дней.</p>
+      </div>`;
     const billingHtml = () => `
       ${dangerBannerHtml}
       <h2>Оплата</h2>
+      ${dealerOf() ? dealerBillingCard() : ''}
       <div class="card">
         <div class="small muted">Тариф: ${esc(planName(plans, subscription?.planId) || subscription?.planId || '—')}</div>
         <div class="small muted">Статус: ${esc(SUB_STATUS_LABELS[subscription?.status] || subscription?.status || '—')}</div>
@@ -9029,7 +9043,7 @@ function watchDashboardData(tenantId) {
       </div>
     `;
 
-    const plansHtml = () => `
+    const plansHtml = () => dealerOf() ? `<h2>Тарифы</h2>${dealerBillingCard()}` : `
       <h2>Тарифы</h2>
       ${tenant.chainId ? `
         <p class="small muted" style="margin-top:-4px">Цена — за первую точку сети, каждая следующая — по своей
@@ -14124,6 +14138,8 @@ const PARTNER_INVITE_STATUS = {
 };
 
 function screenPartner() {
+  // Дилер — свой кабинет (баланс, продление заведениям, счета).
+  if (state.partner && state.partner.kind === 'dealer') return screenDealer();
   markScreen();
   screenEl().innerHTML = `<div class="brand">ZalPOS</div><div class="spinner"></div>`;
   let data = null;
@@ -14555,6 +14571,361 @@ function screenPartner() {
   load();
 }
 
+// ---------------------------------------------------------------- кабинет дилера
+//
+// Дилер — партнёр с kind: "dealer" (saas-gateway/dealers.js): продаёт доступ к
+// ZalPOS заведениям от своего имени и продлевает им подписку со своего
+// баланса по оптовой цене. Кабинет — тот же адрес #/partner.
+const DEALER_PERIODS = [['monthly', '1 месяц'], ['semiannual', '6 месяцев'], ['yearly', '12 месяцев']];
+const DEALER_STATUS = {
+  active: ['оплачено', 'ok'], trial: ['пробный период', 'wait'], expired: ['закончилась', 'bad'],
+  past_due: ['закончилась', 'bad'], cancelled: ['отключена', 'off'],
+};
+
+function dealerLegalForm(l = {}) {
+  const v = (k) => esc(l[k] || '');
+  const ooo = l.type === 'ooo';
+  return `
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <label class="row small"><input type="radio" name="f-dl-type" value="ip"${ooo ? '' : ' checked'}> <span>ИП</span></label>
+      <label class="row small"><input type="radio" name="f-dl-type" value="ooo"${ooo ? ' checked' : ''}> <span>Организация (ООО)</span></label>
+    </div>
+    <label class="field"><span id="f-dl-name-l">${ooo ? 'Название организации' : 'ФИО предпринимателя'}</span><input id="f-dl-name" maxlength="160" value="${v('name')}"></label>
+    <div class="dl-grid">
+      <label class="field"><span>ИНН</span><input id="f-dl-inn" inputmode="numeric" maxlength="12" value="${v('inn')}"></label>
+      <label class="field"><span id="f-dl-ogrn-l">${ooo ? 'ОГРН' : 'ОГРНИП'}</span><input id="f-dl-ogrn" inputmode="numeric" maxlength="15" value="${v('ogrn')}"></label>
+      <label class="field dl-ooo"${ooo ? '' : ' hidden'}><span>КПП</span><input id="f-dl-kpp" inputmode="numeric" maxlength="9" value="${v('kpp')}"></label>
+      <label class="field dl-ooo"${ooo ? '' : ' hidden'}><span>Кто подписывает (должность, ФИО)</span><input id="f-dl-signer" maxlength="120" value="${v('signer')}" placeholder="генерального директора Иванова И. И."></label>
+    </div>
+    <label class="field"><span>Адрес</span><input id="f-dl-address" maxlength="240" value="${v('address')}"></label>
+    <div class="dl-grid">
+      <label class="field"><span>Расчётный счёт</span><input id="f-dl-account" inputmode="numeric" maxlength="20" value="${v('account')}"></label>
+      <label class="field"><span>Банк</span><input id="f-dl-bank" maxlength="120" value="${v('bank')}"></label>
+      <label class="field"><span>БИК</span><input id="f-dl-bik" inputmode="numeric" maxlength="9" value="${v('bik')}"></label>
+      <label class="field"><span>Корр. счёт</span><input id="f-dl-corr" inputmode="numeric" maxlength="20" value="${v('corrAccount')}"></label>
+      <label class="field"><span>Почта для документов</span><input id="f-dl-email" type="email" maxlength="120" value="${v('email')}"></label>
+      <label class="field"><span>Телефон</span><input id="f-dl-phone" type="tel" maxlength="30" value="${v('phone')}"></label>
+    </div>
+    <button class="btn btn-primary" id="f-dl-legal-save" style="width:auto">Сохранить реквизиты</button>
+    <p class="small muted" style="margin:10px 0 0">Реквизиты нужны для договора, счетов и актов. Хранятся на сервере в России.</p>`;
+}
+
+function screenDealer() {
+  markScreen();
+  screenEl().innerHTML = `<div class="brand">ZalPOS</div><div class="spinner"></div>`;
+  let d = null;
+  let pdash = null;
+  let error = '';
+  let tab = 'clients';
+
+  const load = async () => {
+    try {
+      const [a, b] = await Promise.all([callSaasGateway('dealer', { action: 'dashboard' }), callSaasGateway('partnerDashboard', {})]);
+      d = a.data;
+      pdash = b.data;
+      error = '';
+    } catch (e) {
+      error = e?.message || String(e);
+    }
+    draw();
+  };
+
+  const shell = (inner) => `
+    <header class="pt-top">
+      <div class="pt-brand"><span class="pt-mark">◆</span> ZalPOS <span class="pt-brand-sub">для дилеров</span></div>
+      <div class="pt-top-right">
+        ${state.tenants.length ? '<a href="#/" class="pt-top-link">Кабинет заведения</a>' : ''}
+        <button type="button" class="btn btn-ghost pt-out" id="f-dl-signout">${navIconHtml('logout')}<span>Выйти</span></button>
+      </div>
+    </header>
+    ${inner}
+    <footer class="site-footer pt-site-foot">${siteFooterHtml({ top: `<span class="small muted">${d ? esc(d.dealer.termsEdition) : ''}</span>` })}</footer>`;
+
+  const empty = (t) => `<p class="small muted pt-empty-text">${t}</p>`;
+  const monthIso = (ms) => { const x = new Date(ms); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; };
+  const monthLabel = (m) => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }); };
+
+  const draw = () => {
+    if (location.hash !== '#/partner' && state.tenants.length) return;
+    screenEl().classList.add('partner-page');
+    if (error && !d) {
+      screenEl().innerHTML = shell(`<div class="card pt-empty"><p class="small" style="margin:0">${esc(error)}</p>
+        <button class="btn btn-ghost" id="f-dl-retry" style="width:auto;margin-top:12px">Обновить</button></div>`);
+      return bind();
+    }
+    if (!d) return;
+    const dl = d.dealer;
+    const s = d.summary;
+    const stopped = dl.status !== 'active';
+    if (!dl.termsAcceptedAt) {
+      screenEl().innerHTML = shell(`
+        <div class="card pt-terms">
+          <div class="pt-kicker">Шаг 1 из 2</div>
+          <h2 class="pt-h">Условия дилерской программы</h2>
+          <p class="small">Вы продаёте доступ к ZalPOS заведениям <b>от своего имени и по своей цене</b>, а подписку клиентам продлеваете со своего баланса со скидкой <b>${esc(String(dl.discountPct))}%</b> от цен на сайте.</p>
+          <ul class="pt-list small">
+            <li>Это сублицензионный договор (ст. 1238 ГК РФ): вы — ИП или организация, самозанятым перепродажа запрещена (422-ФЗ).</li>
+            <li>Баланс пополняется переводом по счёту из кабинета; чек из «Мой налог» — с вашим ИНН.</li>
+            <li>Данных гостей и владельцев вы не видите — только название заведения, тариф и срок.</li>
+            <li>Не продлили подписку — касса клиента блокируется по общим правилам, данные хранятся 10 дней. Клиент может перейти на прямую оплату ZalPOS.</li>
+            <li>Не обещайте клиентам функций, которых нет в тарифах ZalPOS.</li>
+          </ul>
+          <p class="small"><button type="button" class="pt-link-renew" id="f-dl-contract" style="margin:0">Скачать договор (Word)</button> · ${esc(dl.termsEdition)}</p>
+          <label class="row small pt-check"><input type="checkbox" id="f-dl-terms"> <span>Принимаю условия дилерской программы ZalPOS</span></label>
+          <button class="btn btn-primary" id="f-dl-accept">Начать работу</button>
+        </div>`);
+      return bind();
+    }
+    const needLegal = !dl.legal || !dl.legal.inn;
+    const hero = `
+      <div class="card venue-card pt-hero">
+        <div class="venue-kicker">Баланс</div>
+        <div class="pt-hero-sum">${fmtMoney(dl.balance)}</div>
+        <div class="pt-hero-sub">${[
+          `ваша скидка ${dl.discountPct}% от цен сайта`,
+          s.spentMonth ? `в этом месяце списано ${fmtMoney(s.spentMonth)}` : '',
+          s.need30 ? `автопродления за 30 дней: ${fmtMoney(s.need30)}` : '',
+        ].filter(Boolean).join(' · ')}</div>
+        ${s.shortfall > 0 ? `<div class="pt-hero-note" style="color:var(--warning);margin-top:10px">На автопродления в ближайшие 30 дней не хватает ${fmtMoney(s.shortfall)} — пополните баланс.</div>` : ''}
+        <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:14px">
+          <button type="button" class="btn pt-pay-btn" id="f-dl-topup"${stopped ? ' disabled' : ''}>Пополнить баланс</button>
+        </div>
+        <div class="venue-chips">
+          <span class="venue-chip ${stopped ? 'bad' : ''}"><i></i>${stopped ? 'Приостановлено' : 'Активно'}</span>
+          <span class="venue-chip">Договор ${esc(dl.contractNumber)}</span>
+          ${dl.legal && dl.legal.name ? `<span class="venue-chip">${esc(dl.legal.type === 'ooo' ? dl.legal.name : `ИП ${dl.legal.name}`)}</span>` : ''}
+        </div>
+      </div>`;
+    const stat = (icon, value, label) => `
+      <div class="card live-stat"><div class="live-stat-head">${navIconHtml(icon)}</div>
+        <div class="live-stat-value">${value}</div><div class="live-stat-label">${label}</div></div>`;
+    const stats = `
+      <div class="live-stats-grid">
+        ${stat('users', s.clients, 'Заведений')}
+        ${stat('card', s.active, 'Оплачено')}
+        ${stat('bell', s.trial, 'Пробный период')}
+        ${stat('gem', s.soon + s.expired, 'Кончается или закончилась')}
+      </div>`;
+    const link = pdash && pdash.partner ? pdash.partner.link : '';
+    const linkCard = `
+      <div class="card pt-link">
+        <div class="pt-link-head"><div><div class="pt-kicker">Ссылка для ваших клиентов</div>
+          <div class="small muted">Заведение, зарегистрированное по ней (30 дней после перехода) или по приглашению, становится вашим: подписку ему продлеваете вы.</div></div></div>
+        <div class="pt-link-row">
+          <input id="f-dl-link" readonly value="${esc(link)}" aria-label="Ссылка">
+          <button class="btn btn-primary" id="f-dl-copy">Скопировать</button>
+        </div>
+      </div>`;
+    const statusChip = (x) => {
+      const soon = x.paidUntil && x.paidUntil - Date.now() < 7 * 864e5 && x.paidUntil > Date.now();
+      const [label, tone] = DEALER_STATUS[x.status] || [x.status, 'off'];
+      return `<span class="pt-badge ${soon && tone === 'ok' ? 'wait' : tone}">${soon && tone === 'ok' ? 'скоро кончится' : label}</span>`;
+    };
+    const tabs = [
+      ['clients', `Заведения${d.targets.length ? ` · ${d.targets.length}` : ''}`],
+      ['invite', 'Пригласить'],
+      ['ops', 'Операции'],
+      ['invoices', `Счета${d.invoices.some((x) => x.status === 'issued') ? ' · ждут оплаты' : ''}`],
+      ['docs', 'Документы'],
+      ['legal', needLegal ? 'Реквизиты · заполнить' : 'Реквизиты'],
+    ];
+    const months = [...new Set([monthIso(Date.now()), ...d.ops.map((o) => monthIso(o.at))])].sort().reverse().slice(0, 12);
+    const opLabel = (o) => ({
+      topup: `Пополнение${o.invoiceNumber ? ` по счёту ${esc(o.invoiceNumber)}` : ''}`,
+      charge: `${o.auto ? 'Автопродление' : 'Продление'}: ${esc(o.target ? o.target.name : '')} — ${esc(o.planName)}, ${esc((DEALER_PERIODS.find((p) => p[0] === o.billingPeriod) || [])[1] || '')}`,
+      refund: `Возврат на баланс: ${esc(o.target ? o.target.name : '')}${o.note ? ` — ${esc(o.note)}` : ''}`,
+      adjust: `Корректировка: ${esc(o.note)}`,
+    }[o.type] || esc(o.type));
+    const panels = {
+      clients: `<div class="card pt-rows">${d.targets.length ? d.targets.map((x) => `
+          <div class="pt-row dl-client">
+            <div class="pt-row-main"><b>${esc(x.name)}</b>
+              <span class="small muted">${x.kind === 'chain' ? `сеть · ${x.points} ${plural(x.points, 'точка', 'точки', 'точек')} · ` : ''}${x.planName ? `${esc(x.planName)} · ` : ''}${x.status === 'trial' ? 'пробный до' : 'оплачено до'} ${fmtDay(x.paidUntil)}${x.autoRenew.on ? ' · автопродление включено' : ''}</span></div>
+            <div class="pt-row-side">${statusChip(x)}
+              <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">
+                <button type="button" class="btn btn-primary dl-renew" data-kind="${x.kind}" data-id="${esc(x.id)}" style="width:auto"${stopped ? ' disabled' : ''}>Продлить</button>
+                <button type="button" class="btn btn-ghost dl-auto" data-kind="${x.kind}" data-id="${esc(x.id)}" style="width:auto">${x.autoRenew.on ? 'Автопродление ✓' : 'Автопродление'}</button>
+              </div></div>
+          </div>`).join('') : empty('Пока нет заведений. Отправьте клиенту ссылку или приглашение — после регистрации заведение появится здесь, пробный период бесплатный.')}</div>`,
+      invite: `
+        <div class="card">
+          <label class="field"><span>Почта владельца заведения</span><input id="f-dl-email-inv" type="email" autocomplete="off"></label>
+          <label class="field"><span>Название заведения (необязательно)</span><input id="f-dl-venue" maxlength="80"></label>
+          <label class="row small pt-check"><input type="checkbox" id="f-dl-consent"> <span>Владелец этой почты согласился получить письмо-приглашение</span></label>
+          <button class="btn btn-primary" id="f-dl-invite"${stopped ? ' disabled' : ''}>Отправить приглашение</button>
+          <p class="small muted" style="margin:12px 0 0">Письмо придёт от ZalPOS с вашим именем и кнопкой регистрации, действует 30 дней.</p>
+        </div>`,
+      ops: `<div class="card pt-rows">${d.ops.length ? d.ops.slice(0, 200).map((o) => `
+          <div class="pt-row"><div class="pt-row-main"><b>${opLabel(o)}</b>
+              <span class="small muted">${new Date(o.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${o.retail ? ` · по сайту ${fmtMoney(o.retail)}, скидка ${o.discountPct}%` : ''}</span></div>
+            <div class="pt-row-side"><b style="color:${o.amount < 0 ? 'inherit' : 'var(--success)'}">${o.amount > 0 ? '+' : ''}${fmtMoney(o.amount)}</b><span class="small muted">остаток ${fmtMoney(o.balanceAfter)}</span></div></div>`).join('')
+        : empty('Операций пока нет. Пополните баланс — и продлевайте подписку своим заведениям.')}</div>`,
+      invoices: `<div class="card pt-rows">${d.invoices.length ? d.invoices.map((x) => `
+          <div class="pt-row"><div class="pt-row-main"><b>Счёт ${esc(x.number)} · ${fmtMoney(x.amount)}</b>
+              <span class="small muted">от ${fmtDay(x.createdAt)}${x.paidAt ? ` · оплачен ${fmtDay(x.paidAt)}` : ''}${x.receiptUrl ? ` · <a href="${esc(x.receiptUrl)}" target="_blank" rel="noopener">чек</a>` : ''}</span></div>
+            <div class="pt-row-side"><span class="pt-badge ${{ issued: 'wait', paid: 'ok', cancelled: 'off' }[x.status] || 'off'}">${{ issued: 'ждёт оплаты', paid: 'оплачен', cancelled: 'отменён' }[x.status] || x.status}</span>
+              <div class="row" style="gap:6px"><button type="button" class="pt-link-renew dl-inv-dl" data-id="${esc(x.id)}" data-n="${esc(x.number)}" style="margin:0">Скачать</button>
+              ${x.status === 'issued' ? `<button type="button" class="pt-link-renew dl-inv-cancel" data-id="${esc(x.id)}" style="margin:0">Отменить</button>` : ''}</div></div></div>`).join('')
+        : empty('Счетов пока нет — нажмите «Пополнить баланс» вверху.')}</div>`,
+      docs: `
+        <div class="card">
+          <div class="pt-kicker">Договор</div>
+          <p class="small muted" style="margin:6px 0 10px">Сублицензионный (дилерский) договор № ${esc(dl.contractNumber)} с вашими реквизитами — распечатайте, подпишите и пришлите скан в поддержку.</p>
+          <button class="btn btn-ghost" id="f-dl-contract" style="width:auto">Скачать договор</button>
+        </div>
+        <div class="card">
+          <div class="pt-kicker">Акт за месяц</div>
+          <p class="small muted" style="margin:6px 0 10px">Все продления подписки за месяц с розничной ценой и вашей ценой.</p>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><select id="f-dl-month" style="width:auto;margin:0">${months.map((m) => `<option value="${m}">${esc(monthLabel(m))}</option>`).join('')}</select>
+            <button class="btn btn-ghost" id="f-dl-act" style="width:auto">Скачать акт</button></div>
+        </div>`,
+      legal: `<div class="card">${dealerLegalForm(dl.legal || {})}</div>`,
+    };
+    renderKeepingInputs(screenEl(), shell(`
+      ${stopped ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Дилерская программа для вас приостановлена: продление и пополнение недоступны. Вопросы — администратору ZalPOS.</p></div>' : ''}
+      ${needLegal ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Заполните реквизиты — без них не выставить счёт на пополнение и не собрать договор. Вкладка «Реквизиты».</p></div>' : ''}
+      ${hero}
+      ${stats}
+      ${linkCard}
+      <div class="pt-tabs" role="tablist">${tabs.map(([id, label]) => `<button type="button" role="tab" class="pt-tab${tab === id ? ' active' : ''}" data-dtab="${id}" aria-selected="${tab === id}">${label}</button>`).join('')}</div>
+      <div class="pt-panel">${panels[tab]}</div>
+    `));
+    bind();
+  };
+
+  // Окно продления / автопродления: тариф и период, цена пересчитывается.
+  const renewDialog = async (kind, id, auto) => {
+    const x = d.targets.find((t) => t.kind === kind && t.id === id);
+    if (!x) return;
+    const plans = d.plans.filter((p) => !!p.isChainPlan === (kind === 'chain'));
+    const curPlan = (auto ? x.autoRenew.planId : x.planId) || (plans[0] && plans[0].id) || '';
+    const curPer = (auto ? x.autoRenew.billingPeriod : x.billingPeriod) || 'monthly';
+    const html = `
+      <label class="zd-field"><span class="zd-label">Тариф</span><select id="dl-q-plan">${plans.map((p) => `<option value="${esc(p.id)}"${p.id === curPlan ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="zd-field"><span class="zd-label">Период</span><select id="dl-q-per">${DEALER_PERIODS.map(([v, l]) => `<option value="${v}"${v === curPer ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="small" id="dl-q-out" style="margin:10px 0 0">Считаем цену…</p>
+      ${auto && x.autoRenew.on ? '<label class="row small" style="margin-top:10px"><input type="checkbox" id="dl-q-off"> <span>Выключить автопродление</span></label>' : ''}`;
+    const quote = async () => {
+      const out = document.getElementById('dl-q-out');
+      if (!out) return;
+      out.textContent = 'Считаем цену…';
+      try {
+        const q = (await callSaasGateway('dealer', { action: 'quote', kind, id, planId: document.getElementById('dl-q-plan').value, billingPeriod: document.getElementById('dl-q-per').value })).data;
+        out.innerHTML = `По сайту: <s>${fmtMoney(q.retail)}</s> · ваша цена: <b>${fmtMoney(q.price)}</b> (скидка ${q.discountPct}%)${q.locationCount > 1 ? ` · точек: ${q.locationCount}` : ''}<br><span class="muted">На балансе ${fmtMoney(d.dealer.balance)}${!auto && q.price > d.dealer.balance ? ' — не хватает, пополните баланс' : ''}</span>`;
+      } catch (e) {
+        out.textContent = e?.message || String(e);
+      }
+    };
+    setTimeout(() => {
+      quote();
+      document.getElementById('dl-q-plan')?.addEventListener('change', quote);
+      document.getElementById('dl-q-per')?.addEventListener('change', quote);
+    }, 30);
+    const ok = await uiDialog({
+      title: auto ? `Автопродление · ${x.name}` : `Продлить · ${x.name}`,
+      text: auto ? 'За 2 дня до конца срока подписка продлится сама — с вашего баланса по вашей цене. Не хватит баланса — напомним в боте.' : 'Сумма спишется с баланса, срок продлится сразу.',
+      html, ok: auto ? 'Сохранить' : 'Продлить',
+      onOk: async () => {
+        const planId = document.getElementById('dl-q-plan').value;
+        const billingPeriod = document.getElementById('dl-q-per').value;
+        if (auto) {
+          const off = document.getElementById('dl-q-off')?.checked;
+          await callSaasGateway('dealer', { action: 'autoRenew', kind, id, on: !off, planId, billingPeriod });
+        } else {
+          await callSaasGateway('dealer', { action: 'renew', kind, id, planId, billingPeriod });
+        }
+        return null;
+      },
+    });
+    if (ok) { toast(auto ? 'Автопродление сохранено' : 'Подписка продлена'); await load(); }
+  };
+
+  const bind = () => {
+    const $$ = (id) => document.getElementById(id);
+    if ($$('f-dl-signout')) $$('f-dl-signout').onclick = (e) => { e.preventDefault(); signOut(state.auth); };
+    if ($$('f-dl-retry')) $$('f-dl-retry').onclick = () => { error = ''; load(); };
+    screenEl().querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { tab = b.dataset.dtab; draw(); }; });
+    screenEl().querySelectorAll('#f-dl-contract').forEach((b) => {
+      b.onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'contract' }, 'Договор.docx'); toast('Договор скачан'); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
+    });
+    if ($$('f-dl-accept')) {
+      $$('f-dl-accept').onclick = async () => {
+        if (!$$('f-dl-terms').checked) { toast('Отметьте, что принимаете условия'); return; }
+        try { await callSaasGateway('dealer', { action: 'acceptTerms', accept: true }); tab = 'legal'; await load(); } catch (e) { toast(`Не получилось: ${e?.message || e}`); }
+      };
+    }
+    if ($$('f-dl-copy')) $$('f-dl-copy').onclick = () => copyToClipboard($$('f-dl-link').value);
+    if ($$('f-dl-topup')) {
+      $$('f-dl-topup').onclick = async () => {
+        if (!d.dealer.legal || !d.dealer.legal.inn) { tab = 'legal'; draw(); toast('Сначала заполните реквизиты'); return; }
+        const v = await uiPrompt(`Сумма пополнения, ₽ (от ${d.summary.minTopup.toLocaleString('ru-RU')})`, String(Math.max(d.summary.minTopup, Math.ceil(d.summary.shortfall || 0))), { title: 'Пополнить баланс', ok: 'Выставить счёт', type: 'number' });
+        if (v == null) return;
+        try {
+          const r = (await callSaasGateway('dealer', { action: 'topup', amount: Number(String(v).replace(/\s/g, '').replace(',', '.')) })).data;
+          await downloadFromGateway('dealerDoc', { doc: 'invoice', id: r.id }, `Счёт_${r.number}.docx`).catch(() => {});
+          toast(`Счёт ${r.number} выставлен — оплатите переводом, баланс пополнится после поступления`);
+          tab = 'invoices';
+          await load();
+        } catch (e) { toast(`Не получилось: ${e?.message || e}`); }
+      };
+    }
+    screenEl().querySelectorAll('.dl-renew').forEach((b) => { b.onclick = () => renewDialog(b.dataset.kind, b.dataset.id, false); });
+    screenEl().querySelectorAll('.dl-auto').forEach((b) => { b.onclick = () => renewDialog(b.dataset.kind, b.dataset.id, true); });
+    screenEl().querySelectorAll('.dl-inv-dl').forEach((b) => {
+      b.onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'invoice', id: b.dataset.id }, `Счёт_${b.dataset.n}.docx`); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
+    });
+    screenEl().querySelectorAll('.dl-inv-cancel').forEach((b) => {
+      b.onclick = async () => {
+        if (!(await uiConfirm('Отменить счёт? Если вы уже оплатили его — не отменяйте, напишите в поддержку.'))) return;
+        try { await callSaasGateway('dealer', { action: 'cancelInvoice', id: b.dataset.id }); await load(); } catch (e) { toast(`Не получилось: ${e?.message || e}`); }
+      };
+    });
+    if ($$('f-dl-act')) {
+      $$('f-dl-act').onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'act', month: $$('f-dl-month').value }, 'Акт.docx'); toast('Акт скачан'); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
+    }
+    screenEl().querySelectorAll('input[name="f-dl-type"]').forEach((r) => {
+      r.onchange = () => {
+        const ooo = r.value === 'ooo' && r.checked;
+        screenEl().querySelectorAll('.dl-ooo').forEach((el) => { el.hidden = !ooo; });
+        if ($$('f-dl-name-l')) $$('f-dl-name-l').textContent = ooo ? 'Название организации' : 'ФИО предпринимателя';
+        if ($$('f-dl-ogrn-l')) $$('f-dl-ogrn-l').textContent = ooo ? 'ОГРН' : 'ОГРНИП';
+      };
+    });
+    if ($$('f-dl-legal-save')) {
+      $$('f-dl-legal-save').onclick = async () => {
+        const val = (id) => ($$(id) ? $$(id).value.trim() : '');
+        const type = screenEl().querySelector('input[name="f-dl-type"]:checked')?.value || 'ip';
+        try {
+          await callSaasGateway('dealer', { action: 'legal', legal: {
+            type, name: val('f-dl-name'), inn: val('f-dl-inn'), ogrn: val('f-dl-ogrn'), kpp: val('f-dl-kpp'), signer: val('f-dl-signer'),
+            address: val('f-dl-address'), account: val('f-dl-account'), bank: val('f-dl-bank'), bik: val('f-dl-bik'), corrAccount: val('f-dl-corr'),
+            email: val('f-dl-email'), phone: val('f-dl-phone'),
+          } });
+          toast('Реквизиты сохранены');
+          tab = 'clients';
+          await load();
+        } catch (e) { toast(`Не сохранено: ${e?.message || e}`); }
+      };
+    }
+    if ($$('f-dl-invite')) {
+      $$('f-dl-invite').onclick = async () => {
+        const email = $$('f-dl-email-inv').value.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { toast('Проверьте адрес почты'); return; }
+        if (!$$('f-dl-consent').checked) { toast('Отметьте, что владелец почты согласился получить приглашение'); return; }
+        try {
+          await callSaasGateway('partnerInvite', { email, venueName: $$('f-dl-venue').value.trim(), consent: true });
+          toast('Приглашение отправлено');
+          $$('f-dl-email-inv').value = '';
+          $$('f-dl-venue').value = '';
+          $$('f-dl-consent').checked = false;
+        } catch (e) { toast(`Не отправлено: ${e?.message || e}`); }
+      };
+    }
+  };
+
+  load();
+}
+
 function screenPartnerTerms() {
   screenEl().innerHTML = publicPageWrapHtml('Правила для менеджеров ZalPOS', `
     <p class="small muted">Редакция № 3 от 21 ноября 2026 г.</p>
@@ -14623,10 +14994,16 @@ function watchAdminPartners() {
   let openId = null;
   let detail = null;
   let editId = null;
+  // Дилеры (dealers.js): балансы, счета на пополнение, заведения дилера.
+  let dealers = { dealers: [], invoices: [] };
+  let dealerOpen = null;
+  let dealerDetail = null;
 
   const load = async () => {
     try {
       data = (await callSaasGateway('partnerAdminList', {})).data;
+      dealers = (await callSaasGateway('dealerAdmin', { action: 'list' }).catch(() => ({ data: { dealers: [], invoices: [] } }))).data;
+      if (dealerOpen) dealerDetail = (await callSaasGateway('dealerAdmin', { action: 'dealer', id: dealerOpen }).catch(() => ({ data: null }))).data;
       if (openId) detail = (await callSaasGateway('partnerAdminPartner', { id: openId })).data;
     } catch (e) {
       body.innerHTML = `<p class="small" style="color:var(--danger)">${esc(e?.status === 404 ? 'Сервер ещё не обновлён до версии с партнёрской программой — обновится сам после выкладки.' : e?.message || String(e))}</p>`;
@@ -14661,12 +15038,16 @@ function watchAdminPartners() {
   const editHtml = (p) => `
     <div class="card" style="margin-top:10px">
       <label class="field"><span>Имя</span><input id="f-pe-name" value="${esc(p.name)}" maxlength="80"></label>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
+      <div class="row pe-mgr" style="gap:8px;flex-wrap:wrap"${p.kind === 'dealer' ? ' hidden' : ''}>
         <label class="field grow"><span>Процент</span><input id="f-pe-percent" type="number" min="0" max="100" step="0.1" value="${esc(String(p.percent))}"></label>
         <label class="field grow"><span>Срок, мес. (0 — бессрочно)</span><input id="f-pe-months" type="number" min="0" max="120" value="${esc(String(p.months || 0))}"></label>
       </div>
       <label class="field"><span>Код ссылки</span><input id="f-pe-code" value="${esc(p.code)}" maxlength="20"></label>
       <label class="field"><span>Налоговый статус</span><select id="f-pe-tax">${taxOptions(p.taxStatus)}</select></label>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <label class="field grow"><span>Кто это</span><select id="f-pe-kind"><option value="manager"${p.kind !== 'dealer' ? ' selected' : ''}>Менеджер — процент с оплат клиентов</option><option value="dealer"${p.kind === 'dealer' ? ' selected' : ''}>Дилер — продаёт сам, платит с баланса</option></select></label>
+        <label class="field grow pe-dlr"${p.kind === 'dealer' ? '' : ' hidden'}><span>Скидка дилера, %</span><input id="f-pe-discount" type="number" min="0" max="70" step="0.5" value="${esc(String(p.discountPct ?? 30))}"></label>
+      </div>
       <div class="row" style="gap:8px"><button class="btn btn-primary f-pe-save" data-id="${esc(p.id)}" style="width:auto">Сохранить</button><button class="btn btn-ghost" id="f-pe-cancel" style="width:auto">Отмена</button></div>
     </div>`;
 
@@ -14698,16 +15079,30 @@ function watchAdminPartners() {
           : `<p class="small muted">Создайте бота в @BotFather (команда /newbot), вставьте токен. Бот сообщает менеджерам о новых клиентах, оплатах и выплатах; приглашения, доход, выплаты и чеки — кнопками. Описание и меню бот оформит сам; аватарку поставьте в @BotFather → /setuserpic.</p>
             <div class="row" style="gap:8px;flex-wrap:wrap"><input id="f-pa-bot-token" class="grow" placeholder="123456789:AA…" autocomplete="off" style="margin:0;min-width:220px"><button class="btn btn-ghost" id="f-pa-bot-on" style="width:auto">Подключить</button></div>`}
       </div>
+      ${dealers.invoices.length ? `<div class="card">
+        <b>Счета дилеров</b>
+        <p class="small muted">Дилер выставил себе счёт в кабинете. Пришли деньги на расчётный счёт — «Оплата пришла»: баланс пополнится сразу. Потом выбейте чек в «Мой налог» с ИНН дилера и вставьте ссылку.</p>
+        ${dealers.invoices.map((x) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--border);flex-wrap:wrap;align-items:center">
+          <span>Счёт <b>${esc(x.number)}</b> · ${esc(x.dealer)} · ИНН ${esc(x.inn)} · ${fmtMoney(x.amount)} · от ${fmtDay(x.createdAt)}${x.status === 'paid' ? ` · оплачен ${fmtDay(x.paidAt)} · <span style="color:var(--warning)">нужен чек</span>` : ''}</span>
+          <span class="row" style="gap:10px">${x.status === 'issued'
+            ? `<button class="btn btn-primary f-dlr-paid" data-id="${esc(x.id)}" data-n="${esc(x.number)}" data-sum="${x.amount}" style="width:auto">Оплата пришла</button><button class="btn-link f-dlr-cancel" data-id="${esc(x.id)}">Отменить</button>`
+            : `<button class="btn-link f-dlr-receipt" data-id="${esc(x.id)}">Прикрепить чек</button>`}
+            <button class="btn-link f-dlr-doc" data-dealer="${esc(x.dealerId)}" data-id="${esc(x.id)}" data-n="${esc(x.number)}">Счёт</button></span>
+        </div>`).join('')}
+      </div>` : ''}
       <div class="card">
-        <b>Добавить менеджера</b>
-        <p class="small muted">Менеджеру придёт письмо «задайте пароль и войдите» — кабинет откроется по адресу zalpos.ru/#/partner.</p>
+        <b>Добавить менеджера или дилера</b>
+        <p class="small muted">Придёт письмо «задайте пароль и войдите» — кабинет откроется по адресу zalpos.ru/#/partner.</p>
+        <label class="field"><span>Кто это</span><select id="f-pa-kind"><option value="manager">Менеджер — процент с оплат клиентов</option><option value="dealer">Дилер — продаёт сам, платит с баланса (ИП/ООО)</option></select></label>
         <label class="field"><span>Почта</span><input id="f-pa-email" type="email" placeholder="manager@example.com"></label>
-        <label class="field"><span>Имя (будет в письмах клиентам)</span><input id="f-pa-name" maxlength="80" placeholder="Анна Петрова"></label>
-        <div class="row" style="gap:8px;flex-wrap:wrap">
+        <label class="field"><span>Имя или название (будет в письмах клиентам)</span><input id="f-pa-name" maxlength="80" placeholder="Анна Петрова"></label>
+        <div class="row pa-mgr" style="gap:8px;flex-wrap:wrap">
           <label class="field grow"><span>Процент</span><input id="f-pa-percent" type="number" min="0" max="100" step="0.1" value="20"></label>
           <label class="field grow"><span>Срок, мес. (0 — бессрочно)</span><input id="f-pa-months" type="number" min="0" max="120" value="0"></label>
         </div>
-        <label class="field"><span>Налоговый статус менеджера</span><select id="f-pa-taxstatus">${taxOptions('npd')}</select></label>
+        <label class="field pa-mgr"><span>Налоговый статус менеджера</span><select id="f-pa-taxstatus">${taxOptions('npd')}</select></label>
+        <label class="field pa-dlr" hidden><span>Скидка дилера от цен сайта, % (0–70)</span><input id="f-pa-discount" type="number" min="0" max="70" step="0.5" value="30">
+          <small class="muted">Дилер платит ZalPOS цену сайта минус эту скидку, а клиенту продаёт по своей цене. Поменять можно потом в «Изменить» — новые продления пойдут по новой скидке, о снижении предупредите дилера за 30 дней (п. 4.7 договора).</small></label>
         <button class="btn btn-primary" id="f-pa-add" style="width:auto">Добавить</button>
       </div>
       ${(data.partners || []).length ? data.partners.map((p) => `
@@ -14715,10 +15110,15 @@ function watchAdminPartners() {
           <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:flex-start">
             <div style="min-width:0">
               <b>${esc(p.name || p.email)}</b>${p.status !== 'active' ? ' <span class="small" style="color:var(--warning)">приостановлен</span>' : ''}
-              <div class="small muted">${esc(p.email)} · ${esc(String(p.percent))}%${p.months ? ` · ${p.months} мес.` : ' · бессрочно'} · ${esc(p.taxStatusLabel)}${p.telegram ? ' · Telegram ✓' : ''}${p.termsAcceptedAt ? '' : ' · правила ещё не приняты'}</div>
+              <div class="small muted">${p.kind === 'dealer'
+                ? `${esc(p.email)}${p.telegram ? ' · Telegram ✓' : ''}${(dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt ? ' · условия дилера приняты' : ' · условия дилера ещё не приняты'}`
+                : `${esc(p.email)} · ${esc(String(p.percent))}%${p.months ? ` · ${p.months} мес.` : ' · бессрочно'} · ${esc(p.taxStatusLabel)}${p.telegram ? ' · Telegram ✓' : ''}${p.termsAcceptedAt ? '' : ' · правила ещё не приняты'}`}</div>
               <div class="small muted" style="word-break:break-all">${esc(p.link)}</div>
+              ${p.kind === 'dealer' ? (() => { const dl = dealers.dealers.find((x) => x.id === p.id) || {}; return `<div class="small" style="margin-top:4px"><b>Дилер</b> · скидка ${esc(String(p.discountPct ?? 30))}% · баланс <b>${fmtMoney(dl.balance || 0)}</b>${dl.inn ? ` · ИНН ${esc(dl.inn)}` : ' · реквизиты не заполнены'}
+                <div class="row" style="gap:12px;flex-wrap:wrap;margin-top:4px"><button class="btn-link f-dlr-open" data-id="${esc(p.id)}">${dealerOpen === p.id ? 'Скрыть заведения' : 'Заведения дилера'}</button><button class="btn-link f-dlr-adjust" data-id="${esc(p.id)}">Изменить баланс</button><button class="btn-link f-dlr-attach" data-id="${esc(p.id)}">Привязать заведение</button></div>
+                ${dealerOpen === p.id ? (dealerDetail ? `<div style="margin-top:6px">${dealerDetail.targets.map((t) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--border);flex-wrap:wrap"><span>${esc(t.name)} · ${t.kind === 'chain' ? 'сеть' : 'заведение'} · ${esc(t.planName || '')} · до ${fmtDay(t.paidUntil)}</span><button class="btn-link f-dlr-detach" data-kind="${t.kind}" data-id="${esc(t.id)}">На прямую оплату</button></div>`).join('') || '<span class="muted">Заведений пока нет</span>'}</div>` : '<div class="spinner"></div>') : ''}</div>`; })() : ''}
             </div>
-            <div class="small" style="text-align:right">клиентов: <b>${p.summary.clients}</b><br>начислено: ${fmtMoney(p.summary.total)}<br>к выплате: <b>${fmtMoney(p.summary.unpaid)}</b><br>выплачено: ${fmtMoney(p.summary.paid)}</div>
+            ${p.kind === 'dealer' ? '' : `<div class="small" style="text-align:right">клиентов: <b>${p.summary.clients}</b><br>начислено: ${fmtMoney(p.summary.total)}<br>к выплате: <b>${fmtMoney(p.summary.unpaid)}</b><br>выплачено: ${fmtMoney(p.summary.paid)}</div>`}
           </div>
           ${p.request ? `<div class="sec-warn" style="margin-top:10px;padding:12px 14px;border-radius:12px">
             <b>💸 Запрос выплаты от ${fmtDay(p.request.requestedAt)}: перевести ${fmtMoney(p.request.net)}</b>
@@ -14736,8 +15136,9 @@ function watchAdminPartners() {
           <div class="row" style="gap:14px;flex-wrap:wrap;margin-top:8px">
             <button class="btn-link f-pa-open" data-id="${esc(p.id)}">${openId === p.id ? 'Скрыть' : 'Подробнее'}</button>
             <button class="btn-link f-pa-edit" data-id="${esc(p.id)}">Изменить</button>
-            <button class="btn-link f-pa-contract" data-id="${esc(p.id)}" data-code="${esc(p.code)}">Договор (Word)</button>
-            <button class="btn-link f-pa-act" data-id="${esc(p.id)}">Акт за месяц</button>
+            ${p.kind === 'dealer' ? `<button class="btn-link f-dlr-doc" data-id="${esc(p.id)}" data-doc="contract">Дилерский договор (Word)</button>
+            <button class="btn-link f-dlr-doc" data-id="${esc(p.id)}" data-doc="act">Акт дилера за месяц</button>` : `<button class="btn-link f-pa-contract" data-id="${esc(p.id)}" data-code="${esc(p.code)}">Договор (Word)</button>
+            <button class="btn-link f-pa-act" data-id="${esc(p.id)}">Акт за месяц</button>`}
             <button class="btn-link f-pa-letter" data-email="${esc(p.email)}">Письмо для входа</button>
             ${!p.request && p.summary.unpaid > 0 ? `<button class="btn-link f-pa-pay" data-id="${esc(p.id)}" data-amount="${p.summary.unpaid}">Выплатить без запроса ${fmtMoney(p.summary.unpaid)}</button>` : ''}
             <button class="btn-link f-pa-status" data-id="${esc(p.id)}" data-status="${p.status === 'active' ? 'stopped' : 'active'}">${p.status === 'active' ? 'Приостановить' : 'Возобновить'}</button>
@@ -14771,16 +15172,85 @@ function watchAdminPartners() {
       if (!(await uiConfirm('Отключить бота менеджеров?'))) throw new Error('отменено');
       await callSaasGateway('partnerAdminBot', { disconnect: true });
     });
+    // Дилер / менеджер: показываем только нужные поля.
+    const kindToggle = (sel, mgr, dlr) => {
+      const k = $(sel);
+      if (!k) return;
+      const sync = () => {
+        const isDealer = k.value === 'dealer';
+        document.querySelectorAll(mgr).forEach((el) => { el.hidden = isDealer; });
+        document.querySelectorAll(dlr).forEach((el) => { el.hidden = !isDealer; });
+      };
+      k.onchange = sync; sync();
+    };
+    kindToggle('f-pa-kind', '.pa-mgr', '.pa-dlr');
+    kindToggle('f-pe-kind', '.pe-mgr', '.pe-dlr');
     if ($('f-pa-add')) $('f-pa-add').onclick = act(async () => {
       const r = await callSaasGateway('partnerAdminSave', {
         email: $('f-pa-email').value.trim(), name: $('f-pa-name').value.trim(), percent: Number($('f-pa-percent').value),
-        months: Number($('f-pa-months').value), taxStatus: $('f-pa-taxstatus').value,
+        months: Number($('f-pa-months').value), taxStatus: $('f-pa-kind').value === 'dealer' ? 'ip' : $('f-pa-taxstatus').value,
+        kind: $('f-pa-kind').value, ...($('f-pa-kind').value === 'dealer' ? { discountPct: Number($('f-pa-discount').value) } : {}),
       });
       const email = $('f-pa-email').value.trim();
-      if (r.data.mailed) toast(r.data.restored ? 'Менеджер возвращён' : 'Менеджер добавлен, письмо отправлено');
-      else toast(`Менеджер ${r.data.restored ? 'возвращён' : 'добавлен'}. ${await sendPartnerLoginLetter(email)}`);
+      const who = $('f-pa-kind').value === 'dealer' ? 'Дилер' : 'Менеджер';
+      if (r.data.mailed) toast(r.data.restored ? `${who} возвращён` : `${who} добавлен, письмо отправлено`);
+      else toast(`${who} ${r.data.restored ? 'возвращён' : 'добавлен'}. ${await sendPartnerLoginLetter(email)}`);
       $('f-pa-email').value = '';
       $('f-pa-name').value = '';
+    });
+    document.querySelectorAll('.f-dlr-paid').forEach((el) => {
+      el.onclick = act(async (b) => {
+        if (!(await uiConfirm(`Деньги по счёту ${b.dataset.n} (${fmtMoney(Number(b.dataset.sum))}) пришли на расчётный счёт? Баланс дилера пополнится сразу.`))) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'invoicePaid', invoiceId: b.dataset.id });
+        toast('Баланс дилера пополнен. Не забудьте чек в «Мой налог» с ИНН дилера');
+      });
+    });
+    document.querySelectorAll('.f-dlr-cancel').forEach((el) => {
+      el.onclick = act(async (b) => {
+        if (!(await uiConfirm('Отменить счёт дилера?'))) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'invoiceCancel', invoiceId: b.dataset.id });
+      });
+    });
+    document.querySelectorAll('.f-dlr-receipt').forEach((el) => {
+      el.onclick = act(async (b) => {
+        const url = await uiPrompt('Ссылка на чек из «Мой налог»', '', { title: 'Чек по счёту дилера', placeholder: 'https://lknpd.nalog.ru/api/v1/receipt/…' });
+        if (!url) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'invoiceReceipt', invoiceId: b.dataset.id, url: url.trim() });
+        toast('Чек прикреплён — дилер увидит его в кабинете');
+      });
+    });
+    document.querySelectorAll('.f-dlr-doc').forEach((el) => {
+      el.onclick = async () => { try { await downloadFromGateway('dealerAdminDoc', { id: el.dataset.dealer, doc: 'invoice', invoiceId: el.dataset.id }, `Счёт_${el.dataset.n}.docx`); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
+    });
+    document.querySelectorAll('.f-dlr-open').forEach((el) => { el.onclick = act(async (b) => { dealerOpen = dealerOpen === b.dataset.id ? null : b.dataset.id; dealerDetail = null; }); });
+    document.querySelectorAll('.f-dlr-adjust').forEach((el) => {
+      el.onclick = act(async (b) => {
+        const r = await uiDialog({ title: 'Изменить баланс дилера', text: 'Плюс — зачислить (например, возврат), минус — списать. Дилер увидит запись в операциях.', ok: 'Сохранить', fields: [
+          { name: 'amount', label: 'Сумма, ₽ (со знаком минус — списать)', type: 'number', placeholder: '1000' },
+          { name: 'note', label: 'За что', placeholder: 'Возврат за неиспользованный период' },
+        ] });
+        if (!r) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'adjust', id: b.dataset.id, amount: Number(String(r.amount).replace(',', '.')), note: r.note });
+        toast('Баланс изменён');
+      });
+    });
+    document.querySelectorAll('.f-dlr-attach').forEach((el) => {
+      el.onclick = act(async (b) => {
+        const r = await uiDialog({ title: 'Привязать заведение к дилеру', text: 'ID заведения или сети — в «Панели» → «Заведения». Подписку дальше оплачивает дилер.', ok: 'Привязать', fields: [
+          { name: 'id', label: 'ID заведения или сети' },
+          { name: 'kind', label: 'Это сеть? (да/нет)', value: 'нет' },
+        ] });
+        if (!r || !r.id.trim()) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'attach', id: b.dataset.id, kind: /^д/i.test(r.kind.trim()) ? 'chain' : 'tenant', targetId: r.id.trim() });
+        toast('Заведение привязано к дилеру');
+      });
+    });
+    document.querySelectorAll('.f-dlr-detach').forEach((el) => {
+      el.onclick = act(async (b) => {
+        if (!(await uiConfirm('Перевести заведение на прямую оплату ZalPOS? Оплаченный дилером срок сохранится, дилер получит уведомление.'))) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'detach', kind: b.dataset.kind, targetId: b.dataset.id });
+        toast('Заведение переведено на прямую оплату');
+      });
     });
     document.querySelectorAll('.f-pa-letter').forEach((el) => {
       el.onclick = async () => {
@@ -14796,7 +15266,8 @@ function watchAdminPartners() {
       el.onclick = act(async (b) => {
         await save(partnerOf(b.dataset.id), {
           name: $('f-pe-name').value.trim(), percent: Number($('f-pe-percent').value), months: Number($('f-pe-months').value),
-          code: $('f-pe-code').value.trim(), taxStatus: $('f-pe-tax').value,
+          code: $('f-pe-code').value.trim(), taxStatus: $('f-pe-kind').value === 'dealer' && $('f-pe-tax').value === 'npd' ? 'ip' : $('f-pe-tax').value,
+          kind: $('f-pe-kind').value, discountPct: Number($('f-pe-discount').value),
         });
         editId = null;
         toast('Сохранено');
@@ -14869,6 +15340,18 @@ function watchAdminPartners() {
       });
     });
     document.querySelectorAll('.f-pa-copy').forEach((el) => { el.onclick = () => copyToClipboard(el.dataset.text); });
+    document.querySelectorAll('.f-dlr-doc').forEach((el) => {
+      el.onclick = act(async (b) => {
+        if (b.dataset.doc === 'act') {
+          const month = (await uiPrompt('Акт дилера за какой месяц? В виде ГГГГ-ММ:', prevMonthIso()));
+          if (month === null) throw new Error('отменено');
+          await downloadFromGateway('dealerAdminDoc', { id: b.dataset.id, doc: 'act', month: month.trim() }, `Акт_дилера_${month.trim()}.docx`);
+        } else {
+          await downloadFromGateway('dealerAdminDoc', { id: b.dataset.id, doc: 'contract' }, 'Дилерский_договор.docx');
+        }
+        toast('Документ скачан');
+      });
+    });
     document.querySelectorAll('.f-pa-act').forEach((el) => {
       el.onclick = act(async (b) => {
         const month = (await uiPrompt('Акт за какой месяц? В виде ГГГГ-ММ:', prevMonthIso()));

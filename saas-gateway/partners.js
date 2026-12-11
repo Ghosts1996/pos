@@ -616,6 +616,8 @@ function createPartners(deps) {
       if (!Number.isFinite(d) || d < 0 || d > 70) throw new HttpError(400, "Скидка дилера — от 0 до 70 %");
       kindPatch.discountPct = round2(d);
     }
+    // Дилер перепродаёт права — только ИП или организация (422-ФЗ запрещает самозанятым).
+    if (kindPatch.kind === "dealer" && body.taxStatus === "npd") throw new HttpError(400, "Дилер — только ИП или организация: самозанятым перепродавать доступ нельзя (422-ФЗ)");
     if (body.id) {
       const ref = partnersCol().doc(String(body.id));
       const cur = (await ref.get()).data();

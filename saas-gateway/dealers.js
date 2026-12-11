@@ -291,6 +291,12 @@ function createDealers(deps) {
     const a = round2(amount);
     if (!(a >= MIN_TOPUP) || a > MAX_TOPUP) throw err(400, `Сумма пополнения — от ${fmtRub(MIN_TOPUP)} до ${fmtRub(MAX_TOPUP)}`);
     if (!dealer.dealerLegal || !dealer.dealerLegal.inn) throw err(412, "Сначала заполните реквизиты дилера — они нужны для счёта и чека");
+    // Счёт без реквизитов получателя оплатить нельзя — не выставляем.
+    const platform = (await platformLegal().catch(() => ({}))) || {};
+    if (!platform.inn || !platform.bankAccount || !platform.bik) {
+      notifyAdmins("⚠️ Дилер не смог выставить счёт: в панели не заполнены реквизиты платформы (Панель → «Реквизиты»: ИНН, расчётный счёт, БИК).");
+      throw err(503, "Счёт сейчас не выставить: ZalPOS дописывает свои банковские реквизиты. Попробуйте позже или напишите в поддержку.");
+    }
     const open = (await invoicesCol().where("partnerId", "==", dealer.id).where("status", "==", "issued").get()).size;
     if (open >= 5) throw err(429, "У вас уже 5 неоплаченных счетов — оплатите или отмените их");
     const number = await nextInvoiceNumber();
@@ -480,16 +486,19 @@ function createDealers(deps) {
       return { id, ...d };
     };
     if (action === "list") {
-      const [dealersSnap, invSnap] = await Promise.all([
+      const [dealersSnap, invSnap, paidSnap] = await Promise.all([
         partnersCol().where("kind", "==", "dealer").get(),
         invoicesCol().where("status", "==", "issued").get(),
+        invoicesCol().where("status", "==", "paid").get(),
       ]);
+      // Оплаченные без чека из «Мой налог» (за 60 дней) — напоминание сделать чек.
+      const noReceipt = paidSnap.docs.filter((d) => !d.data().receiptUrl && toMs(d.data().paidAt) > now() - 60 * DAY_MS);
       const names = new Map(dealersSnap.docs.map((d) => [d.id, dealerTitle(d.data())]));
       return sendJson(res, 200, {
-        dealers: dealersSnap.docs.map((d) => ({ id: d.id, title: dealerTitle(d.data()), balance: round2(d.data().dealerBalance || 0), discountPct: Number(d.data().discountPct ?? DEFAULT_DISCOUNT), inn: (d.data().dealerLegal || {}).inn || "" })),
-        invoices: invSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
+        dealers: dealersSnap.docs.map((d) => ({ id: d.id, title: dealerTitle(d.data()), balance: round2(d.data().dealerBalance || 0), discountPct: Number(d.data().discountPct ?? DEFAULT_DISCOUNT), inn: (d.data().dealerLegal || {}).inn || "", termsAcceptedAt: toMs(d.data().dealerTermsAcceptedAt) || null })),
+        invoices: [...invSnap.docs, ...noReceipt].map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
           id: x.id, number: x.number, amount: x.amount, createdAt: toMs(x.createdAt), dealerId: x.partnerId, dealer: names.get(x.partnerId) || "",
-          inn: (x.payer || {}).inn || "",
+          inn: (x.payer || {}).inn || "", status: x.status, paidAt: toMs(x.paidAt) || null,
         })).sort((a, b) => a.createdAt - b.createdAt),
       });
     }
