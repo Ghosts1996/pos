@@ -56,17 +56,24 @@ Future<bool> Function(CameraOfficialApp app) openCameraApp = (app) async {
 
 /// Запустить установленное приложение по пакету (только Android). Нет его —
 /// false (система отвечает ошибкой «не найдено», касса не падает).
+///
+/// Именно через intent-ссылку (`parseAndLaunch`): обычный `launch()` пакета
+/// сначала проверяет, «видит» ли касса приложение, а на Android 11+ чужие
+/// приложения без особого разрешения не видны — пакет снимался, и система
+/// показывала выбор из всех приложений телефона (видео владельца 11.12.2026).
 Future<bool> Function(String androidPackage) launchInstalledApp = (pkg) async {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+  if (!RegExp(r'^[A-Za-z][\w.]{2,120}$').hasMatch(pkg)) return false;
   try {
-    await AndroidIntent(
-      action: 'android.intent.action.MAIN',
-      category: 'android.intent.category.LAUNCHER',
-      package: pkg,
-      flags: const [0x10000000], // FLAG_ACTIVITY_NEW_TASK
-    ).launch();
+    await AndroidIntent.parseAndLaunch(appLaunchUri(pkg));
     return true;
   } catch (_) {
     return false;
   }
 };
+
+/// Intent-ссылка «открыть приложение пакета»: главный экран приложения,
+/// новая задача (FLAG_ACTIVITY_NEW_TASK).
+String appLaunchUri(String pkg) =>
+    'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;'
+    'launchFlags=0x10000000;package=$pkg;end';

@@ -131,10 +131,8 @@ class CamRelay {
     }
     if (t == null) return;
     // Поток данных на заблокированном телефоне может тихо оборваться —
-    // раз в 20 с спрашиваем просьбы сами.
-    if (_ticks.isEven) {
-      unawaited(AppScope.col('camLinks').where('status', isEqualTo: 'offer').get().then(_onOffers).catchError((Object _) {}));
-    }
+    // раз в 10 с спрашиваем просьбы сами.
+    unawaited(AppScope.col('camLinks').where('status', isEqualTo: 'offer').get().then(_onOffers).catchError((Object _) {}));
     // Раз в минуту — «я на связи»: смотрящая касса покажет, какие
     // устройства передают камеры и когда были на связи.
     if (_ticks % 6 == 1) unawaited(_heartbeat());
@@ -449,7 +447,9 @@ class CamRelay {
         exclude.add(t.relayId!);
       }
     }
-    throw last ?? 'Не удалось соединиться с кассой заведения';
+    // Что сделали устройства заведения с просьбой — по скриншоту видна причина.
+    final hint = relaysHint(await relays(), DateTime.now(), camHost: u.host);
+    throw '${last ?? 'Не удалось соединиться с кассой заведения'}\n$hint';
   }
 
   static Future<String> _gathered(RTCPeerConnection pc) async {
@@ -541,11 +541,22 @@ class _Tunnel {
     });
     try {
       String? answer;
-      final until = DateTime.now().add(const Duration(seconds: 30));
+      // Спящий телефон-передатчик видит просьбу при опросе (раз в 10 с),
+      // потом проверяет камеру и собирает ответ — это бывает дольше 30 с.
+      // Раз устройство просьбу взяло — ждём его ответа ещё до 45 с.
+      var until = DateTime.now().add(const Duration(seconds: 30));
+      var extended = false;
       while (answer == null && DateTime.now().isBefore(until)) {
         await Future.delayed(const Duration(milliseconds: 800));
         final d = (await ref.get()).data();
-        if (d?['relay'] != null) relayId = '${d?['relay']}';
+        if (d?['relay'] != null) {
+          relayId = '${d?['relay']}';
+          if (!extended) {
+            extended = true;
+            final later = DateTime.now().add(const Duration(seconds: 45));
+            if (later.isAfter(until)) until = later;
+          }
+        }
         if (d?['status'] == 'answered') answer = '${d?['answer'] ?? ''}';
       }
       if (answer == null) {

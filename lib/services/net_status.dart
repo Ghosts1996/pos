@@ -19,6 +19,12 @@ class NetStatus {
   NetStatus._();
 
   static final ValueNotifier<bool> online = ValueNotifier(true);
+
+  /// SaaS: интернет есть, а наш сервер не отвечает — чаще всего включён
+  /// зарубежный VPN (он не пускает на российские сайты). Плашка тогда
+  /// подсказывает, что делать, а не пишет «нет интернета».
+  static final ValueNotifier<bool> serverOnly = ValueNotifier(false);
+  static const _internetProbe = 'https://ya.ru/';
   static Timer? _timer;
   static bool _probing = false;
 
@@ -40,10 +46,20 @@ class NetStatus {
     if (_probing) return online.value;
     _probing = true;
     try {
-      await http.head(Uri.parse(_probeUrl)).timeout(const Duration(seconds: 4));
+      // Через VPN ответ идёт дольше — ждём 8 с (без SaaS — как раньше).
+      await http.head(Uri.parse(_probeUrl)).timeout(Duration(seconds: kSaasMode ? 8 : 4));
       online.value = true;
+      serverOnly.value = false;
     } catch (_) {
       online.value = false;
+      if (kSaasMode) {
+        try {
+          await http.head(Uri.parse(_internetProbe)).timeout(const Duration(seconds: 5));
+          serverOnly.value = true;
+        } catch (_) {
+          serverOnly.value = false;
+        }
+      }
     } finally {
       _probing = false;
     }
