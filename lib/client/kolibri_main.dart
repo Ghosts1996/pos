@@ -216,7 +216,7 @@ Future<({String tenantId, String? chainId})?> _resolveSaasTenantId() async {
     if (resolved.chainId != null && resolved.chainId!.isNotEmpty) {
       await prefs.setString(chainCacheKey, resolved.chainId!);
     }
-    return resolved;
+    return (tenantId: resolved.tenantId, chainId: resolved.chainId);
   } catch (_) {
     return null;
   }

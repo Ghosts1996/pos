@@ -38,7 +38,7 @@ class SaasDeviceJoinService {
   ///
   /// [prefer] — заведение, которое устройство уже знает: если у кода
   /// несколько заведений, сервер отдаст его (не переедем в чужое).
-  Future<({String tenantId, String? chainId})> resolveTenantIdBySlug(String slug, {String? prefer}) async {
+  Future<({String tenantId, String? chainId, bool blocked})> resolveTenantIdBySlug(String slug, {String? prefer}) async {
     final json = await _callGateway(
         'resolveTenantBySlug', {'slug': slug.trim(), if (prefer != null && prefer.isNotEmpty) 'prefer': prefer},
         requireAuth: false);
@@ -46,7 +46,7 @@ class SaasDeviceJoinService {
     if (tenantId == null || tenantId.isEmpty) {
       throw StateError('Сервис не вернул tenantId для этого заведения');
     }
-    return (tenantId: tenantId, chainId: json['chainId'] as String?);
+    return (tenantId: tenantId, chainId: json['chainId'] as String?, blocked: json['blocked'] == true);
   }
 
   /// Находит сеть заведений по её человекочитаемому коду и отдаёт список
@@ -167,6 +167,9 @@ class SaasDeviceJoinService {
     } catch (_) {
       json = const {};
     }
+    if (resp.statusCode == 410) {
+      throw VenueGone((json['error'] as String?) ?? 'Заведение удалено');
+    }
     if (resp.statusCode == 404) {
       throw GatewayNotFound((json['error'] as String?) ?? 'Не найдено');
     }
@@ -265,6 +268,21 @@ class GatewayNotFound implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Заведение с этим кодом было, но удалено (не оплатили подписку и прошёл
+/// срок хранения, или владелец удалил сам). Наследник [GatewayNotFound] —
+/// там, где ждали «не найдено», всё работает как раньше.
+class VenueGone extends GatewayNotFound {
+  const VenueGone(super.message);
+}
+
+/// Заведение есть, но заблокировано за неоплату подписки.
+class VenueBlocked implements Exception {
+  const VenueBlocked();
+
+  @override
+  String toString() => 'Заведение заблокировано: подписка не оплачена';
 }
 
 /// Точка сети в выборе кассы при входе.

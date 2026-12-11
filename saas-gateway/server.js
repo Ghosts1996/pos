@@ -709,9 +709,26 @@ async function handleResolveTenantBySlug(req, res) {
   const tableId = typeof body.tableId === "string" && TABLE_ID_RE.test(body.tableId) ? body.tableId : "";
   const key = typeof body.key === "string" ? body.key.slice(0, 200) : "";
   const prefer = typeof body.prefer === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(body.prefer) ? body.prefer : "";
-  const tenant = await pickTenantBySlug(db(), slug, { tableId, key, prefer });
-  if (!tenant) throw new HttpError(404, "Заведение с таким кодом не найдено");
-  sendJson(res, 200, { tenantId: tenant.id, status: tenant.data().status, chainId: tenant.data().chainId || null });
+  const firestore = db();
+  const tenant = await pickTenantBySlug(firestore, slug, { tableId, key, prefer });
+  if (!tenant) {
+    // Код был, но заведение удалено (не оплатили подписку, срок хранения
+    // прошёл, или владелец удалил сам) — касса покажет понятную плашку,
+    // а не «не найдено».
+    const any = slug ? await firestore.collection("tenants").where("slug", "==", slug).limit(1).get() : { empty: true };
+    if (!any.empty) {
+      return sendJson(res, 410, { reason: "deleted", error: "Заведение с этим кодом удалено" });
+    }
+    throw new HttpError(404, "Заведение с таким кодом не найдено");
+  }
+  const x = tenant.data();
+  let blocked = !!x.status && !OPERATIONAL.has(x.status);
+  if (!blocked && x.chainId) {
+    const ch = await firestore.collection("chains").doc(x.chainId).get().catch(() => null);
+    const cs = ch && ch.exists ? ch.data().status : "";
+    blocked = !!cs && !OPERATIONAL.has(cs);
+  }
+  sendJson(res, 200, { tenantId: tenant.id, status: x.status, chainId: x.chainId || null, ...(blocked ? { blocked: true } : {}) });
 }
 
 /**

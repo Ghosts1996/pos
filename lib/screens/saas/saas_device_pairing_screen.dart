@@ -49,6 +49,10 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
   bool _busy = false;
   String? _error;
 
+  /// Заведение удалено (`gone`) или заблокировано за неоплату (`blocked`) —
+  /// вместо технической ошибки понятная плашка с тем, что делать.
+  String? _venueProblem;
+
   /// true, пока идёт (или ещё не провалилась) автопривязка по значениям,
   /// запечённым в эту сборку (см. kSaasPresetSlug/kSaasPresetInviteCode) —
   /// в это время экран показывает просто загрузку, а не форму ручного
@@ -132,6 +136,7 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
     try {
       StartupLog.step('присоединение: поиск заведения по коду');
       final resolved = await _service.resolveTenantIdBySlug(slug);
+      if (resolved.blocked) throw const VenueBlocked();
       await joinAndEnterTenant(tenantId: resolved.tenantId, inviteCode: code, uid: uid, deviceName: _label.text.trim());
       if (slug == kSaasPresetSlug) await PresetJoinMarker.markJoined();
       StartupLog.step('присоединение завершено — экран входа');
@@ -147,7 +152,8 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
         // загрузке без объяснений.
         _autoJoining = false;
         _presetNaming = false;
-        _error = 'Не удалось присоединиться: ${humanError(e, lower: true)}';
+        _venueProblem = venueProblemOf(e);
+        _error = _venueProblem != null ? null : 'Не удалось присоединиться: ${humanError(e, lower: true)}';
       });
     }
   }
@@ -166,6 +172,7 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _venueProblem = null;
     });
     try {
       await startFreshDemo(uid);
@@ -203,8 +210,81 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
     return 'Этот планшет ещё не привязан ни к одному заведению платформы. $where';
   }
 
+  Widget _problemCard() {
+    final gone = _venueProblem == 'gone';
+    final slug = _slug.text.trim();
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(gone ? Icons.delete_outline_rounded : Icons.lock_outline_rounded,
+                      size: 52, color: gone ? AppColors.danger : AppColors.brass),
+                  const SizedBox(height: 16),
+                  Text(gone ? 'Заведение удалено' : 'Заведение заблокировано',
+                      key: const Key('venue-problem-title'),
+                      textAlign: TextAlign.center, style: AppFonts.display(28)),
+                  const SizedBox(height: 12),
+                  Text(
+                    gone
+                        ? 'Заведения${slug.isEmpty ? '' : ' с кодом «$slug»'} больше нет: подписка не была оплачена, '
+                            'и после срока хранения данные удалены. Эта касса к нему уже не подключится.'
+                        : 'Подписка заведения${slug.isEmpty ? '' : ' «$slug»'} не оплачена, поэтому касса закрыта. '
+                            'Данные пока сохранены.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.4),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    gone
+                        ? 'Что делать: владелец заходит на zalpos.ru, регистрирует заведение заново и в разделе '
+                            '«Устройства» скачивает новую кассу. Восстановить старые данные — напишите в поддержку ZalPOS.'
+                        : 'Что делать: владелец оплачивает подписку на zalpos.ru → «Оплата». После оплаты нажмите '
+                            '«Проверить снова» — касса подключится.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 14, height: 1.4),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    height: 50,
+                    child: FilledButton(
+                      onPressed: _busy ? null : _join,
+                      child: _busy
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Text('Проверить снова'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => setState(() => _venueProblem = null),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                    child: const Text('Ввести другой код заведения'),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: _busy ? null : _tryDemo,
+                    style: TextButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                    child: const Text('Открыть демо'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_venueProblem != null && !_autoJoining) return _problemCard();
     if (_autoJoining) {
       return Scaffold(
         backgroundColor: AppColors.background,
@@ -378,4 +458,14 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
       ),
     );
   }
+}
+
+/// Удалено / заблокировано — по ошибке присоединения (`gone`, `blocked`),
+/// иначе null (обычная ошибка: показываем текст как раньше).
+String? venueProblemOf(Object e) {
+  if (e is VenueGone) return 'gone';
+  if (e is VenueBlocked) return 'blocked';
+  final t = e.toString();
+  if (t.contains('subscription-blocked') || t.contains('подписка заведения не оплачена')) return 'blocked';
+  return null;
 }

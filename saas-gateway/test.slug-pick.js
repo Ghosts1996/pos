@@ -59,6 +59,20 @@ function req(method, p, body) {
   assert.equal(r.json.tenantId, "other1", "один — как раньше");
   r = await req("POST", "/resolveTenantBySlug", { slug: "nobody-x" });
   assert.equal(r.status, 404);
+  // Удалённое заведение — 410 с причиной (касса покажет «Заведение удалено»).
+  await set("tenants/gone1", { name: "Было", slug: "gone-x", status: "deleted" });
+  r = await req("POST", "/resolveTenantBySlug", { slug: "gone-x" });
+  assert.deepEqual([r.status, r.json.reason], [410, "deleted"]);
+  // Заблокированное за неоплату — отдаётся с blocked: true.
+  await set("tenants/susp1", { name: "Стоп", slug: "susp-x", status: "past_due" });
+  r = await req("POST", "/resolveTenantBySlug", { slug: "susp-x" });
+  assert.deepEqual([r.status, r.json.tenantId, r.json.blocked], [200, "susp1", true]);
+  await set("chains/ch9", { name: "Сеть", status: "suspended" });
+  await set("tenants/pt9", { name: "Точка", slug: "pt-x", status: "active", chainId: "ch9" });
+  r = await req("POST", "/resolveTenantBySlug", { slug: "pt-x" });
+  assert.equal(r.json.blocked, true, "сеть заблокирована — и точка");
+  r = await req("POST", "/resolveTenantBySlug", { slug: "other-x" });
+  assert.equal(r.json.blocked, undefined, "живое — без отметки");
 
   r = await req("POST", "/findTableVenue", { tableId: "tbl-uuid-1", key: "SECRETKEY123", slug: "kolibri-x" });
   assert.deepEqual([r.status, r.json.tenantId, r.json.slug], [200, "real1", "kolibri-x"]);

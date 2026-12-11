@@ -40,6 +40,7 @@ import 'widgets/app_update_banner.dart';
 import 'widgets/people_refresh.dart';
 import 'data/app_db.dart';
 import 'services/app_auth.dart';
+import 'screens/saas_no_connection_screen.dart';
 import 'services/cam_relay.dart';
 import 'services/moment_links.dart';
 
@@ -112,76 +113,22 @@ void main() async {
               cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
             );
 
-      // Вход в Firebase Auth и инициализация Supabase не зависят друг от
-      // друга — запускаем параллельно, чтобы старт приложения ждал только
-      // большее из двух, а не их сумму.
-      await Future.wait([
-        AuthService().ensureSignedIn(),
-        // Supabase (фото меню hookah-pos) — за рубежом; в SaaS фото идут на
-        // свой сервер (StorageService), Supabase не запускается.
-        if (!kSaasMode) Supabase.initialize(url: _supabaseUrl, publishableKey: _supabaseAnonKey),
-      ]);
-      StartupLog.step('вход выполнен');
-
       if (kSaasMode) {
-        // ИИ кассы — через сервер платформы, как у гостя: заведению не нужен
-        // VPN (провайдеры вроде Gemini не пускают планшеты из России), а
-        // сервер сам заменит модель, которую провайдер убрал.
-        if (kSaasGatewayUrl.isNotEmpty) TookenClient.instance.useGatewayProxy(kSaasGatewayUrl);
-        // SaaS: доступ — членство в заведении, а не общий секрет. После
-        // перезапуска оно уже есть, при первом запуске надо присоединиться.
-        final tenantConfigService = TenantConfigService();
-        await tenantConfigService.loadFromCache();
-        var cachedDemo = tenantConfigService.current?.tenant.demo == true;
-        final uid = AppAuth.instance.currentUser?.uid;
-        TenantConfig? config;
-        if (uid != null) {
-          try {
-            StartupLog.step('чтение заведения');
-            config = await tenantConfigService.refresh(uid);
-          } catch (_) {
-            // Сети нет — доверяем локальному кэшу (офлайн-грейс-период,
-            // см. TenantConfigService.isStale), а не блокируем POS.
-            config = tenantConfigService.current;
-          }
-        }
-        // Касса заведения поставлена поверх другой (обычно поверх демо с
-        // сайта) — сначала присоединяемся к заведению этой сборки.
-        if (config != null && await PresetJoinMarker.pending(config.tenant)) {
-          config = null;
-          cachedDemo = false;
-        }
-        StartupLog.step(config == null ? 'заведение не выбрано — экран присоединения' : 'заведение ${config.tenant.id}');
-        if (config != null) {
-          AppScope.enterTenant(config.tenant.id,
-              branding: config.branding, slug: config.tenant.slug, chainId: config.tenant.chainId, demo: config.tenant.demo, demoPins: config.tenant.demoPins, demoCode: config.tenant.demoCode);
-          // Предзагрузка статических данных (меню, сотрудники, профиль) через
-          // saas-gateway вместо прямых Firestore-подписок — уменьшает чтения.
-          unawaited(GatewayCacheService.instance.init(config.tenant.id));
-          // Живой сторож жёсткой блокировки — держит смену
-          // tenants/subscriptions под наблюдением всё время работы
-          // приложения, а не только на старте (см. subscription_gate.dart:
-          // без этого просрочка, наступившая посреди смены, ничего бы не
-          // меняла до следующего перезапуска планшета).
-          SubscriptionGate.watch(config.tenant.id, config);
-          // Что входит в тариф: приложение гостя, ИИ, лимит сотрудников.
-          PlanCapabilitiesService.watch(config.tenant.id);
-          // Лимит устройств с кассой по тарифу.
-          if (uid != null) DeviceLimitGate.watch(config.tenant.id, uid);
-          // Демо живёт 3 дня, потом сбрасывается в исходный вид.
-          DemoGate.watch(config);
-          final chainId = config.tenant.chainId;
-          if (chainId != null && uid != null) {
-            unawaited(SaasDeviceJoinService.ensureChainMembership(
-                chainId: chainId, tenantId: config.tenant.id, uid: uid));
-          }
-          ready = true;
-          startBackgroundServices();
-        } else {
-          needsPairing = true;
-          lostDemo = cachedDemo;
-        }
+        // SaaS: вход и выбор заведения — отдельной функцией: при сбое связи
+        // экран «Нет связи с сервером» повторяет именно этот шаг.
+        final b = await _saasBoot();
+        ready = b.ready;
+        needsPairing = b.needsPairing;
+        lostDemo = b.lostDemo;
       } else {
+        // Вход в Firebase Auth и инициализация Supabase не зависят друг от
+        // друга — запускаем параллельно, чтобы старт приложения ждал только
+        // большее из двух, а не их сумму.
+        await Future.wait([
+          AuthService().ensureSignedIn(),
+          Supabase.initialize(url: _supabaseUrl, publishableKey: _supabaseAnonKey),
+        ]);
+        StartupLog.step('вход выполнен');
         // Обычная (одно-арендная) сборка — поведение не изменилось ни на
         // йоту по сравнению с версией до появления SaaS-режима.
         ready = true;
@@ -214,6 +161,81 @@ void main() async {
     lostDemo: lostDemo,
     startupError: startupError,
   ));
+}
+
+/// SaaS: вход платформы и выбор заведения. Вызывается при запуске и
+/// повторно с экрана «Нет связи с сервером» (SaasNoConnectionScreen).
+Future<({bool ready, bool needsPairing, bool lostDemo})> _saasBoot() async {
+  var ready = false;
+  var needsPairing = false;
+  var lostDemo = false;
+  await AuthService().ensureSignedIn();
+  StartupLog.step('вход выполнен');
+  // ИИ кассы — через сервер платформы, как у гостя: заведению не нужен
+  // VPN (провайдеры вроде Gemini не пускают планшеты из России), а
+  // сервер сам заменит модель, которую провайдер убрал.
+  if (kSaasGatewayUrl.isNotEmpty) TookenClient.instance.useGatewayProxy(kSaasGatewayUrl);
+  // SaaS: доступ — членство в заведении, а не общий секрет. После
+  // перезапуска оно уже есть, при первом запуске надо присоединиться.
+  final tenantConfigService = TenantConfigService();
+  await tenantConfigService.loadFromCache();
+  var cachedDemo = tenantConfigService.current?.tenant.demo == true;
+  final uid = AppAuth.instance.currentUser?.uid;
+  TenantConfig? config;
+  if (uid != null) {
+    try {
+      StartupLog.step('чтение заведения');
+      config = await tenantConfigService.refresh(uid);
+    } catch (_) {
+      // Сети нет — доверяем локальному кэшу (офлайн-грейс-период,
+      // см. TenantConfigService.isStale), а не блокируем POS.
+      config = tenantConfigService.current;
+    }
+  }
+  // Касса заведения поставлена поверх другой (обычно поверх демо с
+  // сайта) — сначала присоединяемся к заведению этой сборки.
+  if (config != null && await PresetJoinMarker.pending(config.tenant)) {
+    config = null;
+    cachedDemo = false;
+  }
+  StartupLog.step(config == null ? 'заведение не выбрано — экран присоединения' : 'заведение ${config.tenant.id}');
+  if (config != null) {
+    AppScope.enterTenant(config.tenant.id,
+        branding: config.branding, slug: config.tenant.slug, chainId: config.tenant.chainId, demo: config.tenant.demo, demoPins: config.tenant.demoPins, demoCode: config.tenant.demoCode);
+    // Предзагрузка статических данных (меню, сотрудники, профиль) через
+    // saas-gateway вместо прямых Firestore-подписок — уменьшает чтения.
+    unawaited(GatewayCacheService.instance.init(config.tenant.id));
+    // Живой сторож жёсткой блокировки — держит смену
+    // tenants/subscriptions под наблюдением всё время работы
+    // приложения, а не только на старте (см. subscription_gate.dart:
+    // без этого просрочка, наступившая посреди смены, ничего бы не
+    // меняла до следующего перезапуска планшета).
+    SubscriptionGate.watch(config.tenant.id, config);
+    // Что входит в тариф: приложение гостя, ИИ, лимит сотрудников.
+    PlanCapabilitiesService.watch(config.tenant.id);
+    // Лимит устройств с кассой по тарифу.
+    if (uid != null) DeviceLimitGate.watch(config.tenant.id, uid);
+    // Демо живёт 3 дня, потом сбрасывается в исходный вид.
+    DemoGate.watch(config);
+    final chainId = config.tenant.chainId;
+    if (chainId != null && uid != null) {
+      unawaited(SaasDeviceJoinService.ensureChainMembership(
+          chainId: chainId, tenantId: config.tenant.id, uid: uid));
+    }
+    ready = true;
+    startBackgroundServices();
+  } else {
+    needsPairing = true;
+    lostDemo = cachedDemo;
+  }
+  return (ready: ready, needsPairing: needsPairing, lostDemo: lostDemo);
+}
+
+/// Повтор запуска SaaS-кассы после сбоя связи: удалось — приложение
+/// открывается заново уже с заведением (или экраном присоединения).
+Future<void> _retrySaasBoot() async {
+  final b = await _saasBoot();
+  runApp(HookahPosApp(ready: b.ready, needsPairing: b.needsPairing, lostDemo: b.lostDemo));
 }
 
 class HookahPosApp extends StatelessWidget {
@@ -269,7 +291,9 @@ class HookahPosApp extends StatelessWidget {
           ? SaasDevicePairingScreen(lostDemo: lostDemo)
           : ready
               ? const ImagePreloadScreen()
-              : SetupRequiredScreen(errorDetails: startupError),
+              : kSaasMode
+                  ? SaasNoConnectionScreen(errorDetails: startupError, onRetry: _retrySaasBoot)
+                  : SetupRequiredScreen(errorDetails: startupError),
       // Жёсткая блокировка при просроченной подписке (SubscriptionGate,
       // одно-арендная сборка её никогда не поднимает — blocked остаётся
       // false навсегда) — builder оборачивает ЛЮБОЙ текущий экран, а не
