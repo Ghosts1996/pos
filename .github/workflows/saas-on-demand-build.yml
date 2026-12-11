@@ -112,7 +112,7 @@ jobs:
           id_ok "$IN_JOB_KOLIBRI" || fail job_id_kolibri
           id_ok "$IN_JOB_WIN" || fail job_id_pos_windows
           [[ -z "$IN_SLUG" || "$IN_SLUG" =~ ^[a-z0-9-]{1,63}$ ]] || fail tenant_slug
-          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ || "$IN_INVITE" =~ ^enc1:[A-Za-z0-9_-]{20,300}$ ]] || fail invite_code
+          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ || "$IN_INVITE" =~ ^enc1:[A-Za-z0-9_-]{20,200}$ ]] || fail invite_code
           [[ -z "$IN_CHAIN" || "$IN_CHAIN" =~ ^[a-z0-9-]{1,63}$ ]] || fail chain_slug
 
       - name: Checkout
@@ -739,7 +739,7 @@ jobs:
           id_ok "$IN_JOB_KOLIBRI" || fail job_id_kolibri
           id_ok "$IN_JOB_WIN" || fail job_id_pos_windows
           [[ -z "$IN_SLUG" || "$IN_SLUG" =~ ^[a-z0-9-]{1,63}$ ]] || fail tenant_slug
-          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ || "$IN_INVITE" =~ ^enc1:[A-Za-z0-9_-]{20,300}$ ]] || fail invite_code
+          [[ -z "$IN_INVITE" || "$IN_INVITE" =~ ^[A-Za-z0-9]{4,32}$ || "$IN_INVITE" =~ ^enc1:[A-Za-z0-9_-]{20,200}$ ]] || fail invite_code
           [[ -z "$IN_CHAIN" || "$IN_CHAIN" =~ ^[a-z0-9-]{1,63}$ ]] || fail chain_slug
 
       - name: Checkout
