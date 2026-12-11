@@ -156,12 +156,14 @@ class CamRelay {
         'device': await deviceLabel(),
         'hold': await holdOn(),
         'at': DateTime.now().millisecondsSinceEpoch,
+        if (_lastText.isNotEmpty) 'last': _lastText,
+        if (_lastText.isNotEmpty) 'lastAt': _lastAt,
       });
     } catch (_) {}
   }
 
   /// Устройства-передатчики заведения: подпись и когда были на связи.
-  static Future<List<({String device, bool hold, DateTime at})>> relays() async {
+  static Future<List<({String device, bool hold, DateTime at, String last})>> relays() async {
     try {
       final q = await AppScope.col('camLinks').where('status', isEqualTo: 'relay').get();
       final out = [
@@ -170,6 +172,7 @@ class CamRelay {
             device: '${d.data()['device'] ?? 'Устройство'}',
             hold: d.data()['hold'] == true,
             at: DateTime.fromMillisecondsSinceEpoch((d.data()['at'] as num?)?.toInt() ?? 0),
+            last: _lastNote(d.data()),
           )
       ]..sort((a, b) => b.at.compareTo(a.at));
       return out;
@@ -178,8 +181,16 @@ class CamRelay {
     }
   }
 
+  static String _lastNote(Map<String, dynamic> d) {
+    final at = (d['lastAt'] as num?)?.toInt() ?? 0;
+    final text = '${d['last'] ?? ''}';
+    // Только свежее — про просьбу, которую сейчас и ждали.
+    if (text.isEmpty || DateTime.now().millisecondsSinceEpoch - at > 3 * 60000) return '';
+    return text;
+  }
+
   /// Подсказка, почему ни одно устройство не ответило.
-  static String relaysHint(List<({String device, bool hold, DateTime at})> list, DateTime now, {String camHost = ''}) {
+  static String relaysHint(List<({String device, bool hold, DateTime at, String last})> list, DateTime now, {String camHost = ''}) {
     if (list.isEmpty) {
       return 'В заведении ещё нет ни одного устройства-передатчика. На кассе в Wi-Fi заведения откройте '
           'Админ → «Камеры» и включите «Это устройство передаёт камеры».';
@@ -192,7 +203,11 @@ class CamRelay {
       return h < 24 ? 'был на связи $h ч назад' : 'давно не был на связи';
     }
 
-    final lines = [for (final r in list.take(4)) '• ${r.device}${r.hold ? ' (передатчик)' : ''} — ${ago(r.at)}'];
+    final lines = [
+      for (final r in list.take(4))
+        '• ${r.device}${r.hold ? ' (передатчик)' : ''} — ${ago(r.at)}'
+            '${r.last.isNotEmpty ? ': ${r.last}' : (now.difference(r.at).inMinutes < 2 ? ': просьбу не увидело (данные до него не дошли — откройте на нём кассу)' : '')}'
+    ];
     final alive = list.any((r) => now.difference(r.at).inMinutes < 2);
     // Передатчики на связи, но все в другой сети, чем камера (два роутера,
     // гостевой Wi-Fi) — до камеры они не достают.
@@ -223,26 +238,51 @@ class CamRelay {
 
   /// Видит ли эта касса камеру (TCP до адреса за 1,5 с).
   static Future<bool> Function(String host, int port) canReach = (host, port) async {
-    try {
-      final s = await Socket.connect(host, port, timeout: const Duration(milliseconds: 1500));
-      s.destroy();
-      return true;
-    } catch (_) {
-      return false;
+    // Камера на Wi-Fi 2,4 ГГц иногда отвечает не сразу — вторая попытка дольше.
+    for (final ms in const [1500, 3500]) {
+      try {
+        final s = await Socket.connect(host, port, timeout: Duration(milliseconds: ms));
+        s.destroy();
+        return true;
+      } catch (_) {}
     }
+    return false;
   };
+
+  /// Что этот передатчик сделал с последней просьбой — видно смотрящей
+  /// кассе в тексте ошибки (без этого причину не узнать).
+  String _lastText = '';
+  int _lastAt = 0;
+  Future<void> _note(String text) async {
+    _lastText = text;
+    _lastAt = DateTime.now().millisecondsSinceEpoch;
+    try {
+      await AppScope.col('camLinks').doc('relay_${await myId()}').update({
+        'last': text,
+        'lastAt': DateTime.now().millisecondsSinceEpoch,
+      });
+    } catch (_) {}
+  }
 
   Future<void> _serve(String id, Map<String, dynamic> d) async {
     final host = '${d['host'] ?? ''}';
     final port = (d['port'] as num?)?.toInt() ?? 554;
     final at = (d['createdAt'] as num?)?.toInt() ?? 0;
     // Часы телефонов могут расходиться — просьбу ждём до 5 минут.
-    if (host.isEmpty || (DateTime.now().millisecondsSinceEpoch - at).abs() > 5 * 60000) return;
+    if (host.isEmpty) return;
+    if ((DateTime.now().millisecondsSinceEpoch - at).abs() > 5 * 60000) {
+      unawaited(_note('просьбу пропустило: часы этого устройства и смотрящей кассы расходятся больше чем на 5 минут'));
+      return;
+    }
     final me = await myId();
     if ((d['exclude'] is List) && (d['exclude'] as List).contains(me)) return;
     _busy.add(id);
     try {
-      if (!await canReach(host, port)) return;
+      if (!await canReach(host, port)) {
+        unawaited(_note('просьбу видело, но камеру $host:$port не достаёт из своей сети'));
+        return;
+      }
+      unawaited(_note('просьбу видело, камеру $host:$port видит — соединяется'));
       final ref = AppScope.col('camLinks').doc(id);
       // Устройства с включённым «передаёт камеры» отвечают первыми,
       // остальные — запасные, если передатчик молчит.
@@ -267,14 +307,16 @@ class CamRelay {
       await pc.setLocalDescription(answer);
       final sdp = await _gathered(pc);
       await ref.update({'status': 'answered', 'answer': sdp});
+      unawaited(_note('ответило на просьбу — камера $host:$port'));
       // Никто не подключился за минуту — закрываем.
       Timer(const Duration(seconds: 60), () {
         if (sockets.isEmpty && pc.connectionState != RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
           pc.close();
         }
       });
-    } catch (_) {
+    } catch (e) {
       // Просьба другой кассы не должна мешать работе этой.
+      unawaited(_note('ошибка при ответе: ${'$e'.split('\n').first}'));
     } finally {
       Timer(const Duration(minutes: 2), () => _busy.remove(id));
     }

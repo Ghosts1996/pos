@@ -24,7 +24,7 @@ class CamRelayHoldCard extends StatefulWidget {
 class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
   bool? _on;
   bool _restricted = false;
-  List<({String device, bool hold, DateTime at})> _relays = const [];
+  List<({String device, bool hold, DateTime at, String last})> _relays = const [];
 
   @override
   void initState() {
@@ -100,6 +100,12 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
                       Text(_ago(r.at), style: muted),
                     ]),
                   ),
+                for (final r in _relays.take(6))
+                  if (r.last.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2, left: 17),
+                      child: Text('${r.device.split(' · ').last}: ${r.last}', style: muted.copyWith(fontSize: 12)),
+                    ),
               ]),
             ),
           if (_on! && _restricted)
