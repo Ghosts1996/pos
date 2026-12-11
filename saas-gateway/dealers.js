@@ -118,6 +118,7 @@ function createDealers(deps) {
   const partnersCol = () => col("partners");
   const opsCol = () => col("dealerOps");
   const invoicesCol = () => col("dealerInvoices");
+  const refundsCol = () => col("dealerRefunds");
   const err = (status, msg) => new HttpError(status, msg);
   const wrap = (fn) => async (...a) => {
     try {
@@ -325,12 +326,16 @@ function createDealers(deps) {
   // ------------------------------------------------------------ сводка кабинета
 
   async function dashboard(dealer) {
-    const [targets, opsSnap, invSnap, plans] = await Promise.all([
+    const [targets, opsSnap, invSnap, plans, refSnap] = await Promise.all([
       targetsOf(dealer.id),
       opsCol().where("partnerId", "==", dealer.id).get(),
       invoicesCol().where("partnerId", "==", dealer.id).get(),
       plansFor(),
+      refundsCol().where("partnerId", "==", dealer.id).get(),
     ]);
+    const refunds = refSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
+      id: x.id, amount: x.amount, status: x.status, requestedAt: toMs(x.requestedAt), paidAt: toMs(x.paidAt) || null, note: x.note || "",
+    })).sort((a, b) => b.requestedAt - a.requestedAt);
     const ops = opsSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((o) => ({
       id: o.id, type: o.type, amount: o.amount, balanceAfter: o.balanceAfter, at: toMs(o.at),
       target: o.target ? { kind: o.target.kind, name: o.target.name } : null, planName: o.planName || "", billingPeriod: o.billingPeriod || "",
@@ -358,7 +363,7 @@ function createDealers(deps) {
         balance: round2(dealer.dealerBalance || 0), legal: dealer.dealerLegal || null, contractNumber: contractNumber(dealer),
         termsAcceptedAt: toMs(dealer.dealerTermsAcceptedAt) || null, termsEdition: DEALER_TERMS_EDITION, status: dealer.status,
       },
-      targets, ops: ops.slice(0, 300), invoices: invoices.slice(0, 100), plans,
+      targets, ops: ops.slice(0, 300), invoices: invoices.slice(0, 100), plans, refunds: refunds.slice(0, 50),
       summary: {
         clients: targets.length, active: targets.filter((x) => x.status === "active").length, trial: targets.filter((x) => x.status === "trial").length,
         expired: targets.filter((x) => x.status === "expired").length, soon: soon.length, spentMonth, need30: round2(need30),
@@ -378,7 +383,13 @@ function createDealers(deps) {
     if (action === "dashboard") return sendJson(res, 200, await dashboard(dealer));
     if (action === "acceptTerms") {
       if (body.accept !== true) throw err(400, "Отметьте, что принимаете условия");
-      await partnersCol().doc(dealer.id).set({ dealerTermsAcceptedAt: ts(now()), dealerTermsEdition: DEALER_TERMS_EDITION }, { merge: true });
+      // Доказательство акцепта (простая электронная подпись): кто, когда, откуда.
+      const ip = String((req.headers && (req.headers["x-real-ip"] || req.headers["x-forwarded-for"])) || "").split(",")[0].trim().slice(0, 45);
+      await partnersCol().doc(dealer.id).set({
+        dealerTermsAcceptedAt: ts(now()), dealerTermsEdition: DEALER_TERMS_EDITION,
+        dealerTermsIp: ip, dealerTermsEmail: String(decoded.email || dealer.email || "").slice(0, 120),
+        dealerTermsUa: String((req.headers && req.headers["user-agent"]) || "").slice(0, 200),
+      }, { merge: true });
       return sendJson(res, 200, { ok: true });
     }
     if (action === "legal") {
@@ -415,6 +426,31 @@ function createDealers(deps) {
       active(); termsOk();
       return sendJson(res, 200, await createInvoice(dealer, Number(body.amount)));
     }
+    if (action === "refundRequest") {
+      termsOk();
+      if (!dealer.dealerLegal || !dealer.dealerLegal.account) throw err(412, "Укажите расчётный счёт во вкладке «Реквизиты» — на него вернём деньги");
+      const open = (await refundsCol().where("partnerId", "==", dealer.id).where("status", "==", "requested").get()).size;
+      if (open) throw err(409, "Заявление на возврат уже подано — дождитесь перевода или отзовите его");
+      const bal = round2(dealer.dealerBalance || 0);
+      const amount = body.amount === undefined || body.amount === null || body.amount === "" ? bal : round2(Number(body.amount));
+      if (!(amount > 0)) throw err(400, "На балансе нечего возвращать");
+      if (amount > bal + 0.001) throw err(400, `На балансе ${fmtRub(bal)} — больше вернуть нельзя`);
+      const ref = refundsCol().doc();
+      // Сумму сразу снимаем с баланса: на продления она уже не пойдёт.
+      const r = await move(dealer.id, -amount, { id: `withdraw_${ref.id}`, type: "withdraw", refundId: ref.id, note: "заявление на возврат аванса" });
+      await ref.set({ partnerId: dealer.id, amount, status: "requested", requestedAt: ts(now()), legal: dealer.dealerLegal, opId: r.id });
+      notifyAdmins(`↩️ Дилер ${clip(dealerTitle(dealer), 80)} просит вернуть ${fmtRub(amount)} с баланса. Переведите на его расчётный счёт в течение 10 рабочих дней и отметьте в панели: «Дилеры» → «Возвраты дилерам».`);
+      return sendJson(res, 200, { ok: true, id: ref.id, balance: r.balance });
+    }
+    if (action === "refundCancel") {
+      const ref = refundsCol().doc(String(body.id || "x"));
+      const x = (await ref.get()).data();
+      if (!x || x.partnerId !== dealer.id) throw err(404, "Заявление не найдено");
+      if (x.status !== "requested") throw err(409, "Это заявление уже не отозвать");
+      await ref.set({ status: "cancelled", cancelledAt: ts(now()), cancelledBy: "dealer" }, { merge: true });
+      const r = await move(dealer.id, x.amount, { id: `withdrawBack_${ref.id}`, type: "withdrawCancel", refundId: ref.id, note: "заявление на возврат отозвано" });
+      return sendJson(res, 200, { ok: true, balance: r.balance });
+    }
     if (action === "cancelInvoice") {
       const ref = invoicesCol().doc(String(body.id || "x"));
       const inv = (await ref.get()).data();
@@ -443,7 +479,7 @@ function createDealers(deps) {
     const platform = (await platformLegal().catch(() => ({}))) || {};
     const number = contractNumber(dealer);
     if (body.doc === "contract") {
-      return { file: docs.buildDealerContract({ platform, dealer, number, now: new Date(now()) }), name: `Договор_${number}.docx` };
+      return { file: docs.buildDealerContract({ platform, dealer: { ...dealer, dealerTermsAcceptedAtMs: toMs(dealer.dealerTermsAcceptedAt) || 0 }, number, now: new Date(now()) }), name: `Договор_${number}.docx` };
     }
     if (body.doc === "invoice") {
       const inv = (await invoicesCol().doc(String(body.id || "x")).get()).data();
@@ -492,6 +528,8 @@ function createDealers(deps) {
     if (o.type === "charge") return `Продление: ${name} — ${o.planName || ""}, ${({ monthly: "1 мес.", semiannual: "6 мес.", yearly: "12 мес." })[o.billingPeriod] || ""}`;
     if (o.type === "refund") return `Возврат на баланс: ${name}`;
     if (o.type === "adjust") return `Корректировка: ${o.note || ""}`;
+    if (o.type === "withdraw") return "Возврат неиспользованного аванса Дилеру";
+    if (o.type === "withdrawCancel") return `Отмена возврата аванса${o.note ? ` (${o.note})` : ""}`;
     return o.note || o.type || "Операция";
   }
 
@@ -522,25 +560,28 @@ function createDealers(deps) {
     for (const d of opsSnap.docs) {
       const o = d.data();
       const at = toMs(o.at);
-      const row = perDealer.get(o.partnerId) || { opening: 0, received: 0, charged: 0, refunded: 0, adjusted: 0 };
+      const row = perDealer.get(o.partnerId) || { opening: 0, received: 0, charged: 0, refunded: 0, adjusted: 0, withdrawn: 0 };
       if (at < start) row.opening = round2(row.opening + (Number(o.amount) || 0));
       else if (at < end) {
         const m = months[mOf(at)];
         if (o.type === "topup") row.received = round2(row.received + o.amount);
         else if (o.type === "charge") { row.charged = round2(row.charged - o.amount); m.charged = round2(m.charged - o.amount); }
         else if (o.type === "refund") { row.refunded = round2(row.refunded + o.amount); m.refunded = round2(m.refunded + o.amount); }
+        else if (o.type === "withdraw" || o.type === "withdrawCancel") { row.withdrawn = round2(row.withdrawn - o.amount); m.returned = round2((m.returned || 0) - o.amount); }
         else row.adjusted = round2(row.adjusted + (Number(o.amount) || 0));
       }
       perDealer.set(o.partnerId, row);
     }
     const dealers = [...perDealer.entries()].filter(([id]) => names.has(id)).map(([id, r]) => ({
       id, title: dealerTitle(names.get(id)), inn: (names.get(id).dealerLegal || {}).inn || "", ...r,
-      closing: round2(r.opening + r.received - r.charged + r.refunded + r.adjusted),
+      closing: round2(r.opening + r.received - r.charged + r.refunded + r.adjusted - r.withdrawn),
     })).sort((a, b) => b.received - a.received);
     const received = round2(invoices.reduce((x, i) => x + i.amount, 0));
+    // Возвращено дилерам — уменьшает доход: чек на эту сумму в «Мой налог» нужно аннулировать.
+    const returned = round2(months.reduce((x, m) => x + (m.returned || 0), 0));
     const charged = round2(months.reduce((x, m) => x + m.charged - m.refunded, 0));
     return {
-      year, months, invoices, dealers, received, charged,
+      year, months, invoices, dealers, received, charged, returned, income: round2(received - returned),
       advanceLeft: round2(dealers.reduce((x, d) => x + d.closing, 0)),
       noReceipt: invoices.filter((i) => !i.receiptUrl).length,
       npdLimit: NPD_LIMIT,
@@ -587,10 +628,11 @@ function createDealers(deps) {
       return sendJson(res, 200, await books(y));
     }
     if (action === "list") {
-      const [dealersSnap, invSnap, paidSnap] = await Promise.all([
+      const [dealersSnap, invSnap, paidSnap, refSnap] = await Promise.all([
         partnersCol().where("kind", "==", "dealer").get(),
         invoicesCol().where("status", "==", "issued").get(),
         invoicesCol().where("status", "==", "paid").get(),
+        refundsCol().where("status", "==", "requested").get(),
       ]);
       // Оплаченные без чека из «Мой налог» (за 60 дней) — напоминание сделать чек.
       const noReceipt = paidSnap.docs.filter((d) => !d.data().receiptUrl && toMs(d.data().paidAt) > now() - 60 * DAY_MS);
@@ -601,11 +643,38 @@ function createDealers(deps) {
           id: x.id, number: x.number, amount: x.amount, createdAt: toMs(x.createdAt), dealerId: x.partnerId, dealer: names.get(x.partnerId) || "",
           inn: (x.payer || {}).inn || "", status: x.status, paidAt: toMs(x.paidAt) || null,
         })).sort((a, b) => a.createdAt - b.createdAt),
+        // Заявления дилеров на возврат аванса: куда переводить и с каким назначением.
+        refunds: refSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((x) => {
+          const l = x.legal || {};
+          return {
+            id: x.id, dealerId: x.partnerId, dealer: names.get(x.partnerId) || "", amount: x.amount, requestedAt: toMs(x.requestedAt),
+            payTo: { name: l.name || "", inn: l.inn || "", kpp: l.kpp || "", account: l.account || "", bank: l.bank || "", bik: l.bik || "", corrAccount: l.corrAccount || "" },
+            purpose: `Возврат неиспользованного аванса по договору № ${contractNumber({ id: x.partnerId, code: (dealersSnap.docs.find((d) => d.id === x.partnerId) || { data: () => ({}) }).data().code })}. Без НДС`,
+            dueBy: toMs(x.requestedAt) + 14 * DAY_MS,
+          };
+        }).sort((a, b) => a.requestedAt - b.requestedAt),
       });
     }
     if (action === "dealer") {
       const d = await dealerDoc(body.id);
       return sendJson(res, 200, await dashboard(d));
+    }
+    if (action === "refundPaid" || action === "refundReject") {
+      const ref = refundsCol().doc(String(body.id || "x"));
+      const x = (await ref.get()).data();
+      if (!x) throw err(404, "Заявление не найдено");
+      if (x.status !== "requested") throw err(409, "Заявление уже обработано");
+      if (action === "refundPaid") {
+        await ref.set({ status: "paid", paidAt: ts(now()), paidBy: decoded.uid }, { merge: true });
+        notify(x.partnerId, `↩️ Возврат аванса ${fmtRub(x.amount)} отправлен на ваш расчётный счёт. Он есть в акте сверки.`).catch(() => {});
+        return sendJson(res, 200, { ok: true });
+      }
+      const note = clip(body.note, 200);
+      if (!note) throw err(400, "Напишите причину — дилер её увидит");
+      await ref.set({ status: "rejected", rejectedAt: ts(now()), rejectedBy: decoded.uid, note }, { merge: true });
+      await move(x.partnerId, x.amount, { id: `withdrawBack_${ref.id}`, type: "withdrawCancel", refundId: ref.id, note: `возврат отклонён: ${note}` });
+      notify(x.partnerId, `Заявление на возврат ${fmtRub(x.amount)} отклонено: ${note}. Деньги снова на балансе.`).catch(() => {});
+      return sendJson(res, 200, { ok: true });
     }
     if (action === "invoicePaid") {
       const r = await markInvoicePaid(String(body.invoiceId || "x"), decoded.uid);
