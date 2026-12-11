@@ -378,7 +378,7 @@ async function main() {
       const lines = server.supportPlanLines(Object.values(server.PLAN_CATALOG));
       check("бот поддержки: сетка тарифов по умолчанию — с ценами, устройствами и без лимита сотрудников",
         lines.length === 5 && lines.every((l) => /₽\/мес/.test(l) && l.includes("сотрудников без ограничений"))
-        && lines.some((l) => l.startsWith("Сеть (сеть)") && l.includes("на точке до 5"))
+        && lines.some((l) => l.startsWith("Сеть (сеть)") && l.includes("на точке до 6"))
         && server.supportPlanLines([{ name: "x", priceRub: 100, archived: true }]).length === 0);
     }
     check("PIN-хэш сервера совпадает с кассой (эталон из test/pin_hash_test.dart)",

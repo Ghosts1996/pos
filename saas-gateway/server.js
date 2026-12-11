@@ -6734,19 +6734,19 @@ const PLAN_CATALOG = {
   start: {
     ...PLAN_BASE, name: "Старт",
     priceRub: 1790, priceRubSemiannual: 9590, priceRubYearly: 17190,
-    maxEmployees: 0, maxDevices: 2, maxCouriers: 1, aiEnabled: false,
+    maxEmployees: 0, maxDevices: 2, maxCouriers: 1, aiEnabled: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   standard: {
     ...PLAN_BASE, name: "Бизнес",
     priceRub: 2790, priceRubSemiannual: 15090, priceRubYearly: 26790,
-    maxEmployees: 0, maxDevices: 5, maxCouriers: 3, aiEnabled: true,
+    maxEmployees: 0, maxDevices: 6, maxCouriers: 3, aiEnabled: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   pro: {
     ...PLAN_BASE, name: "Про",
     priceRub: 3990, priceRubSemiannual: 21590, priceRubYearly: 38390,
-    maxEmployees: 0, maxCouriers: 10, aiEnabled: true, prioritySupport: true,
+    maxEmployees: 0, maxDevices: 20, maxCouriers: 10, aiEnabled: true, prioritySupport: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   chain: {
@@ -6754,7 +6754,7 @@ const PLAN_CATALOG = {
     isChainPlan: true, customAdditionalPrice: true,
     priceRub: 3490, priceRubSemiannual: 18790, priceRubYearly: 33490,
     priceRubAdditional: 1790, priceRubAdditionalSemiannual: 9690, priceRubAdditionalYearly: 17190,
-    maxEmployees: 0, maxDevices: 5, maxCouriers: 10, aiEnabled: true,
+    maxEmployees: 0, maxDevices: 6, maxCouriers: 4, aiEnabled: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   "chain-pro": {
@@ -6762,7 +6762,7 @@ const PLAN_CATALOG = {
     isChainPlan: true, customAdditionalPrice: true,
     priceRub: 4990, priceRubSemiannual: 26890, priceRubYearly: 47890,
     priceRubAdditional: 2190, priceRubAdditionalSemiannual: 11890, priceRubAdditionalYearly: 21090,
-    maxEmployees: 0, maxCouriers: -1, aiEnabled: true, prioritySupport: true,
+    maxEmployees: 0, maxDevices: 20, maxCouriers: -1, aiEnabled: true, prioritySupport: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
 };
@@ -6771,7 +6771,8 @@ const PLAN_CATALOG = {
 const PLAN_CATALOG_KEEP = new Set(Object.keys(PLAN_CATALOG));
 // Версия сетки: сервер применяет её сам один раз (applyPlanCatalogOnce) —
 // 29.11.2026 владелец поднял цены «Бизнеса», «Про» и сетей; 11.12.2026 —
-// вариант А: «Бизнес» 2 790, «Про» 3 990, следующая точка «Сети» 1 790, «Сети Про» 2 190.
+// вариант А: «Бизнес» 2 790, «Про» 3 990, следующая точка «Сети» 1 790, «Сети Про» 2 190;
+// лимиты — как владелец поставил в панели: ИИ с «Старта», устройств 2/6/20, на точку сети 6/20, курьеров сети 4.
 const PLAN_CATALOG_VERSION = "2026-12-11";
 
 // Тарифы, которые продаются (как на лендинге: не в архиве, цена > 0), — без

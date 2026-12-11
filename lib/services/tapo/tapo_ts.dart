@@ -350,7 +350,7 @@ class TsToMp4 {
     if (sps == null || pps == null || first < 0) return null;
     final s = samples.sublist(first);
     if (s.length < 2) return null;
-    final size = spsSize(sps!) ?? (w: 1920, h: 1080);
+    final size = spsSize(sps) ?? (w: 1920, h: 1080);
     // 3. Времена (90 кГц): длительность кадра = разница DTS.
     final base = s.first.dts;
     final durs = <int>[];
@@ -388,7 +388,7 @@ class TsToMp4 {
     final mdhd = full('mdhd', 0, 0, [_u32(0), _u32(0), _u32(90000), _u32(total), [0x55, 0xc4, 0, 0]]);
     final hdlr = full('hdlr', 0, 0, [_u32(0), 'vide'.codeUnits, List.filled(12, 0), 'VideoHandler'.codeUnits, [0]]);
     final avcC = box('avcC', [
-      [1, sps![1], sps![2], sps![3], 0xff, 0xe1], _u16(sps!.length), sps!, [1], _u16(pps!.length), pps!
+      [1, sps[1], sps[2], sps[3], 0xff, 0xe1], _u16(sps.length), sps, [1], _u16(pps.length), pps
     ]);
     final avc1 = box('avc1', [
       List.filled(6, 0), _u16(1), List.filled(16, 0), _u16(size.w), _u16(size.h), _u32(0x00480000), _u32(0x00480000),

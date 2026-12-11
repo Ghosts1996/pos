@@ -18,7 +18,7 @@
     "priceRubSemiannual": 9590,
     "priceRubYearly": 17190,
     "maxEmployees": 0,
-    "aiEnabled": false,
+    "aiEnabled": true,
     "features": {
       "reservations": true,
       "loyalty": true,
@@ -28,7 +28,7 @@
     "maxCouriers": 1
   },
   "standard": {
-    "maxDevices": 5,
+    "maxDevices": 6,
     "maxTables": 0,
     "maxStorageMb": 0,
     "trialDays": 7,
@@ -56,7 +56,7 @@
     "maxCouriers": 3
   },
   "pro": {
-    "maxDevices": 0,
+    "maxDevices": 20,
     "maxTables": 0,
     "maxStorageMb": 0,
     "trialDays": 7,
@@ -84,7 +84,7 @@
     "maxCouriers": 10
   },
   "chain": {
-    "maxDevices": 5,
+    "maxDevices": 6,
     "maxTables": 0,
     "maxStorageMb": 0,
     "trialDays": 7,
@@ -109,10 +109,10 @@
       "guestApp": true,
       "advancedReports": false
     },
-    "maxCouriers": 10
+    "maxCouriers": 4
   },
   "chain-pro": {
-    "maxDevices": 0,
+    "maxDevices": 20,
     "maxTables": 0,
     "maxStorageMb": 0,
     "trialDays": 7,
