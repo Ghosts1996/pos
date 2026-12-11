@@ -520,6 +520,15 @@ function createPartners(deps) {
       const p = await partnerByCode(code);
       if (p && p.status === "active") { partner = p; source = "link"; }
     }
+    // Ссылка сотрудника дилера: заведение — дилера, с пометкой, кто привёл.
+    let staff = null;
+    if (!partner && code && dealerApi && dealerApi.staffByCode) {
+      staff = await dealerApi.staffByCode(code).catch(() => null);
+      if (staff) {
+        const p = (await partnersCol().doc(staff.dealerId).get()).data();
+        if (p && p.status === "active" && p.kind === "dealer") { partner = { id: staff.dealerId, ...p }; source = "staff"; } else staff = null;
+      }
+    }
     if (!partner || partner.uid === uid || normEmail(partner.email) === e) return null;
     // Закрепляется только новый клиент: аккаунт создан не раньше срока
     // приглашения (иначе это давний клиент, у которого просто не было точки).
@@ -527,9 +536,9 @@ function createPartners(deps) {
       const created = Date.parse(((await auth().getUser(uid)) || {}).metadata?.creationTime || "");
       if (Number.isFinite(created) && created < now() - INVITE_TTL_MS) return null;
     } catch (_) { /* нет данных о входе — проверка по заведениям уже прошла */ }
-    await ref.set({ partnerId: partner.id, ownerUid: uid, source, inviteId: source === "invite" ? usedInvite.id : null, venueName: String(venueName || "").slice(0, 80), attachedAt: ts(now()) });
+    await ref.set({ partnerId: partner.id, ownerUid: uid, source, inviteId: source === "invite" ? usedInvite.id : null, staffId: staff ? staff.id : null, venueName: String(venueName || "").slice(0, 80), attachedAt: ts(now()) });
     if (source === "invite") await col("partnerInvites").doc(usedInvite.id).set({ status: "registered", registeredAt: ts(now()), email: maskEmail(usedInvite.email) }, { merge: true });
-    notify(partner.id, `🎉 Новый клиент: «${venueName || "заведение"}» — регистрация ${source === "invite" ? "по вашему приглашению" : "по вашей ссылке"}, клиент закреплён за вами.`).catch(() => {});
+    notify(partner.id, `🎉 Новый клиент: «${h(venueName || "заведение")}» — регистрация ${source === "invite" ? "по вашему приглашению" : source === "staff" ? `по ссылке сотрудника «${h(staff.name)}»` : "по вашей ссылке"}, клиент закреплён за вами.`).catch(() => {});
     return { partnerId: partner.id, source };
   }
 

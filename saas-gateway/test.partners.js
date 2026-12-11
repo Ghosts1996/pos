@@ -231,6 +231,52 @@ test("бот дилера: своё меню — баланс, заведени�
   assert.match(h.tg[h.tg.length - 1].body.text, /Счетов пока нет/);
 });
 
+test("сотрудники дилера: своя ссылка, заведение — дилера с пометкой, отчёт с процентом; выключенная ссылка не закрепляет", async () => {
+  const h = harness();
+  const { createDealers } = require("./dealers");
+  const applied = [];
+  const dealers = createDealers({ ...h.deps, store: () => h.store, db: () => h.store,
+    quoteSubscription: async () => ({ price: 2790, plan: { name: "Бизнес" }, locationCount: 1 }),
+    applyPayment: async (a) => { applied.push(a); }, notify: async () => {}, notifyAdmins: () => {} });
+  h.partners.setDealers(dealers);
+  await h.store.collection("partners").doc("D1").set({ uid: "u_d", email: "d@d.ru", name: "Дилер", code: "DEALONE", kind: "dealer", discountPct: 30, status: "active", dealerBalance: 10000, dealerTermsAcceptedAt: admin.firestore.Timestamp.fromMillis(h.now()) });
+  const call = (body, uid = "u_d") => h.call(dealers.handle, { uid, body });
+  await assert.rejects(call({ action: "staffAdd", name: "" }), /имя/);
+  await assert.rejects(call({ action: "staffAdd", name: "Анна", percent: 150 }), /0 до 100/);
+  const a = await call({ action: "staffAdd", name: "Анна", percent: 10 });
+  assert.match(a.code, /^S[A-Z2-9]{7}$/);
+  // Владелец регистрируется по ссылке сотрудника.
+  h.users.set("o1@x.ru", "o1");
+  const r = await h.partners.attachOwner({ uid: "o1", email: "o1@x.ru", code: a.code, venueName: "Кафе" });
+  assert.deepStrictEqual(r, { partnerId: "D1", source: "staff" });
+  await h.store.collection("tenants").doc("t1").set({ name: "Кафе", ownerUserId: "o1", status: "active" });
+  await dealers.markVenue({ ownerUid: "o1", tenantId: "t1" });
+  const t1 = (await h.store.collection("tenants").doc("t1").get()).data();
+  assert.strictEqual(t1.dealerId, "D1");
+  assert.strictEqual(t1.dealerStaffId, a.id, "видно, кто привёл");
+  await call({ action: "renew", kind: "tenant", id: "t1", planId: "biz", billingPeriod: "monthly" });
+  const d = new Date(h.now() + 3 * 3600e3);
+  const month = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  const rep = await call({ action: "staffReport", month });
+  const anna = rep.rows.find((x) => x.id === a.id);
+  assert.strictEqual(anna.venues, 1);
+  assert.strictEqual(anna.renewals, 1);
+  assert.strictEqual(anna.retail, 2790);
+  assert.strictEqual(anna.earn, 279, "10 % от цены сайта");
+  assert.strictEqual(rep.total, 279);
+  // Чужой дилер не видит и не меняет сотрудника.
+  await h.store.collection("partners").doc("D2").set({ uid: "u_d2", kind: "dealer", status: "active", code: "DEALTWO" });
+  await assert.rejects(call({ action: "staffUpdate", id: a.id, percent: 50 }, "u_d2"), /не найден/);
+  // Выключенная ссылка новые заведения не закрепляет.
+  await call({ action: "staffUpdate", id: a.id, status: "off" });
+  h.users.set("o2@x.ru", "o2");
+  assert.strictEqual(await h.partners.attachOwner({ uid: "o2", email: "o2@x.ru", code: a.code, venueName: "Бар" }), null);
+  let csv = null;
+  await dealers.handleDoc({ uid: "u_d", body: { doc: "staff", month } }, { writeHead: () => {}, end: (x) => { csv = x.toString("utf8"); } });
+  assert.match(csv, /Анна/);
+  assert.match(csv, /279,00/);
+});
+
 test("бот: подключение по ссылке из кабинета, /income, /clients, /invite с подтверждением согласия, уведомление об оплате", async () => {
   const h = harness();
   await h.addManager({});

@@ -1342,7 +1342,7 @@ async function handleConvertTenantToChain(req, res) {
     name: name.trim(), slug, status: tenant.status === "deleted" ? "trial" : (tenant.status || "trial"),
     planId: resolvedPlanId, ownerUserId: uid, createdAt: now, updatedAt: now,
     // Заведение дилера переходит в сеть — сеть тоже оплачивает дилер.
-    ...(tenant.dealerId ? { dealerId: tenant.dealerId, dealerName: tenant.dealerName || "" } : {}),
+    ...(tenant.dealerId ? { dealerId: tenant.dealerId, dealerName: tenant.dealerName || "", dealerStaffId: tenant.dealerStaffId || null, dealerContact: tenant.dealerContact || null } : {}),
   });
   batch.set(chainRef.collection("branding").doc("config"), branding);
   batch.set(firestore.collection("chainMembers").doc(`${chainId}_${uid}`), {
@@ -1468,7 +1468,7 @@ async function handleConvertChainToSingle(req, res) {
     chainId: admin.firestore.FieldValue.delete(), planId: planSnap.id,
     status: tenant.status === "suspended" ? "suspended" : status, subscriptionStatus: status, updatedAt: now,
     // Сеть дилера стала одним заведением — оплачивает по-прежнему дилер.
-    ...(chainDoc.dealerId ? { dealerId: chainDoc.dealerId, dealerName: chainDoc.dealerName || "" } : {}),
+    ...(chainDoc.dealerId ? { dealerId: chainDoc.dealerId, dealerName: chainDoc.dealerName || "", dealerStaffId: chainDoc.dealerStaffId || null, dealerContact: chainDoc.dealerContact || null } : {}),
   });
   await batch.commit();
 
