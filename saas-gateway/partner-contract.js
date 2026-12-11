@@ -256,4 +256,4 @@ function actBlocks({ platform = {}, partner = {}, details = null, number = "", y
 
 const buildPartnerAct = (args) => docx(actBlocks(args));
 
-module.exports = { buildPartnerContract, contractBlocks, shortName, actBlocks, buildPartnerAct, rubWords };
+module.exports = { buildPartnerContract, contractBlocks, shortName, actBlocks, buildPartnerAct, rubWords, ipName, tidyName };

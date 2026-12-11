@@ -1,0 +1,647 @@
+"use strict";
+
+/**
+ * Дилеры ZalPOS — партнёры, которые сами продают доступ к ZalPOS заведениям
+ * от своего имени (сублицензионный договор, dealer-contract.js).
+ *
+ * Дилер — тот же партнёр (partners.js, коллекция partners), но kind: "dealer"
+ * и оптовая скидка discountPct. Отличие от менеджера: менеджер получает
+ * процент с оплат клиента, а клиента дилера оплачивает сам дилер — со своего
+ * баланса по оптовой цене (розничная цена тарифа минус скидка).
+ *
+ * - Клиенты: владелец пришёл по ссылке или приглашению дилера → его
+ *   заведения и сети получают dealerId (markVenue). У владельца в «Оплате»
+ *   «Подписку оплачивает ваш дилер», своя оплата закрыта (server.js).
+ * - Баланс: дилер выставляет себе счёт в кабинете (ИП/ООО платят переводом,
+ *   чек в «Мой налог» с ИНН дилера), владелец платформы отмечает поступление
+ *   в панели — баланс пополняется. Все движения — dealerOps (только
+ *   дописываются), баланс — поле dealerBalance у дилера, меняется под замком.
+ * - Продление: дилер выбирает тариф и период → оптовая цена списывается с
+ *   баланса → подписка продлевается тем же applySubscriptionPayment, что и
+ *   оплата картой (событие dealer_<операция> — повтор не задваивает).
+ *   Сбой продления — деньги возвращаются на баланс той же операцией.
+ * - Автопродление: за 2 дня до конца срока, если хватает баланса; не хватает —
+ *   сигнал дилеру (бот, раз в сутки) за 7, 3 дня и в день окончания.
+ * - Документы: договор, счёт, акт за месяц — Word (dealer-contract.js).
+ *
+ * Дилер видит о клиенте только название, тариф, срок и статус — данных гостей
+ * и владельцев не видит (152-ФЗ).
+ */
+
+const crypto = require("crypto");
+const docs = require("./dealer-contract");
+
+const DAY_MS = 24 * 3600 * 1000;
+const MIN_TOPUP = 1000;
+const MAX_TOPUP = 5_000_000;
+const DEFAULT_DISCOUNT = 30;
+const MAX_DISCOUNT = 70;
+const PERIODS = ["monthly", "semiannual", "yearly"];
+const PERIOD_LABEL = { monthly: "1 месяц", semiannual: "6 месяцев", yearly: "12 месяцев" };
+const AUTO_RENEW_BEFORE_MS = 2 * DAY_MS;
+const DEALER_TERMS_EDITION = "Редакция № 1 от 11 декабря 2026 г.";
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const toMs = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : typeof v === "number" ? v : v && v._seconds ? v._seconds * 1000 : 0);
+const clip = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n);
+const fmtRub = (n) => `${round2(n).toLocaleString("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ₽`;
+const fmtDay = (ms) => new Date(ms).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" });
+
+/** Оптовая цена: розничная минус скидка, до копеек (не меньше 0). */
+function wholesale(retail, discountPct) {
+  const d = Math.min(MAX_DISCOUNT, Math.max(0, Number(discountPct) || 0));
+  return Math.max(0, round2((Number(retail) || 0) * (100 - d) / 100));
+}
+
+/** Контрольные цифры ИНН (10 — организация, 12 — ИП). */
+function innOk(inn) {
+  const s = String(inn || "");
+  const k = (w) => w.reduce((a, c, i) => a + c * Number(s[i]), 0) % 11 % 10;
+  if (/^\d{10}$/.test(s)) return k([2, 4, 10, 3, 5, 9, 4, 6, 8]) === Number(s[9]);
+  if (/^\d{12}$/.test(s)) {
+    return k([7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === Number(s[10]) && k([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === Number(s[11]);
+  }
+  return false;
+}
+
+/** Реквизиты дилера из кабинета: только известные поля, проверка форматов. */
+function cleanLegal(b = {}) {
+  const type = b.type === "ooo" ? "ooo" : "ip";
+  const digits = (v, n) => String(v || "").replace(/\D/g, "").slice(0, n);
+  const l = {
+    type,
+    name: clip(b.name, 160),
+    inn: digits(b.inn, 12),
+    ogrn: digits(b.ogrn, 15),
+    kpp: type === "ooo" ? digits(b.kpp, 9) : "",
+    signer: type === "ooo" ? clip(b.signer, 120) : "",
+    basis: type === "ooo" ? clip(b.basis, 80) || "Устава" : "",
+    address: clip(b.address, 240),
+    account: digits(b.account, 20),
+    bank: clip(b.bank, 120),
+    bik: digits(b.bik, 9),
+    corrAccount: digits(b.corrAccount, 20),
+    email: clip(b.email, 120).toLowerCase(),
+    phone: clip(b.phone, 30),
+  };
+  if (l.name.length < 3) throw Object.assign(new Error(type === "ooo" ? "Укажите название организации" : "Укажите ФИО предпринимателя"), { status: 400 });
+  if (!innOk(l.inn)) throw Object.assign(new Error("Проверьте ИНН — не сходятся контрольные цифры"), { status: 400 });
+  if (type === "ooo" && l.inn.length !== 10) throw Object.assign(new Error("У организации ИНН из 10 цифр"), { status: 400 });
+  if (type === "ip" && l.inn.length !== 12) throw Object.assign(new Error("У ИП ИНН из 12 цифр"), { status: 400 });
+  if (l.ogrn && l.ogrn.length !== (type === "ooo" ? 13 : 15)) throw Object.assign(new Error(type === "ooo" ? "ОГРН — 13 цифр" : "ОГРНИП — 15 цифр"), { status: 400 });
+  if (type === "ooo" && l.kpp && l.kpp.length !== 9) throw Object.assign(new Error("КПП — 9 цифр"), { status: 400 });
+  if (l.bik && l.bik.length !== 9) throw Object.assign(new Error("БИК — 9 цифр"), { status: 400 });
+  if (l.account && l.account.length !== 20) throw Object.assign(new Error("Расчётный счёт — 20 цифр"), { status: 400 });
+  if (l.corrAccount && l.corrAccount.length !== 20) throw Object.assign(new Error("Корр. счёт — 20 цифр"), { status: 400 });
+  if (l.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(l.email)) throw Object.assign(new Error("Проверьте почту для документов"), { status: 400 });
+  return l;
+}
+
+/** Название дилера для владельца заведения. */
+function dealerTitle(p) {
+  const l = p.dealerLegal || {};
+  if (l.name) return l.type === "ooo" ? l.name : `ИП ${l.name}`;
+  return p.name || "дилер";
+}
+
+function createDealers(deps) {
+  const {
+    store, db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireSuperAdmin,
+    quoteSubscription, applyPayment, notify = async () => {}, notifyAdmins = () => {},
+    platformLegal = async () => ({}), writeAuditLog = async () => {}, now = () => Date.now(),
+  } = deps;
+  const ts = (ms) => admin.firestore.Timestamp.fromMillis(ms);
+  const col = (n) => store().collection(n);
+  const partnersCol = () => col("partners");
+  const opsCol = () => col("dealerOps");
+  const invoicesCol = () => col("dealerInvoices");
+  const err = (status, msg) => new HttpError(status, msg);
+  const wrap = (fn) => async (...a) => {
+    try {
+      return await fn(...a);
+    } catch (e) {
+      if (e && e.status && !(e instanceof HttpError)) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+  };
+
+  // Замок на дилера: баланс меняется строго по очереди (один процесс сервера).
+  const locks = new Map();
+  function withLock(id, fn) {
+    const prev = locks.get(id) || Promise.resolve();
+    const run = prev.then(fn);
+    const tail = run.catch(() => {});
+    locks.set(id, tail);
+    tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
+    return run;
+  }
+
+  async function partnerByUid(uid) {
+    const snap = await partnersCol().where("uid", "==", uid).limit(1).get();
+    return snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
+  }
+
+  async function requireDealer(req) {
+    const decoded = await verifyAuth(req);
+    const p = await partnerByUid(decoded.uid);
+    if (!p || p.status === "removed" || p.kind !== "dealer") throw err(403, "Вы не подключены как дилер ZalPOS — обратитесь к администратору");
+    return { decoded, dealer: p };
+  }
+
+  const contractNumber = (p) => `ДЛ-${String(p.code || p.id).toUpperCase().slice(0, 16)}`;
+
+  // ------------------------------------------------------------ клиенты
+
+  /** Новое заведение или сеть владельца, закреплённого за дилером. */
+  async function markVenue({ ownerUid, tenantId = null, chainId = null }) {
+    if (!ownerUid || (!tenantId && !chainId)) return null;
+    const client = (await col("partnerClients").doc(ownerUid).get()).data();
+    if (!client) return null;
+    const p = (await partnersCol().doc(client.partnerId).get()).data();
+    if (!p || p.kind !== "dealer" || p.status === "removed") return null;
+    const ref = db().collection(chainId ? "chains" : "tenants").doc(chainId || tenantId);
+    const doc = (await ref.get()).data();
+    // Точка сети своей подписки не имеет — платит сеть.
+    if (!doc || (!chainId && doc.chainId)) return null;
+    await ref.set({ dealerId: client.partnerId, dealerName: dealerTitle(p), dealerAt: ts(now()) }, { merge: true });
+    notify(client.partnerId, `🏪 Новое заведение клиента: «${doc.name || "заведение"}». Пробный период — бесплатно; продлить подписку можно в кабинете дилера.`).catch(() => {});
+    return { dealerId: client.partnerId };
+  }
+
+  /** Заведения и сети дилера (без точек сетей). */
+  async function targetsOf(dealerId) {
+    const firestore = db();
+    const [t, c] = await Promise.all([
+      firestore.collection("tenants").where("dealerId", "==", dealerId).get(),
+      firestore.collection("chains").where("dealerId", "==", dealerId).get(),
+    ]);
+    const list = [
+      ...t.docs.filter((d) => !d.data().chainId).map((d) => ({ kind: "tenant", id: d.id, ...d.data() })),
+      ...c.docs.map((d) => ({ kind: "chain", id: d.id, ...d.data() })),
+    ].filter((x) => x.status !== "deleted" && x.status !== "dissolved");
+    const subs = await Promise.all(list.map((x) => firestore.collection("subscriptions").doc(x.id).get().catch(() => null)));
+    const planIds = [...new Set(subs.map((s) => s && s.data() && s.data().planId).filter(Boolean))];
+    const plans = new Map((await Promise.all(planIds.map((id) => firestore.collection("plans").doc(id).get().catch(() => null))))
+      .filter((d) => d && d.exists).map((d) => [d.id, d.data()]));
+    const points = await Promise.all(list.map((x) => (x.kind === "chain"
+      ? firestore.collection("tenants").where("chainId", "==", x.id).get().then((s) => s.docs.filter((d) => d.data().status !== "deleted").length).catch(() => 1)
+      : 1)));
+    return list.map((x, i) => {
+      const sub = (subs[i] && subs[i].data()) || {};
+      const end = toMs(sub.currentPeriodEnd) || toMs(sub.trialEndsAt) || 0;
+      const status = sub.status === "trial" ? "trial" : sub.status === "active" && end > now() ? "active" : sub.status === "past_due" || (end && end <= now()) ? "expired" : sub.status || "trial";
+      const ar = x.dealerAutoRenew || {};
+      return {
+        kind: x.kind, id: x.id, name: x.name || (x.kind === "chain" ? "Сеть" : "Заведение"), slug: x.slug || "",
+        planId: sub.planId || x.planId || "", planName: (plans.get(sub.planId) || {}).name || "", billingPeriod: sub.billingPeriod || "monthly",
+        status, paidUntil: end || null, points: points[i], blocked: x.status === "suspended" || x.status === "past_due",
+        pastDueSince: toMs(sub.pastDueSince) || null,
+        autoRenew: { on: ar.on === true, planId: ar.planId || sub.planId || "", billingPeriod: PERIODS.includes(ar.billingPeriod) ? ar.billingPeriod : sub.billingPeriod || "monthly" },
+        dealerAt: toMs(x.dealerAt) || null,
+      };
+    }).sort((a, b) => (a.paidUntil || 0) - (b.paidUntil || 0));
+  }
+
+  async function targetOf(dealerId, kind, id) {
+    if (!["tenant", "chain"].includes(kind) || !/^[\w-]{1,64}$/.test(String(id || ""))) throw err(400, "Не указано заведение");
+    const ref = db().collection(kind === "chain" ? "chains" : "tenants").doc(id);
+    const doc = (await ref.get()).data();
+    if (!doc || doc.dealerId !== dealerId || doc.status === "deleted") throw err(404, "Это заведение не числится за вами");
+    if (kind === "tenant" && doc.chainId) throw err(412, "Точка сети — продлевается вся сеть");
+    return { ref, doc };
+  }
+
+  /** Цены для продления: розничная (как у владельца) и ваша. */
+  async function quote(dealer, { kind, id, planId, billingPeriod }) {
+    if (!PERIODS.includes(billingPeriod)) throw err(400, "Период — 1, 6 или 12 месяцев");
+    if (typeof planId !== "string" || !/^[\w-]{1,64}$/.test(planId)) throw err(400, "Выберите тариф");
+    await targetOf(dealer.id, kind, id);
+    const q = await quoteSubscription({ isChain: kind === "chain", tenantId: kind === "tenant" ? id : null, chainId: kind === "chain" ? id : null, planId, billingPeriod });
+    const discountPct = Number(dealer.discountPct ?? DEFAULT_DISCOUNT);
+    const price = wholesale(q.price, discountPct);
+    return { retail: round2(q.price), price, discountPct, planName: q.plan.name || planId, billingPeriod, locationCount: q.locationCount || 1, periodLabel: PERIOD_LABEL[billingPeriod] };
+  }
+
+  async function plansFor() {
+    const snap = await db().collection("plans").get();
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .filter((p) => p.archived !== true)
+      .map((p) => ({ id: p.id, name: p.name || p.id, isChainPlan: !!p.isChainPlan, sortOrder: Number(p.sortOrder) || 0 }))
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }
+
+  // ------------------------------------------------------------ баланс
+
+  /** Движение по балансу. delta < 0 — списание; нельзя уйти в минус. */
+  async function move(dealerId, delta, op) {
+    return withLock(dealerId, async () => {
+      const ref = partnersCol().doc(dealerId);
+      const cur = (await ref.get()).data();
+      if (!cur) throw err(404, "Дилер не найден");
+      const before = round2(cur.dealerBalance || 0);
+      const after = round2(before + delta);
+      if (after < -0.001) throw err(402, `Не хватает ${fmtRub(-after)} на балансе — пополните баланс`);
+      const { id: opId, ...fields } = op;
+      const opRef = opId ? opsCol().doc(opId) : opsCol().doc();
+      if (opId && (await opRef.get()).exists) return { id: opRef.id, balance: before, duplicate: true };
+      await opRef.set({ partnerId: dealerId, amount: round2(delta), balanceAfter: after, at: ts(now()), ...fields });
+      await ref.set({ dealerBalance: after, dealerBalanceAt: ts(now()) }, { merge: true });
+      return { id: opRef.id, balance: after };
+    });
+  }
+
+  /** Продлить клиенту: списать с баланса, продлить подписку; сбой — вернуть деньги. */
+  async function renew(dealer, { kind, id, planId, billingPeriod, by = "dealer", auto = false }) {
+    const { doc } = await targetOf(dealer.id, kind, id);
+    const q = await quote(dealer, { kind, id, planId, billingPeriod });
+    if (q.price <= 0) throw err(412, "Для этого тарифа нет цены на выбранный период");
+    const charge = await move(dealer.id, -q.price, {
+      type: "charge", target: { kind, id, name: doc.name || "" }, planId, planName: q.planName, billingPeriod,
+      retail: q.retail, discountPct: q.discountPct, locationCount: q.locationCount, by, auto,
+    });
+    try {
+      await applyPayment({
+        eventId: `dealer_${charge.id}`, provider: "dealer", status: "succeeded",
+        tenantId: kind === "tenant" ? id : null, chainId: kind === "chain" ? id : null,
+        planId, billingPeriod, amount: q.price, purpose: "subscription",
+        // Прежнее автосписание картой больше не действует: платит дилер.
+        extra: { robokassaParentInvId: null, dealerId: dealer.id, dealerOpId: charge.id },
+      });
+    } catch (e) {
+      await move(dealer.id, q.price, { type: "refund", refundOf: charge.id, target: { kind, id, name: doc.name || "" }, note: "продление не прошло — деньги возвращены" });
+      throw err(500, `Продление не прошло, деньги вернулись на баланс: ${e.message || e}`);
+    }
+    await writeAuditLog({ tenantId: kind === "tenant" ? id : null, actorId: null, action: "dealerRenewed", metadata: { dealerId: dealer.id, chainId: kind === "chain" ? id : null, planId, billingPeriod, amount: q.price, opId: charge.id, auto } }).catch(() => {});
+    return { opId: charge.id, balance: charge.balance, ...q };
+  }
+
+  // ------------------------------------------------------------ счета
+
+  async function nextInvoiceNumber() {
+    return withLock("__invoice_no", async () => {
+      const ref = col("dealerCounters").doc("main");
+      const n = (Number(((await ref.get()).data() || {}).invoiceNo) || 0) + 1;
+      await ref.set({ invoiceNo: n }, { merge: true });
+      return `Д-${String(n).padStart(4, "0")}`;
+    });
+  }
+
+  async function createInvoice(dealer, amount) {
+    const a = round2(amount);
+    if (!(a >= MIN_TOPUP) || a > MAX_TOPUP) throw err(400, `Сумма пополнения — от ${fmtRub(MIN_TOPUP)} до ${fmtRub(MAX_TOPUP)}`);
+    if (!dealer.dealerLegal || !dealer.dealerLegal.inn) throw err(412, "Сначала заполните реквизиты дилера — они нужны для счёта и чека");
+    // Счёт без реквизитов получателя оплатить нельзя — не выставляем.
+    const platform = (await platformLegal().catch(() => ({}))) || {};
+    if (!platform.inn || !platform.bankAccount || !platform.bik) {
+      notifyAdmins("⚠️ Дилер не смог выставить счёт: в панели не заполнены реквизиты платформы (Панель → «Реквизиты»: ИНН, расчётный счёт, БИК).");
+      throw err(503, "Счёт сейчас не выставить: ZalPOS дописывает свои банковские реквизиты. Попробуйте позже или напишите в поддержку.");
+    }
+    const open = (await invoicesCol().where("partnerId", "==", dealer.id).where("status", "==", "issued").get()).size;
+    if (open >= 5) throw err(429, "У вас уже 5 неоплаченных счетов — оплатите или отмените их");
+    const number = await nextInvoiceNumber();
+    const ref = invoicesCol().doc();
+    const inv = { partnerId: dealer.id, number, amount: a, status: "issued", createdAt: ts(now()), payer: dealer.dealerLegal };
+    await ref.set(inv);
+    notifyAdmins(`🧾 Дилер ${clip(dealerTitle(dealer), 80)} выставил себе счёт ${number} на ${fmtRub(a)} — после поступления отметьте «Оплата пришла» в панели (раздел «Партнёры» → «Счета дилеров»).`);
+    return { id: ref.id, number, amount: a };
+  }
+
+  /** Поступление денег по счёту: баланс + сразу. Повтор — без двойного зачисления. */
+  async function markInvoicePaid(invoiceId, by) {
+    const ref = invoicesCol().doc(invoiceId);
+    const inv = (await ref.get()).data();
+    if (!inv) throw err(404, "Счёт не найден");
+    if (inv.status === "cancelled") throw err(409, "Счёт отменён");
+    if (inv.status === "paid") return { already: true, balance: null };
+    const r = await move(inv.partnerId, inv.amount, { id: `topup_${invoiceId}`, type: "topup", invoiceId, invoiceNumber: inv.number, by });
+    await ref.set({ status: "paid", paidAt: ts(now()), paidBy: by }, { merge: true });
+    notify(inv.partnerId, `✅ Оплата по счёту ${inv.number} пришла: на баланс зачислено <b>${fmtRub(inv.amount)}</b>. Баланс: ${fmtRub(r.balance)}.`).catch(() => {});
+    return { balance: r.balance };
+  }
+
+  // ------------------------------------------------------------ сводка кабинета
+
+  async function dashboard(dealer) {
+    const [targets, opsSnap, invSnap, plans] = await Promise.all([
+      targetsOf(dealer.id),
+      opsCol().where("partnerId", "==", dealer.id).get(),
+      invoicesCol().where("partnerId", "==", dealer.id).get(),
+      plansFor(),
+    ]);
+    const ops = opsSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((o) => ({
+      id: o.id, type: o.type, amount: o.amount, balanceAfter: o.balanceAfter, at: toMs(o.at),
+      target: o.target ? { kind: o.target.kind, name: o.target.name } : null, planName: o.planName || "", billingPeriod: o.billingPeriod || "",
+      retail: o.retail || 0, discountPct: o.discountPct ?? null, invoiceNumber: o.invoiceNumber || "", note: o.note || "", auto: !!o.auto,
+    })).sort((a, b) => b.at - a.at);
+    const invoices = invSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
+      id: x.id, number: x.number, amount: x.amount, status: x.status, createdAt: toMs(x.createdAt), paidAt: toMs(x.paidAt) || null,
+      receiptUrl: x.receiptUrl || "",
+    })).sort((a, b) => b.createdAt - a.createdAt);
+    const t = now();
+    const monthStart = (() => { const d = new Date(t + 3 * 3600 * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - 3 * 3600 * 1000; })();
+    const spentMonth = round2(ops.filter((o) => o.at >= monthStart && (o.type === "charge" || o.type === "refund")).reduce((s, o) => s - o.amount, 0));
+    const soon = targets.filter((x) => x.paidUntil && x.paidUntil - t < 7 * DAY_MS);
+    // Сколько понадобится на автопродления в ближайшие 30 дней (по прошлой цене периода).
+    let need30 = 0;
+    for (const x of targets) {
+      if (!x.autoRenew.on || !x.paidUntil || x.paidUntil - t > 30 * DAY_MS) continue;
+      try {
+        need30 += (await quote(dealer, { kind: x.kind, id: x.id, planId: x.autoRenew.planId, billingPeriod: x.autoRenew.billingPeriod })).price;
+      } catch (_) { /* тариф больше не продаётся — дилер увидит при продлении */ }
+    }
+    return {
+      dealer: {
+        name: dealer.name || "", title: dealerTitle(dealer), discountPct: Number(dealer.discountPct ?? DEFAULT_DISCOUNT),
+        balance: round2(dealer.dealerBalance || 0), legal: dealer.dealerLegal || null, contractNumber: contractNumber(dealer),
+        termsAcceptedAt: toMs(dealer.dealerTermsAcceptedAt) || null, termsEdition: DEALER_TERMS_EDITION, status: dealer.status,
+      },
+      targets, ops: ops.slice(0, 300), invoices: invoices.slice(0, 100), plans,
+      summary: {
+        clients: targets.length, active: targets.filter((x) => x.status === "active").length, trial: targets.filter((x) => x.status === "trial").length,
+        expired: targets.filter((x) => x.status === "expired").length, soon: soon.length, spentMonth, need30: round2(need30),
+        shortfall: round2(Math.max(0, need30 - (dealer.dealerBalance || 0))), minTopup: MIN_TOPUP,
+      },
+    };
+  }
+
+  // ------------------------------------------------------------ обработчик кабинета
+
+  const handle = wrap(async (req, res) => {
+    const { decoded, dealer } = await requireDealer(req);
+    const body = await parseJsonBody(req);
+    const action = String(body.action || "dashboard");
+    const active = () => { if (dealer.status !== "active") throw err(403, "Дилерская программа для вас приостановлена — обратитесь к администратору"); };
+    const termsOk = () => { if (!dealer.dealerTermsAcceptedAt) throw err(412, "Сначала примите условия дилерской программы"); };
+    if (action === "dashboard") return sendJson(res, 200, await dashboard(dealer));
+    if (action === "acceptTerms") {
+      if (body.accept !== true) throw err(400, "Отметьте, что принимаете условия");
+      await partnersCol().doc(dealer.id).set({ dealerTermsAcceptedAt: ts(now()), dealerTermsEdition: DEALER_TERMS_EDITION }, { merge: true });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (action === "legal") {
+      const legal = cleanLegal(body.legal || {});
+      await partnersCol().doc(dealer.id).set({ dealerLegal: legal, dealerLegalAt: ts(now()) }, { merge: true });
+      // Новое название — заведениям в «Оплате».
+      const title = dealerTitle({ ...dealer, dealerLegal: legal });
+      if (title !== dealerTitle(dealer)) {
+        for (const x of await targetsOf(dealer.id)) {
+          await db().collection(x.kind === "chain" ? "chains" : "tenants").doc(x.id).set({ dealerName: title }, { merge: true }).catch(() => {});
+        }
+      }
+      return sendJson(res, 200, { ok: true, legal });
+    }
+    if (action === "quote") return sendJson(res, 200, await quote(dealer, body));
+    if (action === "renew") {
+      active(); termsOk();
+      const r = await renew(dealer, { kind: body.kind, id: body.id, planId: body.planId, billingPeriod: body.billingPeriod, by: decoded.uid });
+      return sendJson(res, 200, r);
+    }
+    if (action === "autoRenew") {
+      const { ref } = await targetOf(dealer.id, body.kind, body.id);
+      const on = body.on === true;
+      const upd = { on, by: decoded.uid, at: ts(now()) };
+      if (on) {
+        if (!PERIODS.includes(body.billingPeriod)) throw err(400, "Период — 1, 6 или 12 месяцев");
+        await quote(dealer, { kind: body.kind, id: body.id, planId: body.planId, billingPeriod: body.billingPeriod });
+        Object.assign(upd, { planId: body.planId, billingPeriod: body.billingPeriod });
+      }
+      await ref.set({ dealerAutoRenew: upd }, { merge: true });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (action === "topup") {
+      active(); termsOk();
+      return sendJson(res, 200, await createInvoice(dealer, Number(body.amount)));
+    }
+    if (action === "cancelInvoice") {
+      const ref = invoicesCol().doc(String(body.id || "x"));
+      const inv = (await ref.get()).data();
+      if (!inv || inv.partnerId !== dealer.id) throw err(404, "Счёт не найден");
+      if (inv.status !== "issued") throw err(409, "Отменить можно только неоплаченный счёт");
+      await ref.set({ status: "cancelled", cancelledAt: ts(now()), cancelledBy: "dealer" }, { merge: true });
+      return sendJson(res, 200, { ok: true });
+    }
+    throw err(400, "Неизвестное действие");
+  });
+
+  // ------------------------------------------------------------ документы (Word)
+
+  function sendFile(res, file, name) {
+    res.writeHead(200, {
+      "Content-Type": DOCX,
+      "Content-Disposition": `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "Content-Length": file.length,
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Expose-Headers": "Content-Disposition",
+    });
+    res.end(file);
+  }
+
+  async function docFor(dealer, body) {
+    const platform = (await platformLegal().catch(() => ({}))) || {};
+    const number = contractNumber(dealer);
+    if (body.doc === "contract") {
+      return { file: docs.buildDealerContract({ platform, dealer, number, now: new Date(now()) }), name: `Договор_${number}.docx` };
+    }
+    if (body.doc === "invoice") {
+      const inv = (await invoicesCol().doc(String(body.id || "x")).get()).data();
+      if (!inv || inv.partnerId !== dealer.id) throw err(404, "Счёт не найден");
+      return { file: docs.buildDealerInvoice({ platform, dealer, invoice: { ...inv, createdAt: toMs(inv.createdAt) }, contractNumber: number }), name: `Счёт_${inv.number}.docx` };
+    }
+    if (body.doc === "act") {
+      const m = String(body.month || "").match(/^(\d{4})-(\d{2})$/);
+      if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) throw err(400, "Месяц — в виде 2026-12");
+      const year = Number(m[1]);
+      const month = Number(m[2]);
+      const ops = (await opsCol().where("partnerId", "==", dealer.id).get()).docs.map((d) => d.data())
+        .filter((o) => o.type === "charge" || o.type === "refund")
+        .filter((o) => { const d = new Date(toMs(o.at) + 3 * 3600 * 1000); return d.getUTCFullYear() === year && d.getUTCMonth() + 1 === month; })
+        .sort((a, b) => toMs(a.at) - toMs(b.at));
+      const rows = ops.map((o) => ({
+        venueName: (o.target && o.target.name) || "Заведение", planName: o.planName || "", billingPeriod: o.billingPeriod || "",
+        at: toMs(o.at), retail: o.retail || 0, amount: Math.abs(o.amount), refund: o.type === "refund",
+      }));
+      return { file: docs.buildDealerAct({ platform, dealer, number, year, month, rows }), name: `Акт_${number}-${m[2]}.docx` };
+    }
+    throw err(400, "Неизвестный документ");
+  }
+
+  const handleDoc = wrap(async (req, res) => {
+    const { dealer } = await requireDealer(req);
+    const { file, name } = await docFor(dealer, await parseJsonBody(req));
+    sendFile(res, file, name);
+  });
+
+  // ------------------------------------------------------------ панель платформы
+
+  const handleAdmin = wrap(async (req, res) => {
+    const decoded = await verifyAuth(req);
+    await requireSuperAdmin(decoded);
+    const body = await parseJsonBody(req);
+    const action = String(body.action || "list");
+    const dealerDoc = async (id) => {
+      if (!/^[\w-]{1,64}$/.test(String(id || ""))) throw err(400, "Не указан дилер");
+      const d = (await partnersCol().doc(id).get()).data();
+      if (!d || d.kind !== "dealer") throw err(404, "Дилер не найден");
+      return { id, ...d };
+    };
+    if (action === "list") {
+      const [dealersSnap, invSnap, paidSnap] = await Promise.all([
+        partnersCol().where("kind", "==", "dealer").get(),
+        invoicesCol().where("status", "==", "issued").get(),
+        invoicesCol().where("status", "==", "paid").get(),
+      ]);
+      // Оплаченные без чека из «Мой налог» (за 60 дней) — напоминание сделать чек.
+      const noReceipt = paidSnap.docs.filter((d) => !d.data().receiptUrl && toMs(d.data().paidAt) > now() - 60 * DAY_MS);
+      const names = new Map(dealersSnap.docs.map((d) => [d.id, dealerTitle(d.data())]));
+      return sendJson(res, 200, {
+        dealers: dealersSnap.docs.map((d) => ({ id: d.id, title: dealerTitle(d.data()), balance: round2(d.data().dealerBalance || 0), discountPct: Number(d.data().discountPct ?? DEFAULT_DISCOUNT), inn: (d.data().dealerLegal || {}).inn || "", termsAcceptedAt: toMs(d.data().dealerTermsAcceptedAt) || null })),
+        invoices: [...invSnap.docs, ...noReceipt].map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
+          id: x.id, number: x.number, amount: x.amount, createdAt: toMs(x.createdAt), dealerId: x.partnerId, dealer: names.get(x.partnerId) || "",
+          inn: (x.payer || {}).inn || "", status: x.status, paidAt: toMs(x.paidAt) || null,
+        })).sort((a, b) => a.createdAt - b.createdAt),
+      });
+    }
+    if (action === "dealer") {
+      const d = await dealerDoc(body.id);
+      return sendJson(res, 200, await dashboard(d));
+    }
+    if (action === "invoicePaid") {
+      const r = await markInvoicePaid(String(body.invoiceId || "x"), decoded.uid);
+      return sendJson(res, 200, { ok: true, ...r });
+    }
+    if (action === "invoiceReceipt") {
+      const url = clip(body.url, 300);
+      if (!/^https:\/\/lknpd\.nalog\.ru\//.test(url)) throw err(400, "Ссылка на чек — из «Мой налог» (lknpd.nalog.ru)");
+      const ref = invoicesCol().doc(String(body.invoiceId || "x"));
+      const inv = (await ref.get()).data();
+      if (!inv || inv.status !== "paid") throw err(409, "Чек — к оплаченному счёту");
+      await ref.set({ receiptUrl: url, receiptAt: ts(now()) }, { merge: true });
+      notify(inv.partnerId, `🧾 Чек по счёту ${inv.number}: ${url}`).catch(() => {});
+      return sendJson(res, 200, { ok: true });
+    }
+    if (action === "invoiceCancel") {
+      const ref = invoicesCol().doc(String(body.invoiceId || "x"));
+      const inv = (await ref.get()).data();
+      if (!inv) throw err(404, "Счёт не найден");
+      if (inv.status !== "issued") throw err(409, "Отменить можно только неоплаченный счёт");
+      await ref.set({ status: "cancelled", cancelledAt: ts(now()), cancelledBy: decoded.uid }, { merge: true });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (action === "adjust") {
+      const d = await dealerDoc(body.id);
+      const amount = round2(Number(body.amount));
+      const note = clip(body.note, 200);
+      if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > MAX_TOPUP) throw err(400, "Сумма — не ноль и не больше 5 млн ₽");
+      if (note.length < 3) throw err(400, "Напишите, за что изменение баланса");
+      const r = await move(d.id, amount, { type: "adjust", note, by: decoded.uid });
+      notify(d.id, `💼 Баланс изменён администратором: ${amount > 0 ? "+" : ""}${fmtRub(amount)} — ${note}. Баланс: ${fmtRub(r.balance)}.`).catch(() => {});
+      return sendJson(res, 200, { ok: true, balance: r.balance });
+    }
+    if (action === "detach" || action === "attach") {
+      const kind = body.kind === "chain" ? "chain" : "tenant";
+      if (!/^[\w-]{1,64}$/.test(String(body.targetId || ""))) throw err(400, "Не указано заведение");
+      const ref = db().collection(kind === "chain" ? "chains" : "tenants").doc(body.targetId);
+      const doc = (await ref.get()).data();
+      if (!doc) throw err(404, "Заведение не найдено");
+      if (action === "detach") {
+        if (!doc.dealerId) return sendJson(res, 200, { ok: true });
+        await ref.set({ dealerId: admin.firestore.FieldValue.delete(), dealerName: admin.firestore.FieldValue.delete(), dealerAutoRenew: admin.firestore.FieldValue.delete(), dealerDetachedAt: ts(now()) }, { merge: true });
+        notify(doc.dealerId, `↪️ «${doc.name || "заведение"}» перешло на прямую оплату ZalPOS и больше не числится за вами. Оплаченный срок сохранён.`).catch(() => {});
+        return sendJson(res, 200, { ok: true });
+      }
+      const d = await dealerDoc(body.id);
+      if (kind === "tenant" && doc.chainId) throw err(412, "Точка сети — привяжите всю сеть");
+      await ref.set({ dealerId: d.id, dealerName: dealerTitle(d), dealerAt: ts(now()) }, { merge: true });
+      return sendJson(res, 200, { ok: true });
+    }
+    throw err(400, "Неизвестное действие");
+  });
+
+  const handleAdminDoc = wrap(async (req, res) => {
+    await requireSuperAdmin(await verifyAuth(req));
+    const body = await parseJsonBody(req);
+    const id = String(body.id || "");
+    const d = /^[\w-]{1,64}$/.test(id) ? (await partnersCol().doc(id).get()).data() : null;
+    if (!d || d.kind !== "dealer") throw err(404, "Дилер не найден");
+    if (body.doc === "invoice" && body.invoiceId) body.id = body.invoiceId;
+    const { file, name } = await docFor({ id, ...d }, body);
+    sendFile(res, file, name);
+  });
+
+  // ------------------------------------------------------------ фон: автопродление и напоминания
+
+  /** Раз в час: автопродления за 2 дня до конца, сигналы о скором окончании. */
+  async function runDaily() {
+    const t = now();
+    const dealersSnap = await partnersCol().where("kind", "==", "dealer").get();
+    for (const d of dealersSnap.docs) {
+      const dealer = { id: d.id, ...d.data() };
+      if (dealer.status === "removed") continue;
+      let targets;
+      try {
+        targets = await targetsOf(dealer.id);
+      } catch (e) {
+        console.error(`dealers: клиенты ${dealer.id}: ${e.message || e}`);
+        continue;
+      }
+      const state = dealer.dealerAlerts || {};
+      const dayKey = new Date(t + 3 * 3600 * 1000).toISOString().slice(0, 10);
+      const newState = { ...state };
+      const short = [];
+      for (const x of targets) {
+        if (!x.paidUntil) continue;
+        const left = x.paidUntil - t;
+        // Автопродление: за 2 дня до конца (и после — пока не поздно удалить данные).
+        if (x.autoRenew.on && dealer.status === "active" && dealer.dealerTermsAcceptedAt && left < AUTO_RENEW_BEFORE_MS) {
+          const key = `auto:${x.id}:${x.paidUntil}`;
+          if (!state[key] || (state[key] !== "ok" && state[key] !== dayKey)) {
+            try {
+              const r = await renew(dealer, { kind: x.kind, id: x.id, planId: x.autoRenew.planId, billingPeriod: x.autoRenew.billingPeriod, by: "auto", auto: true });
+              newState[key] = "ok";
+              notify(dealer.id, `🔁 Автопродление: «${x.name}» — ${r.planName}, ${r.periodLabel}, списано ${fmtRub(r.price)}. Баланс: ${fmtRub(r.balance)}.`).catch(() => {});
+              continue;
+            } catch (e) {
+              newState[key] = dayKey;
+              short.push(`«${x.name}» — ${e.message || e}`);
+              continue;
+            }
+          }
+        }
+        // Напоминание: за 7, 3 дня и в день окончания — один раз на отметку.
+        const mark = left <= 0 ? "0" : left <= 3 * DAY_MS ? "3" : left <= 7 * DAY_MS ? "7" : "";
+        if (!mark || x.status === "trial" && left > 3 * DAY_MS) continue;
+        const key = `end:${x.id}:${x.paidUntil}:${mark}`;
+        if (state[key]) continue;
+        newState[key] = dayKey;
+        const when = left <= 0 ? `закончилась ${fmtDay(x.paidUntil)} — касса клиента заблокирована, данные удалятся через 10 дней после окончания` : `заканчивается ${fmtDay(x.paidUntil)}`;
+        notify(dealer.id, `⏳ ${x.status === "trial" ? "Пробный период" : "Подписка"} «${x.name}» ${when}.${x.autoRenew.on ? " Включено автопродление — следите, чтобы хватило баланса." : " Продлите в кабинете дилера."}`).catch(() => {});
+      }
+      if (short.length) {
+        notify(dealer.id, `⚠️ Автопродление не прошло:\n${short.slice(0, 10).join("\n")}\nБаланс: ${fmtRub(dealer.dealerBalance || 0)}. Пополните баланс в кабинете дилера.`).catch(() => {});
+      }
+      // Старые отметки (больше 400) — чистим, чтобы документ не рос.
+      const keys = Object.keys(newState);
+      if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete newState[k];
+      if (JSON.stringify(newState) !== JSON.stringify(state)) {
+        await partnersCol().doc(dealer.id).set({ dealerAlerts: newState }, { merge: true }).catch(() => {});
+      }
+    }
+  }
+
+  let timer = null;
+  function start() {
+    if (timer) return;
+    const tick = () => runDaily().catch((e) => console.error(`dealers: автопродление: ${e.message || e}`));
+    setTimeout(tick, 5 * 60 * 1000).unref?.();
+    timer = setInterval(tick, 60 * 60 * 1000);
+    if (timer.unref) timer.unref();
+  }
+
+  return {
+    start, markVenue, targetsOf, quote, renew, move, createInvoice, markInvoicePaid, dashboard, runDaily,
+    handle, handleDoc, handleAdmin, handleAdminDoc, dealerTitle, contractNumber,
+  };
+}
+
+module.exports = { createDealers, wholesale, cleanLegal, innOk, dealerTitle, DEFAULT_DISCOUNT, MAX_DISCOUNT, MIN_TOPUP, DEALER_TERMS_EDITION };

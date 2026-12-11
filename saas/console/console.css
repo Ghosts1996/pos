@@ -3377,3 +3377,9 @@ body.su-open { overflow: hidden; }
 .fg-add { width: 100%; min-height: 40px; border: 0; border-radius: 12px; background: linear-gradient(180deg, #E2C285, #C49A55); color: #1D1A16; font: 700 12px/1 var(--sans, inherit); cursor: pointer; }
 .fg-close { width: 100%; min-height: 32px; border: 0; background: transparent; color: #A99E8F; font: 600 11.5px/1 var(--sans, inherit); cursor: pointer; }
 .fri-phone > .mp-pay { margin: 2px 0 8px; }
+
+/* Кабинет дилера (screenDealer) */
+.dl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 12px; }
+.dl-grid [hidden], .pa-mgr[hidden], .pa-dlr[hidden], .pe-mgr[hidden], .pe-dlr[hidden] { display: none !important; }
+.dl-client .pt-row-side { gap: 8px; }
+.zd-field select { width: 100%; }
