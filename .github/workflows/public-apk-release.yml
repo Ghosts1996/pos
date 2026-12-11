@@ -187,6 +187,12 @@ jobs:
             sed -i '0,/<application/s//<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           fi
 
+          # Без резервного копирования данных приложения в облако Google
+          # (152-ФЗ, без трансграничной передачи). Разрешение владельца — 11.12.2026.
+          if ! grep -q "android:allowBackup" "$MANIFEST"; then
+            sed -i '0,/<application/s//<application android:allowBackup="false" android:fullBackupContent="false"/' "$MANIFEST"
+          fi
+
           if ! grep -q "android.hardware.camera" "$MANIFEST"; then
             sed -i "/<manifest /a\\    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />" "$MANIFEST"
           fi

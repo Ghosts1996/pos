@@ -216,6 +216,13 @@ jobs:
             sed -i '0,/<application/s//<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           fi
 
+          # Без резервного копирования данных приложения в облако Google:
+          # в данных — вход кассы и копия базы заведения (152-ФЗ, без
+          # трансграничной передачи). Разрешение владельца — 11.12.2026.
+          if ! grep -q "android:allowBackup" "$MANIFEST"; then
+            sed -i '0,/<application/s//<application android:allowBackup="false" android:fullBackupContent="false"/' "$MANIFEST"
+          fi
+
           # Кнопка «🎥 Момент» в боте заведения: страница сервера открывает
           # кассу ссылкой zalpos://moment?t=…&a=… (MomentLinks) — окно камеры
           # на событии журнала. Разрешение владельца на правку — 06.12.2026.
