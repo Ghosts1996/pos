@@ -6739,13 +6739,13 @@ const PLAN_CATALOG = {
   },
   standard: {
     ...PLAN_BASE, name: "Бизнес",
-    priceRub: 2590, priceRubSemiannual: 13890, priceRubYearly: 24790,
+    priceRub: 2790, priceRubSemiannual: 15090, priceRubYearly: 26790,
     maxEmployees: 0, maxDevices: 5, maxCouriers: 3, aiEnabled: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
   pro: {
     ...PLAN_BASE, name: "Про",
-    priceRub: 3890, priceRubSemiannual: 20990, priceRubYearly: 37290,
+    priceRub: 3990, priceRubSemiannual: 21590, priceRubYearly: 38390,
     maxEmployees: 0, maxCouriers: 10, aiEnabled: true, prioritySupport: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
@@ -6753,7 +6753,7 @@ const PLAN_CATALOG = {
     ...PLAN_BASE, name: "Сеть",
     isChainPlan: true, customAdditionalPrice: true,
     priceRub: 3490, priceRubSemiannual: 18790, priceRubYearly: 33490,
-    priceRubAdditional: 1490, priceRubAdditionalSemiannual: 7990, priceRubAdditionalYearly: 14290,
+    priceRubAdditional: 1790, priceRubAdditionalSemiannual: 9690, priceRubAdditionalYearly: 17190,
     maxEmployees: 0, maxDevices: 5, maxCouriers: 10, aiEnabled: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
@@ -6761,7 +6761,7 @@ const PLAN_CATALOG = {
     ...PLAN_BASE, name: "Сеть Про",
     isChainPlan: true, customAdditionalPrice: true,
     priceRub: 4990, priceRubSemiannual: 26890, priceRubYearly: 47890,
-    priceRubAdditional: 1790, priceRubAdditionalSemiannual: 9590, priceRubAdditionalYearly: 17190,
+    priceRubAdditional: 2190, priceRubAdditionalSemiannual: 11890, priceRubAdditionalYearly: 21090,
     maxEmployees: 0, maxCouriers: -1, aiEnabled: true, prioritySupport: true,
     features: { reservations: true, loyalty: true, guestApp: true, advancedReports: false },
   },
@@ -6770,8 +6770,9 @@ const PLAN_CATALOG = {
 // на них уже есть — остаётся на прежних условиях.
 const PLAN_CATALOG_KEEP = new Set(Object.keys(PLAN_CATALOG));
 // Версия сетки: сервер применяет её сам один раз (applyPlanCatalogOnce) —
-// 29.11.2026 владелец поднял цены «Бизнеса», «Про» и сетей.
-const PLAN_CATALOG_VERSION = "2026-11-29";
+// 29.11.2026 владелец поднял цены «Бизнеса», «Про» и сетей; 11.12.2026 —
+// вариант А: «Бизнес» 2 790, «Про» 3 990, следующая точка «Сети» 1 790, «Сети Про» 2 190.
+const PLAN_CATALOG_VERSION = "2026-12-11";
 
 // Тарифы, которые продаются (как на лендинге: не в архиве, цена > 0), — без
 // служебных полей. Кэш 5 минут: страницу и сборку сайта не тормозит.

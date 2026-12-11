@@ -135,9 +135,9 @@ test("новая сетка цен применяется сама один ра
   await doc("meta/planCatalog").delete();
   const res = await server.applyPlanCatalogOnce();
   assert.ok(res && res.ok, "сетка не применилась");
-  assert.equal((await get("plans/pro")).priceRub, 3890);
-  assert.equal((await get("plans/standard")).priceRub, 2590);
-  assert.equal((await get("plans/chain")).priceRubAdditional, 1490);
+  assert.equal((await get("plans/pro")).priceRub, 3990);
+  assert.equal((await get("plans/standard")).priceRub, 2790);
+  assert.equal((await get("plans/chain")).priceRubAdditional, 1790);
   const lock = (await get("subscriptions/paying-pro")).priceLock;
   assert.equal(lock && lock.prices.priceRub, 2990, "у платящего нет прежней цены на 30 дней");
   assert.equal((await get("meta/planCatalog")).version, server.PLAN_CATALOG_VERSION);
