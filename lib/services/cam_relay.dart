@@ -32,7 +32,7 @@ class CamRelay {
     {'urls': 'stun:stun.sipnet.ru:3478'},
   ];
 
-  /// «Этот телефон передаёт камеры» — держать процессор и Wi-Fi, пока
+  /// «Это устройство передаёт камеры» — держать процессор и Wi-Fi, пока
   /// экран заблокирован (память устройства).
   static const holdKey = 'zal_cam_relay_hold';
   static Future<bool> holdOn() async {
@@ -47,7 +47,11 @@ class CamRelay {
     try {
       await (await SharedPreferences.getInstance()).setBool(holdKey, on);
     } catch (_) {}
+    unawaited(instance._heartbeat());
   }
+
+  /// Сколько ждёт запасное устройство (без «передаёт камеры»).
+  static Duration holdDelay = const Duration(milliseconds: 2500);
 
   static const _open = 1, _data = 2, _close = 3, _creds = 4;
 
@@ -71,28 +75,132 @@ class CamRelay {
   String? _servingTenant;
   Timer? _tick;
   final _busy = <String>{};
+  int _ticks = 0;
+
+  /// Постоянный номер этого устройства как передатчика камер.
+  static String? _myId;
+  static Future<String> myId() async {
+    if (_myId != null) return _myId!;
+    try {
+      final p = await SharedPreferences.getInstance();
+      var id = p.getString('zal_cam_relay_id');
+      if (id == null || id.isEmpty) {
+        id = 'd${Random.secure().nextInt(1 << 30).toRadixString(36)}${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
+        await p.setString('zal_cam_relay_id', id);
+      }
+      return _myId = id;
+    } catch (_) {
+      return _myId = 'd${Random().nextInt(1 << 30)}';
+    }
+  }
+
+  /// Тесты подменяют: как назвать устройство в списке передатчиков.
+  static Future<String> Function() deviceLabel = () async {
+    final os = Platform.isWindows ? 'Компьютер Windows' : (Platform.isAndroid ? 'Телефон/планшет Android' : Platform.operatingSystem);
+    try {
+      for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
+        for (final a in i.addresses) {
+          if (!a.isLoopback && (a.address.startsWith('192.168.') || a.address.startsWith('10.') || a.address.startsWith('172.'))) {
+            return '$os · ${a.address}';
+          }
+        }
+      }
+    } catch (_) {}
+    return os;
+  };
 
   /// Включить ответы на просьбы других касс (вызывается после входа).
   void start() {
-    _tick ??= Timer.periodic(const Duration(seconds: 20), (_) => _ensure());
+    _tick ??= Timer.periodic(const Duration(seconds: 10), (_) => _ensure());
     _ensure();
   }
 
   void _ensure() {
+    _ticks++;
     final t = AppScope.tenantId;
-    if (t == _servingTenant && _sub != null) return;
-    _sub?.cancel();
-    _sub = null;
-    _servingTenant = t;
-    if (t == null) return;
-    _sub = AppScope.col('camLinks').where('status', isEqualTo: 'offer').snapshots().listen((q) {
-      for (final d in q.docs) {
-        if (_busy.contains(d.id) || _mine.contains(d.id)) continue;
-        unawaited(_serve(d.id, d.data()));
-      }
-    }, onError: (_) {
+    if (t != _servingTenant || _sub == null) {
+      _sub?.cancel();
       _sub = null;
-    });
+      _servingTenant = t;
+      if (t == null) return;
+      _sub = AppScope.col('camLinks').where('status', isEqualTo: 'offer').snapshots().listen(_onOffers, onError: (_) {
+        _sub = null;
+      }, onDone: () {
+        _sub = null;
+      });
+    }
+    if (t == null) return;
+    // Поток данных на заблокированном телефоне может тихо оборваться —
+    // раз в 20 с спрашиваем просьбы сами.
+    if (_ticks.isEven) {
+      unawaited(AppScope.col('camLinks').where('status', isEqualTo: 'offer').get().then(_onOffers).catchError((Object _) {}));
+    }
+    // Раз в минуту — «я на связи»: смотрящая касса покажет, какие
+    // устройства передают камеры и когда были на связи.
+    if (_ticks % 6 == 1) unawaited(_heartbeat());
+  }
+
+  void _onOffers(dynamic q) {
+    for (final d in q.docs) {
+      final id = d.id as String;
+      if (_busy.contains(id) || _mine.contains(id)) continue;
+      unawaited(_serve(id, Map<String, dynamic>.from(d.data() as Map)));
+    }
+  }
+
+  Future<void> _heartbeat() async {
+    try {
+      final id = await myId();
+      await AppScope.col('camLinks').doc('relay_$id').set({
+        'status': 'relay',
+        'device': await deviceLabel(),
+        'hold': await holdOn(),
+        'at': DateTime.now().millisecondsSinceEpoch,
+      });
+    } catch (_) {}
+  }
+
+  /// Устройства-передатчики заведения: подпись и когда были на связи.
+  static Future<List<({String device, bool hold, DateTime at})>> relays() async {
+    try {
+      final q = await AppScope.col('camLinks').where('status', isEqualTo: 'relay').get();
+      final out = [
+        for (final d in q.docs)
+          (
+            device: '${d.data()['device'] ?? 'Устройство'}',
+            hold: d.data()['hold'] == true,
+            at: DateTime.fromMillisecondsSinceEpoch((d.data()['at'] as num?)?.toInt() ?? 0),
+          )
+      ]..sort((a, b) => b.at.compareTo(a.at));
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Подсказка, почему ни одно устройство не ответило.
+  static String relaysHint(List<({String device, bool hold, DateTime at})> list, DateTime now) {
+    if (list.isEmpty) {
+      return 'В заведении ещё нет ни одного устройства-передатчика. На кассе в Wi-Fi заведения откройте '
+          'Админ → «Камеры» и включите «Это устройство передаёт камеры».';
+    }
+    String ago(DateTime at) {
+      final m = now.difference(at).inMinutes;
+      if (m < 2) return 'на связи сейчас';
+      if (m < 60) return 'был на связи $m мин назад';
+      final h = m ~/ 60;
+      return h < 24 ? 'был на связи $h ч назад' : 'давно не был на связи';
+    }
+
+    final lines = [for (final r in list.take(4)) '• ${r.device}${r.hold ? ' (передатчик)' : ''} — ${ago(r.at)}'];
+    final alive = list.any((r) => now.difference(r.at).inMinutes < 2);
+    return [
+      alive
+          ? 'Устройство в заведении на связи, но камеру не видит — проверьте, что камера включена и в том же Wi-Fi.'
+          : 'Устройства заведения сейчас не на связи — вероятно, телефон уснул или закрыл кассу. Откройте на нём кассу '
+              'и разрешите работу без ограничений батареи (Админ → «Камеры»).',
+      ...lines,
+    ].join('\n');
   }
 
   /// Видит ли эта касса камеру (TCP до адреса за 1,5 с).
@@ -110,12 +218,21 @@ class CamRelay {
     final host = '${d['host'] ?? ''}';
     final port = (d['port'] as num?)?.toInt() ?? 554;
     final at = (d['createdAt'] as num?)?.toInt() ?? 0;
-    if (host.isEmpty || DateTime.now().millisecondsSinceEpoch - at > 60000) return;
+    // Часы телефонов могут расходиться — просьбу ждём до 5 минут.
+    if (host.isEmpty || (DateTime.now().millisecondsSinceEpoch - at).abs() > 5 * 60000) return;
+    final me = await myId();
+    if ((d['exclude'] is List) && (d['exclude'] as List).contains(me)) return;
     _busy.add(id);
     try {
       if (!await canReach(host, port)) return;
       final ref = AppScope.col('camLinks').doc(id);
-      final me = 'r${Random().nextInt(1 << 30)}';
+      // Устройства с включённым «передаёт камеры» отвечают первыми,
+      // остальные — запасные, если передатчик молчит.
+      if (!await holdOn()) {
+        await Future.delayed(holdDelay);
+        final cur = (await ref.get()).data();
+        if (cur == null || cur['status'] != 'offer') return;
+      }
       // Кто первым взял просьбу — тот и отвечает.
       try {
         await ref.update({'status': 'taken', 'relay': me});
@@ -240,15 +357,30 @@ class CamRelay {
     if (old != null && old.alive) return old.local(u);
     _tunnels.remove(key)?.close();
     if (AppScope.tenantId == null) throw 'Нет входа в заведение';
-    final t = _Tunnel();
-    try {
-      await t.open(u.host, port, _mine);
-    } catch (e) {
-      t.close();
-      rethrow;
+    // Не вышло через одно устройство — пробуем другое (до трёх).
+    final exclude = <String>[];
+    Object? last;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final t = _Tunnel();
+      try {
+        await t.open(u.host, port, _mine, exclude);
+        _tunnels[key] = t;
+        return t.local(u);
+      } catch (e) {
+        t.close();
+        last = e;
+        if (t.noAnswer) {
+          if (attempt == 0) {
+            final hint = relaysHint(await relays(), DateTime.now());
+            throw 'Ни одно устройство заведения сейчас не передаёт эту камеру.\n$hint';
+          }
+          break;
+        }
+        if (t.relayId == null) break;
+        exclude.add(t.relayId!);
+      }
     }
-    _tunnels[key] = t;
-    return t.local(u);
+    throw last ?? 'Не удалось соединиться с кассой заведения';
   }
 
   static Future<String> _gathered(RTCPeerConnection pc) async {
@@ -271,6 +403,8 @@ class _Tunnel {
   var _next = 1;
   String _user = '', _pass = '';
   bool alive = false;
+  bool noAnswer = false;
+  String? relayId;
   String? lastNote;
 
   String local(Uri cam) {
@@ -279,7 +413,7 @@ class _Tunnel {
     return '${cam.scheme}://${auth}127.0.0.1:${_server!.port}${cam.path}$q';
   }
 
-  Future<void> open(String host, int port, Set<String> mine) async {
+  Future<void> open(String host, int port, Set<String> mine, [List<String> exclude = const []]) async {
     final pc = _pc = await createPeerConnection({'iceServers': CamRelay.iceServers});
     final ch = _ch = await pc.createDataChannel('cam', RTCDataChannelInit()..binaryType = 'binary');
     final opened = Completer<void>();
@@ -334,6 +468,7 @@ class _Tunnel {
       'port': port,
       'offer': sdp,
       'createdAt': DateTime.now().millisecondsSinceEpoch,
+      if (exclude.isNotEmpty) 'exclude': exclude,
     });
     try {
       String? answer;
@@ -341,14 +476,16 @@ class _Tunnel {
       while (answer == null && DateTime.now().isBefore(until)) {
         await Future.delayed(const Duration(milliseconds: 800));
         final d = (await ref.get()).data();
+        if (d?['relay'] != null) relayId = '${d?['relay']}';
         if (d?['status'] == 'answered') answer = '${d?['answer'] ?? ''}';
       }
       if (answer == null) {
-        throw 'Ни одна касса заведения сейчас не видит эту камеру. Включите кассу, которая стоит в Wi-Fi заведения рядом с камерой.';
+        noAnswer = relayId == null;
+        throw 'Устройство в заведении взяло просьбу, но не ответило — пробуем другое.';
       }
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
       await opened.future.timeout(const Duration(seconds: 15), onTimeout: () {
-        throw 'Не удалось соединиться с кассой заведения напрямую — сеть (часто мобильный оператор) не пропускает прямое соединение. Попробуйте другой Wi-Fi.';
+        throw 'Не удалось соединиться с устройством в заведении напрямую — сеть (часто мобильный оператор) не пропускает прямое соединение. Попробуйте другой Wi-Fi.';
       });
       await creds.future.timeout(const Duration(seconds: 3), onTimeout: () {});
     } finally {

@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/cam_relay.dart';
+import '../services/camera_app_launcher.dart';
 import '../services/camera_onvif.dart';
 import '../services/printers/lan_scan.dart';
 import '../utils/camera_links.dart';
@@ -40,7 +41,10 @@ class CameraVideo extends StatefulWidget {
   /// Идёт картинка (для плашки «LIVE»).
   final ValueChanged<bool>? onPlaying;
 
-  const CameraVideo({super.key, required this.urls, this.active = true, this.onPlaying});
+  /// Марка камеры — для кнопки её официального приложения.
+  final String vendor;
+
+  const CameraVideo({super.key, required this.urls, this.active = true, this.onPlaying, this.vendor = ''});
 
   /// Умеет ли устройство играть RTSP внутри кассы (Windows — нет: там
   /// кнопка «Открыть в VLC»).
@@ -275,8 +279,13 @@ class _CameraVideoState extends State<CameraVideo> {
   @override
   Widget build(BuildContext context) {
     if (!CameraVideo.supported()) {
+      final app = cameraOfficialApp(widget.vendor);
       return _note(Icons.ondemand_video_outlined, 'На этом устройстве видео камеры открывается в VLC',
-          action: FilledButton.icon(onPressed: _openVlc, icon: const Icon(Icons.play_arrow), label: const Text('Открыть в VLC')));
+          action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+            FilledButton.icon(onPressed: _openVlc, icon: const Icon(Icons.play_arrow), label: const Text('Открыть в VLC')),
+            if (app != null && !kIsWeb && Platform.isAndroid)
+              OutlinedButton(onPressed: () => openCameraApp(app), child: Text('Приложение ${app.name}')),
+          ]));
     }
     if (_error != null) {
       return _note(Icons.portable_wifi_off, _error!,
@@ -287,7 +296,15 @@ class _CameraVideoState extends State<CameraVideo> {
               icon: const Icon(Icons.refresh),
               label: const Text('Повторить'),
             ),
-            TextButton(onPressed: _openVlc, child: const Text('Открыть в VLC', style: TextStyle(color: Colors.white70))),
+            if (cameraOfficialApp(widget.vendor) != null)
+              FilledButton.icon(
+                key: const ValueKey('cam-official-app'),
+                onPressed: () => openCameraApp(cameraOfficialApp(widget.vendor)!),
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: Text('Открыть в приложении ${cameraOfficialApp(widget.vendor)!.name}'),
+              )
+            else
+              TextButton(onPressed: _openVlc, child: const Text('Открыть в VLC', style: TextStyle(color: Colors.white70))),
           ]));
     }
     if (_playing != null) {

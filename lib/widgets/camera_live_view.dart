@@ -213,6 +213,7 @@ class _CameraLiveViewState extends State<CameraLiveView> {
       live = widget.active && _videoLive;
       body = CameraVideo(
         urls: cam.videoUrls,
+        vendor: cam.vendor,
         active: widget.active,
         onPlaying: (v) {
           if (mounted && v != _videoLive) setState(() => _videoLive = v);

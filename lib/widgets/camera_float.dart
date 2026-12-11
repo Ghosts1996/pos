@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../services/camera_app_launcher.dart';
 import '../theme/app_colors.dart';
 import '../utils/camera_links.dart';
 import 'camera_live_view.dart';
@@ -300,6 +301,12 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
             style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.25),
           ),
         ),
+        if (cameraOfficialApp(widget.camera.vendor) != null)
+          TextButton(
+            key: const ValueKey('cam-float-app'),
+            onPressed: () => openCameraApp(cameraOfficialApp(widget.camera.vendor)!),
+            child: Text(cameraOfficialApp(widget.camera.vendor)!.name, style: TextStyle(color: AppColors.brass, fontSize: 12)),
+          ),
       ]),
     );
   }

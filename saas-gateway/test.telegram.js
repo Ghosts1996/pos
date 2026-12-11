@@ -242,8 +242,25 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   assert.equal(card.body.reply_markup.inline_keyboard[0][0].callback_data, "s:s1abcd:accepted");
   // Группа с темами: разделы созданы, доставка — в «Доставки».
   const topics = store.get("telegramBots/A").staffChat.topics;
-  assert.ok(topics && topics.kitchen && topics.delivery && topics.cash, `темы не созданы: ${JSON.stringify(topics)}`);
-  assert.equal(card.body.message_thread_id, topics.delivery, "карточка не в теме «Доставки»");
+  assert.ok(topics && topics.kitchen && topics.orders && topics.bookings && topics.cash, `темы не созданы: ${JSON.stringify(topics)}`);
+  assert.ok(!topics.pickup && !topics.delivery, "старых тем «Доставки»/«Самовывоз» быть не должно");
+  assert.equal(card.body.message_thread_id, topics.orders, "карточка не в теме «Доставка и самовывоз»");
+  assert.match(card.body.text, /🛵 ДОСТАВКА · №/, "в карточке понятно, что это доставка");
+  // Бронь — в тему «Брони»: дата, время, стол, гостей; без имени и телефона.
+  {
+    sent.length = 0;
+    store.set("tenants/A/reservations/b1", { status: "new", guestName: "Мария", phone: "+79005556677", comment: "у окна, Мария",
+      tableId: "t5", tableName: "5", guestsCount: 4, durationMinutes: 120, startTime: new TS(Date.now() + 3 * 3600 * 1000) });
+    fire(); await tick(); await tick();
+    const bk = sent.filter((m) => m.method === "sendMessage" && m.body.message_thread_id === topics.bookings);
+    assert.equal(bk.length, 1, "нет сообщения о брони в теме «Брони»: " + JSON.stringify(sent.map((m) => m.body.text)));
+    assert.match(bk[0].body.text, /Новая бронь[\s\S]*Стол: 5\nГостей: 4/);
+    assert.ok(!/Мария|7900|окна/.test(bk[0].body.text), "в теме брони нет данных гостя");
+    sent.length = 0;
+    store.set("tenants/A/reservations/b1", { ...store.get("tenants/A/reservations/b1"), status: "confirmed" });
+    fire(); await tick(); await tick();
+    assert.ok(sent.some((m) => m.body.message_thread_id === topics.bookings && /Бронь подтверждена/.test(m.body.text || "")), "нет «подтверждена»");
+  }
   // Смену кассы закрыли Z-отчётом — итоги смены сразу владельцу и в тему
   // «Касса и отчёты»; утренние итоги за эти сутки не дублируются.
   {
@@ -831,7 +848,7 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     orderItems: [{ name: "Суп", price: 300, qty: 1 }], startTime: new Date() });
   fire(); await tick(); await tick();
   const cardD1 = sent.find((m) => m.method === "sendMessage" && m.body.chat_id === -951);
-  assert.ok(cardD1 && /^📍 Арбат\n🛵 Доставка №/.test(cardD1.body.text), "заказ точки без группы — в общую, с названием точки");
+  assert.ok(cardD1 && /^📍 Арбат\n🛵 ДОСТАВКА · №/.test(cardD1.body.text), "заказ точки без группы — в общую, с названием точки");
   assert.equal(store.get("telegramBots/C1/cards/d1").tenantId, "C2");
   res = mkRes();
   await tg.handleLinkCode(mkReq({ tenantId: "C2", kind: "staff" }), res);
@@ -850,8 +867,8 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     orderItems: [{ name: "Чай", price: 200, qty: 1 }], startTime: new Date() });
   fire(); await tick(); await tick();
   const cardsTo = (chat) => sent.filter((m) => m.method === "sendMessage" && m.body.chat_id === chat).map((m) => m.body.text);
-  assert.ok(cardsTo(-952).some((t) => /^📍 Арбат\n🥡 С собой/.test(t)), "заказ Арбата — в группу Арбата");
-  assert.ok(cardsTo(-951).some((t) => /^📍 Центр\n🥡 С собой/.test(t)), "заказ Центра — в группу Центра");
+  assert.ok(cardsTo(-952).some((t) => /^📍 Арбат\n🥡 САМОВЫВОЗ/.test(t)), "заказ Арбата — в группу Арбата");
+  assert.ok(cardsTo(-951).some((t) => /^📍 Центр\n🥡 САМОВЫВОЗ/.test(t)), "заказ Центра — в группу Центра");
   assert.ok(!cardsTo(-951).some((t) => /Арбат/.test(t)), "в группу Центра заказы Арбата больше не идут");
   // Повар нажимает кнопку в группе Арбата — статус меняется в Арбате
   await hookC({ callback_query: { id: "d2a", from: { id: 702 }, data: "s:d2:accepted", message: { chat: { id: -952 }, message_id: 1 } } });

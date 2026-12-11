@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/widgets/cam_relay_hold_card.dart';
 import 'package:hookah_pos/services/cam_relay.dart';
 import 'package:hookah_pos/widgets/camera_video.dart';
+import 'package:hookah_pos/services/camera_app_launcher.dart';
 
 // Камера через кассу заведения: кадры канала между кассами.
 void main() {
@@ -77,16 +78,33 @@ void main() {
     expect(relayStream('rtsp://10.0.0.5:554/live'), 'rtsp://10.0.0.5:554/live');
   });
 
+  test('подсказка, когда никто не передаёт камеру', () {
+    final now = DateTime(2026, 12, 11, 7, 36);
+    expect(CamRelay.relaysHint(const [], now), contains('Это устройство передаёт камеры'));
+    final asleep = CamRelay.relaysHint([(device: 'Телефон Android · 192.168.0.163', hold: true, at: now.subtract(const Duration(hours: 9)))], now);
+    expect(asleep, allOf(contains('уснул'), contains('9 ч назад'), contains('передатчик')));
+    final alive = CamRelay.relaysHint([(device: 'Компьютер Windows', hold: false, at: now)], now);
+    expect(alive, contains('камеру не видит'));
+  });
+
+  test('официальное приложение у каждой марки камеры', () {
+    expect(cameraOfficialApp('tapo')!.androidPackage, 'com.tplink.iot');
+    expect(cameraOfficialApp('xiaomi')!.name, 'Mi Home');
+    expect(cameraOfficialApp('hikvision')!.name, 'Hik-Connect');
+    expect(cameraOfficialApp('dahua')!.name, 'DMSS');
+    expect(cameraOfficialApp('template'), isNull);
+  });
+
   test('STUN — свой сервер в РФ первым', () {
     expect(CamRelay.iceServers.first['urls'], contains('zalpos.ru'));
   });
 
-  testWidgets('«Этот телефон передаёт камеры»: переключатель запоминается', (t) async {
+  testWidgets('«Это устройство передаёт камеры»: переключатель запоминается', (t) async {
     SharedPreferences.setMockInitialValues({});
     CamRelayHoldCard.supported = () => true;
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: CamRelayHoldCard())));
     await t.pumpAndSettle();
-    expect(find.text('Этот телефон передаёт камеры'), findsOneWidget);
+    expect(find.text('Это устройство передаёт камеры'), findsOneWidget);
     expect(await CamRelay.holdOn(), isFalse);
     await CamRelay.setHold(true);
     expect(await CamRelay.holdOn(), isTrue);

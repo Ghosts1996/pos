@@ -641,6 +641,40 @@ function longShiftAlert(sh, { venue, label = "", tz, now = Date.now() } = {}) {
 /** Откуда заказ (guest-delivery.js ORDER_CHANNELS). */
 const CHANNEL_LABEL = { site: "🌐 с сайта", maps: "🗺 с карт", vk: "💬 из ВКонтакте", tg: "✈️ из мессенджера", qr: "🔳 по QR" };
 
+/** Сообщение о брони для темы «Брони» группы: только дата, время, стол,
+ *  число гостей и что случилось. Имени, телефона и комментария гостя нет —
+ *  в мессенджер (иностранный сервис) персональные данные не уходят. */
+const BOOKING_EVENT = {
+  new: "📅 Новая бронь",
+  confirmed: "✅ Бронь подтверждена",
+  seated: "🪑 Гости пришли",
+  cancelled: "❌ Бронь отменена",
+  noShow: "🚫 Гости не пришли",
+  moved: "✏️ Бронь изменена",
+  soon: "⏰ Скоро бронь",
+  late: "⌛ Гости опаздывают",
+};
+function bookingText(r, tz, ev, pointName = "", nowMs = Date.now()) {
+  const start = toDate(r && r.startTime);
+  const zone = tz || "Europe/Moscow";
+  const lines = [`${BOOKING_EVENT[ev] || BOOKING_EVENT.moved}${r && r.kind === "banquet" ? " · 🎉 банкет" : ""}${pointName ? ` · ${pointName}` : ""}`];
+  if (start) {
+    const p = localParts(start, zone);
+    const wd = new Intl.DateTimeFormat("ru-RU", { weekday: "short", timeZone: zone }).format(start);
+    const dur = Number(r.durationMinutes) || 0;
+    const end = dur > 0 ? `–${hhmm(new Date(start.getTime() + dur * 60000), zone)}` : "";
+    lines.push(`${String(p.d).padStart(2, "0")}.${String(p.m).padStart(2, "0")} (${wd}) · ${hhmm(start, zone)}${end}`);
+    if (ev === "soon") lines.push(`Через ${Math.max(1, Math.round((start.getTime() - nowMs) / 60000))} мин`);
+    if (ev === "late") lines.push(`Опаздывают на ${Math.max(1, Math.round((nowMs - start.getTime()) / 60000))} мин`);
+  }
+  lines.push(`Стол: ${String((r && r.tableName) || "не выбран").slice(0, 40)}`);
+  const guests = Number(r && r.guestsCount) || 0;
+  if (guests > 0) lines.push(`Гостей: ${guests}`);
+  if (r && Array.isArray(r.preOrder) && r.preOrder.length) lines.push(`Предзаказ: ${r.preOrder.length} поз.`);
+  if (r && Number(r.prepaidTotal) > 0) lines.push(`Предоплата: ${rub(Number(r.prepaidTotal))}`);
+  return lines.join("\n");
+}
+
 function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
   const type = s.orderType === "delivery" ? "delivery" : "takeaway";
   // Строка «Доставка» — отдельно от блюд: до подтверждения её в чеке нет,
@@ -657,7 +691,8 @@ function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
   const app = s.source === "app";
   const lines = [
     ...(pointName ? [`${POINT_MARK} ${pointName}`] : []),
-    `${type === "delivery" ? "🛵 Доставка" : "🥡 С собой"} №${orderNo(s.id, s.orderNo)}${CHANNEL_LABEL[s.channel] ? ` · ${CHANNEL_LABEL[s.channel]}` : app ? " · 📱 из приложения" : s.source === "kiosk" ? " · 🖐 киоск" : ""}`,
+    `${type === "delivery" ? "🛵 ДОСТАВКА" : "🥡 САМОВЫВОЗ"} · №${orderNo(s.id, s.orderNo)}${CHANNEL_LABEL[s.channel] ? ` · ${CHANNEL_LABEL[s.channel]}` : app ? " · 📱 из приложения" : s.source === "kiosk" ? " · 🖐 киоск" : ""}`,
+    type === "delivery" ? "Везём гостю по адресу" : "Гость заберёт сам в заведении",
     `Статус: ${flow.label(type, s.deliveryStatus)}`,
     `Позиций: ${qty} · ${rub(total)}`,
   ];
@@ -942,8 +977,8 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     ["kitchen", "🍳 Кухня", 0xFFD67E],
     ["bar", "🍸 Бар", 0x6FB9F0],
     ["hookah", "💨 Кальяны", 0xCB86DB],
-    ["delivery", "🛵 Доставки", 0x8EEE98],
-    ["pickup", "🥡 Самовывоз", 0xFF93B2],
+    ["orders", "🛵 Доставка и самовывоз", 0x8EEE98],
+    ["bookings", "📅 Брони", 0xFF93B2],
     ["cash", "💰 Касса и отчёты", 0xFB6F5F],
   ];
 
@@ -960,6 +995,13 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const chat = await api(bot.token, "getChat", { chat_id: staff.id }).catch(() => null);
     const topics = { ...have };
     if (chat && chat.is_forum) {
+      // Раньше доставка и самовывоз были двумя темами: тема доставок
+      // становится общей «Доставка и самовывоз», тема самовывоза закрывается.
+      if (!topics.orders && topics.delivery) {
+        topics.orders = topics.delivery;
+        await api(bot.token, "editForumTopic", { chat_id: staff.id, message_thread_id: topics.delivery, name: "🛵 Доставка и самовывоз" }).catch(() => {});
+        if (topics.pickup) await api(bot.token, "closeForumTopic", { chat_id: staff.id, message_thread_id: topics.pickup }).catch(() => {});
+      }
       for (const [key, name, color] of GROUP_TOPICS) {
         if (topics[key]) continue;
         const t = await api(bot.token, "createForumTopic", { chat_id: staff.id, name, icon_color: color }).catch((e) => {
@@ -2734,7 +2776,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     const markup = deliveryKeyboard(s, isDelivery ? addressUrl(tid, s.id) : null, isDelivery && dset.courierLink ? courierUrl(tid, s.id) : null);
     const sig = `${s.deliveryStatus || "new"}|${s.courierName || ""}|${s.courierSet ? 1 : 0}|${(s.orderItems || []).length}|${sessionBill(s)}|${pending.length}|${Number(s.guestPaidTotal) || 0}|${s.status}|${s.courierId || ""}|${s.courierStage || ""}|${s.delivery ? s.delivery.fee : ""}`;
     if (!card || card.chatId !== staff.id) {
-      const where = inThread(staff, s.orderType === "delivery" ? "delivery" : "pickup");
+      const where = inThread(staff, "orders");
       const m = await apiHtml(bot.token, "sendMessage", { chat_id: staff.id, text, reply_markup: markup, ...where }).catch((e) => {
         console.error(`telegram card (${tid}):`, e.message);
         return null;
@@ -2855,6 +2897,63 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       }
       primed = true;
     }, (e) => { console.error(`telegram stations (${tid}):`, e.message); bot.broken = Date.now(); }));
+
+    // Брони — в тему «Брони» группы (без имени и телефона гостя): новая,
+    // подтверждена, изменена, пришли, отменена; за 30 минут — «скоро бронь»,
+    // через 15 минут после начала без посадки — «гости опаздывают».
+    // Первый снимок — только запоминаем: после перезапуска старое не повторяем.
+    const books = new Map(); // id → { r, status, start, table, reminded, late }
+    let booksPrimed = false;
+    const bookingsOn = () => {
+      const staff = staffChatOf(bot.cfg, tid, bot.tenantId).chat;
+      return staff && threadOf(staff, "bookings") && on("bookings") ? staff : null;
+    };
+    const sendBooking = async (r, ev) => {
+      const staff = bookingsOn();
+      if (!staff) return;
+      const venue = await venueOf(tid).catch(() => ({}));
+      await say(bot, staff.id, bookingText(r, venue.timezone, ev, label()), inThread(staff, "bookings")).catch(() => {});
+    };
+    unsubs.push(t.collection("reservations").where("startTime", ">=", new Date(Date.now() - 12 * 3600 * 1000)).onSnapshot((snap) => {
+      const now = Date.now();
+      for (const ch of snap.docChanges()) {
+        if (ch.type === "removed") { books.delete(ch.doc.id); continue; }
+        const r = ch.doc.data() || {};
+        const prev = books.get(ch.doc.id);
+        const start = toDate(r.startTime);
+        const startMs = start ? start.getTime() : 0;
+        const cur = {
+          r, status: r.status || "new", start: startMs, table: r.tableId || "",
+          reminded: prev && prev.start === startMs ? prev.reminded : !booksPrimed && startMs - now < 30 * 60000,
+          late: prev && prev.start === startMs ? prev.late : !booksPrimed && now - startMs > 15 * 60000,
+        };
+        books.set(ch.doc.id, cur);
+        if (!booksPrimed) continue;
+        let ev = null;
+        if (!prev) ev = "new";
+        else if (prev.status !== cur.status) ev = cur.status;
+        else if (prev.start !== cur.start || prev.table !== cur.table) ev = "moved";
+        if (ev && BOOKING_EVENT[ev]) sendBooking(r, ev);
+      }
+      booksPrimed = true;
+    }, (e) => { console.error(`telegram bookings (${tid}):`, e.message); }));
+    const bookTimer = setInterval(() => {
+      if (!booksPrimed || !bookingsOn()) return;
+      const now = Date.now();
+      for (const b of books.values()) {
+        if (b.status !== "new" && b.status !== "confirmed") continue;
+        if (!b.reminded && b.start > now && b.start - now <= 30 * 60000) {
+          b.reminded = true;
+          sendBooking(b.r, "soon");
+        }
+        if (!b.late && now - b.start >= 15 * 60000 && now - b.start < 3 * 3600 * 1000) {
+          b.late = true;
+          sendBooking(b.r, "late");
+        }
+      }
+    }, 60 * 1000);
+    if (bookTimer.unref) bookTimer.unref();
+    unsubs.push(() => clearInterval(bookTimer));
 
     // Журнал кассы: сигналы владельцу — с курсора, без повторов после рестарта.
     const cursor = (bot.cfg.auditCursors || {})[tid] || (tid === bot.tenantId ? bot.cfg.auditCursor : null) || bot.startedAt;
@@ -3173,6 +3272,6 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
 
 module.exports = {
   createTelegram, buildSummary, buildShiftSummary, buildChainSummary, alertText, cashCloseAlert, shiftSummaryLabel, businessDayKeyOf, longShiftAlert, lastBusinessDay, businessDayStart, localParts, encrypt, decrypt,
-  deliveryCardText, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard,
+  deliveryCardText, bookingText, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard,
   secretKey, fmtTg, stripHtml,
 };

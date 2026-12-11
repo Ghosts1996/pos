@@ -10,6 +10,7 @@ import '../../build_info.dart';
 import '../../models/employee.dart';
 import '../../models/session_model.dart';
 import '../../models/table_model.dart';
+import '../../services/camera_app_launcher.dart';
 import '../../services/camera_onvif.dart';
 import '../../services/firestore_service.dart';
 import '../../services/gateway_api.dart';
@@ -798,9 +799,15 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
                                   if (v == 'bind') _bind(i);
                                   if (v == 'test') _test();
                                   if (v == 'remove') _remove(i);
+                                  if (v == 'app') {
+                                    final a = cameraOfficialApp(cams[i].vendor);
+                                    if (a != null) openCameraApp(a);
+                                  }
                                 },
                                 itemBuilder: (_) => [
                                   if (cams[i].view.hasLive) const PopupMenuItem(value: 'watch', child: Text('Смотреть в окне')),
+                                  if (cameraOfficialApp(cams[i].vendor) != null)
+                                    PopupMenuItem(value: 'app', child: Text('Открыть в приложении ${cameraOfficialApp(cams[i].vendor)!.name}')),
                                   const PopupMenuItem(value: 'edit', child: Text('Изменить')),
                                   const PopupMenuItem(value: 'bind', child: Text('Привязать к кассе или столу')),
                                   const PopupMenuItem(value: 'test', child: Text('Проверить связь')),
