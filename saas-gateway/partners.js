@@ -318,6 +318,8 @@ function createPartners(deps) {
     status: p.status, taxStatus: p.taxStatus || "npd", taxStatusLabel: TAX_STATUSES[p.taxStatus || "npd"] || LEGACY_PERSON,
     termsAcceptedAt: termsOk(p) ? toMs(p.termsAcceptedAt) : null, termsEdition: TERMS_EDITION, telegram: !!p.tgChatId,
     payoutDetails: p.payoutDetailsMask || "",
+    // Дилер (dealers.js): своя оптовая скидка вместо процента.
+    kind: p.kind === "dealer" ? "dealer" : "manager", discountPct: p.kind === "dealer" ? Number(p.discountPct ?? 30) : null,
   });
 
   // ------------------------------------------------------------ кабинет менеджера
@@ -540,6 +542,8 @@ function createPartners(deps) {
     if (!client) return null;
     const partner = (await partnersCol().doc(client.partnerId).get()).data();
     if (!partner || partner.status !== "active") return null;
+    // Дилер зарабатывает на разнице цен (dealers.js), процент ему не начисляется.
+    if (partner.kind === "dealer") return null;
     const at = now();
     if (partner.months > 0 && at > toMs(client.attachedAt) + partner.months * 30.44 * 24 * 3600 * 1000) return null;
     const s = await settings();
@@ -604,12 +608,20 @@ function createPartners(deps) {
     const name = String(body.name || "").trim().slice(0, 80);
     const taxStatus = TAX_STATUSES[body.taxStatus] ? body.taxStatus : "npd";
     const status = ["active", "stopped", "removed"].includes(body.status) ? body.status : "active";
+    // Дилер: перепродаёт доступ сам, со своей оптовой скидкой (dealers.js).
+    const kindPatch = {};
+    if (body.kind !== undefined) kindPatch.kind = body.kind === "dealer" ? "dealer" : "manager";
+    if (body.discountPct !== undefined) {
+      const d = Number(body.discountPct);
+      if (!Number.isFinite(d) || d < 0 || d > 70) throw new HttpError(400, "Скидка дилера — от 0 до 70 %");
+      kindPatch.discountPct = round2(d);
+    }
     if (body.id) {
       const ref = partnersCol().doc(String(body.id));
       const cur = (await ref.get()).data();
       if (!cur) throw new HttpError(404, "Менеджер не найден");
       // Статус не выбран (у старого «физлица») — оставляем как был.
-      const upd = { name, percent: round2(percent), months, taxStatus: TAX_STATUSES[body.taxStatus] ? body.taxStatus : cur.taxStatus || "npd", status, updatedAt: ts(now()), updatedBy: decoded.uid };
+      const upd = { name, percent: round2(percent), months, taxStatus: TAX_STATUSES[body.taxStatus] ? body.taxStatus : cur.taxStatus || "npd", status, updatedAt: ts(now()), updatedBy: decoded.uid, ...kindPatch };
       if (body.code !== undefined) {
         const code = cleanCode(body.code);
         if (code.length < 4) throw new HttpError(400, "Код ссылки — от 4 латинских букв и цифр");
@@ -629,7 +641,7 @@ function createPartners(deps) {
       const old = { id: same.docs[0].id, ...same.docs[0].data() };
       if (old.status !== "removed") throw new HttpError(409, "Менеджер с этой почтой уже есть");
       // Удалённого раньше — возвращаем с прежним кодом ссылки и историей.
-      await partnersCol().doc(old.id).set({ name, percent: round2(percent), months, taxStatus, status: "active", updatedAt: ts(now()), updatedBy: decoded.uid }, { merge: true });
+      await partnersCol().doc(old.id).set({ name, percent: round2(percent), months, taxStatus, status: "active", updatedAt: ts(now()), updatedBy: decoded.uid, ...kindPatch }, { merge: true });
       return sendJson(res, 200, { ok: true, id: old.id, code: old.code, restored: true, mailed: false });
     }
     let user;
@@ -642,7 +654,7 @@ function createPartners(deps) {
     let code = cleanCode(body.code) || cleanCode(translit(name)) || "";
     if (code.length < 4 || (await partnerByCode(code))) code = `${code.slice(0, 10)}${crypto.randomBytes(3).toString("hex").toUpperCase()}`.slice(0, 20);
     const ref = partnersCol().doc();
-    await ref.set({ uid: user.uid, email, name, code, percent: round2(percent), months, taxStatus, status: "active", createdAt: ts(now()), createdBy: decoded.uid });
+    await ref.set({ uid: user.uid, email, name, code, percent: round2(percent), months, taxStatus, status: "active", createdAt: ts(now()), createdBy: decoded.uid, ...kindPatch, ...(kindPatch.kind === "dealer" && kindPatch.discountPct === undefined ? { discountPct: 30 } : {}) });
     let mailed = false;
     let mailError = mailer() ? "" : "почта платформы (SMTP) не настроена";
     if (mailer() && body.sendWelcome !== false) {
@@ -1701,7 +1713,7 @@ function createPartners(deps) {
   }
 
   return {
-    start, attachOwner, onPayment, invite, dashboardOf, computeAccrual, sweepInvites, remindRenewals, remindReceipts, remindRequests,
+    start, attachOwner, onPayment, invite, notify, dashboardOf, computeAccrual, sweepInvites, remindRenewals, remindReceipts, remindRequests,
     handleMe, handleAcceptTerms, handleInvite, handleDashboard, handleInviteInfo, handleOptOut, handleTgLink, handleNewLink,
     handlePayoutDetails, handlePayoutRequest, handlePayoutReceipt, handleAdminPayoutReject,
     handlePayoutConfirm, handleAct, handleAdminAct, handleAdminPayoutsCsv, handleTgAuth, partnerInfo, notifyUid,

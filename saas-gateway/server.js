@@ -58,6 +58,7 @@ const { createSupportBot } = require("./support-bot");
 const { createLocalDb } = require("./local-db");
 const { createTenantCache, guestMenu } = require("./tenant-cache");
 const { createPartners } = require("./partners");
+const { createDealers } = require("./dealers");
 const { createVenueReferral } = require("./venue-referral");
 const { createOpenApi } = require("./open-api");
 const { createWebhooks } = require("./webhooks");
@@ -1166,7 +1167,7 @@ async function handleCreateTenant(req, res) {
   // Точка своей сети — не новая регистрация.
   if (!chainId) {
     recordSignupEvent(req, "tenant", { uid, email: decoded.email, tenantId, slug });
-    await attachPartnerClient(decoded, body, name.trim());
+    await attachPartnerClient(decoded, body, name.trim(), { tenantId });
     await attachVenueReferral(decoded, body, false, tenantId);
   }
   sendJson(res, 200, { tenantId, slug, chainId });
@@ -1263,7 +1264,7 @@ async function handleCreateChain(req, res) {
   });
 
   recordSignupEvent(req, "chain", { uid, email: decoded.email, chainId, slug });
-  await attachPartnerClient(decoded, body, name.trim());
+  await attachPartnerClient(decoded, body, name.trim(), { chainId });
   await attachVenueReferral(decoded, body, true, chainId);
   sendJson(res, 200, { chainId, slug });
 }
@@ -1340,6 +1341,8 @@ async function handleConvertTenantToChain(req, res) {
   batch.set(chainRef, {
     name: name.trim(), slug, status: tenant.status === "deleted" ? "trial" : (tenant.status || "trial"),
     planId: resolvedPlanId, ownerUserId: uid, createdAt: now, updatedAt: now,
+    // Заведение дилера переходит в сеть — сеть тоже оплачивает дилер.
+    ...(tenant.dealerId ? { dealerId: tenant.dealerId, dealerName: tenant.dealerName || "" } : {}),
   });
   batch.set(chainRef.collection("branding").doc("config"), branding);
   batch.set(firestore.collection("chainMembers").doc(`${chainId}_${uid}`), {
@@ -1460,9 +1463,12 @@ async function handleConvertChainToSingle(req, res) {
   }, { merge: true });
   if (chainSub) batch.set(subRef.doc(chainId), { status: "superseded", supersededByTenantId: tenantId, updatedAt: now }, { merge: true });
   batch.set(chainRef, { status: "dissolved", dissolvedAt: now, updatedAt: now }, { merge: true });
+  const chainDoc = (await chainRef.get()).data() || {};
   batch.update(tenantRef, {
     chainId: admin.firestore.FieldValue.delete(), planId: planSnap.id,
     status: tenant.status === "suspended" ? "suspended" : status, subscriptionStatus: status, updatedAt: now,
+    // Сеть дилера стала одним заведением — оплачивает по-прежнему дилер.
+    ...(chainDoc.dealerId ? { dealerId: chainDoc.dealerId, dealerName: chainDoc.dealerName || "" } : {}),
   });
   await batch.commit();
 
@@ -2174,7 +2180,18 @@ async function resolveSubscriptionCheckout(decoded, { tenantId, chainId, planId,
     const tenant = (await db().collection("tenants").doc(tenantId).get()).data();
     if (tenant?.chainId) throw new HttpError(412, "Заведение входит в сеть — подписку оплачивают в кабинете сети");
   }
+  // Подписку заведения дилера оплачивает дилер (dealers.js) — у владельца
+  // кнопки оплаты нет, а прямой запрос сюда не проходит.
+  const billingDoc = (await db().collection(isChain ? "chains" : "tenants").doc(isChain ? chainId : tenantId).get()).data();
+  if (billingDoc?.dealerId) throw new HttpError(409, `Подписку оплачивает ваш дилер${billingDoc.dealerName ? ` «${billingDoc.dealerName}»` : ""} — продление через него`);
+  const q = await quoteSubscription({ isChain, tenantId, chainId, planId, billingPeriod });
+  const email = decoded.email || await billingOwnerEmail(isChain, isChain ? chainId : tenantId);
+  return { ...q, email };
+}
 
+/** Цена подписки без проверки прав: оплата владельцем и продление дилером
+ *  считаются одинаково (тариф, период, точки сети, фиксированная цена). */
+async function quoteSubscription({ isChain, tenantId, chainId, planId, billingPeriod }) {
   const planDoc = await db().collection("plans").doc(planId).get();
   if (!planDoc.exists) throw new HttpError(404, "Тариф не найден");
   const plan = planDoc.data();
@@ -2195,10 +2212,9 @@ async function resolveSubscriptionCheckout(decoded, { tenantId, chainId, planId,
   const currentSub = (await db().collection("subscriptions").doc(isChain ? chainId : tenantId).get()).data() || null;
   const price = billingPrice(plan, currentSub, planId, (p) => (isChain ? chainPriceForPeriod(p, billingPeriod, locationCount) : planPriceForPeriod(p, billingPeriod)));
   const periodLabel = { monthly: "месяц", semiannual: "полгода", yearly: "год" }[billingPeriod];
-  const email = decoded.email || await billingOwnerEmail(isChain, isChain ? chainId : tenantId);
   return {
     isChain, tenantId: isChain ? null : tenantId, chainId: isChain ? chainId : null,
-    planId, plan, billingPeriod, locationCount, price, periodLabel, email,
+    planId, plan, billingPeriod, locationCount, price, periodLabel,
   };
 }
 
@@ -11324,6 +11340,24 @@ const partners = createPartners({
   },
 });
 
+// Дилеры: перепродают доступ к ZalPOS от своего имени со своего баланса (dealers.js).
+const dealers = createDealers({
+  store: () => partnersDb,
+  db,
+  admin,
+  verifyAuth,
+  parseJsonBody,
+  sendJson,
+  HttpError,
+  requireSuperAdmin,
+  quoteSubscription,
+  applyPayment: (args) => applySubscriptionPayment(args),
+  notify: (partnerId, html) => partners.notify(partnerId, html),
+  notifyAdmins: (html) => supportBot.notifyAdmins(html),
+  platformLegal: async () => (await db().collection("platformConfig").doc("legal").get()).data() || {},
+  writeAuditLog,
+});
+
 // Открытый API заведения: ключи создаёт владелец в кабинете, по ключу —
 // только чтение (меню, стоп-лист, чеки, Z-отчёты, склад) без ПДн.
 const openApi = createOpenApi({
@@ -11535,13 +11569,19 @@ async function isFirstVenueOf(uid) {
 }
 
 /** Закрепление нового владельца за менеджером — ошибка не мешает регистрации. */
-async function attachPartnerClient(decoded, body, venueName) {
+async function attachPartnerClient(decoded, body, venueName, target = {}) {
   try {
     const inviteId = typeof body.partnerInvite === "string" ? body.partnerInvite.slice(0, 64) : "";
     const code = typeof body.partnerCode === "string" ? body.partnerCode.slice(0, 40) : "";
     await partners.attachOwner({ uid: decoded.uid, email: decoded.email || "", inviteId, code, venueName, firstVenue: await isFirstVenueOf(decoded.uid) });
   } catch (e) {
     console.error(`partners: закрепление клиента: ${e.message || e}`);
+  }
+  // Клиент дилера (первое и следующие заведения) — подписку оплачивает дилер.
+  try {
+    await dealers.markVenue({ ownerUid: decoded.uid, ...target });
+  } catch (e) {
+    console.error(`dealers: отметка заведения: ${e.message || e}`);
   }
 }
 
@@ -11757,6 +11797,10 @@ const ROUTES = {
   "/partnerAdminReverse": partners.handleAdminReverse,
   "/partnerAdminBot": partners.handleAdminBot,
   "/partnerAdminContract": partners.handleAdminContract,
+  "/dealer": dealers.handle,
+  "/dealerDoc": dealers.handleDoc,
+  "/dealerAdmin": dealers.handleAdmin,
+  "/dealerAdminDoc": dealers.handleAdminDoc,
   // Собственный сервер данных.
   "/db/get": dataRoute("/db/get"),
   "/db/query": dataRoute("/db/query"),
@@ -12180,6 +12224,7 @@ if (process.env.PORT !== "8099") {
   setInterval(refreshMapRegions, 6 * 3600 * 1000).unref();
   startSupportBot().catch((e) => console.error("support-bot: запуск:", e.message || e));
   partners.start();
+  dealers.start();
   scheduleFirebaseExit();
 }
 
