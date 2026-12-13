@@ -1243,6 +1243,45 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                 else
                   _SessionStatusCard(
                       session: session, showRefills: canRefill, unlimited: unlimited, onGuests: () => _editGuests(session)),
+                // Кабинка (SaaS): цена часа есть, а время в счёте не идёт —
+                // стол сделали кабинкой, когда гости уже сидели.
+                if (kSaasMode &&
+                    HourlySettings.enabled &&
+                    t.isCabin &&
+                    !session.isTakeaway &&
+                    !session.orderItems.any((i) => i.menuItemId == HourlyLines.cabinLineId))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Material(
+                      color: AppColors.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: AppColors.brass),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                        child: Row(children: [
+                          Icon(Icons.schedule, color: AppColors.brass),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text('Кабинка · ${_money(t.hourlyPrice)} в час — время пока не считается',
+                                style: const TextStyle(fontWeight: FontWeight.w600)),
+                          ),
+                          FilledButton(
+                            key: const Key('cabin-start'),
+                            onPressed: () async {
+                              try {
+                                await _fs.startCabinTime(session.id, t);
+                              } catch (e) {
+                                _showError('Не удалось: ${humanError(e, lower: true)}');
+                              }
+                            },
+                            child: const Text('Начать'),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 _ActionGrid(actions: actions),
                 const SizedBox(height: 24),

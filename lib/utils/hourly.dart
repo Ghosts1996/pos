@@ -1,7 +1,58 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../build_info.dart';
 import '../data/server_clock.dart';
 import '../models/session_model.dart';
+import '../services/app_scope.dart';
 import 'sale_kind.dart';
+
+/// Функция «Почасовая оплата» (SaaS): Админ · «Профиль заведения» →
+/// «Функции». Документ settings/hourly: `enabled`, `graceMin` — запас
+/// минут до следующего часа (0–30). Цена часа — у самой позиции меню.
+class HourlySettings {
+  HourlySettings._();
+
+  static bool enabled = false;
+  static int graceMin = 5;
+  static const graceChoices = [0, 5, 10, 15];
+
+  static StreamSubscription<dynamic>? _sub;
+
+  static void watch() {
+    if (!kSaasMode) return;
+    _sub?.cancel();
+    try {
+      _sub = AppScope.col('settings').doc('hourly').snapshots().listen((d) => apply(d.data()), onError: (Object _) {});
+    } catch (_) {}
+  }
+
+  static void apply(Object? raw) {
+    final m = raw is Map ? raw : const {};
+    enabled = m['enabled'] == true;
+    final g = m['graceMin'];
+    graceMin = g is num ? g.toInt().clamp(0, 30) : 5;
+  }
+
+  static Future<({bool enabled, int graceMin})> load() async {
+    try {
+      final d = await AppScope.col('settings').doc('hourly').get().timeout(const Duration(seconds: 8));
+      apply(d.data());
+    } catch (_) {}
+    return (enabled: enabled, graceMin: graceMin);
+  }
+
+  static Future<void> save({bool? enabled, int? graceMin}) async {
+    await AppScope.col('settings').doc('hourly').set({
+      if (enabled != null) 'enabled': enabled,
+      if (graceMin != null) 'graceMin': graceMin.clamp(0, 30),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    if (enabled != null) HourlySettings.enabled = enabled;
+    if (graceMin != null) HourlySettings.graceMin = graceMin.clamp(0, 30);
+  }
+}
 
 /// Почасовые услуги и услуги без кухни (только SaaS).
 ///
@@ -15,8 +66,9 @@ class HourlyLines {
   /// Сейчас — по серверным часам кассы (SaaS), иначе по часам устройства.
   static DateTime now() => (kSaasMode ? ServerClock.now()?.toLocal() : null) ?? DateTime.now();
 
-  /// Запас: гость задержался на пару минут — следующий час ещё не берём.
-  static const grace = Duration(minutes: 5);
+  /// Запас: гость задержался на пару минут — следующий час ещё не берём
+  /// (настройка заведения, по умолчанию 5 минут).
+  static Duration get grace => Duration(minutes: HourlySettings.graceMin);
 
   /// Сколько часов к оплате на момент [at]: начатые часы (с запасом
   /// [grace]), минимум 1.
@@ -33,7 +85,8 @@ class HourlyLines {
   /// если сотрудник сам поставил больше — оставляем. Возвращает true, если
   /// позиции изменились.
   static bool sync(List<OrderItem> items, {DateTime? at}) {
-    if (!kSaasMode) return false;
+    // Функция выключена — часы сами не добавляются (идущие строки замирают).
+    if (!kSaasMode || !HourlySettings.enabled) return false;
     final t = at ?? now();
     var changed = false;
     for (var k = 0; k < items.length; k++) {
@@ -70,6 +123,24 @@ class HourlyLines {
     items[k] = served(OrderItem.fromMap({...i.copyWith(qty: q).toMap(), 'hourly': false}));
     return true;
   }
+
+  /// Код строки времени кабинки — по нему её находим.
+  static const cabinLineId = 'zalpos_cabin';
+
+  /// Строка «время в кабинке»: цена часа стола, первый час — сразу.
+  static OrderItem cabinLine(String tableName, double pricePerHour, {DateTime? since}) => served(OrderItem(
+        menuItemId: cabinLineId,
+        name: 'Время · $tableName',
+        price: pricePerHour,
+        qty: 1,
+        kind: SaleKind.service,
+        since: since ?? now(),
+        hourly: true,
+      ));
+
+  /// Нужна ли строка времени новому счёту этого стола.
+  static bool cabinApplies({required double hourlyPrice, String orderType = ''}) =>
+      kSaasMode && HourlySettings.enabled && hourlyPrice > 0 && orderType.isEmpty;
 
   static bool isService(OrderItem i) => i.hourly || i.kind == SaleKind.service;
 }

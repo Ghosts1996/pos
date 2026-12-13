@@ -33,6 +33,13 @@ class TableModel {
   /// Депозит стола, ₽ (SaaS): минимальная сумма заказа; 0 — без депозита.
   final double deposit;
 
+  /// Цена часа, ₽ (SaaS, «Почасовая оплата»): кабинка — время за столом
+  /// платное, счёт сам растёт по часам; 0 — обычный стол. Меняется только
+  /// на экране «Почасовая оплата» (в toMap не пишется — редактор зала его
+  /// не затирает).
+  final double hourlyPrice;
+  bool get isCabin => hourlyPrice > 0;
+
   /// До какого момента стол занят живым гостем — максимальный plannedEnd
   /// среди открытых на нём чеков. Денормализовано СПЕЦИАЛЬНО: карточку
   /// стола гостю читать можно, а коллекцию sessions — нет (см.
@@ -62,6 +69,7 @@ class TableModel {
     this.activeSessionIds = const [],
     this.maxOpenSessions = 2,
     this.deposit = 0,
+    this.hourlyPrice = 0,
     this.busyUntil,
     this.openChecks = const [],
   });
@@ -99,6 +107,7 @@ class TableModel {
       activeSessionIds: ids,
       maxOpenSessions: ((data['maxOpenSessions'] as num?)?.toInt()) ?? 2,
       deposit: (data['deposit'] as num?)?.toDouble() ?? 0,
+      hourlyPrice: (data['hourlyPrice'] as num?)?.toDouble() ?? 0,
       busyUntil: data['busyUntil'] is Timestamp
           ? (data['busyUntil'] as Timestamp).toDate()
           : null,
@@ -157,6 +166,7 @@ class TableModel {
       activeSessionIds: activeSessionIds ?? this.activeSessionIds,
       maxOpenSessions: maxOpenSessions ?? this.maxOpenSessions,
       deposit: deposit ?? this.deposit,
+      hourlyPrice: hourlyPrice,
       busyUntil: busyUntil ?? this.busyUntil,
       openChecks: openChecks ?? this.openChecks,
     );

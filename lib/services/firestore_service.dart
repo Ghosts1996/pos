@@ -627,7 +627,14 @@ class FirestoreService {
         customerName: customerName,
         orderNo: orderNo,
       );
-      set(sessionRef, session.toMap());
+      final sessionMap = session.toMap();
+      // Кабинка (SaaS, «Почасовая оплата»): время за столом платное — строка
+      // «Время · стол» с ценой часа сразу в счёте, дальше часы растут сами.
+      final cabinPrice = (data?['hourlyPrice'] as num?)?.toDouble() ?? table.hourlyPrice;
+      if (HourlyLines.cabinApplies(hourlyPrice: cabinPrice, orderType: orderType)) {
+        sessionMap['orderItems'] = [HourlyLines.cabinLine(tableName ?? table.name, cabinPrice).toMap()];
+      }
+      set(sessionRef, sessionMap);
 
       ids.add(sessionRef.id);
       // busyUntil держим не меньше конца самого позднего чека стола:
@@ -840,7 +847,7 @@ class FirestoreService {
         : SaleKind.forMenuItem(
             tobacco: menuItem.tobacco, itemName: menuItem.name, categoryKind: catKind, categoryName: catName);
     // Услуга (SaaS): категория «Услуги» или почасовая позиция — без кухни.
-    final hourly = kSaasMode && menuItem.hourly;
+    final hourly = kSaasMode && HourlySettings.enabled && menuItem.hourly;
     final service = kSaasMode && (hourly || kind == SaleKind.service);
     await _editCheckItems(sessionId, (items) {
       final idx = items.indexWhere((i) => i.lineId == lineId);
@@ -1129,6 +1136,14 @@ class FirestoreService {
     // Процент за обслуживание считается со счёта со скидкой.
     if (ServiceCharge.ready) unawaited(syncServiceLine(sessionId).catchError((Object _) {}));
   }
+
+  /// Кабинка: начать счёт времени в уже открытом счёте (стол сделали
+  /// кабинкой или включили функцию, когда гости уже сидели).
+  Future<void> startCabinTime(String sessionId, TableModel table) => _editCheckItems(sessionId, (items) {
+        if (table.hourlyPrice <= 0 || items.any((i) => i.menuItemId == HourlyLines.cabinLineId)) return false;
+        items.insert(0, HourlyLines.cabinLine(table.name, table.hourlyPrice));
+        return true;
+      });
 
   /// Остановить счёт времени у почасовой строки (гости ушли из кабинки).
   Future<void> stopHourly(String sessionId, String lineId) =>

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../utils/hourly.dart';
 
 import '../build_info.dart';
 
@@ -440,6 +441,15 @@ extension _TableCardSaas on TableCard {
       Icon(Icons.people_alt_outlined, size: 15, color: AppColors.textMuted),
       const SizedBox(width: 4),
       Text('${table.seats}', style: num.copyWith(color: AppColors.textMuted, fontSize: 13, fontWeight: FontWeight.w600)),
+      // Кабинка: время платное — видно сразу, чем она отличается от стола.
+      if (HourlySettings.enabled && table.isCabin) ...[
+        const SizedBox(width: 8),
+        Icon(Icons.schedule, size: 15, color: AppColors.brass),
+        const SizedBox(width: 3),
+        Text('${formatKopecks((table.hourlyPrice * 100).round())}/ч',
+            maxLines: 1,
+            style: num.copyWith(color: AppColors.brass, fontSize: 13, fontWeight: FontWeight.w700)),
+      ],
     ]);
 
     Widget main;
@@ -547,7 +557,14 @@ extension _TableCardSaas on TableCard {
                           decoration: BoxDecoration(color: AppColors.danger, shape: BoxShape.circle),
                           child: const Icon(Icons.notifications_active, size: 14, color: Colors.white),
                         ),
-                      seats,
+                      // У кабинки рядом с местами — цена часа: при крупном
+                      // шрифте ужимается, а не вылезает за карточку.
+                      if (HourlySettings.enabled && table.isCabin)
+                        Flexible(
+                          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: seats),
+                        )
+                      else
+                        seats,
                     ]),
                     main,
                     caption ?? const SizedBox(height: 16),
