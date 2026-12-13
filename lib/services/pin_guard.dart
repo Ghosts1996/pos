@@ -13,7 +13,7 @@ import 'audit_log_service.dart';
 ///
 ///   • первые [freeTries] неверных PIN подряд — без ограничений (опечатки);
 ///   • дальше пауза: 30 с, 1 мин, 2 мин… удваивается с каждым неверным,
-///     но не дольше 15 минут ([lockFor]);
+///     но не дольше 1 минуты ([lockFor]; владелец 13.12.2026: «слишком долго»);
 ///   • счётчик живёт в памяти устройства — перезапуск кассы не сбрасывает;
 ///   • на 5-м неверном подряд и на каждой следующей паузе — запись
 ///     «Подбор PIN-кода» в журнал действий (auditLog `pin_bruteforce`): её
@@ -22,7 +22,7 @@ import 'audit_log_service.dart';
 ///   • верный PIN — счётчик обнуляется.
 ///
 /// Время — по серверу ([ServerClock]), иначе по устройству; перевод часов
-/// назад паузу не удлиняет больше 15 минут, а вперёд — снимает её (на это
+/// назад паузу не удлиняет больше минуты, а вперёд — снимает её (на это
 /// нужен доступ к настройкам планшета — его видно в журнале действий).
 class PinGuard {
   PinGuard._();
@@ -30,7 +30,7 @@ class PinGuard {
 
   static const int freeTries = 5;
   static const Duration firstLock = Duration(seconds: 30);
-  static const Duration maxLock = Duration(minutes: 15);
+  static const Duration maxLock = Duration(minutes: 1);
   static const _kFails = 'pin_guard_fails';
   static const _kUntil = 'pin_guard_until';
   static const _kBuild = 'pin_guard_build';
