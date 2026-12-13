@@ -254,6 +254,14 @@ class _LoginScreenState extends State<LoginScreen> {
     Employee? employee;
     try {
       employee = await _fs.findByPin(_pin);
+    } on PinKeyMissingException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.toString();
+        _pin = '';
+      });
+      return;
     } on FirebaseException catch (e) {
       if (!mounted) return;
       // permission-denied — не сеть: правила не отдают сотрудников

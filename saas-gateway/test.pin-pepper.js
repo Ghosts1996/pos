@@ -72,6 +72,28 @@ test("старые хеши убираются, только когда все �
   assert.equal(store.get("tenants/t1/employees/e2").pinHash, undefined);
 });
 
+test("новое заведение без касс: кабинет пишет и старый хеш (иначе касса без ключа не пустит)", async () => {
+  const { call, store } = make();
+  for (const k of ["kassa1", "kassa2", "gone", "old"]) store.delete(`tenants/t1/devices/${k}`);
+  let r = await call("owner");
+  assert.equal(r.body.v1Off, false, "касс ещё нет — v1 не выключаем");
+  // Раньше уже выключили (прежняя версия) — новая касса без ключа включает v1 обратно.
+  store.set("pinPeppers/t1", { ...store.get("pinPeppers/t1"), v1Off: true });
+  store.set("tenants/t1/devices/kassa1", { status: "active", createdAt: admin.firestore.Timestamp.fromMillis(Date.now()) });
+  r = await call("owner");
+  assert.equal(r.body.v1Off, false);
+  assert.equal(store.get("pinPeppers/t1").v1Off, false);
+});
+
+test("владелец сети получает секрет точки сети", async () => {
+  const { call, store } = make();
+  store.set("tenants/t1", { chainId: "c1" });
+  store.set("chainMembers/c1_chainowner", { role: "owner", status: "active" });
+  store.set("chainMembers/c1_chainwaiter", { role: "employee", status: "active" });
+  assert.equal((await call("chainowner")).status, 200);
+  assert.equal((await call("chainwaiter")).status, 403);
+});
+
 test("расчёт pinHash2 совпадает с кассой и кабинетом", () => {
   // Тот же образец проверяет test/pin_hash_test.dart (PinHash.hashSync2).
   const h = pinHash2("1234", "tenantA", "ab".repeat(32));
