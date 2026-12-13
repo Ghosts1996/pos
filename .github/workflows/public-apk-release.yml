@@ -619,11 +619,14 @@ jobs:
         shell: bash
         run: |
           DIR=""
+          # Без «< <(…)»: подстановка процесса в Git Bash на Windows изредка
+          # роняет шаг без вывода (код -2147483644). Список — во временный файл.
+          find build/windows -type d -path '*/runner/Release' > "$RUNNER_TEMP/release-dirs.txt" || true
           while IFS= read -r d; do
             if [ -f "$d/flutter_windows.dll" ] && [ -d "$d/data" ] && ls "$d"/*.exe >/dev/null 2>&1; then
               DIR="$d"; break
             fi
-          done < <(find build/windows -type d -path '*/runner/Release')
+          done < "$RUNNER_TEMP/release-dirs.txt"
           if [ -z "$DIR" ]; then
             echo "::error::Не нашли готовую папку runner/Release (exe + flutter_windows.dll + data)"
             find build/windows -maxdepth 4 -type d | head -50
