@@ -8,6 +8,7 @@ import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' show PaperSize;
 import '../../services/printer_service.dart';
 import '../../services/printers/device_printers.dart';
 import '../../services/printers/lan_scan.dart';
+import '../../services/win/touch_keyboard.dart';
 import '../../services/egais_service.dart';
 import 'egais_waybills_screen.dart';
 import 'second_legal_entity_screen.dart';
@@ -1293,6 +1294,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
             _printerSection(),
             if (kSaasMode) _scaleTile(),
+            if (WinTouchKeyboard.supported) _oskTile(),
             _kassaSection(),
             _terminalSection(),
             _onlinePaySection(),
@@ -1325,6 +1327,46 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       ),
     );
   }
+
+  /// Экранная клавиатура Windows на этом устройстве (SaaS, Windows).
+  Widget _oskTile() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          color: AppColors.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: AppColors.border),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.keyboard_outlined),
+                SizedBox(width: 12),
+                Expanded(child: Text('Экранная клавиатура', style: TextStyle(fontWeight: FontWeight.w700))),
+              ]),
+              const SizedBox(height: 4),
+              const Text('Для сенсорного моноблока без клавиатуры: нажали на поле ввода — открылась клавиатура Windows. '
+                  'Если экран не открывает её касанием, выберите «При любом поле ввода».'),
+              const SizedBox(height: 8),
+              SegmentedButton<String>(
+                key: const Key('osk-mode'),
+                segments: const [
+                  ButtonSegment(value: 'auto', label: Text('По касанию')),
+                  ButtonSegment(value: 'always', label: Text('При любом поле ввода')),
+                  ButtonSegment(value: 'off', label: Text('Выключена')),
+                ],
+                selected: {WinTouchKeyboard.mode},
+                onSelectionChanged: (v) async {
+                  await WinTouchKeyboard.setMode(v.first);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ]),
+          ),
+        ),
+      );
 
   /// Весы этого устройства (SaaS) — для товара на вес.
   Widget _scaleTile() => Padding(

@@ -78,6 +78,10 @@ class OrderItem {
   /// их давно вынесли, на раздаче они не висят.
   final DateTime? readyAt;
 
+  /// Почасовая услуга (SaaS): количество — начатые часы с [since], касса
+  /// сама добавляет час, когда начинается следующий (HourlyLines).
+  final bool hourly;
+
   OrderItem({
     this.menuItemId = '',
     required this.name,
@@ -96,6 +100,7 @@ class OrderItem {
     int accepted = 0,
     int served = 0,
     this.readyAt,
+    this.hourly = false,
   })  : ready = _clampQty(ready, qty),
         sent = _clampQty(sent, qty),
         accepted = _clampQty(accepted, qty),
@@ -159,6 +164,7 @@ class OrderItem {
       accepted: m['accepted'] is num ? (m['accepted'] as num).toInt() : 0,
       served: m['served'] is num ? (m['served'] as num).toInt() : 0,
       readyAt: m['readyAt'] is num ? DateTime.fromMillisecondsSinceEpoch((m['readyAt'] as num).toInt()) : null,
+      hourly: m['hourly'] == true,
       mods: m['mods'] is List
           ? [for (final v in m['mods'] as List) if (v != null && v.toString().trim().isNotEmpty) v.toString().trim()]
           : const [],
@@ -183,6 +189,7 @@ class OrderItem {
         if (accepted > 0) 'accepted': accepted,
         if (served > 0) 'served': served,
         if (readyAt != null) 'readyAt': readyAt!.millisecondsSinceEpoch,
+        if (hourly) 'hourly': true,
       };
 
   /// Всё готово: [ready] = [qty]; заодно и принято.
@@ -210,7 +217,7 @@ class OrderItem {
     final next = OrderItem(
         menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
         note: note, ready: ready, since: since, sent: sent, mods: mods, hold: hold, course: c,
-        accepted: accepted, served: served, readyAt: readyAt);
+        accepted: accepted, served: served, readyAt: readyAt, hourly: hourly);
     final started = sent > 0 || accepted > 0 || ready > 0;
     if (started) return next;
     return next.withHold(c >= 2);
@@ -222,12 +229,12 @@ class OrderItem {
       : OrderItem(
           menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
           note: note, ready: ready, since: value ? since : DateTime.now(), sent: sent, mods: mods, hold: value, course: course,
-          accepted: accepted, served: served, readyAt: readyAt);
+          accepted: accepted, served: served, readyAt: readyAt, hourly: hourly);
 
   OrderItem _with({String? note, int? ready, int? sent, int? accepted, int? served, DateTime? readyAt}) => OrderItem(
       menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
       note: note ?? this.note, ready: ready ?? this.ready, since: since, sent: sent ?? this.sent, mods: mods, hold: hold, course: course,
-      accepted: accepted ?? this.accepted, served: served ?? this.served, readyAt: readyAt ?? this.readyAt);
+      accepted: accepted ?? this.accepted, served: served ?? this.served, readyAt: readyAt ?? this.readyAt, hourly: hourly);
 
   /// Новое количество. Если штук стало меньше, учёт авторов урезается с
   /// самых крупных долей — сумма никогда не больше [qty].
@@ -250,6 +257,7 @@ class OrderItem {
       accepted: accepted,
       served: served,
       readyAt: readyAt,
+      hourly: hourly,
     );
   }
 
@@ -275,6 +283,7 @@ class OrderItem {
       accepted: accepted,
       served: served,
       readyAt: readyAt,
+      hourly: hourly,
     );
   }
 
@@ -312,6 +321,7 @@ class OrderItem {
       accepted: accepted,
       served: served,
       readyAt: readyAt,
+      hourly: hourly,
     );
   }
 
@@ -344,7 +354,7 @@ class OrderItem {
     final servedOut = served < readyOut ? served : readyOut;
     OrderItem part(int q, Map<String, int> b, int r, int sn, int a, int sv) => OrderItem(
         menuItemId: menuItemId, name: name, price: price, qty: q, noPromo: noPromo, kind: kind, by: b, note: note,
-        ready: r, since: since, sent: sn, mods: mods, hold: hold, course: course, accepted: a, served: sv, readyAt: readyAt);
+        ready: r, since: since, sent: sn, mods: mods, hold: hold, course: course, accepted: a, served: sv, readyAt: readyAt, hourly: hourly);
     return (
       part(n, taken, readyOut, sentOut, acceptedOut, servedOut),
       part(qty - n, kept, ready - readyOut, sent - sentOut, accepted - acceptedOut, served - servedOut),

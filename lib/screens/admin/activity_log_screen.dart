@@ -274,6 +274,7 @@ class _AuditTabState extends State<_AuditTab> {
     'pay_terms_changed': 'Изменены условия оплаты',
     'pin_bruteforce': 'Подбор PIN-кода: много неверных подряд',
     'cameras_changed': 'Изменён список камер',
+    'permission_override': 'Действие разрешил администратор',
   };
 
   static String _title(Object? action) {
@@ -391,7 +392,11 @@ class _AuditTabState extends State<_AuditTab> {
                   final voidInfo = d['action'] == 'order_item_voided'
                       ? '\n${details['item'] ?? ''} — ${details['reason'] ?? ''}'
                           '${details['approvedBy'] != null && details['approvedBy'] != d['employeeName'] ? ' (разрешил ${Pd.whoName('${details['approvedBy']}')})' : ''}'
-                      : '';
+                      : d['action'] == 'permission_override'
+                          ? '\n${details['what'] ?? ''} — разрешил ${Pd.whoName('${details['approvedBy'] ?? ''}')}'
+                      : (d['action'] == 'order_item_removed' && (details['reason'] ?? '').toString().isNotEmpty
+                          ? '\n${details['item'] ?? ''} — ${details['reason']}'
+                          : '');
                   return ListTile(
                     dense: true,
                     leading: Icon(Icons.receipt_long, color: AppColors.textMuted),

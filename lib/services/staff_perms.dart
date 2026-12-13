@@ -1,0 +1,162 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../build_info.dart';
+import 'app_scope.dart';
+import 'audit_log_service.dart';
+import 'firestore_service.dart';
+
+/// Права сотрудника (SaaS): владелец в кабинете («Команда» → сотрудник →
+/// «Права») выключает отдельные действия. Хранятся в документе сотрудника
+/// `perms: {ключ: false}` — только запреты; нет поля — всё можно, как
+/// раньше. У администратора всё можно всегда.
+///
+/// Нет права — касса не «молча нельзя», а просит PIN администратора: в зале
+/// работа не встаёт, а в журнале видно, кто разрешил.
+class StaffPerms {
+  StaffPerms._();
+
+  static const add = 'add';
+  static const remove = 'remove';
+  static const discount = 'discount';
+  static const noPay = 'noPay';
+  static const refund = 'refund';
+  static const move = 'move';
+  static const cash = 'cash';
+  static const shift = 'shift';
+
+  /// Ключ → подпись (порядок — как в кабинете).
+  static const labels = {
+    add: 'Добавлять позиции в счёт',
+    remove: 'Убирать позиции из счёта',
+    discount: 'Скидки и карты гостей',
+    noPay: 'Закрывать без оплаты и «за счёт заведения»',
+    refund: 'Возвраты и переоткрытие чеков',
+    move: 'Пересаживать гостей',
+    cash: 'Внесения и выплаты из кассы',
+    shift: 'Закрывать смену (Z-отчёт)',
+  };
+
+  static final Map<String, Map<String, bool>> _perms = {};
+  static final Map<String, String> _roles = {};
+  static StreamSubscription<dynamic>? _sub;
+
+  /// Следить за правами сотрудников заведения (одна подписка на кассу).
+  static void watch() {
+    if (!kSaasMode) return;
+    _sub?.cancel();
+    try {
+      _sub = AppScope.col('employees').snapshots().listen((snap) {
+        _perms.clear();
+        _roles.clear();
+        for (final d in snap.docs) {
+          final m = d.data();
+          _roles[d.id] = (m['role'] ?? 'employee').toString();
+          _perms[d.id] = parse(m['perms']);
+        }
+      }, onError: (Object _) {});
+    } catch (_) {}
+  }
+
+  static Map<String, bool> parse(Object? raw) {
+    final out = <String, bool>{};
+    if (raw is Map) {
+      raw.forEach((k, v) {
+        if (k is String && labels.containsKey(k) && v == false) out[k] = false;
+      });
+    }
+    return out;
+  }
+
+  /// Можно ли сотруднику [employeeId] действие [key].
+  static bool can(String employeeId, String key, {String? role, Map<String, bool>? perms}) {
+    if (!kSaasMode) return true;
+    final r = role ?? _roles[employeeId] ?? 'employee';
+    if (r == 'admin') return true;
+    final p = perms ?? _perms[employeeId] ?? const {};
+    return p[key] != false;
+  }
+
+  @visibleForTesting
+  static void debugSet(String id, {String role = 'employee', Map<String, bool> perms = const {}}) {
+    _roles[id] = role;
+    _perms[id] = perms;
+  }
+
+  /// Проверка перед действием: есть право — true; нет — окно с PIN
+  /// администратора. Разрешение — в журнал кассы.
+  static Future<bool> ensure(BuildContext context, {required String employeeId, required String key, String employeeName = ''}) async {
+    if (can(employeeId, key)) return true;
+    final approver = await showDialog<String>(
+      context: context,
+      builder: (_) => _AdminPinDialog(what: labels[key] ?? key),
+    );
+    if (approver == null) return false;
+    unawaited(AuditLogService.instance.log(
+      action: 'permission_override',
+      employeeName: employeeName,
+      details: {'perm': key, 'what': labels[key] ?? key, 'approvedBy': approver},
+    ).catchError((Object _) {}));
+    return true;
+  }
+}
+
+class _AdminPinDialog extends StatefulWidget {
+  final String what;
+  const _AdminPinDialog({required this.what});
+  @override
+  State<_AdminPinDialog> createState() => _AdminPinDialogState();
+}
+
+class _AdminPinDialogState extends State<_AdminPinDialog> {
+  final _pin = TextEditingController();
+  String _error = '';
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _pin.dispose();
+    super.dispose();
+  }
+
+  Future<void> _ok() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final admin = await FirestoreService().findByPin(_pin.text.trim()).catchError((_) => null);
+    if (!mounted) return;
+    if (admin == null || admin.role != 'admin') {
+      setState(() {
+        _busy = false;
+        _error = 'Нужен PIN администратора';
+      });
+      return;
+    }
+    Navigator.pop(context, admin.name);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Нужно разрешение'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('У вас нет права: «${widget.what}». Попросите администратора ввести PIN.'),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('perm-admin-pin'),
+            controller: _pin,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            decoration: InputDecoration(labelText: 'PIN администратора', errorText: _error.isEmpty ? null : _error, counterText: ''),
+            onSubmitted: (_) => _ok(),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('Отмена')),
+          FilledButton(onPressed: _busy ? null : _ok, child: const Text('Разрешить')),
+        ],
+      );
+}

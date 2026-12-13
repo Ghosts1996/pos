@@ -268,6 +268,10 @@ class MenuItem {
   /// спрашивает вес (весы или вручную). Привязка к складу — на 1 кг.
   final bool byWeight;
 
+  /// Почасовая услуга (SaaS): цена — за час, касса сама добавляет час в
+  /// счёт, когда начинается следующий (кабинка, караоке, бильярд).
+  final bool hourly;
+
   MenuItem({
     required this.id,
     required this.categoryId,
@@ -288,6 +292,7 @@ class MenuItem {
     this.modifierGroups = const [],
     this.staffBonus = 0,
     this.byWeight = false,
+    this.hourly = false,
   });
 
   bool get hasModifiers => modifierGroups.any((g) => g.options.isNotEmpty);
@@ -403,6 +408,7 @@ class MenuItem {
       popularRank: (data['popularRank'] as num?)?.toInt() ?? 0,
       staffBonus: (data['staffBonus'] as num?)?.toDouble() ?? 0,
       byWeight: data['byWeight'] == true,
+      hourly: data['hourly'] == true,
       modifierGroups: ((data['modifierGroups'] as List?) ?? const [])
           .whereType<Map>()
           .map((e) => ModifierGroup.fromMap(Map<String, dynamic>.from(e)))
@@ -429,6 +435,7 @@ class MenuItem {
         'modifierGroups': modifierGroups.map((g) => g.toMap()).toList(),
         'staffBonus': staffBonus,
         'byWeight': byWeight,
+        if (hourly) 'hourly': true,
       };
 
   MenuItem copyWith({
@@ -449,10 +456,12 @@ class MenuItem {
     List<ModifierGroup>? modifierGroups,
     double? staffBonus,
     bool? byWeight,
+    bool? hourly,
   }) =>
       MenuItem(
         id: id,
         byWeight: byWeight ?? this.byWeight,
+        hourly: hourly ?? this.hourly,
         staffBonus: staffBonus ?? this.staffBonus,
         modifierGroups: modifierGroups ?? this.modifierGroups,
         description: description ?? this.description,

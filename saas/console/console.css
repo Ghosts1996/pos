@@ -3396,3 +3396,9 @@ body.su-open { overflow: hidden; }
 .logo-pick.has-img .logo-pick-mono { visibility: hidden; }
 .logo-pick-btn { width: auto; display: inline-flex; cursor: pointer; }
 .visually-hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Права сотрудника */
+.perm-box { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 6px; margin: 10px 0; }
+.perm-box legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
+.perm-row { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
+.perm-row input { width: 20px; height: 20px; flex: none; margin: 0; }

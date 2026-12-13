@@ -140,6 +140,7 @@ class AuditLogService {
     String tableName = '',
     bool afterPrecheck = false,
     String tableId = '',
+    String reason = '',
   }) =>
       log(
         action: 'order_item_removed',
@@ -150,6 +151,7 @@ class AuditLogService {
         details: {
           'item': itemName,
           'qty': qty,
+          if (reason.isNotEmpty) 'reason': reason,
           if (afterPrecheck) 'afterPrecheck': true,
           if (tableId.isNotEmpty) 'tableId': tableId,
         },

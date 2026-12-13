@@ -613,7 +613,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/tenants/$(tenantId)/devices/$(request.auth.uid));
     }
     function pinTouched(d) {
-      return 'pinHash' in d || 'pinHash2' in d || 'pinCode' in d;
+      return 'pinHash' in d || 'pinHash2' in d || 'pinCode' in d || 'perms' in d;
     }
     match /tenants/{tenantId}/employees/{employeeId} {
       allow read: if isStaff(tenantId);
@@ -624,7 +624,7 @@ service cloud.firestore {
         (request.resource.data.get('payHistory', []).size() == 0 ||
          (request.resource.data.payHistory.size() == 1 && nowish(request.resource.data.payHistory[0].at)));
       allow update: if isStaff(tenantId) &&
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinHash', 'pinHash2', 'pinCode']) ||
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinHash', 'pinHash2', 'pinCode', 'perms']) ||
          pinWriterOk(tenantId)) && (
         (!payChanged(request.resource.data, resource.data) &&
           request.resource.data.get('payHistory', []) == resource.data.get('payHistory', [])) ||

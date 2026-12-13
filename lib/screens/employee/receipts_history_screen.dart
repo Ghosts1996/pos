@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../services/audit_log_service.dart';
 import '../../theme/app_colors.dart';
 import 'package:flutter/material.dart';
+import '../../services/staff_perms.dart';
 import '../../models/employee.dart';
 import '../../models/session_model.dart';
 import '../../services/firestore_service.dart';
@@ -147,7 +148,9 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
         ),
       ),
     );
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
+    if (!await StaffPerms.ensure(context, employeeId: widget.employee.id, key: StaffPerms.refund, employeeName: widget.employee.name)) return;
+    if (!mounted) return;
     try {
       final done = await _fs.refundSession(s.id, employeeName: widget.employee.name, employeeId: widget.employee.id);
       // Журнал кассы: возврат — для антифрода и видеоконтроля (серия отмен).
@@ -221,6 +224,8 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    if (!await StaffPerms.ensure(context, employeeId: widget.employee.id, key: StaffPerms.refund, employeeName: widget.employee.name)) return;
+    if (!mounted) return;
     try {
       await _fs.reopenSession(s, employeeName: widget.employee.name, employeeId: widget.employee.id);
       final fiscalError = s.fiscalReceiptPrinted ? await sendFiscalRefund(s, fs: _fs) : null;

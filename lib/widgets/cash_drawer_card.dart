@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/staff_perms.dart';
 import 'package:flutter/services.dart';
 
 import '../models/cash_op.dart';
@@ -184,6 +185,8 @@ class CashDrawerCard extends StatelessWidget {
   }
 
   Future<void> _addOp(BuildContext context, CashOpType type, double expected) async {
+    if (!await StaffPerms.ensure(context, employeeId: employee.id, key: StaffPerms.cash, employeeName: employee.name)) return;
+    if (!context.mounted) return;
     final result = await showDialog<({double amount, String comment})>(
       context: context,
       builder: (_) => _CashOpDialog(type: type, expected: expected, opening: summary.opening),
