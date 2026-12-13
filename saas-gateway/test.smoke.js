@@ -165,6 +165,18 @@ async function main() {
     check("POST /rolloutApps с неверным секретом -> 403", r1.status === 403);
     const r2 = await request("POST", "/rolloutApps", { body: {} });
     check("POST /rolloutApps без входа -> 401", r2.status === 401);
+    // Обычный push во время срочной раскатки не откладывает её на ночь.
+    const T = (ms) => ({ toMillis: () => ms });
+    const now = Date.UTC(2026, 11, 13, 21, 0);
+    const urgent = { state: "waiting", requestedBy: "github-now", startAfter: T(now - 60000) };
+    const a = server.rolloutStartAt("github", now, urgent);
+    check("срочная раскатка + обычный push -> через 5 минут, не ночью", a.at === now + 5 * 60000 && a.by === "github-now");
+    const b = server.rolloutStartAt("github", now, { state: "waiting", requestedBy: "github", startAfter: T(server.nextRolloutNight(now)) });
+    check("обычная раскатка остаётся ночной", b.at === server.nextRolloutNight(now) && b.by === "github");
+    const c = server.rolloutStartAt("github", now, { state: "done", requestedBy: "github-now", startAfter: T(now - 60000) });
+    check("после законченной раскатки обычный push — ночью", c.at === server.nextRolloutNight(now));
+    const d = server.rolloutStartAt("github-now", now, null);
+    check("срочная — через 5 минут", d.at === now + 5 * 60000);
   }
   {
     // Робокасса: Result URL без параметров — 400 до обращения к базе,

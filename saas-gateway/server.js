@@ -3957,13 +3957,17 @@ async function handleRolloutApps(req, res) {
   }
   await backfillAppBuildMarks();
   const now = Date.now();
+  let prev = null;
+  try { prev = (await appRolloutRef().get()).data(); } catch { /* не прочитали — как раньше */ }
+  const plan = rolloutStartAt(by, now, prev);
+  const startAt = plan.at;
+  by = plan.by;
   await appRolloutRef().set({
     sha,
     requestedBy: by,
     requestedAt: admin.firestore.Timestamp.fromMillis(now),
     // Из панели — сразу, из GitHub — после паузы: вдруг следом ещё push.
-    startAfter: admin.firestore.Timestamp.fromMillis(by === "github" ? nextRolloutNight(now)
-      : by === "github-now" ? now + APP_ROLLOUT_DELAY_MS : now),
+    startAfter: admin.firestore.Timestamp.fromMillis(startAt),
     state: "waiting",
     pausedReason: null,
     finishedAt: null,
@@ -4028,6 +4032,19 @@ async function tenantDeviceUsage(tenantId) {
 
 /** Следующие 03:20 по Москве — ночью кассы свободны, а все изменения
  *  дня уходят одной сборкой. */
+/** Когда начинать раскатку. Срочная («[rollout now]») ещё не закончилась,
+ *  а следом пришёл обычный push — не откладываем её на ночь: раскатываем
+ *  новую версию в прежний срок. */
+function rolloutStartAt(by, now, prev) {
+  let at = by === "github" ? nextRolloutNight(now) : by === "github-now" ? now + APP_ROLLOUT_DELAY_MS : now;
+  const prevAt = prev && prev.startAfter && typeof prev.startAfter.toMillis === "function" ? prev.startAfter.toMillis() : 0;
+  if (prev && (prev.state === "waiting" || prev.state === "running") && prev.requestedBy !== "github" && prevAt && prevAt < at) {
+    at = Math.max(prevAt, Math.min(at, now + APP_ROLLOUT_DELAY_MS));
+    if (by === "github") by = "github-now";
+  }
+  return { at, by };
+}
+
 function nextRolloutNight(now = Date.now()) {
   const d = new Date(now);
   let at = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 20); // 03:20 МСК = 00:20 UTC
@@ -12368,4 +12385,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
+Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });

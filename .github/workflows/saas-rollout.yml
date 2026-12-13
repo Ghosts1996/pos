@@ -31,7 +31,9 @@ jobs:
       - name: Сообщить серверу о новой версии
         env:
           SECRET: ${{ secrets.BUILD_CALLBACK_SECRET }}
-          MSG: ${{ github.event.head_commit.message }}
+          # Все коммиты пуша, а не только последний: при слиянии пулл-реквеста
+          # последний — служебный «Merge pull request…» без пометки.
+          MSG: ${{ join(github.event.commits.*.message, ' ') }}
         # Обычные изменения сервер соберёт одной ночной сборкой (03:20 МСК);
         # «[rollout now]» в описании коммита — сразу (срочное исправление).
         run: |

@@ -48,7 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          MSG: ${{ github.event.head_commit.message }}
+          MSG: ${{ join(github.event.commits.*.message, ' ') }}
           REPO: ${{ github.repository }}
         run: |
           if [ "$EVENT" != "push" ] || printf '%s' "$MSG" | grep -q '\[demo\]'; then
