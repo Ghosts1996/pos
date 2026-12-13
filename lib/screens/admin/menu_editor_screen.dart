@@ -1,6 +1,7 @@
 import '../../theme/app_colors.dart';
 import '../../build_info.dart';
 import 'package:flutter/material.dart';
+import '../../utils/hourly.dart';
 import '../../models/fiscal_receipt.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:image_picker/image_picker.dart';
@@ -371,8 +372,8 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                       style: TextStyle(fontSize: 11),
                     ),
                   ),
-                // Почасовая услуга (SaaS): кабинка, караоке, бильярд.
-                if (kSaasMode)
+                // Почасовая услуга (SaaS, функция включена в профиле заведения).
+                if (kSaasMode && (HourlySettings.enabled || hourly))
                   SwitchListTile(
                     key: const Key('item-hourly'),
                     contentPadding: EdgeInsets.zero,

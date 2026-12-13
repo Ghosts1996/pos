@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../utils/hourly.dart';
+import 'hourly_settings_screen.dart';
 import '../../build_info.dart';
 import '../../models/venue_models.dart';
 import '../../services/gateway_api.dart';
@@ -39,6 +41,9 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
   bool _deposits = false;
   bool _debts = false;
   bool _walletLoaded = false;
+  // Почасовая оплата (settings/hourly).
+  bool _hourly = false;
+  bool _hourlyLoaded = false;
   final _lon = TextEditingController();
   final _sellerName = TextEditingController();
   final _sellerInn = TextEditingController();
@@ -87,6 +92,8 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       _deposits = w.deposits;
       _debts = w.debts;
       _walletLoaded = true;
+      _hourly = (await HourlySettings.load()).enabled;
+      _hourlyLoaded = true;
     }
     _profile = p;
     _name.text = p.name;
@@ -204,6 +211,9 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       if (kSaasMode && _walletLoaded && (_deposits != WalletSettings.depositsOn || _debts != WalletSettings.debtsOn)) {
         await WalletSettings.setFeatures(deposits: _deposits, debts: _debts);
       }
+      if (kSaasMode && _hourlyLoaded && _hourly != HourlySettings.enabled) {
+        await HourlySettings.save(enabled: _hourly);
+      }
     } catch (_) {
       // Ошибку сохранения показываем: иначе кажется, что всё сохранилось.
       if (mounted) {
@@ -318,6 +328,38 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),
+              SwitchListTile(
+                key: const Key('hourly-enabled'),
+                contentPadding: EdgeInsets.zero,
+                value: _hourly,
+                onChanged: (v) => setState(() => _hourly = v),
+                title: const Text('Почасовая оплата'),
+                subtitle: Text(
+                  'Кабинки и услуги по часам (караоке, бильярд): своя цена часа, следующий час касса добавляет '
+                  'в счёт сама. Обычные столы остаются бесплатными. Выключите — часы не начисляются.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+              if (_hourly)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: OutlinedButton.icon(
+                    key: const Key('hourly-open'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                    onPressed: () async {
+                      // Включили только что — сначала сохраняем, чтобы касса знала.
+                      if (_hourly != HourlySettings.enabled) {
+                        try {
+                          await HourlySettings.save(enabled: true);
+                        } catch (_) {}
+                      }
+                      if (!context.mounted) return;
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HourlySettingsScreen()));
+                    },
+                    icon: const Icon(Icons.schedule),
+                    label: const Text('Кабинки и цена часа'),
+                  ),
+                ),
               SwitchListTile(
                 key: const Key('debts-enabled'),
                 contentPadding: EdgeInsets.zero,

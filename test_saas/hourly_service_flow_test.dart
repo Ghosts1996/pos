@@ -19,6 +19,7 @@ import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
+import 'package:hookah_pos/utils/hourly.dart';
 
 class _TestAuth implements EngineAuth {
   _TestAuth(this.uid);
@@ -52,6 +53,16 @@ void main() {
 
   test('услуга без кухни, почасовая кабинка: час встаёт сам', () async {
     final fs = FirestoreService();
+    // Функция выключена в профиле — почасовая позиция идёт обычной услугой.
+    HourlySettings.apply({'enabled': false});
+    await AppScope.col('menuCategories').doc('hsvc0').set({'name': 'Разное', 'kind': 'service', 'order': 8});
+    final t0 = TableModel(id: 'hour0', name: 'Кабинка 0', x: 0.2, y: 0.2);
+    await fs.addTable(t0);
+    final id0 = await fs.openSession(table: t0, employeeName: 'Тест Кассир', guests: 1);
+    await fs.addOrderItem(id0, MenuItem(id: 'h-cab0', categoryId: 'hsvc0', name: 'Кабинка', price: 500, hourly: true));
+    final off = await waitFor(fs, id0, (s) => s.orderItems.any((i) => i.menuItemId == 'h-cab0'));
+    expect(off.orderItems.firstWhere((i) => i.menuItemId == 'h-cab0').hourly, isFalse);
+    HourlySettings.apply({'enabled': true, 'graceMin': 5});
     await AppScope.col('menuCategories').doc('hsvc').set({'name': 'Разное', 'kind': 'service', 'order': 9});
     final table = TableModel(id: 'hour1', name: 'Кабинка 1', x: 0.3, y: 0.3);
     await fs.addTable(table);
@@ -91,5 +102,31 @@ void main() {
     cab = s.orderItems.firstWhere((i) => i.menuItemId == 'h-cab');
     expect(cab.total, 1500);
     expect(cab.unsent, 0);
+  });
+
+  test('кабинка: счёт открывается со строкой «Время», обычный стол — без неё', () async {
+    final fs = FirestoreService();
+    HourlySettings.apply({'enabled': true, 'graceMin': 5});
+    final cabin = TableModel(id: 'cab9', name: 'Кабинка 9', x: 0.5, y: 0.5);
+    await fs.addTable(cabin);
+    await AppScope.col('tables').doc('cab9').update({'hourlyPrice': 800});
+    final id = await fs.openSession(table: cabin, employeeName: 'Тест Кассир', guests: 4);
+    final s = await waitFor(fs, id, (s) => s.orderItems.isNotEmpty);
+    final line = s.orderItems.single;
+    expect(line.menuItemId, HourlyLines.cabinLineId);
+    expect(line.name, 'Время · Кабинка 9');
+    expect(line.price, 800);
+    expect(line.hourly, isTrue);
+    expect(line.unsent, 0);
+    // «Начать» второй раз — строка не задваивается.
+    await fs.startCabinTime(id, TableModel(id: 'cab9', name: 'Кабинка 9', x: 0, y: 0, hourlyPrice: 800));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect((await fs.sessionStream(id).first)!.orderItems.length, 1);
+
+    final plain = TableModel(id: 'pl9', name: 'Стол 9', x: 0.6, y: 0.6);
+    await fs.addTable(plain);
+    final id2 = await fs.openSession(table: plain, employeeName: 'Тест Кассир', guests: 2);
+    final s2 = (await fs.sessionStream(id2).where((s) => s != null).first)!;
+    expect(s2.orderItems, isEmpty, reason: 'обычный стол — время бесплатное');
   });
 }
