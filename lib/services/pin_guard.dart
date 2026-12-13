@@ -33,6 +33,7 @@ class PinGuard {
   static const Duration maxLock = Duration(minutes: 15);
   static const _kFails = 'pin_guard_fails';
   static const _kUntil = 'pin_guard_until';
+  static const _kBuild = 'pin_guard_build';
 
   int _fails = 0;
   DateTime? _until;
@@ -56,6 +57,20 @@ class PinGuard {
       _fails = p.getInt(_kFails) ?? 0;
       final u = p.getInt(_kUntil);
       _until = u == null ? null : DateTime.fromMillisecondsSinceEpoch(u);
+      // Касса обновилась — счётчик неверных PIN с прошлой версии не
+      // переносим: неверные попытки могли быть из-за ошибки прошлой версии
+      // (13.12.2026: PIN из кабинета не принимался), а пауза держала бы
+      // сотрудников после исправления. Новую версию раздаёт только сервер.
+      final b = p.getString(_kBuild);
+      if (b != kBuildNumber) {
+        if (_fails > 0 || _until != null) {
+          _fails = 0;
+          _until = null;
+          await p.remove(_kFails);
+          await p.remove(_kUntil);
+        }
+        await p.setString(_kBuild, kBuildNumber);
+      }
     } catch (_) {}
   }
 

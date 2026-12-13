@@ -52,12 +52,12 @@ class ChestnyZnakService {
     // ТС ПИоТ (с 2026 — обязательный способ проверки) — если подключён.
     final piot = activePiot;
     if (piot != null) {
-      final results = await piot.checkCodes([code.raw]);
+      final results = await piot.checkCodes([code.forKkt]);
       return results.isEmpty ? null : results.first;
     }
     final api = activeChestnyZnakApi;
     if (api == null) return null;
-    final results = await api.checkCodes([code.raw]);
+    final results = await api.checkCodes([code.forKkt]);
     return results.isEmpty ? null : results.first;
   }
 

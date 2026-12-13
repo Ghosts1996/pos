@@ -16,6 +16,8 @@
 /// разделителями). Разбор ниже терпим к обоим вариантам.
 library marking_code;
 
+import '../build_info.dart';
+
 /// Идентификатор AI93 — криптохвост — используется, чтобы отличить код
 /// «Честного знака» от обычного EAN/QR и не пытаться завести кальян по
 /// коду сигаретной пачки.
@@ -54,6 +56,7 @@ class MarkingCode {
   /// её как обычный штрихкод меню/склада).
   static MarkingCode? tryParse(String data) {
     var s = data.trim();
+    if (kSaasMode) s = _stripPrefix(s);
     if (!looksLikeMarkingCode(s)) return null;
 
     // AI 01: следующие 14 символов — GTIN, длина фиксированная.
@@ -80,7 +83,9 @@ class MarkingCode {
       // Разделителя нет (частая ситуация при вводе с HID-сканера, который
       // не всегда передаёт непечатаемые байты 1:1) — ищем AI "93" как
       // границу серийного номера и криптохвоста.
-      final ai93Index = rest.indexOf('93');
+      // Серийный номер у большинства товаров — 13 знаков: если «93» стоит
+      // ровно после 13-го, берём его (внутри серийника тоже бывает «93»).
+      final ai93Index = kSaasMode && rest.length > 15 && rest.substring(13, 15) == '93' ? 13 : rest.indexOf('93');
       if (ai93Index > 0) {
         serial = rest.substring(0, ai93Index);
         cryptoTail = rest.substring(ai93Index + 2);
@@ -93,9 +98,38 @@ class MarkingCode {
     return MarkingCode(raw: data, gtin: gtin, serial: serial, cryptoTail: cryptoTail);
   }
 
+  /// Префикс символики («]d2») и лишний GS в начале, которые добавляют
+  /// некоторые сканеры.
+  static String _stripPrefix(String v) {
+    var s = v;
+    for (final p in const [']d2', ']C1', ']Q3', ']e0']) {
+      if (s.startsWith(p)) s = s.substring(p.length);
+    }
+    while (s.startsWith('\u001D')) {
+      s = s.substring(1);
+    }
+    return s;
+  }
+
   static String? _extractAi93(String s) {
     if (s.startsWith('93') && s.length > 2) return s.substring(2);
     return s.isEmpty ? null : s;
+  }
+
+  /// Код для кассы (тег 1162) и проверки в «Честном знаке»: с разделителем
+  /// GS перед криптохвостом. Сканер-«пистолет» часто теряет невидимый GS
+  /// или добавляет префикс «]d2» — без GS касса и ОФД код не принимают.
+  /// Код с GS (или нестандартный) отдаётся как есть, только без префикса.
+  String get forKkt {
+    if (!kSaasMode) return raw;
+    final s = _stripPrefix(raw.trim());
+    if (s.contains('\u001D')) return s;
+    final tail = cryptoTail;
+    if (tail == null || tail.isEmpty) return s;
+    final rebuilt = '01${gtin}21$serial\u001D93$tail';
+    // Пересобираем, только если без GS код ровно такой же — иначе в нём
+    // есть другие поля, и угадывать их границы нельзя.
+    return rebuilt.replaceAll('\u001D', '') == s ? rebuilt : s;
   }
 
   /// Ключ для дедупликации/учёта уже списанных кодов за смену — весь код

@@ -1129,7 +1129,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             quantity: 1,
             vat: vatOf(line),
             paymentObject: subjectOf(line),
-            markingCode: codes[i].code.raw,
+            markingCode: codes[i].code.forKkt,
             markingPermit: codes[i].permit,
             entity: entityOf(line),
           ));
