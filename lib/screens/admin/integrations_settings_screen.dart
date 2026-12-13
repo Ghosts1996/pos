@@ -978,7 +978,18 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         paymentMethod: '—',
         footerNote: 'Если вы это видите — принтер настроен верно',
       ));
-      if (mounted) setState(() => _printerResult = 'Чек отправлен на печать');
+      var msg = 'Чек отправлен на печать';
+      if (kSaasMode && printer is WindowsSystemPrinter) {
+        // Windows «принимает» задание, даже когда принтер выключен или стоит
+        // не на том порту, — смотрим, ушло ли оно на самом деле.
+        String? issue;
+        for (var i = 0; i < 4 && issue == null; i++) {
+          await Future.delayed(const Duration(seconds: 2));
+          issue = await windowsPrinterCheck(printer.name, afterTest: i == 3);
+        }
+        if (issue != null) msg = 'Windows приняла чек, но принтер не печатает: $issue.';
+      }
+      if (mounted) setState(() => _printerResult = msg);
     } catch (e) {
       if (mounted) setState(() => _printerResult = 'Ошибка печати: ${humanError(e, lower: true)}');
     } finally {

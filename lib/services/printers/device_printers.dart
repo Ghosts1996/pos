@@ -126,3 +126,34 @@ class WindowsSystemPrinter extends ReceiptPrinter {
 
 /// Принтеры, установленные в Windows (пусто на других системах).
 Future<List<String>> windowsPrinters() async => isWindowsApp ? await spool.listPrinters() : const <String>[];
+
+/// Что мешает принтеру Windows печатать — по состоянию очереди
+/// (`printerState`). null — всё в порядке или узнать не удалось.
+/// [jobsStuck] — задание теста так и висит в очереди.
+String? windowsPrinterIssue(Map<String, Object>? st, {bool afterTest = false}) {
+  if (st == null) return null;
+  final status = (st['status'] as int?) ?? 0;
+  final attrs = (st['attributes'] as int?) ?? 0;
+  final jobs = (st['jobs'] as int?) ?? 0;
+  final port = (st['port'] as String?) ?? '';
+  final why = <String>[];
+  if (status & 0x1 != 0) why.add('печать приостановлена в Windows (снимите паузу в очереди принтера)');
+  if (attrs & 0x400 != 0) why.add('в Windows включено «Работать автономно» — снимите эту галочку в очереди принтера');
+  if (status & 0x80 != 0 || status & 0x1000 != 0) why.add('Windows не видит принтер: проверьте кабель USB и питание');
+  if (status & 0x10 != 0) why.add('нет бумаги');
+  if (status & 0x8 != 0) why.add('замялась бумага');
+  if (status & 0x400000 != 0) why.add('открыта крышка');
+  if (status & 0x2 != 0 && why.isEmpty) why.add('принтер сообщает об ошибке');
+  if (afterTest && jobs > 0 && why.isEmpty) {
+    why.add('чек висит в очереди Windows и не уходит на принтер. Частая причина — принтер установлен '
+        'не на тот порт${port.isEmpty ? '' : ' (сейчас «$port»)'}: «Принтеры и сканеры» → принтер → '
+        '«Свойства принтера» → «Порты» — выберите USB-порт, к которому он подключён (USB001, USB002…), '
+        'очистите очередь и повторите');
+  }
+  if (why.isEmpty) return null;
+  return why.join('; ');
+}
+
+/// Проверка принтера Windows по его очереди (см. [windowsPrinterIssue]).
+Future<String?> windowsPrinterCheck(String name, {bool afterTest = false}) async =>
+    isWindowsApp ? windowsPrinterIssue(await spool.printerState(name), afterTest: afterTest) : null;
