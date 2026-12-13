@@ -288,6 +288,11 @@ class FirestoreService {
     }
   }
 
+  /// Кабинка (SaaS): цена часа стола; 0 — обычный стол.
+  Future<void> setTableHourlyPrice(String tableId, double price) => AppScope.col('tables')
+      .doc(tableId)
+      .update({'hourlyPrice': price > 0 ? price : FieldValue.delete()});
+
   Future<void> updateTable(TableModel table) {
     return AppScope.col('tables').doc(table.id).update(table.toMap());
   }
