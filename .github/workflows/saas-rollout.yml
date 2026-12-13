@@ -18,6 +18,8 @@ on:
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - '.github/workflows/saas-on-demand-build.yml'
+  # Вручную (вкладка Actions → «Run workflow») — срочная раскатка сразу.
+  workflow_dispatch:
 
 concurrency:
   group: saas-rollout
@@ -31,6 +33,7 @@ jobs:
       - name: Сообщить серверу о новой версии
         env:
           SECRET: ${{ secrets.BUILD_CALLBACK_SECRET }}
+          EVENT: ${{ github.event_name }}
           # Все коммиты пуша, а не только последний: при слиянии пулл-реквеста
           # последний — служебный «Merge pull request…» без пометки.
           MSG: ${{ join(github.event.commits.*.message, ' ') }}
@@ -38,6 +41,7 @@ jobs:
         # «[rollout now]» в описании коммита — сразу (срочное исправление).
         run: |
           NOW=false
+          if [ "$EVENT" = "workflow_dispatch" ]; then NOW=true; fi
           if printf '%s' "$MSG" | grep -q '\[rollout now\]'; then NOW=true; fi
           if [ -z "$SECRET" ]; then
             echo "::error::Нет секрета BUILD_CALLBACK_SECRET — тот же, что у сборок (saas-on-demand-build.yml)."
