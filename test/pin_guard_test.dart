@@ -5,17 +5,15 @@ import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/services/pin_guard.dart';
 
 /// Защита от подбора PIN на кассе (SaaS): 5 ошибок без паузы, дальше пауза
-/// удваивается от 30 с до 15 мин; верный PIN — всё сначала; счётчик в памяти
+/// 30 с, дальше 1 мин (не дольше); верный PIN — всё сначала; счётчик в памяти
 /// устройства. В hookah-pos ничего не меняется.
 void main() {
-  test('пауза: 5 ошибок без неё, дальше 30 с · 1 мин · 2 мин… не больше 15 мин', () {
+  test('пауза: 5 ошибок без неё, дальше 30 с, потом 1 мин — не больше', () {
     expect(PinGuard.lockFor(4), Duration.zero);
     expect(PinGuard.lockFor(5), const Duration(seconds: 30));
     expect(PinGuard.lockFor(6), const Duration(minutes: 1));
-    expect(PinGuard.lockFor(7), const Duration(minutes: 2));
-    expect(PinGuard.lockFor(9), const Duration(minutes: 8));
-    expect(PinGuard.lockFor(10), const Duration(minutes: 15));
-    expect(PinGuard.lockFor(500), const Duration(minutes: 15));
+    expect(PinGuard.lockFor(7), const Duration(minutes: 1));
+    expect(PinGuard.lockFor(500), const Duration(minutes: 1));
   });
 
   test('текст ожидания', () {
