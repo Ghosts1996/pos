@@ -21,6 +21,7 @@ import 'venue_service.dart';
 import 'people_directory.dart';
 import 'staff_device_service.dart';
 import 'firestore_service.dart';
+import 'staff_perms.dart';
 import 'auto_stoplist_service.dart';
 import 'session_alerts_service.dart';
 import 'ai/ai_settings.dart';
@@ -69,6 +70,10 @@ void startBackgroundServices() {
   TimeCafe.watch();
   // Процент за обслуживание (settings/serviceCharge, только SaaS) — живьём.
   ServiceCharge.watch();
+  // Почасовые услуги (кабинка, караоке): следующий час — в счёт сам.
+  FirestoreService().startHourlyTicker();
+  // Права сотрудников (perms в документе сотрудника, SaaS) — живьём.
+  StaffPerms.watch();
   // Депозиты и долги гостей (settings/wallet, только SaaS) — живьём.
   WalletSettings.watch();
   // Указания владельца для ИИ-ассистентов (settings/aiNotes) — живьём.

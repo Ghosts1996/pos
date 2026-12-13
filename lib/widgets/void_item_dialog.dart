@@ -55,6 +55,98 @@ Future<bool> confirmVoid(
   return true;
 }
 
+/// Причины удаления позиции (SaaS) — одним нажатием.
+const kRemoveReasons = ['Отказ гостя', 'Ошибка официанта', 'Долго ждали', 'Нет в наличии'];
+
+/// Удаление позиции, которую ещё не готовят (SaaS): касса спрашивает
+/// причину — она уходит в журнал кассы. null — передумали удалять.
+Future<String?> askRemoveReason(BuildContext context, OrderItem line, {int qty = 1}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => _RemoveReasonSheet(line: line, qty: qty),
+  );
+}
+
+class _RemoveReasonSheet extends StatefulWidget {
+  final OrderItem line;
+  final int qty;
+  const _RemoveReasonSheet({required this.line, required this.qty});
+  @override
+  State<_RemoveReasonSheet> createState() => _RemoveReasonSheetState();
+}
+
+class _RemoveReasonSheetState extends State<_RemoveReasonSheet> {
+  final _other = TextEditingController();
+  bool _otherOpen = false;
+
+  @override
+  void dispose() {
+    _other.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.of(context).viewInsets.bottom;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + inset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Убрать ${widget.qty > 1 ? '${widget.qty} шт. — ' : ''}${widget.line.displayName}?',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text('Причина попадёт в журнал кассы.', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+            const SizedBox(height: 12),
+            for (final r in kRemoveReasons)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: OutlinedButton(
+                  key: Key('remove-reason-$r'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft),
+                  onPressed: () => Navigator.pop(context, r),
+                  child: Text(r, style: const TextStyle(fontSize: 15)),
+                ),
+              ),
+            if (!_otherOpen)
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: () => setState(() => _otherOpen = true),
+                child: const Text('Другое — написать причину'),
+              )
+            else
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _other,
+                    autofocus: true,
+                    maxLength: 80,
+                    decoration: const InputDecoration(labelText: 'Причина', counterText: ''),
+                    onSubmitted: (v) {
+                      if (v.trim().isNotEmpty) Navigator.pop(context, v.trim());
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () {
+                    final v = _other.text.trim();
+                    if (v.isNotEmpty) Navigator.pop(context, v);
+                  },
+                  child: const Text('Убрать'),
+                ),
+              ]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _VoidDialog extends StatefulWidget {
   final Employee employee;
   final OrderItem line;
@@ -65,7 +157,7 @@ class _VoidDialog extends StatefulWidget {
 }
 
 class _VoidDialogState extends State<_VoidDialog> {
-  static const _reasons = ['Ошибка официанта', 'Гость отказался', 'Долго готовили', 'Брак / не понравилось'];
+  static const _reasons = ['Отказ гостя', 'Ошибка официанта', 'Долго готовили', 'Брак / не понравилось'];
   String _reason = '';
   final _other = TextEditingController();
   final _pin = TextEditingController();

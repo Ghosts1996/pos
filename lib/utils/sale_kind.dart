@@ -10,11 +10,20 @@ class SaleKind {
   static const bar = 'bar';
   static const kitchen = 'kitchen';
 
+  /// Услуги (SaaS): пробковый сбор, бой посуды, входные, кабинка по часам —
+  /// на кухню и в бар не уходят, в чеке — «услуга».
+  static const service = 'service';
+
+  /// Цеха, у которых есть кухня/бар/кальянщик (экраны, бегунки).
   static const all = [kitchen, bar, hookah];
+
+  /// Все виды категорий, которые можно выбрать.
+  static const kinds = [kitchen, bar, hookah, service];
 
   static String label(String kind) => switch (kind) {
         hookah => 'Кальяны',
         bar => 'Бар и напитки',
+        service => 'Услуги (без кухни)',
         _ => 'Кухня',
       };
 
@@ -44,9 +53,9 @@ class SaleKind {
     String categoryName = '',
   }) {
     if (tobacco || PromoPolicy.looksTobacco(itemName)) return hookah;
-    if (all.contains(categoryKind)) return categoryKind;
+    if (kinds.contains(categoryKind)) return categoryKind;
     return inferFromCategoryName(categoryName);
   }
 
-  static String normalize(String? raw) => all.contains(raw) ? raw! : '';
+  static String normalize(String? raw) => kinds.contains(raw) ? raw! : '';
 }

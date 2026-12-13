@@ -37,6 +37,7 @@ import 'table_key_service.dart';
 import '../utils/shift_time.dart';
 import '../utils/promo_policy.dart';
 import '../utils/sale_kind.dart';
+import '../utils/hourly.dart';
 import 'audit_log_service.dart';
 import 'net_status.dart';
 import '../utils/guest_items.dart';
@@ -838,25 +839,36 @@ class FirestoreService {
         ? SaleKind.hookah
         : SaleKind.forMenuItem(
             tobacco: menuItem.tobacco, itemName: menuItem.name, categoryKind: catKind, categoryName: catName);
+    // Услуга (SaaS): категория «Услуги» или почасовая позиция — без кухни.
+    final hourly = kSaasMode && menuItem.hourly;
+    final service = kSaasMode && (hourly || kind == SaleKind.service);
     await _editCheckItems(sessionId, (items) {
       final idx = items.indexWhere((i) => i.lineId == lineId);
+      if (hourly && idx >= 0) {
+        // Почасовая уже идёт: часы прибавляются сами, второй раз не ставим.
+        return false;
+      }
       if (idx >= 0) {
-        items[idx] = items[idx].plus(qty, employeeId: employeeId);
+        final next = items[idx].plus(qty, employeeId: employeeId);
+        items[idx] = service ? HourlyLines.served(next) : next;
       } else {
-        items.add(OrderItem(
+        final line = OrderItem(
           menuItemId: menuItem.id,
           name: menuItem.name,
           price: weighed ? weighedPrice(menuItem.priceWith(chosen), weightKg) : menuItem.priceWith(chosen),
           mods: chosen,
-          qty: qty,
+          qty: hourly ? 1 : qty,
           noPromo: noPromo,
           kind: kind,
-          by: employeeId.isEmpty ? const {} : {employeeId: qty},
-          since: DateTime.now(),
-        ));
+          by: employeeId.isEmpty ? const {} : {employeeId: hourly ? 1 : qty},
+          since: hourly ? HourlyLines.now() : DateTime.now(),
+          hourly: hourly,
+        );
+        items.add(service ? HourlyLines.served(line) : line);
       }
       return true;
     });
+    if (service) return;
     SignalHub.instance.itemAdded(sessionId,
         station: kind, lineId: lineId, name: chosen.isEmpty ? menuItem.name : '${menuItem.name} (${chosen.join(', ')})', qty: qty);
   }
@@ -1078,7 +1090,7 @@ class FirestoreService {
           if (data == null) return;
           final items = _openCheckItems(data);
           // Процент за обслуживание (SaaS) пересчитывается вместе со счётом.
-          final changed = edit(items) | ServiceCharge.syncItems(items, data);
+          final changed = edit(items) | HourlyLines.sync(items) | ServiceCharge.syncItems(items, data);
           if (changed) tx.update(ref, {'orderItems': items.map((e) => e.toMap()).toList()});
         });
         return;
@@ -1091,7 +1103,7 @@ class FirestoreService {
     final data = snap.data();
     if (data == null) throw StateError('Чека нет в памяти устройства — дождитесь связи');
     final items = _openCheckItems(data);
-    if (!(edit(items) | ServiceCharge.syncItems(items, data))) return;
+    if (!(edit(items) | HourlyLines.sync(items) | ServiceCharge.syncItems(items, data))) return;
     // Без await: без сети подтверждение сервера придёт только после её
     // возвращения, а локальная копия обновляется сразу.
     unawaited(ref.update({'orderItems': items.map((e) => e.toMap()).toList()}).catchError((Object _) {}));
@@ -1116,6 +1128,32 @@ class FirestoreService {
     }));
     // Процент за обслуживание считается со счёта со скидкой.
     if (ServiceCharge.ready) unawaited(syncServiceLine(sessionId).catchError((Object _) {}));
+  }
+
+  /// Остановить счёт времени у почасовой строки (гости ушли из кабинки).
+  Future<void> stopHourly(String sessionId, String lineId) =>
+      _editCheckItems(sessionId, (items) => HourlyLines.stop(items, lineId));
+
+  /// Почасовые услуги (SaaS): раз в минуту касса смотрит открытые счета и,
+  /// если у кабинки начался следующий час, добавляет его в счёт. Несколько
+  /// касс делают это одной транзакцией — час не задвоится.
+  static Timer? _hourlyTimer;
+  void startHourlyTicker() {
+    if (!kSaasMode || _hourlyTimer != null) return;
+    _hourlyTimer = Timer.periodic(const Duration(minutes: 1), (_) => unawaited(_hourlyTick()));
+  }
+
+  Future<void> _hourlyTick() async {
+    try {
+      final now = HourlyLines.now();
+      for (final s in await openChecksOnce().timeout(const Duration(seconds: 20))) {
+        final due = HourlyLines.nextDue(s.orderItems);
+        if (due != null && !due.isAfter(now)) await syncServiceLine(s.id);
+      }
+    } catch (_) {
+      // Нет связи — попробуем через минуту; перед предчеком и оплатой часы
+      // всё равно пересчитываются.
+    }
   }
 
   /// Привести строку «Обслуживание N %» в чеке в порядок (SaaS): перед

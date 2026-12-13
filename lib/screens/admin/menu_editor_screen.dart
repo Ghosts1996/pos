@@ -112,6 +112,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                               switch (cat.effectiveKind) {
                                 SaleKind.hookah => Icons.local_fire_department_outlined,
                                 SaleKind.bar => Icons.local_bar_outlined,
+                                SaleKind.service => Icons.room_service_outlined,
                                 _ => Icons.restaurant_outlined,
                               },
                               size: 20,
@@ -119,7 +120,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                             onSelected: (k) => _fs.setCategoryKind(cat.id, k == 'auto' ? '' : k),
                             itemBuilder: (_) => [
                               const PopupMenuItem(enabled: false, child: Text('Что в категории')),
-                              for (final k in SaleKind.all)
+                              for (final k in kSaasMode ? SaleKind.kinds : SaleKind.all)
                                 CheckedPopupMenuItem(
                                     value: k, checked: cat.kind == k, child: Text(SaleKind.label(k))),
                               CheckedPopupMenuItem(
@@ -329,6 +330,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
     var fiscalSubject = item?.fiscalSubject ?? 'commodity';
     var tobacco = item?.tobacco ?? false;
     var byWeight = item?.byWeight ?? false;
+    var hourly = item?.hourly ?? false;
     final groups = List<ModifierGroup>.from(item?.modifierGroups ?? const []);
     final bonusCtrl = TextEditingController(
         text: item != null && item.staffBonus > 0 ? item.staffBonus.toStringAsFixed(0) : '');
@@ -349,7 +351,8 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: priceCtrl,
-                  decoration: InputDecoration(labelText: byWeight ? 'Цена за 1 кг, ₽' : 'Цена, ₽'),
+                  decoration: InputDecoration(
+                      labelText: byWeight ? 'Цена за 1 кг, ₽' : (hourly ? 'Цена за 1 час, ₽' : 'Цена, ₽')),
                   keyboardType: TextInputType.number,
                 ),
                 // Весовой товар (SaaS): цена за кг, вес — при продаже.
@@ -357,11 +360,34 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     value: byWeight,
-                    onChanged: (v) => setDialogState(() => byWeight = v),
+                    onChanged: (v) => setDialogState(() {
+                      byWeight = v;
+                      if (v) hourly = false;
+                    }),
                     title: const Text('Продаётся на вес'),
                     subtitle: const Text(
                       'Цена — за 1 кг. При добавлении в счёт касса спросит вес (с весов или вручную). '
                       'Привязка к складу — расход на 1 кг.',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                  ),
+                // Почасовая услуга (SaaS): кабинка, караоке, бильярд.
+                if (kSaasMode)
+                  SwitchListTile(
+                    key: const Key('item-hourly'),
+                    contentPadding: EdgeInsets.zero,
+                    value: hourly,
+                    onChanged: (v) => setDialogState(() {
+                      hourly = v;
+                      if (v) {
+                        byWeight = false;
+                        fiscalSubject = 'service';
+                      }
+                    }),
+                    title: const Text('Почасовая оплата'),
+                    subtitle: const Text(
+                      'Цена — за час. Касса сама добавляет в счёт следующий час, когда он начинается '
+                      '(кабинка, караоке, бильярд). На кухню не уходит.',
                       style: TextStyle(fontSize: 11),
                     ),
                   ),
@@ -622,6 +648,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                     modifierGroups: List.from(groups),
                     staffBonus: (double.tryParse(bonusCtrl.text.replaceAll(',', '.')) ?? 0).clamp(0, 100000).toDouble(),
                     byWeight: byWeight,
+                    hourly: hourly,
                   )),
               child: const Text('Сохранить'),
             ),
@@ -648,6 +675,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         modifierGroups: result.modifierGroups,
         staffBonus: result.staffBonus,
         byWeight: result.byWeight,
+        hourly: result.hourly,
       ));
     } else {
       await _fs.updateMenuItem(item.copyWith(
@@ -665,6 +693,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         modifierGroups: result.modifierGroups,
         staffBonus: result.staffBonus,
         byWeight: result.byWeight,
+        hourly: result.hourly,
       ));
     }
   }
@@ -943,6 +972,7 @@ class _ItemDialogResult {
   final List<ModifierGroup> modifierGroups;
   final double staffBonus;
   final bool byWeight;
+  final bool hourly;
 
   _ItemDialogResult({
     required this.name,
@@ -959,6 +989,7 @@ class _ItemDialogResult {
     this.modifierGroups = const [],
     this.staffBonus = 0,
     this.byWeight = false,
+    this.hourly = false,
   });
 }
 

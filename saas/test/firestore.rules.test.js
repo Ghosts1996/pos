@@ -379,6 +379,9 @@ describe("Ролевая модель внутри одного заведени
     await assertSucceeds(updateDoc(doc(manager, "tenants/tenantA/employees/boss"), { position: "waiter" }), "остальное управляющий меняет");
     await assertSucceeds(updateDoc(doc(ctxFor("empA"), "tenants/tenantA/employees/boss"), { pinHash2: "new" }), "касса — может");
     await assertSucceeds(updateDoc(doc(ctxFor("ownerA"), "tenants/tenantA/employees/boss"), { pinHash2: "new2" }), "владелец — может");
+    // Права сотрудника (perms): менять — только владелец/администратор и касса.
+    await assertFails(updateDoc(doc(manager, "tenants/tenantA/employees/boss"), { perms: { remove: false } }));
+    await assertSucceeds(updateDoc(doc(ctxFor("ownerA"), "tenants/tenantA/employees/boss"), { perms: { remove: false } }), "владелец — может");
   });
 
   it("employee читает столы, но не может менять брендинг", async () => {

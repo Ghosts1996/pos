@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
+import 'services/win/touch_keyboard.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -154,6 +155,8 @@ void main() async {
       (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows)) {
     CamRelay.instance.start();
   }
+  // Сенсорный моноблок без клавиатуры: поле ввода открывает экранную клавиатуру Windows.
+  unawaited(WinTouchKeyboard.start());
 
   runApp(HookahPosApp(
     ready: ready,

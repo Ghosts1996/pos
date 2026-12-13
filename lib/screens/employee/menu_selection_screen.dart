@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../services/staff_perms.dart';
 import 'package:flutter/services.dart';
 import '../../models/fiscal_receipt.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -75,6 +76,8 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
       builder: (_) => VoiceOrderSheet(heard: text, parsed: parsed),
     );
     if (picked == null || picked.isEmpty || !mounted) return;
+    if (!await StaffPerms.ensure(context, employeeId: widget.employeeId, key: StaffPerms.add, employeeName: widget.employeeName)) return;
+    if (!mounted) return;
     var added = 0;
     for (final line in picked) {
       if (line.item.hasModifiers || (kSaasMode && line.item.byWeight)) {
@@ -196,6 +199,10 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
   }
 
   Future<bool> _add(MenuItem item) async {
+    if (!await StaffPerms.ensure(context, employeeId: widget.employeeId, key: StaffPerms.add, employeeName: widget.employeeName)) {
+      return false;
+    }
+    if (!mounted) return false;
     // Весовой товар (SaaS): вес с весов или вручную — своя строка счёта.
     var weightKg = 0.0;
     if (kSaasMode && item.byWeight) {
@@ -494,6 +501,15 @@ class _CategoryItemsScreen extends StatelessWidget {
                         content: Text('Позицию уже готовят — отменить можно в счёте, с причиной')));
                     return;
                   }
+                  if (!await StaffPerms.ensure(context, employeeId: employeeId, key: StaffPerms.remove, employeeName: employeeName)) return;
+                  if (!context.mounted) return;
+                  // SaaS: причина удаления — одним нажатием, в журнал кассы.
+                  var reason = '';
+                  if (kSaasMode) {
+                    final r = await askRemoveReason(context, line);
+                    if (r == null || !context.mounted) return;
+                    reason = r;
+                  }
                   try {
                     await fs.changeOrderItemQty(session.id, line.lineId, -1, employeeId: employeeId);
                     // Любое удаление — в журнал кассы: владелец видит, что и кто убрал.
@@ -506,6 +522,7 @@ class _CategoryItemsScreen extends StatelessWidget {
                       sum: line.price,
                       afterPrecheck: kSaasMode && (snap.data ?? session).precheckAt != null,
                       tableId: session.tableId,
+                      reason: reason,
                     ));
                     AuditLogService.instance.noteRemoval(snap.data ?? session, line, 1, employeeName: employeeName, employeeId: employeeId);
                   } catch (e) {

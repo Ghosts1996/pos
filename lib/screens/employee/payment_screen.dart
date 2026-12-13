@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../services/staff_perms.dart';
 import 'package:flutter/services.dart';
 import '../../theme/app_colors.dart';
 import '../../models/session_model.dart';
@@ -14,6 +15,7 @@ import '../../services/payment_terminal_service.dart';
 import '../../utils/service_charge.dart';
 import '../../utils/weighed.dart';
 import '../../utils/sale_kind.dart';
+import '../../utils/hourly.dart';
 import '../../services/printer_service.dart';
 import '../../services/kassa_service.dart';
 import '../../services/delivery_fiscal_service.dart';
@@ -52,7 +54,10 @@ class PaymentScreen extends StatefulWidget {
 
   /// Депозит стола (SaaS): минимальная сумма заказа — для подсказки кассиру.
   final double tableDeposit;
-  const PaymentScreen({super.key, required this.session, this.tableDeposit = 0});
+  /// Кто закрывает счёт — для прав сотрудника (SaaS).
+  final String employeeId;
+  final String employeeName;
+  const PaymentScreen({super.key, required this.session, this.tableDeposit = 0, this.employeeId = '', this.employeeName = ''});
 
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
@@ -691,6 +696,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   Future<void> _pay() async {
     if (!_canPay || _busy || _terminalBusy) return;
+    // Без оплаты и «за счёт заведения» — по праву сотрудника (SaaS).
+    if (widget.employeeId.isNotEmpty && (_closeWithoutPayment || _comp.parse() > 0.004)) {
+      if (!await StaffPerms.ensure(context,
+          employeeId: widget.employeeId, key: StaffPerms.noPay, employeeName: widget.employeeName)) {
+        return;
+      }
+      if (!mounted) return;
+    }
     // В долг — только с администратором (его PIN), один раз на экран.
     if (_debtAmount > 0.004 && _debtApprovedBy == null) {
       final admin = await confirmAdminForDebt(context);
@@ -1076,7 +1089,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
       // Строка «Доставка» (SaaS, добавляет сервер) — услуга, в меню её нет.
       // Процент за обслуживание (ServiceCharge) — тоже услуга.
       FiscalPaymentObject subjectOf(OrderItem line) =>
-          kSaasMode && (line.menuItemId == kDeliveryFeeItemId || ServiceCharge.isLine(line) || TableDeposit.isLine(line))
+          kSaasMode &&
+                  (line.menuItemId == kDeliveryFeeItemId ||
+                      ServiceCharge.isLine(line) ||
+                      TableDeposit.isLine(line) ||
+                      HourlyLines.isService(line))
           ? FiscalPaymentObject.service
           : FiscalPaymentObjectX.fromId(menu[line.menuItemId]?.fiscalSubject);
 

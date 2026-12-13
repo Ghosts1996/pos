@@ -3368,6 +3368,17 @@ function richText(text, { bold = false } = {}) {
 
 // 1×1 прозрачный GIF — заглушка для <img src> логотипа, пока своего нет:
 // пустой src сам по себе триггерит повторный запрос текущей страницы.
+// Права сотрудника (как StaffPerms в кассе): в документе — только запреты.
+const STAFF_PERMS = [
+  ['add', 'Добавлять позиции в счёт'],
+  ['remove', 'Убирать позиции из счёта'],
+  ['discount', 'Скидки и карты гостей'],
+  ['noPay', 'Закрывать без оплаты и «за счёт заведения»'],
+  ['refund', 'Возвраты и переоткрытие чеков'],
+  ['move', 'Пересаживать гостей'],
+  ['cash', 'Внесения и выплаты из кассы'],
+  ['shift', 'Закрывать смену (Z-отчёт)'],
+];
 const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBTAA7';
 
 function colorFieldHtml(id, label, value, editable) {
@@ -9356,6 +9367,11 @@ function watchDashboardData(tenantId) {
             <p class="small muted" style="margin-top:-4px">Определяет, какие вызовы гостя
             из-за стола придут этому сотруднику (см. кнопки «Позвать» в клиентском
             приложении) — например, официант не будет получать вызов мастера лаунж-зоны.</p>
+            <fieldset class="perm-box" id="f-emp-perms">
+              <legend>Что можно на кассе</legend>
+              <p class="small muted" style="margin:0 0 6px">Снимите галочку — на это действие касса попросит PIN администратора. Администратору можно всё.</p>
+              ${STAFF_PERMS.map(([k, label]) => `<label class="perm-row"><input type="checkbox" class="f-emp-perm" data-perm="${k}" checked><span>${esc(label)}</span></label>`).join('')}
+            </fieldset>
             <div class="row">
               <button class="btn btn-ghost" id="f-emp-submit" style="width:auto">Сохранить</button>
               ${editingEmployeeId ? `<button class="btn-link" id="f-emp-cancel" style="width:auto">Отменить</button>` : ''}
@@ -11527,6 +11543,7 @@ function watchDashboardData(tenantId) {
         // PIN хранится хэшем: пустое поле при правке — оставить прежний.
         if ($('f-emp-pin')) $('f-emp-pin').value = '';
         if ($('f-emp-position')) $('f-emp-position').value = emp.position || 'universal';
+        document.querySelectorAll('.f-emp-perm').forEach((cb) => { cb.checked = !(emp.perms && emp.perms[cb.dataset.perm] === false); });
         draw();
       };
     });
@@ -11537,6 +11554,7 @@ function watchDashboardData(tenantId) {
         if ($('f-emp-role')) $('f-emp-role').value = 'employee';
         if ($('f-emp-pin')) $('f-emp-pin').value = '';
         if ($('f-emp-position')) $('f-emp-position').value = 'universal';
+        document.querySelectorAll('.f-emp-perm').forEach((cb) => { cb.checked = true; });
         draw();
       };
     }
@@ -11560,6 +11578,9 @@ function watchDashboardData(tenantId) {
         const role = $('f-emp-role').value === 'admin' ? 'admin' : 'employee';
         const pin = $('f-emp-pin').value.trim();
         const position = $('f-emp-position') ? $('f-emp-position').value : 'universal';
+        // Права: в документе только запреты; администратору — всё.
+        const perms = {};
+        if (role !== 'admin') document.querySelectorAll('.f-emp-perm').forEach((cb) => { if (!cb.checked) perms[cb.dataset.perm] = false; });
         // Длина PIN — как в AppConstants.pinLengthForRole, иначе касса его
         // не примет.
         const requiredLen = role === 'admin' ? 6 : 4;
@@ -11587,7 +11608,7 @@ function watchDashboardData(tenantId) {
               await piiCall({ tenantId, kind: 'pii_put', items: [{ k: 'staff', id: editingEmployeeId, fields: { name } }] });
               staffNames.set(editingEmployeeId, name);
             }
-            const upd = { name: rf ? deleteField() : name, role, position };
+            const upd = { name: rf ? deleteField() : name, role, position, perms };
             // Новый PIN: хеш, которого у него нет, убираем — иначе старый PIN открывал бы кассу.
             if (pin) Object.assign(upd, { pinHash: pf.pinHash || deleteField(), pinHash2: pf.pinHash2 || deleteField(), pinCode: deleteField() });
             await updateDoc(doc(state.db, 'tenants', tenantId, 'employees', editingEmployeeId), upd);
@@ -11600,7 +11621,7 @@ function watchDashboardData(tenantId) {
             }
             // Остальные поля — дефолты Employee() из lib/models/employee.dart.
             await setDoc(ref, {
-              ...(rf ? {} : { name }), role, ...pf, position,
+              ...(rf ? {} : { name }), role, ...pf, position, perms,
               hourlyRateEnabled: false, hourlyRate: 0,
               overtimeEnabled: false, overtimeThresholdHours: 8, overtimeMultiplier: 1.5,
               salesPercentEnabled: false, salesPercentRate: 0,
@@ -11612,6 +11633,7 @@ function watchDashboardData(tenantId) {
           $('f-emp-role').value = 'employee';
           $('f-emp-pin').value = '';
           if ($('f-emp-position')) $('f-emp-position').value = 'universal';
+          document.querySelectorAll('.f-emp-perm').forEach((cb) => { cb.checked = true; });
           draw();
         } catch (e) {
           errEl.textContent = `Не удалось сохранить: ${e?.message || e}`;

@@ -3,6 +3,8 @@ import '../../services/wallet_service.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../services/staff_perms.dart';
+import '../../utils/hourly.dart';
 import '../../build_info.dart';
 import 'package:flutter/services.dart';
 import '../../models/employee.dart';
@@ -386,7 +388,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (!mounted) return;
     }
     // Процент за обслуживание (SaaS) — по счёту на момент оплаты.
-    if (ServiceCharge.ready || session.orderItems.any(ServiceCharge.isLine)) {
+    if (ServiceCharge.ready || session.orderItems.any((i) => ServiceCharge.isLine(i) || i.hourly)) {
       session = await _withServiceLine(session);
       if (!mounted) return;
     }
@@ -406,7 +408,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
     final paySession = session;
     final done = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => PaymentScreen(session: paySession, tableDeposit: tableDeposit)),
+      MaterialPageRoute(builder: (_) => PaymentScreen(
+          session: paySession,
+          tableDeposit: tableDeposit,
+          employeeId: (_me ?? widget.employee).id,
+          employeeName: (_me ?? widget.employee).name)),
     );
     if (done == true && mounted) Navigator.pop(context);
   }
@@ -446,6 +452,35 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
   }
 
+  static String _hhmmOr(DateTime? t) => t == null ? '—' : _hhmm(t);
+
+  /// Почасовая услуга: сколько идёт и «Остановить время» (гости ушли).
+  Future<void> _hourlyTap(SessionModel session, OrderItem i) async {
+    final now = HourlyLines.now();
+    final mins = i.since == null ? 0 : now.difference(i.since!).inMinutes;
+    final hours = i.since == null ? i.qty : HourlyLines.hoursFor(i.since!, now);
+    final stop = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(i.name),
+        content: Text('Начало: ${_hhmmOr(i.since)} · идёт ${mins ~/ 60} ч ${mins % 60} мин.\n'
+            'К оплате сейчас: $hours ч × ${_money(i.price)} = ${_money(i.price * (hours > i.qty ? hours : i.qty))}.\n\n'
+            'Следующий час касса добавит сама (через ${HourlyLines.grace.inMinutes} мин после конца часа). '
+            'Гости ушли — остановите время, дальше сумма не растёт.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Остановить время')),
+        ],
+      ),
+    );
+    if (stop != true) return;
+    try {
+      await _fs.stopHourly(session.id, i.lineId);
+    } catch (e) {
+      _showError('Не удалось остановить: ${humanError(e, lower: true)}');
+    }
+  }
+
   Future<void> _serviceBack(SessionModel session) async {
     try {
       await _fs.setServiceOff(session.id, false);
@@ -455,6 +490,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   }
 
   Future<void> _applyCard(String sessionId) async {
+    final me = _me ?? widget.employee;
+    if (!await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.discount, employeeName: me.name)) return;
+    if (!mounted) return;
     final controller = TextEditingController();
     final number = await showDialog<String>(
       context: context,
@@ -527,6 +565,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// (и не заполненными до лимита) столами, переносит открытый чек на
   /// выбранный стол вместе со всем заказом, таймером и историей.
   Future<void> _moveTable(SessionModel session, TableModel currentTable) async {
+    final me = _me ?? widget.employee;
+    if (!await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.move, employeeName: me.name)) return;
+    if (!mounted) return;
     final target = await Navigator.of(context).push<TableModel>(
       MaterialPageRoute(
         builder: (_) => kSaasMode
@@ -879,7 +920,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       _showError('В счёте пока ничего нет');
       return;
     }
-    if (ServiceCharge.ready || session.orderItems.any(ServiceCharge.isLine)) {
+    if (ServiceCharge.ready || session.orderItems.any((i) => ServiceCharge.isLine(i) || i.hourly)) {
       session = await _withServiceLine(session);
       if (!mounted) return;
     }
@@ -916,12 +957,23 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// случайное касание позицию не уберёт. Любое удаление — в журнал кассы;
   /// то, что уже готовят, — отмена с причиной и PIN администратора.
   Future<void> _changeQty(SessionModel session, OrderItem line, int delta) async {
+    final me = _me ?? widget.employee;
+    if (delta < 0 && !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.remove, employeeName: me.name)) return;
+    if (delta > 0 && !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.add, employeeName: me.name)) return;
+    if (!mounted) return;
     final approved = delta < 0 && voidNeedsApproval(line);
     if (approved) {
       final ok = await confirmVoid(context,
           employee: widget.employee, line: line, sessionId: session.id, tableName: session.tableName,
           afterPrecheck: kSaasMode && session.precheckAt != null);
       if (!ok) return;
+    }
+    // Удаление нового (ещё не готовят) — SaaS: причина одним нажатием.
+    var reason = '';
+    if (kSaasMode && delta < 0 && !approved) {
+      final r = await askRemoveReason(context, line, qty: -delta);
+      if (r == null || !mounted) return;
+      reason = r;
     }
     try {
       await _fs.changeOrderItemQty(session.id, line.lineId, delta, employeeId: widget.employee.id);
@@ -935,6 +987,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           sum: line.price * -delta,
           afterPrecheck: kSaasMode && session.precheckAt != null,
           tableId: session.tableId,
+          reason: reason,
         ));
       }
       if (delta < 0) {
@@ -1318,9 +1371,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       final i = session.orderItems[k];
       // Процент за обслуживание (SaaS): без «+/−», нажатие — «Гость отказался».
       final svc = ServiceCharge.isLine(i);
+      // Почасовая услуга (SaaS): нажатие — «Остановить время».
+      final hr = kSaasMode && i.hourly;
       if (k > 0) rows.add(Divider(height: 1, color: AppColors.border));
       rows.add(InkWell(
-        onTap: svc ? () => _serviceLineTap(session) : null,
+        onTap: svc ? () => _serviceLineTap(session) : (hr ? () => _hourlyTap(session, i) : null),
         child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
@@ -1342,7 +1397,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                   Row(
                     children: [
                       Flexible(
-                        child: Text(svc ? 'от суммы счёта · нажмите, если гость отказался' : '${_money(i.price)} × ${i.qty}',
+                        child: Text(svc
+                            ? 'от суммы счёта · нажмите, если гость отказался'
+                            : hr
+                                ? 'с ${_hhmmOr(i.since)} · ${_money(i.price)} × ${i.qty} ч · идёт, нажмите, чтобы остановить'
+                                : '${_money(i.price)} × ${i.qty}',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: AppColors.textMuted, fontSize: 13)),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/staff_perms.dart';
 
 import '../models/employee.dart';
 import '../models/shift_model.dart';
@@ -494,5 +495,8 @@ Future<void> endMyShift(BuildContext context, Employee me, StaffShiftModel mine)
     _guardShift<void>(context, 'закончить смену', null, () => _endMyShiftRaw(context, me, mine));
 
 /// Закрыть смену заведения с Z-отчётом (см. [_closeVenueShiftRaw]).
-Future<bool> closeVenueShift(BuildContext context, {required ShiftModel shift, required Employee me}) =>
-    _guardShift<bool>(context, 'закрыть смену', false, () => _closeVenueShiftRaw(context, shift: shift, me: me));
+Future<bool> closeVenueShift(BuildContext context, {required ShiftModel shift, required Employee me}) async {
+  if (!await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.shift, employeeName: me.name)) return false;
+  if (!context.mounted) return false;
+  return _guardShift<bool>(context, 'закрыть смену', false, () => _closeVenueShiftRaw(context, shift: shift, me: me));
+}
