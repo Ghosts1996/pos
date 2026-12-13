@@ -3383,3 +3383,16 @@ body.su-open { overflow: hidden; }
 .dl-grid [hidden], .pa-mgr[hidden], .pa-dlr[hidden], .pe-mgr[hidden], .pe-dlr[hidden] { display: none !important; }
 .dl-client .pt-row-side { gap: 8px; }
 .zd-field select { width: 100%; }
+
+/* Брендинг: логотип — монограмма, пока картинки нет или она не открылась; своя кнопка вместо системного поля файла. */
+.logo-pick { position: relative; width: 56px; height: 56px; flex: none; border-radius: 14px; overflow: hidden;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, rgba(212, 175, 118, 0.22), rgba(212, 175, 118, 0.06));
+  border: 1px solid rgba(212, 175, 118, 0.35); }
+.logo-pick-mono { font-family: var(--serif); font-size: 27px; line-height: 1; color: #C9A46A; user-select: none; }
+.logo-pick img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.logo-pick.has-img img { opacity: 1; }
+.logo-pick.has-img { background: var(--surface-2); }
+.logo-pick.has-img .logo-pick-mono { visibility: hidden; }
+.logo-pick-btn { width: auto; display: inline-flex; cursor: pointer; }
+.visually-hidden-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0); }

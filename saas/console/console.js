@@ -9195,11 +9195,17 @@ function watchDashboardData(tenantId) {
         </label>
 
         <div class="row" style="align-items:center;margin-bottom:16px">
-          <img id="f-logo-preview" src="${esc(logoUrl || TRANSPARENT_PIXEL)}" alt=""
-            style="width:56px;height:56px;border-radius:12px;object-fit:cover;background:var(--surface-2);flex:none">
+          <div class="logo-pick${logoUrl ? ' has-img' : ''}" id="f-logo-box">
+            <span class="logo-pick-mono" aria-hidden="true">${esc((String(brandName || tenant.name || 'Z').trim()[0] || 'Z').toUpperCase())}</span>
+            <img id="f-logo-preview" src="${esc(logoUrl || TRANSPARENT_PIXEL)}" alt=""
+              onload="this.parentNode.classList.toggle('has-img', this.naturalWidth > 1)"
+              onerror="this.parentNode.classList.remove('has-img')">
+          </div>
           ${canManage ? `
             <div class="grow">
-              <input type="file" id="f-logo-file" accept="image/png,image/jpeg,image/webp">
+              <label class="btn btn-ghost logo-pick-btn" for="f-logo-file">${logoUrl ? 'Сменить логотип' : 'Загрузить логотип'}</label>
+              <div class="small muted" style="margin-top:4px">PNG, JPG или WebP до 5 МБ, лучше квадратный. Без логотипа гости видят первую букву названия.</div>
+              <input type="file" id="f-logo-file" class="visually-hidden-file" accept="image/png,image/jpeg,image/webp">
               <div id="f-logo-progress-wrap" style="display:none;margin-top:6px">
                 <div class="upload-progress"><div class="upload-progress-bar" id="f-logo-progress-bar"></div></div>
                 <div class="row" style="margin-top:3px;justify-content:space-between">
@@ -11432,6 +11438,8 @@ function watchDashboardData(tenantId) {
             const relPath = await promise;
             pendingLogoUrl = `${new URL(SAAS_GATEWAY_URL).origin}${relPath}?v=${Date.now()}`;
             if ($('f-logo-preview')) $('f-logo-preview').src = pendingLogoUrl;
+            const pickBtn = document.querySelector('.logo-pick-btn');
+            if (pickBtn) pickBtn.textContent = 'Сменить логотип';
           } catch (err) {
             const canceled = err?.code === 'upload/canceled';
             errEl.textContent = canceled
