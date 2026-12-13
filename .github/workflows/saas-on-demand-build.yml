@@ -745,6 +745,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: unzip для установки Flutter (на новом windows-latest его нет)
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then echo "unzip есть"; exit 0; fi
+          mkdir -p "$RUNNER_TEMP/unzip-shim"
+          cat > "$RUNNER_TEMP/unzip-shim/unzip" <<'SH'
+          #!/usr/bin/env bash
+          # Замена unzip для flutter-action: unzip [-q] [-o] архив -d папка
+          dest="."; arch=""
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest="$2"; shift 2 ;;
+              -*) shift ;;
+              *) arch="$1"; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          z="/c/Program Files/7-Zip/7z.exe"
+          if [ -x "$z" ]; then "$z" x -y -bso0 -bsp0 -o"$(cygpath -w "$dest")" "$(cygpath -w "$arch")"
+          else /c/Windows/System32/tar.exe -xf "$(cygpath -w "$arch")" -C "$(cygpath -w "$dest")"; fi
+          SH
+          chmod +x "$RUNNER_TEMP/unzip-shim/unzip"
+          echo "$RUNNER_TEMP/unzip-shim" >> "$GITHUB_PATH"
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
