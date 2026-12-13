@@ -10,6 +10,8 @@ import '../../utils/recipe_math.dart';
 import '../../utils/table_label.dart';
 import '../../widgets/recipe_editor.dart';
 import '../../widgets/expiry_field.dart';
+import '../../services/scanner_service.dart';
+import 'stock_scan.dart';
 
 /// Карточка одной позиции склада: текущий остаток, быстрые действия
 /// (приход / списание / ручная корректировка на точное значение),
@@ -362,6 +364,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
     final minCtrl =
         TextEditingController(text: item.minQuantity > 0 ? item.unit.format(item.minQuantity) : '');
     final noteCtrl = TextEditingController(text: item.note);
+    final gtinCtrl = TextEditingController(text: item.gtin);
     InventoryUnit unit = item.unit;
 
     final ok = await showDialog<bool>(
@@ -407,6 +410,28 @@ class InventoryItemDetailScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Заметка')),
+                if (kSaasMode) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('inv-gtin'),
+                    controller: gtinCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Штрихкод упаковки (необязательно)',
+                      helperText: 'Отсканируйте сканером в это поле или камерой — по коду продукт найдётся на складе и в продаже',
+                      helperMaxLines: 3,
+                      suffixIcon: isWindowsApp
+                          ? null
+                          : IconButton(
+                              tooltip: 'Сканировать камерой',
+                              icon: const Icon(Icons.qr_code_scanner),
+                              onPressed: () async {
+                                final code = await showCameraScanner(ctx, title: 'Код на упаковке');
+                                if (code != null) setSt(() => gtinCtrl.text = stockCodeOf(code));
+                              },
+                            ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -425,6 +450,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
       unit: unit,
       minQuantity: minQty,
       note: noteCtrl.text.trim(),
+      gtin: kSaasMode ? stockCodeOf(gtinCtrl.text) : null,
     ));
   }
 

@@ -12,7 +12,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart' as mlkit;
 import 'package:google_mlkit_commons/google_mlkit_commons.dart' as mlkit_commons;
 
+import '../build_info.dart';
 import 'app_lock.dart';
+import 'hid_keys.dart';
 
 /// Сканирование штрихкодов и кодов маркировки — результат один, [onCode]:
 ///  1. HID-сканер («пистолет» по USB или Bluetooth) для системы —
@@ -55,9 +57,27 @@ class _HidScannerListenerState extends State<HidScannerListener> {
   final _focusNode = FocusNode(skipTraversal: true, canRequestFocus: true);
 
   @override
+  void initState() {
+    super.initState();
+    // SaaS: сканер слушаем на всём экране, а не только когда что-то в фокусе
+    // (иначе после открытия экрана коды не ловились, пока не нажмёшь
+    // на экран).
+    if (kSaasMode) HardwareKeyboard.instance.addHandler(_onGlobalKey);
+  }
+
+  @override
   void dispose() {
+    if (kSaasMode) HardwareKeyboard.instance.removeHandler(_onGlobalKey);
     _focusNode.dispose();
     super.dispose();
+  }
+
+  bool _onGlobalKey(KeyEvent event) {
+    if (!mounted) return false;
+    // Только верхний экран: под открытым окном или другим экраном молчим.
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    return _handleKey(_focusNode, event) == KeyEventResult.handled;
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
@@ -84,6 +104,15 @@ class _HidScannerListenerState extends State<HidScannerListener> {
       return KeyEventResult.ignored;
     }
 
+    if (kSaasMode) {
+      // Символ по самой клавише, а не по раскладке: при русской раскладке
+      // сканер иначе «печатает» кириллицу вместо латиницы. GS (разделитель
+      // в кодах «Честного знака») сохраняем.
+      final ch = hidCharOf(event,
+          shift: HardwareKeyboard.instance.isShiftPressed, ctrl: HardwareKeyboard.instance.isControlPressed);
+      if (ch != null) _buffer.write(ch);
+      return KeyEventResult.ignored;
+    }
     final char = event.character;
     if (char != null && char.isNotEmpty && char.trim().isNotEmpty) {
       _buffer.write(char);
@@ -95,7 +124,8 @@ class _HidScannerListenerState extends State<HidScannerListener> {
   Widget build(BuildContext context) {
     return Focus(
       focusNode: _focusNode,
-      onKeyEvent: _handleKey,
+      // SaaS слушает через HardwareKeyboard (initState) — второй раз не ловим.
+      onKeyEvent: kSaasMode ? null : _handleKey,
       child: widget.child,
     );
   }
