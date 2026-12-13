@@ -3121,8 +3121,12 @@ class FirestoreService {
   /// в чек. GTIN хранится в поле [InventoryItem.gtin], которое заполняется
   /// один раз при заведении позиции.
   Future<InventoryItem?> findInventoryItemByGtin(String gtin) async {
+    // SaaS: штрихкод на упаковке — 13 цифр (EAN-13), в коде маркировки —
+    // те же цифры с нулём впереди (GTIN-14). Ищем оба вида.
+    final variants = kSaasMode ? gtinVariants(gtin) : [gtin];
+    if (variants.isEmpty) return null;
     final snap = await AppScope.col('inventoryItems')
-        .where('gtin', isEqualTo: gtin)
+        .where('gtin', whereIn: variants)
         .limit(1)
         .get();
     if (snap.docs.isEmpty) return null;
@@ -3824,4 +3828,17 @@ class PinKeyMissingException implements Exception {
   @override
   String toString() => 'Касса ещё не получила ключ PIN-кодов с сервера'
       '${reason == null || reason!.isEmpty ? '' : ' ($reason)'}. Проверьте интернет и попробуйте снова';
+}
+
+/// Варианты одного штрихкода: как есть, GTIN-14 с нулями впереди и без
+/// ведущих нулей (EAN-13/EAN-8). Пробелы и не-цифры у цифрового кода убраны.
+List<String> gtinVariants(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty) return const [];
+  final digits = t.replaceAll(RegExp(r'\s'), '');
+  if (!RegExp(r'^\d{8,14}$').hasMatch(digits)) return [t];
+  final core = digits.replaceFirst(RegExp(r'^0+'), '');
+  final out = <String>{t, digits, core, core.padLeft(13, '0'), core.padLeft(14, '0')};
+  if (core.length <= 8) out.add(core.padLeft(8, '0'));
+  return out.where((v) => v.isNotEmpty).toList();
 }

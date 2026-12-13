@@ -15,6 +15,8 @@ import 'processing_screen.dart';
 import 'invoice_photo_screen.dart';
 import '../../widgets/expiring_stock_banner.dart';
 import '../../utils/adaptive.dart';
+import '../../services/scanner_service.dart';
+import 'stock_scan.dart';
 
 /// Склад — отдельный от меню раздел админки. Позиции полностью
 /// произвольные (заводит и убирает сам админ) и покрывают что угодно:
@@ -64,12 +66,27 @@ class InventoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
+    // SaaS: сканер-«пистолет» (USB/Bluetooth) работает на всём экране склада —
+    // отсканировали упаковку, открылся продукт (приход, списание).
+    return HidScannerListener(
+      enabled: kSaasMode,
+      onCode: (code) => openStockByScan(context, employee, code),
+      child: DefaultTabController(
       length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Склад'),
           actions: [
+            if (kSaasMode && !isWindowsApp)
+              IconButton(
+                key: const Key('stock-scan-camera'),
+                tooltip: 'Сканировать код камерой (сканер-«пистолет» работает сам)',
+                icon: const Icon(Icons.qr_code_scanner),
+                onPressed: () async {
+                  final code = await showCameraScanner(context, title: 'Код на упаковке');
+                  if (code != null && context.mounted) await openStockByScan(context, employee, code);
+                },
+              ),
             if (kSaasMode)
               IconButton(
                 tooltip: 'Накладная по фото',
@@ -116,6 +133,7 @@ class InventoryScreen extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }
