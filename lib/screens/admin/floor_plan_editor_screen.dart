@@ -4,6 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerHoverEvent;
 import 'package:flutter/material.dart';
+import '../../build_info.dart';
+import '../../utils/money.dart';
+import '../../utils/hourly.dart';
 
 import '../../models/hall_label.dart';
 import '../../models/hall_wall.dart';
@@ -233,9 +236,10 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       result.zone,
       hallTileSize(TableModel(id: '', name: '', x: 0, y: 0, shape: result.shape, rotation: result.rotation)),
     );
+    final newId = _fs.newTableId();
     try {
       await _fs.addTable(TableModel(
-        id: _fs.newTableId(),
+        id: newId,
         name: result.name,
         x: pos.x,
         y: pos.y,
@@ -245,6 +249,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         maxOpenSessions: result.maxOpenSessions,
         zone: result.zone,
       ));
+      if (kSaasMode && result.hourlyPrice > 0) await _saveCabin(newId, result.name, result.hourlyPrice);
       if (mounted && result.zone != _zone) setState(() => _zone = result.zone);
     } catch (e) {
       _snack('Не удалось добавить стол: ${humanError(e, lower: true)}');
@@ -291,6 +296,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         maxOpenSessions: result.maxOpenSessions,
         zone: result.zone,
       );
+      if (kSaasMode && result.hourlyPrice != table.hourlyPrice) {
+        await _saveCabin(table.id, result.name, result.hourlyPrice);
+      }
       // Поменялась форма или поворот — у плитки другой размер. Центр
       // оставляем на месте, чтобы стол не «уехал» от соседних.
       final updated = table.copyWith(shape: result.shape, rotation: result.rotation);
@@ -428,6 +436,18 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     }
   }
 
+  /// Кабинка: цена часа стола (0 — обычный стол). Отметили кабинку, а
+  /// «Почасовая оплата» выключена — включаем её сами, иначе время не пойдёт.
+  Future<void> _saveCabin(String tableId, String name, double price) async {
+    await _fs.setTableHourlyPrice(tableId, price);
+    if (price > 0 && !HourlySettings.enabled) {
+      await HourlySettings.save(enabled: true);
+      _snack('«$name» — кабинка, ${rub(price)} в час. «Почасовая оплата» включена');
+    } else {
+      _snack(price > 0 ? '«$name» — кабинка, ${rub(price)} в час' : '«$name» — обычный стол, время бесплатное');
+    }
+  }
+
   void _snack(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -442,6 +462,13 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     final zoneCtrl = TextEditingController(text: existing?.zone ?? _zone);
     final zones = _allZones;
     String? error;
+    // Кабинка (SaaS): время за столом платное, своя цена часа.
+    var cabin = existing?.isCabin ?? false;
+    final hourCtrl = TextEditingController(
+        text: existing != null && existing.isCabin
+            ? existing.hourlyPrice.toStringAsFixed(existing.hourlyPrice % 1 == 0 ? 0 : 2)
+            : '');
+    String? hourError;
 
     final result = await showDialog<_TableForm>(
       context: context,
@@ -488,6 +515,47 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                     child: Text('Несколько чеков — когда компания платит раздельно.',
                         style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
                   ),
+                  if (kSaasMode) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                      decoration: BoxDecoration(
+                        color: cabin ? AppColors.selection : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: cabin ? AppColors.brass : AppColors.border),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        SwitchListTile(
+                          key: const Key('table-cabin'),
+                          contentPadding: EdgeInsets.zero,
+                          value: cabin,
+                          onChanged: (v) => setSt(() {
+                            cabin = v;
+                            hourError = null;
+                          }),
+                          secondary: Icon(Icons.schedule, color: cabin ? AppColors.brass : AppColors.textMuted),
+                          title: const Text('Кабинка — оплата по часам', style: TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: Text(
+                              cabin
+                                  ? 'Счёт на этом столе сразу считает время, каждый следующий час касса добавит сама.'
+                                  : 'Обычный стол: время бесплатное.',
+                              style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                        ),
+                        if (cabin)
+                          TextField(
+                            key: const Key('table-hour-price'),
+                            controller: hourCtrl,
+                            autofocus: existing?.isCabin != true,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Цена за 1 час, ₽',
+                              suffixText: '₽/час',
+                              errorText: hourError,
+                            ),
+                          ),
+                      ]),
+                    ),
+                  ],
                   Text('Форма', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
                   const SizedBox(height: 6),
                   Wrap(spacing: 6, runSpacing: 6, children: [
@@ -569,6 +637,15 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                   setSt(() => error = 'Стол с таким названием уже есть');
                   return;
                 }
+                var hourly = 0.0;
+                if (kSaasMode && cabin) {
+                  hourly = double.tryParse(hourCtrl.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+                  if (hourly <= 0 || hourly > 1000000) {
+                    setSt(() => hourError = 'Впишите цену часа');
+                    return;
+                  }
+                  hourly = double.parse(hourly.toStringAsFixed(2));
+                }
                 Navigator.pop(
                   ctx,
                   _TableForm(
@@ -578,6 +655,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                     rotation: tableShapeRotates(shape) ? rotation : 0,
                     maxOpenSessions: maxOpenSessions,
                     zone: zoneCtrl.text.trim(),
+                    hourlyPrice: hourly,
                   ),
                 );
               },
@@ -589,6 +667,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     );
     nameCtrl.dispose();
     zoneCtrl.dispose();
+    hourCtrl.dispose();
     return result;
   }
 
@@ -1565,6 +1644,9 @@ class _TableForm {
   final String zone;
   final bool delete;
 
+  /// Цена часа кабинки (SaaS); 0 — обычный стол.
+  final double hourlyPrice;
+
   const _TableForm({
     required this.name,
     required this.seats,
@@ -1572,6 +1654,7 @@ class _TableForm {
     required this.rotation,
     required this.maxOpenSessions,
     required this.zone,
+    this.hourlyPrice = 0,
   }) : delete = false;
 
   const _TableForm.delete()
@@ -1581,6 +1664,7 @@ class _TableForm {
         rotation = 0,
         maxOpenSessions = 0,
         zone = '',
+        hourlyPrice = 0,
         delete = true;
 }
 

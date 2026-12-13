@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../models/menu_models.dart';
 import '../../models/table_model.dart';
@@ -56,7 +55,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
     );
     if (res == null) return;
     try {
-      await AppScope.col('tables').doc(t.id).update({'hourlyPrice': res > 0 ? res : FieldValue.delete()});
+      await _fs.setTableHourlyPrice(t.id, res);
       _toast(res > 0
           ? '«${t.name}» — кабинка, ${rub(res)} в час. Новые счета на ней считают время сами'
           : '«${t.name}» — обычный стол, время не платное');
