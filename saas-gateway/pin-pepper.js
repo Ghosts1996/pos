@@ -48,7 +48,13 @@ function createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpE
       tenantRef(tenantId).collection("devices").doc(uid).get(),
     ]);
     const m = member.data();
-    if (!m || m.status !== "active") return null;
+    if (!m || m.status !== "active") {
+      // Владелец или администратор сети ставит PIN в точке своей сети.
+      const chainId = ((await tenantRef(tenantId).get()).data() || {}).chainId;
+      if (!chainId) return null;
+      const cm = (await db().collection("chainMembers").doc(`${chainId}_${uid}`).get()).data();
+      return cm && cm.status === "active" && ["owner", "admin"].includes(cm.role) ? { kind: "admin" } : null;
+    }
     if (["owner", "admin"].includes(m.role)) return { kind: "admin" };
     const d = device.data();
     if (d && !["removed", "disabled"].includes(d.status)) return { kind: "device", ref: device.ref };
@@ -57,13 +63,20 @@ function createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpE
 
   /** Все живые кассы уже знают секрет → старые хеши убираем. */
   async function maybeDropV1(tenantId, state) {
-    if (state.v1Off) return true;
     const devs = await tenantRef(tenantId).collection("devices").get();
     const t = now();
-    const waiting = devs.docs.map((d) => d.data() || {}).filter((d) => !["removed", "disabled"].includes(d.status))
-      .filter((d) => Math.max(ms(d.lastSeenAt), ms(d.createdAt), ms(d.pinV2At)) > t - STALE_DEVICE_MS)
-      .filter((d) => !d.pinV2At);
-    if (waiting.length) return false;
+    const live = devs.docs.map((d) => d.data() || {}).filter((d) => !["removed", "disabled"].includes(d.status))
+      .filter((d) => Math.max(ms(d.lastSeenAt), ms(d.createdAt), ms(d.pinV2At)) > t - STALE_DEVICE_MS);
+    const waiting = live.filter((d) => !d.pinV2At);
+    // Старые хеши убираем, только когда хоть одна касса уже получила секрет
+    // и ждущих нет. Касс ещё нет (новое заведение) — пишем оба хеша: иначе
+    // PIN из кабинета не проверит касса, которая ключ ещё не получила.
+    // Появилась новая касса без секрета — снова пишем оба.
+    if (!live.length || waiting.length) {
+      if (state.v1Off) await pepperRef(tenantId).set({ v1Off: false }, { merge: true });
+      return false;
+    }
+    if (state.v1Off) return true;
     const emps = await tenantRef(tenantId).collection("employees").get();
     const del = admin.firestore.FieldValue.delete();
     let batch = db().batch();

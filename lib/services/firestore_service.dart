@@ -2961,9 +2961,28 @@ class FirestoreService {
 
   /// Вход по PIN: ищем по хэшу. Старую запись с PIN открытым текстом
   /// находим по нему и сразу переводим на хэш.
-  Future<Employee?> findByPin(String pin) async {
+  Future<Employee?> findByPin(String pin, {bool retried = false}) async {
     // SaaS: сначала хеш с секретом заведения (pinHash2), потом старый.
     await PinPepper.ensure(wait: true);
+    final found = await _findByPinOnce(pin);
+    if (found != null || !kSaasMode || retried) return found;
+    // Не нашли. Секрет мог устареть или ещё не прийти — спросим сервер ещё
+    // раз; изменился — проверяем PIN снова.
+    if (await PinPepper.refresh()) return findByPin(pin, retried: true);
+    if (PinHash.pepper == null || PinHash.pepper!.isEmpty) {
+      // Без секрета не проверить PIN, заданные в кабинете (только pinHash2):
+      // это не «неверный PIN», а нет ключа с сервера.
+      final emps = await AppScope.col('employees').limit(200).get();
+      final v2only = emps.docs.any((d) {
+        final m = d.data();
+        return (m['pinHash2'] ?? '').toString().isNotEmpty && (m['pinHash'] ?? '').toString().isEmpty;
+      });
+      if (v2only) throw PinKeyMissingException(PinPepper.lastError);
+    }
+    return null;
+  }
+
+  Future<Employee?> _findByPinOnce(String pin) async {
     final hash2 = await PinHash.of2(pin);
     if (hash2 != null) {
       final snap2 = await AppScope.col('employees').where('pinHash2', isEqualTo: hash2).limit(1).get();
@@ -3795,4 +3814,14 @@ class ZReportInput {
   final int voidsCount;
   final double voidsTotal;
   const ZReportInput({required this.sold, required this.refunds, required this.ops, this.voidsCount = 0, this.voidsTotal = 0});
+}
+
+/// Касса не получила с сервера секрет PIN заведения — PIN, заданные в
+/// кабинете, проверить нельзя. Это не «неверный PIN».
+class PinKeyMissingException implements Exception {
+  final String? reason;
+  PinKeyMissingException(this.reason);
+  @override
+  String toString() => 'Касса ещё не получила ключ PIN-кодов с сервера'
+      '${reason == null || reason!.isEmpty ? '' : ' ($reason)'}. Проверьте интернет и попробуйте снова';
 }
