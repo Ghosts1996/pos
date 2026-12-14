@@ -3497,3 +3497,43 @@ body.su-open { overflow: hidden; }
 .adm-inbox-text small { color: var(--muted); font-size: 12.5px; line-height: 1.35; }
 .adm-inbox-go { margin-left: auto; color: var(--muted); font-size: 22px; }
 .adm-inbox-empty { padding: 18px 16px 22px; color: var(--muted); border-top: 1px solid var(--border); }
+
+/* «Пятница, 21:00» — вкладка «Приложение курьера» (как courier-web: графит и шампань). */
+.fri-pane .fc-phone { width: min(100%, 300px); margin-bottom: 0; padding: 14px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.fc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fc-top b { font-family: var(--serif); font-weight: 600; font-size: 17px; color: #F1EBE1; }
+.fc-online { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  color: #7FD3AE; background: rgba(46, 160, 110, .14); border: 1px solid rgba(46, 160, 110, .35); }
+.fc-online i { width: 7px; height: 7px; border-radius: 50%; background: #3CC48A; box-shadow: 0 0 0 3px rgba(60, 196, 138, .2); animation: fc-pulse 2s ease-in-out infinite; }
+@keyframes fc-pulse { 50% { box-shadow: 0 0 0 6px rgba(60, 196, 138, 0); } }
+.fc-map { border-radius: 16px; overflow: hidden; border: 1px solid #322C26; aspect-ratio: 320 / 190; background: #1B1815; }
+.fc-map svg { display: block; width: 100%; height: 100%; }
+.fc-land { fill: #1E1B17; }
+.fc-water { fill: #16242A; }
+.fc-roads path { fill: none; stroke: #2E2924; stroke-width: 5; stroke-linecap: round; }
+.fc-main path { stroke: #4A3F30; stroke-width: 8; }
+.fc-route { fill: none; stroke: #E9C98E; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 4px rgba(233, 201, 142, .45)); }
+.fc-pin-v { fill: #12100E; stroke: #E9C98E; stroke-width: 3; }
+.fc-pin-g { fill: #E9C98E; stroke: #12100E; stroke-width: 3; }
+.fc-me { fill: #3CC48A; stroke: #F1EBE1; stroke-width: 3; }
+.fc-sheet { display: grid; gap: 10px; padding: 12px; border-radius: 16px; background: linear-gradient(180deg, #221E1A, #1A1714); border: 1px solid #322C26; }
+.fc-order { display: grid; gap: 4px; min-width: 0; }
+.fc-tag { justify-self: start; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #E9C98E; }
+.fc-order b { font-size: 14px; font-weight: 600; color: #F1EBE1; line-height: 1.3; }
+.fc-order small { font-size: 12px; color: #9C9284; line-height: 1.35; overflow-wrap: anywhere; }
+.fc-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 6px; }
+.fc-steps i { height: 4px; border-radius: 4px; background: #322C26; transition: background .3s; }
+.fc-steps i.on { background: #E9C98E; }
+.fc-steps i.cur { background: linear-gradient(90deg, #E9C98E 50%, #322C26 50%); background-size: 200% 100%; animation: fc-run 1.6s linear infinite; }
+@keyframes fc-run { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.fc-btn { width: 100%; min-height: 46px; border: 0; border-radius: 14px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  color: #17130F; background: linear-gradient(180deg, #F2D9A6, #D9B576); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 10px 22px -12px rgba(233, 201, 142, .7);
+  transition: transform .12s; }
+.fc-btn:active { transform: scale(.98); }
+.fc-btn.ghost { color: #E9C98E; background: transparent; border: 1px solid #5A4C38; box-shadow: none; }
+.fc-ok { display: grid; gap: 3px; text-align: center; padding: 4px 0; }
+.fc-ok b { font-size: 15px; color: #7FD3AE; }
+.fc-ok span { font-size: 12px; color: #9C9284; }
+.fc-earn { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 0 4px; font-size: 12px; color: #9C9284; }
+.fc-earn b { color: #E9C98E; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .fc-online i, .fc-steps i.cur { animation: none; } }

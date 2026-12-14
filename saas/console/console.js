@@ -5150,7 +5150,7 @@ function startFridayDemo() {
   const TIPS = {
     1: 'Откройте стол 3, добавьте блюдо и нажмите «На кухню» — или закажите во вкладке «Приложение гостя».',
     2: 'В кассе: стол 3 → «Закрыть стол» → «Оплатить». Чек разделится на два юрлица, продукты спишутся со склада.',
-    3: 'Откройте «Телефон владельца»: выручка и прибыль за день уже обновились.',
+    3: 'Откройте «Приложение курьера»: возьмите доставку и доведите до «Вручил» — чек пробьётся сам.',
     4: 'Готово. Попробуйте остальное: «Разделить», «Скидка», «Пересадить», меню ☰ — очередь заказов, кухня, брони, X-отчёт.',
   };
   let tab = 'kassa';
@@ -5185,18 +5185,11 @@ function startFridayDemo() {
       setTimeout(() => {
         logRaw('Чек разделён по юрлицам: кухня — ООО, бар — ИП', 'ok');
         logRaw('Склад: продукты списаны по техкартам', 'ok');
-        ping('owner');
+        ping('courier');
       }, 200);
     }
-    if (/чек №|оплатил/.test(text)) ping('owner');
     logRaw(text, kind);
   };
-  const ownerSeen = () => {
-    if (step !== 3) return;
-    document.querySelector('.fri-owner')?.classList.add('glow');
-    setTimeout(() => { document.querySelector('.fri-owner')?.classList.remove('glow'); step = 4; guide(4); }, 2200);
-  };
-  showcase.querySelector('.fri-tabs')?.addEventListener('click', (e) => { if (e.target.closest('[data-fri-tab="owner"]')) ownerSeen(); });
   const logRaw = (text, kind = '') => {
     const el = $('fri-log');
     if (!el) return;
@@ -5222,6 +5215,53 @@ function startFridayDemo() {
     if (pr) { pr.textContent = fmt(to * 0.25); pr.classList.remove('bump'); void pr.offsetWidth; pr.classList.add('bump'); }
   };
   if ($('fri-log')) $('fri-log').innerHTML = '<div class="fri-empty">Здесь появятся вызовы, заказы и оплаты</div>';
+
+  // Приложение курьера: заказ доставки по шагам, как в настоящем приложении
+  // (courier-web): Беру → Забрал → У двери → Вручил; чек пробивает касса сама.
+  const courier = { stage: 0, n: 214, done: 6, earned: 1840 };
+  const FC_STEPS = [
+    { btn: 'Беру заказ', status: 'Новый заказ · рядом с вами', sub: 'Невский пр., 28 → Университетская наб., 3' },
+    { btn: 'Забрал заказ', status: 'Еду в заведение', sub: 'Заберите пакет у стойки выдачи' },
+    { btn: 'Я у двери', status: 'Везу гостю · 3,1 км · 9 мин', sub: 'Университетская наб., 3, кв. 12' },
+    { btn: 'Вручил · оплачено картой', status: 'У двери гостя', sub: 'Оплачено онлайн · 1 240 ₽' },
+  ];
+  const fcDraw = () => {
+    const box = $('fc-sheet');
+    if (!box) return;
+    const st = FC_STEPS[courier.stage];
+    if (!st) {
+      box.innerHTML = `<div class="fc-ok"><b>Заказ №${courier.n} вручён</b><span>Касса пробила полный расчёт сама · +150 ₽ к заработку</span></div>
+        <button type="button" class="fc-btn ghost" id="fc-next">Следующий заказ</button>`;
+    } else {
+      box.innerHTML = `<div class="fc-order"><span class="fc-tag">Доставка №${courier.n}</span><b>${esc(st.status)}</b><small>${esc(st.sub)}</small>
+        <div class="fc-steps">${FC_STEPS.map((_, i) => `<i class="${i < courier.stage ? 'on' : ''}${i === courier.stage ? ' cur' : ''}"></i>`).join('')}</div></div>
+        <button type="button" class="fc-btn" id="fc-next">${esc(st.btn)}</button>`;
+    }
+    const me = $('fc-me'), route = $('fc-route');
+    if (me && route && route.getTotalLength && !courier.moving) try {
+      const L = route.getTotalLength();
+      const k = [0, 0, 0.18, 1, 1][courier.stage] ?? 1;
+      const pt = route.getPointAtLength(L * k);
+      me.setAttribute('cx', pt.x); me.setAttribute('cy', pt.y);
+    } catch { /* карта скрыта */ }
+    $('fc-next').onclick = () => {
+      if (courier.stage >= FC_STEPS.length) { courier.stage = 0; courier.n += 1; fcDraw(); return; }
+      courier.stage += 1;
+      if (courier.stage === 3) {
+        // Едем: точка курьера плавно движется по маршруту.
+        const L = route.getTotalLength(); const t0 = performance.now(); courier.moving = true;
+        const move = (n) => { const k = Math.min(1, (n - t0) / 1800); const p = route.getPointAtLength(L * (0.18 + 0.82 * k)); me.setAttribute('cx', p.x); me.setAttribute('cy', p.y); if (k < 1 && me.isConnected) requestAnimationFrame(move); else courier.moving = false; };
+        requestAnimationFrame(move);
+      }
+      if (courier.stage === FC_STEPS.length) {
+        courier.done += 1; courier.earned += 150;
+        if ($('fc-earn')) $('fc-earn').textContent = `${courier.done} заказов · ${courier.earned.toLocaleString('ru-RU')} ₽`;
+        if (step === 3) { step = 4; guide(4); }
+      }
+      fcDraw();
+    };
+  };
+  fcDraw();
 
   let bonus = 240, paidNote = null;
   const mount = async () => {
@@ -6028,13 +6068,13 @@ function screenLanding() {
       <div class="landing-inner">
         <div class="l-head l-head-row">
           <h2 class="landing-h2">Пятница, 21:00. Полная посадка</h2>
-          <p class="landing-h2-sub">Три вкладки&nbsp;— три роли: касса официанта, приложение гостя за&nbsp;третьим столом и&nbsp;телефон владельца.
-          Всё связано: заказ гостя приходит в&nbsp;кассу, оплата&nbsp;— владельцу.</p>
+          <p class="landing-h2-sub">Три вкладки&nbsp;— три роли: касса официанта, приложение гостя за&nbsp;третьим столом и&nbsp;приложение курьера.
+          Всё связано: заказ гостя приходит в&nbsp;кассу, доставку везёт свой курьер, чек пробивается сам.</p>
         </div>
         <div class="fri-tabs" role="tablist" aria-label="Роли в демо">
           <button type="button" role="tab" class="on" aria-selected="true" data-fri-tab="kassa"><b>1</b><span>Касса официанта</span><i class="fri-dot" aria-hidden="true"></i></button>
           <button type="button" role="tab" aria-selected="false" data-fri-tab="guest"><b>2</b><span>Приложение гостя</span><i class="fri-dot" aria-hidden="true"></i></button>
-          <button type="button" role="tab" aria-selected="false" data-fri-tab="owner"><b>3</b><span>Телефон владельца</span><i class="fri-dot" aria-hidden="true"></i></button>
+          <button type="button" role="tab" aria-selected="false" data-fri-tab="courier"><b>3</b><span>Приложение курьера</span><i class="fri-dot" aria-hidden="true"></i></button>
         </div>
         <p class="fri-tip" id="fri-tip" aria-live="polite"><span class="fri-tip-n">Шаг 1 из 3</span><span class="fri-tip-t">Откройте стол&nbsp;3, добавьте блюдо и&nbsp;нажмите «На&nbsp;кухню»&nbsp;— или закажите во&nbsp;вкладке «Приложение гостя».</span></p>
         <div class="fri fri-one">
@@ -6071,13 +6111,23 @@ function screenLanding() {
               <div class="fg-sheet" id="fri-sheet" hidden></div>
             </div>
           </div>
-          <div class="fri-pane" data-fri-pane="owner" hidden>
-            <div class="fri-owner">
-              <div class="fri-owner-head"><span class="live-dot"></span>Телефон владельца · сегодня</div>
-              <div class="fri-owner-sum" id="fri-rev">48 320 ₽</div>
-              <div class="fri-owner-sub"><span id="fri-checks">37</span> чеков · смена с&nbsp;17:40</div>
-              <div class="fri-owner-profit"><span>Чистая прибыль сегодня</span><b id="fri-profit">12 080 ₽</b></div>
-              <div class="fri-log" id="fri-log" aria-live="polite"></div>
+          <div class="fri-pane" data-fri-pane="courier" hidden>
+            <div class="mock-phone fc-phone" id="fc-phone">
+              <div class="mp-notch"></div>
+              <div class="fc-top"><span class="fc-online"><i></i>На линии</span><b>Курьер №3</b></div>
+              <div class="fc-map" aria-hidden="true">
+                <svg viewBox="0 0 320 190" preserveAspectRatio="xMidYMid slice">
+                  <rect width="320" height="190" class="fc-land"/>
+                  <path class="fc-water" d="M0 120 C60 100 110 150 170 128 C230 106 270 140 320 118 L320 190 L0 190Z"/>
+                  <g class="fc-roads"><path d="M0 40 H320"/><path d="M0 92 H320"/><path d="M70 0 V190"/><path d="M160 0 V120"/><path d="M250 0 V190"/><path d="M0 160 L320 150"/></g>
+                  <g class="fc-roads fc-main"><path d="M0 66 C80 60 120 84 200 74 S300 56 320 62"/><path d="M118 0 C126 60 104 120 112 190"/></g>
+                  <path id="fc-route" class="fc-route" d="M70 40 H160 V92 H250 V150"/>
+                  <circle cx="70" cy="40" r="6" class="fc-pin-v"/><circle cx="250" cy="150" r="6" class="fc-pin-g"/>
+                  <circle id="fc-me" cx="70" cy="40" r="7.5" class="fc-me"/>
+                </svg>
+              </div>
+              <div class="fc-sheet" id="fc-sheet"></div>
+              <div class="fc-earn"><span>Сегодня</span><b id="fc-earn">6 заказов · 1&nbsp;840 ₽</b></div>
             </div>
           </div>
         </div>
