@@ -126,15 +126,27 @@ jobs:
       - name: Проверить версию сервера и перенос схемы данных
         env:
           SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           [ -z "$SSH_KEY" ] && exit 0
           # Схему сервер переносит через несколько секунд после запуска — ждём до 3 минут.
+          # Сервер скачивает последнюю версию ветки: если за это время слили ещё
+          # одно изменение, на сервере окажется более новая версия, которая уже
+          # содержит нашу, — это тоже успех (сверка через GitHub compare).
           for i in $(seq 1 18); do
             got="$(curl -fsS --max-time 20 https://pii.zalpos.ru/saas/health || true)"
             echo "$got"
-            # Короткий хеш на сервере бывает длиннее 7 знаков — сверяем начало.
-            if echo "$got" | grep -q "\"version\":\"${GITHUB_SHA::7}" && echo "$got" | grep -Eq '"vision":[1-9]'; then
-              echo "Сервер обновлён, схема видеоконтроля перенесена"; exit 0
+            ver="$(echo "$got" | sed -n 's/.*"version":"\([0-9a-f]\{7,40\}\)".*/\1/p')"
+            if [ -n "$ver" ] && echo "$got" | grep -Eq '"vision":[1-9]'; then
+              # Короткий хеш на сервере бывает длиннее 7 знаков — сверяем начало.
+              if [ "${ver::7}" = "${GITHUB_SHA::7}" ]; then
+                echo "Сервер обновлён, схема видеоконтроля перенесена"; exit 0
+              fi
+              st="$(curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$ver" | jq -r .status 2>/dev/null || true)"
+              if [ "$st" = "ahead" ] || [ "$st" = "identical" ]; then
+                echo "На сервере уже более новая версия $ver (содержит ${GITHUB_SHA::7}) — обновление прошло"; exit 0
+              fi
             fi
             sleep 10
           done
