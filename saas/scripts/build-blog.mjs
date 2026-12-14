@@ -281,7 +281,7 @@ ${body}
     <a class="foot-home" href="/">← На главную</a>
   </div>
   <nav class="foot-cols" aria-label="Разделы сайта">
-    <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/analogi/">Аналог кассы</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
+    <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
     ${landingLinks() ? `<div><div class="foot-h">Для кого</div>${landingLinks()}</div>` : ''}
     <div><div class="foot-h">Документы</div><a href="/#/legal/offer">Оферта</a><a href="/#/legal/payment">Оплата и возврат</a><a href="/#/legal/privacy">Конфиденциальность</a><a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
     <div><div class="foot-h">Доверие</div><span>Персональные данные первично записываются на сервер в России (152-ФЗ)</span><span>Реквизиты исполнителя — в оферте, раздел 14</span></div>

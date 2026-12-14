@@ -528,6 +528,39 @@ async function superAdminData(uid) {
   }
 }
 
+/**
+ * Колокольчик панели платформы: что ждёт супер-админа. Только числа и
+ * короткие подписи (без ПДн): отзывы «Нам доверяют» на проверке, обращения
+ * без ответа, счета дилеров и ИП/организаций, заявления дилеров на возврат.
+ */
+async function handleAdminInbox(req, res) {
+  const decoded = await verifyAuth(req);
+  await requireSuperAdmin(decoded);
+  const safe = async (fn) => { try { return await fn(); } catch (_) { return []; } };
+  const docs = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const [show, tickets, dInv, dRef, bInv] = await Promise.all([
+    safe(async () => docs(await db().collection("showcase").limit(500).get())),
+    safe(async () => docs(await db().collection("supportTickets").where("status", "==", "open").limit(300).get())),
+    safe(async () => docs(await db().collection("dealerInvoices").where("status", "==", "issued").limit(200).get())),
+    safe(async () => docs(await db().collection("dealerRefunds").where("status", "==", "requested").limit(200).get())),
+    safe(async () => docs(await db().collection("bankInvoices").where("status", "==", "pending").limit(200).get())),
+  ]);
+  const items = [];
+  const reviews = show.filter((d) => d.review && d.review.text && (d.review.status || "pending") === "pending" && !d.removedAt);
+  if (reviews.length) items.push({ kind: "reviews", tab: "tenants", anchor: "f-adm-showcase", count: reviews.length,
+    title: `Отзывы «Нам доверяют» ждут проверки: ${reviews.length}`, hint: "Опубликуйте или отклоните — без этого на сайте их нет" });
+  const waiting = tickets.filter((t) => t.lastAuthorRole !== "super_admin");
+  if (waiting.length) items.push({ kind: "support", tab: "support", count: waiting.length,
+    title: `Обращения без ответа: ${waiting.length}`, hint: "Клиенты ждут ответа поддержки" });
+  if (dRef.length) items.push({ kind: "dealerRefunds", tab: "partners", count: dRef.length,
+    title: `Заявления дилеров на возврат: ${dRef.length}`, hint: "Переведите остаток или отклоните" });
+  if (dInv.length) items.push({ kind: "dealerInvoices", tab: "partners", count: dInv.length,
+    title: `Счета дилеров ждут оплаты: ${dInv.length}`, hint: "Пришли деньги — нажмите «Оплата пришла»" });
+  if (bInv.length) items.push({ kind: "bankInvoices", tab: "overview", anchor: "admin-bank-invoices", count: bInv.length,
+    title: `Счета ИП и организаций ждут оплаты: ${bInv.length}`, hint: "Деньги на счёте — «Оплата получена»" });
+  sendJson(res, 200, { items, total: items.reduce((a, it) => a + it.count, 0) });
+}
+
 async function requireSuperAdmin(decoded) {
   if (!decoded || !decoded.uid) throw new HttpError(401, "Нужен вход");
   const data = await superAdminData(decoded.uid);
@@ -11943,6 +11976,7 @@ const ROUTES = {
   "/venueReferral": venueReferral.handleGet,
   "/venueShowcase": showcase.handle,
   "/adminShowcase": showcase.handleAdmin,
+  "/adminInbox": handleAdminInbox,
   "/convertTenantToChain": handleConvertTenantToChain,
   "/inviteTenantMember": handleInviteTenantMember,
   "/createBuildJob": handleCreateBuildJob,
