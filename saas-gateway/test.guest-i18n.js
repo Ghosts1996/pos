@@ -11,7 +11,7 @@ const { execFileSync } = require("child_process");
 const ROOT = path.join(__dirname, "..");
 execFileSync(process.execPath, [path.join(ROOT, "tool/i18n/build-guest-i18n.js"), "--check"], { stdio: "inherit" });
 
-const LANGS = ["en", "zh", "es", "de", "tr", "ar", "os"];
+const LANGS = ["en", "zh", "es", "de", "tr", "ar", "os", "kk", "uz"];
 for (const l of LANGS) {
   const web = fs.readFileSync(path.join(ROOT, `saas/guest-web/app/i18n/${l}.json`), "utf8");
   const app = fs.readFileSync(path.join(ROOT, `assets/i18n/${l}.json`), "utf8");
@@ -21,7 +21,7 @@ for (const l of LANGS) {
   for (const [ru, out] of Object.entries(map)) {
     const h = (s) => (s.match(/\{\d?\}/g) || []).length;
     assert.strictEqual(h(out), h(ru), `${l}: «${ru}»`);
-    if (l !== "os") assert.ok(!/[А-Яа-яЁё]/.test(out), `${l}: кириллица в переводе «${out}»`);
+    if (l !== "os" && l !== "kk") assert.ok(!/[А-Яа-яЁё]/.test(out), `${l}: кириллица в переводе «${out}»`);
     assert.ok(!/<script|javascript:/i.test(out), `${l}: подозрительный текст «${out}»`);
   }
 }
@@ -46,6 +46,6 @@ for (const l of LANGS) {
   assert.strictEqual(i18n.t("5 позиций"), "5 items");
   assert.strictEqual(i18n.t("Облепиха согреет в любую погоду"), "Облепиха согреет в любую погоду");
   assert.strictEqual(i18n.t("Hello"), "Hello");
-  assert.deepStrictEqual(i18n.LANGS.map((l) => l.id), ["ru", "en", "zh", "es", "de", "tr", "ar", "os"]);
+  assert.deepStrictEqual(i18n.LANGS.map((l) => l.id), ["ru", "en", "zh", "es", "de", "tr", "ar", "os", "kk", "uz"]);
   console.log("guest-i18n: все проверки прошли");
 })().catch((e) => { console.error(e); process.exit(1); });

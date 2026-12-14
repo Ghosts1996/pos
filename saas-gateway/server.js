@@ -9312,7 +9312,7 @@ function extractJson(text) {
 // строку меню переводим один раз; новые позиции — только они.
 // Поднять число у языка — его старый перевод меню делается заново.
 const MENU_PROMPT_VER = { os: 2 };
-const MENU_LANGS = { en: "English", zh: "简体中文 (Simplified Chinese)", tr: "Türkçe (Turkish)", de: "Deutsch (German)", ar: "العربية (Modern Standard Arabic)", os: "Ирон æвзаг (Ossetian, Iron dialect, Cyrillic script with the letter æ). Translate every word into real Ossetian — never leave Russian words and never add Ossetian endings to Russian roots (wrong: «Пробкæйы сбор»). If Ossetian has no exact word, describe the meaning in plain Ossetian words. Keep brand names as is", es: "Español (Spanish)" };
+const MENU_LANGS = { en: "English", zh: "简体中文 (Simplified Chinese)", tr: "Türkçe (Turkish)", de: "Deutsch (German)", ar: "العربية (Modern Standard Arabic)", os: "Ирон æвзаг (Ossetian, Iron dialect, Cyrillic script with the letter æ). Translate every word into real Ossetian — never leave Russian words and never add Ossetian endings to Russian roots (wrong: «Пробкæйы сбор»). If Ossetian has no exact word, describe the meaning in plain Ossetian words. Keep brand names as is", es: "Español (Spanish)", kk: "Қазақ тілі (Kazakh, Cyrillic script)", uz: "Oʻzbekcha (Uzbek, Latin script)" };
 const menuTranslateJobs = new Map(); // точка|язык → Promise
 const MENU_TRANSLATE_MAX = 800; // строк меню за раз
 
@@ -9597,7 +9597,7 @@ async function handleGuestMenuTranslate(req, res) {
   await verifyAuth(req); // любой вошедший гость (в т.ч. анонимный)
   const { tenantId, lang, probe } = await parseJsonBody(req);
   if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
-  if (!MENU_LANGS[lang]) throw new HttpError(400, "Язык: en, zh, tr, de, ar, os или es");
+  if (!MENU_LANGS[lang]) throw new HttpError(400, "Язык: en, zh, tr, de, ar, os, es, kk или uz");
   if (probe === true) {
     const cached = (await db().collection("menuTranslations").doc(`${tenantId}_${lang}`).get()).exists;
     return sendJson(res, 200, { available: cached || !!(await venueAiVendor(tenantId)) });

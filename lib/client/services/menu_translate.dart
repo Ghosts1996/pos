@@ -16,7 +16,7 @@ class MenuTranslate extends ChangeNotifier {
   MenuTranslate._();
   static final MenuTranslate instance = MenuTranslate._();
 
-  static const langs = [('ru', 'RU'), ('en', 'EN'), ('zh', '中文'), ('es', 'ES'), ('tr', 'TR'), ('de', 'DE'), ('ar', 'AR'), ('os', 'Ирон')];
+  static const langs = [('ru', 'RU'), ('en', 'EN'), ('zh', '中文'), ('es', 'ES'), ('tr', 'TR'), ('de', 'DE'), ('ar', 'AR'), ('os', 'Ирон'), ('kk', 'ҚАЗ'), ('uz', 'UZ')];
   static const _prefKey = 'zg_menu_lang';
 
   String lang = 'ru';

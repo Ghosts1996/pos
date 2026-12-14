@@ -29,6 +29,8 @@ class GuestLang extends ChangeNotifier {
     (id: 'tr', name: 'Türkçe', ru: 'Турецкий'),
     (id: 'ar', name: 'العربية', ru: 'Арабский'),
     (id: 'os', name: 'Ирон æвзаг', ru: 'Осетинский'),
+    (id: 'kk', name: 'Қазақ тілі', ru: 'Казахский'),
+    (id: 'uz', name: 'Oʻzbekcha', ru: 'Узбекский'),
   ];
   static const _prefKey = 'zg_lang';
 
