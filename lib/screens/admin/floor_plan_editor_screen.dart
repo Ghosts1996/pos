@@ -444,7 +444,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       await HourlySettings.save(enabled: true);
       _snack('«$name» — кабинка, ${rub(price)} в час. «Почасовая оплата» включена');
     } else {
-      _snack(price > 0 ? '«$name» — кабинка, ${rub(price)} в час' : '«$name» — обычный стол, время бесплатное');
+      _snack(price > 0 ? '«$name» — кабинка, ${rub(price)} в час' : '«$name» — обычный стол, плата за время не берётся');
     }
   }
 
@@ -538,7 +538,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                           subtitle: Text(
                               cabin
                                   ? 'Счёт на этом столе сразу считает время, каждый следующий час касса добавит сама.'
-                                  : 'Обычный стол: время бесплатное.',
+                                  : 'Выключено — плата за время не берётся. Включите и укажите цену часа, чтобы стол стал кабинкой.',
                               style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
                         ),
                         if (cabin)

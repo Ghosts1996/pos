@@ -336,7 +336,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 title: const Text('Почасовая оплата'),
                 subtitle: Text(
                   'Кабинки и услуги по часам (караоке, бильярд): своя цена часа, следующий час касса добавляет '
-                  'в счёт сама. Обычные столы остаются бесплатными. Выключите — часы не начисляются.',
+                  'в счёт сама. За обычные столы плата за время не берётся. Выключите — часы не начисляются.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),
