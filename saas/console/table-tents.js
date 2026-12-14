@@ -173,8 +173,8 @@ export function mixColor(a, b, t) {
 
 /**
  * Цвета домика — из брендинга заведения (как приложение гостя): фон, текст,
- * акцент (кнопки/основной). Нечитаемое сочетание поправляется: текст на фоне
- * ≥ 4.5:1, акцент ≥ 3:1 (иначе — цвет текста).
+ * акцент (кнопки/основной). Нечитаемое сочетание поправляется: текст и акцент
+ * на фоне ≥ 4.5:1 (акцент светлеет/темнеет, оттенок остаётся).
  */
 export function tentTheme(b = {}) {
   const bg = hex6(b.backgroundColor) || '#FFFFFF';
@@ -182,20 +182,33 @@ export function tentTheme(b = {}) {
   let text = hex6(b.textColor) || (dark ? '#F5F1EA' : '#151515');
   if (contrast(text, bg) < 4.5) text = dark ? '#FFFFFF' : '#151515';
   const cands = [b.buttonColor, b.primaryColor, b.secondaryColor].map(hex6).filter(Boolean);
-  let accent = cands.find((c) => contrast(c, bg) >= 3) || null;
-  if (!accent && cands[0]) {
-    // Подтягиваем фирменный цвет к светлому/тёмному, пока не станет читаемым.
-    for (let t = 0.15; t <= 0.9 && !accent; t += 0.15) {
-      const c = mixColor(cands[0], dark ? '#FFFFFF' : '#000000', t);
-      if (contrast(c, bg) >= 3) accent = c;
+  const brand = cands.find((c) => contrast(c, bg) >= 3) || cands[0] || null;
+  let accent = brand;
+  // Название и подписи — фирменным оттенком, но читаемо (≥ 4.5:1): тёмный
+  // цвет на тёмном фоне подтягиваем к белому, светлый на светлом — к чёрному.
+  if (accent && contrast(accent, bg) < 4.5) {
+    let ok = null;
+    for (let t = 0.1; t <= 0.9 && !ok; t += 0.05) {
+      const c = mixColor(brand, dark ? '#FFFFFF' : '#000000', t);
+      if (contrast(c, bg) >= 4.5) ok = c;
     }
+    accent = ok;
   }
   accent = accent || text;
+  // Подпись на белой подложке QR — тем же оттенком, но тёмным (≥ 4.5:1 на белом).
+  let plateInk = '#1F1F1F';
+  if (brand) {
+    for (let t = 0; t <= 0.9; t += 0.05) {
+      const c = mixColor(brand, '#000000', t);
+      if (contrast(c, '#FFFFFF') >= 4.5) { plateInk = c; break; }
+    }
+  }
   return {
+    plateInk,
     bg, text, accent, dark,
     muted: mixColor(text, bg, 0.3),
-    frame: mixColor(bg, accent, 0.55),
-    frame2: mixColor(bg, accent, 0.3),
+    frame: mixColor(bg, brand || accent, 0.6),
+    frame2: mixColor(bg, brand || accent, 0.35),
     plateLine: mixColor('#FFFFFF', accent, 0.35),
   };
 }
@@ -296,7 +309,7 @@ function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, theme }) {
   }
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
-  ctx.fillStyle = inkColor(th.accent); // подпись на белой подложке
+  ctx.fillStyle = th.plateInk || inkColor(th.accent); // подпись на белой подложке
   fitText(ctx, 'Сканируйте камерой', cardQ * 0.86, Math.round(ch * 0.042), 700, f);
   ctx.fillText('Сканируйте камерой', qx + cardQ / 2, qy + cardQ + capH * 0.32);
   ctx.textAlign = 'left';
