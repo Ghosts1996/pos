@@ -2693,8 +2693,8 @@ function openLangSheet(redraw) {
     <div class="sheet-grip"></div>
     <div class="lang-sheet-head">${GLOBE}<h2 id="langSheetT">Язык</h2></div>
     <div class="lang-list" role="listbox" aria-label="Язык">
-      ${LANGS.map((l) => `<button type="button" role="option" class="lang-row${l.id === cur ? ' on' : ''}" aria-selected="${l.id === cur}" data-lang="${l.id}"${l.id === 'ar' ? ' dir="rtl"' : ''}>
-        <span class="lang-row-text"><b data-notr>${esc(l.name)}</b>${l.id === 'ru' ? '' : `<small data-notr>${esc(l.ru)}</small>`}</span>
+      ${LANGS.map((l) => `<button type="button" role="option" class="lang-row${l.id === cur ? ' on' : ''}" aria-selected="${l.id === cur}" data-lang="${l.id}">
+        <span class="lang-row-text"><b data-notr${l.id === 'ar' ? ' dir="rtl"' : ''}>${esc(l.name)}</b>${l.id === 'ru' ? '' : `<small data-notr>${esc(l.ru)}</small>`}</span>
         <span class="lang-tick" aria-hidden="true">${ic('check')}</span>
       </button>`).join('')}
     </div>

@@ -2498,15 +2498,19 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         : "Касса закрыта — смена не открыта";
       return [
         venueTitle(m.venue) ? `🏠 ${venueTitle(m.venue)}` : "",
-        `💰 Выручка сегодня (с ${DAY_START_HOUR}:00): ${rub(st.revenue)}`,
+        `💰 Выручка сегодня (с ${DAY_START_HOUR}:00)`,
+        `✅ Оплачено (закрытые чеки): ${rub(st.revenue)}`,
+        `🕒 Ещё не оплачено (открытые): ${rub(m.openSum)} · ${m.open.length} чек.`,
+        `📊 Всего с открытыми: ${rub(st.revenue + m.openSum)}`,
+        "",
         `Чеков закрыто: ${st.checks}${st.checks ? ` · средний ${rub(avgCheck(st))}` : ""}`,
         st.refunds ? `Возвраты: ${st.refunds} на ${rub(st.refundSum)} (уже вычтены)` : "",
         `Наличные ${rub(st.cash)} · карта ${rub(st.card)} · терминал/СБП ${rub(st.terminal)}`,
         st.aggregator ? `Агрегаторы: ${rub(st.aggregator)} (переведут позже)` : "",
         st.comp ? `За счёт заведения: ${rub(st.comp)}` : "",
         st.takeaway || st.delivery ? `С собой: ${st.takeaway} · доставка: ${st.delivery}` : "",
+        "",
         shiftLine,
-        `Открыто сейчас: ${m.open.length} чек. на ${rub(m.openSum)}`,
         m.stale ? `\n⚠️ ${m.stale[0].toUpperCase()}${m.stale.slice(1)}.` : "",
       ].filter(Boolean).join("\n");
     },
@@ -2736,12 +2740,15 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       }, { revenue: 0, checks: 0, cash: 0, card: 0, terminal: 0, aggregator: 0, comp: 0, open: 0, openSum: 0 });
       const lines = [
         `🏢 Сеть «${bot.chainName}» — все точки`,
-        `💰 Выручка сегодня (с ${DAY_START_HOUR}:00): ${rub(t.revenue)}`,
+        `💰 Выручка сегодня (с ${DAY_START_HOUR}:00)`,
+        `✅ Оплачено (закрытые чеки): ${rub(t.revenue)}`,
+        `🕒 Ещё не оплачено (открытые): ${rub(t.openSum)} · ${t.open} чек.`,
+        `📊 Всего с открытыми: ${rub(t.revenue + t.openSum)}`,
+        "",
         `Чеков закрыто: ${t.checks}${t.checks ? ` · средний ${rub(t.revenue / t.checks)}` : ""}`,
         `Наличные ${rub(t.cash)} · карта ${rub(t.card)} · терминал/СБП ${rub(t.terminal)}`,
         t.aggregator ? `Агрегаторы: ${rub(t.aggregator)} (переведут позже)` : "",
         t.comp ? `За счёт заведения: ${rub(t.comp)}` : "",
-        `Открыто сейчас: ${t.open} чек. на ${rub(t.openSum)}`,
         "",
       ];
       const warn = [];

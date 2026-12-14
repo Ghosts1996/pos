@@ -59,6 +59,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
   String _selected = 'sales';
   String? _preparing; // вид, для которого касса сейчас собирает данные
   String? _error;
+  String? _errorKind;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
   List<Map<String, dynamic>> _reports = const [];
   bool _loaded = false;
@@ -141,7 +142,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
         'user': q,
       });
     } catch (e) {
-      if (mounted) setState(() => _error = humanError(e));
+      if (mounted) setState(() { _error = humanError(e); _errorKind = kind.id; });
     } finally {
       if (mounted) setState(() => _preparing = null);
     }
@@ -178,7 +179,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
         if (mounted) setState(() => _localText = text);
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e is StateError ? e.message : humanError(e));
+      if (mounted) setState(() { _error = e is StateError ? e.message : humanError(e); _errorKind = kind.id; });
     } finally {
       if (mounted) setState(() => _preparing = null);
       if (mounted) setState(() => _localBusy = false);
@@ -279,7 +280,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
           borderRadius: BorderRadius.circular(16),
           onTap: () {
             if (_server && r != null && status != 'failed') {
-              setState(() => _selected = k.id);
+              setState(() { _selected = k.id; if (_errorKind != k.id) _error = null; });
             } else if (!busy) {
               _create(k);
             }
@@ -329,7 +330,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
 
   Widget _resultCard() {
     final kind = _kinds.firstWhere((k) => k.id == _selected, orElse: () => _kinds.first);
-    if (_error != null) {
+    if (_error != null && _errorKind == kind.id) {
       return _panel(kind, Text(_error!, style: TextStyle(color: AppColors.danger)), action: 'Попробовать снова');
     }
     if (!_server) {
