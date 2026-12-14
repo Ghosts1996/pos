@@ -19,6 +19,7 @@ import '../screens/employee/reservations_screen.dart';
 import '../screens/employee/kds_screen.dart';
 import '../screens/employee/kitchen_screen.dart';
 import '../screens/employee/waitlist_screen.dart';
+import '../services/staff_perms.dart';
 import '../services/firestore_service.dart';
 import '../services/window_mode.dart';
 import '../models/staff_shift_model.dart';
@@ -146,7 +147,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
     );
     if (!mounted || action == null) return;
     if (action == 'report') {
-      _go(XReportScreen(employee: widget.employee));
+      await _goIf(StaffPerms.reports, XReportScreen(employee: widget.employee));
       return;
     }
     setState(() => _busy = true);
@@ -169,6 +170,13 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
     setState(() => _myShiftBusy = true);
     await endMyShift(context, widget.employee, shift);
     if (mounted) setState(() => _myShiftBusy = false);
+  }
+
+  /// Пункт меню под правом сотрудника (SaaS): нет права — PIN администратора.
+  Future<void> _goIf(String perm, Widget screen) async {
+    if (!await StaffPerms.ensure(context, employeeId: widget.employee.id, key: perm, employeeName: widget.employee.name)) return;
+    if (!mounted) return;
+    _go(screen);
   }
 
   void _go(Widget screen) {
@@ -514,14 +522,14 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         title: 'Брони',
         subtitle: 'Подтверждение и посадка гостей',
         tint: hallTint,
-        onTap: () => _go(ReservationsScreen(employee: widget.employee)),
+        onTap: () => _goIf(StaffPerms.bookings, ReservationsScreen(employee: widget.employee)),
       ),
       _item(
         icon: Icons.hourglass_bottom,
         title: 'Лист ожидания',
         subtitle: 'Когда все столы заняты',
         tint: hallTint,
-        onTap: () => _go(WaitlistScreen(employee: widget.employee)),
+        onTap: () => _goIf(StaffPerms.bookings, WaitlistScreen(employee: widget.employee)),
       ),
       _section('Касса'),
 
@@ -530,7 +538,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         title: kSaasMode ? 'X-отчёт' : 'X-отчёт (текущая смена)',
         subtitle: 'Продажи и оплаты без закрытия смены',
         tint: cashTint,
-        onTap: () => _go(XReportScreen(employee: widget.employee)),
+        onTap: () => _goIf(StaffPerms.reports, XReportScreen(employee: widget.employee)),
       ),
       _item(
         icon: Icons.point_of_sale_outlined,
@@ -544,7 +552,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         title: 'История чеков',
         subtitle: 'Просмотр и возврат закрытых чеков',
         tint: cashTint,
-        onTap: () => _go(ReceiptsHistoryScreen(employee: widget.employee)),
+        onTap: () => _goIf(StaffPerms.history, ReceiptsHistoryScreen(employee: widget.employee)),
       ),
       _section('Склад'),
 
@@ -553,14 +561,14 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         title: 'Остатки склада',
         subtitle: 'Просмотр текущих количеств',
         tint: stockTint,
-        onTap: () => _go(const StockViewScreen()),
+        onTap: () => _goIf(StaffPerms.stock, const StockViewScreen()),
       ),
       _item(
         icon: Icons.fact_check_outlined,
         title: 'Инвентаризация',
         subtitle: 'Пересчёт фактических остатков склада',
         tint: stockTint,
-        onTap: () => _go(InventoryCountEntryScreen(employee: widget.employee)),
+        onTap: () => _goIf(StaffPerms.stock, InventoryCountEntryScreen(employee: widget.employee)),
       ),
       // Кальянная: табак на полке и подбор миксов (без ИИ). Выключается в
       // «Профиле заведения».

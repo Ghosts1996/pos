@@ -61,10 +61,23 @@ class GuestWatchService {
       return true;
     }
     _started = true;
-    if (await _tryStart(NotificationChannelImportance.NONE, 'silent', venueName)) return true;
-    if (await _tryStart(NotificationChannelImportance.MIN, 'min', venueName)) return true;
+    // Канал «минимальной» важности: значка в строке состояния нет, в шторке —
+    // одна свёрнутая строка внизу. Канал NONE для фоновой службы Android сам
+    // поднимает до «тихого» (полная плашка в разделе «Без звука»), поэтому
+    // прежний канал 'guest_watch_silent' удаляем.
+    await _dropOldChannels();
+    if (await _tryStart(NotificationChannelImportance.MIN, 'quiet', venueName)) return true;
+    if (await _tryStart(NotificationChannelImportance.LOW, 'low', venueName)) return true;
     _started = false;
     return false;
+  }
+
+  Future<void> _dropOldChannels() async {
+    for (final id in const ['guest_watch_silent', 'guest_watch_min']) {
+      try {
+        await NotificationService.instance.deleteChannel(id);
+      } catch (_) {}
+    }
   }
 
   /// Приложение снова на экране: если система остановила службу (лимит
@@ -151,7 +164,7 @@ class GuestWatchService {
     }
   }
 
-  static const _text = 'Сообщим о брони, заказе, бонусах и подарках';
+  static const _text = 'Уведомления включены';
 
   /// Белый силуэт (drawable/ic_notification, meta-data
   /// com.zalpos.notification_icon — добавляет сборка APK).

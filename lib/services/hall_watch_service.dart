@@ -52,6 +52,15 @@ class HallWatchService {
     await _dropOldChannels();
     // Сначала пробуем совсем беззвучный вариант, а если система откажется
     // с ним запускать службу — обычный тихий. Подробности у _tryStart.
+    if (kSaasMode) {
+      // ZalPOS: канал NONE Android для фоновой службы поднимает до «тихого»
+      // (полная плашка «Касса на связи…» в шторке). «Минимальный» канал —
+      // без значка в строке состояния, одна свёрнутая строка внизу шторки.
+      if (await _tryStart(NotificationChannelImportance.MIN, 'quiet')) return true;
+      if (await _tryStart(NotificationChannelImportance.LOW, 'low')) return true;
+      _started = false;
+      return false;
+    }
     if (await _tryStart(NotificationChannelImportance.NONE, 'silent')) return true;
     if (await _tryStart(NotificationChannelImportance.MIN, 'min')) return true;
     _started = false;
@@ -62,7 +71,11 @@ class HallWatchService {
   /// поэтому у каждого варианта свой канал, и старые висели в настройках
   /// под одинаковыми названиями.
   Future<void> _dropOldChannels() async {
-    for (final id in const ['colibri_hall_watch', 'colibri_hall_watch_min']) {
+    for (final id in [
+      'colibri_hall_watch',
+      'colibri_hall_watch_min',
+      if (kSaasMode) 'colibri_hall_watch_silent',
+    ]) {
       try {
         await NotificationService.instance.deleteChannel(id);
       } catch (_) {}

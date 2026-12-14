@@ -3426,3 +3426,30 @@ body.su-open { overflow: hidden; }
 .sc-review-warn { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); font-weight: 500; line-height: 1.4; }
 .sc-review-warn[hidden] { display: none; }
 .sc-review textarea.sc-review-bad { border-color: var(--danger); outline-color: var(--danger); }
+
+/* ---------- Таблички и домики с QR: выбор формата ---------- */
+.tent-formats { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+.tent-fmt {
+  display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; min-height: 76px;
+  padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface, transparent);
+  color: var(--text); cursor: pointer; transition: border-color .2s var(--ease, ease), box-shadow .2s var(--ease, ease), transform .15s;
+}
+.tent-fmt:hover { border-color: var(--border-strong, var(--border)); }
+.tent-fmt:active { transform: scale(.98); }
+.tent-fmt.on { border-color: var(--accent, #B35C30); box-shadow: 0 0 0 1px var(--accent, #B35C30) inset; }
+.tent-fmt-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tent-fmt-text b { font-weight: 600; }
+.tent-fmt-text small { color: var(--accent, #B35C30); font-variant-numeric: tabular-nums; }
+.tent-fmt-text em { font-style: normal; font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+/* Значок формата — силуэт изделия. */
+.tent-fmt-ico { flex: 0 0 44px; height: 52px; display: grid; place-items: center; }
+.tent-fmt-ico i { display: block; border: 1.5px solid currentColor; border-radius: 4px; opacity: .75; position: relative; }
+.tent-fmt.on .tent-fmt-ico i { color: var(--accent, #B35C30); opacity: 1; }
+.tent-ico-vertical i { width: 28px; height: 40px; }
+.tent-ico-vertical.tent-ico-small i { width: 22px; height: 31px; }
+.tent-ico-vertical.tent-ico-narrow i { width: 18px; height: 42px; }
+.tent-ico-square i { width: 30px; height: 30px; }
+.tent-ico-tent i { width: 40px; height: 26px; border-radius: 3px; }
+.tent-ico-tent i::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed currentColor; }
+.tent-ico-vertical i::after, .tent-ico-square i::after { content: ''; position: absolute; inset: 28% 22%; border: 1.5px solid currentColor; border-radius: 2px; }
+@media (max-width: 560px) { .tent-formats { grid-template-columns: 1fr; } }

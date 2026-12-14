@@ -22,7 +22,7 @@ import { savingsEstimate } from './savings.js';
 import { buildAccountingSheets, buildXlsx } from './accounting-export.js';
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
-import { A4_MM, buildImagePdf, renderTentPage, tableTentUrl, tentTables, tentTheme } from './table-tents.js';
+import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
 
 // saas-gateway — сервер платформы (saas-gateway/README.md), живёт на том же
@@ -3378,6 +3378,11 @@ const STAFF_PERMS = [
   ['move', 'Пересаживать гостей'],
   ['cash', 'Внесения и выплаты из кассы'],
   ['shift', 'Закрывать смену (Z-отчёт)'],
+  ['precheck', 'Печатать предчек'],
+  ['bookings', 'Брони и лист ожидания'],
+  ['reports', 'Смотреть X-отчёт и выручку'],
+  ['history', 'Открывать историю чеков'],
+  ['stock', 'Склад и инвентаризация'],
 ];
 const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBTAA7';
 
@@ -9295,12 +9300,18 @@ function watchDashboardData(tenantId) {
         <div id="f-branding-error" class="small" style="color:var(--danger);margin-top:8px"></div>
       </div>
       <div class="card tents-card">
-        <h3 style="margin-top:0">Тейбл-тенты с QR</h3>
-        <p class="small muted">Домики на стол: лист A4 складывается пополам, с обеих сторон — логотип,
-        название, номер стола и QR этого стола. Гость наводит камеру — открываются меню, заказ, вызов
-        официанта и счёт. Цвета — из брендинга выше: фон, текст и цвет кнопок (сначала «Сохранить брендинг»).
-        По одному листу на стол, файл PDF — печатайте на плотной бумаге.</p>
-        <button type="button" class="btn btn-primary" id="f-tents" style="width:auto">Скачать PDF</button>
+        <h3 style="margin-top:0">Таблички и домики с QR</h3>
+        <p class="small muted">На каждый стол — свой QR: гость наводит камеру, открываются меню, заказ,
+        вызов официанта и счёт. Цвета — из брендинга выше (сначала «Сохранить брендинг»).
+        Выберите формат — файл PDF на листах A4 с линиями реза, печатайте на плотной бумаге.</p>
+        <div class="tent-formats" role="radiogroup" aria-label="Формат">
+          ${TENT_FORMATS.map((f) => `<button type="button" class="tent-fmt${f.id === tentFormatPick() ? ' on' : ''}" role="radio"
+            aria-checked="${f.id === tentFormatPick()}" data-tent-format="${esc(f.id)}">
+            <span class="tent-fmt-ico tent-ico-${esc(f.kind)}${f.id === 'dl' ? ' tent-ico-narrow' : ''}${f.id === 'a6' ? ' tent-ico-small' : ''}" aria-hidden="true"><i></i></span>
+            <span class="tent-fmt-text"><b>${esc(f.name)}</b><small>${esc(f.size)}</small><em>${esc(f.hint)}</em></span>
+          </button>`).join('')}
+        </div>
+        <button type="button" class="btn btn-primary" id="f-tents" style="width:auto;margin-top:12px">Скачать PDF</button>
         <div id="f-tents-status" class="small muted" style="margin-top:8px" role="status" aria-live="polite"></div>
       </div>
       ${showcaseCardHtml()}
@@ -10247,7 +10258,17 @@ function watchDashboardData(tenantId) {
       $('f-acc-export').onclick = () => exportForAccountant(tenantId, tenant.name, generalSettings?.timezone || 'Europe/Moscow');
     }
     if (activeTab === 'branding' && $('f-tents')) {
-      $('f-tents').onclick = () => downloadTableTents(tenantId, tenant, branding);
+      $('f-tents').onclick = () => downloadTableTents(tenantId, tenant, branding, tentFormatPick());
+      document.querySelectorAll('[data-tent-format]').forEach((el) => {
+        el.onclick = () => {
+          try { localStorage.setItem('zalpos-tent-format', el.dataset.tentFormat); } catch { /* ничего */ }
+          document.querySelectorAll('[data-tent-format]').forEach((x) => {
+            const on = x === el;
+            x.classList.toggle('on', on);
+            x.setAttribute('aria-checked', String(on));
+          });
+        };
+      });
     }
     if (activeTab === 'settings') bindBookingLinkCard(tenant, tenantId, buttonColor);
     if (activeTab === 'settings') bindOrderLinkCard(tenant, tenantId, buttonColor);
@@ -13755,7 +13776,14 @@ function bindBookingLinkCard(tenant, tenantId, color) {
   }).catch(() => { const el = $('f-book-qr'); if (el) el.textContent = 'QR не загрузился — обновите страницу.'; });
 }
 
-async function downloadTableTents(tenantId, tenant, branding) {
+/** Выбранный формат табличек (память браузера). */
+function tentFormatPick() {
+  let id = '';
+  try { id = localStorage.getItem('zalpos-tent-format') || ''; } catch { /* ничего */ }
+  return tentFormat(id).id;
+}
+
+async function downloadTableTents(tenantId, tenant, branding, formatId = 'tent-a4') {
   const btn = $('f-tents');
   const status = $('f-tents-status');
   const say = (text, cls = 'small muted') => { if (status) { status.className = cls; status.textContent = text; } };
@@ -13789,23 +13817,27 @@ async function downloadTableTents(tenantId, tenant, branding) {
         img.src = `${SAAS_GATEWAY_URL}/brandingLogoFile?tenantId=${encodeURIComponent(owner)}&v=${Date.now()}`;
       });
     }
-    const accent = (branding && branding.primaryColor) || '#B5652C';
     // Цвета домика — как у приложения гостя: фон, текст и кнопки из «Брендинга».
     const theme = tentTheme(branding || {});
     // Фирменный шрифт кабинета (Onest) — подгружаем до рисования, иначе холст возьмёт системный.
     try { await Promise.all(['500', '700', '800'].map((w) => document.fonts.load(`${w} 40px Onest`, 'Стол 1'))); } catch { /* ничего */ }
+    const fmt = tentFormat(formatId);
+    const per = fmt.cols * fmt.rows;
+    const sheets = tentSheets(fmt.id, tables.length);
     const pages = [];
-    for (let i = 0; i < tables.length; i++) {
-      say(`Рисую стол ${i + 1} из ${tables.length}…`);
-      const t = tables[i];
-      const url = tableTentUrl({ slug: tenant.slug, tenantId }, t.id, t.key);
-      pages.push(await renderTentPage({ venue: tenant.name || 'Заведение', table: { name: t.name, url }, qr: window.ZQR.matrix(url), logo, accent, theme }));
+    for (let i = 0; i < tables.length; i += per) {
+      say(`Рисую лист ${pages.length + 1} из ${sheets}…`);
+      const items = tables.slice(i, i + per).map((t) => {
+        const url = tableTentUrl({ slug: tenant.slug, tenantId }, t.id, t.key);
+        return { name: t.name, qr: window.ZQR.matrix(url) };
+      });
+      pages.push(await renderFormatSheet({ format: fmt.id, items, venue: tenant.name || 'Заведение', logo, theme }));
     }
-    const pdf = buildImagePdf(pages, A4_MM, 'Table tents');
+    const pdf = buildImagePdf(pages, fmt.page || A4_MM, 'Table tents');
     const blobUrl = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
     const a = document.createElement('a');
     a.href = blobUrl;
-    a.download = `${String(tenant.name || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — тейбл-тенты.pdf`;
+    a.download = `${String(tenant.name || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — ${fmt.name}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -13813,7 +13845,7 @@ async function downloadTableTents(tenantId, tenant, branding) {
     const notes = [];
     if (branding && branding.logoUrl && !logo) notes.push('логотип не загрузился — листы без него');
     if (missing.length) notes.push(`без кода на кассе: ${missing.join(', ')} — откройте на кассе «QR-коды столов» и скачайте ещё раз`);
-    say(`Готово: ${tables.length} ${tables.length === 1 ? 'лист' : tables.length < 5 ? 'листа' : 'листов'}. Файл — в папке «Загрузки».${notes.length ? ` Внимание: ${notes.join('; ')}.` : ''}`, notes.length ? 'small' : 'small');
+    say(`Готово: ${fmt.name}, ${tables.length} ${tables.length === 1 ? 'стол' : tables.length < 5 ? 'стола' : 'столов'} на ${sheets} ${sheets === 1 ? 'листе' : 'листах'}. Файл — в папке «Загрузки».${notes.length ? ` Внимание: ${notes.join('; ')}.` : ''}`, notes.length ? 'small' : 'small');
   } catch (e) {
     say(`Не удалось собрать PDF: ${e.message || e}`, 'small error');
   } finally {

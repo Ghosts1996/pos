@@ -725,7 +725,9 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   store.set("tenants/C2/inventoryItems/i3", { name: "Старое", quantity: 0, minQuantity: 1, unit: "pcs", active: false });
   text = await more("stock");
   assert.match(text, /Заканчивается \(1\):\n• Молоко: 0,5 л \(минимум 2 л\)/);
-  const soon = new TS(Date.now() + 60000);
+  // Бронь — в текущих рабочих сутках (06:00–06:00): за минуту до 6:00 «через минуту» — уже завтра.
+  const dayEnd = tgmod.businessDayStart(new Date(), TZ).getTime() + 24 * 3600 * 1000;
+  const soon = new TS(Date.now() + 60000 < dayEnd ? Date.now() + 60000 : Date.now() - 60000);
   store.set("tenants/C2/reservations/b1", { startTime: soon, status: "confirmed", guestsCount: 4, tableName: "Стол 2", guestName: "Пётр", phone: "+79005556677" });
   store.set("tenants/C2/reservations/b2", { startTime: soon, status: "new", guestsCount: 2 });
   store.set("tenants/C2/reservations/b3", { startTime: soon, status: "noShow", guestsCount: 3 });
