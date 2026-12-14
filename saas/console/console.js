@@ -14045,6 +14045,9 @@ const PARTNER_REF_TTL_MS = 30 * 24 * 3600 * 1000;
 // один раз: кнопки «выключить» нет — отзыв заявлением в поддержку (30 дней).
 // Подписка закончилась — через 14 дней заведение пропадает с сайта само.
 const showcaseState = new Map();
+// Черновик отзыва: «Брендинг» перерисовывается при любом изменении данных —
+// без этого набранный текст пропадал бы посреди набора.
+const showcaseDraft = new Map(); // tenantId → { text, focused, pos }
 
 function showcaseCardHtml() {
   return `<div class="card sc-show" id="f-showcase">
@@ -14105,7 +14108,7 @@ async function bindShowcaseCard(tenantId) {
         ${d.review ? `<p class="small" style="margin:6px 0">${d.review.status === 'approved' ? '<span style="color:var(--success)">✓ Опубликован на сайте</span>'
           : d.review.status === 'rejected' ? `<span style="color:var(--danger)">Не опубликован${d.review.reason ? `: ${esc(d.review.reason)}` : ''}</span> — поправьте и отправьте снова`
           : '<span style="color:var(--warning)">На проверке — появится на сайте после неё (обычно в течение дня)</span>'}</p>` : ''}
-        <textarea id="f-showcase-review" maxlength="300" rows="3" placeholder="Например: перешли за один вечер, касса работает даже без интернета, персонал освоил её за день.">${esc(d.review?.text || '')}</textarea>
+        <textarea id="f-showcase-review" maxlength="300" rows="3" placeholder="Например: перешли за один вечер, касса работает даже без интернета, персонал освоил её за день.">${esc(showcaseDraft.get(tenantId)?.text ?? d.review?.text ?? '')}</textarea>
         <div class="row small muted" style="justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px"><span>Нельзя: «лучший», «самый», «№1», названия других касс, ссылки и телефоны, позиции 18+, обещания дохода — так требует закон о рекламе.</span><span id="f-showcase-count"></span></div>
         <div class="row" style="gap:12px;flex-wrap:wrap;margin-top:8px">
           <button type="button" class="btn btn-primary" id="f-showcase-send" style="width:auto">${d.review ? 'Отправить изменения' : 'Отправить отзыв'}</button>
@@ -14137,13 +14140,20 @@ async function bindShowcaseCard(tenantId) {
       send.disabled = !!problem || !t;
       send.title = problem || '';
     };
-    ta.oninput = upd; upd();
+    const keep = () => showcaseDraft.set(tenantId, { text: ta.value, focused: document.activeElement === ta, pos: ta.selectionStart });
+    ta.oninput = () => { keep(); upd(); };
+    ta.onblur = () => { const dr = showcaseDraft.get(tenantId); if (dr) dr.focused = false; };
+    ta.onfocus = keep;
+    upd();
+    const dr = showcaseDraft.get(tenantId);
+    if (dr && dr.focused) { ta.focus(); try { ta.setSelectionRange(dr.pos, dr.pos); } catch (_) {} }
     const save = async (text, btn) => {
       btn.disabled = true;
       btn.setAttribute('aria-busy', 'true');
       try {
         const r = (await callSaasGateway('venueShowcase', { tenantId, action: 'review', text })).data;
         showcaseState.set(tenantId, r);
+        showcaseDraft.delete(tenantId);
         toast(text ? 'Отзыв отправлен на проверку' : 'Отзыв удалён');
         bindShowcaseCard(tenantId);
       } catch (e) {

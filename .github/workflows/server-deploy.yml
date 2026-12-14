@@ -105,8 +105,23 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
-            root@pii.zalpos.ru "$BRANCH"
+          # Сервер может на минуту не ответить по SSH (сеть хостинга, перезапуск):
+          # код 255 — нет соединения, пробуем ещё до 3 раз с паузой. Обновление
+          # на сервере повторяемое — второй запуск ничего не ломает.
+          for try in 1 2 3 4; do
+            set +e
+            ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
+              -o ConnectTimeout=25 root@pii.zalpos.ru "$BRANCH"
+            code=$?
+            set -e
+            [ "$code" -eq 0 ] && exit 0
+            [ "$code" -ne 255 ] && exit "$code"
+            [ "$try" -eq 4 ] && break
+            echo "::warning::Сервер не ответил по SSH (попытка $try из 4) — повтор через $((try * 30)) с"
+            sleep $((try * 30))
+          done
+          echo "::error::Сервер не отвечает по SSH после 4 попыток"
+          exit 255
 
       - name: Проверить версию сервера и перенос схемы данных
         env:
