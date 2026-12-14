@@ -1,3 +1,5 @@
+import 'package:android_intent_plus/android_intent.dart';
+import 'package:android_intent_plus/flag.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
@@ -30,5 +32,35 @@ class BackgroundReliability {
     try {
       await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
     } catch (_) {}
+  }
+
+  /// Системная настройка одного канала уведомлений этого приложения —
+  /// например, служебной плашки фоновой службы. На Android 13 и новее
+  /// выключенный канал прячет плашку, а служба продолжает работать.
+  static Future<bool> openChannelSettings({required String package, required String channelId}) async {
+    if (!supported) return false;
+    try {
+      await AndroidIntent(
+        action: 'android.settings.CHANNEL_NOTIFICATION_SETTINGS',
+        arguments: {
+          'android.provider.extra.APP_PACKAGE': package,
+          'android.provider.extra.CHANNEL_ID': channelId,
+        },
+        flags: const [Flag.FLAG_ACTIVITY_NEW_TASK],
+      ).launch();
+      return true;
+    } catch (_) {
+      // Старые прошивки без экрана канала — общие настройки уведомлений.
+      try {
+        await AndroidIntent(
+          action: 'android.settings.APP_NOTIFICATION_SETTINGS',
+          arguments: {'android.provider.extra.APP_PACKAGE': package},
+          flags: const [Flag.FLAG_ACTIVITY_NEW_TASK],
+        ).launch();
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
   }
 }

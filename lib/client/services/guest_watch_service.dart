@@ -9,6 +9,7 @@ import '../../build_info.dart';
 import '../../services/app_auth.dart';
 import '../../services/app_scope.dart';
 import '../../services/background_boot.dart';
+import '../../services/background_reliability.dart';
 import '../../services/notification_service.dart';
 import 'kolibri_notifications.dart';
 import '../../services/resume_hook.dart';
@@ -115,7 +116,7 @@ class GuestWatchService {
       FlutterForegroundTask.init(
         androidNotificationOptions: AndroidNotificationOptions(
           channelId: 'guest_watch_$suffix',
-          channelName: 'Работа в фоне',
+          channelName: 'Плашка «Уведомления включены» (можно выключить)',
           channelDescription: 'Служебная запись. Пока она есть, приложение сообщает о брони, '
               'заказе, бонусах и подарках, даже когда оно закрыто.',
           channelImportance: importance,
@@ -165,6 +166,15 @@ class GuestWatchService {
   }
 
   static const _text = 'Уведомления включены';
+
+  /// Пакет приложения гостя (общий у всех заведений) и канал плашки службы.
+  static const package = 'com.kolibriloungesaas';
+  static const channelId = 'guest_watch_quiet';
+
+  /// Открывает настройку только служебной плашки: выключил — плашки нет,
+  /// служба и уведомления о брони, заказе и бонусах работают дальше.
+  static Future<bool> openHideSettings() =>
+      BackgroundReliability.openChannelSettings(package: package, channelId: channelId);
 
   /// Белый силуэт (drawable/ic_notification, meta-data
   /// com.zalpos.notification_icon — добавляет сборка APK).

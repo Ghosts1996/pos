@@ -98,6 +98,28 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     await _checkNotifications();
   }
 
+  /// Объясняет, что это за плашка, и открывает настройку только её канала.
+  Future<void> _hideServiceBadge() async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: KolibriColors.surface,
+        title: const Text('Скрыть плашку'),
+        content: const Text(
+          'Плашку «Уведомления включены» требует Android: пока она есть, приложение '
+          'сообщает о брони, заказе, бонусах и подарках, даже когда закрыто.\n\n'
+          'Её можно спрятать: на следующем экране выключите переключатель этой плашки. '
+          'Остальные уведомления продолжат приходить (Android 13 и новее).',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Открыть настройку')),
+        ],
+      ),
+    );
+    if (go == true) await GuestWatchService.openHideSettings();
+  }
+
   /// Проверка уведомлений: показывает тестовое и объясняет результат.
   /// Нужна потому, что молчание уведомлений ничем не отличается от
   /// «всё работает, просто событий не было».
@@ -818,6 +840,18 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
             label: const Text('Проверить уведомления'),
           ),
         ),
+
+        // Служебная плашка фоновой службы: Android требует её, пока приложение
+        // слушает бронь и заказы в фоне. Её канал можно выключить — служба
+        // работает дальше, остальные уведомления приходят как прежде.
+        if (GuestWatchService.supported && _notificationsOn)
+          Center(
+            child: TextButton.icon(
+              onPressed: _hideServiceBadge,
+              icon: const Icon(Icons.visibility_off_outlined, size: 18),
+              label: const Text('Скрыть плашку «Уведомления включены»'),
+            ),
+          ),
 
         // Только в гостевой сборке для сети заведений (см. AppScope.chainId) —
         // у одиночного заведения точка одна и меняться ей не на что.

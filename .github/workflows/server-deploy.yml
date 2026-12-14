@@ -158,7 +158,7 @@ jobs:
           check https://zalpos.ru/guide/videokontrol-kassy-i-rkn/ 200 'Роскомнадзор'
           check https://zalpos.ru/llms.txt 200 'ZalPOS'
           check https://pii.zalpos.ru/saas/vision/sign 200 'видеоконтроль'
-          check https://pii.zalpos.ru/saas/vision/sign.svg 200 'ВИДЕОКОНТРОЛЬ'
+          check https://pii.zalpos.ru/saas/vision/sign.svg 200 'видеоконтроль'
           # Вход событий камер: неизвестный адрес — 404, не JSON (картинка) — 415, без входа — 401.
           check https://pii.zalpos.ru/saas/api/v1/vision/inbound/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 404 '' -X POST -H 'Content-Type: application/json' --data '{"event":"test"}'
           check https://pii.zalpos.ru/saas/api/v1/vision/inbound/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 415 '' -X POST -H 'Content-Type: image/jpeg' --data 'x'
