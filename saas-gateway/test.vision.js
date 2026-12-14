@@ -434,7 +434,8 @@ const min = 60000;
   assert.ok((await t.collection("fraudEvents").doc("midcrit").get()).exists, "событие месяц назад остаётся");
 
   // Табличка для кассы: SVG A4/A5 без данных заведения.
-  assert.match(V.signSvg("a4"), /ВИДЕОКОНТРОЛЬ[\s\S]*кассовых операций/);
+  assert.match(V.signSvg("a4"), /видеоконтроль[\s\S]*КАССОВЫХ ОПЕРАЦИЙ/);
+  assert.match(V.signSvg("a4", "dark"), /#15120F/);
   assert.match(V.signSvg("a5"), /width="148mm"/);
   assert.match(V.signHtml(), /Сохранить как PDF/);
 

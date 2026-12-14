@@ -555,44 +555,73 @@ function alertTextOf(ev, { venue = "Заведение", tz = "Europe/Moscow", l
 // ---------------------------------------------------------------- табличка для кассы
 
 /** Табличка «Ведётся видеоконтроль кассовых операций» (SVG, A4 или A5, для печати). */
-function signSvg(size = "a4") {
+/**
+ * Табличка «Ведётся видеоконтроль» — в стиле ZalPOS: слоновая кость с
+ * латунью (theme light, по умолчанию — меньше краски) или графит с золотом
+ * (dark). Двойная тонкая рамка, знак камеры в кольце, заголовок антиквой,
+ * правовой текст — гротеском. Размер A4 или A5.
+ */
+function signSvg(size = "a4", theme = "light") {
   const [w, h] = size === "a5" ? [148, 210] : [210, 297];
   const k = w / 210;
-  const t = (y, txt, fs, weight = 400, fill = "#1A1A1A") => `<text x="${w / 2}" y="${y * k}" font-family="Arial, Helvetica, sans-serif" font-size="${fs * k}" font-weight="${weight}" fill="${fill}" text-anchor="middle">${txt}</text>`;
+  const dark = theme === "dark";
+  const c = dark
+    ? { bg: "#15120F", frame: "#C9A45C", frame2: "#6E5A33", ink: "#F3EBDD", muted: "#B9AE9C", soft: "#8D8371", gold: "#D8B46A", ring: "#2A241D" }
+    : { bg: "#FBF8F1", frame: "#A8813A", frame2: "#D9C6A0", ink: "#1C1916", muted: "#4A433B", soft: "#7A7064", gold: "#9C7631", ring: "#F1E8D6" };
+  const serif = "'Cormorant Garamond', Cormorant, Georgia, 'Times New Roman', serif";
+  const sans = "Onest, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif";
+  const t = (y, txt, fs, o = {}) => `<text x="${w / 2}" y="${(y * k).toFixed(2)}" font-family="${o.serif ? serif : sans}" font-size="${(fs * k).toFixed(2)}" font-weight="${o.weight || 400}"${o.ls ? ` letter-spacing="${(o.ls * k).toFixed(2)}"` : ""} fill="${o.fill || c.ink}" text-anchor="middle">${txt}</text>`;
+  const cx = w / 2;
+  const ey = 92 * k; // центр знака
+  const R = 30 * k;
+  const diamond = (y) => `<path d="M${cx} ${(y - 2.2) * k} L${cx + 2.2 * k} ${y * k} L${cx} ${(y + 2.2) * k} L${cx - 2.2 * k} ${y * k} Z" fill="${c.gold}"/>`;
+  const rule = (y, half) => `<line x1="${cx - half * k}" y1="${y * k}" x2="${cx - 5 * k}" y2="${y * k}" stroke="${c.frame}" stroke-width="${0.5 * k}"/><line x1="${cx + 5 * k}" y1="${y * k}" x2="${cx + half * k}" y2="${y * k}" stroke="${c.frame}" stroke-width="${0.5 * k}"/>${diamond(y)}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}">
-<rect width="${w}" height="${h}" fill="#FFFFFF"/>
-<rect x="${8 * k}" y="${8 * k}" width="${w - 16 * k}" height="${h - 16 * k}" rx="${6 * k}" fill="none" stroke="#1A1A1A" stroke-width="${2.2 * k}"/>
-<g transform="translate(${w / 2 - 34 * k} ${48 * k}) scale(${k})" fill="none" stroke="#1A1A1A" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-<rect x="0" y="12" width="48" height="34" rx="6"/><path d="M48 22 L68 10 L68 48 L48 36 Z"/><circle cx="14" cy="29" r="5" fill="#B8860B" stroke="none"/>
+<rect width="${w}" height="${h}" fill="${c.bg}"/>
+<rect x="${9 * k}" y="${9 * k}" width="${w - 18 * k}" height="${h - 18 * k}" rx="${3 * k}" fill="none" stroke="${c.frame}" stroke-width="${1.1 * k}"/>
+<rect x="${12.5 * k}" y="${12.5 * k}" width="${w - 25 * k}" height="${h - 25 * k}" rx="${2 * k}" fill="none" stroke="${c.frame2}" stroke-width="${0.45 * k}"/>
+${t(40, "ВНИМАНИЕ", 6.2, { weight: 600, ls: 2.6, fill: c.gold })}
+<circle cx="${cx}" cy="${ey}" r="${R}" fill="${c.ring}" stroke="${c.frame}" stroke-width="${0.9 * k}"/>
+<circle cx="${cx}" cy="${ey}" r="${R - 3.2 * k}" fill="none" stroke="${c.frame2}" stroke-width="${0.4 * k}"/>
+<g transform="translate(${cx - 19 * k} ${ey - 13 * k}) scale(${k * 0.56})" fill="none" stroke="${c.ink}" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+<rect x="0" y="10" width="46" height="30" rx="6"/><path d="M46 19 L66 8 L66 42 L46 31 Z"/><circle cx="13" cy="25" r="5" fill="${c.gold}" stroke="none"/>
 </g>
-${t(130, "ВЕДЁТСЯ", 19, 700)}
-${t(151, "ВИДЕОКОНТРОЛЬ", 19, 700)}
-${t(170, "кассовых операций", 13, 400)}
-${t(196, "Съёмку ведёт заведение в целях безопасности", 7.5, 400, "#333333")}
-${t(205, "и контроля кассовых операций (152-ФЗ).", 7.5, 400, "#333333")}
-${t(214, "Распознавание лиц не используется.", 7.5, 400, "#333333")}
-${t(232, "По вопросам обработки персональных данных —", 6.8, 400, "#555555")}
-${t(241, "к администратору заведения.", 6.8, 400, "#555555")}
-${t(276, "ZalPOS · видео хранит заведение, не ZalPOS", 6, 400, "#888888")}
+${t(150, "Ведётся", 21, { serif: true, weight: 600 })}
+${t(170, "видеоконтроль", 21, { serif: true, weight: 600 })}
+${rule(181, 30)}
+${t(193, "КАССОВЫХ ОПЕРАЦИЙ", 6.4, { weight: 600, ls: 1.6, fill: c.muted })}
+${t(216, "Съёмку ведёт заведение в целях безопасности", 6.6, { fill: c.muted })}
+${t(225, "и контроля кассовых операций (152-ФЗ).", 6.6, { fill: c.muted })}
+${t(234, "Распознавание лиц не используется.", 6.6, { fill: c.muted })}
+${t(250, "По вопросам обработки персональных данных —", 5.8, { fill: c.soft })}
+${t(258, "к администратору заведения.", 5.8, { fill: c.soft })}
+${t(277, "ZalPOS · видео хранит заведение", 5, { ls: 0.6, fill: c.soft })}
 </svg>`;
 }
 
-function signHtml() {
+function signHtml(theme = "light") {
+  const dark = theme === "dark";
+  const q = (size) => `sign.svg?size=${size}${dark ? "&amp;theme=dark" : ""}`;
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Табличка для кассы — ZalPOS</title>
+<title>Табличка «Ведётся видеоконтроль» — ZalPOS</title>
 <style>
-body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#F4F1EA;color:#1A1A1A}
-.bar{max-width:820px;margin:0 auto;padding:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.bar a{display:inline-block;padding:12px 16px;border-radius:10px;background:#1A1A1A;color:#E8C76A;text-decoration:none;font-weight:700;min-height:20px}
-.bar a.alt{background:#fff;color:#1A1A1A;border:1px solid #ccc}
-.bar p{flex-basis:100%;margin:4px 0 0;font-size:14px;color:#555}
-.sheet{max-width:820px;margin:0 auto 24px;padding:0 16px}.sheet img{width:100%;height:auto;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.12)}
-@media print{.bar{display:none}.sheet{padding:0;max-width:none}.sheet img{box-shadow:none}@page{size:A4;margin:0}}
+:root{color-scheme:light dark}
+body{margin:0;font-family:Onest,'Segoe UI',Roboto,Arial,sans-serif;background:#EFEAE0;color:#1C1916}
+.bar{max-width:860px;margin:0 auto;padding:18px 16px 10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.bar h1{flex-basis:100%;margin:0 0 4px;font:600 26px/1.15 'Cormorant Garamond',Georgia,serif}
+.bar a{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:999px;background:#1C1916;color:#E9D7A8;text-decoration:none;font-weight:600;font-size:15px}
+.bar a.alt{background:transparent;color:#1C1916;border:1px solid #B9A98A}
+.bar a.on{box-shadow:0 0 0 2px #A8813A inset}
+.bar p{flex-basis:100%;margin:6px 0 0;font-size:14px;line-height:1.45;color:#5C544A}
+.sheet{max-width:860px;margin:6px auto 28px;padding:0 16px}.sheet img{display:block;width:100%;height:auto;border-radius:6px;box-shadow:0 18px 40px rgba(28,25,22,.18)}
+@media print{body{background:#fff}.bar{display:none}.sheet{padding:0;margin:0;max-width:none}.sheet img{box-shadow:none;border-radius:0}@page{size:A4;margin:0}}
 </style></head><body>
-<div class="bar"><a href="sign.svg?size=a4" download="tablichka-videokontrol-a4.svg">Скачать SVG (A4)</a><a class="alt" href="sign.svg?size=a5" download="tablichka-videokontrol-a5.svg">SVG (A5)</a>
-<p>PDF: откройте меню браузера → «Печать» → «Сохранить как PDF». Повесьте у кассы и у входа, если камеры снимают зал.</p></div>
-<div class="sheet"><img src="sign.svg?size=a4" alt="Табличка: ведётся видеоконтроль кассовых операций"></div>
+<div class="bar"><h1>Табличка «Ведётся видеоконтроль»</h1>
+<a class="alt${dark ? "" : " on"}" href="sign">Светлая</a><a class="alt${dark ? " on" : ""}" href="sign?theme=dark">Тёмная</a>
+<a href="${q("a4")}" download="tablichka-videokontrol-a4.svg">Скачать A4</a><a href="${q("a5")}" download="tablichka-videokontrol-a5.svg">Скачать A5</a>
+<p>PDF: меню браузера → «Печать» → «Сохранить как PDF». Повесьте у кассы и у входа, если камеры снимают зал. Светлая тратит меньше краски, тёмная — для рамки или акриловой подставки.</p></div>
+<div class="sheet"><img src="${q("a4")}" alt="Табличка: ведётся видеоконтроль кассовых операций"></div>
 </body></html>`;
 }
 
