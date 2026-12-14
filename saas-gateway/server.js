@@ -12227,7 +12227,8 @@ const server = http.createServer((req, res) => {
   if ((req.method === "GET" || req.method === "HEAD") && (urlPath === "/vision/sign" || urlPath === "/vision/sign.svg")) {
     const svg = urlPath.endsWith(".svg");
     const u = new URL(req.url, "http://x");
-    const body = Buffer.from(svg ? signSvg(u.searchParams.get("size") === "a5" ? "a5" : "a4") : signHtml(), "utf8");
+    const signTheme = u.searchParams.get("theme") === "dark" ? "dark" : "light";
+    const body = Buffer.from(svg ? signSvg(u.searchParams.get("size") === "a5" ? "a5" : "a4", signTheme) : signHtml(signTheme), "utf8");
     res.writeHead(200, {
       "Content-Type": svg ? "image/svg+xml; charset=utf-8" : "text/html; charset=utf-8",
       "Content-Length": body.length, "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff",
