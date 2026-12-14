@@ -907,6 +907,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   /// Предчек — счёт гостю до оплаты на чековом принтере кассы.
   Future<void> _printPrecheck(SessionModel session) async {
+    final me = _me ?? widget.employee;
+    if (!await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.precheck, employeeName: me.name)) return;
+    if (!mounted) return;
     final printer = activeReceiptPrinter;
     if (printer == null) {
       if (kSaasMode) {

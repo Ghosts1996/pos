@@ -60,3 +60,17 @@ assert.ok(con.includes("await import('./vendor/qr.js')"));
 assert.ok(con.includes('/brandingLogoFile?tenantId='));
 assert.ok(existsSync(join(here, '..', 'saas', 'console', 'vendor', 'qr.js'))); n++;
 console.log(`table-tents: ${n} проверок`);
+
+// Форматы табличек: листы считаются верно, у каждого формата изделия помещаются на лист.
+{
+  const { TENT_FORMATS, tentFormat, tentSheets } = await import('../saas/console/table-tents.js');
+  assert.equal(tentFormat('нет').id, 'tent-a4', 'неизвестный формат — домик A4');
+  assert.equal(tentSheets('a6', 9), 3, 'A6: 4 на листе');
+  assert.equal(tentSheets('sticker', 6), 1, 'наклейки: 6 на листе');
+  assert.equal(tentSheets('dl', 0), 0);
+  for (const f of TENT_FORMATS) {
+    const page = f.page || A4_MM;
+    assert.ok(f.cell.w * f.cols <= page.w && f.cell.h * f.rows <= page.h, `формат ${f.id} не помещается на лист`);
+  }
+  console.log(`table-tents: форматы — ${TENT_FORMATS.length}`);
+}

@@ -27,6 +27,11 @@ class StaffPerms {
   static const move = 'move';
   static const cash = 'cash';
   static const shift = 'shift';
+  static const precheck = 'precheck';
+  static const bookings = 'bookings';
+  static const reports = 'reports';
+  static const history = 'history';
+  static const stock = 'stock';
 
   /// Ключ → подпись (порядок — как в кабинете).
   static const labels = {
@@ -38,6 +43,11 @@ class StaffPerms {
     move: 'Пересаживать гостей',
     cash: 'Внесения и выплаты из кассы',
     shift: 'Закрывать смену (Z-отчёт)',
+    precheck: 'Печатать предчек',
+    bookings: 'Брони и лист ожидания',
+    reports: 'Смотреть X-отчёт и выручку',
+    history: 'Открывать историю чеков',
+    stock: 'Склад и инвентаризация',
   };
 
   static final Map<String, Map<String, bool>> _perms = {};

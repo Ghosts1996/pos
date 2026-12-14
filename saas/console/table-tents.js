@@ -250,6 +250,7 @@ function fitOrWrap(ctx, text, maxW, size, minSize, weight, family) {
 
 const TENT_FONT = '"Onest", "Inter", "Segoe UI", Roboto, Arial, sans-serif';
 export const TENT_HINT = 'Меню, заказ, вызов официанта и счёт — прямо в вашем телефоне';
+export const TENT_HINT_SHORT = 'Меню, заказ, официант и счёт — в телефоне';
 
 /**
  * Половина домика: x0,y0 — левый верх, w×h — размер (в пикселях холста).
@@ -435,6 +436,298 @@ export async function renderTentPage(o) {
   ctx.lineTo(W, half);
   ctx.stroke();
   const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.92));
+  if (!blob) throw new Error('Браузер не смог нарисовать страницу');
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+// ---------- Другие форматы: таблички в подставку, узкие, наклейки ----------
+
+/**
+ * Популярные форматы. page — лист печати (мм), cell — размер одного изделия,
+ * cols×rows — сколько на листе (сетка по центру листа, линии реза между ними).
+ * kind: tent — домик (две половины, верхняя перевёрнута), vertical — табличка,
+ * square — наклейка.
+ */
+export const TENT_FORMATS = [
+  { id: 'tent-a4', name: 'Домик A4', size: '210×148 мм', hint: 'Лист A4 складывается пополам — видно с двух сторон стола', kind: 'tent', cell: { w: 210, h: 297 }, cols: 1, rows: 1 },
+  { id: 'tent-a5', name: 'Мини-домик', size: '148×105 мм', hint: 'Маленький домик из половины листа — 2 на листе A4 (альбомный)', kind: 'tent', page: { w: 297, h: 210 }, cell: { w: 148, h: 210 }, cols: 2, rows: 1 },
+  { id: 'a5', name: 'Табличка A5', size: '148×210 мм', hint: 'Вертикальная, в акриловую подставку A5', kind: 'vertical', cell: { w: 148, h: 210 }, cols: 1, rows: 1 },
+  { id: 'a6', name: 'Табличка A6', size: '105×148 мм', hint: 'Маленькая подставка на стол — 4 на листе', kind: 'vertical', cell: { w: 105, h: 148 }, cols: 2, rows: 2 },
+  { id: 'dl', name: 'Узкая «евро»', size: '99×210 мм', hint: 'Узкая вертикальная подставка — 2 на листе', kind: 'vertical', cell: { w: 99, h: 210 }, cols: 2, rows: 1 },
+  { id: 'sticker', name: 'Наклейка', size: '90×90 мм', hint: 'На стол, стену или барную стойку — 6 на листе', kind: 'square', cell: { w: 90, h: 90 }, cols: 2, rows: 3 },
+];
+
+export function tentFormat(id) {
+  return TENT_FORMATS.find((f) => f.id === id) || TENT_FORMATS[0];
+}
+
+/** Сколько листов A4 выйдет на N столов. */
+export function tentSheets(formatId, tables) {
+  const f = tentFormat(formatId);
+  return Math.ceil(Math.max(0, tables) / (f.cols * f.rows));
+}
+
+/** Карточка: фон бренда, двойная тонкая рамка. u — масштаб (px на «единицу»). */
+function drawCard(ctx, x, y, w, h, th, u) {
+  const rad = Math.round(u * 0.06);
+  roundRect(ctx, x, y, w, h, rad);
+  ctx.fillStyle = th.bg;
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, Math.round(u * 0.005));
+  ctx.strokeStyle = th.frame;
+  ctx.stroke();
+  const m2 = Math.round(u * 0.024);
+  roundRect(ctx, x + m2, y + m2, w - m2 * 2, h - m2 * 2, Math.max(4, rad - m2));
+  ctx.lineWidth = Math.max(1, Math.round(u * 0.002));
+  ctx.strokeStyle = th.frame2;
+  ctx.stroke();
+  return rad;
+}
+
+/** QR на белой подложке с подписью под ним. size — сторона подложки. */
+function drawPlate(ctx, x, y, size, capH, qr, th, u, capText = 'Сканируйте камерой') {
+  const rad = Math.round(u * 0.045);
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.12)';
+  ctx.shadowBlur = Math.round(u * 0.025);
+  ctx.shadowOffsetY = Math.round(u * 0.006);
+  roundRect(ctx, x, y, size, size + capH, rad);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.restore();
+  roundRect(ctx, x, y, size, size + capH, rad);
+  ctx.lineWidth = Math.max(1, Math.round(u * 0.003));
+  ctx.strokeStyle = th.plateLine;
+  ctx.stroke();
+  const n = qr.length;
+  const cell = Math.floor(size / (n + 6));
+  const q = cell * n;
+  const ox = x + Math.round((size - q) / 2);
+  const oy = y + Math.round((size - q) / 2);
+  ctx.fillStyle = '#000000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr[r][c]) ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell);
+  if (capH > 0) {
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = th.plateInk || inkColor(th.accent);
+    fitText(ctx, capText, size * 0.86, Math.round(capH * 0.5), 700, TENT_FONT);
+    ctx.fillText(capText, x + size / 2, y + size + capH * 0.38);
+    ctx.textAlign = 'left';
+  }
+}
+
+/** Логотип в круге с кольцом цвета бренда (квадратный) или как есть (широкий). */
+function drawLogoAt(ctx, logo, cx, y, d, th, u) {
+  const ratio = logo.width / logo.height;
+  if (ratio > 0.8 && ratio < 1.25) {
+    const r = d / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, y + r, r, 0, Math.PI * 2);
+    ctx.clip();
+    const k = Math.max(d / logo.width, d / logo.height);
+    ctx.drawImage(logo, cx - (logo.width * k) / 2, y + r - (logo.height * k) / 2, logo.width * k, logo.height * k);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(cx, y + r, r + Math.max(2, u * 0.006), 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(2, Math.round(u * 0.005));
+    ctx.strokeStyle = th.frame;
+    ctx.stroke();
+    return d;
+  }
+  const lw = Math.min(d * 2.6, Math.round(ratio * d * 0.7));
+  const lh = Math.round(lw / ratio);
+  ctx.drawImage(logo, cx - lw / 2, y, lw, lh);
+  return lh;
+}
+
+/** Вертикальная табличка: всё по центру — логотип, название, «Стол N», QR, подсказка. */
+function drawVertical(ctx, { x0, y0, w, h, venue, title, qr, logo, theme }) {
+  const th = theme || tentTheme({});
+  const f = TENT_FONT;
+  const u = w; // масштаб — ширина таблички
+  const m = Math.round(u * 0.05);
+  const cx = x0 + m, cy = y0 + m, cw = w - m * 2, ch = h - m * 2;
+  drawCard(ctx, cx, cy, cw, ch, th, u);
+  const pad = Math.round(u * 0.08);
+  const innerW = cw - pad * 2;
+  const mid = cx + cw / 2;
+  const narrow = h / w > 1.8; // «евро» — узкая и высокая
+  // Меряем блоки.
+  const up = String(venue || '').toUpperCase();
+  ctx.letterSpacing = `${Math.round(u * 0.008)}px`;
+  const hasLogo = !!(logo && logo.width);
+  const inline = hasLogo && !narrow; // широкая табличка: логотип в строку с названием — QR крупнее
+  const inD = inline ? Math.round(u * 0.11) : 0;
+  const inGap = inline ? Math.round(u * 0.03) : 0;
+  const vn = fitOrWrap(ctx, up, innerW - inD - inGap, Math.round(u * 0.058), Math.round(u * 0.042), 700, f);
+  ctx.letterSpacing = '0px';
+  const vlh = Math.round(vn.size * 1.3);
+  const tt = fitOrWrap(ctx, title, innerW, Math.round(u * (narrow ? 0.17 : 0.14)), Math.round(u * 0.1), 800, f);
+  const tlh = Math.round(tt.size * 1.08);
+  const hs = Math.round(u * 0.042);
+  ctx.font = `500 ${hs}px ${f}`;
+  // Подсказка есть всегда; на маленькой табличке — короче, а QR чуть меньше.
+  let hint = wrapLines(ctx, TENT_HINT, innerW * 0.94);
+  const hlh = Math.round(hs * 1.35);
+  const logoD = hasLogo && narrow ? Math.round(u * 0.2) : 0;
+  const gap = Math.round(u * 0.045);
+  const capH = Math.round(u * 0.085);
+  const headH = Math.max(inD, vn.lines.length * vlh);
+  const fixedBase = (logoD ? logoD + gap : 0) + headH + gap * 0.7 + Math.round(u * 0.008) + gap
+    + tt.lines.length * tlh + gap * 1.2 + capH + gap;
+  const want = Math.round(innerW * (narrow ? 0.9 : 0.78));
+  if (ch - pad * 2 - fixedBase - hint.length * hlh < innerW * 0.6) hint = wrapLines(ctx, TENT_HINT_SHORT, innerW * 0.94);
+  const fixed = fixedBase + hint.length * hlh;
+  const plate = Math.max(Math.round(u * 0.36), Math.min(want, ch - pad * 2 - fixed));
+  const total = fixed + plate;
+  let y = cy + Math.max(pad, Math.round((ch - total) / 2));
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  if (logoD) { drawLogoAt(ctx, logo, mid, y, logoD, th, u); y += logoD + gap; }
+  ctx.font = `700 ${vn.size}px ${f}`;
+  ctx.letterSpacing = `${Math.round(u * 0.008)}px`;
+  if (inline) {
+    // Логотип и название — одной группой по центру.
+    const textW = Math.max(...vn.lines.map((ln) => ctx.measureText(ln).width));
+    const gx = mid - (inD + inGap + textW) / 2;
+    ctx.letterSpacing = '0px';
+    drawLogoAt(ctx, logo, gx + inD / 2, y + (headH - inD) / 2, inD, th, u);
+    ctx.letterSpacing = `${Math.round(u * 0.008)}px`;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = th.accent;
+    const ty = y + (headH - vn.lines.length * vlh) / 2;
+    vn.lines.forEach((ln, i) => ctx.fillText(ln, gx + inD + inGap, ty + i * vlh + vlh / 2));
+    ctx.textAlign = 'center';
+  } else {
+    ctx.fillStyle = th.accent;
+    vn.lines.forEach((ln, i) => ctx.fillText(ln, mid, y + i * vlh + vlh / 2));
+  }
+  ctx.letterSpacing = '0px';
+  y += headH + gap * 0.7;
+  ctx.fillStyle = th.accent;
+  ctx.fillRect(mid - Math.round(u * 0.08), y, Math.round(u * 0.16), Math.max(3, Math.round(u * 0.008)));
+  y += Math.round(u * 0.008) + gap;
+  ctx.fillStyle = th.text;
+  ctx.font = `800 ${tt.size}px ${f}`;
+  tt.lines.forEach((ln, i) => ctx.fillText(ln, mid, y + i * tlh + tlh / 2));
+  y += tt.lines.length * tlh + gap * 1.2;
+  drawPlate(ctx, Math.round(mid - plate / 2), Math.round(y), plate, capH, qr, th, u);
+  y += plate + capH + gap;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = th.muted;
+  ctx.font = `500 ${hs}px ${f}`;
+  hint.forEach((ln, i) => ctx.fillText(ln, mid, y + i * hlh + hlh / 2));
+  ctx.textAlign = 'left';
+}
+
+/** Наклейка: название сверху, крупный QR, «Стол N» снизу. */
+function drawSquare(ctx, { x0, y0, w, h, venue, title, qr, theme }) {
+  const th = theme || tentTheme({});
+  const f = TENT_FONT;
+  const u = w;
+  const m = Math.round(u * 0.05);
+  const cx = x0 + m, cy = y0 + m, cw = w - m * 2, ch = h - m * 2;
+  drawCard(ctx, cx, cy, cw, ch, th, u);
+  const mid = cx + cw / 2;
+  const pad = Math.round(u * 0.07);
+  const up = String(venue || '').toUpperCase();
+  ctx.letterSpacing = `${Math.round(u * 0.007)}px`;
+  const vs = fitText(ctx, up, cw - pad * 2, Math.round(u * 0.055), 700, f);
+  ctx.letterSpacing = '0px';
+  const ts = fitText(ctx, title, cw - pad * 2, Math.round(u * 0.08), 800, f);
+  const hs = fitText(ctx, TENT_HINT_SHORT, cw - pad * 2, Math.round(u * 0.036), 500, f);
+  const plate = Math.round(ch - pad * 2 - vs * 1.4 - ts * 1.25 - hs * 1.5 - u * 0.04);
+  let y = cy + pad;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = th.accent;
+  ctx.font = `700 ${vs}px ${f}`;
+  ctx.letterSpacing = `${Math.round(u * 0.007)}px`;
+  ctx.fillText(up, mid, y + vs * 0.6);
+  ctx.letterSpacing = '0px';
+  y += vs * 1.4 + u * 0.02;
+  drawPlate(ctx, Math.round(mid - plate / 2), Math.round(y), plate, 0, qr, th, u);
+  y += plate + u * 0.02;
+  ctx.fillStyle = th.text;
+  ctx.font = `800 ${ts}px ${f}`;
+  ctx.fillText(title, mid, y + ts * 0.62);
+  y += ts * 1.25;
+  ctx.fillStyle = th.muted;
+  ctx.font = `500 ${hs}px ${f}`;
+  ctx.fillText(TENT_HINT_SHORT, mid, y + hs * 0.6);
+  ctx.textAlign = 'left';
+}
+
+/** Мини-домик (и домик): ячейка с двумя половинами, верхняя перевёрнута, сгиб пунктиром. */
+function drawTentCell(ctx, x0, y0, w, h, opts, dpi) {
+  const half = Math.round(h / 2);
+  drawHalf(ctx, { ...opts, x0, y0: y0 + half, w, h: h - half });
+  ctx.save();
+  ctx.translate(x0 + w, y0 + half);
+  ctx.rotate(Math.PI);
+  drawHalf(ctx, { ...opts, x0: 0, y0: 0, w, h: half });
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = '#D6D6D6';
+  ctx.lineWidth = Math.max(1, Math.round(dpi / 100));
+  ctx.setLineDash([Math.round(dpi / 10), Math.round(dpi / 12)]);
+  ctx.beginPath();
+  ctx.moveTo(x0, y0 + half);
+  ctx.lineTo(x0 + w, y0 + half);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Лист A4 в выбранном формате: items — до cols×rows столов
+ * [{ title, qr }], общие venue/logo/theme. Возвращает JPEG-байты.
+ */
+export async function renderFormatSheet({ format, items, venue, logo, theme, dpi = 200 }) {
+  const fmt = tentFormat(format);
+  const px = (mm) => Math.round((mm / 25.4) * dpi);
+  const page = fmt.page || A4_MM;
+  const W = px(page.w), H = px(page.h);
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, W, H);
+  const cw = px(fmt.cell.w), chh = px(fmt.cell.h);
+  const gx = Math.round((W - cw * fmt.cols) / 2);
+  const gy = Math.round((H - chh * fmt.rows) / 2);
+  const th = theme || tentTheme({});
+  items.slice(0, fmt.cols * fmt.rows).forEach((it, i) => {
+    const x0 = gx + (i % fmt.cols) * cw;
+    const y0 = gy + Math.floor(i / fmt.cols) * chh;
+    const o = { x0, y0, w: cw, h: chh, venue, title: tentTitle(it.name), qr: it.qr, logo, theme: th };
+    if (fmt.kind === 'tent') drawTentCell(ctx, x0, y0, cw, chh, o, dpi);
+    else if (fmt.kind === 'square') drawSquare(ctx, o);
+    else drawVertical(ctx, o);
+  });
+  // Линии реза — тонкие серые по границам изделий (кроме домика A4 — он на весь лист).
+  if (fmt.cols * fmt.rows > 1 || fmt.cell.w < page.w || fmt.cell.h < page.h) {
+    ctx.save();
+    ctx.strokeStyle = '#C8C8C8';
+    ctx.lineWidth = Math.max(1, Math.round(dpi / 150));
+    const tick = px(5);
+    const xs = Array.from({ length: fmt.cols + 1 }, (_, i) => gx + i * cw);
+    const ys = Array.from({ length: fmt.rows + 1 }, (_, i) => gy + i * chh);
+    ctx.beginPath();
+    for (const x of xs) {
+      ctx.moveTo(x, Math.max(0, gy - tick)); ctx.lineTo(x, gy - px(1));
+      ctx.moveTo(x, gy + chh * fmt.rows + px(1)); ctx.lineTo(x, Math.min(H, gy + chh * fmt.rows + tick));
+    }
+    for (const y of ys) {
+      ctx.moveTo(Math.max(0, gx - tick), y); ctx.lineTo(gx - px(1), y);
+      ctx.moveTo(gx + cw * fmt.cols + px(1), y); ctx.lineTo(Math.min(W, gx + cw * fmt.cols + tick), y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
   if (!blob) throw new Error('Браузер не смог нарисовать страницу');
   return new Uint8Array(await blob.arrayBuffer());
 }
