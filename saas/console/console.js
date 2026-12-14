@@ -3725,7 +3725,7 @@ function fmtDateTime(ts) {
 
 // Как GRACE_PERIOD_DAYS в saas-gateway и gracePeriodDays в
 // lib/models/tenant_models.dart — менять вместе.
-const GRACE_PERIOD_DAYS = 10;
+const GRACE_PERIOD_DAYS = 14;
 
 /// «1 день», «2 дня», «5 дней».
 /** «1 касса», «2 кассы», «5 касс». */
@@ -5597,6 +5597,30 @@ function centerSwipeCard(box, card) {
 // (меню гостя: «+» → «− 1 +», итог в кнопке «Перейти к чеку», вызовы,
 // трекер заказа) и «Прибыль и склад». Телефон владельца и подсказки — только
 // у кассы.
+// «Нам доверяют»: заведения, которые сами разрешили показ (кабинет · «Брендинг»,
+// оферта п. 7.13). Список отдаёт сервер (saas-gateway/showcase.js); пока их
+// меньше трёх — блок скрыт, чтобы не выглядеть пусто.
+const LANDING_TRUST_MIN = 3;
+async function loadLandingTrust() {
+  let venues = [];
+  try {
+    const r = await netFetch(`${SAAS_GATEWAY_URL}/publicShowcase`, {}, 15000);
+    if (!r.ok) return;
+    venues = ((await r.json()) || {}).venues || [];
+  } catch (_) { return; }
+  const sec = $('landing-trust');
+  const grid = $('landing-trust-grid');
+  if (!sec || !grid || venues.length < LANDING_TRUST_MIN) return;
+  grid.innerHTML = venues.map((v) => {
+    const letter = esc(String(v.name || '?').trim().charAt(0).toUpperCase() || '?');
+    const logo = v.logo && /^https:\/\//.test(v.logo)
+      ? `<span class="sc-show-logo"><img src="${esc(v.logo)}" alt="" loading="lazy" data-mono="${letter}"></span>`
+      : `<span class="sc-show-logo mono" aria-hidden="true">${letter}</span>`;
+    return `<div class="l-trust-item${v.review ? ' has-review' : ''}">${logo}<span class="l-trust-name">${esc(v.name)}</span>${v.city ? `<span class="l-trust-city">${esc(v.city)}</span>` : ''}${v.review ? `<q class="l-trust-review">${esc(v.review)}</q>` : ''}</div>`;
+  }).join('');
+  sec.hidden = false;
+}
+
 function bindHeroTabs() {
   const stage = document.querySelector('#screen .hero-stage');
   if (!stage || stage.dataset.tabsBound) return;
@@ -6067,6 +6091,16 @@ function screenLanding() {
       </div>
     </section>
 
+    <section class="landing-section" id="landing-trust" hidden>
+      <div class="landing-inner">
+        <div class="l-head l-head-row">
+          <h2 class="landing-h2">Нам доверяют</h2>
+          <p class="landing-h2-sub">Заведения, которые работают на&nbsp;ZalPOS и&nbsp;сами разрешили рассказать об&nbsp;этом.</p>
+        </div>
+        <div class="l-trust-grid" id="landing-trust-grid"></div>
+      </div>
+    </section>
+
     <section class="landing-section l-dark" id="landing-start">
       <div class="landing-inner">
         <div class="l-head l-head-row">
@@ -6337,6 +6371,7 @@ function screenLanding() {
   if ($('f-landing-hero-demo')) $('f-landing-hero-demo').onclick = () => $('landing-showcase')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   bindHeroPos();
   bindHeroTabs();
+  loadLandingTrust();
   bindFeatureTabs();
   document.querySelectorAll('#screen .rh-card[data-scroll]').forEach((el) => {
     el.onclick = () => document.getElementById(el.dataset.scroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -6741,8 +6776,11 @@ function applyLegalMode(status) {
     const ed13 = new Date('2026-12-05T00:00:00+03:00');
     // № 14 (11 декабря 2026 г.) — дилеры: данные дилеров (реквизиты, счета, баланс), что дилер видит о заведении; оферта п. 7.12 (оплата через дилера).
     const ed14 = new Date('2026-12-11T00:00:00+03:00');
-    const num = Date.now() >= ed14.getTime() ? 14 : Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
-    const top = num >= 14 ? ed14 : num >= 12 ? ed12 : base;
+    // № 15 (14 декабря 2026 г.) — данные хранятся 14 дней после окончания подписки (было 10);
+    // оферта п. 7.13 — «Нам доверяют» на сайте по согласию Заказчика.
+    const ed15 = new Date('2026-12-14T00:00:00+03:00');
+    const num = Date.now() >= ed15.getTime() ? 15 : Date.now() >= ed14.getTime() ? 14 : Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
+    const top = num >= 15 ? ed15 : num >= 14 ? ed14 : num >= 12 ? ed12 : base;
     const from = since > top ? since : top;
     LEGAL_EDITION = `Редакция № ${num} от ${from.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}`;
   }
@@ -6793,7 +6831,7 @@ function screenLegalOffer() {
         'Индивидуальные предприниматели и юридические лица оплачивают по счёту, выставленному в личном кабинете, переводом с расчётного счёта; через платёжный сервис принимаются только платежи физических лиц. Оплата по счёту — авансовая; доступ продлевается после поступления денежных средств на расчётный счёт Исполнителя (обычно 1–3 рабочих дня). Счёт действителен 10 банковских дней.',
         '<span class="legal-receipt">Чек об оплате направляется в электронной форме на email Заказчика в порядке, установленном законодательством РФ.</span> При оплате картой или через СБП чек подтверждает оплату и предоставление доступа, акты не составляются. При оплате по счёту после поступления денежных средств Исполнитель формирует в личном кабинете акт о предоставлении права использования за оплаченный период; акт можно распечатать и подписать со стороны Заказчика. Если Заказчик в течение 5 рабочих дней со дня формирования акта не направил мотивированных возражений, право использования считается предоставленным надлежащим образом, а акт — принятым.',
         'Автопродление включается только отдельной отметкой Заказчика перед оплатой. При включённом автопродлении Заказчик поручает списывать оплату очередного периода по действующей цене Тарифа с карты, которой произведена оплата; автопродление отключается в личном кабинете в любой момент. Не позднее чем за 3 дня до каждого автоматического списания Исполнитель направляет на email Заказчика уведомление о сумме и дате списания со ссылкой, где отключить автопродление; без такого уведомления списание не производится. После отключения автопродления списания не производятся. Исполнитель вправе изменять стоимость Тарифов, уведомив Заказчика не менее чем за 30 дней; изменение не распространяется на оплаченный период.',
-        'При неоплате очередного периода доступ ко всем приложениям Заведения приостанавливается; данные сохраняются 10 календарных дней, после чего могут быть удалены безвозвратно.',
+        'При неоплате очередного периода доступ ко всем приложениям Заведения приостанавливается; данные сохраняются 14 календарных дней, после чего могут быть удалены безвозвратно.',
       ])}
     </div>
     <div class="card">
@@ -6822,6 +6860,7 @@ function screenLegalOffer() {
         '<b>7.10. Видеоконтроль кассы (ZalPOS Vision AI).</b> Модуль видеоконтроля — программная интеграция, которая передаёт только текстовые метаданные кассовых операций и событий (вид события, время, сумма, номер чека, условный номер сотрудника и кассы) и формирует ссылки на запись в облаке видеонаблюдения или видеорегистраторе Заказчика. Исполнитель не осуществляет сбор, запись, хранение, просмотр, обработку или передачу видеоизображений, кадров, аудиозаписей и биометрических персональных данных; видеопоток идёт от камер Заказчика к Заказчику, минуя серверы Исполнителя. Видеосъёмку ведёт Заказчик своими средствами; оператором персональных данных, содержащихся в видеозаписях, является Заказчик, и именно Заказчик обязан при необходимости уведомить Роскомнадзор об обработке персональных данных (в том числе указать цель видеонаблюдения), разместить уведомления о видеонаблюдении, ознакомить работников под подпись (ст. 74 ТК РФ) и не использовать распознавание лиц без оснований, предусмотренных ст. 11 Федерального закона № 152-ФЗ. Подключая камеры, Заказчик отмечает это в интерфейсе; Платформа сохраняет дату и время отметки, IP-адрес и учётную запись. Ключи доступа к облакам видеонаблюдения хранятся в Платформе в зашифрованном виде и показываются только в замаскированном виде. Оценка риска событий — подсказка для проверки записи, а не вывод о виновности работника; решения принимает Заказчик.',
         '<b>7.11. Бухгалтерия, коннекторы, телефония.</b> Модули «Бухгалтерия», «Коннекторы», вебхуки, открытый API и телефонию Заказчик включает сам. «Бухгалтерия» — управленческий учёт по данным Платформы (проводки, оборотно-сальдовая ведомость, баланс, прибыли и убытки, движение денег); он не заменяет бухгалтерскую (финансовую) и налоговую отчётность, за которую отвечает Заказчик, а оценка налога в нём носит справочный характер. Подключая внешнюю систему (гостиничную, контроля доступа, бюджетирования, учёта, CRM, платформу интеграций), Заказчик поручает Исполнителю передавать в неё выбранные Заказчиком сведения и принимать из неё данные; договор с владельцем системы, законность обработки в ней данных работников Заказчика (в том числе уведомление работников о контроле доступа) и правильность принятых данных — на Заказчике. Имена, телефоны и адреса Гостей в коннекторы не передаются. Исполнитель не отвечает за работу внешних систем и за изменения их программных интерфейсов; ключи доступа к ним хранятся в зашифрованном виде.',
         '<b>7.12. Оплата через дилера.</b> Заказчик может получить право использования Платформы через дилера ZalPOS — индивидуального предпринимателя или организацию, которым Исполнитель по отдельному договору предоставил право выдавать сублицензии (ст. 1238 ГК РФ). В этом случае стоимость, порядок оплаты, возврат денежных средств и документы об оплате определяются договором Заказчика с дилером, оплату периодов доступа Исполнителю вносит дилер, а в личном кабинете Заказчика указывается, что подписку оплачивает дилер; оплатить такую подписку напрямую Исполнителю нельзя, пока Заказчик не переведён на прямую оплату. Объём прав, правила использования Платформы, обработка персональных данных и остальные условия настоящей Оферты действуют для Заказчика в полном объёме. Дилер не является представителем или агентом Исполнителя, не вправе изменять условия Оферты и обещать функции, которых нет на Платформе; Исполнитель не отвечает по обязательствам дилера перед Заказчиком. Дилер видит в своём кабинете только название заведения Заказчика, тариф и сроки оплаченного доступа — без персональных данных Заказчика, его работников и Гостей. Заказчик в любой момент может перейти на прямую оплату, обратившись в поддержку: оплаченный дилером срок сохраняется.',
+        '<b>7.13. Упоминание Заказчика на сайте («Нам доверяют»).</b> По собственному желанию Заказчик может разрешить Исполнителю безвозмездно указывать на сайте zalpos.ru и в материалах о Платформе, что Заказчик пользуется Платформой, — с наименованием заведения (сети), его логотипом и городом (простая неисключительная лицензия, ст. 1235, 1286 ГК РФ). Разрешение даётся отметкой в личном кабинете (раздел «Брендинг»), по умолчанию не дано и на стоимость и работу Платформы не влияет. Отметка в личном кабинете — письменная форма разрешения (п. 2 ст. 434 ГК РФ); Исполнитель хранит дату, время, учётную запись и IP-адрес отметки. Разрешение действует в течение срока доступа к Платформе и 14 календарных дней после его окончания, после чего упоминание снимается автоматически. В течение срока доступа отменить отметку в личном кабинете нельзя: Заказчик вправе отозвать разрешение письменным заявлением в поддержку, и Исполнитель удаляет упоминание в течение 30 календарных дней со дня получения заявления. Исполнитель не указывает фамилию, имя и отчество индивидуального предпринимателя и иные персональные данные, а также наименования, которые не могут использоваться в рекламе по закону; Исполнитель вправе не показывать любое упоминание без объяснения причин. Заказчик гарантирует, что вправе разрешить использование наименования и логотипа.',
         'Обработка персональных данных самого Заказчика и его представителей осуществляется по Политике обработки персональных данных, опубликованной на сайте.',
       ])}
       ${legalSection('8. Интеллектуальная собственность и данные Заказчика', [
@@ -6996,7 +7035,7 @@ function screenLegalPrivacy() {
         'Тревоги со ссылками на запись Платформа отправляет только в личный кабинет, мессенджер MAX и на адрес электронной почты, указанный заведением. В иностранный мессенджер уходит только обезличенная сводка без ссылок на видео, названий камер и времени записи. События хранятся до 180 дней, служебные титры чеков — 7 дней.',
       ])}
       ${legalSection('7. Сроки обработки и хранения', [
-        'Данные обрабатываются в течение срока действия договора с заведением и 10 календарных дней после его прекращения, после чего уничтожаются, если более длительный срок не требуется по закону. Данные, обработка которых прекращена по требованию субъекта, уничтожаются в течение 10 рабочих дней.',
+        'Данные обрабатываются в течение срока действия договора с заведением и 14 календарных дней после его прекращения, после чего уничтожаются, если более длительный срок не требуется по закону. Данные, обработка которых прекращена по требованию субъекта, уничтожаются в течение 10 рабочих дней.',
         'Отдельные сроки: записи о входящих звонках — 2 суток; события видеоконтроля — до 180 дней, служебные титры чеков — 7 дней; проходы систем контроля доступа — 180 дней; журнал действий кассы, сведения о сменах, оплатах и бонусах — в течение срока действия договора с заведением.',
       ])}
     </div>
@@ -7789,13 +7828,13 @@ function rememberSupportConsent() {
 
 const FAQ_ITEMS = [
   { q: 'Что входит в пробный период?', a: 'Все функции выбранного тарифа. Оплата не запрашивается, пока пробный период не закончится, банковская карта не нужна. Срок указан в карточке тарифа. В пробный период тариф можно бесплатно поменять в разделе «Оплата», например чтобы попробовать тариф с большим числом устройств.' },
-  { q: 'Что будет, если не оплатить вовремя?', a: 'Касса и приложение на всех устройствах заведения блокируются сразу после окончания оплаченного периода. Данные при этом хранятся ещё 10 дней: оплатите за это время, и всё вернётся как было. Потом данные удаляются безвозвратно.' },
+  { q: 'Что будет, если не оплатить вовремя?', a: 'Касса и приложение на всех устройствах заведения блокируются сразу после окончания оплаченного периода. Данные при этом хранятся ещё 14 дней: оплатите за это время, и всё вернётся как было. Потом данные удаляются безвозвратно.' },
   { q: 'Как подключить планшет на кассе?', a: 'В кабинете откройте «Устройства» и нажмите «Собрать APK». Через несколько минут появится касса, собранная именно для вашего заведения. Скачайте её на планшет и откройте: она подключится сама, коды вводить не нужно. Если вы ставили общую демо-кассу, нажмите в ней «Присоединить планшет к заведению» и введите код заведения и код приглашения из того же раздела.' },
   { q: 'Можно ли сменить тариф позже?', a: 'Да, в кабинете в разделе «Тарифы», без обращения в поддержку. В пробный период — бесплатно и сразу. После оплаты новый тариф начнёт действовать сразу после его оплаты, а оставшиеся оплаченные дни не сгорят: они пересчитаются по цене нового тарифа и добавятся к сроку.' },
   { q: 'Есть ли фискализация чеков (54-ФЗ)?', a: 'Да. Касса отправляет чек с позициями, ставками НДС и способами оплаты в ваш регистратор в заведении (АТОЛ; ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор — через kkmserver) или в облачную кассу (АТОЛ Онлайн, OrangeData, CloudKassir, Кабинет Дримкас). Саму ККТ с фискальным накопителем, договор с ОФД и регистрацию в ФНС оформляете вы: система к ним подключается, но не заменяет их. Карты у стойки принимаются через терминал любого банка: Сбер, ВТБ, Альфа-Банк, Т-Банк, Газпромбанк, ПСБ, Райффайзенбанк, Совкомбанк и ещё два десятка. Если Windows-касса подключена к терминалу кабелем, сумма уходит на него сама через программу банка (UPOS у Сбера, ARCUS 2 и другие). Нет терминала? Касса покажет QR СБП на экране. Онлайн-оплата из приложения идёт через интернет-эквайринг вашего банка. Всё настраивается в разделе «Интеграции» на кассе.' },
   { q: 'Где хранятся данные заведения?', a: 'На наших серверах в России: имена, телефоны и адреса гостей, имена сотрудников, а также меню, чеки, смены и склад. Данные гостей и сотрудников за границу не уходят, поэтому из-за ZalPOS подавать что-то в Роскомнадзор вам не нужно. Резервная копия делается каждый час и хранится в зашифрованном виде в другом городе России. Другие заведения платформы ваших данных не видят: это закреплено правилами доступа и проверено автотестами.' },
   { q: 'Сколько сотрудников и устройств можно подключить?', a: 'Сотрудников — сколько угодно на любом тарифе. Число устройств с кассой (планшетов, телефонов, компьютеров) указано в карточке тарифа, отдельно за устройство платить не нужно. На устройстве сверх лимита касса не откроется: удалите неиспользуемое в кабинете на вкладке «Устройства» (удалённое можно восстановить 30 дней) или перейдите на тариф с большим числом устройств. Обновление или переустановка кассы на том же планшете нового места не занимает: это то же устройство. Онлайн-касса (ККТ) для фискальных чеков покупается отдельно у её поставщика.' },
-  { q: 'Что будет с данными, если я перестану пользоваться?', a: 'После отмены подписки данные хранятся 10 дней (грейс-период), затем удаляются безвозвратно. Копию заведения можно скачать самостоятельно: Кабинет · Настройки → «Скачать бэкап». В файле будут меню, зал, чеки, смены, склад и бонусы. Очень большое заведение выгрузим по запросу в поддержку.' },
+  { q: 'Что будет с данными, если я перестану пользоваться?', a: 'После отмены подписки данные хранятся 14 дней (грейс-период), затем удаляются безвозвратно. Копию заведения можно скачать самостоятельно: Кабинет · Настройки → «Скачать бэкап». В файле будут меню, зал, чеки, смены, склад и бонусы. Очень большое заведение выгрузим по запросу в поддержку.' },
   { q: 'Можно ли принимать доставку через своё приложение?', a: 'Да. Включите «Заказы с собой и доставка», и в меню приложения гостя появится кнопка «Доставка или с собой». Заказ приходит на кассу с именем и телефоном гостя: вы перезваниваете, подтверждаете, и позиции встают в чек. Алкоголь и товары с запретом дистанционной продажи (18+) в такой заказ не попадают. Процент с заказов мы не берём.' },
   { q: 'Куда приходят деньги, когда гость платит из приложения?', a: 'Сразу на расчётный счёт заведения, через ваш интернет-эквайринг: Т-Банк, Сбербанк, Альфа-Банк, ВТБ, МТС Банк, Райффайзенбанк (СБП), Робокассу или другой банк на шлюзе RBS. ZalPOS деньги не принимает и не хранит. Комиссию берёт банк по вашему договору, возвраты делаются в его личном кабинете. Чек по 54-ФЗ пробивает ваша онлайн-касса.' },
   { q: 'Откуда фото блюд в демо-заведении?', a: 'Это фото со свободных фотостоков, просто для примера. В вашем заведении будут ваше меню и ваши фото. Авторы и лицензии указаны на отдельной странице.', link: { href: '#/demo-photos', text: 'Авторы фото →' } },
@@ -9265,6 +9304,7 @@ function watchDashboardData(tenantId) {
       ${bookingLinkCardHtml(tenant, tenantId, buttonColor)}
       ${orderLinkCardHtml(tenant, tenantId, buttonColor, venueProfile)}
       ${bookingPrepayCardHtml(venueProfile, canManage)}
+      ${showcaseCardHtml()}
     `;
 
     const teamHtml = () => `
@@ -10204,6 +10244,7 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'branding') bindBookingLinkCard(tenant, tenantId, buttonColor);
     if (activeTab === 'branding') bindOrderLinkCard(tenant, tenantId, buttonColor);
     if (activeTab === 'branding') bindBookingPrepayCard(tenantId);
+    if (activeTab === 'branding') bindShowcaseCard(tenantId);
     if (activeTab === 'team') bindStaffSchedule(tenantId, employees || [], canManage, (e) => empName(e) || (rfMode() ? '…' : ''));
     if (activeTab === 'team' && $('f-af-box')) bindAntifraudBox(tenantId, draw);
     if (activeTab === 'team' && $('f-vf-box')) bindVisionFeed(tenantId, draw);
@@ -13999,6 +14040,165 @@ function updateBrandPreview() {
 const PARTNER_REF_KEY = 'zalpos-partner-ref';
 const PARTNER_REF_TTL_MS = 30 * 24 * 3600 * 1000;
 
+// ---------- «НАМ ДОВЕРЯЮТ» (оферта п. 7.13, saas-gateway/showcase.js) ----------
+// Владелец сам разрешает показывать название и логотип на zalpos.ru. Включается
+// один раз: кнопки «выключить» нет — отзыв заявлением в поддержку (30 дней).
+// Подписка закончилась — через 14 дней заведение пропадает с сайта само.
+const showcaseState = new Map();
+
+function showcaseCardHtml() {
+  return `<div class="card sc-show" id="f-showcase">
+    <h3 style="margin-top:0">«Нам доверяют» — ваше заведение на сайте ZalPOS</h3>
+    <div class="small muted">Загрузка…</div>
+  </div>`;
+}
+
+function showcasePreviewHtml(d) {
+  const letter = esc((d.name || '?').trim().charAt(0).toUpperCase() || '?');
+  const logo = d.logo && /^https:\/\//.test(d.logo)
+    ? `<span class="sc-show-logo"><img src="${esc(d.logo)}" alt="" loading="lazy" data-mono="${letter}"></span>`
+    : `<span class="sc-show-logo mono">${letter}</span>`;
+  return `<div class="sc-show-preview">${logo}<b>${esc(d.name || 'Название не показывается')}</b></div>`;
+}
+
+async function bindShowcaseCard(tenantId) {
+  const box = $('f-showcase');
+  if (!box) return;
+  const title = '<h3 style="margin-top:0">«Нам доверяют» — ваше заведение на сайте ZalPOS</h3>';
+  let d = showcaseState.get(tenantId);
+  if (!d) {
+    try {
+      d = (await callSaasGateway('venueShowcase', { tenantId, action: 'get' })).data;
+      showcaseState.set(tenantId, d);
+    } catch (e) {
+      const el = $('f-showcase');
+      if (el) el.innerHTML = `${title}<p class="small muted" style="margin:0">${/прав/i.test(e.message || '')
+        ? 'Включить показ на сайте может только владелец заведения (у сети — владелец сети).'
+        : 'Не удалось загрузить. Обновите страницу.'}</p>`;
+      return;
+    }
+  }
+  const el = $('f-showcase');
+  if (!el) return;
+  const grace = d.graceDays || 14;
+  const hidden = d.nameHidden
+    ? '<p class="small" style="color:var(--warning);margin:8px 0 0">Это название на сайте не показывается: в нём есть слова, которые нельзя использовать в рекламе, или оно похоже на ФИО предпринимателя. Задайте другое «Название в приложении» выше.</p>'
+    : '';
+  if (d.demo) {
+    el.innerHTML = `${title}<p class="small muted" style="margin:0">Демо-заведения на сайте не показываются.</p>`;
+    return;
+  }
+  if (d.on && d.removed) {
+    el.innerHTML = `${title}<p class="small muted" style="margin:0">Показ на сайте снят по вашему заявлению.</p>`;
+    return;
+  }
+  if (d.on) {
+    const when = d.acceptedAt ? new Date(d.acceptedAt).toLocaleDateString('ru-RU') : '';
+    el.innerHTML = `${title}
+      <p style="margin:0 0 10px"><b style="color:var(--success)">✓ Включено${when ? ` с ${esc(when)}` : ''}.</b> Так заведение выглядит в разделе «Нам доверяют» на zalpos.ru:</p>
+      ${showcasePreviewHtml(d)}${hidden}
+      <p class="small muted" style="margin:10px 0 0">Название и логотип берутся из этого раздела — поменяете их здесь, на сайте поменяются тоже (в течение 10 минут).
+      Отключить показ в кабинете нельзя: отзовите разрешение заявлением в поддержку — уберём в течение 30 дней.
+      Если подписка закончится, через ${grace} дней заведение пропадёт с сайта само (<a href="#/legal/offer" target="_blank" rel="noopener">оферта, п. 7.13</a>).</p>
+      <div class="sc-review">
+        <b>Ваш отзыв о ZalPOS</b> <span class="small muted">(по желанию, до 300 знаков)</span>
+        ${d.review ? `<p class="small" style="margin:6px 0">${d.review.status === 'approved' ? '<span style="color:var(--success)">✓ Опубликован на сайте</span>'
+          : d.review.status === 'rejected' ? `<span style="color:var(--danger)">Не опубликован${d.review.reason ? `: ${esc(d.review.reason)}` : ''}</span> — поправьте и отправьте снова`
+          : '<span style="color:var(--warning)">На проверке — появится на сайте после неё (обычно в течение дня)</span>'}</p>` : ''}
+        <textarea id="f-showcase-review" maxlength="300" rows="3" placeholder="Например: перешли за один вечер, касса работает даже без интернета, персонал освоил её за день.">${esc(d.review?.text || '')}</textarea>
+        <div class="row small muted" style="justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px"><span>Нельзя: «лучший», «самый», «№1», названия других касс, ссылки и телефоны, позиции 18+, обещания дохода — так требует закон о рекламе.</span><span id="f-showcase-count"></span></div>
+        <div class="row" style="gap:12px;flex-wrap:wrap;margin-top:8px">
+          <button type="button" class="btn btn-primary" id="f-showcase-send" style="width:auto">${d.review ? 'Отправить изменения' : 'Отправить отзыв'}</button>
+          ${d.review ? '<button type="button" class="btn-link" id="f-showcase-del">Удалить отзыв</button>' : ''}
+        </div>
+        <div id="f-showcase-warn" class="sc-review-warn small" role="alert" hidden></div>
+        <div id="f-showcase-err" class="small" style="color:var(--danger);margin-top:8px" role="status"></div>
+      </div>`;
+    const ta = el.querySelector('#f-showcase-review');
+    const cnt = el.querySelector('#f-showcase-count');
+    const warn = el.querySelector('#f-showcase-warn');
+    const send = el.querySelector('#f-showcase-send');
+    // Те же правила, что проверяет сервер (showcase.js → reviewRules): причина видна сразу.
+    const rules = (d.reviewRules || []).map((r) => { try { return { re: new RegExp(r.src, r.flags), why: r.why }; } catch (_) { return null; } }).filter(Boolean);
+    const max = d.reviewMax || 300;
+    const upd = () => {
+      const t = ta.value.replace(/\s+/g, ' ').trim();
+      cnt.textContent = `${t.length} / ${max}`;
+      let problem = '';
+      for (const r of rules) {
+        const m = r.re.exec(t);
+        if (m) { problem = `Уберите «${m[0].trim().slice(0, 40)}»: ${r.why}.`; break; }
+      }
+      if (!problem && t && t.length < 20) problem = 'Слишком коротко — напишите хотя бы одно-два предложения.';
+      if (!problem && t.length > max) problem = `Не длиннее ${max} знаков.`;
+      warn.textContent = problem;
+      warn.hidden = !problem;
+      ta.classList.toggle('sc-review-bad', !!problem);
+      send.disabled = !!problem || !t;
+      send.title = problem || '';
+    };
+    ta.oninput = upd; upd();
+    const save = async (text, btn) => {
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      try {
+        const r = (await callSaasGateway('venueShowcase', { tenantId, action: 'review', text })).data;
+        showcaseState.set(tenantId, r);
+        toast(text ? 'Отзыв отправлен на проверку' : 'Отзыв удалён');
+        bindShowcaseCard(tenantId);
+      } catch (e) {
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        const err = el.querySelector('#f-showcase-err');
+        if (err) err.textContent = e.message || 'Не получилось — попробуйте ещё раз';
+      }
+    };
+    el.querySelector('#f-showcase-send').onclick = (ev) => {
+      const text = ta.value.trim();
+      if (!text) { el.querySelector('#f-showcase-err').textContent = 'Напишите отзыв'; return; }
+      save(text, ev.currentTarget);
+    };
+    const del = el.querySelector('#f-showcase-del');
+    if (del) del.onclick = async (ev) => { if (await uiConfirm('Удалить отзыв с сайта? Само заведение на сайте останется.', { ok: 'Удалить' })) save('', ev.currentTarget); };
+    return;
+  }
+  el.innerHTML = `${title}
+    <p style="margin:0 0 10px">Покажите гостям и коллегам, что вы работаете на ZalPOS: название и логотип появятся на главной странице zalpos.ru в разделе «Нам доверяют». Это бесплатно и по желанию.</p>
+    ${showcasePreviewHtml(d)}${hidden}
+    <ul class="small muted" style="margin:10px 0;padding-left:18px">
+      <li>Показываем только название, логотип и город — без ФИО и контактов.</li>
+      <li>Включается один раз. Выключить кнопкой нельзя — только заявлением в поддержку, уберём в течение 30 дней.</li>
+      <li>Подписка закончилась — через ${grace} дней заведение пропадёт с сайта само.</li>
+    </ul>
+    <label class="row" style="gap:10px;align-items:flex-start;cursor:pointer">
+      <input type="checkbox" id="f-showcase-ok" style="width:auto;margin-top:3px">
+      <span class="small">Разрешаю ZalPOS безвозмездно указывать на сайте, что мы пользуемся платформой, с названием, логотипом и городом заведения, на условиях <a href="#/legal/offer" target="_blank" rel="noopener">оферты, п. 7.13</a>. Понимаю, что отключить это в кабинете нельзя.</span>
+    </label>
+    <button type="button" class="btn btn-primary" id="f-showcase-on" style="width:auto;margin-top:12px" disabled>Показывать на сайте</button>
+    <div id="f-showcase-err" class="small" style="color:var(--danger);margin-top:8px" role="status"></div>`;
+  const ok = el.querySelector('#f-showcase-ok');
+  const btn = el.querySelector('#f-showcase-on');
+  ok.onchange = () => { btn.disabled = !ok.checked; };
+  btn.onclick = async () => {
+    if (!ok.checked) return;
+    const sure = await uiConfirm('Включить показ заведения на сайте ZalPOS? Выключить его в кабинете будет нельзя — только заявлением в поддержку.', { title: '«Нам доверяют»', ok: 'Включить' });
+    if (!sure) return;
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    try {
+      const r = (await callSaasGateway('venueShowcase', { tenantId, action: 'enable', consent: true, edition: LEGAL_EDITION })).data;
+      showcaseState.set(tenantId, r);
+      toast('Готово: заведение появится на сайте в течение 10 минут');
+      bindShowcaseCard(tenantId);
+    } catch (e) {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+      const err = el.querySelector('#f-showcase-err');
+      if (err) err.textContent = e.message || 'Не получилось — попробуйте ещё раз';
+    }
+  };
+}
+
 /** Кабинет · «Оплата» → «Приведи коллегу»: ссылка и итоги. */
 async function loadVenueReferral(tenantId) {
   const box = $('f-vref');
@@ -14760,7 +14960,7 @@ function screenDealer() {
             <li>Это сублицензионный договор (ст. 1238 ГК РФ): вы — ИП или организация, самозанятым перепродажа запрещена (422-ФЗ).</li>
             <li>Баланс пополняется переводом по счёту из кабинета; чек из «Мой налог» — с вашим ИНН.</li>
             <li>Данных гостей и владельцев вы не видите — только название заведения, тариф и срок.</li>
-            <li>Не продлили подписку — касса клиента блокируется по общим правилам, данные хранятся 10 дней. Клиент может перейти на прямую оплату ZalPOS.</li>
+            <li>Не продлили подписку — касса клиента блокируется по общим правилам, данные хранятся 14 дней. Клиент может перейти на прямую оплату ZalPOS.</li>
             <li>Не обещайте клиентам функций, которых нет в тарифах ZalPOS.</li>
           </ul>
           <p class="small"><button type="button" class="pt-link-renew" id="f-dl-contract" style="margin:0">Скачать договор (Word)</button> · ${esc(dl.termsEdition)}</p>
@@ -15684,6 +15884,46 @@ function watchAdminPartners() {
 
 // ---------- ПАНЕЛЬ ПЛАТФОРМЫ (СУПЕР-АДМИН) ----------
 
+/** Панель → «Заведения» → «Нам доверяют»: кто разрешил показ; «Убрать» — по заявлению владельца (оферта п. 7.13, 30 дней). */
+async function loadAdminShowcase() {
+  const box = $('f-adm-showcase');
+  if (!box) return;
+  const head = '<b>«Нам доверяют» на сайте</b><p class="small muted" style="margin:4px 0 8px">Заведения, которые сами разрешили показ в кабинете. Владелец прислал заявление об отзыве — нажмите «Убрать с сайта» (по оферте — в течение 30 дней). На сайте блок появляется, когда показываемых не меньше трёх.</p>';
+  let rows = [];
+  try { rows = (await callSaasGateway('adminShowcase', { action: 'list' })).data.rows || []; } catch (e) {
+    box.innerHTML = `${head}<div class="small" style="color:var(--danger)">${esc(e.message || 'Не загрузилось')}</div>`;
+    return;
+  }
+  const el = $('f-adm-showcase');
+  if (!el) return;
+  el.innerHTML = head + (rows.length ? rows.map((r) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--border);flex-wrap:wrap;align-items:center">
+      <span><b>${esc(r.name)}</b>${r.isChain ? ' · сеть' : ''} · разрешил ${r.acceptedAt ? fmtDay(r.acceptedAt) : '—'} ·
+        ${r.removedAt ? `<span style="color:var(--danger)">убрано ${fmtDay(r.removedAt)}${r.removedReason ? ` (${esc(r.removedReason)})` : ''}</span>`
+          : r.shown ? '<span style="color:var(--success)">на сайте</span>' : `<span class="muted">не показывается${r.publicName ? ' (подписка не действует)' : ' (название нельзя показывать)'}</span>`}</span>
+      ${r.removedAt ? `<button class="btn-link f-sc-restore" data-id="${esc(r.id)}">Вернуть</button>` : `<button class="btn-link f-sc-remove" data-id="${esc(r.id)}" style="color:var(--danger)">Убрать с сайта</button>`}
+      ${r.review ? `<div style="flex-basis:100%;margin-top:4px;padding:8px 10px;border-left:3px solid var(--border);background:var(--surface-2, rgba(0,0,0,.03))">«${esc(r.review.text)}»
+        <div class="row" style="gap:12px;margin-top:6px;flex-wrap:wrap">${r.review.status === 'approved' ? '<span style="color:var(--success)">опубликован</span>' : r.review.status === 'rejected' ? '<span style="color:var(--danger)">отклонён</span>' : '<b style="color:var(--warning)">ждёт проверки</b>'}
+        ${r.review.status !== 'approved' ? `<button class="btn-link f-sc-ok" data-id="${esc(r.id)}">Опубликовать</button>` : ''}
+        ${r.review.status !== 'rejected' ? `<button class="btn-link f-sc-no" data-id="${esc(r.id)}" style="color:var(--danger)">Отклонить</button>` : ''}</div></div>` : ''}
+    </div>`).join('') : '<div class="small muted">Пока никто не разрешил.</div>');
+  el.querySelectorAll('.f-sc-remove').forEach((b) => { b.onclick = async () => {
+    const reason = await uiPrompt('Причина (например, «Заявление от 14.12.2026»):', `Заявление от ${new Date().toLocaleDateString('ru-RU')}`, { title: 'Убрать с сайта', ok: 'Убрать' });
+    if (reason == null) return;
+    try { await callSaasGateway('adminShowcase', { action: 'remove', id: b.dataset.id, reason }); toast('Убрано с сайта'); loadAdminShowcase(); } catch (e) { toast(e.message || 'Не получилось'); }
+  }; });
+  el.querySelectorAll('.f-sc-ok').forEach((b) => { b.onclick = async () => {
+    try { await callSaasGateway('adminShowcase', { action: 'approveReview', id: b.dataset.id }); toast('Отзыв опубликован'); loadAdminShowcase(); } catch (e) { toast(e.message || 'Не получилось'); }
+  }; });
+  el.querySelectorAll('.f-sc-no').forEach((b) => { b.onclick = async () => {
+    const reason = await uiPrompt('Почему не публикуем (увидит владелец заведения):', 'Нельзя по закону о рекламе — поправьте формулировку', { title: 'Отклонить отзыв', ok: 'Отклонить' });
+    if (reason == null) return;
+    try { await callSaasGateway('adminShowcase', { action: 'rejectReview', id: b.dataset.id, reason }); toast('Отзыв отклонён'); loadAdminShowcase(); } catch (e) { toast(e.message || 'Не получилось'); }
+  }; });
+  el.querySelectorAll('.f-sc-restore').forEach((b) => { b.onclick = async () => {
+    try { await callSaasGateway('adminShowcase', { action: 'restore', id: b.dataset.id }); toast('Снова на сайте'); loadAdminShowcase(); } catch (e) { toast(e.message || 'Не получилось'); }
+  }; });
+}
+
 const ADMIN_NAV = [
   { id: 'overview', icon: 'home', color: '#2F6FED', label: 'Обзор' },
   { id: 'tenants', icon: 'building', color: '#6366F1', label: 'Заведения' },
@@ -15831,6 +16071,7 @@ function screenSuperAdmin() {
         </div>
         <p class="small muted" style="margin:-6px 0 14px">Демо удаляются сами через 3 дня. Удалённые заведения — без данных: их можно убрать из списка совсем.</p>
         <div id="admin-body"><div class="spinner"></div></div>
+        <div class="card" id="f-adm-showcase" style="margin-top:14px"><b>«Нам доверяют» на сайте</b><div class="small muted" style="margin-top:6px">Загрузка…</div></div>
       </div>
 
       <div class="admin-tab-panel" data-panel="plans">
@@ -17294,6 +17535,7 @@ function watchAllTenants() {
   $('f-tenant-status-filter').onchange = draw;
   $('f-tenant-show-demo').onchange = draw;
   $('f-tenant-show-deleted').onchange = draw;
+  loadAdminShowcase();
   $('f-tenant-purge-demos').onclick = async () => {
     if (!(await uiConfirm('Удалить все демо-заведения сейчас? Демо, созданные за последний час, останутся — ими могут пользоваться прямо сейчас.'))) return;
     try {

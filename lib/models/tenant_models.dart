@@ -473,7 +473,7 @@ class FeatureFlags {
 /// /`purgeTenantData`) — то же самое число, задокументировано в обоих
 /// местах отдельно, поскольку это два разных рантайма (Dart и Node),
 /// синхронизировать значение можно только вручную при изменении.
-const int gracePeriodDays = 10;
+const int gracePeriodDays = 14;
 
 /// Подписка заведения.
 class SubscriptionInfo {

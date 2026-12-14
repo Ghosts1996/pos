@@ -933,7 +933,7 @@ function createDealers(deps) {
         const key = `end:${x.id}:${x.paidUntil}:${mark}`;
         if (state[key]) continue;
         newState[key] = dayKey;
-        const when = left <= 0 ? `закончилась ${fmtDay(x.paidUntil)} — касса клиента заблокирована, данные удалятся через 10 дней после окончания` : `заканчивается ${fmtDay(x.paidUntil)}`;
+        const when = left <= 0 ? `закончилась ${fmtDay(x.paidUntil)} — касса клиента заблокирована, данные удалятся через 14 дней после окончания` : `заканчивается ${fmtDay(x.paidUntil)}`;
         notify(dealer.id, `⏳ ${x.status === "trial" ? "Пробный период" : "Подписка"} «${x.name}» ${when}.${x.autoRenew.on ? " Включено автопродление — следите, чтобы хватило баланса." : " Продлите в кабинете дилера."}`).catch(() => {});
       }
       if (short.length) {

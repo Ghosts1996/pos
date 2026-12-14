@@ -2040,7 +2040,10 @@ async function handleSetSubscriptionCancel(req, res, cancel) {
 
 // Секреты платёжных систем — переменные окружения (README.md, setup.sh).
 const BILLING_PERIOD_DAYS = { monthly: 30, semiannual: 182, yearly: 365 };
-const GRACE_PERIOD_DAYS = 10;
+// Сколько дней после окончания подписки хранятся данные (и заведение видно в
+// «Нам доверяют»). Как gracePeriodDays в lib/models/tenant_models.dart и
+// GRACE_PERIOD_DAYS в saas/console/console.js — менять вместе (и оферту п. 5).
+const GRACE_PERIOD_DAYS = 14;
 
 /** «1 точка», «2 точки», «5 точек» — для описания платежа сети. */
 function pointsWord(n) {
@@ -2934,7 +2937,7 @@ async function applySubscriptionPayment({ eventId, provider, status, tenantId, c
         cancelAtPeriodEnd: false,
         // Иначе при СЛЕДУЮЩЕЙ просрочке остался бы старый pastDueSince
         // (markPastDue его не перезаписывает) — и данные заведения стёрлись
-        // бы в ту же ночь, без льготных 10 дней.
+        // бы в ту же ночь, без льготных дней (GRACE_PERIOD_DAYS).
         pastDueSince: null,
         renewalAttemptedAt: admin.firestore.FieldValue.delete(),
         ...(creditMs > 0 ? { referralCreditDays: 0 } : {}),
@@ -11372,6 +11375,12 @@ const partnersDb = createLocalDb({
 const venueReferral = createVenueReferral({
   db, admin, HttpError, verifyAuth, parseJsonBody, sendJson, requireTenantRole, requireChainRole, writeAuditLog,
 });
+// «Нам доверяют» на сайте — только по согласию владельца (showcase.js, оферта п. 7.13).
+const showcase = require("./showcase").createShowcase({
+  db, admin, HttpError, verifyAuth, parseJsonBody, sendJson, requireTenantRole, requireChainRole,
+  requireSuperAdmin, writeAuditLog, clientIp, graceDays: GRACE_PERIOD_DAYS,
+  publicUrl: (process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, ""),
+});
 
 const partners = createPartners({
   db,
@@ -11932,6 +11941,8 @@ const ROUTES = {
   "/createTenant": handleCreateTenant,
   "/createChain": handleCreateChain,
   "/venueReferral": venueReferral.handleGet,
+  "/venueShowcase": showcase.handle,
+  "/adminShowcase": showcase.handleAdmin,
   "/convertTenantToChain": handleConvertTenantToChain,
   "/inviteTenantMember": handleInviteTenantMember,
   "/createBuildJob": handleCreateBuildJob,
@@ -12126,6 +12137,8 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { vision: visionSchemaReady } });
   // Тарифы для сайта и файлов для ИИ (llms.txt): только то, что и так видно на zalpos.ru.
   if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
+  // «Нам доверяют»: название и логотип заведений, которые сами это разрешили.
+  if (req.method === "GET" && urlPath === "/publicShowcase") return runHandler(showcase.handlePublic, req, res);
   if (req.method === "POST" && urlPath === "/clientError") return handleClientError(req, res);
   if (req.method === "GET" && urlPath === "/downloadBuild") return runHandler(handleDownloadBuild, req, res);
   // Гостевой APK по QR стола — без входа.
@@ -12385,4 +12398,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
+Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });

@@ -2185,6 +2185,18 @@ describe("Камеры для журнала кассы (meta/cameras)", () => {
     }
   });
 
+  it("«Нам доверяют»: согласие пишет только сервер, выключить с клиента нельзя", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "showcase/t_tenantA"), { billingId: "tenantA", on: true, acceptedIp: "203.0.113.7" });
+    });
+    for (const who of ["ownerA", "empA", "guestA", "ownerB"]) {
+      await assertFails(getDoc(doc(ctxFor(who), "showcase/t_tenantA")));
+      await assertFails(setDoc(doc(ctxFor(who), "showcase/t_tenantA"), { on: false }, { merge: true }));
+      await assertFails(deleteDoc(doc(ctxFor(who), "showcase/t_tenantA")));
+      await assertFails(setDoc(doc(ctxFor(who), "showcase/t_tenantB"), { billingId: "tenantB", on: true }));
+    }
+  });
+
   // Vision AI (vision.js): события антифрода, настройки камер с шифрами ключей,
   // ключи входа событий камер — только сервер; даже владелец читает их через API.
   it("события и ключи видеоконтроля закрыты для всех клиентов", async () => {
