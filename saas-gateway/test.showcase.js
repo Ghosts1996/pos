@@ -174,6 +174,18 @@ test("отзыв: пишет владелец, на сайте — только 
   for (const [name, fn] of tests) {
     try { await fn(); ok++; } catch (e) { console.error("FAIL", name, e); process.exitCode = 1; }
   }
+  try {
+    const { cleanPlace } = require("./showcase.js");
+    assert.deepStrictEqual(cleanPlace("  Санкт-Петербург,   Шушары "), { text: "Санкт-Петербург, Шушары" });
+    assert.deepStrictEqual(cleanPlace(""), { text: "" });
+    assert.ok(cleanPlace("Шушары, ул. Пушкинская").error);
+    assert.ok(cleanPlace("Шушары, Пушкинская 5").error);
+    assert.ok(cleanPlace("СПб, д. Шушары").error);
+    assert.ok(cleanPlace("https://x.ru").error);
+    assert.ok(cleanPlace("а".repeat(61)).error);
+    console.log("showcase: город и район — ок");
+  } catch (e) { console.error("FAIL город и район", e); process.exitCode = 1; }
   console.log(`showcase: ${ok} из ${tests.length} проверок`);
   process.exit(process.exitCode || 0);
 })();
+

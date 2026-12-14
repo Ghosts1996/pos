@@ -54,6 +54,24 @@ function cleanReview(text) {
 const msOf = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : Number(t) || 0);
 
 /** Подписка позволяет показывать заведение: действует или кончилась меньше graceDays назад. */
+/** «Город и район» для сайта: только населённый пункт и район — без улицы и дома. */
+function cleanPlace(text) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return { text: "" };
+  if (t.length > 60) return { error: "Не длиннее 60 знаков" };
+  if (/\d/.test(t)) return { error: "Без номеров домов и индексов — только город и район" };
+  if (/(^|[\s,])(ул|улица|пр-т|проспект|пер|переулок|д|дом|корп|стр|кв|офис|наб|шоссе|бульвар|б-р)\.?(?=[\s,]|$)/i.test(t)) {
+    return { error: "Без улицы и дома — только город и район, например «Санкт-Петербург, Шушары»" };
+  }
+  if (!/^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё .,()«»'-]*$/.test(t)) return { error: "Только буквы, пробел, запятая и дефис" };
+  return { text: t };
+}
+
+/** Формат заведения — из списка (свободный текст на сайт не пускаем). */
+const KINDS = ["Ресторан", "Кафе", "Кофейня", "Бар", "Лаунж-бар", "Пекарня", "Кондитерская", "Столовая",
+  "Пиццерия", "Суши-бар", "Бургерная", "Пивной бар", "Антикафе", "Фуд-корт", "Доставка", "Банкетный зал"];
+const cleanKind = (k) => (KINDS.includes(String(k || "")) ? String(k) : "");
+
 function subscriptionShows(sub, now, graceDays) {
   const s = sub || {};
   if (s.status === "trial") return !msOf(s.trialEndsAt) || msOf(s.trialEndsAt) + graceDays * DAY > now;
@@ -117,7 +135,7 @@ function createShowcase(deps) {
     const decoded = await verifyAuth(req);
     const body = await parseJsonBody(req);
     const action = String(body.action || "get");
-    if (!["get", "enable", "review"].includes(action)) throw new HttpError(400, "Неизвестное действие");
+    if (!["get", "enable", "review", "place"].includes(action)) throw new HttpError(400, "Неизвестное действие");
     const o = await ownerOf(decoded, body);
     const ref = col().doc(keyOf(o.isChain, o.billingId));
     const brand = await brandOf(o.isChain, o.billingId, o.owner);
@@ -151,8 +169,21 @@ function createShowcase(deps) {
         status: "pending", reason: null } : null }, { merge: true });
       cache = null;
     }
+    if (action === "place") {
+      const cur = (await ref.get()).data() || {};
+      if (cur.on !== true) throw new HttpError(409, "Сначала включите показ на сайте");
+      const r = cleanPlace(body.text);
+      if (r.error) throw new HttpError(400, r.error);
+      const patch = { place: r.text || null };
+      if (body.kind !== undefined) patch.kind = cleanKind(body.kind) || null;
+      await ref.set(patch, { merge: true });
+      cache = null;
+    }
     const d = (await ref.get()).data() || {};
     sendJson(res, 200, {
+      place: d.place || "",
+      kind: d.kind || "",
+      kinds: KINDS,
       review: d.review && d.review.text ? { text: d.review.text, status: d.review.status || "pending", reason: d.review.reason || "" } : null,
       reviewRules: reviewRulesForClient(), reviewMax: REVIEW_MAX,
       on: d.on === true,
@@ -184,7 +215,18 @@ function createShowcase(deps) {
       const brand = await brandOf(!!d.isChain, d.billingId, owner);
       if (!brand.name) continue;
       const review = d.review && d.review.status === "approved" && d.review.text ? d.review.text : null;
-      venues.push({ name: brand.name, logo: brand.logo || null, city: brand.city || null, review });
+      // Факты для доверия: формат (выбрало заведение), с какого месяца на ZalPOS,
+      // у сети — число действующих точек. Никаких данных о людях.
+      const since = msOf(owner.createdAt) || msOf(d.acceptedAt) || null;
+      let points = null;
+      if (d.isChain) {
+        try {
+          const ps = await db().collection("tenants").where("chainId", "==", d.billingId).get();
+          points = ps.docs.filter((x) => { const t = x.data() || {}; return t.status !== "deleted" && !t.deletedAt; }).length || null;
+        } catch (_) {}
+      }
+      venues.push({ name: brand.name, logo: brand.logo || null, city: d.place || brand.city || null,
+        kind: cleanKind(d.kind) || null, since, points, review });
     }
     cache = { at: t, venues };
     return venues;
@@ -253,4 +295,4 @@ function createShowcase(deps) {
   return { handle, handlePublic, handleAdmin, list, resetCache: () => { cache = null; } };
 }
 
-module.exports = { createShowcase, subscriptionShows, publicName, cleanReview, REVIEW_RULES };
+module.exports = { createShowcase, subscriptionShows, publicName, cleanReview, cleanPlace, KINDS, REVIEW_RULES };
