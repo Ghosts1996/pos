@@ -11,9 +11,11 @@ import 'audit_log_service.dart';
 /// проверка идёт по хешу в памяти устройства, поэтому подбор надо
 /// останавливать на самой кассе:
 ///
-///   • первые [freeTries] неверных PIN подряд — без ограничений (опечатки);
-///   • дальше пауза: 30 с, 1 мин, 2 мин… удваивается с каждым неверным,
-///     но не дольше 1 минуты ([lockFor]; владелец 13.12.2026: «слишком долго»);
+///   • первые 4 неверных PIN подряд — без паузы; со 2-го кассир видит
+///     «Блокировка через 3 попытки / 2 попытки / 1 попытку» ([warnText]);
+///   • 5-й неверный — блокировка на 3 минуты, каждый следующий неверный
+///     после неё — на 3 минуты дольше: 6, 9, 12… не дольше 30 минут
+///     ([lockFor]; владелец 14.12.2026);
 ///   • счётчик живёт в памяти устройства — перезапуск кассы не сбрасывает;
 ///   • на 5-м неверном подряд и на каждой следующей паузе — запись
 ///     «Подбор PIN-кода» в журнал действий (auditLog `pin_bruteforce`): её
@@ -29,8 +31,8 @@ class PinGuard {
   static final PinGuard instance = PinGuard._();
 
   static const int freeTries = 5;
-  static const Duration firstLock = Duration(seconds: 30);
-  static const Duration maxLock = Duration(minutes: 1);
+  static const Duration lockStep = Duration(minutes: 3);
+  static const Duration maxLock = Duration(minutes: 30);
   static const _kFails = 'pin_guard_fails';
   static const _kUntil = 'pin_guard_until';
   static const _kBuild = 'pin_guard_build';
@@ -39,13 +41,17 @@ class PinGuard {
   DateTime? _until;
   bool _loaded = false;
 
-  /// Пауза после [fails] неверных PIN подряд.
+  /// Пауза после [fails] неверных PIN подряд: до 5-го — нет, дальше
+  /// 3 мин × (номер блокировки), не дольше [maxLock].
   static Duration lockFor(int fails) {
     if (fails < freeTries) return Duration.zero;
-    final step = math.min(fails - freeTries, 10);
-    final ms = firstLock.inMilliseconds * (1 << step);
+    final n = math.min(fails - freeTries + 1, 1000);
+    final ms = lockStep.inMilliseconds * n;
     return Duration(milliseconds: math.min(ms, maxLock.inMilliseconds));
   }
+
+  /// Сколько неверных PIN подряд сейчас (после [remaining]/[failed]).
+  int get fails => _fails;
 
   DateTime _now() => ServerClock.now() ?? DateTime.now();
 
@@ -90,11 +96,20 @@ class PinGuard {
   Future<Duration> remaining() async {
     if (!kSaasMode) return Duration.zero;
     await _load();
+    return remainingNow();
+  }
+
+  /// То же без чтения памяти — для отсчёта на экране раз в секунду
+  /// (после [remaining] или [failed]). Перевод часов назад паузу не
+  /// удлиняет: остаток не больше самой паузы.
+  Duration remainingNow() {
+    if (!kSaasMode) return Duration.zero;
     final until = _until;
     if (until == null) return Duration.zero;
     final left = until.difference(_now());
     if (left <= Duration.zero) return Duration.zero;
-    return left > maxLock ? maxLock : left;
+    final cap = _fails >= freeTries ? lockFor(_fails) : maxLock;
+    return left > cap ? cap : left;
   }
 
   /// Неверный PIN. [where] — где вводили: вход, блокировка, подтверждение.
@@ -135,9 +150,41 @@ class PinGuard {
     return r == 0 ? '$m мин' : '$m мин $r с';
   }
 
-  /// Текст ошибки после неверного PIN.
+  /// «2:45» — отсчёт до конца блокировки.
+  static String clockText(Duration d) {
+    final s = d.inSeconds + (d.inMilliseconds % 1000 > 0 ? 1 : 0);
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// «попытку / попытки / попыток».
+  static String triesWord(int n) {
+    final d10 = n % 10, d100 = n % 100;
+    if (d10 == 1 && d100 != 11) return 'попытку';
+    if (d10 >= 2 && d10 <= 4 && (d100 < 12 || d100 > 14)) return 'попытки';
+    return 'попыток';
+  }
+
+  /// Подсказка под «Неверный PIN-код» после [fails] неверных подряд:
+  /// 1-й — ничего, 2–4-й — «Блокировка через 3 попытки… 1 попытку»,
+  /// после блокировки — на сколько будет следующая.
+  static String? warnText(int fails) {
+    if (fails <= 1) return null;
+    if (fails < freeTries) {
+      final left = freeTries - fails;
+      return 'Блокировка через $left ${triesWord(left)}';
+    }
+    return 'Следующий неверный PIN — блокировка на ${waitText(lockFor(fails + 1))}';
+  }
+
+  /// Заголовок, пока касса закрыта после [fails] неверных.
+  static String lockedTitle(int fails) => 'Ввод PIN заблокирован на ${waitText(lockFor(fails))}';
+
+  /// Строка под заголовком блокировки.
+  static String lockedHint(Duration left) => 'Попробуйте снова через ${clockText(left)}';
+
+  /// Текст ошибки после неверного PIN (одной строкой — для окон).
   static String failText(Duration lock) => lock > Duration.zero
-      ? 'Неверный PIN-код. Слишком много попыток — подождите ${waitText(lock)}'
+      ? 'Неверный PIN-код. Ввод заблокирован на ${waitText(lock)}'
       : 'Неверный PIN-код';
 
   /// Сброс для тестов.

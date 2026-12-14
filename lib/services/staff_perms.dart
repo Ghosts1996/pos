@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'pin_guard.dart';
+
 import '../build_info.dart';
 import 'app_scope.dart';
 import 'audit_log_service.dart';
@@ -121,6 +123,13 @@ class _AdminPinDialogState extends State<_AdminPinDialog> {
   }
 
   Future<void> _ok() async {
+    // Подбор PIN здесь ограничен так же, как на входе (PinGuard).
+    final wait = await PinGuard.instance.remaining();
+    if (!mounted) return;
+    if (wait > Duration.zero) {
+      setState(() => _error = '${PinGuard.lockedTitle(PinGuard.instance.fails)}. ${PinGuard.lockedHint(wait)}');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = '';
@@ -128,12 +137,18 @@ class _AdminPinDialogState extends State<_AdminPinDialog> {
     final admin = await FirestoreService().findByPin(_pin.text.trim()).catchError((_) => null);
     if (!mounted) return;
     if (admin == null || admin.role != 'admin') {
+      final lock = await PinGuard.instance.failed('perm');
+      if (!mounted) return;
+      final warn = PinGuard.warnText(PinGuard.instance.fails);
       setState(() {
         _busy = false;
-        _error = 'Нужен PIN администратора';
+        _error = lock > Duration.zero
+            ? 'Нужен PIN администратора. Ввод заблокирован на ${PinGuard.waitText(lock)}'
+            : 'Нужен PIN администратора${warn == null ? '' : '. $warn'}';
       });
       return;
     }
+    unawaited(PinGuard.instance.succeeded());
     Navigator.pop(context, admin.name);
   }
 

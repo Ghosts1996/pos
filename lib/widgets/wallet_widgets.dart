@@ -365,15 +365,16 @@ Future<String?> confirmAdminForDebt(BuildContext context) async {
         Future<void> check() async {
           final wait = await PinGuard.instance.remaining();
           if (wait > Duration.zero) {
-            setLocal(() => error = 'Слишком много неверных PIN — подождите ${PinGuard.waitText(wait)}');
+            setLocal(() => error = '${PinGuard.lockedTitle(PinGuard.instance.fails)}. ${PinGuard.lockedHint(wait)}');
             return;
           }
           final admin = await FirestoreService().findByPin(pin.text.trim()).catchError((_) => null);
           if (admin == null || admin.role != 'admin') {
             final lock = await PinGuard.instance.failed('admin');
+            final warn = PinGuard.warnText(PinGuard.instance.fails);
             setLocal(() => error = lock > Duration.zero
-                ? 'Это не PIN администратора. Подождите ${PinGuard.waitText(lock)}'
-                : 'Это не PIN администратора');
+                ? 'Это не PIN администратора. Ввод заблокирован на ${PinGuard.waitText(lock)}'
+                : 'Это не PIN администратора${warn == null ? '' : '. $warn'}');
             return;
           }
           unawaited(PinGuard.instance.succeeded());
