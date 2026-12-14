@@ -15896,7 +15896,8 @@ function watchAdminPartners() {
                 ? `${esc(p.email)}${p.telegram ? ' · Telegram ✓' : ''}${(dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt ? ` · договор заключён в кабинете ${fmtDay((dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt)}` : ' · договор ещё не заключён (условия не приняты)'}`
                 : `${esc(p.email)} · ${esc(String(p.percent))}%${p.months ? ` · ${p.months} мес.` : ' · бессрочно'} · ${esc(p.taxStatusLabel)}${p.telegram ? ' · Telegram ✓' : ''}${p.termsAcceptedAt ? '' : ' · правила ещё не приняты'}`}</div>
               <div class="small muted" style="word-break:break-all">${esc(p.link)}</div>
-              ${p.kind === 'dealer' ? (() => { const dl = dealers.dealers.find((x) => x.id === p.id) || {}; return `<div class="small" style="margin-top:4px"><b>Дилер</b> · ${dl.mode === 'direct' ? `клиент платит сам · дилеру ${esc(String(dl.firstPct))}% с первой оплаты, ${esc(String(dl.renewPct))}% с продлений · к выплате <b>${fmtMoney(dl.earned || 0)}</b>${dl.earned > 0 ? ` <button class="btn-link f-dlr-compaid" data-id="${esc(p.id)}" data-sum="${esc(String(dl.earned))}">Выплатил</button>` : ''}` : `скидка ${esc(String(p.discountPct ?? 30))}%`} · баланс <b>${fmtMoney(dl.balance || 0)}</b>${dl.inn ? ` · ИНН ${esc(dl.inn)}` : ' · реквизиты не заполнены'}
+              ${p.kind === 'dealer' ? (() => { const dl = dealers.dealers.find((x) => x.id === p.id) || {}; return `<div class="small" style="margin-top:4px"><b>Дилер</b> · ${dl.mode === 'direct' ? `клиент платит ZalPOS сам · дилеру <b>${esc(String(dl.firstPct))}%</b> с первой оплаты, <b>${esc(String(dl.renewPct))}%</b> с продлений · к выплате <b>${fmtMoney(dl.earned || 0)}</b>${dl.earned > 0 ? ` <button class="btn-link f-dlr-compaid" data-id="${esc(p.id)}" data-sum="${esc(String(dl.earned))}">Выплатил</button>` : ''}` : `продлевает клиентов со своего баланса · скидка ${esc(String(p.discountPct ?? 30))}%`} · баланс <b>${fmtMoney(dl.balance || 0)}</b>${dl.inn ? ` · ИНН ${esc(dl.inn)}` : ' · реквизиты не заполнены'}
+                <div style="margin-top:6px"><button class="btn btn-ghost f-dlr-terms" data-id="${esc(p.id)}" data-mode="${esc(dl.mode || 'balance')}" data-first="${esc(String(dl.firstPct ?? 30))}" data-renew="${esc(String(dl.renewPct ?? 20))}" data-disc="${esc(String(p.discountPct ?? 30))}" style="width:auto">💰 Проценты и способ оплаты</button></div>
                 <div class="row" style="gap:12px;flex-wrap:wrap;margin-top:4px"><button class="btn-link f-dlr-open" data-id="${esc(p.id)}">${dealerOpen === p.id ? 'Скрыть заведения' : 'Заведения дилера'}</button><button class="btn-link f-dlr-adjust" data-id="${esc(p.id)}">Изменить баланс</button><button class="btn-link f-dlr-attach" data-id="${esc(p.id)}">Привязать заведение</button></div>
                 ${dealerOpen === p.id ? (dealerDetail ? `<div style="margin-top:6px">${dealerDetail.targets.map((t) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--border);flex-wrap:wrap"><span>${esc(t.name)} · ${t.kind === 'chain' ? 'сеть' : 'заведение'} · ${esc(t.planName || '')} · до ${fmtDay(t.paidUntil)}</span><button class="btn-link f-dlr-detach" data-kind="${t.kind}" data-id="${esc(t.id)}">На прямую оплату</button></div>`).join('') || '<span class="muted">Заведений пока нет</span>'}</div>` : '<div class="spinner"></div>') : ''}</div>`; })() : ''}
             </div>
@@ -16014,6 +16015,44 @@ function watchAdminPartners() {
         if (!r) throw new Error('отменено');
         await callSaasGateway('dealerAdmin', { action: 'adjust', id: b.dataset.id, amount: Number(String(r.amount).replace(',', '.')), note: r.note });
         toast('Баланс изменён');
+      });
+    });
+    // Проценты дилера и кто платит — одним окном (просьба владельца 14.12.2026).
+    document.querySelectorAll('.f-dlr-terms').forEach((el) => {
+      el.onclick = act(async (b) => {
+        const d = b.dataset;
+        const html = `<label class="zd-field"><span class="zd-label">Кто платит за подписку клиентов дилера</span>
+          <select id="f-dt-mode" style="width:100%">
+            <option value="direct"${d.mode === 'direct' ? ' selected' : ''}>Клиент платит ZalPOS сам — дилеру процент</option>
+            <option value="balance"${d.mode !== 'direct' ? ' selected' : ''}>Дилер продлевает со своего баланса со скидкой</option>
+          </select></label>
+          <p class="small muted" style="margin:6px 0 0">Проценты — от суммы, которую клиент заплатил ZalPOS. Пример: 30 и 20 — с первого месяца заведения дилеру 30 %, со второго и всех следующих оплат — 20 %.</p>`;
+        const r = await uiDialog({
+          title: 'Проценты и способ оплаты', html, ok: 'Сохранить',
+          fields: [
+            { name: 'first', label: 'Дилеру с первой оплаты заведения, %', type: 'number', value: d.first },
+            { name: 'renew', label: 'Дилеру со второй и всех следующих оплат, %', type: 'number', value: d.renew },
+            { name: 'disc', label: 'Скидка дилера при продлении с баланса, %', type: 'number', value: d.disc },
+          ],
+          onOk: (v) => {
+            for (const [k, label] of [['first', 'Процент с первой оплаты'], ['renew', 'Процент с продлений'], ['disc', 'Скидка']]) {
+              const n = Number(String(v[k]).replace(',', '.'));
+              if (!Number.isFinite(n) || n < 0 || n > 70) return `${label} — от 0 до 70`;
+            }
+            v.mode = document.getElementById('f-dt-mode')?.value || d.mode;
+            return null;
+          },
+        });
+        if (!r) throw new Error('отменено');
+        const p = partnerOf(d.id);
+        const mode = r.mode || (document.getElementById('f-dt-mode') || {}).value || d.mode;
+        await save(p, {
+          name: p.name, percent: Number(p.percent) || 0, months: Number(p.months) || 0, code: p.code,
+          taxStatus: p.taxStatus === 'npd' ? 'ip' : p.taxStatus, kind: 'dealer',
+          discountPct: Number(String(r.disc).replace(',', '.')), dealerMode: mode,
+          firstPct: Number(String(r.first).replace(',', '.')), renewPct: Number(String(r.renew).replace(',', '.')),
+        });
+        toast(mode === 'direct' ? 'Сохранено: клиенты платят сами, дилеру проценты' : 'Сохранено: дилер платит с баланса');
       });
     });
     document.querySelectorAll('.f-dlr-compaid').forEach((el) => {
