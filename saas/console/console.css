@@ -3453,3 +3453,15 @@ body.su-open { overflow: hidden; }
 .tent-ico-tent i::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed currentColor; }
 .tent-ico-vertical i::after, .tent-ico-square i::after { content: ''; position: absolute; inset: 28% 22%; border: 1.5px solid currentColor; border-radius: 2px; }
 @media (max-width: 560px) { .tent-formats { grid-template-columns: 1fr; } }
+
+/* Длинное пояснение под «Подробнее» (раскрывается по нажатию). */
+.more-box { margin: 2px 0 10px; }
+.more-box > summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; font-size: 14px; font-weight: 600; color: var(--accent, #B35C30);
+}
+.more-box > summary::-webkit-details-marker { display: none; }
+.more-box > summary::after { content: ''; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .2s; }
+.more-box[open] > summary::after { transform: rotate(-135deg) translateY(-1px); }
+.more-box .more-close, .more-box[open] .more-open { display: none; }
+.more-box[open] .more-close { display: inline; }
