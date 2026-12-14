@@ -4109,10 +4109,14 @@ async function runAppRolloutTick() {
     }
     if (r.startAfter && Date.now() < r.startAfter.toMillis()) return;
 
-    // Сборка этой версии у кого-то упала — дальше не раскатываем.
+    // Сборка этой версии упала у двух и больше заведений — код, видимо,
+    // сломан: дальше не раскатываем. Одна упавшая (сбой GitHub, сервер не
+    // ответил) раньше останавливала раскатку всем остальным заведениям —
+    // теперь её заведение просто пропускается, остальные получают обновление.
     const failed = await firestore.collection("buildJobs")
-      .where("rolloutSha", "==", r.sha).where("status", "==", "failed").limit(1).get();
-    if (!failed.empty) {
+      .where("rolloutSha", "==", r.sha).where("status", "==", "failed").limit(20).get();
+    const failedTenants = new Set(failed.docs.map((d) => d.data().tenantId));
+    if (failedTenants.size >= 2) {
       const f = failed.docs[0].data();
       await appRolloutRef().set({
         state: "paused",
@@ -4144,6 +4148,12 @@ async function runAppRolloutTick() {
     for (const doc of todo.docs) {
       if (slots <= 0) break;
       if (busy.has(doc.id)) continue;
+      if (failedTenants.has(doc.id)) {
+        // Не крутим упавшую сборку по кругу: «Собрать приложения» в кабинете
+        // или следующая раскатка соберут заново.
+        await doc.ref.set({ appBuild: { sha: r.sha, skipped: "failed" } }, { merge: true });
+        continue;
+      }
       const t = doc.data();
       if (t.status === "deleted" || t.demo) {
         await doc.ref.set({ appBuild: { sha: r.sha, skipped: "deleted" } }, { merge: true });
