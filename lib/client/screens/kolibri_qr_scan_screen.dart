@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../services/guest_link_service.dart';
 import '../widgets/check_picker_sheet.dart';
@@ -6,6 +6,7 @@ import '../services/kolibri_auth_service.dart';
 import '../theme/kolibri_theme.dart';
 import 'kolibri_profile_screen.dart';
 import '../../utils/human_error.dart';
+import '../i18n/tr_text.dart';
 
 /// Сканер QR-кода стола.
 ///

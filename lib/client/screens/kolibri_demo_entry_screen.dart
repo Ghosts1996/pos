@@ -1,8 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 
 import '../../services/saas_device_join_service.dart';
 import '../../utils/human_error.dart';
 import '../theme/kolibri_theme.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// Вход в демо приложения гостя (сборка с kSaasGuestDemo, кнопка на
 /// сайте): код демо-сети из кассы в демо-режиме — тогда заказы, вызовы и
@@ -118,8 +120,8 @@ class _KolibriDemoEntryScreenState extends State<KolibriDemoEntryScreen> {
                     autocorrect: false,
                     textInputAction: TextInputAction.go,
                     onSubmitted: (_) => _openByCode(),
-                    decoration: const InputDecoration(
-                      labelText: 'Код демо из кассы',
+                    decoration: InputDecoration(
+                      labelText: tr(context, 'Код демо из кассы'),
                       hintText: 'demo-ab12cd',
                       prefixIcon: Icon(Icons.qr_code_2_rounded),
                     ),

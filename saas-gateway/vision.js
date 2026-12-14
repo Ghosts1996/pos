@@ -34,7 +34,7 @@
 const crypto = require("crypto");
 const http = require("http");
 const https = require("https");
-const { cleanCameras, fillPattern, CAMERA_VENDORS } = require("./antifraud");
+const { cleanCameras, fillPattern, CAMERA_VENDORS, cleanPreroll, PREROLLS } = require("./antifraud");
 const { resolvePublic, checkUrl, sign, post: postSigned } = require("./webhooks");
 
 const PREROLL_MS = 7000;
@@ -271,16 +271,17 @@ function localParts(t, tz) {
  * 2 минуты. Местное время заведения (часовой пояс tz). Шаблон камеры может
  * содержать {camera} — номер камеры в облаке.
  */
-function deepLinks(cams, atMs, tz = "Europe/Moscow", only = null) {
-  const start = atMs - PREROLL_MS;
+function deepLinks(cams, atMs, tz = "Europe/Moscow", only = null, prerollSec = PREROLL_MS / 1000) {
+  const pre = cleanPreroll(prerollSec);
+  const start = atMs - pre * 1000;
   const list = (Array.isArray(cams) ? cams : []).filter((c) => !only || only(c));
   return list.slice(0, 8).map((c) => {
     const pattern = String(c.pattern || "").replace(/\{camera\}/g, encodeURIComponent(String(c.cameraId || "")));
-    const url = pattern ? fillPattern(pattern, atMs, tz) : "";
+    const url = pattern ? fillPattern(pattern, atMs, tz, pre) : "";
     return {
       camera: c.name, provider: c.provider || "local", url: url || CLOUD_HOME[c.provider || "local"] || "",
       exact: !!url, start_utc: new Date(start).toISOString(), end_utc: new Date(atMs + AFTER_MS).toISOString(),
-      local_time: localParts(start, tz), preroll_sec: PREROLL_MS / 1000,
+      local_time: localParts(start, tz), preroll_sec: pre,
     };
   });
 }
@@ -671,6 +672,7 @@ function createVision(deps) {
       rules: cleanRules(v.rules), channels: cleanChannels(v.channels),
       cameras: cleanVisionCameras(d.cameras), vendors: Object.entries(CAMERA_VENDORS).map(([id, x]) => ({ id, label: x.label, family: x.family, ...(x.app ? { app: x.app } : {}) })),
       lastInboundAt: ms(v.lastInboundAt) || 0,
+      prerollSec: cleanPreroll(v.prerollSec), prerolls: PREROLLS,
     };
   }
 
@@ -691,7 +693,7 @@ function createVision(deps) {
 
   async function writeCameras(tid, cams, legal, extra = {}) {
     await cfgRef(tid).set({ cameras: cams, ...(legal || Object.keys(extra).length ? { vision: { ...(legal || {}), ...extra } } : {}) }, { merge: true });
-    await tenant(tid).collection("meta").doc("cameras").set({ cameras: publicCameras(cams) });
+    await tenant(tid).collection("meta").doc("cameras").set({ cameras: publicCameras(cams) }, { merge: true });
   }
 
   async function registerTenant(tid, on) {
@@ -714,7 +716,7 @@ function createVision(deps) {
     const r = rules || cleanRules(((await rawCfg(tid)).vision || {}).rules);
     // Камеры события: привязанные к столу/кассе, иначе все.
     const bound = camList.filter((cam) => cam.bind && ((cam.bind.kind === "table" && ev.tableId && cam.bind.id === ev.tableId) || (cam.bind.kind === "pos" && ev.drawer)));
-    const links = deepLinks(bound.length ? bound : camList, at, zone);
+    const links = deepLinks(bound.length ? bound : camList, at, zone, null, ((await rawCfg(tid)).vision || {}).prerollSec);
     const doc = {
       id: ref.id, tenant_id: tid, pos_terminal_id: clip(ev.device, 80), shift_id: clip(ev.shiftId, 80),
       employee_id: clip(ev.employee, 80), receipt_id: clip(ev.receipt, 80), event_code: ev.code,
@@ -1105,7 +1107,7 @@ function createVision(deps) {
       if (!Array.isArray(data.cameras) || !data.cameras.length) continue;
       const cams = cleanVisionCameras(data.cameras);
       await cfgRef(tid).set({ cameras: cams }, { merge: true });
-      await tenant(tid).collection("meta").doc("cameras").set({ cameras: publicCameras(cams) });
+      await tenant(tid).collection("meta").doc("cameras").set({ cameras: publicCameras(cams) }, { merge: true });
       moved++;
     }
     await mark.set({ version: VISION_SCHEMA, at: Timestamp.fromMillis(now()), moved });
@@ -1147,6 +1149,7 @@ function createVision(deps) {
       const s = body.settings && typeof body.settings === "object" ? body.settings : {};
       const provider = PROVIDERS[s.provider] ? s.provider : (PROVIDERS[v.provider] ? v.provider : "local");
       const patch = { provider, rules: cleanRules(s.rules || v.rules), channels: cleanChannels(s.channels || v.channels) };
+      if (s.prerollSec !== undefined) patch.prerollSec = cleanPreroll(s.prerollSec);
       if (typeof s.enabled === "boolean") patch.enabled = s.enabled;
       if (patch.enabled) Object.assign(patch, await acceptLegal(tid, req, decoded, body, d) || {});
       if (typeof s.apiKey === "string" && s.apiKey.trim()) {
@@ -1166,6 +1169,8 @@ function createVision(deps) {
         if (p) { const u = checkUrl(p, { allowHttp }); if (typeof u === "string") throw new HttpError(400, `Адрес облака для событий: ${u}`); patch.pushUrl = u.toString(); } else patch.pushUrl = "";
       }
       await cfgRef(tid).set({ vision: patch }, { merge: true });
+      // Касса берёт преролл из meta/cameras (окно момента, VLC, Tapo).
+      if (patch.prerollSec) await tenant(tid).collection("meta").doc("cameras").set({ prerollSec: patch.prerollSec }, { merge: true });
       await registerTenant(tid, patch.enabled === undefined ? v.enabled === true : patch.enabled);
       stateCache.delete(tid);
       return sendJson(res, 200, publicCfg(await rawCfg(tid)));
@@ -1230,9 +1235,18 @@ function createVision(deps) {
       return sendJson(res, 200, out);
     }
 
+    if (action === "preroll") {
+      // «Смотреть момент»: запись с 7, 10 или 15 секунд до события.
+      const sec = cleanPreroll(body.prerollSec);
+      await cfgRef(tid).set({ vision: { prerollSec: sec } }, { merge: true });
+      await tenant(tid).collection("meta").doc("cameras").set({ prerollSec: sec }, { merge: true });
+      stateCache.delete(tid);
+      return sendJson(res, 200, { prerollSec: sec });
+    }
+
     if (action === "events") {
       const list = await listEvents(tid, body);
-      if (!narrow) return sendJson(res, 200, list);
+      if (!narrow) return sendJson(res, 200, { ...list, prerollSec: cleanPreroll(v.prerollSec) });
       return sendJson(res, 200, { days: list.days, events: list.events.filter((e) => e.receipt_id === body.receiptId), codes: list.codes });
     }
 

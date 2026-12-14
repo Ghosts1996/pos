@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../models/client_models.dart';
 import '../../models/venue_models.dart';
 import '../../services/gift_card_service.dart';
@@ -11,6 +11,8 @@ import '../services/kolibri_auth_service.dart';
 import '../widgets/guest_consent_checks.dart';
 import '../theme/kolibri_theme.dart';
 import '../../utils/table_label.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// Дополнительные сервисы для гостя: чаевые персоналу, сертификат,
 /// очередь на стол и приглашение друга.
@@ -345,8 +347,8 @@ class _KolibriExtrasScreenState extends State<KolibriExtrasScreen> {
                 child: TextField(
                   controller: _referralCode,
                   textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(
-                    hintText: 'Код друга',
+                  decoration: InputDecoration(
+                    hintText: tr(context, 'Код друга'),
                     isDense: true,
                   ),
                 ),

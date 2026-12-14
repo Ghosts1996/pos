@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 import '../../build_info.dart' show kSaasMode;
 import '../../models/client_models.dart';
@@ -20,6 +20,8 @@ import '../theme/kolibri_theme.dart';
 import '../../utils/table_label.dart';
 import '../../utils/money.dart';
 import 'kolibri_order_screen.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// «Мой стол»: живой счёт гостя.
 ///
@@ -849,8 +851,8 @@ class _RatingBarState extends State<_RatingBar> {
           controller: _text,
           maxLines: 3,
           maxLength: 2000,
-          decoration: const InputDecoration(
-            labelText: 'Что понравилось или что улучшить',
+          decoration: InputDecoration(
+            labelText: tr(context, 'Что понравилось или что улучшить'),
           ),
         ),
         const SizedBox(height: 12),

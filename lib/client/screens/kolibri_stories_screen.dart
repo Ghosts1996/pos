@@ -2,11 +2,12 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/app_scope.dart';
 import '../../utils/shared_stream.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../build_info.dart';
 import '../../models/story_model.dart';
 import '../../utils/linkify_utils.dart';
 import '../theme/kolibri_theme.dart';
+import '../i18n/tr_text.dart';
 
 /// Лента заведения: миксы, ивенты, акции. Бесконечного индикатора нет —
 /// пока данных нет или ошибка, блок просто схлопывается.

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,10 +23,12 @@ import 'screens/kolibri_venue_picker_screen.dart';
 import 'services/chain_venue_switch.dart';
 import 'services/kolibri_auth_service.dart';
 import 'theme/kolibri_theme.dart';
+import 'i18n/guest_lang.dart';
 import '../widgets/people_refresh.dart';
 import '../services/people_directory.dart';
 import '../data/app_db.dart';
 import '../services/app_auth.dart';
+import 'i18n/tr_text.dart';
 
 /// Точка входа приложения гостя: тот же Firebase, модели и сервисы, что у
 /// кассы, свой main (`flutter build apk -t lib/client/kolibri_main.dart`).
@@ -40,6 +42,8 @@ void main() async {
   installReleaseErrorWidget();
   // Цвета заведения с прошлого запуска — экран загрузки сразу в них.
   await KolibriColors.restoreCachedBranding();
+  // Язык, который гость выбрал в прошлый раз (8 языков, только SaaS).
+  await GuestLang.instance.restore();
   // Гость в SaaS-сборке не видит ключей ИИ (meta/aiSecrets читает только
   // персонал) — ИИ-консьерж ходит к модели через saas-gateway, который
   // подставляет ключ заведения и ограничивает число запросов гостя.
@@ -490,8 +494,11 @@ class _KolibriChainBootstrapState extends State<_KolibriChainBootstrap> {
       darkTheme: KolibriTheme.dark,
       themeMode: ThemeMode.dark,
       home: home,
-      builder: (context, child) =>
-          PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+      builder: (context, child) => GuestLangScope(
+        child: _LangDirection(
+          child: PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+        ),
+      ),
     );
   }
 }
@@ -531,8 +538,11 @@ class KolibriApp extends StatelessWidget {
               ? const KolibriShell()
               : _StartupError(details: startupError),
       // Плашка «Вышла новая версия» поверх любого экрана гостя.
-      builder: (context, child) =>
-          PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+      builder: (context, child) => GuestLangScope(
+        child: _LangDirection(
+          child: PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+        ),
+      ),
     );
   }
 }
@@ -721,5 +731,19 @@ class _GuestDemoBootstrapState extends State<_GuestDemoBootstrap> {
             )
           : KolibriDemoEntryScreen(onOpen: _open, notice: _notice),
     );
+  }
+}
+
+
+/// Арабский — справа налево; остальные языки — как обычно.
+class _LangDirection extends StatelessWidget {
+  final Widget child;
+  const _LangDirection({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = GuestLangScope.of(context);
+    if (!lang.isRtl) return child;
+    return Directionality(textDirection: TextDirection.rtl, child: child);
   }
 }

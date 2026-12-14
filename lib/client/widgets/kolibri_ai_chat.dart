@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../services/ai/ai_agents.dart';
 import '../../services/ai/ai_settings.dart';
 import '../../services/ai/tooken_client.dart';
@@ -10,6 +10,8 @@ import '../../build_info.dart';
 import '../../services/venue_service.dart';
 import '../../services/hookah/mix_engine.dart';
 import '../../services/hookah/tobacco_shelf.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// ИИ-помощник гостя: меню и состав блюд, популярное, столы и брони,
 /// бонусы, вызов персонала; про кальян — если гость спросит сам.
@@ -343,7 +345,7 @@ class _KolibriAiChatState extends State<KolibriAiChat> {
                     onSubmitted: _send,
                     // Сообщения уходят ИИ-провайдеру заведения — просим не писать
                     // туда телефон и прочие личные данные.
-                    decoration: const InputDecoration(hintText: 'Вопрос (без телефона и личных данных)'),
+                    decoration: InputDecoration(hintText: tr(context, 'Вопрос (без телефона и личных данных)')),
                   ),
                 ),
                 const SizedBox(width: 10),

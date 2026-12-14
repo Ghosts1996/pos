@@ -24,7 +24,7 @@ void main() {
         }),
       ),
     ));
-    expect(find.textContaining('E1 · Смотреть момент (−7 с)'), findsOneWidget);
+    expect(find.textContaining('E1 · Смотреть момент'), findsOneWidget);
     expect(find.textContaining('E5'), findsNothing);
     await t.tap(find.textContaining('Смотреть момент'));
     await t.pumpAndSettle();

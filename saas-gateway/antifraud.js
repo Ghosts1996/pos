@@ -136,6 +136,10 @@ const CAMERA_VENDORS = Object.fromEntries(CAMERA_BRANDS.map(([id, label, family,
 const FORMATS = ["hik", "dahua", "compact", "iso", "unix", "unixms", "ru", "date", "time"];
 // Запись «момента»: с 7 секунд до события (преролл) и две минуты после.
 const PREROLL_MS = 7000;
+// Сколько секунд до события показывать в записи — выбирает заведение
+// (Кабинет → «Команда» → «Антифрод и видеоконтроль»): 7, 10 или 15.
+const PREROLLS = [7, 10, 15];
+const cleanPreroll = (v) => (PREROLLS.includes(Number(v)) ? Number(v) : PREROLL_MS / 1000);
 const AFTER_MS = 120000;
 
 function localParts(t, tz) {
@@ -161,9 +165,10 @@ function fmtTime(t, fmt, tz) {
 }
 
 /** Заполнить шаблон: запись с 7 секунд до события и две минуты после. */
-function fillPattern(pattern, atMs, tz = "Europe/Moscow") {
+function fillPattern(pattern, atMs, tz = "Europe/Moscow", prerollSec = PREROLL_MS / 1000) {
   if (!pattern) return "";
-  return pattern.replace(/\{(start|end)(?::([a-z]+))?\}/g, (_, which, fmt) => fmtTime(which === "start" ? atMs - PREROLL_MS : atMs + AFTER_MS, FORMATS.includes(fmt) ? fmt : "compact", tz));
+  const pre = cleanPreroll(prerollSec) * 1000;
+  return pattern.replace(/\{(start|end)(?::([a-z]+))?\}/g, (_, which, fmt) => fmtTime(which === "start" ? atMs - pre : atMs + AFTER_MS, FORMATS.includes(fmt) ? fmt : "compact", tz));
 }
 
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/;
@@ -177,9 +182,9 @@ function patternOf(c) {
   return v.pattern.replace("{host}", host).replace("{channel}", encodeURIComponent(c.channel));
 }
 
-function cameraLink(cam, atMs, tz = "Europe/Moscow") {
+function cameraLink(cam, atMs, tz = "Europe/Moscow", prerollSec) {
   const p = cam && (cam.pattern || (cam.provider && cam.provider !== "local" ? "" : patternOf(cam)));
-  return fillPattern(String(p || "").replace(/\{camera\}/g, encodeURIComponent(String((cam && cam.cameraId) || ""))), atMs, tz);
+  return fillPattern(String(p || "").replace(/\{camera\}/g, encodeURIComponent(String((cam && cam.cameraId) || ""))), atMs, tz, prerollSec);
 }
 
 /** Камеры из кабинета: без логина и пароля, только понятные адреса. */
@@ -309,6 +314,7 @@ function createAntifraud(deps) {
       discountPct: Math.max(5, Math.min(100, Math.round(num(d.discountPct) || DEFAULTS.discountPct))),
       payoutNoComment: d.payoutNoComment !== false,
       cameras: cleanCams(d.cameras),
+      prerollSec: cleanPreroll((d.vision || {}).prerollSec),
       vendors: Object.entries(CAMERA_VENDORS).map(([id, v]) => ({ id, label: v.label, family: v.family, ...(v.app ? { app: v.app } : {}) })),
     };
   }
@@ -337,7 +343,7 @@ function createAntifraud(deps) {
     const [cfg, tz, data] = await Promise.all([settingsOf(tid), tzOf(tid), load(tid, from)]);
     const res = analyze({ ...data, cfg, from, to: t + 1, tz });
     for (const i of res.incidents) {
-      i.cameras = cfg.cameras.map((c) => ({ name: c.name, url: cameraLink(c, i.at, tz) }));
+      i.cameras = cfg.cameras.map((c) => ({ name: c.name, url: cameraLink(c, i.at, tz, cfg.prerollSec) }));
     }
     return { days, tz, settings: cfg, ...res };
   }
@@ -396,7 +402,7 @@ function createAntifraud(deps) {
           throw new HttpError(400, "Камера не сохранена: проверьте адрес (без логина и пароля), канал или шаблон ссылки");
         }
         await cfgRef(tid).set({ cameras: cams }, { merge: true });
-        await tenant(tid).collection("meta").doc("cameras").set({ cameras: cams.map((c) => ({ name: c.name, pattern: c.pattern })) });
+        await tenant(tid).collection("meta").doc("cameras").set({ cameras: cams.map((c) => ({ name: c.name, pattern: c.pattern })) }, { merge: true });
         const who = String(body.employeeName || "").replace(/[<>"]/g, "").trim().slice(0, 40) || "Касса";
         await tenant(tid).collection("auditLog").add({
           action: "cameras_changed", employeeName: who, sessionId: "", tableName: "", amount: 0,
@@ -423,7 +429,7 @@ function createAntifraud(deps) {
           // Касса (журнал действий) открывает запись сама — ей нужен только шаблон.
           await tenant(tid).collection("meta").doc("cameras").set({
             cameras: cleanCameras(s.cameras).map((c) => ({ name: c.name, pattern: c.pattern })),
-          });
+          }, { merge: true });
         }
       }
     } else if (action !== "summary") {
@@ -436,4 +442,4 @@ function createAntifraud(deps) {
   return { handle, report, checkTenant, runAll, settingsOf };
 }
 
-module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, fillPattern, patternOf, CAMERA_VENDORS, CAMERA_BRANDS, alertText, DEFAULTS, PREROLL_MS, FORMATS };
+module.exports = { createAntifraud, analyze, classify, cameraLink, cleanCameras, fillPattern, patternOf, CAMERA_VENDORS, CAMERA_BRANDS, alertText, DEFAULTS, PREROLL_MS, PREROLLS, cleanPreroll, FORMATS };

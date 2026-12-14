@@ -1287,7 +1287,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                   ),
                 const SizedBox(height: 12),
                 _ActionGrid(actions: actions),
-                const SizedBox(height: 24),
+                SizedBox(height: kSaasMode && MediaQuery.sizeOf(context).height < 720 ? 14 : 24),
                 _orderHeader(session),
                 const SizedBox(height: 10),
                 _heldStrip(session),
@@ -1582,8 +1582,10 @@ class _SessionStatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Невысокий экран терминала — карточка плотнее (SaaS).
+    final compact = kSaasMode && MediaQuery.sizeOf(context).height < 720;
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: EdgeInsets.all(compact ? 14 : 18),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(20),
@@ -1622,7 +1624,7 @@ class _SessionStatusCard extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(big,
                     style: TextStyle(
-                      fontSize: 36,
+                      fontSize: compact ? 30 : 36,
                       fontWeight: FontWeight.w700,
                       color: color,
                       fontFeatures: const [FontFeature.tabularFigures()],
@@ -1636,7 +1638,7 @@ class _SessionStatusCard extends StatelessWidget {
               ],
             );
           }),
-          const SizedBox(height: 14),
+          SizedBox(height: compact ? 10 : 14),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1753,6 +1755,9 @@ class _ActionGrid extends StatelessWidget {
     return LayoutBuilder(builder: (context, box) {
       const gap = 10.0;
       final cols = box.maxWidth < 440 ? 3 : (box.maxWidth < 640 ? 4 : 6);
+      // Невысокий экран (смарт-терминал 5,5" вертикально, 8" в альбомной):
+      // плитки ниже и без подсказки — заказ стола виден сразу (SaaS).
+      final compact = kSaasMode && MediaQuery.sizeOf(context).height < 720;
       final w = (box.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(
         spacing: gap,
@@ -1768,8 +1773,8 @@ class _ActionGrid extends StatelessWidget {
                   borderRadius: BorderRadius.circular(16),
                   onTap: a.onTap,
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 88),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                    constraints: BoxConstraints(minHeight: compact ? 58 : 88),
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 8 : 12),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(color: a.accent ? AppColors.primary : AppColors.border),
@@ -1777,14 +1782,14 @@ class _ActionGrid extends StatelessWidget {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(a.icon, size: 26, color: AppColors.textPrimary),
-                        const SizedBox(height: 6),
+                        Icon(a.icon, size: compact ? 22 : 26, color: AppColors.textPrimary),
+                        SizedBox(height: compact ? 4 : 6),
                         Text(a.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
                             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                        if (a.hint != null)
+                        if (a.hint != null && !compact)
                           Text(a.hint!,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

@@ -1,3 +1,4 @@
+import '../services/ai/staff_ai_quota.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/ai/ai_agents.dart';
@@ -170,6 +171,19 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
         });
         return;
       }
+    }
+    // Лимит вопросов к ИИ, который владелец задал сотруднику (SaaS).
+    final denied = await StaffAiQuota.take();
+    if (denied != null) {
+      if (!mounted) return;
+      setState(() {
+        reply
+          ..text = denied
+          ..local = true;
+        _busy = false;
+      });
+      _scrollToEnd();
+      return;
     }
     try {
       var ctx = await _buildContext();

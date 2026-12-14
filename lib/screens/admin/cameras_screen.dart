@@ -1363,7 +1363,7 @@ class _CameraSheetState extends State<_CameraSheet> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Запись 5 минут назад (−7 с)'),
+        title: Text('Запись 5 минут назад (−${CameraPreroll.current.inSeconds} с)'),
         content: SelectableText(url, style: const TextStyle(fontSize: 13)),
         actions: [
           TextButton(

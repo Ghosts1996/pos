@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../services/venue_service.dart';
 import '../../models/table_model.dart';
 import '../../services/firestore_service.dart';
@@ -8,6 +8,7 @@ import '../../utils/table_label.dart';
 import '../../widgets/hall_drawing_builder.dart';
 import '../../widgets/hall_plan_view.dart';
 import '../../widgets/table_shape.dart';
+import '../i18n/tr_text.dart';
 
 /// Карта зала для гостя: схема столов с кассы в реальном времени, только
 /// просмотр. Свободный стол — вместимость, занятый — подсказка про QR.

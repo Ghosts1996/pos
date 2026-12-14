@@ -58,7 +58,13 @@ const HOOK_BASE = (process.env.TELEGRAM_HOOK_BASE || "").replace(/\/+$/, "");
 // Адрес обновлений бота поддержки. Подчёркивание не бывает в коде
 // заведения (только a-z, 0-9 и дефис) — с ботом заведения не пересечётся.
 const HOOK_ID = "_support";
-const API_TIMEOUT_MS = 10000;
+// С серверов в РФ api.telegram.org иногда отвечает по 10–20 с — ждём дольше.
+const API_TIMEOUT_MS = 20000;
+/** Соединение не установилось — запрос до Telegram не дошёл, повтор не задвоит. */
+function isConnectFail(e) {
+  const c = String((e && e.cause && e.cause.code) || "");
+  return /UND_ERR_CONNECT_TIMEOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENOTFOUND/.test(c);
+}
 const AI_TIMEOUT_MS = 45000;
 const TEXT_LIMIT = 3900;
 const LINK_TTL_MS = 30 * 60 * 1000;
@@ -1323,8 +1329,10 @@ function createSupportBot(deps) {
         break;
       } catch (e) {
         const cause = (e && e.cause && (e.cause.code || e.cause.message)) || (e && (e.name || e.message)) || String(e);
-        if (attempt >= attempts) throw new Error(`Telegram недоступен: ${cause}`);
-        await new Promise((r) => setTimeout(r, 1000 * attempt));
+        // Запрос не ушёл (не соединились) — повторить безопасно и для отправки.
+        const max = IDEMPOTENT.has(method) || isConnectFail(e) ? 3 : 1;
+        if (attempt >= Math.max(attempts, max)) throw new Error(`Telegram недоступен: ${cause}`);
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
       }
     }
     const data = await resp.json().catch(() => ({}));
@@ -3358,6 +3366,19 @@ function createSupportBot(deps) {
     // «запомни» / «запомни: текст» — команда боту, клиенту не уходит.
     const remember = raw.match(LEARN_WORD);
     if (remember) return GROUP_COMMANDS.learn(t, remember[1].trim(), from, msg);
+    // Тему закрыли или открыли руками в Telegram — обращение тоже: иначе оно
+    // остаётся «открытым» и висит в колокольчике панели (14.12.2026).
+    if (msg.forum_topic_closed && !(from && from.is_bot)) {
+      if (t.status !== "closed") await closeTicket(t, { by: clip((from && from.first_name) || "поддержка", 40), rate: false });
+      return;
+    }
+    if (msg.forum_topic_reopened && !(from && from.is_bot)) {
+      if (t.status === "closed") {
+        await patch(t, { status: "open", closedAt: null });
+        await renameTopic(t);
+      }
+      return;
+    }
     if (msg.forum_topic_created || msg.forum_topic_edited || msg.forum_topic_closed || msg.forum_topic_reopened) return;
     const media = !!(msg.photo || msg.document || msg.video || msg.voice || msg.audio || msg.video_note || msg.sticker || msg.animation);
     if (!raw.trim() && !media) return;
@@ -4433,7 +4454,11 @@ function createSupportBot(deps) {
       const member = await tg("getChatMember", { chat_id: c.groupChatId, user_id: c.botId }).catch((e) => ({ error: e.message }));
       group = {
         title: c.groupTitle || "", admin: member.status === "administrator",
-        canManageTopics: member.status === "administrator" && member.can_manage_topics !== false, error: member.error || "",
+        canManageTopics: member.status === "administrator" && member.can_manage_topics !== false,
+        error: !member.error ? "" : /недоступен/i.test(member.error)
+          ? "связь с Telegram сейчас прерывается (сеть дата-центра) — бот повторяет сам, сообщения дойдут"
+          : member.error,
+        offline: !!member.error && /недоступен/i.test(member.error),
       };
     }
     return {

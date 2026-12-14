@@ -1,12 +1,13 @@
 import '../widgets/guest_wallet_card.dart';
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import '../../services/app_scope.dart';
 import '../../services/app_update_service.dart';
 import '../../build_info.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../services/notification_service.dart';
@@ -26,6 +27,10 @@ import '../../utils/table_label.dart';
 import '../../utils/money.dart';
 import '../../widgets/open_source_licenses.dart';
 import '../../services/app_auth.dart';
+import '../i18n/tr_text.dart';
+import '../services/menu_translate.dart';
+import '../widgets/menu_lang_bar.dart';
+import '../i18n/guest_lang.dart';
 
 /// Профиль гостя: имя, телефон, бонусы, история операций.
 ///
@@ -92,10 +97,28 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
   }
 
   /// Системный экран «Без ограничений» для батареи; потом проверяем снова.
+  /// «Разрешить»: снять ограничения фона, а вернувшись — сразу открыть
+  /// настройку плашки «Уведомления включены», чтобы гость её спрятал.
   Future<void> _allowBackground() async {
-    await BackgroundReliability.openSettings();
-    await Future<void>.delayed(const Duration(seconds: 1));
+    final left = Completer<void>();
+    final back = Completer<void>();
+    final listener = AppLifecycleListener(
+      onHide: () { if (!left.isCompleted) left.complete(); },
+      onResume: () { if (left.isCompleted && !back.isCompleted) back.complete(); },
+    );
+    try {
+      await BackgroundReliability.openSettings();
+      // Окно настроек не открылось (уже разрешено) — не ждём возврата.
+      await left.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+      if (left.isCompleted) {
+        await back.future.timeout(const Duration(minutes: 3), onTimeout: () {});
+      }
+    } finally {
+      listener.dispose();
+    }
     await _checkNotifications();
+    if (!mounted || !kSaasMode) return;
+    await GuestWatchService.openHideSettings();
   }
 
   /// Объясняет, что это за плашка, и открывает настройку только её канала.
@@ -395,7 +418,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
           textCapitalization: TextCapitalization.characters,
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: 3),
-          decoration: const InputDecoration(hintText: 'K7QM-4XTR', helperText: 'Код из 8 знаков, который вы сохранили при выходе'),
+          decoration: InputDecoration(hintText: 'K7QM-4XTR', helperText: tr(context, 'Код из 8 знаков, который вы сохранили при выходе')),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
@@ -562,12 +585,11 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Уведомления могут опаздывать', style: TextStyle(fontWeight: FontWeight.w600)),
+                const Text('Уведомления в фоне', style: TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 6),
                 Text(
-                  'Телефон экономит батарею и усыпляет приложение, когда оно закрыто. '
-                  'Разрешите работу без ограничений — и сообщения о брони, заказе и подарках '
-                  'будут приходить сразу.',
+                  'Разрешите приложению работать в фоне — тогда сообщения о брони, заказе '
+                  'и подарках будут приходить сразу, даже когда приложение закрыто.',
                   style: TextStyle(color: KolibriColors.textMuted, fontSize: 13),
                 ),
                 const SizedBox(height: 12),
@@ -575,7 +597,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
                   width: double.infinity,
                   child: OutlinedButton(
                     onPressed: _allowBackground,
-                    child: const Text('Разрешить работу в фоне'),
+                    child: const Text('Разрешить'),
                   ),
                 ),
               ],
@@ -659,7 +681,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
         const SizedBox(height: 24),
         TextField(
           controller: _name,
-          decoration: const InputDecoration(labelText: 'Как к вам обращаться'),
+          decoration: InputDecoration(labelText: tr(context, 'Как к вам обращаться')),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -667,7 +689,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
           keyboardType: TextInputType.phone,
           readOnly: _phoneLocked,
           decoration: InputDecoration(
-            labelText: 'Телефон',
+            labelText: tr(context, 'Телефон'),
             helperText: _phoneLocked
                 ? 'Сменить номер можно только через администратора'
                 : 'Укажите номер в любом формате: +7, 8 или просто 9…',
@@ -873,6 +895,13 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
               label: const Text('Другой код демо'),
             ),
           ),
+
+        // Язык интерфейса и меню (8 языков, только SaaS).
+        if (kSaasMode) ...[
+          const SizedBox(height: 8),
+          Center(child: MenuLangBar(translate: MenuTranslate.instance, menuNote: false)),
+          const SizedBox(height: 12),
+        ],
 
         // Выйти, не удаляя данные, и войти обратно по коду (только SaaS).
         if (kSaasMode && AppScope.isSaasMode && kSaasGatewayUrl.isNotEmpty) ...[

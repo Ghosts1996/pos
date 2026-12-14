@@ -9480,6 +9480,8 @@ function watchDashboardData(tenantId) {
         ` : ''}
       </div>
 
+      ${staffTrainingCardHtml()}
+
       <h2>График смен</h2>
       <div class="card sched-card" id="f-sched"><div class="small muted">Загрузка графика…</div></div>
 
@@ -9541,6 +9543,15 @@ function watchDashboardData(tenantId) {
               <p class="small muted" style="margin:0 0 6px">Снимите галочку — на это действие касса попросит PIN администратора. Администратору можно всё.</p>
               ${STAFF_PERMS.map(([k, label]) => `<label class="perm-row"><input type="checkbox" class="f-emp-perm" data-perm="${k}" checked><span>${esc(label)}</span></label>`).join('')}
             </fieldset>
+            <label class="field"><span>ИИ-помощники в кассе</span>
+              <select id="f-emp-ai">
+                <option value="">Без ограничений</option>
+                <option value="15">До 15 вопросов в день</option>
+                <option value="7">До 7 вопросов в день</option>
+                <option value="0">Выключены</option>
+              </select>
+            </label>
+            <p class="small muted" style="margin-top:-4px">Считаются только вопросы, ушедшие к ИИ (тратят токены заведения). Ответы кассы без ИИ — про состав, что подать к блюду, склад — всегда без лимита. Администратору — без ограничений.</p>
             <div class="row">
               <button class="btn btn-ghost" id="f-emp-submit" style="width:auto">Сохранить</button>
               ${editingEmployeeId ? `<button class="btn-link" id="f-emp-cancel" style="width:auto">Отменить</button>` : ''}
@@ -10394,6 +10405,7 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'settings') bindBookingPrepayCard(tenantId);
     if (activeTab === 'branding') bindShowcaseCard(tenantId);
     if (activeTab === 'team') bindStaffSchedule(tenantId, employees || [], canManage, (e) => empName(e) || (rfMode() ? '…' : ''));
+    if (activeTab === 'team') bindStaffTraining();
     if (activeTab === 'team' && $('f-af-box')) bindAntifraudBox(tenantId, draw);
     if (activeTab === 'team' && $('f-vf-box')) bindVisionFeed(tenantId, draw);
     if (activeTab === 'guests') bindGuestsTab(tenantId, draw);
@@ -11733,6 +11745,7 @@ function watchDashboardData(tenantId) {
         if ($('f-emp-pin')) $('f-emp-pin').value = '';
         if ($('f-emp-position')) $('f-emp-position').value = emp.position || 'universal';
         document.querySelectorAll('.f-emp-perm').forEach((cb) => { cb.checked = !(emp.perms && emp.perms[cb.dataset.perm] === false); });
+        if ($('f-emp-ai')) $('f-emp-ai').value = [0, 7, 15].includes(emp.aiLimit) ? String(emp.aiLimit) : '';
         draw();
       };
     });
@@ -11743,6 +11756,7 @@ function watchDashboardData(tenantId) {
         if ($('f-emp-role')) $('f-emp-role').value = 'employee';
         if ($('f-emp-pin')) $('f-emp-pin').value = '';
         if ($('f-emp-position')) $('f-emp-position').value = 'universal';
+        if ($('f-emp-ai')) $('f-emp-ai').value = '';
         document.querySelectorAll('.f-emp-perm').forEach((cb) => { cb.checked = true; });
         draw();
       };
@@ -11770,6 +11784,8 @@ function watchDashboardData(tenantId) {
         // Права: в документе только запреты; администратору — всё.
         const perms = {};
         if (role !== 'admin') document.querySelectorAll('.f-emp-perm').forEach((cb) => { if (!cb.checked) perms[cb.dataset.perm] = false; });
+        const aiRaw = $('f-emp-ai') ? $('f-emp-ai').value : '';
+        const aiLimit = role !== 'admin' && aiRaw !== '' ? Number(aiRaw) : null;
         // Длина PIN — как в AppConstants.pinLengthForRole, иначе касса его
         // не примет.
         const requiredLen = role === 'admin' ? 6 : 4;
@@ -11797,7 +11813,7 @@ function watchDashboardData(tenantId) {
               await piiCall({ tenantId, kind: 'pii_put', items: [{ k: 'staff', id: editingEmployeeId, fields: { name } }] });
               staffNames.set(editingEmployeeId, name);
             }
-            const upd = { name: rf ? deleteField() : name, role, position, perms };
+            const upd = { name: rf ? deleteField() : name, role, position, perms, aiLimit: aiLimit === null ? deleteField() : aiLimit };
             // Новый PIN: хеш, которого у него нет, убираем — иначе старый PIN открывал бы кассу.
             if (pin) Object.assign(upd, { pinHash: pf.pinHash || deleteField(), pinHash2: pf.pinHash2 || deleteField(), pinCode: deleteField() });
             await updateDoc(doc(state.db, 'tenants', tenantId, 'employees', editingEmployeeId), upd);
@@ -11810,7 +11826,7 @@ function watchDashboardData(tenantId) {
             }
             // Остальные поля — дефолты Employee() из lib/models/employee.dart.
             await setDoc(ref, {
-              ...(rf ? {} : { name }), role, ...pf, position, perms,
+              ...(rf ? {} : { name }), role, ...pf, position, perms, ...(aiLimit === null ? {} : { aiLimit }),
               hourlyRateEnabled: false, hourlyRate: 0,
               overtimeEnabled: false, overtimeThresholdHours: 8, overtimeMultiplier: 1.5,
               salesPercentEnabled: false, salesPercentRate: 0,
@@ -11822,6 +11838,7 @@ function watchDashboardData(tenantId) {
           $('f-emp-role').value = 'employee';
           $('f-emp-pin').value = '';
           if ($('f-emp-position')) $('f-emp-position').value = 'universal';
+          if ($('f-emp-ai')) $('f-emp-ai').value = '';
           document.querySelectorAll('.f-emp-perm').forEach((cb) => { cb.checked = true; });
           draw();
         } catch (e) {
@@ -12498,7 +12515,7 @@ function bindAntifraudBox(tenantId, redraw) {
       const when = new Date(ev.at).toLocaleString('ru-RU', { timeZone: st.data.tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const shown = uiDialog({
         title: `${ev.label} · ${when}`,
-        html: `<p class="small muted" style="margin-top:0">Ссылка открывает запись с 7 секунд до события и две минуты после. На компьютере в сети заведения: VLC → Медиа → Открыть URL, или программа регистратора. В кассе то же — кнопка камеры в «Журнале действий».</p>
+        html: `<p class="small muted" style="margin-top:0">Ссылка открывает запись с ${esc(String(vfState.get(tenantId)?.data?.prerollSec || 7))} секунд до события и две минуты после. На компьютере в сети заведения: VLC → Медиа → Открыть URL, или программа регистратора. В кассе то же — кнопка камеры в «Журнале действий».</p>
           ${ev.cameras.map((c) => c.url
             ? `<div class="af-link"><b>${esc(c.name)}</b><input readonly value="${esc(c.url)}" onfocus="this.select()"><button type="button" class="btn btn-secondary small" data-copy="${esc(c.url)}" style="width:auto">Скопировать</button></div>`
             : `<div class="af-link"><b>${esc(c.name)}</b><span class="small">Откройте архив этой камеры на ${esc(when)}</span></div>`).join('')}`,
@@ -12758,13 +12775,58 @@ function bindVisionBox(tenantId, redraw) {
 
 const vfState = new Map(); // tenantId → { days, severity, code, unreviewed, data, error, loading }
 
+// ---- Видеообучение персонала: ролик снят на настоящей кассе (демо-данные),
+// лежит на сайте (media/), открывается в окне и отправляется ссылкой.
+const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4';
+const STAFF_TRAINING_CHAPTERS = ['Вход по PIN', 'Зал и столы', 'Вызовы гостей', 'Открыть стол', 'Принять заказ', 'Пожелания',
+  'Быстрые действия', 'Кухня и бар', 'Оплата', 'Брони', 'Смена и X-отчёт'];
+function staffTrainingCardHtml() {
+  return `<div class="card train-card" id="f-train">
+    <button type="button" class="train-thumb" id="f-train-play" aria-label="Смотреть видеообучение персонала">
+      <img src="media/obuchenie-personala.jpg" alt="" loading="lazy" width="320" height="180">
+      <span class="train-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z"/></svg></span>
+      <span class="train-len">3:44</span>
+    </button>
+    <div class="train-body">
+      <h3 style="margin:0">Видеообучение персонала</h3>
+      <p class="small muted" style="margin:4px 0 8px">Как работать на кассе: от входа по PIN до оплаты и X-отчёта — 11 коротких глав с озвучкой. Покажите новому сотруднику в первый день.</p>
+      <div class="train-tags">${STAFF_TRAINING_CHAPTERS.map((c) => `<span>${esc(c)}</span>`).join('')}</div>
+      <div class="btn-row" style="margin-top:10px">
+        <button type="button" class="btn btn-primary" id="f-train-open" style="width:auto">Смотреть</button>
+        <button type="button" class="btn btn-ghost" id="f-train-link" style="width:auto">Скопировать ссылку для сотрудника</button>
+      </div>
+    </div>
+  </div>`;
+}
+function bindStaffTraining() {
+  const url = new URL(STAFF_TRAINING_VIDEO, location.href).href;
+  const open = () => uiDialog({
+    title: 'Видеообучение персонала',
+    html: `<video class="train-video" src="${esc(url)}" poster="media/obuchenie-personala.jpg" controls playsinline preload="metadata" autoplay></video>`,
+    ok: 'Закрыть', cancel: '',
+  });
+  const play = document.getElementById('f-train-play');
+  const btn = document.getElementById('f-train-open');
+  if (play) play.onclick = open;
+  if (btn) btn.onclick = open;
+  const link = document.getElementById('f-train-link');
+  if (link) link.onclick = async () => {
+    try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована — отправьте её сотруднику'); } catch (_) { uiDialog({ title: 'Ссылка на видео', text: url, ok: 'Готово', cancel: '' }); }
+  };
+}
+
 function visionFeedHtml(tenantId, employees, nameOf) {
   const st = vfState.get(tenantId) || { days: 7 };
   const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
   const seg = `<div class="af-seg" role="tablist">${[[1, 'Сутки'], [7, '7 дней'], [30, '30 дней']].map(([d, l]) =>
     `<button type="button" role="tab" aria-selected="${d === st.days}" class="${d === st.days ? 'on' : ''}" data-vf-days="${d}"${st.loading ? ' disabled' : ''}>${l}</button>`).join('')}</div>`;
+  const pre = (st.data && st.data.prerollSec) || st.prerollSec || 7;
+  const preSeg = `<div class="vf-pre"><span class="small muted">«Смотреть момент» — запись за</span>
+    <div class="af-seg" role="group" aria-label="Сколько секунд до события">${[7, 10, 15].map((n) =>
+      `<button type="button" class="${n === pre ? 'on' : ''}" aria-pressed="${n === pre}" data-vf-pre="${n}"${st.saving ? ' disabled' : ''}>${n} с</button>`).join('')}</div>
+    <span class="small muted">до события</span></div>`;
   const head = `<div class="af-head"><div><h3 style="margin:0">Антифрод и видеоконтроль</h3>
-    <div class="small muted">Риск 0–100 по кассе и камерам, «Смотреть момент» — запись с 7 секунд до события.</div></div>${seg}</div>`;
+    <div class="small muted">Риск 0–100 по кассе и камерам: кто, что и когда сделал — и запись момента.</div></div>${seg}</div>${preSeg}`;
   if (!st.data) {
     return `<div class="card af-card vf-card">${head}<p class="small ${st.error ? '' : 'muted'}" style="margin:8px 0 0;${st.error ? 'color:var(--danger)' : ''}">${st.loading ? 'Загружаю события…' : st.error ? esc(st.error) : ''}</p></div>`;
   }
@@ -12819,6 +12881,21 @@ function bindVisionFeed(tenantId, redraw) {
     }
   };
   document.querySelectorAll('[data-vf-days]').forEach((b) => { b.onclick = () => { st.days = Number(b.dataset.vfDays); st.more = 0; run(); }; });
+  document.querySelectorAll('[data-vf-pre]').forEach((b) => {
+    b.onclick = async () => {
+      const sec = Number(b.dataset.vfPre);
+      st.saving = true;
+      st.prerollSec = sec;
+      if (st.data) st.data.prerollSec = sec;
+      redraw();
+      try {
+        await callSaasGateway('vision', { tenantId, action: 'preroll', prerollSec: sec });
+        toast(`Запись момента — с ${sec} секунд до события`);
+      } catch (err) { toast(err.message || 'Не сохранилось'); }
+      st.saving = false;
+      redraw();
+    };
+  });
   if ($('f-vf-sev')) $('f-vf-sev').onchange = (e) => { st.severity = e.target.value; run(); };
   if ($('f-vf-code')) $('f-vf-code').onchange = (e) => { st.code = e.target.value; run(); };
   if ($('f-vf-unrev')) $('f-vf-unrev').onchange = (e) => { st.unreviewed = e.target.checked; run(); };
@@ -16634,6 +16711,7 @@ function watchSupportBotAdmin() {
     if (!provDraft) provDraft = draftFrom(s);
     const g = s.group;
     const groupLine = !s.groupChatId ? '<span style="color:var(--warning)">не подключена</span>'
+      : g && g.offline ? `<span style="color:var(--warning)">${esc(g.title || String(s.groupChatId))} · ${esc(g.error)}</span>`
       : g && g.admin && g.canManageTopics ? `✓ ${esc(g.title || String(s.groupChatId))}`
         : `<span style="color:var(--danger)">${esc(g?.title || String(s.groupChatId))}: ${g?.error ? esc(g.error) : 'боту нужны права администратора с «Управлением темами»'}</span>`;
     const usage = s.usage || {};

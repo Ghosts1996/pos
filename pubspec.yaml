@@ -68,6 +68,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/
+    # Словари языка приложения гостя (tool/i18n/build-guest-i18n.js).
+    - assets/i18n/
     - assets/fonts/OFL-Onest.txt
     - assets/fonts/OFL-CormorantGaramond.txt
   # Шрифты интерфейса (OFL, лицензии рядом): Onest — текст и суммы,

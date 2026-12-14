@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../build_info.dart';
 import '../theme/kolibri_theme.dart';
+import '../i18n/tr_text.dart';
 
 /// Ссылка на политику обработки данных под формами с именем и телефоном
 /// гостя (ст. 18.1 152-ФЗ): кто, зачем и где обрабатывает данные, описано

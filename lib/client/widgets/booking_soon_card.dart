@@ -1,11 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 
 import '../../models/reservation_model.dart';
 import '../../services/reservation_service.dart';
 import '../theme/kolibri_theme.dart';
 import '../../utils/table_label.dart';
+import '../i18n/tr_text.dart';
 
 /// Плашка «Бронь скоро — придёте?».
 ///

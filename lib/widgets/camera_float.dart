@@ -294,7 +294,7 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
             _tapoMoment && _tapoNote != null
                 ? _tapoNote!
                 : recording
-                ? 'Запись с $_atText (за 7 с до события)'
+                ? 'Запись с $_atText (за ${CameraPreroll.current.inSeconds} с до события)'
                 : 'Событие $_atText · сейчас эфир. Запись этого момента — ${app.isEmpty ? 'в программе камеры или регистратора' : 'в: $app'}',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,

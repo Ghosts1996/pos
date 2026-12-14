@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/tenant_models.dart';
 import '../../theme/boxed_input_border.dart';
+import '../i18n/tr_text.dart';
 
 /// Цвета «металла» карточки бонусов в приложении гостя: бронза, серебро,
 /// золото, платина, алмаз. Карточка — как настоящая карта лояльности: по ней
