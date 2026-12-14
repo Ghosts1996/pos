@@ -55,6 +55,21 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
   final _fs = FirestoreService();
   final _link = GuestLinkService();
   bool _busy = false;
+  // Подписки — один раз на открытие меню. Новый поток при каждой
+  // перерисовке заново подключал StreamBuilder: пункты на миг пропадали,
+  // лента меняла высоту и дёргалась при прокрутке (видео владельца 15.12).
+  late final _myShift$ = _fs.openStaffShiftStream(widget.employee.id);
+  late final _shift$ = _fs.openShiftStream();
+  late final _orders$ = _link.openGuestOrdersStream();
+  late final _calls$ = _link.openCallsStream();
+  late final _checks$ = FirestoreService().openChecksStream();
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   Future<void> _openShift() async {
     setState(() => _busy = true);
@@ -406,7 +421,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
       // «Моя смена» — первой: это то, что нужно каждому сотруднику
       // (пришёл — начал, уходит домой — закончил).
       StreamBuilder<StaffShiftModel?>(
-        stream: _fs.openStaffShiftStream(widget.employee.id),
+        stream: _myShift$,
         builder: (context, snapshot) {
           final mine = snapshot.data;
           final isOpen = mine != null && mine.isOpen;
@@ -431,7 +446,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
       // Смена заведения — касса и X-отчёт, одна на всех. Видно, кто
       // сейчас работает; закрыть — через карточку, с предупреждением.
       StreamBuilder<ShiftModel?>(
-        stream: _fs.openShiftStream(),
+        stream: _shift$,
         builder: (context, snapshot) {
           final shift = snapshot.data;
           final isOpen = shift != null && shift.isOpen;
@@ -476,9 +491,9 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
 
       // Очередь заказов и вызовов — со счётчиком обращений.
       StreamBuilder<List<GuestOrder>>(
-        stream: _link.openGuestOrdersStream(),
+        stream: _orders$,
         builder: (context, orders) => StreamBuilder<List<WaiterCall>>(
-          stream: _link.openCallsStream(),
+          stream: _calls$,
           builder: (context, calls) {
             final count = (orders.data?.length ?? 0) + (calls.data?.length ?? 0);
             return _item(
@@ -497,7 +512,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
       // Кухня и бар: что готовить по всем столам — со счётчиком столов,
       // которые ждут свой цех (повар — кухня, бармен — бар, кальянщик — кальяны).
       StreamBuilder<List<SessionModel>>(
-        stream: FirestoreService().openChecksStream(),
+        stream: _checks$,
         builder: (context, snap) {
           final station = KitchenScreen.stationFor(widget.employee.position);
           // Счётчик — тем, кто готовит: повару, бармену, кальянщику.
@@ -622,8 +637,10 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
             // «Обновления» и «Сменить сотрудника» прижаты к низу, как было.
             if (kSaasMode) {
               return ListView(
-                padding: EdgeInsets.zero,
-                physics: const AlwaysScrollableScrollPhysics(),
+                controller: _scroll,
+                // Низ ленты не уходит под системную полоску жестов.
+                padding: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom + 24),
+                physics: const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                 children: [...top, const SizedBox(height: 8), ...bottom],
               );
             }
