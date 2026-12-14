@@ -171,7 +171,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
           const SizedBox(height: 24),
           const Text('Кабинки — столы с оплатой по часам', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
-          Text('Обычный стол — время бесплатное. Кабинка — время платное: открыли счёт, и строка «Время» '
+          Text('За обычный стол плата за время не берётся. Кабинка — оплата по часам: открыли счёт, и строка «Время» '
               'с ценой часа уже в нём. Нажмите на стол, чтобы сделать его кабинкой или вернуть обычным.',
               style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
           const SizedBox(height: 10),
@@ -451,7 +451,7 @@ class _CabinDialogState extends State<_CabinDialog> {
             Text('Новые счета на этом столе сами начнут считать время. Открытые — кнопкой «Начать» в счёте.',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
           ] else
-            Text('Время за этим столом бесплатное.', style: TextStyle(color: AppColors.textMuted)),
+            Text('Плата за время за этим столом не берётся.', style: TextStyle(color: AppColors.textMuted)),
           if (_error.isNotEmpty)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error, style: TextStyle(color: AppColors.danger))),
         ]),
