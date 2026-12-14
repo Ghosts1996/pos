@@ -137,6 +137,10 @@ function createDealers(deps) {
   const opsCol = () => col("dealerOps");
   const invoicesCol = () => col("dealerInvoices");
   const refundsCol = () => col("dealerRefunds");
+  // Вознаграждение дилера, когда клиент платит платформе сам (режим «direct»).
+  const commissionsCol = () => col("dealerCommissions");
+  const modeOf = (p) => (p && p.dealerMode === "direct" ? "direct" : "balance");
+  const pctOf = (p, first) => Math.min(70, Math.max(0, Number(first ? p.firstPct ?? 30 : p.renewPct ?? 20) || 0));
   const err = (status, msg) => new HttpError(status, msg);
   const wrap = (fn) => async (...a) => {
     try {
@@ -187,9 +191,62 @@ function createDealers(deps) {
     if (!doc || (!chainId && doc.chainId)) return null;
     // Кто из сотрудников дилера привёл (для его отчёта); у сети — с первой точки.
     const staffId = client.staffId || doc.dealerStaffId || null;
-    await ref.set({ dealerId: client.partnerId, dealerName: dealerTitle(p), dealerContact: dealerContactOf(p), dealerStaffId: staffId, dealerAt: ts(now()) }, { merge: true });
-    notify(client.partnerId, `🏪 Новое заведение клиента: «${doc.name || "заведение"}». Пробный период — бесплатно; продлить подписку можно в кабинете дилера.`).catch(() => {});
+    const direct = modeOf(p) === "direct";
+    await ref.set({ dealerId: client.partnerId, dealerName: dealerTitle(p), dealerContact: dealerContactOf(p), dealerStaffId: staffId, dealerAt: ts(now()), dealerDirect: direct }, { merge: true });
+    notify(client.partnerId, direct
+      ? `🏪 Новое заведение клиента: «${doc.name || "заведение"}». Пробный период — бесплатно; оплачивает клиент сам, вам — ${pctOf(p, true)}% с первой оплаты и ${pctOf(p, false)}% с продлений.`
+      : `🏪 Новое заведение клиента: «${doc.name || "заведение"}». Пробный период — бесплатно; продлить подписку можно в кабинете дилера.`).catch(() => {});
     return { dealerId: client.partnerId };
+  }
+
+  /** Сменился способ оплаты дилера — отметка у всех его заведений и сетей. */
+  async function syncMode(dealerId, mode) {
+    const firestore = db();
+    const direct = mode === "direct";
+    for (const c of ["tenants", "chains"]) {
+      const snap = await firestore.collection(c).where("dealerId", "==", dealerId).get();
+      for (const d of snap.docs) await d.ref.set({ dealerDirect: direct }, { merge: true });
+    }
+  }
+
+  /**
+   * Клиент дилера (режим «direct») оплатил подписку сам — дилеру начисляется
+   * вознаграждение: firstPct с первой оплаты заведения, renewPct — с
+   * продлений. Повтор уведомления о том же платеже не задваивает.
+   */
+  async function onDirectPayment({ invId, kind, id, amount, test = false, planName = "" }) {
+    if (test || !invId || !(Number(amount) > 0)) return null;
+    const target = (await db().collection(kind === "chain" ? "chains" : "tenants").doc(id).get()).data();
+    if (!target || !target.dealerId) return null;
+    const dealerId = target.dealerId;
+    const p = (await partnersCol().doc(dealerId).get()).data();
+    if (!p || p.kind !== "dealer" || p.status !== "active" || modeOf(p) !== "direct") return null;
+    return withLock(dealerId, async () => {
+      const ref = commissionsCol().doc(`c_${String(invId).replace(/[^\w-]/g, "_").slice(0, 80)}`);
+      if ((await ref.get()).exists) return null;
+      const prior = await commissionsCol().where("targetId", "==", id).limit(1).get();
+      const first = prior.empty;
+      const pct = pctOf(p, first);
+      const commission = round2(Number(amount) * pct / 100);
+      const at = now();
+      await ref.set({
+        partnerId: dealerId, targetKind: kind === "chain" ? "chain" : "tenant", targetId: id, venueName: target.name || "",
+        invId: String(invId), amount: round2(amount), pct, first, commission, planName: planName || "", at: ts(at), status: "accrued", paidOutAt: null,
+      });
+      await partnersCol().doc(dealerId).set({ dealerEarned: round2((p.dealerEarned || 0) + commission) }, { merge: true });
+      notify(dealerId, `💰 «${target.name || "Заведение"}» оплатило подписку ${fmtRub(amount)}. Ваше вознаграждение ${pct}% (${first ? "первая оплата" : "продление"}): <b>${fmtRub(commission)}</b>.`).catch(() => {});
+      return { commission, pct, first };
+    });
+  }
+
+  async function commissionsOf(dealerId) {
+    const snap = await commissionsCol().where("partnerId", "==", dealerId).get();
+    const list = snap.docs.map((d) => d.data()).map((x) => ({
+      at: toMs(x.at), venue: x.venueName || "", amount: x.amount, pct: x.pct, first: !!x.first, commission: x.commission,
+      status: x.status, paidOutAt: toMs(x.paidOutAt) || null, planName: x.planName || "",
+    })).sort((a, b) => b.at - a.at);
+    const sum = (f) => round2(list.filter(f).reduce((s, x) => s + x.commission, 0));
+    return { list: list.slice(0, 300), accrued: sum((x) => x.status === "accrued"), paid: sum((x) => x.status === "paid") };
   }
 
   /** Заведения и сети дилера (без точек сетей). */
@@ -371,7 +428,12 @@ function createDealers(deps) {
   }
   async function staffOf(dealerId) {
     return (await staffCol().where("partnerId", "==", dealerId).get()).docs.map((d) => ({ id: d.id, ...d.data() }))
-      .map((x) => ({ id: x.id, name: x.name || "", code: x.code, percent: Number(x.percent) || 0, status: x.status || "active", createdAt: toMs(x.createdAt) || null }))
+      .map((x) => ({
+        id: x.id, name: x.name || "", code: x.code, percent: Number(x.percent) || 0,
+        // Процент с продлений; не задан — как с первой оплаты (старые записи).
+        renewPercent: x.renewPercent == null ? Number(x.percent) || 0 : Number(x.renewPercent) || 0,
+        status: x.status || "active", createdAt: toMs(x.createdAt) || null,
+      }))
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   }
   const cleanStaffName = (v) => clip(v, 60);
@@ -386,30 +448,51 @@ function createDealers(deps) {
     if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) throw err(400, "Месяц — в виде 2026-12");
     const from = Date.parse(`${m[1]}-${m[2]}-01T00:00:00+03:00`);
     const to = Date.parse(`${Number(m[2]) === 12 ? Number(m[1]) + 1 : m[1]}-${String(Number(m[2]) === 12 ? 1 : Number(m[2]) + 1).padStart(2, "0")}-01T00:00:00+03:00`);
-    const [staff, targets, opsSnap] = await Promise.all([staffOf(dealer.id), targetsOf(dealer.id), opsCol().where("partnerId", "==", dealer.id).get()]);
+    const [staff, targets, opsSnap, comSnap] = await Promise.all([
+      staffOf(dealer.id), targetsOf(dealer.id), opsCol().where("partnerId", "==", dealer.id).get(),
+      commissionsCol().where("partnerId", "==", dealer.id).get(),
+    ]);
     const byTarget = new Map(targets.map((t) => [`${t.kind}:${t.id}`, t]));
-    const rows = new Map(staff.map((x) => [x.id, { ...x, venues: 0, newVenues: 0, renewals: 0, retail: 0, paid: 0, items: [] }]));
-    const own = { id: "", name: "Без сотрудника (ваша ссылка)", percent: 0, venues: 0, newVenues: 0, renewals: 0, retail: 0, paid: 0, items: [] };
+    const rows = new Map(staff.map((x) => [x.id, { ...x, venues: 0, newVenues: 0, renewals: 0, retail: 0, paid: 0, earn: 0, items: [] }]));
+    const own = { id: "", name: "Без сотрудника (ваша ссылка)", percent: 0, renewPercent: 0, venues: 0, newVenues: 0, renewals: 0, retail: 0, paid: 0, earn: 0, items: [] };
     const rowOf = (staffId) => (staffId && rows.get(staffId)) || own;
     for (const t of targets) {
       const r = rowOf(t.staffId);
       r.venues++;
       if (t.dealerAt && t.dealerAt >= from && t.dealerAt < to) r.newVenues++;
     }
+    // Все оплаты заведений за всё время: продления с баланса дилера и оплаты
+    // клиентов напрямую. Первая оплата заведения — по проценту сотрудника за
+    // первую оплату, следующие — по проценту за продления.
+    const events = [];
     for (const d of opsSnap.docs) {
       const o = d.data();
-      const at = toMs(o.at);
-      if (at < from || at >= to || (o.type !== "charge" && o.type !== "refund") || !o.target) continue;
-      const t = byTarget.get(`${o.target.kind}:${o.target.id}`);
+      if ((o.type !== "charge" && o.type !== "refund") || !o.target) continue;
+      events.push({ at: toMs(o.at), key: `${o.target.kind}:${o.target.id}`, sign: o.type === "refund" ? -1 : 1, retail: o.retail || 0, paid: -o.amount,
+        venue: o.target.name || "", plan: o.planName || "", period: o.billingPeriod || "" });
+    }
+    for (const d of comSnap.docs) {
+      const c = d.data();
+      events.push({ at: toMs(c.at), key: `${c.targetKind}:${c.targetId}`, sign: 1, retail: c.amount || 0, paid: 0, venue: c.venueName || "", plan: c.planName || "", period: "", direct: true });
+    }
+    events.sort((a, b) => a.at - b.at);
+    const seen = new Set();
+    for (const e of events) {
+      const first = e.sign > 0 && !seen.has(e.key);
+      if (e.sign > 0) seen.add(e.key);
+      if (e.at < from || e.at >= to) continue;
+      const t = byTarget.get(e.key);
       const r = rowOf(t ? t.staffId : null);
-      const sign = o.type === "refund" ? -1 : 1;
-      r.renewals += sign;
-      r.paid = round2(r.paid - o.amount);
-      r.retail = round2(r.retail + sign * (o.retail || 0));
-      r.items.push({ at, venue: o.target.name || "", plan: o.planName || "", period: o.billingPeriod || "", retail: sign * (o.retail || 0), paid: -o.amount });
+      const pct = first ? r.percent || 0 : r.renewPercent || 0;
+      const earn = round2(e.sign * e.retail * pct / 100);
+      r.renewals += e.sign;
+      r.paid = round2(r.paid + e.paid);
+      r.retail = round2(r.retail + e.sign * e.retail);
+      r.earn = round2(r.earn + earn);
+      r.items.push({ at: e.at, venue: e.venue, plan: e.plan, period: e.period, retail: e.sign * e.retail, paid: e.paid, first, pct, earn, direct: !!e.direct });
     }
     const list = [...rows.values(), own].filter((r) => r.id || r.venues || r.renewals).map((r) => ({
-      ...r, earn: round2(r.retail * (r.percent || 0) / 100), items: r.items.sort((a, b) => a.at - b.at),
+      ...r, items: r.items.sort((a, b) => a.at - b.at),
     }));
     return { month: `${m[1]}-${m[2]}`, rows: list, total: round2(list.reduce((x, r) => x + r.earn, 0)) };
   }
@@ -419,8 +502,8 @@ function createDealers(deps) {
     const day = (ms) => new Date(ms).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" });
     const lines = [["Сотрудник", "Заведение", "Дата продления", "Тариф", "Цена сайта, ₽", "Вы заплатили ZalPOS, ₽", "Процент сотрудника", "Сотруднику, ₽"].map(q).join(";")];
     for (const r of rep.rows) {
-      for (const it of r.items) lines.push([r.name, it.venue, day(it.at), it.plan, num(it.retail), num(it.paid), `${r.percent}%`, num(it.retail * (r.percent || 0) / 100)].map(q).join(";"));
-      lines.push([q(`Итого: ${r.name}`), "", "", "", q(num(r.retail)), q(num(r.paid)), q(`${r.percent}%`), q(num(r.earn))].join(";"));
+      for (const it of r.items) lines.push([r.name, `${it.venue}${it.first ? " (первая оплата)" : ""}`, day(it.at), it.plan, num(it.retail), num(it.paid), `${it.pct}%`, num(it.earn)].map(q).join(";"));
+      lines.push([q(`Итого: ${r.name}`), "", "", "", q(num(r.retail)), q(num(r.paid)), q(`${r.percent}% / ${r.renewPercent}%`), q(num(r.earn))].join(";"));
     }
     lines.push("", [q("Всего сотрудникам за месяц"), "", "", "", "", "", "", q(num(rep.total))].join(";"));
     return Buffer.from(`\uFEFF${lines.join("\r\n")}\r\n`, "utf8");
@@ -464,7 +547,9 @@ function createDealers(deps) {
         balance: round2(dealer.dealerBalance || 0), legal: dealer.dealerLegal || null, contractNumber: contractNumber(dealer),
         termsAcceptedAt: toMs(dealer.dealerTermsAcceptedAt) || null, termsEdition: DEALER_TERMS_EDITION, status: dealer.status,
         clientContact: dealerContactOf(dealer),
+        mode: modeOf(dealer), firstPct: pctOf(dealer, true), renewPct: pctOf(dealer, false),
       },
+      commissions: await commissionsOf(dealer.id),
       targets, ops: ops.slice(0, 300), invoices: invoices.slice(0, 100), plans, refunds: refunds.slice(0, 50), staff: await staffOf(dealer.id),
       summary: {
         clients: targets.length, active: targets.filter((x) => x.status === "active").length, trial: targets.filter((x) => x.status === "trial").length,
@@ -516,7 +601,8 @@ function createDealers(deps) {
       if (list.filter((x) => x.status !== "removed").length >= STAFF_MAX) throw err(429, `Не больше ${STAFF_MAX} сотрудников`);
       const ref = staffCol().doc();
       const code = await newStaffCode();
-      await ref.set({ partnerId: dealer.id, name, code, percent: cleanPercent(body.percent ?? 0), status: "active", createdAt: ts(now()) });
+      const pct = cleanPercent(body.percent ?? 0);
+      await ref.set({ partnerId: dealer.id, name, code, percent: pct, renewPercent: body.renewPercent === undefined ? pct : cleanPercent(body.renewPercent), status: "active", createdAt: ts(now()) });
       return sendJson(res, 200, { ok: true, id: ref.id, code });
     }
     if (action === "staffUpdate") {
@@ -526,6 +612,7 @@ function createDealers(deps) {
       const upd = {};
       if (body.name !== undefined) { upd.name = cleanStaffName(body.name); if (!upd.name) throw err(400, "Укажите имя сотрудника"); }
       if (body.percent !== undefined) upd.percent = cleanPercent(body.percent);
+      if (body.renewPercent !== undefined) upd.renewPercent = cleanPercent(body.renewPercent);
       // Выключенная ссылка новых заведений не приводит; уже приведённые остаются в отчёте.
       if (body.status !== undefined) upd.status = body.status === "active" ? "active" : "off";
       await ref.set({ ...upd, updatedAt: ts(now()) }, { merge: true });
@@ -782,7 +869,11 @@ function createDealers(deps) {
       const noReceipt = paidSnap.docs.filter((d) => !d.data().receiptUrl && toMs(d.data().paidAt) > now() - 60 * DAY_MS);
       const names = new Map(dealersSnap.docs.map((d) => [d.id, dealerTitle(d.data())]));
       return sendJson(res, 200, {
-        dealers: dealersSnap.docs.map((d) => ({ id: d.id, title: dealerTitle(d.data()), balance: round2(d.data().dealerBalance || 0), discountPct: Number(d.data().discountPct ?? DEFAULT_DISCOUNT), inn: (d.data().dealerLegal || {}).inn || "", termsAcceptedAt: toMs(d.data().dealerTermsAcceptedAt) || null })),
+        dealers: dealersSnap.docs.map((d) => ({
+          id: d.id, title: dealerTitle(d.data()), balance: round2(d.data().dealerBalance || 0), discountPct: Number(d.data().discountPct ?? DEFAULT_DISCOUNT),
+          inn: (d.data().dealerLegal || {}).inn || "", termsAcceptedAt: toMs(d.data().dealerTermsAcceptedAt) || null,
+          mode: modeOf(d.data()), firstPct: pctOf(d.data(), true), renewPct: pctOf(d.data(), false), earned: round2(d.data().dealerEarned || 0),
+        })),
         invoices: [...invSnap.docs, ...noReceipt].map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
           id: x.id, number: x.number, amount: x.amount, createdAt: toMs(x.createdAt), dealerId: x.partnerId, dealer: names.get(x.partnerId) || "",
           inn: (x.payer || {}).inn || "", status: x.status, paidAt: toMs(x.paidAt) || null,
@@ -819,6 +910,23 @@ function createDealers(deps) {
       await move(x.partnerId, x.amount, { id: `withdrawBack_${ref.id}`, type: "withdrawCancel", refundId: ref.id, note: `возврат отклонён: ${note}` });
       notify(x.partnerId, `Заявление на возврат ${fmtRub(x.amount)} отклонено: ${note}. Деньги снова на балансе.`).catch(() => {});
       return sendJson(res, 200, { ok: true });
+    }
+    // Вознаграждение (режим «клиент платит сам») переведено дилеру.
+    if (action === "commissionsPaid") {
+      const d = await dealerDoc(body.id);
+      const out = await withLock(d.id, async () => {
+        const snap = await commissionsCol().where("partnerId", "==", d.id).where("status", "==", "accrued").get();
+        if (snap.empty) throw err(409, "Начислений к выплате нет");
+        let total = 0;
+        for (const x of snap.docs) {
+          total += Number(x.data().commission) || 0;
+          await x.ref.set({ status: "paid", paidOutAt: ts(now()), paidOutBy: decoded.uid }, { merge: true });
+        }
+        await partnersCol().doc(d.id).set({ dealerEarned: 0 }, { merge: true });
+        return round2(total);
+      });
+      notify(d.id, `✅ Вознаграждение ${fmtRub(out)} переведено на ваш расчётный счёт.`).catch(() => {});
+      return sendJson(res, 200, { ok: true, paid: out });
     }
     if (action === "invoicePaid") {
       const r = await markInvoicePaid(String(body.invoiceId || "x"), decoded.uid);
@@ -958,7 +1066,7 @@ function createDealers(deps) {
   }
 
   return {
-    start, markVenue, targetsOf, staffByCode, staffReport, quote, renew, move, createInvoice, markInvoicePaid, dashboard, runDaily,
+    start, markVenue, syncMode, onDirectPayment, commissionsOf, targetsOf, staffByCode, staffReport, quote, renew, move, createInvoice, markInvoicePaid, dashboard, runDaily,
     handle, handleDoc, handleAdmin, handleAdminDoc, dealerTitle, contractNumber,
   };
 }

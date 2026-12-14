@@ -1377,7 +1377,7 @@ async function handleConvertTenantToChain(req, res) {
     name: name.trim(), slug, status: tenant.status === "deleted" ? "trial" : (tenant.status || "trial"),
     planId: resolvedPlanId, ownerUserId: uid, createdAt: now, updatedAt: now,
     // Заведение дилера переходит в сеть — сеть тоже оплачивает дилер.
-    ...(tenant.dealerId ? { dealerId: tenant.dealerId, dealerName: tenant.dealerName || "", dealerStaffId: tenant.dealerStaffId || null, dealerContact: tenant.dealerContact || null } : {}),
+    ...(tenant.dealerId ? { dealerId: tenant.dealerId, dealerName: tenant.dealerName || "", dealerStaffId: tenant.dealerStaffId || null, dealerContact: tenant.dealerContact || null, dealerDirect: tenant.dealerDirect === true } : {}),
   });
   batch.set(chainRef.collection("branding").doc("config"), branding);
   batch.set(firestore.collection("chainMembers").doc(`${chainId}_${uid}`), {
@@ -1503,7 +1503,7 @@ async function handleConvertChainToSingle(req, res) {
     chainId: admin.firestore.FieldValue.delete(), planId: planSnap.id,
     status: tenant.status === "suspended" ? "suspended" : status, subscriptionStatus: status, updatedAt: now,
     // Сеть дилера стала одним заведением — оплачивает по-прежнему дилер.
-    ...(chainDoc.dealerId ? { dealerId: chainDoc.dealerId, dealerName: chainDoc.dealerName || "", dealerStaffId: chainDoc.dealerStaffId || null, dealerContact: chainDoc.dealerContact || null } : {}),
+    ...(chainDoc.dealerId ? { dealerId: chainDoc.dealerId, dealerName: chainDoc.dealerName || "", dealerStaffId: chainDoc.dealerStaffId || null, dealerContact: chainDoc.dealerContact || null, dealerDirect: chainDoc.dealerDirect === true } : {}),
   });
   await batch.commit();
 
@@ -2221,7 +2221,9 @@ async function resolveSubscriptionCheckout(decoded, { tenantId, chainId, planId,
   // Подписку заведения дилера оплачивает дилер (dealers.js) — у владельца
   // кнопки оплаты нет, а прямой запрос сюда не проходит.
   const billingDoc = (await db().collection(isChain ? "chains" : "tenants").doc(isChain ? chainId : tenantId).get()).data();
-  if (billingDoc?.dealerId) throw new HttpError(409, `Подписку оплачивает ваш дилер${billingDoc.dealerName ? ` «${billingDoc.dealerName}»` : ""} — продление через него`);
+  // Дилер в режиме «клиент платит сам» (dealerDirect) — оплата обычная, дилеру
+  // начисляется вознаграждение (dealers.onDirectPayment).
+  if (billingDoc?.dealerId && billingDoc.dealerDirect !== true) throw new HttpError(409, `Подписку оплачивает ваш дилер${billingDoc.dealerName ? ` «${billingDoc.dealerName}»` : ""} — продление через него`);
   const q = await quoteSubscription({ isChain, tenantId, chainId, planId, billingPeriod });
   const email = decoded.email || await billingOwnerEmail(isChain, isChain ? chainId : tenantId);
   return { ...q, email };
@@ -11739,6 +11741,15 @@ async function partnerPayment({ invId, tenantId, chainId, amount, fee, test, pur
   try {
     const firestore = db();
     const target = (await firestore.collection(chainId ? "chains" : "tenants").doc(chainId || tenantId).get()).data() || {};
+    // Клиент дилера платит сам — вознаграждение дилеру (первая оплата / продление).
+    if (target.dealerId && target.dealerDirect === true) {
+      const plan = planId ? await firestore.collection("plans").doc(planId).get().catch(() => null) : null;
+      await dealers.onDirectPayment({
+        invId, kind: chainId ? "chain" : "tenant", id: chainId || tenantId, amount, test,
+        planName: (plan && plan.data() && plan.data().name) || "",
+      });
+      return;
+    }
     const ownerUid = target.ownerUserId;
     if (!ownerUid || !(await partnersDb.collection("partnerClients").doc(ownerUid).get()).exists) return;
     const [plan, sub] = await Promise.all([
