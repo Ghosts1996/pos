@@ -96,7 +96,7 @@ class HallWatchService {
       FlutterForegroundTask.init(
         androidNotificationOptions: AndroidNotificationOptions(
           channelId: 'colibri_hall_watch_$suffix',
-          channelName: 'Работа в фоне',
+          channelName: kSaasMode ? 'Плашка «Касса на связи» (можно выключить)' : 'Работа в фоне',
           channelDescription:
               'Служебная запись. Пока она есть, касса получает вызовы гостей '
               'и новые брони со свёрнутым приложением.',

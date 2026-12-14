@@ -9306,7 +9306,7 @@ function extractJson(text) {
 // ---- Автоперевод меню гостя (RU → EN / 中文). Перевод — ИИ заведения, хранится
 // на сервере (menuTranslations/{точка}_{язык}, клиентам закрыт правилами): каждую
 // строку меню переводим один раз; новые позиции — только они.
-const MENU_LANGS = { en: "English", zh: "简体中文 (Simplified Chinese)" };
+const MENU_LANGS = { en: "English", zh: "简体中文 (Simplified Chinese)", tr: "Türkçe (Turkish)", de: "Deutsch (German)", ar: "العربية (Modern Standard Arabic)", os: "Ирон æвзаг (Ossetian, Iron dialect, Cyrillic script with the letter æ)" };
 const menuTranslateJobs = new Map(); // точка|язык → Promise
 const MENU_TRANSLATE_MAX = 800; // строк меню за раз
 
@@ -9559,7 +9559,7 @@ async function handleGuestMenuTranslate(req, res) {
   await verifyAuth(req); // любой вошедший гость (в т.ч. анонимный)
   const { tenantId, lang, probe } = await parseJsonBody(req);
   if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
-  if (!MENU_LANGS[lang]) throw new HttpError(400, "Язык: en или zh");
+  if (!MENU_LANGS[lang]) throw new HttpError(400, "Язык: en, zh, tr, de, ar или os");
   if (probe === true) {
     const cached = (await db().collection("menuTranslations").doc(`${tenantId}_${lang}`).get()).exists;
     return sendJson(res, 200, { available: cached || !!(await venueAiVendor(tenantId)) });
