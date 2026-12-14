@@ -8966,24 +8966,6 @@ function watchDashboardData(tenantId) {
     };
 
     const devicesHtml = () => `
-      <h2>Код приглашения устройства</h2>
-      <div class="card">
-        <p class="small muted">Введите его на планшете вместе с кодом заведения
-        (<code>${esc(tenant.slug || '')}</code>), чтобы привязать устройство к этому заведению.
-        Это секрет — если он попадёт в чужие руки, к вашему заведению сможет
-        подключиться посторонний планшет, поэтому по умолчанию код скрыт.</p>
-        <div class="row" style="justify-content:space-between;align-items:center">
-          <div id="f-invite-code" class="invite-code-hidden" data-code="${esc(invite?.code || '—')}"
-            style="font-size:26px;font-weight:700;letter-spacing:.08em;cursor:pointer;filter:blur(7px);user-select:none;transition:filter .15s"
-            title="Нажмите, чтобы показать">${esc(invite?.code || '—')}</div>
-          <button class="btn-link" id="f-copy-code">Скопировать</button>
-        </div>
-        <p class="small muted" id="f-invite-code-hint" style="margin-top:4px">Код скрыт — нажмите на него, чтобы показать</p>
-        ${canManage ? `<button class="btn btn-ghost" id="f-rotate-code" style="margin-top:12px">Обновить код</button>` : ''}
-      </div>
-
-      ${devicesListHtml()}
-
       <h2>Сборка APK</h2>
       <div class="card">
         ${planCaps((plans || []).find((p) => p.id === subscription?.planId)).guestApp ? `
@@ -8993,8 +8975,10 @@ function watchDashboardData(tenantId) {
         <p class="small muted">Одна кнопка — кассы этого заведения для Android-планшета и для Windows.</p>
         <p class="small" style="color:var(--warning)">Приложение для гостей и меню по QR не входят в ваш тариф —
         их можно подключить, сменив тариф в разделе «Оплата» (в пробный период — бесплатно).</p>`}
+        <details class="more-box">
+          <summary><span class="more-open">Подробнее</span><span class="more-close">Свернуть</span></summary>
         <p class="small muted">Обе кассы сами присоединяются к заведению по
-        коду заведения и коду приглашения устройства выше — вводить их
+        коду заведения и коду приглашения устройства ниже — вводить их
         вручную не нужно. Windows-версия — обычный установщик: скачайте
         и запустите его, касса появится на рабочем столе и в меню «Пуск».
         Если Windows покажет «Система Windows защитила ваш компьютер» —
@@ -9011,6 +8995,7 @@ function watchDashboardData(tenantId) {
         <p class="small muted">На Windows недоступны сканер через камеру и
         Bluetooth-принтер чека — вместо них работают USB/Bluetooth-сканер
         «пистолет» с ручным вводом кода и сетевой Wi-Fi/LAN-принтер.</p>
+        </details>
         ${canManage ? (() => {
           // Пока сборка в очереди, кнопка неактивна — не плодим дубли.
           const hasQueued = (buildJobs || []).some((j) => j.status === 'queued');
@@ -9034,6 +9019,25 @@ function watchDashboardData(tenantId) {
           </div>
         `).join('')}
       </div>
+
+      <h2>Код приглашения устройства</h2>
+      <div class="card">
+        <p class="small muted">Введите его на планшете вместе с кодом заведения
+        (<code>${esc(tenant.slug || '')}</code>), чтобы привязать устройство к этому заведению.
+        Это секрет — если он попадёт в чужие руки, к вашему заведению сможет
+        подключиться посторонний планшет, поэтому по умолчанию код скрыт.</p>
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div id="f-invite-code" class="invite-code-hidden" data-code="${esc(invite?.code || '—')}"
+            style="font-size:26px;font-weight:700;letter-spacing:.08em;cursor:pointer;filter:blur(7px);user-select:none;transition:filter .15s"
+            title="Нажмите, чтобы показать">${esc(invite?.code || '—')}</div>
+          <button class="btn-link" id="f-copy-code">Скопировать</button>
+        </div>
+        <p class="small muted" id="f-invite-code-hint" style="margin-top:4px">Код скрыт — нажмите на него, чтобы показать</p>
+        ${canManage ? `<button class="btn btn-ghost" id="f-rotate-code" style="margin-top:12px">Обновить код</button>` : ''}
+      </div>
+
+      ${devicesListHtml()}
+
     `;
 
     // Подписку оплачивает дилер (своё заведение или сеть) — кнопок оплаты нет.
