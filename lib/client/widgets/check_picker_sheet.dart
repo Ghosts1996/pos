@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 
 import '../../models/table_model.dart';
 import '../theme/kolibri_theme.dart';
+import '../i18n/tr_text.dart';
 
 /// Выбор своего чека, когда за столом несколько счетов
 /// (TableModel.maxOpenSessions).

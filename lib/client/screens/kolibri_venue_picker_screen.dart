@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../services/saas_device_join_service.dart';
 import '../theme/kolibri_theme.dart';
+import '../i18n/tr_text.dart';
 
 /// Экран выбора заведения — показывается ТОЛЬКО в гостевой сборке для сети
 /// (см. kSaasPresetChainSlug в lib/build_info.dart): в отличие от обычной

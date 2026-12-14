@@ -478,7 +478,7 @@ class VisionMomentButtons extends StatelessWidget {
         title: Text('${ref['label'] ?? 'Событие'}'),
         content: SelectableText([
           if (link != null) 'Камера: ${link['camera']}',
-          if (link != null) 'Запись с ${link['local_time']} (за 7 секунд до события)',
+          if (link != null) 'Запись с ${link['local_time']} (за ${link['preroll_sec'] ?? 7} секунд до события)',
           if (url.isNotEmpty) url,
           if (link == null) 'Камеры не подключены: Админ → «Настройки» → «Камеры».',
         ].join('\n')),
@@ -509,7 +509,7 @@ class VisionMomentButtons extends StatelessWidget {
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
               onPressed: () => _open(context, refs[k] as Map),
               icon: const Icon(Icons.play_circle_outline, size: 18),
-              label: Text('$k · Смотреть момент (−7 с)', maxLines: 1, overflow: TextOverflow.ellipsis),
+              label: Text('$k · Смотреть момент', maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
       ]),
     );

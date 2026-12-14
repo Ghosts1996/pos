@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../models/client_models.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/plan_capabilities.dart';
@@ -21,6 +21,7 @@ import 'kolibri_profile_screen.dart';
 import 'kolibri_visit_screen.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
+import '../i18n/tr_text.dart';
 
 /// Корневой каркас приложения гостя: 5 вкладок + плавающая кнопка
 /// ИИ-консьержа снизу справа, доступная с любого экрана.

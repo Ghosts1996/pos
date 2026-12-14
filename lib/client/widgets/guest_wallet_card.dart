@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 
 import '../../build_info.dart';
 import '../../models/client_models.dart';
 import '../../services/app_scope.dart';
 import '../../services/wallet_service.dart';
 import '../theme/kolibri_theme.dart';
+import '../i18n/tr_text.dart';
 
 /// Депозит и долг гостя в приложении (только SaaS): карточка в цветах
 /// заведения — «Депозит» и «Долг» крупно антиквой; нажатие — история.

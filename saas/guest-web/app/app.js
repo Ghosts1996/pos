@@ -18,6 +18,8 @@ import {
   collection, query, where, orderBy, limit, addDoc, deleteDoc, Timestamp,
   disableNetwork, enableNetwork, writeBatch,
 } from './zal-db.js';
+// Перевод интерфейса (8 языков) — словари i18n/<язык>.json.
+import { LANGS, setLang, savedLang, currentLang, langInfo, t as tr } from './i18n.js';
 
 // Сервер платформы: поиск заведения по поддомену, конфиг Firebase, удаление данных.
 const GATEWAY = 'https://pii.zalpos.ru/saas';
@@ -504,7 +506,7 @@ function toDate(v) {
 let toastTimer = null;
 function toast(text) {
   const t = $('toast');
-  t.textContent = text;
+  t.textContent = tr(text);
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
@@ -1267,6 +1269,7 @@ function route() {
 }
 
 registerServiceWorker();
+if (savedLang() !== 'ru') setLang(savedLang(), { save: false });
 boot();
 
 // ---------- ГЛАВНАЯ ----------
@@ -1309,8 +1312,12 @@ function screenHome() {
     </div>
     <div style="height:10px"></div>
     <a class="btn btn-primary" href="#/scan">${ic('scan')}Я за столом — сканировать QR</a>
+    ${langButtonHtml('home')}
   `;
 
+  bindLangButtons(screenEl());
+  // Афиша заведения переводится вместе с меню (ИИ заведения, один раз).
+  if (menuLang !== 'ru') probeMenuLang(() => { if ((location.hash || '#/') === '#/') route(); });
   renderStories();
   renderBookingSoon('soon');
   bindPromo();
@@ -1411,9 +1418,9 @@ function renderStories() {
       return `<div class="story${img ? ' has-img' : ''}" role="button" tabindex="0" data-story="${i}">
         ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.closest('.story').classList.remove('has-img');this.remove()">` : ''}
         <div class="story-body">
-          <div class="story-title">${esc(s.title)}</div>
-          <div class="story-text">${linkify(s.text)}</div>
-          <span class="story-cta">${esc(s.actionLabel && href ? s.actionLabel : 'Подробнее')} ${ic('next')}</span>
+          <div class="story-title" data-notr>${esc(trMenu(s.title))}</div>
+          <div class="story-text" data-notr>${linkify(trMenu(s.text))}</div>
+          <span class="story-cta">${s.actionLabel && href ? `<span data-notr>${esc(trMenu(s.actionLabel))}</span>` : 'Подробнее'} ${ic('next')}</span>
         </div>
       </div>`;
     }).join('') + `</div>`;
@@ -1438,9 +1445,9 @@ function openStory(s, go) {
   el.innerHTML = `<div class="sheet story-sheet" role="dialog" aria-modal="true" aria-label="${esc(s.title || 'Афиша')}">
     <div class="sheet-grip"></div>
     ${img ? `<img class="story-sheet-img" src="${esc(img)}" alt="" onerror="this.remove()">` : ''}
-    <div class="story-sheet-title">${esc(s.title)}</div>
-    <div class="story-sheet-text">${linkify(s.text)}</div>
-    ${href ? `<button class="btn-primary" data-go style="margin-top:16px">${esc(s.actionLabel || (s.action === 'menu' ? 'Смотреть меню' : 'Забронировать'))}</button>` : ''}
+    <div class="story-sheet-title" data-notr>${esc(trMenu(s.title))}</div>
+    <div class="story-sheet-text" data-notr>${linkify(trMenu(s.text))}</div>
+    ${href ? `<button class="btn-primary" data-go style="margin-top:16px">${s.actionLabel ? `<span data-notr>${esc(trMenu(s.actionLabel))}</span>` : esc(s.action === 'menu' ? 'Смотреть меню' : 'Забронировать')}</button>` : ''}
     <button class="btn-link" data-close style="width:100%;margin-top:8px">Закрыть</button>
   </div>`;
   const close = () => el.remove();
@@ -1779,7 +1786,7 @@ function screenMenu() {
         <div class="cgrid">${sections.map((s) => {
           const img = imgUrl(s.imageUrl) || imgUrl((s.items.find((i) => imgUrl(i.imageUrl)) || {}).imageUrl);
           return `<button class="ctile" data-cat="${esc(s.id)}">
-            ${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="cinitial" aria-hidden="true">${esc((s.name || '').trim().charAt(0))}</span>`}
+            ${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="cinitial" aria-hidden="true" data-notr>${esc((trMenu(s.name) || '').trim().charAt(0))}</span>`}
             <span class="cname">${esc(trMenu(s.name))}<small>${s.items.length} ${plural(s.items.length, 'позиция', 'позиции', 'позиций')}</small></span>
           </button>`;
         }).join('')}</div>
@@ -1795,13 +1802,13 @@ function screenMenu() {
     // Арабский перевод — строки справа налево, сама вёрстка остаётся прежней.
     box.classList.toggle('mlang-rtl', menuLang === 'ar');
     box.innerHTML = `
-      ${menuLangBar()}
       <input id="menuSearch" class="msearch" type="search" placeholder="Поиск по меню" value="${esc(search)}">
       ${body}
       ${atTable ? cartBlock(items, false, upsellBlock(pickUpsell(regular, state.cart, (i) => !hasMods(i))))
     : deliveryOn() ? cartBlock(items, true, upsellBlock(pickUpsell(regular, state.cart, (i) => !hasMods(i) && canTakeAway(i)))) : `
         <p class="small muted">Чтобы заказать из приложения, откройте свой
         стол — отсканируйте QR-код на столе камерой телефона.</p>`}
+      ${langButtonHtml('menu')}
     `;
 
     const input = $('menuSearch');
@@ -1815,9 +1822,7 @@ function screenMenu() {
     box.querySelectorAll('[data-cat]').forEach((el) => {
       el.onclick = () => { activeCat = el.dataset.cat; draw(); window.scrollTo(0, 0); };
     });
-    box.querySelectorAll('[data-mlang]').forEach((el) => {
-      el.onclick = () => setMenuLang(el.dataset.mlang, draw);
-    });
+    bindLangButtons(box, draw);
     probeMenuLang(draw);
     box.querySelectorAll('[data-back]').forEach((el) => {
       el.onclick = () => { activeCat = null; draw(); };
@@ -2396,7 +2401,7 @@ function tableEmpty() {
     ${rules.length ? `
       <div class="card" style="margin-top:22px">
         <div class="row" style="font-weight:600;margin-bottom:12px">${ic('info', 'gold')}Правила заведения</div>
-        ${rules.map((r) => `<div class="rule"><i></i><div class="small muted">${esc(r)}</div></div>`).join('')}
+        ${rules.map((r) => `<div class="rule"><i></i><div class="small muted" data-notr>${esc(trMenu(r))}</div></div>`).join('')}
       </div>` : ''}`;
   renderMyOrders('myOrders');
 }
@@ -2606,8 +2611,8 @@ function paintSbp(s, boxId = 'sbpPanel', takeaway = false) {
 // ---- Автоперевод меню (RU / EN / 中文 / TR / DE / AR / Ирон): перевод делает ИИ заведения на сервере
 // и хранит его там же (/guestMenuTranslate); табачный перечень и надписи
 // приложения остаются на русском (закон о защите прав потребителей и № 15-ФЗ).
-const MENU_LANGS = [['ru', 'RU'], ['en', 'EN'], ['zh', '中文'], ['tr', 'TR'], ['de', 'DE'], ['ar', 'AR'], ['os', 'Ирон']];
-let menuLang = (() => { try { return ['en', 'zh', 'tr', 'de', 'ar', 'os'].includes(localStorage.getItem('zg_menu_lang')) ? localStorage.getItem('zg_menu_lang') : 'ru'; } catch (_) { return 'ru'; } })();
+// Язык меню = язык интерфейса (кнопка «Язык», i18n.js); меню переводит ИИ заведения.
+let menuLang = savedLang();
 const menuDict = {};
 let menuLangAvail = null; // null — ещё не спрашивали; true/false — ответ сервера
 let menuLangBusy = false;
@@ -2617,6 +2622,14 @@ function trMenu(text) {
   if (menuLang === 'ru' || !text) return text;
   const m = menuDict[menuLang];
   return (m && m[String(text).trim()]) || text;
+}
+
+// Сохранённый перевод меню — сразу, без ожидания сервера (свежий подменит его).
+function savedMenuDict(lang) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`zg_menu_map:${state.tenantId}:${lang}`) || 'null');
+    return raw && raw.map && typeof raw.map === 'object' ? raw.map : null;
+  } catch (_) { return null; }
 }
 
 async function probeMenuLang(redraw) {
@@ -2631,40 +2644,83 @@ async function probeMenuLang(redraw) {
 
 async function setMenuLang(lang, redraw, silent = false) {
   menuLangError = '';
-  if (lang === 'ru' || menuDict[lang]) {
-    menuLang = lang;
-    try { localStorage.setItem('zg_menu_lang', lang); } catch (_) {}
-    redraw();
-    return;
-  }
-  menuLangBusy = true;
-  if (!silent) redraw();
+  menuLang = lang;
+  if (lang === 'ru' || menuDict[lang]) { redraw(); return; }
+  const saved = savedMenuDict(lang);
+  if (saved) menuDict[lang] = saved; // показываем сразу, свежий — следом
+  menuLangBusy = !saved;
+  if (!silent || saved) redraw();
   try {
-    const key = `zg_menu_tr:${state.tenantId}:${lang}`;
     const r = await gatewayPost('/guestMenuTranslate', { lang });
     if (r.available === false) {
-      menuLangAvail = false;
-      menuLangError = 'Перевод меню в этом заведении недоступен';
+      if (!saved) { menuLangAvail = false; menuLangError = 'Перевод меню в этом заведении недоступен'; }
     } else {
       menuDict[lang] = r.map || {};
-      try { sessionStorage.setItem(key, '1'); } catch (_) {}
-      menuLang = lang;
-      try { localStorage.setItem('zg_menu_lang', lang); } catch (_) {}
+      try { localStorage.setItem(`zg_menu_map:${state.tenantId}:${lang}`, JSON.stringify({ map: menuDict[lang] })); } catch (_) {}
     }
   } catch (e) {
-    menuLangError = `Не удалось перевести меню: ${e.message || e}`;
+    if (!saved) menuLangError = `Не удалось перевести меню: ${e.message || e}`;
   } finally {
     menuLangBusy = false;
-    redraw();
+    if (menuLang === lang) redraw();
   }
 }
 
-function menuLangBar() {
-  if (!menuLangAvail) return menuLangError ? `<p class="small muted">${esc(menuLangError)}</p>` : '';
-  return `<div class="mlang"><div class="mlang-seg" role="group" aria-label="Язык меню">${MENU_LANGS.map(([id, label]) => `
-    <button type="button" data-mlang="${id}" class="${menuLang === id ? 'on' : ''}" aria-pressed="${menuLang === id}"${menuLangBusy ? ' disabled' : ''}>${label}</button>`).join('')}</div>
-    ${menuLangBusy ? '<span class="mlang-note">Переводим…</span>' : menuLang !== 'ru' ? '<span class="mlang-note">Перевод автоматический</span>' : ''}
-  </div>${menuLangError ? `<p class="small muted">${esc(menuLangError)}</p>` : ''}`;
+// ---- Кнопка «Язык» и список языков (шторка снизу) ----
+const GLOBE = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5Z"/></svg>';
+
+function langButtonHtml(where = '') {
+  const cur = langInfo();
+  return `<div class="lang-foot${where ? ' lang-' + where : ''}">
+    <button type="button" class="lang-btn" data-lang-open aria-haspopup="dialog">
+      ${GLOBE}<span class="lang-btn-label" data-notr>${esc(cur.name)}</span>${ic('chevron', 'lang-chev')}
+    </button>
+    ${where === 'menu' && menuLangBusy ? '<span class="mlang-note">Переводим меню…</span>'
+    : where === 'menu' && menuLang !== 'ru' && menuLangAvail ? '<span class="mlang-note">Меню переведено автоматически</span>' : ''}
+    ${where === 'menu' && menuLangError ? `<span class="mlang-note">${esc(menuLangError)}</span>` : ''}
+  </div>`;
+}
+
+function bindLangButtons(root, redraw) {
+  root.querySelectorAll('[data-lang-open]').forEach((b) => { b.onclick = () => openLangSheet(redraw); });
+}
+
+function openLangSheet(redraw) {
+  const cur = currentLang();
+  const el = document.createElement('div');
+  el.className = 'sheet-backdrop lang-backdrop';
+  el.innerHTML = `<div class="sheet lang-sheet" role="dialog" aria-modal="true" aria-labelledby="langSheetT">
+    <div class="sheet-grip"></div>
+    <div class="lang-sheet-head">${GLOBE}<h2 id="langSheetT">Язык</h2></div>
+    <div class="lang-list" role="listbox" aria-label="Язык">
+      ${LANGS.map((l) => `<button type="button" role="option" class="lang-row${l.id === cur ? ' on' : ''}" aria-selected="${l.id === cur}" data-lang="${l.id}"${l.id === 'ar' ? ' dir="rtl"' : ''}>
+        <span class="lang-row-text"><b data-notr>${esc(l.name)}</b>${l.id === 'ru' ? '' : `<small data-notr>${esc(l.ru)}</small>`}</span>
+        <span class="lang-tick" aria-hidden="true">${ic('check')}</span>
+      </button>`).join('')}
+    </div>
+    <p class="small muted lang-note">Меню переводит заведение автоматически. Перечень позиций 18+ и юридические тексты — на русском, как требует закон.</p>
+  </div>`;
+  const close = () => { el.classList.remove('open'); setTimeout(() => el.remove(), 220); };
+  el.addEventListener('click', async (e) => {
+    const row = e.target.closest('[data-lang]');
+    if (row) {
+      const id = row.dataset.lang;
+      el.querySelectorAll('.lang-row').forEach((r) => { r.classList.toggle('on', r === row); r.setAttribute('aria-selected', String(r === row)); });
+      row.classList.add('busy');
+      const ok = await setLang(id);
+      row.classList.remove('busy');
+      if (!ok) { toast('Не удалось загрузить язык — проверьте интернет'); return; }
+      close();
+      if (menuLangAvail && id !== menuLang) setMenuLang(id, redraw || (() => route()));
+      else { menuLang = id; if (redraw) redraw(); else route(); }
+      return;
+    }
+    if (e.target === el) close();
+  });
+  document.addEventListener('keydown', function onKey(ev) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } });
+  document.body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('open'));
+  setTimeout(() => (el.querySelector('.lang-row.on') || el.querySelector('.lang-row')).focus({ preventScroll: true }), 60);
 }
 
 async function gatewayPost(path, body) {
@@ -4405,6 +4461,8 @@ function screenProfile() {
         <button class="btn-ghost" id="switchVenueBtn">Сменить заведение сети</button>
       </p>` : ''}
 
+    ${langButtonHtml('profile')}
+
     <p class="center" style="margin-top:24px">
       <button class="btn-ghost" id="logoutBtn">Выйти из профиля</button>
     </p>
@@ -4417,6 +4475,7 @@ function screenProfile() {
       ${esc(brandDisplayName())} · веб-версия</p>`;
 
   bindConsent($('pSave'));
+  bindLangButtons(screenEl());
   $('pSave').onclick = saveProfile;
   $('deleteDataBtn').onclick = deleteMyData;
   $('logoutBtn').onclick = askLogout;

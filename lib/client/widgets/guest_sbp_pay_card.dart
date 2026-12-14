@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/online_pay.dart';
@@ -8,6 +8,7 @@ import '../../services/gateway_api.dart';
 import '../../services/venue_service.dart';
 import '../../utils/money.dart';
 import '../theme/kolibri_theme.dart';
+import '../i18n/tr_text.dart';
 
 /// Онлайн-оплата из приложения: счёт за столом или заказ доставки. Сумму
 /// считает сервер по счёту (вместе с чаевыми «к счёту»), гость платит в

@@ -81,6 +81,11 @@ const t = store.collection("tenants").doc(TID);
   assert.equal(link(5), "", "только время — без ссылки");
   // Тот же образец проверяет касса (test/camera_links_test.dart) — форматы должны совпадать.
   assert.equal(A.fillPattern("x/{start:ru}/{end:date}/{start:time}/{start}", at, "Europe/Moscow"), "x/04.12.2026%2020%3A29%3A53/2026-12-04/20:29:53/20261204T202953");
+  // Заведение выбрало «за 15 секунд»: начало записи сдвигается, конец — нет.
+  assert.equal(A.fillPattern("{start:time}", at, "Europe/Moscow", 15), "20:29:45");
+  assert.equal(A.fillPattern("{start:time}", at, "Europe/Moscow", 10), "20:29:50");
+  assert.equal(A.fillPattern("{start:time}", at, "Europe/Moscow", 99), "20:29:53", "непонятное — 7 с");
+  assert.deepEqual(A.PREROLLS, [7, 10, 15]);
 
   // Данные заведения
   await t.set({ name: "Кафе", status: "active", timezone: "Europe/Moscow" });

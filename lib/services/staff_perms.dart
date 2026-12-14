@@ -52,6 +52,9 @@ class StaffPerms {
 
   static final Map<String, Map<String, bool>> _perms = {};
   static final Map<String, String> _roles = {};
+  /// Лимит вопросов ИИ-помощникам в день: нет записи — без ограничений,
+  /// 0 — выключены, 7 / 15 — столько в день (кабинет → сотрудник).
+  static final Map<String, int> _aiLimits = {};
   static StreamSubscription<dynamic>? _sub;
 
   /// Следить за правами сотрудников заведения (одна подписка на кассу).
@@ -62,10 +65,13 @@ class StaffPerms {
       _sub = AppScope.col('employees').snapshots().listen((snap) {
         _perms.clear();
         _roles.clear();
+        _aiLimits.clear();
         for (final d in snap.docs) {
           final m = d.data();
           _roles[d.id] = (m['role'] ?? 'employee').toString();
           _perms[d.id] = parse(m['perms']);
+          final lim = parseAiLimit(m['aiLimit']);
+          if (lim != null) _aiLimits[d.id] = lim;
         }
       }, onError: (Object _) {});
     } catch (_) {}
@@ -81,6 +87,21 @@ class StaffPerms {
     return out;
   }
 
+  /// 0, 7 или 15 — лимит; null — без ограничений.
+  static int? parseAiLimit(Object? raw) {
+    final n = raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}');
+    if (n == null || n < 0) return null;
+    return n.clamp(0, 1000);
+  }
+
+  /// Лимит вопросов ИИ в день для сотрудника (null — без ограничений).
+  /// Администратору — всегда без ограничений.
+  static int? aiLimitOf(String employeeId, {String? role}) {
+    if (!kSaasMode || employeeId.isEmpty) return null;
+    if ((role ?? _roles[employeeId]) == 'admin') return null;
+    return _aiLimits[employeeId];
+  }
+
   /// Можно ли сотруднику [employeeId] действие [key].
   static bool can(String employeeId, String key, {String? role, Map<String, bool>? perms}) {
     if (!kSaasMode) return true;
@@ -91,9 +112,14 @@ class StaffPerms {
   }
 
   @visibleForTesting
-  static void debugSet(String id, {String role = 'employee', Map<String, bool> perms = const {}}) {
+  static void debugSet(String id, {String role = 'employee', Map<String, bool> perms = const {}, int? aiLimit}) {
     _roles[id] = role;
     _perms[id] = perms;
+    if (aiLimit == null) {
+      _aiLimits.remove(id);
+    } else {
+      _aiLimits[id] = aiLimit;
+    }
   }
 
   /// Проверка перед действием: есть право — true; нет — окно с PIN

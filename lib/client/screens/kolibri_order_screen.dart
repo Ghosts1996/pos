@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/client_models.dart';
@@ -11,6 +11,7 @@ import '../services/delivery_order_service.dart';
 import '../services/kolibri_auth_service.dart';
 import '../theme/kolibri_theme.dart';
 import '../widgets/guest_sbp_pay_card.dart';
+import '../i18n/tr_text.dart';
 
 /// Заказ доставки или с собой глазами гостя: статус шаг за шагом, состав,
 /// оплата онлайн после подтверждения, отмена, пока заказ ещё не приняли.

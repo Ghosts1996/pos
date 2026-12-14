@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/online_pay.dart';
@@ -15,6 +15,8 @@ import '../services/guest_consent.dart';
 import '../services/kolibri_auth_service.dart';
 import '../widgets/guest_consent_checks.dart';
 import 'kolibri_order_screen.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// Оформление доставки или «заберу сам». Заказ уходит на сервер: тот
 /// сверяет цены с меню, записывает контакт в базу в РФ и передаёт заказ
@@ -191,15 +193,15 @@ class _KolibriCheckoutScreenState extends State<KolibriCheckoutScreen> {
               TextField(
                 controller: _name,
                 textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Как к вам обращаться'),
+                decoration: InputDecoration(labelText: tr(context, 'Как к вам обращаться')),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _phone,
                 keyboardType: TextInputType.phone,
                 decoration: InputDecoration(
-                  labelText: 'Телефон',
-                  helperText: 'Заведение позвонит, чтобы подтвердить заказ',
+                  labelText: tr(context, 'Телефон'),
+                  helperText: tr(context, 'Заведение позвонит, чтобы подтвердить заказ'),
                   errorText: _phoneError,
                   errorMaxLines: 3,
                 ),
@@ -209,18 +211,18 @@ class _KolibriCheckoutScreenState extends State<KolibriCheckoutScreen> {
                 TextField(
                   controller: _street,
                   textCapitalization: TextCapitalization.sentences,
-                  decoration: InputDecoration(labelText: 'Улица и дом', errorText: _addressError),
+                  decoration: InputDecoration(labelText: tr(context, 'Улица и дом'), errorText: _addressError),
                 ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    Expanded(child: TextField(controller: _flat, decoration: const InputDecoration(labelText: 'Кв./офис'))),
+                    Expanded(child: TextField(controller: _flat, decoration: InputDecoration(labelText: tr(context, 'Кв./офис')))),
                     const SizedBox(width: 10),
                     Expanded(
                         child: TextField(
                             controller: _entrance,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Подъезд'))),
+                            decoration: InputDecoration(labelText: tr(context, 'Подъезд')))),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -230,9 +232,9 @@ class _KolibriCheckoutScreenState extends State<KolibriCheckoutScreen> {
                         child: TextField(
                             controller: _floor,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Этаж'))),
+                            decoration: InputDecoration(labelText: tr(context, 'Этаж')))),
                     const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: _intercom, decoration: const InputDecoration(labelText: 'Домофон'))),
+                    Expanded(child: TextField(controller: _intercom, decoration: InputDecoration(labelText: tr(context, 'Домофон')))),
                   ],
                 ),
               ],
@@ -242,7 +244,7 @@ class _KolibriCheckoutScreenState extends State<KolibriCheckoutScreen> {
                 maxLength: 300,
                 decoration: InputDecoration(
                   labelText: _delivery ? 'Комментарий курьеру и кухне' : 'Комментарий к заказу',
-                  hintText: 'Например: без лука, позвонить за 10 минут',
+                  hintText: tr(context, 'Например: без лука, позвонить за 10 минут'),
                 ),
               ),
               const SizedBox(height: 8),

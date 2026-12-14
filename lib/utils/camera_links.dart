@@ -10,8 +10,20 @@
 /// date 2026-12-04, time 20:29:00. Пустой шаблон — «только время».
 library;
 
-/// Преролл «Смотреть момент»: запись с 7 секунд до события.
+/// Преролл «Смотреть момент» по умолчанию: запись с 7 секунд до события.
 const kCameraPreroll = Duration(seconds: 7);
+
+/// Сколько секунд до события показывать — выбирает заведение в кабинете
+/// (7, 10 или 15; приходит в meta/cameras.prerollSec).
+class CameraPreroll {
+  CameraPreroll._();
+  static Duration current = kCameraPreroll;
+
+  static void fromDoc(Map<String, dynamic>? data) {
+    final n = (data?['prerollSec'] as num?)?.toInt();
+    current = const [7, 10, 15].contains(n) ? Duration(seconds: n!) : kCameraPreroll;
+  }
+}
 const kCameraAfter = Duration(minutes: 2);
 
 class VenueCamera {
@@ -52,6 +64,7 @@ class VenueCamera {
       ];
 
   static List<VenueCamera> fromDoc(Map<String, dynamic>? data) {
+    CameraPreroll.fromDoc(data);
     final raw = data?['cameras'];
     if (raw is! List) return const [];
     return [
@@ -162,7 +175,7 @@ const _formats = {'hik', 'dahua', 'compact', 'iso', 'unix', 'unixms', 'ru', 'dat
 String cameraRecordUrl(String pattern, DateTime at) {
   if (pattern.isEmpty) return '';
   return pattern.replaceAllMapped(RegExp(r'\{(start|end)(?::([a-z]+))?\}'), (m) {
-    final t = m[1] == 'start' ? at.subtract(kCameraPreroll) : at.add(kCameraAfter);
+    final t = m[1] == 'start' ? at.subtract(CameraPreroll.current) : at.add(kCameraAfter);
     final fmt = m[2] ?? 'compact';
     return cameraTime(t, _formats.contains(fmt) ? fmt : 'compact');
   });

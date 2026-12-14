@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../build_info.dart';
 import '../../services/gateway_api.dart';
+import '../i18n/guest_lang.dart';
 
 /// Автоперевод меню гостя (RU / EN / 中文 / TR / DE / AR / Ирон) — как в веб-версии гостя.
 ///
@@ -15,7 +16,7 @@ class MenuTranslate extends ChangeNotifier {
   MenuTranslate._();
   static final MenuTranslate instance = MenuTranslate._();
 
-  static const langs = [('ru', 'RU'), ('en', 'EN'), ('zh', '中文'), ('tr', 'TR'), ('de', 'DE'), ('ar', 'AR'), ('os', 'Ирон')];
+  static const langs = [('ru', 'RU'), ('en', 'EN'), ('zh', '中文'), ('es', 'ES'), ('tr', 'TR'), ('de', 'DE'), ('ar', 'AR'), ('os', 'Ирон')];
   static const _prefKey = 'zg_menu_lang';
 
   String lang = 'ru';
@@ -55,10 +56,9 @@ class MenuTranslate extends ChangeNotifier {
     }
     notifyListeners();
     if (available == true) {
-      try {
-        final saved = (await SharedPreferences.getInstance()).getString(_prefKey);
-        if (saved != null && saved != 'ru' && langs.any((l) => l.$1 == saved)) await choose(saved, silent: true);
-      } catch (_) {}
+      // Меню — на языке интерфейса, который выбрал гость (кнопка «Язык»).
+      final want = GuestLang.instance.code;
+      if (want != 'ru' && langs.any((l) => l.$1 == want)) await choose(want, silent: true);
     }
   }
 

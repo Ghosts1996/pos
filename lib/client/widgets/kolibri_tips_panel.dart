@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,6 +9,8 @@ import '../../services/venue_service.dart';
 import '../../utils/constants.dart';
 import '../theme/kolibri_theme.dart';
 import '../../utils/money.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// Чаевые из приложения гостя.
 ///
@@ -164,7 +166,7 @@ class _KolibriTipsPanelState extends State<KolibriTipsPanel> {
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(isDense: true, hintText: 'Сумма', suffixText: '₽'),
+              decoration: InputDecoration(isDense: true, hintText: tr(context, 'Сумма'), suffixText: '₽'),
             ),
           ),
         ],

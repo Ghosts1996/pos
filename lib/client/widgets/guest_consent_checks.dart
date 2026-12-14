@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../build_info.dart';
@@ -8,6 +8,7 @@ import '../../services/venue_service.dart';
 import '../services/guest_consent.dart';
 import '../theme/kolibri_theme.dart';
 import 'privacy_notice.dart';
+import '../i18n/tr_text.dart';
 
 /// Галочка согласия на обработку над кнопкой, которая отправляет имя или
 /// телефон. Пока она не отмечена, экран держит кнопку неактивной

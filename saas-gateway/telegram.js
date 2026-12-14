@@ -62,7 +62,12 @@ const API_BASE = (process.env.TELEGRAM_API_BASE || "https://api.telegram.org").r
 // Telegram не достучится, сюда ставится тот же ретранслятор
 // (TELEGRAM_HOOK_BASE=<адрес ретранслятора>/hook) — он перешлёт на /tgHook.
 const HOOK_BASE = (process.env.TELEGRAM_HOOK_BASE || "").replace(/\/+$/, "");
-const API_TIMEOUT_MS = 10000;
+const API_TIMEOUT_MS = 20000;
+/** Соединение не установилось — запрос до Telegram не дошёл, повтор не задвоит. */
+function isConnectFail(e) {
+  const c = String((e && e.cause && e.cause.code) || "");
+  return /UND_ERR_CONNECT_TIMEOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENOTFOUND/.test(c);
+}
 
 class TelegramUnreachable extends Error {}
 
@@ -870,7 +875,7 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         // «нет DNS» — по ней видно, где рвётся связь сервера с Telegram.
         const cause = (e && e.cause && (e.cause.code || e.cause.message)) || (e && (e.name || e.message)) || String(e);
         console.error(`telegram ${method}: нет связи (попытка ${attempt}/${attempts}, ${API_BASE === "https://api.telegram.org" ? "напрямую" : "через ретранслятор"}): ${cause}`);
-        if (attempt >= attempts) throw new TelegramUnreachable(`Telegram недоступен: ${cause}`);
+        if (attempt >= Math.max(attempts, isConnectFail(e) ? 3 : 1)) throw new TelegramUnreachable(`Telegram недоступен: ${cause}`);
         await new Promise((r) => setTimeout(r, 1500 * attempt));
       }
     }

@@ -1,7 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../widgets/modifier_picker_sheet.dart';
 import '../../services/venue_service.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../models/client_models.dart';
 import '../../models/menu_models.dart';
 import '../../models/inventory_models.dart' show InventoryUnitX;
@@ -21,6 +21,8 @@ import '../../build_info.dart';
 import '../../services/app_scope.dart';
 import '../services/menu_translate.dart';
 import '../widgets/menu_lang_bar.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// Живое меню заведения для гостя — как в кассе: сначала плитки категорий
 /// с фото (и «Популярное» лентой), внутри категории — карточки позиций
@@ -249,6 +251,14 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
               padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
               child: Text('Часть позиций (18+) видна только в заведении, когда вы за столом.',
                   style: TextStyle(color: KolibriColors.textMuted, fontSize: 13)),
+            ),
+          ),
+        // Кнопка «Язык» внизу меню (8 языков): весь интерфейс + меню заведения.
+        if (kSaasMode)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 28, 16, 0),
+              child: Center(child: MenuLangBar(translate: MenuTranslate.instance)),
             ),
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 140)),
@@ -623,17 +633,10 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (kSaasMode && MenuTranslate.instance.available == true) ...[
-              MenuLangBar(translate: MenuTranslate.instance),
-              const SizedBox(height: 10),
-            ] else if (kSaasMode && MenuTranslate.instance.error.isNotEmpty) ...[
-              Text(MenuTranslate.instance.error, style: TextStyle(color: KolibriColors.textMuted, fontSize: 12)),
-              const SizedBox(height: 8),
-            ],
             TextField(
               onChanged: (v) => setState(() => _search = v),
               decoration: InputDecoration(
-                hintText: 'Поиск по меню',
+                hintText: tr(context, 'Поиск по меню'),
                 prefixIcon: Icon(Icons.search, color: KolibriColors.textMuted),
               ),
             ),

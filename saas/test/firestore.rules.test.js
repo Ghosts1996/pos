@@ -382,6 +382,19 @@ describe("Ролевая модель внутри одного заведени
     // Права сотрудника (perms): менять — только владелец/администратор и касса.
     await assertFails(updateDoc(doc(manager, "tenants/tenantA/employees/boss"), { perms: { remove: false } }));
     await assertSucceeds(updateDoc(doc(ctxFor("ownerA"), "tenants/tenantA/employees/boss"), { perms: { remove: false } }), "владелец — может");
+    // Лимит вопросов ИИ (aiLimit) — так же: управляющий себе не снимет.
+    await assertFails(updateDoc(doc(manager, "tenants/tenantA/employees/boss"), { aiLimit: 7 }));
+    await assertSucceeds(updateDoc(doc(ctxFor("ownerA"), "tenants/tenantA/employees/boss"), { aiLimit: 7 }), "владелец — может");
+  });
+
+  it("счётчик вопросов ИИ сотрудника (aiStaffUsage): пишут сотрудники, только известные поля, удаляет владелец", async () => {
+    const emp = ctxFor("empA");
+    await assertSucceeds(setDoc(doc(emp, "tenants/tenantA/aiStaffUsage/boss_2026-12-14"), { count: 1, employeeId: "boss", day: "2026-12-14" }));
+    await assertFails(setDoc(doc(emp, "tenants/tenantA/aiStaffUsage/x"), { count: 1, hack: true }), "лишнее поле");
+    await assertFails(setDoc(doc(emp, "tenants/tenantA/aiStaffUsage/y"), { count: -5 }), "отрицательный счётчик");
+    await assertFails(deleteDoc(doc(emp, "tenants/tenantA/aiStaffUsage/boss_2026-12-14")), "сотрудник не обнулит");
+    await assertSucceeds(deleteDoc(doc(ctxFor("ownerA"), "tenants/tenantA/aiStaffUsage/boss_2026-12-14")));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/aiStaffUsage/boss_2026-12-14")), "чужое заведение");
   });
 
   it("employee читает столы, но не может менять брендинг", async () => {

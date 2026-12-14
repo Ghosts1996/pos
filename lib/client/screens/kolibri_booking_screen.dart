@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../build_info.dart';
 import '../widgets/booking_soon_card.dart';
 import '../../utils/phone_utils.dart';
@@ -21,6 +21,8 @@ import 'kolibri_menu_screen.dart';
 import '../../utils/human_error.dart';
 import '../../utils/table_label.dart';
 import '../../utils/money.dart';
+import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
 
 /// Бронирование стола гостем. Слоты считаются по реальной занятости:
 /// учитываются и другие брони, и открытые прямо сейчас чеки на POS,
@@ -443,7 +445,7 @@ class _KolibriBookingScreenState extends State<KolibriBookingScreen> {
         _label('Контакты'),
         TextField(
           controller: _nameCtrl,
-          decoration: const InputDecoration(labelText: 'Имя'),
+          decoration: InputDecoration(labelText: tr(context, 'Имя')),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -455,7 +457,7 @@ class _KolibriBookingScreenState extends State<KolibriBookingScreen> {
             if (_phoneError != null) setState(() => _phoneError = null);
           },
           decoration: InputDecoration(
-            labelText: 'Телефон (обязательно)',
+            labelText: tr(context, 'Телефон (обязательно)'),
             helperText: _phoneLocked
                 ? 'Сменить номер можно только через администратора'
                 : 'По нему подтвердим бронь. Можно +7, 8 или просто 9…',
@@ -471,9 +473,9 @@ class _KolibriBookingScreenState extends State<KolibriBookingScreen> {
         TextField(
           controller: _commentCtrl,
           maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: 'Пожелания',
-            hintText: 'Диван у окна, день рождения, без музыки…',
+          decoration: InputDecoration(
+            labelText: tr(context, 'Пожелания'),
+            hintText: tr(context, 'Диван у окна, день рождения, без музыки…'),
           ),
         ),
 

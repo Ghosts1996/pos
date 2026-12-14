@@ -495,6 +495,15 @@ service cloud.firestore {
     match /tenants/{tenantId}/aiKnowledge/{docId} {
       allow read, write: if isStaff(tenantId);
     }
+    // Сколько вопросов ИИ-помощникам задал сотрудник за день (лимит —
+    // employees.aiLimit, задаёт владелец в кабинете). Документ <сотрудник>_<ГГГГ-ММ-ДД>.
+    match /tenants/{tenantId}/aiStaffUsage/{docId} {
+      allow read: if isStaff(tenantId);
+      allow create, update: if isStaff(tenantId) &&
+        request.resource.data.keys().hasOnly(['count', 'employeeId', 'day', 'updatedAt']) &&
+        request.resource.data.count is int && request.resource.data.count >= 0 && request.resource.data.count <= 100000;
+      allow delete: if hasRole(tenantId, ['owner', 'admin']);
+    }
     // Процент за обслуживание видит и гость: о нём предупреждают до заказа
     // (ст. 16 ЗоЗПП) — в меню и в счёте.
     // Депозиты и долги: гость видит, показывать ли ему долг.
@@ -613,7 +622,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/tenants/$(tenantId)/devices/$(request.auth.uid));
     }
     function pinTouched(d) {
-      return 'pinHash' in d || 'pinHash2' in d || 'pinCode' in d || 'perms' in d;
+      return 'pinHash' in d || 'pinHash2' in d || 'pinCode' in d || 'perms' in d || 'aiLimit' in d;
     }
     match /tenants/{tenantId}/employees/{employeeId} {
       allow read: if isStaff(tenantId);
@@ -624,7 +633,7 @@ service cloud.firestore {
         (request.resource.data.get('payHistory', []).size() == 0 ||
          (request.resource.data.payHistory.size() == 1 && nowish(request.resource.data.payHistory[0].at)));
       allow update: if isStaff(tenantId) &&
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinHash', 'pinHash2', 'pinCode', 'perms']) ||
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinHash', 'pinHash2', 'pinCode', 'perms', 'aiLimit']) ||
          pinWriterOk(tenantId)) && (
         (!payChanged(request.resource.data, resource.data) &&
           request.resource.data.get('payHistory', []) == resource.data.get('payHistory', [])) ||

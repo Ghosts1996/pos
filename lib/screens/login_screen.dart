@@ -438,6 +438,9 @@ class _LoginScreenState extends State<LoginScreen> with PinLockCountdown<LoginSc
     final point = _points?.where((p) => p.tenantId == AppScope.tenantId).firstOrNull;
     final caption = (point?.name ?? '').isNotEmpty ? point!.name : (venue.startsWith('ZalPOS') ? null : venue);
 
+    // Невысокий экран (смарт-терминал 5,5" вертикально, 640 dp) — отступы
+    // плотнее, чтобы клавиатура PIN помещалась без прокрутки.
+    final gap = MediaQuery.sizeOf(context).height < 700 ? 12.0 : 22.0;
     final header = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -460,13 +463,13 @@ class _LoginScreenState extends State<LoginScreen> with PinLockCountdown<LoginSc
                   style: const TextStyle(color: BrandPalette.error, fontSize: 12.5, fontWeight: FontWeight.w600)),
             ),
         ],
-        const SizedBox(height: 22),
+        SizedBox(height: gap),
         // Сотрудник — режим по умолчанию (частый вход в течение смены,
         // PIN короче), администратор выбирается явно: пока не знаем,
         // сколько цифр наберут, автовход после последней цифры не может
         // сработать сам по себе.
         RoleSwitch(admin: _adminMode, enabled: !_loading, onChanged: _setAdminMode),
-        const SizedBox(height: 22),
+        SizedBox(height: gap),
         PinDots(length: _requiredPinLength, filled: _pin.length, errorTick: _errorTick),
         pinLocked
             ? PinStatusLine(
@@ -496,10 +499,13 @@ class _LoginScreenState extends State<LoginScreen> with PinLockCountdown<LoginSc
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      'Код демо для приложения гостя и курьера: ${AppScope.demoCode}',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: BrandPalette.brass, fontSize: 12, fontWeight: FontWeight.w700),
+                    // Узкий смарт-терминал (5,5", 360 dp): строка переносится, а не обрезается.
+                    Flexible(
+                      child: Text(
+                        'Код демо для приложения гостя и курьера: ${AppScope.demoCode}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: BrandPalette.brass, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
                     ),
                     const SizedBox(width: 4),
                     Icon(Icons.copy, size: 13, color: BrandPalette.brass),
@@ -560,7 +566,8 @@ class _LoginScreenState extends State<LoginScreen> with PinLockCountdown<LoginSc
             // клавиатура уходит за нижний край. Клавиши — квадраты в три
             // колонки: ширина подбирается под высоту экрана.
             final side = box.maxWidth > box.maxHeight && box.maxHeight < 600;
-            final keypadWidth = pinKeypadWidth(box, side: side, headerHeight: AppScope.isDemo ? 340 : 300);
+            final keypadWidth = pinKeypadWidth(box,
+                side: side, headerHeight: (AppScope.isDemo ? 400 : 290) + (_showPointSwitch ? 44 : 0) - (box.maxHeight < 700 ? 20 : 0));
             final keypad = _loading
                 ? Padding(
                     padding: const EdgeInsets.all(24),

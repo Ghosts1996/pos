@@ -1,3 +1,4 @@
+import '../../utils/camera_links.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -42,7 +43,7 @@ class TapoRecording {
     required String password,
     required DateTime at,
     required DateTime now,
-    Duration before = const Duration(seconds: 7),
+    Duration? before,
     Duration after = const Duration(seconds: 60),
     void Function(String status)? onStatus,
     String? method,
@@ -54,7 +55,7 @@ class TapoRecording {
     final corr = await client.timeCorrection(now);
     final nowCam = now.millisecondsSinceEpoch ~/ 1000 - corr;
     final evCam = at.millisecondsSinceEpoch ~/ 1000 - corr;
-    var start = evCam - before.inSeconds;
+    var start = evCam - (before ?? CameraPreroll.current).inSeconds;
     var end = evCam + after.inSeconds;
     // Последние секунды камера ещё дописывает на карту.
     if (end > nowCam - 20) end = nowCam - 20;

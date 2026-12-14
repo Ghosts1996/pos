@@ -1,5 +1,5 @@
 import '../widgets/guest_wallet_card.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
 import '../../build_info.dart';
 import '../../utils/constants.dart';
 import '../../services/venue_service.dart';
@@ -18,6 +18,7 @@ import 'kolibri_qr_scan_screen.dart';
 import 'kolibri_stories_screen.dart';
 import '../../utils/table_label.dart';
 import '../../utils/money.dart';
+import '../i18n/tr_text.dart';
 
 /// Главный экран гостя: бонусы, текущий визит, ближайшая бронь и быстрые
 /// действия. Все блоки живые — данные те же, что видит кассир на POS.
