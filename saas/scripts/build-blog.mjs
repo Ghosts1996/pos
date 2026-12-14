@@ -411,7 +411,7 @@ export function readIntegrations(file = INTEGRATIONS_FILE) {
 
 /** Ссылки «Для кого» в подвале — одни и те же на всех страницах. */
 function landingLinks() {
-  try { return readLandings().map((l) => `<a href="/${l.slug}/">${esc(l.nav)}</a>`).join(''); } catch (_) { return ''; }
+  try { return readLandings().filter((l) => !l.unlisted).map((l) => `<a href="/${l.slug}/">${esc(l.nav)}</a>`).join(''); } catch (_) { return ''; }
 }
 
 /** Частые вопросы кабинета: массив FAQ_ITEMS в console.js — чистые литералы. */
@@ -601,6 +601,7 @@ ${appCta.replace('эта инструкция', 'есть подробная и�
   // Страницы под вид заведения и «Переезд на ZalPOS».
   const landings = readLandings();
   const trialDays = Number((plans || catalogPlans()).find((p) => Number(p.trialDays) > 0)?.trialDays) || 7;
+  const startPrice = Math.min(...(plans || catalogPlans()).filter((p) => !p.isChainPlan && Number(p.priceRub) > 0).map((p) => Number(p.priceRub)), Infinity);
   // Старые страницы — заново. Только свои папки: блог, инструкцию и файлы
   // кабинета в той же папке сайта не трогаем.
   const KEEP = new Set(['blog', 'guide', 'faq', 'fonts', 'vendor', 'demo-menu', 'map', 'app']);
@@ -633,50 +634,80 @@ ${appCta.replace('эта инструкция', 'есть подробная и�
   <a class="btn" href="/">Подключить бесплатно</a>
   <a class="btn btn-ghost" href="/pereezd/">Переезд с другой кассы</a>
 </aside>`;
-    const others = landings.filter((x) => x !== l);
+    const others = landings.filter((x) => x !== l && !x.unlisted);
     if (Array.isArray(l.cards) && Array.isArray(l.checklist)) {
       // Страница формата: первый экран, сценарии карточками, «всё включено»
       // в 4 колонки (на телефоне — раскрывающиеся списки), вопросы, призыв.
-      const trialBtn = `<a class="btn" href="/#/signup">Попробовать ${trialDays} ${trialDays % 10 === 1 && trialDays % 100 !== 11 ? 'день' : trialDays % 10 >= 2 && trialDays % 10 <= 4 && (trialDays % 100 < 10 || trialDays % 100 >= 20) ? 'дня' : 'дней'} бесплатно</a>`;
+      const daysWord = trialDays % 10 === 1 && trialDays % 100 !== 11 ? 'день' : trialDays % 10 >= 2 && trialDays % 10 <= 4 && (trialDays % 100 < 10 || trialDays % 100 >= 20) ? 'дня' : 'дней';
+      const trialBtn = `<a class="btn" href="/#/signup">Попробовать ${trialDays} ${daysWord} бесплатно</a>`;
       const moveBtn = '<a class="btn btn-ghost" href="/pereezd/">Переезд с другой кассы</a>';
+      // Витрина первого экрана: события смены из бейджей карточек.
+      const stage = l.cards.slice(0, 4).map(([badge], i) => `
+        <li style="--i:${i}"><time>${['21:02', '21:09', '21:17', '21:26'][i]}</time><span>${esc(badge)}</span></li>`).join('');
+      // Бенто: первая карточка широкая, последняя добирает строку до конца.
+      const nCards = l.cards.length;
+      const rem = (nCards - 2) % 3;
+      // 6 карточек: первая — 2×2, остальные ровно заполняют сетку 3×3.
+      const tall = nCards % 3 === 0;
+      const span = (i) => (i === 0 ? 2 : !tall && i === nCards - 1 && nCards > 2 ? (rem === 1 ? 3 : rem === 2 ? 2 : 1) : 1);
+      const facts = [
+        Number.isFinite(startPrice) ? [`${startPrice.toLocaleString('ru-RU').replace(/ /g, ' ')}&nbsp;₽`, 'в месяц — все модули с первого тарифа'] : ['Всё включено', 'модули без доплат с первого тарифа'],
+        [`${trialDays}&nbsp;${daysWord}`, 'бесплатно, без привязки карты'],
+        ['Без сети', 'касса продаёт, очередь уходит, когда связь вернётся'],
+        ['В России', 'сервер и данные гостей — по 152-ФЗ'],
+      ];
       const fmtBody = `<nav class="crumbs"><a href="/">Главная</a> / ${esc(l.kicker || l.h1)}</nav>
 <article class="post fmt">
   <header class="fmt-hero">
-    ${l.kicker ? `<p class="fmt-kicker">${esc(l.kicker)}</p>` : ''}
-    <h1>${typo(esc(l.h1))}</h1>
-    <p class="fmt-lead">${uiText(l.lead)}</p>
-    <div class="fmt-cta">${trialBtn}${moveBtn}</div>
-    <p class="fmt-note">Без привязки карты · всё включено с первого тарифа · перенос меню бесплатно</p>
+    <div class="fmt-hero-text">
+      ${l.kicker ? `<p class="fmt-kicker">${esc(l.kicker)}</p>` : ''}
+      <h1>${typo(esc(l.h1))}</h1>
+      <p class="fmt-lead">${uiText(l.lead)}</p>
+      <div class="fmt-cta">${trialBtn}${moveBtn}</div>
+      <p class="fmt-note">Без привязки карты · всё включено с первого тарифа · перенос меню бесплатно</p>
+    </div>
+    <figure class="fmt-stage" aria-hidden="true">
+      <div class="fmt-stage-top"><span><i></i>Смена идёт</span><b>Пятница</b></div>
+      <ol>${stage}
+      </ol>
+      <div class="fmt-stage-sum"><span>Выручка смены</span><b>184&nbsp;320&nbsp;₽</b></div>
+    </figure>
   </header>
+  <ul class="fmt-facts">${facts.map(([b, t]) => `<li><b>${b}</b><span>${t}</span></li>`).join('')}</ul>
   <section class="fmt-sec">
+    <p class="fmt-eyebrow">Сценарии</p>
     <h2>Главные фишки для вашего формата</h2>
-    <div class="fmt-cards">${l.cards.map(([badge, h, t]) => `
-      <div class="fmt-card"><span class="fmt-badge"><i aria-hidden="true"></i>${esc(badge)}</span><h3>${typo(esc(h))}</h3><p>${uiText(t)}</p></div>`).join('')}
+    <div class="fmt-cards">${l.cards.map(([badge, h, t], i) => `
+      <div class="fmt-card${i === 0 ? ` fmt-card-lead${tall ? ' fmt-tall' : ''}` : ''}" style="--span:${span(i)}"><div class="fmt-card-top"><span class="fmt-no">${String(i + 1).padStart(2, '0')}</span><span class="fmt-badge"><i aria-hidden="true"></i>${esc(badge)}</span></div><h3>${typo(esc(h))}</h3><p>${uiText(t)}</p></div>`).join('')}
     </div>
   </section>
   <section class="fmt-sec">
+    <p class="fmt-eyebrow">Всё в одной подписке</p>
     <h2>Всё, что уже включено для ${esc(l.format || l.kicker || '')}</h2>
     <p class="fmt-sub">С первого тарифа, без доплат за модули. Включайте то, что нужно, остальное не мешает.</p>
     <div class="fmt-check">${l.checklist.map(([h, items], i) => `
-      <details class="fmt-col"${i === 0 ? ' open' : ' data-open'}><summary>${typo(esc(h))}</summary>
+      <details class="fmt-col"${i === 0 ? ' open' : ' data-open'}><summary><span>${typo(esc(h))}</span><small>${items.length}</small></summary>
         <ul>${items.map((x) => `<li>${uiText(x)}</li>`).join('')}</ul></details>`).join('')}
     </div>
-    <p class="fmt-more"><a href="/vozmozhnosti/">Все возможности</a> · <a href="/integracii/">Интеграции</a> · <a href="/podpiska/">Что входит в подписку</a></p>
+    <p class="fmt-more"><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/podpiska/">Что входит в подписку</a></p>
   </section>
-${faqL.length ? `  <section class="fmt-sec content">
+${faqL.length ? `  <section class="fmt-sec fmt-faq-sec">
+    <p class="fmt-eyebrow">Вопросы</p>
     <h2>Частые вопросы</h2>
-${faqL.map(([q, ans]) => `    <h3>${uiText(q)}</h3>\n    <p>${uiText(ans)}</p>`).join('\n')}
+    <div class="fmt-faq">
+${faqL.map(([q, ans], i) => `      <details${i === 0 ? ' open' : ''}><summary><h3>${uiText(q)}</h3></summary><p>${uiText(ans)}</p></details>`).join('\n')}
+    </div>
   </section>` : ''}
 </article>
-<aside class="cta fmt-final">
+<aside class="fmt-final">
   <p class="fmt-final-h">Подключите за вечер — и проверьте в работе</p>
   <p>Пробный период бесплатный, касса ставится на ваши телефоны, планшеты и компьютеры. Меню, склад и гостей из прежней программы перенесём бесплатно.</p>
   <div class="fmt-cta">${trialBtn}${moveBtn}</div>
 </aside>
 <script>(function(){if(!window.matchMedia||!matchMedia('(min-width: 720px)').matches)return;document.querySelectorAll('.fmt-col[data-open]').forEach(function(d){d.open=true})})()</script>
-<section class="related"><p class="block-title">Ещё о ${BRAND}</p>${others.map((x) => `
-  <a class="rel" href="/${x.slug}/"><span>${typo(esc(x.h1))}</span></a>`).join('')}
-  <a class="rel" href="/guide/"><span>Инструкция ${BRAND}</span></a>
+<section class="fmt-rel"><p class="fmt-eyebrow">Ещё о ${BRAND}</p><div>${others.map((x) => `
+  <a href="/${x.slug}/"><span>${typo(esc(x.nav || x.h1))}</span><i aria-hidden="true">→</i></a>`).join('')}
+  <a href="/guide/"><span>Инструкция</span><i aria-hidden="true">→</i></a></div>
 </section>`;
       page(out, `${l.slug}/index.html`, url, layout({
         title: l.title, description: l.description, canonical: url, body: fmtBody, extraHead: head,
