@@ -5606,7 +5606,7 @@ function centerSwipeCard(box, card) {
 // «Нам доверяют»: заведения, которые сами разрешили показ (кабинет · «Брендинг»,
 // оферта п. 7.13). Список отдаёт сервер (saas-gateway/showcase.js); пока их
 // меньше трёх — блок скрыт, чтобы не выглядеть пусто.
-const LANDING_TRUST_MIN = 3;
+const LANDING_TRUST_MIN = 1;
 async function loadLandingTrust() {
   let venues = [];
   try {
@@ -5966,8 +5966,7 @@ function screenLanding() {
           </div>
           <div class="savings-calc-result" id="calc-result" aria-live="polite"></div>
           <p class="savings-calc-note"><b>Почему без доплат за&nbsp;модули?</b> Вы&nbsp;подключаетесь к&nbsp;облаку напрямую, без дилеров
-          и&nbsp;внедренцев, и&nbsp;платите только за&nbsp;работу системы. Не&nbsp;учтены эквайринг, ОФД и&nbsp;оплата своих курьеров&nbsp;— их&nbsp;вы
-          платите и&nbsp;сейчас.</p>
+          и&nbsp;внедренцев, и&nbsp;платите только за&nbsp;работу системы. Эквайринг, ОФД и&nbsp;оплата своих курьеров в&nbsp;расчёт не&nbsp;входят.</p>
         </div>
       </div>
     </section>
@@ -6627,7 +6626,7 @@ function siteFooterHtml({ home = false, top: topHtml = '', extraDocs = '' } = {}
           <div><div class="l-footer-h">Продукт</div>
             <a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="#/status">Статус сервиса</a></div>
           <div><div class="l-footer-h">Для кого</div>
-            <a href="/dlya/launzha/">Для лаунж-бара</a><a href="/dlya/kofeyni/">Для кофейни</a><a href="/dlya/bara/">Для бара</a><a href="/dlya/restorana/">Для ресторана</a><a href="/dlya/dostavki/">Для доставки</a><a href="/dlya/setey/">Для сетей</a><a href="/pereezd/">Переезд на ZalPOS</a><a href="/analogi/">Аналог кассовой программы</a></div>
+            <a href="/dlya/launzha/">Для лаунж-бара</a><a href="/dlya/kofeyni/">Для кофейни</a><a href="/dlya/bara/">Для бара</a><a href="/dlya/restorana/">Для ресторана</a><a href="/dlya/dostavki/">Для доставки</a><a href="/dlya/setey/">Для сетей</a><a href="/pereezd/">Переезд на ZalPOS</a></div>
           <div><div class="l-footer-h">Документы</div>
             <a href="#/legal/offer">Оферта</a><a href="#/legal/payment">Оплата и возврат</a><a href="#/legal/privacy">Конфиденциальность</a>${extraDocs}<a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
           <div><div class="l-footer-h">Доверие</div>
@@ -15946,7 +15945,7 @@ function watchAdminPartners() {
 async function loadAdminShowcase() {
   const box = $('f-adm-showcase');
   if (!box) return;
-  const head = '<b>«Нам доверяют» на сайте</b><p class="small muted" style="margin:4px 0 8px">Заведения, которые сами разрешили показ в кабинете. Владелец прислал заявление об отзыве — нажмите «Убрать с сайта» (по оферте — в течение 30 дней). На сайте блок появляется, когда показываемых не меньше трёх.</p>';
+  const head = '<b>«Нам доверяют» на сайте</b><p class="small muted" style="margin:4px 0 8px">Заведения, которые сами разрешили показ в кабинете. Владелец прислал заявление об отзыве — нажмите «Убрать с сайта» (по оферте — в течение 30 дней).</p>';
   let rows = [];
   try { rows = (await callSaasGateway('adminShowcase', { action: 'list' })).data.rows || []; } catch (e) {
     box.innerHTML = `${head}<div class="small" style="color:var(--danger)">${esc(e.message || 'Не загрузилось')}</div>`;
@@ -16037,9 +16036,14 @@ function adminNavHtml(activeTab) {
         <div class="dash-topbar-tenant">ZalPOS · платформа</div>
         <div class="dash-topbar-tab">${esc(activeMeta?.label || '')}</div>
       </div>
+      <button type="button" class="adm-bell" id="f-adm-bell" aria-label="Уведомления" aria-haspopup="true" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+        <span class="adm-bell-count" id="f-adm-bell-count" hidden></span>
+      </button>
       ${themeToggleHtml()}
       <span class="brand-gem" aria-hidden="true"></span>
     </div>
+    <div class="adm-inbox" id="f-adm-inbox" hidden role="dialog" aria-label="Уведомления"></div>
     <div class="nav-backdrop" id="admin-nav-backdrop"></div>
     <div class="nav-drawer" id="admin-nav-drawer">
       <div class="nav-drawer-brand"><span class="brand-gem" aria-hidden="true"></span><span class="nav-brand-word">ZalPOS</span>${navRailToggleHtml()}${themeToggleHtml()}</div>
@@ -16321,6 +16325,12 @@ function screenSuperAdmin() {
     </div>
   `;
 
+  const openAdminTab = (tab, anchor) => {
+    const btn = document.querySelector(`.f-admin-tab[data-tab="${tab}"]`);
+    if (btn) btn.click();
+    if (anchor) setTimeout(() => $(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+  };
+  bindAdminInbox(openAdminTab);
   document.querySelectorAll('.f-admin-tab').forEach((el) => {
     el.onclick = () => {
       const tab = el.dataset.tab;
@@ -16350,6 +16360,48 @@ function screenSuperAdmin() {
   // Отметка входа в панель (IP, браузер) — см. handleRecordAdminLogin в
   // saas-gateway. Сбой не мешает работе панели.
   callSaasGateway('recordAdminLogin', {}).catch(() => {});
+}
+
+/**
+ * Колокольчик панели платформы: что ждёт супер-админа (сервер — /adminInbox).
+ * Нажатие на пункт открывает нужный раздел и прокручивает к карточке.
+ */
+function bindAdminInbox(openAdminTab) {
+  const bell = $('f-adm-bell');
+  const box = $('f-adm-inbox');
+  const badge = $('f-adm-bell-count');
+  if (!bell || !box) return;
+  let items = [];
+  const draw = () => {
+    const total = items.reduce((a, it) => a + (it.count || 0), 0);
+    if (badge) { badge.hidden = !total; badge.textContent = total > 99 ? '99+' : String(total); }
+    bell.classList.toggle('has', !!total);
+    box.innerHTML = `<div class="adm-inbox-head"><b>Уведомления</b><button type="button" class="adm-inbox-x" id="f-adm-inbox-x" aria-label="Закрыть">×</button></div>
+      ${items.length ? items.map((it, i) => `<button type="button" class="adm-inbox-item" data-i="${i}">
+        <span class="adm-inbox-dot"></span><span class="adm-inbox-text"><b>${esc(it.title)}</b><small>${esc(it.hint || '')}</small></span>
+        <span class="adm-inbox-go" aria-hidden="true">›</span></button>`).join('')
+        : '<div class="adm-inbox-empty">Всё спокойно — новых дел нет</div>'}`;
+    $('f-adm-inbox-x').onclick = close;
+    box.querySelectorAll('[data-i]').forEach((el) => {
+      el.onclick = () => { const it = items[Number(el.dataset.i)]; close(); if (it) openAdminTab(it.tab, it.anchor); };
+    });
+  };
+  const load = async () => {
+    try { items = ((await callSaasGateway('adminInbox', {})).data || {}).items || []; } catch (_) { /* оставляем прежнее */ }
+    draw();
+  };
+  const close = () => { box.hidden = true; bell.setAttribute('aria-expanded', 'false'); };
+  bell.onclick = (e) => {
+    e.stopPropagation();
+    if (!box.hidden) return close();
+    box.hidden = false;
+    bell.setAttribute('aria-expanded', 'true');
+    draw();
+    load();
+  };
+  document.addEventListener('click', (e) => { if (!box.hidden && !box.contains(e.target) && e.target !== bell) close(); });
+  load();
+  const timer = setInterval(() => { if (!$('f-adm-bell')) return clearInterval(timer); load(); }, 120000);
 }
 
 function watchAdminData() {

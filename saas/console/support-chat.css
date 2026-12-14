@@ -137,3 +137,17 @@
 /* Кнопка не закрывает последние строки страницы: запас снизу под неё. */
 body.has-sc .wrap.landing .landing-footer,
 body.has-sc .wrap:not(.landing) { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+
+/* Кнопка «Отправить» — ровный круг и на сенсорных экранах (общее правило
+   min-height: 48px для кнопок растягивало её в овал), поле без полосы прокрутки. */
+.sc-root .sc-compose { align-items: center; padding: 5px 5px 5px 16px; border-radius: 26px; }
+.sc-root .sc-send {
+  width: 40px; height: 40px; min-width: 40px; min-height: 40px; max-height: 40px; padding: 0;
+  border-radius: 50%; aspect-ratio: 1; margin: 0; align-self: flex-end;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ink) 88%, #fff), var(--ink));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .18) inset, 0 4px 12px rgba(0, 0, 0, .22);
+}
+.sc-root .sc-send svg { width: 18px; height: 18px; }
+.sc-root .sc-compose textarea { scrollbar-width: none; overflow-y: auto; align-self: center; }
+.sc-root .sc-compose textarea::-webkit-scrollbar { display: none; }
+@media (pointer: coarse) { .sc-root .sc-send { width: 44px; height: 44px; min-width: 44px; min-height: 44px; max-height: 44px; } }
