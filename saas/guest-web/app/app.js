@@ -4365,7 +4365,7 @@ function screenProfile() {
       <label class="consent-row" style="padding:0"><input type="checkbox" id="adsOn" ${p.adsConsent === true ? 'checked' : ''}>
         <span>Получать подарки и предложения заведения
           <a href="#" id="adsText">условия</a></span></label>
-      <p class="small muted" style="margin:6px 0 0 30px">Только в этом приложении, не чаще раза в месяц.
+      <p class="small muted" style="margin:6px 0 0 30px">Только в этом приложении, без SMS и звонков.
         Снимите отметку — и сообщения прекратятся.</p>
     </div>` : ''}
 
