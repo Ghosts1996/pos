@@ -22,7 +22,7 @@ import { savingsEstimate } from './savings.js';
 import { buildAccountingSheets, buildXlsx } from './accounting-export.js';
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
-import { A4_MM, buildImagePdf, renderTentPage, tableTentUrl, tentTables } from './table-tents.js';
+import { A4_MM, buildImagePdf, renderTentPage, tableTentUrl, tentTables, tentTheme } from './table-tents.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
 
 // saas-gateway — сервер платформы (saas-gateway/README.md), живёт на том же
@@ -9297,7 +9297,8 @@ function watchDashboardData(tenantId) {
         <h3 style="margin-top:0">Тейбл-тенты с QR</h3>
         <p class="small muted">Домики на стол: лист A4 складывается пополам, с обеих сторон — логотип,
         название, номер стола и QR этого стола. Гость наводит камеру — открываются меню, заказ, вызов
-        официанта и счёт. По одному листу на стол, файл PDF — печатайте на плотной бумаге.</p>
+        официанта и счёт. Цвета — из брендинга выше: фон, текст и цвет кнопок (сначала «Сохранить брендинг»).
+        По одному листу на стол, файл PDF — печатайте на плотной бумаге.</p>
         <button type="button" class="btn btn-primary" id="f-tents" style="width:auto">Скачать PDF</button>
         <div id="f-tents-status" class="small muted" style="margin-top:8px" role="status" aria-live="polite"></div>
       </div>
@@ -13788,6 +13789,8 @@ async function downloadTableTents(tenantId, tenant, branding) {
       });
     }
     const accent = (branding && branding.primaryColor) || '#B5652C';
+    // Цвета домика — как у приложения гостя: фон, текст и кнопки из «Брендинга».
+    const theme = tentTheme(branding || {});
     // Фирменный шрифт кабинета (Onest) — подгружаем до рисования, иначе холст возьмёт системный.
     try { await Promise.all(['500', '700', '800'].map((w) => document.fonts.load(`${w} 40px Onest`, 'Стол 1'))); } catch { /* ничего */ }
     const pages = [];
@@ -13795,7 +13798,7 @@ async function downloadTableTents(tenantId, tenant, branding) {
       say(`Рисую стол ${i + 1} из ${tables.length}…`);
       const t = tables[i];
       const url = tableTentUrl({ slug: tenant.slug, tenantId }, t.id, t.key);
-      pages.push(await renderTentPage({ venue: tenant.name || 'Заведение', table: { name: t.name, url }, qr: window.ZQR.matrix(url), logo, accent }));
+      pages.push(await renderTentPage({ venue: tenant.name || 'Заведение', table: { name: t.name, url }, qr: window.ZQR.matrix(url), logo, accent, theme }));
     }
     const pdf = buildImagePdf(pages, A4_MM, 'Table tents');
     const blobUrl = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));

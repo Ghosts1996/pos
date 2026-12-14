@@ -152,6 +152,54 @@ export function tintColor(hex, a) {
   return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1).toUpperCase()}`;
 }
 
+/** Яркость цвета (WCAG) и контраст двух цветов. */
+function lum(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  const n = m ? parseInt(m[1], 16) : 0;
+  const lin = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+}
+export function contrast(a, b) {
+  const x = lum(a), y = lum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+const hex6 = (v) => (/^#?[0-9a-f]{6}$/i.test(String(v || '').trim()) ? `#${String(v).trim().replace('#', '').toUpperCase()}` : null);
+/** Смесь двух цветов: t — доля второго. */
+export function mixColor(a, b, t) {
+  const p = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const A = p(a), B = p(b);
+  return `#${A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+}
+
+/**
+ * Цвета домика — из брендинга заведения (как приложение гостя): фон, текст,
+ * акцент (кнопки/основной). Нечитаемое сочетание поправляется: текст на фоне
+ * ≥ 4.5:1, акцент ≥ 3:1 (иначе — цвет текста).
+ */
+export function tentTheme(b = {}) {
+  const bg = hex6(b.backgroundColor) || '#FFFFFF';
+  const dark = lum(bg) < 0.3;
+  let text = hex6(b.textColor) || (dark ? '#F5F1EA' : '#151515');
+  if (contrast(text, bg) < 4.5) text = dark ? '#FFFFFF' : '#151515';
+  const cands = [b.buttonColor, b.primaryColor, b.secondaryColor].map(hex6).filter(Boolean);
+  let accent = cands.find((c) => contrast(c, bg) >= 3) || null;
+  if (!accent && cands[0]) {
+    // Подтягиваем фирменный цвет к светлому/тёмному, пока не станет читаемым.
+    for (let t = 0.15; t <= 0.9 && !accent; t += 0.15) {
+      const c = mixColor(cands[0], dark ? '#FFFFFF' : '#000000', t);
+      if (contrast(c, bg) >= 3) accent = c;
+    }
+  }
+  accent = accent || text;
+  return {
+    bg, text, accent, dark,
+    muted: mixColor(text, bg, 0.3),
+    frame: mixColor(bg, accent, 0.55),
+    frame2: mixColor(bg, accent, 0.3),
+    plateLine: mixColor('#FFFFFF', accent, 0.35),
+  };
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -196,24 +244,26 @@ export const TENT_HINT = 'Меню, заказ, вызов официанта и
  * Вид: светлая карточка с тонкой фирменной рамкой (поля ≥ 9 мм — принтер не обрежет),
  * слева — логотип в круге, название капителью, «Стол N» крупно и что умеет код; справа — QR на белой подложке с подписью.
  */
-function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
+function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, theme }) {
   const f = TENT_FONT;
-  const ink = inkColor(accent);
+  const th = theme || tentTheme({});
+  const accent = th.accent;
+  const ink = th.accent;
   // Карточка.
   const m = Math.round(w * 0.045);
   const cx = x0 + m, cy = y0 + m, cw = w - m * 2, ch = h - m * 2;
   const rad = Math.round(w * 0.03);
   roundRect(ctx, cx, cy, cw, ch, rad);
-  ctx.fillStyle = tintColor(accent, 0.05);
+  ctx.fillStyle = th.bg;
   ctx.fill();
   ctx.lineWidth = Math.max(2, Math.round(w * 0.0025));
-  ctx.strokeStyle = tintColor(accent, 0.45);
+  ctx.strokeStyle = th.frame;
   ctx.stroke();
   // Вторая тонкая рамка внутри — «как у меню».
   const m2 = Math.round(w * 0.012);
   roundRect(ctx, cx + m2, cy + m2, cw - m2 * 2, ch - m2 * 2, Math.max(4, rad - m2));
   ctx.lineWidth = Math.max(1, Math.round(w * 0.001));
-  ctx.strokeStyle = tintColor(accent, 0.25);
+  ctx.strokeStyle = th.frame2;
   ctx.stroke();
 
   const pad = Math.round(w * 0.055);
@@ -233,7 +283,7 @@ function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
   ctx.restore();
   roundRect(ctx, qx, qy, cardQ, qBoxH, Math.round(rad * 0.8));
   ctx.lineWidth = Math.max(1, Math.round(w * 0.0015));
-  ctx.strokeStyle = tintColor(accent, 0.3);
+  ctx.strokeStyle = th.plateLine;
   ctx.stroke();
   const n = qr.length;
   const cell = Math.floor(cardQ / (n + 6));
@@ -246,7 +296,7 @@ function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
   }
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
-  ctx.fillStyle = ink;
+  ctx.fillStyle = inkColor(th.accent); // подпись на белой подложке
   fitText(ctx, 'Сканируйте камерой', cardQ * 0.86, Math.round(ch * 0.042), 700, f);
   ctx.fillText('Сканируйте камерой', qx + cardQ / 2, qy + cardQ + capH * 0.32);
   ctx.textAlign = 'left';
@@ -293,7 +343,7 @@ function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
       ctx.beginPath();
       ctx.arc(x + r, y + r, r + Math.max(2, w * 0.003), 0, Math.PI * 2);
       ctx.lineWidth = Math.max(2, Math.round(w * 0.0025));
-      ctx.strokeStyle = tintColor(accent, 0.6);
+      ctx.strokeStyle = th.frame;
       ctx.stroke();
     } else ctx.drawImage(logo, x, y, logoW, logoH);
   };
@@ -318,7 +368,7 @@ function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
   const ts = tt.size;
   const tlh = Math.round(ts * 1.08);
   items.push({ h: tt.lines.length * tlh, gap: Math.round(ch * 0.045), draw: (y) => {
-    ctx.fillStyle = '#151515';
+    ctx.fillStyle = th.text;
     ctx.font = `800 ${ts}px ${f}`;
     tt.lines.forEach((ln, i) => ctx.fillText(ln, lx, y + i * tlh + tlh / 2));
   } });
@@ -328,7 +378,7 @@ function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
   const lines = wrapLines(ctx, TENT_HINT, leftW);
   const lh = Math.round(hs * 1.3);
   items.push({ h: lines.length * lh, gap: 0, draw: (y) => {
-    ctx.fillStyle = '#4A4A4A';
+    ctx.fillStyle = th.muted;
     ctx.font = `500 ${hs}px ${f}`;
     lines.forEach((ln, i) => ctx.fillText(ln, lx, y + i * lh + lh / 2));
   } });
@@ -340,7 +390,7 @@ function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
 
 /**
  * Рисует один лист A4 (домик) на холсте и отдаёт JPEG-байты.
- * @param {{venue:string, table:{name:string,url:string}, qr:boolean[][], logo:?CanvasImageSource, accent:string, dpi?:number}} o
+ * @param {{venue:string, table:{name:string,url:string}, qr:boolean[][], logo:?CanvasImageSource, accent?:string, theme?:object, dpi?:number}} o
  */
 export async function renderTentPage(o) {
   const dpi = o.dpi || 150;
@@ -354,7 +404,7 @@ export async function renderTentPage(o) {
   ctx.fillRect(0, 0, W, H);
   const half = Math.round(H / 2);
   const opts = {
-    w: W, h: half, venue: o.venue, title: tentTitle(o.table.name), qr: o.qr, logo: o.logo, accent: o.accent,
+    w: W, h: half, venue: o.venue, title: tentTitle(o.table.name), qr: o.qr, logo: o.logo, theme: o.theme || tentTheme({ primaryColor: o.accent }),
   };
   // Нижняя половина — как есть, верхняя — повёрнута (читается с другой стороны стола).
   drawHalf(ctx, { ...opts, x0: 0, y0: half });
