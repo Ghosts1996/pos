@@ -3402,3 +3402,27 @@ body.su-open { overflow: hidden; }
 .perm-box legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
 .perm-row { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
 .perm-row input { width: 20px; height: 20px; flex: none; margin: 0; }
+
+/* «Нам доверяют»: карточка в «Брендинге» и полоса на главной */
+.sc-show-preview { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface, transparent); max-width: 420px; }
+.sc-show-preview b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-show-logo { flex: 0 0 auto; width: 48px; height: 48px; border-radius: 12px; overflow: hidden; display: grid; place-items: center; background: #fff; border: 1px solid var(--border); }
+.sc-show-logo img { width: 100%; height: 100%; object-fit: contain; }
+.sc-show-logo.mono { background: #1d1a17; color: #d4af6a; font-family: 'Cormorant Garamond', Georgia, serif; font-size: 24px; font-weight: 600; border-color: transparent; }
+.l-trust-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-top: 20px; }
+.l-trust-item { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 12px; border: 1px solid var(--border); border-radius: 16px; text-align: center; min-width: 0; }
+.l-trust-item .sc-show-logo { width: 64px; height: 64px; border-radius: 16px; }
+.l-trust-item .sc-show-logo img { filter: grayscale(1); opacity: .85; transition: filter .2s var(--ease, ease), opacity .2s var(--ease, ease); }
+.l-trust-item:hover .sc-show-logo img { filter: none; opacity: 1; }
+.l-trust-name { font-weight: 600; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+.l-trust-city { font-size: 13px; color: var(--muted); }
+@media (max-width: 520px) { .l-trust-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#landing-trust[hidden] { display: none !important; }
+.sc-review { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.sc-review textarea { width: 100%; margin-top: 6px; resize: vertical; }
+.l-trust-item.has-review { grid-column: span 2; }
+.l-trust-review { font-size: 14px; line-height: 1.45; color: var(--muted); font-style: italic; quotes: "«" "»"; }
+@media (max-width: 520px) { .l-trust-item.has-review { grid-column: 1 / -1; } }
+.sc-review-warn { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); font-weight: 500; line-height: 1.4; }
+.sc-review-warn[hidden] { display: none; }
+.sc-review textarea.sc-review-bad { border-color: var(--danger); outline-color: var(--danger); }

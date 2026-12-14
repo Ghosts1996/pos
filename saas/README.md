@@ -38,7 +38,7 @@ Cloud Functions платформа не использует: у проекта 
   сервер.
 
 Просрочка оплаты: подписка переходит в `past_due`, касса блокируется, через
-10 дней (`GRACE_PERIOD_DAYS` в `saas-gateway/server.js`) данные заведения
+14 дней (`GRACE_PERIOD_DAYS` в `saas-gateway/server.js`) данные заведения
 стираются.
 
 ## Деплой

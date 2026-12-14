@@ -732,11 +732,11 @@ void main() {
 
     test('половина льготного периода прошла', () {
       final since = DateTime(2026, 1, 10);
-      final now = DateTime(2026, 1, 15); // +5 дней из 10
+      final now = DateTime(2026, 1, 15); // +5 дней из gracePeriodDays
       final sub = SubscriptionInfo(
         tenantId: 't1', planId: 'start', status: 'past_due', pastDueSince: since,
       );
-      expect(sub.daysUntilDataPurge(now: now), 5);
+      expect(sub.daysUntilDataPurge(now: now), gracePeriodDays - 5);
     });
 
     test('льготный период уже истёк — не уходит в минус', () {
@@ -834,7 +834,7 @@ void main() {
       );
       final restored = tenantConfigFromCacheMap(tenantConfigToCacheMap(original));
       expect(restored.subscription.pastDueSince, since);
-      expect(restored.subscription.daysUntilDataPurge(now: since.add(const Duration(days: 4))), 6);
+      expect(restored.subscription.daysUntilDataPurge(now: since.add(const Duration(days: 4))), gracePeriodDays - 4);
     });
   });
 
