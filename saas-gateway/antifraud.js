@@ -45,7 +45,7 @@ function classify(a, cfg = DEFAULTS) {
       return { kind: "reopen", label: "Чек открыт заново", weight: 2, note: String(d.reason || "") };
     case "pin_bruteforce": {
       // Касса (lib/services/pin_guard.dart): 5+ неверных PIN подряд на устройстве.
-      const where = { login: "вход в кассу", lock: "разблокировка", admin: "подтверждение администратором" }[d.where] || "касса";
+      const where = { login: "вход в кассу", lock: "разблокировка", admin: "подтверждение администратором", perm: "подтверждение администратором" }[d.where] || "касса";
       return { kind: "pin", label: "Подбор PIN-кода", weight: 3, note: `${num(d.fails)} неверных подряд · ${where}` };
     }
     case "cart_cleared":

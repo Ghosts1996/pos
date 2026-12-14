@@ -14,6 +14,7 @@ import '../services/staff_session_store.dart';
 import '../utils/constants.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pin_pad.dart';
+import '../widgets/pin_lock_countdown.dart';
 import 'login_screen.dart';
 
 /// Касса свернули — при возвращении поверх того же экрана ввод PIN
@@ -29,13 +30,28 @@ class PinLockScreen extends StatefulWidget {
   State<PinLockScreen> createState() => _PinLockScreenState();
 }
 
-class _PinLockScreenState extends State<PinLockScreen> {
+class _PinLockScreenState extends State<PinLockScreen> with PinLockCountdown<PinLockScreen> {
+  String? _pinHint;
+
   String _pin = '';
   bool _checking = false;
   String? _error;
   int _errorTick = 0;
 
   Employee get _employee => widget.employee;
+
+  @override
+  void initState() {
+    super.initState();
+    // Касса закрылась во время блокировки — отсчёт продолжается.
+    unawaited(pinLockCheck());
+  }
+
+  @override
+  void onPinUnlocked() => setState(() {
+        _error = null;
+        _pinHint = PinGuard.warnText(PinGuard.instance.fails);
+      });
 
   int get _length =>
       _employee.role == AppConstants.roleAdmin ? AppConstants.adminPinLength : AppConstants.employeePinLength;
@@ -47,10 +63,11 @@ class _PinLockScreenState extends State<PinLockScreen> {
   }
 
   void _tap(String digit) {
-    if (_checking || _pin.length >= _length) return;
+    if (pinLocked || _checking || _pin.length >= _length) return;
     setState(() {
       _pin += digit;
       _error = null;
+      _pinHint = null;
     });
     if (_pin.length == _length) _check();
   }
@@ -69,8 +86,10 @@ class _PinLockScreenState extends State<PinLockScreen> {
       setState(() {
         _pin = '';
         _errorTick++;
-        _error = 'Слишком много неверных PIN подряд — подождите ${PinGuard.waitText(wait)}';
+        _error = null;
+        _pinHint = null;
       });
+      pinLockStart(wait);
       return;
     }
     String? hash;
@@ -111,8 +130,10 @@ class _PinLockScreenState extends State<PinLockScreen> {
       _checking = false;
       _pin = '';
       _errorTick++;
-      _error = PinGuard.failText(lock);
+      _error = lock > Duration.zero ? null : 'Неверный PIN-код';
+      _pinHint = lock > Duration.zero ? null : PinGuard.warnText(PinGuard.instance.fails);
     });
+    if (lock > Duration.zero) pinLockStart(lock);
   }
 
   Future<void> _switchEmployee() async {
@@ -159,21 +180,18 @@ class _PinLockScreenState extends State<PinLockScreen> {
       ),
       const SizedBox(height: 22),
       PinDots(length: _length, filled: _pin.length, errorTick: _errorTick),
-      SizedBox(
-        height: 30,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Text(
-            _error ?? 'Введите PIN, чтобы продолжить',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: _error == null ? BrandPalette.muted : BrandPalette.error,
-              fontSize: 13,
-              fontWeight: _error == null ? FontWeight.w400 : FontWeight.w600,
+      pinLocked
+          ? PinStatusLine(
+              minHeight: 30,
+              title: PinGuard.lockedTitle(PinGuard.instance.fails),
+              hint: PinGuard.lockedHint(pinLockLeft),
+            )
+          : PinStatusLine(
+              minHeight: 30,
+              title: _error ?? (_pinHint == null ? 'Введите PIN, чтобы продолжить' : null),
+              hint: _pinHint,
+              error: _error != null,
             ),
-          ),
-        ),
-      ),
       // PIN демо-сотрудников задаёт createDemoTenant (saas-gateway).
       if (AppScope.isDemo)
         Text(
