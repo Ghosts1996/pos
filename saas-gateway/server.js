@@ -12150,6 +12150,7 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && urlPath === "/guestManifest") return runHandler(handleGuestManifest, req, res);
   // Адрес доставки для курьера — по подписанной ссылке из карточки в Telegram.
   if (req.method === "GET" && urlPath === "/deliveryAddress") return runHandler(telegram.handleAddress, req, res);
+  if (req.method === "GET" && urlPath === "/bookingGuest") return runHandler(telegram.handleBooking, req, res);
   // Геолокация курьера по подписанной ссылке из карточки: страница и приём координат.
   if (req.method === "GET" && urlPath === "/courierTrack") return runHandler(telegram.handleCourierPage, req, res);
   if (req.method === "POST" && urlPath === "/courierPing") return runHandler(telegram.handleCourierPing, req, res);

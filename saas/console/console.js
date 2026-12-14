@@ -9301,9 +9301,6 @@ function watchDashboardData(tenantId) {
         <button type="button" class="btn btn-primary" id="f-tents" style="width:auto">Скачать PDF</button>
         <div id="f-tents-status" class="small muted" style="margin-top:8px" role="status" aria-live="polite"></div>
       </div>
-      ${bookingLinkCardHtml(tenant, tenantId, buttonColor)}
-      ${orderLinkCardHtml(tenant, tenantId, buttonColor, venueProfile)}
-      ${bookingPrepayCardHtml(venueProfile, canManage)}
       ${showcaseCardHtml()}
     `;
 
@@ -9483,6 +9480,7 @@ function watchDashboardData(tenantId) {
     const settingsHtml = () => `
       <nav class="set-toc" aria-label="Разделы настроек">
         <button type="button" class="set-chip" data-goto="set-venue">Заведение</button>
+        <button type="button" class="set-chip" data-goto="set-orders">Заказы и брони</button>
         ${canManage ? '<button type="button" class="set-chip" data-goto="set-conn">Подключения</button>' : ''}
         ${role === 'owner' ? '<button type="button" class="set-chip" data-goto="set-data">Данные</button>' : ''}
         <button type="button" class="set-chip" data-goto="set-info">Справка</button>
@@ -9536,6 +9534,14 @@ function watchDashboardData(tenantId) {
         <div class="card" id="f-tel-box">${telBoxHtml(tenantId)}</div>` : ''}
       ${role === 'owner' || role === 'admin' ? `<h2>Видеоконтроль</h2>
         <div class="card vis-card" id="f-vision-box">${visionBoxHtml(tenantId)}</div>` : ''}
+      </section>
+
+      <section class="set-group" id="set-orders">
+      <div class="set-group-title">Заказы и брони</div>
+      <p class="small muted" style="margin:-4px 0 6px">Ссылки для сайта, карт и соцсетей, бронь стола и предоплата брони.</p>
+      ${orderLinkCardHtml(tenant, tenantId, buttonColor, venueProfile)}
+      ${bookingLinkCardHtml(tenant, tenantId, buttonColor)}
+      ${bookingPrepayCardHtml(venueProfile, canManage)}
       </section>
 
       ${canManage ? `<section class="set-group" id="set-conn">
@@ -10241,9 +10247,9 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'branding' && $('f-tents')) {
       $('f-tents').onclick = () => downloadTableTents(tenantId, tenant, branding);
     }
-    if (activeTab === 'branding') bindBookingLinkCard(tenant, tenantId, buttonColor);
-    if (activeTab === 'branding') bindOrderLinkCard(tenant, tenantId, buttonColor);
-    if (activeTab === 'branding') bindBookingPrepayCard(tenantId);
+    if (activeTab === 'settings') bindBookingLinkCard(tenant, tenantId, buttonColor);
+    if (activeTab === 'settings') bindOrderLinkCard(tenant, tenantId, buttonColor);
+    if (activeTab === 'settings') bindBookingPrepayCard(tenantId);
     if (activeTab === 'branding') bindShowcaseCard(tenantId);
     if (activeTab === 'team') bindStaffSchedule(tenantId, employees || [], canManage, (e) => empName(e) || (rfMode() ? '…' : ''));
     if (activeTab === 'team' && $('f-af-box')) bindAntifraudBox(tenantId, draw);
@@ -13782,6 +13788,8 @@ async function downloadTableTents(tenantId, tenant, branding) {
       });
     }
     const accent = (branding && branding.primaryColor) || '#B5652C';
+    // Фирменный шрифт кабинета (Onest) — подгружаем до рисования, иначе холст возьмёт системный.
+    try { await Promise.all(['500', '700', '800'].map((w) => document.fonts.load(`${w} 40px Onest`, 'Стол 1'))); } catch { /* ничего */ }
     const pages = [];
     for (let i = 0; i < tables.length; i++) {
       say(`Рисую стол ${i + 1} из ${tables.length}…`);

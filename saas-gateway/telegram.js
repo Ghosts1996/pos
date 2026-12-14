@@ -269,6 +269,11 @@ function addressSig(key, tenantId, sessionId, exp) {
   return crypto.createHmac("sha256", key).update(`addr|${tenantId}|${sessionId}|${exp}`).digest("hex").slice(0, 32);
 }
 
+/** Подпись ссылки на гостя брони (имя и телефон — страница на сервере в РФ). */
+function bookingSig(key, tenantId, resId, exp) {
+  return crypto.createHmac("sha256", key).update(`book|${tenantId}|${resId}|${exp}`).digest("hex").slice(0, 32);
+}
+
 /** Подпись ссылки курьеру (передача геолокации): заведение, заказ, срок. */
 function courierSig(key, tenantId, sessionId, exp) {
   return crypto.createHmac("sha256", key).update(`crr|${tenantId}|${sessionId}|${exp}`).digest("hex").slice(0, 32);
@@ -672,7 +677,17 @@ function bookingText(r, tz, ev, pointName = "", nowMs = Date.now()) {
   if (guests > 0) lines.push(`Гостей: ${guests}`);
   if (r && Array.isArray(r.preOrder) && r.preOrder.length) lines.push(`Предзаказ: ${r.preOrder.length} поз.`);
   if (r && Number(r.prepaidTotal) > 0) lines.push(`Предоплата: ${rub(Number(r.prepaidTotal))}`);
+  if (ev === "new" && (r.status || "new") === "new") lines.push("☎️ Позвоните гостю и подтвердите бронь — имя и телефон по кнопке ниже");
   return lines.join("\n");
+}
+
+/** Кнопки под сообщением о брони: «Подтвердить» (пока бронь новая) и страница гостя. */
+function bookingKeyboard(r, resId, guestUrl) {
+  const rows = [];
+  const st = (r && r.status) || "new";
+  if (st === "new") rows.push([{ text: "✅ Подтвердить бронь", callback_data: `bk:${resId}`.slice(0, 64) }]);
+  if (guestUrl && (st === "new" || st === "confirmed")) rows.push([{ text: "👤 Гость и телефон", url: guestUrl }]);
+  return { inline_keyboard: rows };
 }
 
 function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
@@ -1080,6 +1095,7 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       notify: prev.notify || { delivery: true, shifts: true, alerts: true, summary: true },
       auditCursor: prev.auditCursor || admin.firestore.Timestamp.now(),
       auditCursors: prev.auditCursors || {},
+      bookCursors: prev.bookCursors || {},
       lastSummaryDay: prev.lastSummaryDay || "",
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -1283,6 +1299,57 @@ ${phone ? `<div class="row"><span>Телефон</span><b><a href="tel:${esc(pho
 ${phone ? `<a class="btn" href="tel:${esc(phone.replace(/[^+\d]/g, ""))}">Позвонить гостю</a>` : ""}
 ${address ? `<a class="btn ghost" href="https://yandex.ru/maps/?text=${encodeURIComponent(address)}">Открыть адрес в Яндекс Картах</a>` : ""}
 <div style="margin-top:18px">${courierMap}</div>`);
+  }
+
+  /** Гость брони — имя, телефон, «Позвонить» (по подписанной ссылке из сообщения о брони). */
+  async function handleBooking(req, res) {
+    const u = new URL(req.url, "http://x");
+    const t = u.searchParams.get("t") || "";
+    const r = u.searchParams.get("r") || "";
+    const exp = Number(u.searchParams.get("e")) || 0;
+    const esc = escHtml;
+    const page = (code, html) => htmlPage(res, code, "Бронь", html);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(t) || !/^[A-Za-z0-9_-]{1,128}$/.test(r) || exp < Date.now()
+        || !sigOk(u.searchParams.get("k"), bookingSig(secretKey(), t, r, exp))) {
+      return page(403, "<p>Ссылка устарела или неверна. Откройте её из свежего сообщения о брони.</p>");
+    }
+    const b = (await tenantRef(t).collection("reservations").doc(r).get()).data();
+    if (!b) return page(404, "<p>Бронь не найдена.</p>");
+    let name = String(b.guestName || "");
+    let phone = String(b.phone || "");
+    if (pii && (await rfMode(t) || !phone)) {
+      const rec = (await pii.lookup(t, [{ k: "reservation", id: r }]).catch(() => new Map())).get(`reservation:${r}`) || {};
+      name = String(rec.name || name);
+      phone = String(rec.phone || phone);
+    }
+    const venue = await venueOf(t).catch(() => ({}));
+    const zone = venue.timezone || "Europe/Moscow";
+    const start = toDate(b.startTime);
+    let when = "";
+    if (start) {
+      const p = localParts(start, zone);
+      const wd = new Intl.DateTimeFormat("ru-RU", { weekday: "short", timeZone: zone }).format(start);
+      when = `${String(p.d).padStart(2, "0")}.${String(p.m).padStart(2, "0")} (${wd}) · ${hhmm(start, zone)}`;
+    }
+    const STATUS = { new: "Новая — ждёт подтверждения", confirmed: "Подтверждена", seated: "Гости пришли", cancelled: "Отменена", noShow: "Гости не пришли" };
+    const tel = phone.replace(/[^+\d]/g, "");
+    page(200, `<div class="kicker">Бронь</div><h2>${esc(when || "Бронь стола")}</h2>
+<div class="rows" style="margin-top:6px">
+<div class="row"><span>Статус</span><b>${esc(STATUS[b.status || "new"] || b.status || "")}</b></div>
+<div class="row"><span>Стол</span><b>${esc(String(b.tableName || "не выбран").slice(0, 40))}</b></div>
+${Number(b.guestsCount) > 0 ? `<div class="row"><span>Гостей</span><b>${Number(b.guestsCount)}</b></div>` : ""}
+${name ? `<div class="row"><span>Гость</span><b>${esc(name)}</b></div>` : ""}
+${phone ? `<div class="row"><span>Телефон</span><b><a href="tel:${esc(tel)}">${esc(phone)}</a></b></div>` : ""}
+${b.comment ? `<div class="row" style="display:block"><span>Пожелание</span><div style="margin-top:4px">${esc(String(b.comment).slice(0, 500))}</div></div>` : ""}
+</div>
+${phone ? `<a class="btn" href="tel:${esc(tel)}">Позвонить гостю</a>` : `<p class="muted">Телефона в брони нет.</p>`}
+<p class="muted" style="margin-top:14px">Подтвердить или изменить бронь — кнопкой в боте или на кассе: «Брони».</p>`);
+  }
+
+  function bookingUrl(tenantId, resId) {
+    const exp = Date.now() + 7 * 24 * 3600 * 1000;
+    const k = bookingSig(secretKey(), tenantId, resId, exp);
+    return `${publicUrl}/bookingGuest?t=${encodeURIComponent(tenantId)}&r=${encodeURIComponent(resId)}&e=${exp}&k=${k}`;
   }
 
   /** Карта с курьером: точка из последней передачи геолокации (не старше 10 минут). */
@@ -1885,6 +1952,30 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       return answer(`Нет доступа. Ваш ${IDN}: ${userId || "?"} — попросите владельца добавить его в кабинете.`, true);
     }
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId || "")) return answer();
+
+    // «Подтвердить бронь» — из темы «Брони».
+    if (kind === "bk") {
+      let tidB = null;
+      for (const p of (bot.points && bot.points.length ? bot.points : [{ id: bot.tenantId }])) {
+        if ((await tenantRef(p.id).collection("reservations").doc(sessionId).get()).exists) { tidB = p.id; break; }
+      }
+      if (!tidB) return answer("Бронь не найдена");
+      const ref = tenantRef(tidB).collection("reservations").doc(sessionId);
+      let result = "";
+      await db().runTransaction(async (tx) => {
+        const b = (await tx.get(ref)).data();
+        if (!b) { result = "Бронь не найдена"; return; }
+        const st = b.status || "new";
+        if (st !== "new") { result = st === "confirmed" ? "Бронь уже подтверждена" : "Бронь уже не новая"; return; }
+        tx.update(ref, { status: "confirmed", confirmedAt: admin.firestore.Timestamp.now(), confirmedVia: "bot" });
+        result = "Бронь подтверждена";
+      });
+      const b = (await ref.get()).data() || {};
+      await api(bot.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: q.message.message_id,
+        reply_markup: bookingKeyboard(b, sessionId, bookingUrl(tidB, sessionId)) }).catch(() => {});
+      return answer(result);
+    }
+
     const tid = await tenantOfSession(bot, sessionId);
     const sesRef = tenantRef(tid).collection("sessions").doc(sessionId);
     const who = [q.from && q.from.first_name, q.from && q.from.last_name].filter(Boolean).join(" ") || "Сотрудник";
@@ -2908,11 +2999,22 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       const staff = staffChatOf(bot.cfg, tid, bot.tenantId).chat;
       return staff && threadOf(staff, "bookings") && on("bookings") ? staff : null;
     };
-    const sendBooking = async (r, ev) => {
+    const sendBooking = async (r, ev, id) => {
       const staff = bookingsOn();
       if (!staff) return;
       const venue = await venueOf(tid).catch(() => ({}));
-      await say(bot, staff.id, bookingText(r, venue.timezone, ev, label()), inThread(staff, "bookings")).catch(() => {});
+      let kb = null;
+      try { kb = id ? bookingKeyboard(r, id, bookingUrl(tid, id)) : null; } catch (_) { kb = null; }
+      const extra = { ...inThread(staff, "bookings"), ...(kb && kb.inline_keyboard.length ? { reply_markup: kb } : {}) };
+      await say(bot, staff.id, bookingText(r, venue.timezone, ev, label()), extra).catch(() => {});
+    };
+    // Курсор новых броней: бронь, пришедшая, пока сервер перезапускался, тоже придёт.
+    const msOf = (v) => { const d = toDate(v); return d ? d.getTime() : 0; };
+    let bookCursor = Number(((bot.cfg.bookCursors || {})[tid])) || bot.startedAt.toMillis();
+    const moveBookCursor = (ms) => {
+      if (!(ms > bookCursor)) return;
+      bookCursor = ms;
+      botsCol().doc(bot.tenantId).update({ [`bookCursors.${tid}`]: ms }).catch(() => {});
     };
     unsubs.push(t.collection("reservations").where("startTime", ">=", new Date(Date.now() - 12 * 3600 * 1000)).onSnapshot((snap) => {
       const now = Date.now();
@@ -2923,17 +3025,22 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         const start = toDate(r.startTime);
         const startMs = start ? start.getTime() : 0;
         const cur = {
-          r, status: r.status || "new", start: startMs, table: r.tableId || "",
+          id: ch.doc.id, r, status: r.status || "new", start: startMs, table: r.tableId || "",
           reminded: prev && prev.start === startMs ? prev.reminded : !booksPrimed && startMs - now < 30 * 60000,
           late: prev && prev.start === startMs ? prev.late : !booksPrimed && now - startMs > 15 * 60000,
         };
         books.set(ch.doc.id, cur);
-        if (!booksPrimed) continue;
+        const created = msOf(r.createdAt);
+        if (!booksPrimed) {
+          // Новая бронь, созданная, пока бот не слушал (перезапуск), — тоже сообщаем.
+          if (cur.status === "new" && created > bookCursor && startMs > now) { sendBooking(r, "new", ch.doc.id); moveBookCursor(created); }
+          continue;
+        }
         let ev = null;
-        if (!prev) ev = "new";
+        if (!prev) { ev = "new"; moveBookCursor(created || now); }
         else if (prev.status !== cur.status) ev = cur.status;
         else if (prev.start !== cur.start || prev.table !== cur.table) ev = "moved";
-        if (ev && BOOKING_EVENT[ev]) sendBooking(r, ev);
+        if (ev && BOOKING_EVENT[ev]) sendBooking(r, ev, ch.doc.id);
       }
       booksPrimed = true;
     }, (e) => { console.error(`telegram bookings (${tid}):`, e.message); }));
@@ -2944,11 +3051,11 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         if (b.status !== "new" && b.status !== "confirmed") continue;
         if (!b.reminded && b.start > now && b.start - now <= 30 * 60000) {
           b.reminded = true;
-          sendBooking(b.r, "soon");
+          sendBooking(b.r, "soon", b.id);
         }
         if (!b.late && now - b.start >= 15 * 60000 && now - b.start < 3 * 3600 * 1000) {
           b.late = true;
-          sendBooking(b.r, "late");
+          sendBooking(b.r, "late", b.id);
         }
       }
     }, 60 * 1000);
@@ -3262,7 +3369,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
   }
 
   return {
-    handleSetup, handleStatus, handleLinkCode, handleAccess, handleNotify, handleUnlink, handleJoinChain, handleAddress, handleWho, handleMoment, handleHook,
+    handleSetup, handleStatus, handleLinkCode, handleAccess, handleNotify, handleUnlink, handleJoinChain, handleAddress, handleBooking, handleWho, handleMoment, handleHook,
     handleCourierPage, handleCourierPing, start,
     deliveryEvent, ownerAlert, courierMoved, setCourierApi: (api_) => { courierApi = api_; },
     // Кабинет сохранил настройки доставки — бот берёт их сразу, а не через минуту.
@@ -3272,6 +3379,6 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
 
 module.exports = {
   createTelegram, buildSummary, buildShiftSummary, buildChainSummary, alertText, cashCloseAlert, shiftSummaryLabel, businessDayKeyOf, longShiftAlert, lastBusinessDay, businessDayStart, localParts, encrypt, decrypt,
-  deliveryCardText, bookingText, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard,
+  deliveryCardText, bookingText, bookingKeyboard, bookingSig, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard,
   secretKey, fmtTg, stripHtml,
 };

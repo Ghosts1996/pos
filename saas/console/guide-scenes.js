@@ -1359,7 +1359,7 @@ N.banquetForm = () => X.scr('Новый банкет', `
   { bottom: btn('Создать банкет', { tap: 'create', style: 'width:100%' }) });
 
 // Кабинет: предоплата брони.
-N.prepayWeb = () => web('Брендинг', `<h3>Брендинг</h3>${N.card('Предоплата брони', `
+N.prepayWeb = () => web('Настройки', `<h3>Заказы и брони</h3>${N.card('Предоплата брони', `
   ${N.mu('Гость вносит предоплату картой или по СБП прямо в «Моих бронях». Деньги — на счёт заведения, при посадке они встают в счёт.')}
   ${wCheck('Брать предоплату за бронь', 'on')}
   <div class="gx-unfold" data-mark="on" style="--max:200px"><div class="gx-cols wide2" style="margin-top:6px">${wField('За гостя, ₽', { type: 'per', ph: '500' })}${wField('или за всю бронь, ₽', { ph: '—' })}${wField('Начиная от гостей', { val: '4' })}</div>
@@ -1781,7 +1781,7 @@ Z.onec = () => web('Обзор', `<h3>Для бухгалтера · 1С по с
   <div class="gx-hide" data-mark="send" style="font-size:13px;margin-top:6px">${N.ok('Отчёт о розничных продажах № 412 · 58 строк · 96 430 ₽')}</div>`)}`, {});
 
 // Кабинет: заказ с сайта и соцсетей.
-Z.siteOrder = () => web('Брендинг', `<h3>Заказ с сайта и соцсетей</h3>${N.card('Ссылки по каналам', `
+Z.siteOrder = () => web('Настройки', `<h3>Заказ с сайта и соцсетей</h3>${N.card('Ссылки по каналам', `
   ${Z.row('Сайт', Z.code('romashka.zalpos.ru/app/?from=site#/menu'), wBtn('Скопировать', { ghost: true, tap: 'copy' }))}
   ${Z.row('Карты', 'Яндекс Бизнес и 2ГИС', wBtn('Скопировать', { ghost: true }))}${Z.row('ВКонтакте', 'кнопка сообщества', wBtn('Скопировать', { ghost: true }))}
   <div class="gx-hide" data-mark="copy" style="font-size:13px;margin-top:6px">${N.ok('Ссылка скопирована')}</div>
@@ -1836,7 +1836,7 @@ export const SCENES = {
   'site-order': {
     label: 'Заказ с сайта, карт и соцсетей', device: 'web',
     frames: [
-      { screen: Z.siteOrder(), cap: '«Брендинг» → «Заказ с сайта и соцсетей»: своя ссылка на каждый канал, заказ приходит на кассу с пометкой.', acts: [{ tap: 'copy', mark: 'copy' }, { wait: 700 }, { tap: 'code', mark: 'code' }, { wait: 1200 }] },
+      { screen: Z.siteOrder(), cap: '«Настройки» → «Заказ с сайта и соцсетей»: своя ссылка на каждый канал, заказ приходит на кассу с пометкой.', acts: [{ tap: 'copy', mark: 'copy' }, { wait: 700 }, { tap: 'code', mark: 'code' }, { wait: 1200 }] },
     ],
   },
   'no-ai': {
@@ -2500,7 +2500,7 @@ export const SCENES = {
   'booking-prepay': {
     label: 'Предоплата брони онлайн', device: 'web',
     frames: [
-      { screen: N.prepayWeb(), cap: 'Кабинет → «Брендинг» → «Предоплата брони»: включите и впишите сумму за гостя или за всю бронь. «Сохранить».', acts: [{ tap: 'on', mark: 'on' }, { type: 'per', text: '500' }, { tap: 'save', mark: 'save' }, { wait: 700 }] },
+      { screen: N.prepayWeb(), cap: 'Кабинет → «Настройки» → «Предоплата брони»: включите и впишите сумму за гостя или за всю бронь. «Сохранить».', acts: [{ tap: 'on', mark: 'on' }, { type: 'per', text: '500' }, { tap: 'save', mark: 'save' }, { wait: 700 }] },
       { screen: N.prepayGuest(), enter: 'fade', cap: 'Гость в «Моих бронях» вносит предоплату картой или по СБП. Касса пробьёт чек «аванс», а при посадке сумма встанет в счёт.', acts: [{ wait: 600 }, { tap: 'pay', mark: 'paid' }, { wait: 1400 }] },
     ],
   },

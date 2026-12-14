@@ -143,65 +143,199 @@ export function inkColor(hex) {
   return 1.05 / (L + 0.05) >= 4.5 ? `#${m[1]}` : '#1F1F1F';
 }
 
+/** Фирменный цвет, разбавленный белым: доля a от цвета (0…1). */
+export function tintColor(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  const n = m ? parseInt(m[1], 16) : 0xB5652C;
+  const mix = (v) => Math.round(255 - (255 - v) * a);
+  const r = mix((n >> 16) & 255), g = mix((n >> 8) & 255), b = mix(n & 255);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1).toUpperCase()}`;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/** Перенос текста по словам: строки не шире maxW. */
+function wrapLines(ctx, text, maxW) {
+  const out = [];
+  let line = '';
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxW && line) { out.push(line); line = word; } else line = test;
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+/** Крупно в одну строку; не влезает и шрифт уже мельче minSize — переносим (до 2 строк). */
+function fitOrWrap(ctx, text, maxW, size, minSize, weight, family) {
+  const one = fitText(ctx, text, maxW, size, weight, family);
+  if (one >= minSize) return { size: one, lines: [text] };
+  ctx.font = `${weight} ${minSize}px ${family}`;
+  let lines = wrapLines(ctx, text, maxW);
+  let s = minSize;
+  if (lines.length > 2) lines = [lines[0], lines.slice(1).join(' ')];
+  // Длинное слово само не переносится — уменьшаем, пока каждая строка не влезет.
+  while (s > 10 && lines.some((l) => ctx.measureText(l).width > maxW)) { s -= 2; ctx.font = `${weight} ${s}px ${family}`; }
+  return { size: s, lines };
+}
+
+const TENT_FONT = '"Onest", "Inter", "Segoe UI", Roboto, Arial, sans-serif';
+export const TENT_HINT = 'Меню, заказ, вызов официанта и счёт — прямо в вашем телефоне';
+
 /**
  * Половина домика: x0,y0 — левый верх, w×h — размер (в пикселях холста).
  * qr — матрица ZQR.matrix(url), logo — загруженная картинка или null.
+ * Вид: светлая карточка с тонкой фирменной рамкой (поля ≥ 9 мм — принтер не обрежет),
+ * слева — логотип в круге, название капителью, «Стол N» крупно и что умеет код; справа — QR на белой подложке с подписью.
  */
-function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent, hint }) {
-  const pad = Math.round(w * 0.06);
-  const family = '"Inter", "Segoe UI", Roboto, Arial, sans-serif';
-  // Полоса фирменного цвета внизу стороны (у стола).
-  ctx.fillStyle = accent;
-  ctx.fillRect(x0, y0 + h - Math.round(h * 0.035), w, Math.round(h * 0.035));
-  // QR справа: квадрат ~45% ширины, с тихой зоной 4 модуля.
-  const qrBox = Math.round(Math.min(w * 0.45, h * 0.78));
-  const qx = x0 + w - pad - qrBox;
-  const qy = y0 + Math.round((h - qrBox) / 2) - Math.round(h * 0.02);
-  const n = qr.length;
-  const cell = Math.floor(qrBox / (n + 8));
-  const size = cell * (n + 8);
-  const ox = qx + Math.round((qrBox - size) / 2);
-  const oy = qy + Math.round((qrBox - size) / 2);
+function drawHalf(ctx, { x0, y0, w, h, venue, title, qr, logo, accent }) {
+  const f = TENT_FONT;
+  const ink = inkColor(accent);
+  // Карточка.
+  const m = Math.round(w * 0.045);
+  const cx = x0 + m, cy = y0 + m, cw = w - m * 2, ch = h - m * 2;
+  const rad = Math.round(w * 0.03);
+  roundRect(ctx, cx, cy, cw, ch, rad);
+  ctx.fillStyle = tintColor(accent, 0.05);
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, Math.round(w * 0.0025));
+  ctx.strokeStyle = tintColor(accent, 0.45);
+  ctx.stroke();
+  // Вторая тонкая рамка внутри — «как у меню».
+  const m2 = Math.round(w * 0.012);
+  roundRect(ctx, cx + m2, cy + m2, cw - m2 * 2, ch - m2 * 2, Math.max(4, rad - m2));
+  ctx.lineWidth = Math.max(1, Math.round(w * 0.001));
+  ctx.strokeStyle = tintColor(accent, 0.25);
+  ctx.stroke();
+
+  const pad = Math.round(w * 0.055);
+  // QR справа на белой подложке.
+  const cardQ = Math.round(Math.min(cw * 0.42, ch * 0.80));
+  const qx = cx + cw - pad - cardQ;
+  const capH = Math.round(ch * 0.075);
+  const qBoxH = cardQ + capH;
+  const qy = cy + Math.round((ch - qBoxH) / 2);
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.10)';
+  ctx.shadowBlur = Math.round(w * 0.012);
+  ctx.shadowOffsetY = Math.round(w * 0.003);
+  roundRect(ctx, qx, qy, cardQ, qBoxH, Math.round(rad * 0.8));
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(ox, oy, size, size);
+  ctx.fill();
+  ctx.restore();
+  roundRect(ctx, qx, qy, cardQ, qBoxH, Math.round(rad * 0.8));
+  ctx.lineWidth = Math.max(1, Math.round(w * 0.0015));
+  ctx.strokeStyle = tintColor(accent, 0.3);
+  ctx.stroke();
+  const n = qr.length;
+  const cell = Math.floor(cardQ / (n + 6));
+  const size = cell * n;
+  const ox = qx + Math.round((cardQ - size) / 2);
+  const oy = qy + Math.round((cardQ - size) / 2);
   ctx.fillStyle = '#000000';
   for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) if (qr[r][c]) ctx.fillRect(ox + (c + 4) * cell, oy + (r + 4) * cell, cell, cell);
+    for (let c = 0; c < n; c++) if (qr[r][c]) ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell);
   }
-  // Слева: логотип, заведение, стол, подсказка.
-  const leftW = qx - x0 - pad * 2;
-  let y = y0 + pad;
-  if (logo) {
-    const lh = Math.round(h * 0.2);
-    const lw = Math.min(leftW, Math.round((logo.width / logo.height) * lh));
-    const realH = Math.round((logo.height / logo.width) * lw);
-    ctx.drawImage(logo, x0 + pad, y, lw, realH);
-    y += realH + Math.round(h * 0.05);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = ink;
+  fitText(ctx, 'Сканируйте камерой', cardQ * 0.86, Math.round(ch * 0.042), 700, f);
+  ctx.fillText('Сканируйте камерой', qx + cardQ / 2, qy + cardQ + capH * 0.32);
+  ctx.textAlign = 'left';
+
+  // Слева: сначала меряем блок, потом рисуем по центру по высоте.
+  const lx = cx + pad;
+  const leftW = qx - lx - pad;
+  const items = [];
+  // Шапка: логотип в круге (квадратный) или как есть (широкий) и название капителью.
+  const up = String(venue || '').toUpperCase();
+  let logoW = 0, logoH = 0, round = false;
+  if (logo && logo.width && logo.height) {
+    const ratio = logo.width / logo.height;
+    round = ratio > 0.8 && ratio < 1.25;
+    logoH = Math.round(ch * (round ? 0.16 : 0.1));
+    logoW = round ? logoH : Math.min(Math.round(leftW * 0.5), Math.round(ratio * logoH));
+    if (!round) logoH = Math.round(logoW / ratio);
   }
-  ctx.fillStyle = inkColor(accent);
-  ctx.textBaseline = 'top';
-  const vs = fitText(ctx, venue, leftW, Math.round(h * 0.075), 700, family);
-  ctx.fillText(venue, x0 + pad, y);
-  y += vs + Math.round(h * 0.035);
-  ctx.fillStyle = '#111111';
-  const ts = fitText(ctx, title, leftW, Math.round(h * 0.17), 800, family);
-  ctx.fillText(title, x0 + pad, y);
-  y += ts + Math.round(h * 0.05);
-  ctx.fillStyle = '#444444';
-  const hs = Math.round(h * 0.042);
-  ctx.font = `500 ${hs}px ${family}`;
-  // Перенос подсказки по словам.
-  const words = hint.split(' ');
-  let line = '';
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word;
-    if (ctx.measureText(test).width > leftW && line) {
-      ctx.fillText(line, x0 + pad, y);
-      y += Math.round(hs * 1.3);
-      line = word;
-    } else line = test;
+  const gapL = logoW ? Math.round(ch * 0.035) : 0;
+  const nameW = round ? leftW - logoW - gapL : leftW;
+  ctx.letterSpacing = `${Math.round(h * 0.005)}px`;
+  const vn = fitOrWrap(ctx, up, nameW, Math.round(ch * 0.05), Math.round(ch * 0.034), 700, f);
+  ctx.letterSpacing = '0px';
+  const vs = vn.size;
+  const vlh = Math.round(vs * 1.25);
+  const vH = vn.lines.length * vlh;
+  const drawName = (x, yTop) => {
+    ctx.fillStyle = ink;
+    ctx.font = `700 ${vs}px ${f}`;
+    ctx.letterSpacing = `${Math.round(h * 0.005)}px`;
+    vn.lines.forEach((ln, i) => ctx.fillText(ln, x, yTop + i * vlh + vlh / 2));
+    ctx.letterSpacing = '0px';
+  };
+  const drawLogo = (x, y) => {
+    if (round) {
+      const r = logoH / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x + r, y + r, r, 0, Math.PI * 2);
+      ctx.clip();
+      const k = Math.max(logoH / logo.width, logoH / logo.height);
+      ctx.drawImage(logo, x + r - (logo.width * k) / 2, y + r - (logo.height * k) / 2, logo.width * k, logo.height * k);
+      ctx.restore();
+      ctx.beginPath();
+      ctx.arc(x + r, y + r, r + Math.max(2, w * 0.003), 0, Math.PI * 2);
+      ctx.lineWidth = Math.max(2, Math.round(w * 0.0025));
+      ctx.strokeStyle = tintColor(accent, 0.6);
+      ctx.stroke();
+    } else ctx.drawImage(logo, x, y, logoW, logoH);
+  };
+  if (round) {
+    const rowH = Math.max(logoH, vH);
+    items.push({ h: rowH, gap: Math.round(ch * 0.04), draw: (y) => {
+      drawLogo(lx, y + (rowH - logoH) / 2);
+      drawName(lx + logoW + gapL, y + (rowH - vH) / 2);
+    } });
+  } else {
+    if (logoW) items.push({ h: logoH, gap: Math.round(ch * 0.035), draw: (y) => drawLogo(lx, y) });
+    items.push({ h: vH, gap: Math.round(ch * 0.03), draw: (y) => drawName(lx, y) });
   }
-  if (line) ctx.fillText(line, x0 + pad, y);
+  // Короткая черта.
+  const ruleH = Math.max(3, Math.round(ch * 0.006));
+  items.push({ h: ruleH, gap: Math.round(ch * 0.035), draw: (y) => {
+    ctx.fillStyle = accent;
+    ctx.fillRect(lx, y, Math.round(leftW * 0.22), ruleH);
+  } });
+  // «Стол N» крупно.
+  const tt = fitOrWrap(ctx, title, leftW, Math.round(ch * 0.19), Math.round(ch * 0.12), 800, f);
+  const ts = tt.size;
+  const tlh = Math.round(ts * 1.08);
+  items.push({ h: tt.lines.length * tlh, gap: Math.round(ch * 0.045), draw: (y) => {
+    ctx.fillStyle = '#151515';
+    ctx.font = `800 ${ts}px ${f}`;
+    tt.lines.forEach((ln, i) => ctx.fillText(ln, lx, y + i * tlh + tlh / 2));
+  } });
+  // Подсказка.
+  const hs = Math.round(ch * 0.045);
+  ctx.font = `500 ${hs}px ${f}`;
+  const lines = wrapLines(ctx, TENT_HINT, leftW);
+  const lh = Math.round(hs * 1.3);
+  items.push({ h: lines.length * lh, gap: 0, draw: (y) => {
+    ctx.fillStyle = '#4A4A4A';
+    ctx.font = `500 ${hs}px ${f}`;
+    lines.forEach((ln, i) => ctx.fillText(ln, lx, y + i * lh + lh / 2));
+  } });
+  const total = items.reduce((a, it) => a + it.h + it.gap, 0);
+  let y = cy + Math.max(pad, Math.round((ch - total) / 2));
+  ctx.textBaseline = 'middle';
+  for (const it of items) { it.draw(y); y += it.h + it.gap; }
 }
 
 /**
@@ -221,7 +355,6 @@ export async function renderTentPage(o) {
   const half = Math.round(H / 2);
   const opts = {
     w: W, h: half, venue: o.venue, title: tentTitle(o.table.name), qr: o.qr, logo: o.logo, accent: o.accent,
-    hint: 'Наведите камеру телефона: меню, заказ, вызов официанта и счёт',
   };
   // Нижняя половина — как есть, верхняя — повёрнута (читается с другой стороны стола).
   drawHalf(ctx, { ...opts, x0: 0, y0: half });
@@ -230,8 +363,8 @@ export async function renderTentPage(o) {
   ctx.rotate(Math.PI);
   drawHalf(ctx, { ...opts, x0: 0, y0: 0 });
   ctx.restore();
-  // Линия сгиба пунктиром.
-  ctx.strokeStyle = '#BBBBBB';
+  // Линия сгиба пунктиром — светлая, чтобы не бросалась в глаза.
+  ctx.strokeStyle = '#D6D6D6';
   ctx.lineWidth = Math.max(1, Math.round(dpi / 100));
   ctx.setLineDash([Math.round(dpi / 10), Math.round(dpi / 12)]);
   ctx.beginPath();
