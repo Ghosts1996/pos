@@ -5658,13 +5658,72 @@ async function loadLandingTrust() {
   const grid = $('landing-trust-grid');
   if (!sec || !grid || venues.length < LANDING_TRUST_MIN) return;
   grid.innerHTML = venues.map((v) => {
-    const letter = esc(String(v.name || '?').trim().charAt(0).toUpperCase() || '?');
-    const logo = v.logo && /^https:\/\//.test(v.logo)
-      ? `<span class="sc-show-logo"><img src="${esc(v.logo)}" alt="" loading="lazy" data-mono="${letter}"></span>`
-      : `<span class="sc-show-logo mono" aria-hidden="true">${letter}</span>`;
-    return `<div class="l-trust-item${v.review ? ' has-review' : ''}">${logo}<span class="l-trust-name">${esc(v.name)}</span>${v.city ? `<span class="l-trust-city">${esc(v.city)}</span>` : ''}${v.review ? `<q class="l-trust-review">${esc(v.review)}</q>` : ''}</div>`;
+    const logo = trustLogoHtml(v.logo);
+    const sd = Number(v.since) > 0 ? new Date(Number(v.since)) : null;
+    const since = sd ? `${['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'][sd.getMonth()]} ${sd.getFullYear()}` : '';
+    const pts = Number(v.points) > 1 ? `${v.points} ${pluralPoints(Number(v.points))}` : '';
+    const facts = [v.kind ? esc(v.kind) : '', pts].filter(Boolean).join(' · ');
+    return `<div class="l-trust-item${v.review ? ' has-review' : ''}">${logo}<span class="l-trust-name">${esc(v.name)}</span>`
+      + (facts ? `<span class="l-trust-kind">${facts}</span>` : '')
+      + (v.city ? `<span class="l-trust-city">${esc(v.city)}</span>` : '')
+      + (v.review ? `<q class="l-trust-review">${esc(v.review)}</q><button type="button" class="l-trust-more" hidden>Читать полностью</button>` : '')
+      + `<span class="l-trust-since"><i aria-hidden="true">✓</i>Работает на ZalPOS${since ? ` с ${esc(since)}` : ''}</span>`
+      + '</div>';
   }).join('');
   sec.hidden = false;
+  bindTrustCarousel(grid);
+}
+
+// Логотип заведения в «Нам доверяют»; своего нет или не загрузился — знак ZalPOS.
+function trustLogoHtml(url) {
+  return url && /^https:\/\//.test(url)
+    ? `<span class="sc-show-logo"><img src="${esc(url)}" alt="" loading="lazy" data-zal-fallback="1"></span>`
+    : '<span class="sc-show-logo zal" aria-hidden="true"><img src="/icon-192.png" alt=""></span>';
+}
+
+// Лента «Нам доверяют»: точки, стрелки, «Читать полностью» у длинных отзывов.
+function bindTrustCarousel(grid) {
+  const nav = $('landing-trust-nav');
+  const dots = nav?.querySelector('.l-trust-dots');
+  const items = [...grid.children];
+  grid.querySelectorAll('.l-trust-item').forEach((it) => {
+    const q = it.querySelector('.l-trust-review');
+    const more = it.querySelector('.l-trust-more');
+    if (!q || !more) return;
+    more.hidden = q.scrollHeight <= q.clientHeight + 2;
+    more.onclick = () => { const open = it.classList.toggle('open'); more.textContent = open ? 'Свернуть' : 'Читать полностью'; };
+  });
+  const paint = () => {
+    const overflow = grid.scrollWidth > grid.clientWidth + 4;
+    grid.classList.toggle('few', !overflow && items.length <= 3 && grid.classList.contains('few'));
+    if (!nav) return;
+    nav.hidden = !overflow;
+    if (!overflow) return;
+    const step = items[0] ? items[0].offsetWidth + 14 : grid.clientWidth;
+    const pages = Math.max(1, Math.round((grid.scrollWidth - grid.clientWidth) / step) + 1);
+    const cur = Math.min(pages - 1, Math.round(grid.scrollLeft / step));
+    if (dots.children.length !== pages) dots.innerHTML = '<i></i>'.repeat(pages);
+    [...dots.children].forEach((d, i) => d.classList.toggle('on', i === cur));
+    const [prev, next] = nav.querySelectorAll('.l-trust-arrow');
+    prev.disabled = grid.scrollLeft <= 2;
+    next.disabled = grid.scrollLeft >= grid.scrollWidth - grid.clientWidth - 2;
+  };
+  // Мало карточек и все помещаются — по центру, без ленты.
+  grid.classList.add('few');
+  if (grid.scrollWidth > grid.clientWidth + 4 || items.length > 3) grid.classList.remove('few');
+  if (window.matchMedia('(max-width: 640px)').matches && items.length > 1) grid.classList.remove('few');
+  if (!grid.dataset.bound) {
+    grid.dataset.bound = '1';
+    grid.addEventListener('scroll', () => requestAnimationFrame(paint), { passive: true });
+    window.addEventListener('resize', () => requestAnimationFrame(paint));
+    nav?.querySelectorAll('.l-trust-arrow').forEach((b) => {
+      b.onclick = () => {
+        const step = grid.firstElementChild ? grid.firstElementChild.offsetWidth + 14 : grid.clientWidth;
+        grid.scrollBy({ left: Number(b.dataset.dir) * step, behavior: 'smooth' });
+      };
+    });
+  }
+  paint();
 }
 
 function bindHeroTabs() {
@@ -6152,7 +6211,14 @@ function screenLanding() {
           <h2 class="landing-h2">Нам доверяют</h2>
           <p class="landing-h2-sub">Заведения, которые работают на&nbsp;ZalPOS и&nbsp;сами разрешили рассказать об&nbsp;этом.</p>
         </div>
-        <div class="l-trust-grid" id="landing-trust-grid"></div>
+        <div class="l-trust-wrap">
+          <div class="l-trust-grid" id="landing-trust-grid"></div>
+          <div class="l-trust-nav" id="landing-trust-nav" hidden>
+            <button type="button" class="l-trust-arrow" data-dir="-1" aria-label="Назад">‹</button>
+            <div class="l-trust-dots" aria-hidden="true"></div>
+            <button type="button" class="l-trust-arrow" data-dir="1" aria-label="Дальше">›</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -12817,6 +12883,12 @@ function venueAvatarHtml(logo, name) {
 // Ошибка загрузки картинки не всплывает — ловим на перехвате.
 document.addEventListener('error', (e) => {
   const img = e.target;
+  if (img && img.tagName === 'IMG' && img.dataset && img.dataset.zalFallback) {
+    delete img.dataset.zalFallback;
+    img.parentElement?.classList.add('zal');
+    img.src = '/icon-192.png';
+    return;
+  }
   if (!img || img.tagName !== 'IMG' || !img.dataset || !img.dataset.mono) return;
   const box = img.parentElement;
   if (!box) return;
@@ -14154,11 +14226,8 @@ function showcaseCardHtml() {
 }
 
 function showcasePreviewHtml(d) {
-  const letter = esc((d.name || '?').trim().charAt(0).toUpperCase() || '?');
-  const logo = d.logo && /^https:\/\//.test(d.logo)
-    ? `<span class="sc-show-logo"><img src="${esc(d.logo)}" alt="" loading="lazy" data-mono="${letter}"></span>`
-    : `<span class="sc-show-logo mono">${letter}</span>`;
-  return `<div class="sc-show-preview">${logo}<b>${esc(d.name || 'Название не показывается')}</b></div>`;
+  const logo = trustLogoHtml(d.logo);
+  return `<div class="sc-show-preview">${logo}<span class="sc-show-pname"><b>${esc(d.name || 'Название не показывается')}</b>${(d.kind || d.place) ? `<small>${esc([d.kind, d.place].filter(Boolean).join(' · '))}</small>` : ''}</span></div>`;
 }
 
 async function bindShowcaseCard(tenantId) {
@@ -14200,6 +14269,19 @@ async function bindShowcaseCard(tenantId) {
       <p class="small muted" style="margin:10px 0 0">Название и логотип берутся из этого раздела — поменяете их здесь, на сайте поменяются тоже (в течение 10 минут).
       Отключить показ в кабинете нельзя: отзовите разрешение заявлением в поддержку — уберём в течение 30 дней.
       Если подписка закончится, через ${grace} дней заведение пропадёт с сайта само (<a href="#/legal/offer" target="_blank" rel="noopener">оферта, п. 7.13</a>).</p>
+      <div class="sc-place">
+        <b>О заведении на сайте</b> <span class="small muted">(по желанию)</span>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+          <select id="f-showcase-kind" aria-label="Формат заведения" style="flex:0 1 200px;min-width:0">
+            <option value="">Формат не указан</option>
+            ${(d.kinds || []).map((k) => `<option${k === d.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}
+          </select>
+          <input id="f-showcase-place" maxlength="60" autocomplete="off" aria-label="Город и район" placeholder="Город и район, например: Санкт-Петербург, Шушары" value="${esc(d.place || '')}" style="flex:1 1 220px;min-width:0">
+          <button type="button" class="btn btn-secondary" id="f-showcase-place-save" style="width:auto">Сохранить</button>
+        </div>
+        <div class="small muted" style="margin-top:4px">Только город и район — без улицы и дома. Ещё на сайте само покажется, с какого месяца вы на ZalPOS, а у сети — число точек.</div>
+        <div id="f-showcase-place-msg" class="small" role="status" style="margin-top:4px"></div>
+      </div>
       <div class="sc-review">
         <b>Ваш отзыв о ZalPOS</b> <span class="small muted">(по желанию, до 300 знаков)</span>
         ${d.review ? `<p class="small" style="margin:6px 0">${d.review.status === 'approved' ? '<span style="color:var(--success)">✓ Опубликован на сайте</span>'
@@ -14259,6 +14341,25 @@ async function bindShowcaseCard(tenantId) {
         const err = el.querySelector('#f-showcase-err');
         if (err) err.textContent = e.message || 'Не получилось — попробуйте ещё раз';
       }
+    };
+    const placeBtn = el.querySelector('#f-showcase-place-save');
+    if (placeBtn) placeBtn.onclick = async () => {
+      const msg = el.querySelector('#f-showcase-place-msg');
+      const text = el.querySelector('#f-showcase-place').value.trim();
+      placeBtn.disabled = true;
+      msg.style.color = ''; msg.textContent = '';
+      try {
+        const kind = el.querySelector('#f-showcase-kind')?.value || '';
+        const r = (await callSaasGateway('venueShowcase', { tenantId, action: 'place', text, kind })).data;
+        showcaseState.set(tenantId, r);
+        msg.style.color = 'var(--success)';
+        msg.textContent = '✓ Сохранено — на сайте обновится в течение 10 минут';
+        const pv = el.querySelector('.sc-show-preview');
+        if (pv) pv.outerHTML = showcasePreviewHtml(r);
+      } catch (e) {
+        msg.style.color = 'var(--danger)';
+        msg.textContent = e.message || 'Не удалось сохранить';
+      } finally { placeBtn.disabled = false; }
     };
     el.querySelector('#f-showcase-send').onclick = (ev) => {
       const text = ta.value.trim();
