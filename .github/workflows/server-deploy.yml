@@ -91,7 +91,7 @@ jobs:
     name: Выкладка и проверка
     needs: tests
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Обновить сервер
         env:
@@ -105,10 +105,13 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          # Сервер может на минуту не ответить по SSH (сеть хостинга, перезапуск):
-          # код 255 — нет соединения, пробуем ещё до 3 раз с паузой. Обновление
-          # на сервере повторяемое — второй запуск ничего не ломает.
-          for try in 1 2 3 4; do
+          # Сервер может несколько минут не отвечать по SSH (сеть хостинга,
+          # перезапуск): код 255 — нет соединения. Ждём до ~15 минут (8 попыток,
+          # пауза 30 с … 2 мин). Обновление на сервере повторяемое — второй запуск
+          # ничего не ломает. 14.12.2026: хостинг ~8 мин не пускал по сети, а
+          # прежние 3 минуты ожидания давали красный крестик без ошибки в коде.
+          tries=8
+          for try in $(seq 1 $tries); do
             set +e
             ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
               -o ConnectTimeout=25 root@pii.zalpos.ru "$BRANCH"
@@ -116,11 +119,12 @@ jobs:
             set -e
             [ "$code" -eq 0 ] && exit 0
             [ "$code" -ne 255 ] && exit "$code"
-            [ "$try" -eq 4 ] && break
-            echo "::warning::Сервер не ответил по SSH (попытка $try из 4) — повтор через $((try * 30)) с"
-            sleep $((try * 30))
+            [ "$try" -eq "$tries" ] && break
+            pause=$((try * 30)); [ "$pause" -gt 120 ] && pause=120
+            echo "::warning::Сервер пока не отвечает по сети (попытка $try из $tries) — это хостинг, не код; повтор через $pause с"
+            sleep "$pause"
           done
-          echo "::error::Сервер не отвечает по SSH после 4 попыток"
+          echo "::error::Сервер не отвечает по SSH ~15 минут — похоже, сбой у хостинга. Код в порядке: следующее обновление выложит всё само (или нажмите Re-run)."
           exit 255
 
       - name: Проверить версию сервера и перенос схемы данных
@@ -160,7 +164,12 @@ jobs:
           fail=0
           check() { # адрес, ожидаемый код, строка в ответе (необязательно)
             body="$(mktemp)"
-            code="$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 "${@:4}" "$1" || echo 000)"
+            # Сеть хостинга может моргнуть — до 3 попыток с паузой 20 с.
+            for n in 1 2 3; do
+              code="$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 "${@:4}" "$1" || echo 000)"
+              [ "$code" = "$2" ] && break
+              [ "$n" -lt 3 ] && sleep 20
+            done
             if [ "$code" != "$2" ]; then echo "::error::$1 → $code (ждали $2)"; fail=1; return; fi
             if [ -n "$3" ] && ! grep -q "$3" "$body"; then echo "::error::$1 — нет «$3»"; fail=1; return; fi
             echo "ок $code $1"
