@@ -9310,7 +9310,9 @@ function extractJson(text) {
 // ---- Автоперевод меню гостя (RU → EN / 中文). Перевод — ИИ заведения, хранится
 // на сервере (menuTranslations/{точка}_{язык}, клиентам закрыт правилами): каждую
 // строку меню переводим один раз; новые позиции — только они.
-const MENU_LANGS = { en: "English", zh: "简体中文 (Simplified Chinese)", tr: "Türkçe (Turkish)", de: "Deutsch (German)", ar: "العربية (Modern Standard Arabic)", os: "Ирон æвзаг (Ossetian, Iron dialect, Cyrillic script with the letter æ). Translate every word into Ossetian — do not leave Russian words", es: "Español (Spanish)" };
+// Поднять число у языка — его старый перевод меню делается заново.
+const MENU_PROMPT_VER = { os: 2 };
+const MENU_LANGS = { en: "English", zh: "简体中文 (Simplified Chinese)", tr: "Türkçe (Turkish)", de: "Deutsch (German)", ar: "العربية (Modern Standard Arabic)", os: "Ирон æвзаг (Ossetian, Iron dialect, Cyrillic script with the letter æ). Translate every word into real Ossetian — never leave Russian words and never add Ossetian endings to Russian roots (wrong: «Пробкæйы сбор»). If Ossetian has no exact word, describe the meaning in plain Ossetian words. Keep brand names as is", es: "Español (Spanish)" };
 const menuTranslateJobs = new Map(); // точка|язык → Promise
 const MENU_TRANSLATE_MAX = 800; // строк меню за раз
 
@@ -9344,8 +9346,9 @@ async function translateMenu(tenantId, lang, { complete = venueAiComplete, vendo
     const strings = await menuStrings(tenantId);
     const hash = crypto.createHash("sha256").update(JSON.stringify([...strings].sort())).digest("hex").slice(0, 32);
     const cur = (await ref.get()).data() || {};
-    const map = cur.map && typeof cur.map === "object" ? { ...cur.map } : {};
-    if (cur.hash === hash) return { available: true, lang, map, cached: true };
+    const ver = MENU_PROMPT_VER[lang] || 0;
+    const map = cur.map && typeof cur.map === "object" && (cur.ver || 0) === ver ? { ...cur.map } : {};
+    if (cur.hash === hash && (cur.ver || 0) === ver) return { available: true, lang, map, cached: true };
     const missing = strings.filter((s) => !(s in map));
     if (missing.length) {
       const vendor = await vendorOf(tenantId);
@@ -9384,7 +9387,7 @@ async function translateMenu(tenantId, lang, { complete = venueAiComplete, vendo
     }
     // Оставляем только строки текущего меню — удалённые позиции не копятся.
     const fresh = Object.fromEntries(strings.filter((s) => s in map).map((s) => [s, map[s]]));
-    await ref.set({ tenantId, lang, hash, map: fresh, updatedAt: admin.firestore.Timestamp.now() });
+    await ref.set({ tenantId, lang, hash, ver, map: fresh, updatedAt: admin.firestore.Timestamp.now() });
     return { available: true, lang, map: fresh, cached: false };
   })();
   menuTranslateJobs.set(key, job);

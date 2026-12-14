@@ -373,7 +373,8 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   await hookA({ message: { chat: { id: 501, type: "private" }, from: { id: 501 }, text: "💰 Выручка сегодня" } });
   const revText = sent.find((m) => m.body.chat_id === 501).body.text;
   assert.match(revText, /Кафе А/, "видно, какое заведение");
-  assert.match(revText, /Выручка сегодня \(с 6:00\): 4\s000 ₽/);
+  assert.match(revText, /Оплачено \(закрытые чеки\): 4\s000 ₽/);
+  assert.match(revText, /Всего с открытыми: /);
   assert.match(revText, /Чеков закрыто: 1/);
   assert.match(revText, /Наличные 2\s500 ₽ · карта 1\s500 ₽/);
   // Смена с прошлого дня (тест около полуночи) — с датой: «с 24.10 23:15».
@@ -674,7 +675,7 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   store.set("tenants/C1/shifts/old", { status: "open", openedAt: new TS(nowC - 30 * H) });
   body = await ask("💰 Выручка сегодня");
   assert.match(body.text, /Сеть «Ромашка» — все точки/);
-  assert.match(body.text, /Выручка сегодня \(с 6:00\): 3\s500 ₽/);
+  assert.match(body.text, /Оплачено \(закрытые чеки\): 3\s500 ₽/);
   assert.match(body.text, /📍 Арбат: 2\s500 ₽ · 1 чек\. · открыто 0 · касса закрыта/);
   assert.match(body.text, /📍 Центр: 1\s000 ₽ · 1 чек\./);
   assert.match(body.text, /• Центр: смена кассы не закрыта с \d\d\.\d\d \d\d:\d\d/);
@@ -702,7 +703,7 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   assert.equal(toOwner().pop().body.reply_markup.keyboard[0][0].text, "📍 Арбат");
   body = await ask("💰 Выручка сегодня");
   assert.match(body.text, /🏠 Арбат/);
-  assert.match(body.text, /Выручка сегодня \(с 6:00\): 2\s500 ₽/);
+  assert.match(body.text, /Оплачено \(закрытые чеки\): 2\s500 ₽/);
   assert.ok(!/3\s500/.test(body.text), "только выбранная точка");
   assert.match(body.text, /Касса закрыта/);
   body = await ask("/point");
@@ -781,13 +782,13 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   // Копия на сервере: повторные отчёты чеки из Firestore заново не читают.
   before = closedReads;
   assert.match(await more("week"), /Итого: 4\s000 ₽ · 4 чек\./);
-  assert.match((await ask("💰 Выручка сегодня")).text, /Выручка сегодня \(с 6:00\): 3\s700 ₽/);
+  assert.match((await ask("💰 Выручка сегодня")).text, /Оплачено \(закрытые чеки\): 3\s700 ₽/);
   await more("top");
   await ask("💵 Касса сейчас");
   assert.equal(closedReads, before, "неделя, выручка, топ и касса — из копии на сервере");
   // Новый чек приходит в копию подпиской — отчёт видит его сразу.
   store.set("tenants/C2/sessions/p5", { status: "closed", tableId: "t2", closedAt: new TS(Date.now() - 10000), orderItems: [{ name: "Чай", price: 100, qty: 1 }], paymentCash: 100 });
-  assert.match((await ask("💰 Выручка сегодня")).text, /Выручка сегодня \(с 6:00\): 3\s800 ₽/);
+  assert.match((await ask("💰 Выручка сегодня")).text, /Оплачено \(закрытые чеки\): 3\s800 ₽/);
   assert.equal(closedReads, before);
   // Возврат вчерашнего чека сегодня — как в Z-отчёте: вчера не меняется,
   // возврат — в сегодняшней выручке. Копия узнаёт о нём подпиской.
@@ -795,12 +796,12 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   fire(); await tick();
   assert.match(await more("yesterday"), /Выручка: 300 ₽/, "вчерашние итоги задним числом не переписываются");
   let rev = (await ask("💰 Выручка сегодня")).text;
-  assert.match(rev, /Выручка сегодня \(с 6:00\): 3\s500 ₽/, "возврат вчерашнего чека вычтен сегодня");
+  assert.match(rev, /Оплачено \(закрытые чеки\): 3\s500 ₽/, "возврат вчерашнего чека вычтен сегодня");
   assert.match(rev, /Возвраты: 2 на 1\s500 ₽ \(уже вычтены\)/);
   store.set("tenants/C2/sessions/w1", { ...store.get("tenants/C2/sessions/w1"), refunded: false, refundedAt: null });
   fire(); await tick(); await tick();
   rev = (await ask("💰 Выручка сегодня")).text;
-  assert.match(rev, /Выручка сегодня \(с 6:00\): 3\s800 ₽/, "отмена возврата — тоже");
+  assert.match(rev, /Оплачено \(закрытые чеки\): 3\s800 ₽/, "отмена возврата — тоже");
   assert.match(await more("yesterday"), /Выручка: 300 ₽/);
   store.delete("tenants/C2/sessions/p5");
   // Прошедшие сутки — в файле на сервере, без имён, телефонов и адресов.
