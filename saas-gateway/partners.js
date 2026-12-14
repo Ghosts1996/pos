@@ -320,6 +320,11 @@ function createPartners(deps) {
     payoutDetails: p.payoutDetailsMask || "",
     // Дилер (dealers.js): своя оптовая скидка вместо процента.
     kind: p.kind === "dealer" ? "dealer" : "manager", discountPct: p.kind === "dealer" ? Number(p.discountPct ?? 30) : null,
+    // Дилер: «balance» — продлевает со своего баланса; «direct» — клиент
+    // платит платформе сам, дилеру — процент (первая оплата / продления).
+    dealerMode: p.kind === "dealer" ? (p.dealerMode === "direct" ? "direct" : "balance") : null,
+    firstPct: p.kind === "dealer" ? Number(p.firstPct ?? 30) : null,
+    renewPct: p.kind === "dealer" ? Number(p.renewPct ?? 20) : null,
   });
 
   // ------------------------------------------------------------ кабинет менеджера
@@ -625,6 +630,13 @@ function createPartners(deps) {
       if (!Number.isFinite(d) || d < 0 || d > 70) throw new HttpError(400, "Скидка дилера — от 0 до 70 %");
       kindPatch.discountPct = round2(d);
     }
+    if (body.dealerMode !== undefined) kindPatch.dealerMode = body.dealerMode === "direct" ? "direct" : "balance";
+    for (const f of ["firstPct", "renewPct"]) {
+      if (body[f] === undefined) continue;
+      const v = Number(body[f]);
+      if (!Number.isFinite(v) || v < 0 || v > 70) throw new HttpError(400, "Процент дилера — от 0 до 70");
+      kindPatch[f] = round2(v);
+    }
     // Дилер перепродаёт права — только ИП или организация (422-ФЗ запрещает самозанятым).
     if (kindPatch.kind === "dealer" && body.taxStatus === "npd") throw new HttpError(400, "Дилер — только ИП или организация: самозанятым перепродавать доступ нельзя (422-ФЗ)");
     if (body.id) {
@@ -633,6 +645,11 @@ function createPartners(deps) {
       if (!cur) throw new HttpError(404, "Менеджер не найден");
       // Статус не выбран (у старого «физлица») — оставляем как был.
       const upd = { name, percent: round2(percent), months, taxStatus: TAX_STATUSES[body.taxStatus] ? body.taxStatus : cur.taxStatus || "npd", status, updatedAt: ts(now()), updatedBy: decoded.uid, ...kindPatch };
+      // Сменился способ оплаты дилера — заведения его клиентов узнают об этом
+      // (кнопка оплаты у владельца появляется или пропадает).
+      if (kindPatch.dealerMode && kindPatch.dealerMode !== (cur.dealerMode || "balance") && dealerApi && dealerApi.syncMode) {
+        setTimeout(() => dealerApi.syncMode(String(body.id), kindPatch.dealerMode).catch((e) => console.error(`dealers: режим оплаты: ${e.message || e}`)), 0);
+      }
       if (body.code !== undefined) {
         const code = cleanCode(body.code);
         if (code.length < 4) throw new HttpError(400, "Код ссылки — от 4 латинских букв и цифр");

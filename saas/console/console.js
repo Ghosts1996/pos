@@ -4396,7 +4396,8 @@ function watchMemberships() {
         const cSnap = await getDoc(doc(state.db, 'chains', chainId));
         const chainName = cSnap.exists() ? cSnap.data().name : chainId;
         // Сеть дилера — «Оплату» ведёт дилер (dealers.js).
-        const chainDealer = cSnap.exists() ? cSnap.data().dealerName || (cSnap.data().dealerId ? 'ваш дилер' : '') : '';
+        // Дилер в режиме «клиент платит сам» — оплата у владельца обычная.
+        const chainDealer = cSnap.exists() && cSnap.data().dealerDirect !== true ? cSnap.data().dealerName || (cSnap.data().dealerId ? 'ваш дилер' : '') : '';
         const chainDealerContact = cSnap.exists() && cSnap.data().dealerId ? cSnap.data().dealerContact || null : null;
         list.filter((t) => t.chainId === chainId).forEach((t) => { t.chainName = chainName; t.chainDealer = chainDealer; t.chainDealerContact = chainDealerContact; });
       } catch (_) {
@@ -9158,6 +9159,7 @@ function watchDashboardData(tenantId) {
     // Подписку оплачивает дилер (своё заведение или сеть) — кнопок оплаты нет.
     const dealerOf = () => {
       if (tenant?.chainId) return (state.tenants.find((t) => t.chainId === tenant.chainId) || {}).chainDealer || '';
+      if (tenant?.dealerDirect === true) return '';
       return tenant?.dealerName || (tenant?.dealerId ? 'ваш дилер' : '');
     };
     const dealerContact = () => (tenant?.chainId ? (state.tenants.find((t) => t.chainId === tenant.chainId) || {}).chainDealerContact : tenant?.dealerContact) || null;
@@ -15388,15 +15390,16 @@ function screenDealer() {
           <div class="pt-kicker">Ваши сотрудники</div>
           <p class="small muted" style="margin:6px 0 10px">У каждого — своя ссылка. Заведение, зарегистрированное по ней, становится вашим, а в отчёте видно, кто его привёл. Процент сотрудника вы назначаете и выплачиваете сами — по вашему договору с ним; ZalPOS только считает.</p>
           <div class="dl-grid"><label class="field"><span>Имя сотрудника</span><input id="f-st-name" maxlength="60" placeholder="Анна П."></label>
-          <label class="field"><span>Процент от цены сайта, %</span><input id="f-st-pct" type="number" min="0" max="100" step="0.5" value="10"></label></div>
+          <label class="field"><span>С первой оплаты заведения, %</span><input id="f-st-pct" type="number" min="0" max="100" step="0.5" value="10"></label>
+          <label class="field"><span>С каждого продления, %</span><input id="f-st-rpct" type="number" min="0" max="100" step="0.5" value="5"></label></div>
           <button class="btn btn-primary" id="f-st-add" style="width:auto"${stopped ? ' disabled' : ''}>Добавить сотрудника</button>
         </div>
         <div class="card pt-rows">${(d.staff || []).length ? d.staff.map((x) => `
           <div class="pt-row"><div class="pt-row-main"><b>${esc(x.name)}</b>${x.status !== 'active' ? ' <span class="pt-badge off">ссылка выключена</span>' : ''}
-              <span class="small muted" style="word-break:break-all">${esc(staffLink(x.code))} · ${esc(String(x.percent))}%</span></div>
+              <span class="small muted" style="word-break:break-all">${esc(staffLink(x.code))} · ${esc(String(x.percent))}% с первой оплаты, ${esc(String(x.renewPercent ?? x.percent))}% с продлений</span></div>
             <div class="pt-row-side"><div class="row" style="gap:6px;flex-wrap:wrap">
               <button type="button" class="pt-link-renew st-copy" data-link="${esc(staffLink(x.code))}" style="margin:0">Скопировать ссылку</button>
-              <button type="button" class="pt-link-renew st-edit" data-id="${esc(x.id)}" data-name="${esc(x.name)}" data-pct="${esc(String(x.percent))}" style="margin:0">Изменить</button>
+              <button type="button" class="pt-link-renew st-edit" data-id="${esc(x.id)}" data-name="${esc(x.name)}" data-pct="${esc(String(x.percent))}" data-rpct="${esc(String(x.renewPercent ?? x.percent))}" style="margin:0">Изменить</button>
               <button type="button" class="pt-link-renew st-toggle" data-id="${esc(x.id)}" data-on="${x.status === 'active' ? '1' : ''}" style="margin:0">${x.status === 'active' ? 'Выключить ссылку' : 'Включить ссылку'}</button>
             </div></div></div>`).join('') : '<p class="small muted" style="margin:0">Сотрудников пока нет.</p>'}</div>
         <div class="card">
@@ -15405,7 +15408,7 @@ function screenDealer() {
             <button class="btn btn-ghost" id="f-st-csv" style="width:auto">Скачать в Excel</button></div>
           ${rep ? `<div style="overflow-x:auto"><table class="small" style="width:100%;border-collapse:collapse">
             <tr class="muted"><td>Сотрудник</td><td style="text-align:right">Заведений</td><td style="text-align:right">Новых</td><td style="text-align:right">Продлений</td><td style="text-align:right">По цене сайта</td><td style="text-align:right">Сотруднику</td></tr>
-            ${rep.rows.map((r) => `<tr style="border-top:1px solid var(--border)"><td>${esc(r.name)}${r.id ? ` · ${esc(String(r.percent))}%` : ''}</td><td style="text-align:right">${r.venues}</td><td style="text-align:right">${r.newVenues}</td><td style="text-align:right">${r.renewals}</td><td style="text-align:right">${fmtMoney(r.retail)}</td><td style="text-align:right"><b>${r.id ? fmtMoney(r.earn) : '—'}</b></td></tr>`).join('')}
+            ${rep.rows.map((r) => `<tr style="border-top:1px solid var(--border)"><td>${esc(r.name)}${r.id ? ` · ${esc(String(r.percent))}% / ${esc(String(r.renewPercent ?? r.percent))}%` : ''}</td><td style="text-align:right">${r.venues}</td><td style="text-align:right">${r.newVenues}</td><td style="text-align:right">${r.renewals}</td><td style="text-align:right">${fmtMoney(r.retail)}</td><td style="text-align:right"><b>${r.id ? fmtMoney(r.earn) : '—'}</b></td></tr>`).join('')}
             <tr style="border-top:1px solid var(--border)"><td colspan="5"><b>Всего сотрудникам за месяц</b></td><td style="text-align:right"><b>${fmtMoney(rep.total)}</b></td></tr>
           </table></div>` : '<div class="spinner"></div>'}
         </div>`;
@@ -15414,6 +15417,16 @@ function screenDealer() {
     renderKeepingInputs(screenEl(), shell(`
       ${stopped ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Дилерская программа для вас приостановлена: продление и пополнение недоступны. Вопросы — администратору ZalPOS.</p></div>' : ''}
       ${needLegal ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Заполните реквизиты — без них не выставить счёт на пополнение и не собрать договор. Вкладка «Реквизиты».</p></div>' : ''}
+      ${dl.mode === 'direct' ? (() => {
+        const c = d.commissions || { list: [], accrued: 0, paid: 0 };
+        return `<div class="card venue-card pt-hero">
+          <div class="venue-kicker">Вознаграждение</div>
+          <div class="pt-hero-sum">${fmtMoney(c.accrued)}</div>
+          <div class="pt-hero-sub">к выплате · ${esc(String(dl.firstPct))}% с первой оплаты заведения и ${esc(String(dl.renewPct))}% с каждого продления${c.paid ? ` · уже выплачено ${fmtMoney(c.paid)}` : ''}</div>
+          <p class="small" style="margin:10px 0 0">Ваши клиенты оплачивают подписку ZalPOS сами, в своём кабинете. Пополнять баланс для них не нужно — вознаграждение начисляется автоматически после каждой оплаты, переводим на ваш расчётный счёт.</p>
+          ${c.list.length ? `<details style="margin-top:10px"><summary class="small">Начисления (${c.list.length})</summary>${c.list.slice(0, 60).map((x) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--border);flex-wrap:wrap"><span>${fmtDay(x.at)} · ${esc(x.venue)} · ${x.first ? 'первая оплата' : 'продление'} ${fmtMoney(x.amount)} × ${esc(String(x.pct))}%</span><b>${fmtMoney(x.commission)}${x.status === 'paid' ? ' ✓' : ''}</b></div>`).join('')}</details>` : '<p class="small muted" style="margin:8px 0 0">Начислений пока нет — они появятся после первой оплаты вашего клиента.</p>'}
+        </div>`;
+      })() : ''}
       ${hero}
       ${stats}
       ${linkCard}
@@ -15494,7 +15507,7 @@ function screenDealer() {
     if ($$('f-dl-copy')) $$('f-dl-copy').onclick = () => copyToClipboard($$('f-dl-link').value);
     if ($$('f-st-add')) $$('f-st-add').onclick = async () => {
       try {
-        await callSaasGateway('dealer', { action: 'staffAdd', name: $$('f-st-name').value, percent: Number(String($$('f-st-pct').value).replace(',', '.')) });
+        await callSaasGateway('dealer', { action: 'staffAdd', name: $$('f-st-name').value, percent: Number(String($$('f-st-pct').value).replace(',', '.')), renewPercent: Number(String($$('f-st-rpct').value).replace(',', '.')) });
         toast('Сотрудник добавлен — скопируйте и отправьте ему его ссылку');
         await load(); loadStaffRep();
       } catch (e) { toast(e?.message || String(e)); }
@@ -15504,9 +15517,11 @@ function screenDealer() {
       b.onclick = async () => {
         const name = await uiPrompt('Имя сотрудника', b.dataset.name, { title: 'Изменить сотрудника', ok: 'Дальше' });
         if (name === null) return;
-        const pct = await uiPrompt('Процент от цены сайта, %', b.dataset.pct, { title: 'Изменить сотрудника', ok: 'Сохранить', type: 'number' });
+        const pct = await uiPrompt('С первой оплаты заведения, % от цены сайта', b.dataset.pct, { title: 'Изменить сотрудника', ok: 'Дальше', type: 'number' });
         if (pct === null) return;
-        try { await callSaasGateway('dealer', { action: 'staffUpdate', id: b.dataset.id, name, percent: Number(String(pct).replace(',', '.')) }); toast('Сохранено'); await load(); loadStaffRep(); } catch (e) { toast(e?.message || String(e)); }
+        const rpct = await uiPrompt('С каждого продления, % от цены сайта', b.dataset.rpct, { title: 'Изменить сотрудника', ok: 'Сохранить', type: 'number' });
+        if (rpct === null) return;
+        try { await callSaasGateway('dealer', { action: 'staffUpdate', id: b.dataset.id, name, percent: Number(String(pct).replace(',', '.')), renewPercent: Number(String(rpct).replace(',', '.')) }); toast('Сохранено'); await load(); loadStaffRep(); } catch (e) { toast(e?.message || String(e)); }
       };
     });
     screenEl().querySelectorAll('.st-toggle').forEach((b) => {
@@ -15768,6 +15783,17 @@ function watchAdminPartners() {
         <label class="field grow"><span>Кто это</span><select id="f-pe-kind"><option value="manager"${p.kind !== 'dealer' ? ' selected' : ''}>Менеджер — процент с оплат клиентов</option><option value="dealer"${p.kind === 'dealer' ? ' selected' : ''}>Дилер — продаёт сам, платит с баланса</option></select></label>
         <label class="field grow pe-dlr"${p.kind === 'dealer' ? '' : ' hidden'}><span>Скидка дилера, %</span><input id="f-pe-discount" type="number" min="0" max="70" step="0.5" value="${esc(String(p.discountPct ?? 30))}"></label>
       </div>
+      <div class="pe-dlr"${p.kind === 'dealer' ? '' : ' hidden'}>
+        <label class="field"><span>Как платит клиент дилера</span><select id="f-pe-mode">
+          <option value="balance"${p.dealerMode !== 'direct' ? ' selected' : ''}>Дилер продлевает со своего баланса (со скидкой)</option>
+          <option value="direct"${p.dealerMode === 'direct' ? ' selected' : ''}>Клиент платит ZalPOS сам — дилеру процент</option>
+        </select></label>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <label class="field grow"><span>Дилеру с первой оплаты, %</span><input id="f-pe-first" type="number" min="0" max="70" step="0.5" value="${esc(String(p.firstPct ?? 30))}"></label>
+          <label class="field grow"><span>Дилеру с продлений, %</span><input id="f-pe-renew" type="number" min="0" max="70" step="0.5" value="${esc(String(p.renewPct ?? 20))}"></label>
+        </div>
+        <p class="small muted" style="margin:0 0 8px">Процент — от суммы, которую клиент заплатил ZalPOS. Скидка дилера действует, когда он продлевает со своего баланса.</p>
+      </div>
       <div class="row" style="gap:8px"><button class="btn btn-primary f-pe-save" data-id="${esc(p.id)}" style="width:auto">Сохранить</button><button class="btn btn-ghost" id="f-pe-cancel" style="width:auto">Отмена</button></div>
     </div>`;
 
@@ -15870,7 +15896,7 @@ function watchAdminPartners() {
                 ? `${esc(p.email)}${p.telegram ? ' · Telegram ✓' : ''}${(dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt ? ` · договор заключён в кабинете ${fmtDay((dealers.dealers.find((x) => x.id === p.id) || {}).termsAcceptedAt)}` : ' · договор ещё не заключён (условия не приняты)'}`
                 : `${esc(p.email)} · ${esc(String(p.percent))}%${p.months ? ` · ${p.months} мес.` : ' · бессрочно'} · ${esc(p.taxStatusLabel)}${p.telegram ? ' · Telegram ✓' : ''}${p.termsAcceptedAt ? '' : ' · правила ещё не приняты'}`}</div>
               <div class="small muted" style="word-break:break-all">${esc(p.link)}</div>
-              ${p.kind === 'dealer' ? (() => { const dl = dealers.dealers.find((x) => x.id === p.id) || {}; return `<div class="small" style="margin-top:4px"><b>Дилер</b> · скидка ${esc(String(p.discountPct ?? 30))}% · баланс <b>${fmtMoney(dl.balance || 0)}</b>${dl.inn ? ` · ИНН ${esc(dl.inn)}` : ' · реквизиты не заполнены'}
+              ${p.kind === 'dealer' ? (() => { const dl = dealers.dealers.find((x) => x.id === p.id) || {}; return `<div class="small" style="margin-top:4px"><b>Дилер</b> · ${dl.mode === 'direct' ? `клиент платит сам · дилеру ${esc(String(dl.firstPct))}% с первой оплаты, ${esc(String(dl.renewPct))}% с продлений · к выплате <b>${fmtMoney(dl.earned || 0)}</b>${dl.earned > 0 ? ` <button class="btn-link f-dlr-compaid" data-id="${esc(p.id)}" data-sum="${esc(String(dl.earned))}">Выплатил</button>` : ''}` : `скидка ${esc(String(p.discountPct ?? 30))}%`} · баланс <b>${fmtMoney(dl.balance || 0)}</b>${dl.inn ? ` · ИНН ${esc(dl.inn)}` : ' · реквизиты не заполнены'}
                 <div class="row" style="gap:12px;flex-wrap:wrap;margin-top:4px"><button class="btn-link f-dlr-open" data-id="${esc(p.id)}">${dealerOpen === p.id ? 'Скрыть заведения' : 'Заведения дилера'}</button><button class="btn-link f-dlr-adjust" data-id="${esc(p.id)}">Изменить баланс</button><button class="btn-link f-dlr-attach" data-id="${esc(p.id)}">Привязать заведение</button></div>
                 ${dealerOpen === p.id ? (dealerDetail ? `<div style="margin-top:6px">${dealerDetail.targets.map((t) => `<div class="row small" style="justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--border);flex-wrap:wrap"><span>${esc(t.name)} · ${t.kind === 'chain' ? 'сеть' : 'заведение'} · ${esc(t.planName || '')} · до ${fmtDay(t.paidUntil)}</span><button class="btn-link f-dlr-detach" data-kind="${t.kind}" data-id="${esc(t.id)}">На прямую оплату</button></div>`).join('') || '<span class="muted">Заведений пока нет</span>'}</div>` : '<div class="spinner"></div>') : ''}</div>`; })() : ''}
             </div>
@@ -15990,6 +16016,14 @@ function watchAdminPartners() {
         toast('Баланс изменён');
       });
     });
+    document.querySelectorAll('.f-dlr-compaid').forEach((el) => {
+      el.onclick = act(async (b) => {
+        const ok = await uiConfirm(`Отметить, что вы перевели дилеру ${fmtMoney(Number(b.dataset.sum) || 0)}. Дилер получит уведомление, начисления станут «выплачено».`, { title: 'Вознаграждение выплачено?', ok: 'Да, перевёл' });
+        if (!ok) throw new Error('отменено');
+        await callSaasGateway('dealerAdmin', { action: 'commissionsPaid', id: b.dataset.id });
+        toast('Отмечено: вознаграждение выплачено');
+      });
+    });
     document.querySelectorAll('.f-dlr-attach').forEach((el) => {
       el.onclick = act(async (b) => {
         const r = await uiDialog({ title: 'Привязать заведение к дилеру', text: 'ID заведения или сети — в «Панели» → «Заведения». Подписку дальше оплачивает дилер.', ok: 'Привязать', fields: [
@@ -16024,6 +16058,7 @@ function watchAdminPartners() {
           name: $('f-pe-name').value.trim(), percent: Number($('f-pe-percent').value), months: Number($('f-pe-months').value),
           code: $('f-pe-code').value.trim(), taxStatus: $('f-pe-kind').value === 'dealer' && $('f-pe-tax').value === 'npd' ? 'ip' : $('f-pe-tax').value,
           kind: $('f-pe-kind').value, discountPct: Number($('f-pe-discount').value),
+          ...($('f-pe-kind').value === 'dealer' ? { dealerMode: $('f-pe-mode').value, firstPct: Number($('f-pe-first').value), renewPct: Number($('f-pe-renew').value) } : {}),
         });
         editId = null;
         toast('Сохранено');

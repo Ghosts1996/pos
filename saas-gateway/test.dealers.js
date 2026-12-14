@@ -363,6 +363,56 @@ test("контакты дилера для клиентов: только ука
   assert.strictEqual((await h.store.collection("tenants").doc("t2").get()).data().dealerContact, undefined, "чужому заведению — ничего");
 });
 
+test("клиент платит сам: дилеру 30 % с первой оплаты и 20 % с продлений, без повторов, выплата в панели", async () => {
+  const h = harness();
+  await setup(h);
+  await h.store.collection("partners").doc("D1").set({ dealerMode: "direct", firstPct: 30, renewPct: 20 }, { merge: true });
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+  const t1 = (await h.store.collection("tenants").doc("t1").get()).data();
+  assert.strictEqual(t1.dealerId, "D1");
+  assert.strictEqual(t1.dealerDirect, true, "у клиента — обычная оплата");
+  const a = await h.dealers.onDirectPayment({ invId: 101, kind: "tenant", id: "t1", amount: 2790 });
+  assert.deepStrictEqual([a.pct, a.commission, a.first], [30, 837, true]);
+  assert.strictEqual(await h.dealers.onDirectPayment({ invId: 101, kind: "tenant", id: "t1", amount: 2790 }), null, "повтор уведомления банка не задваивает");
+  const b = await h.dealers.onDirectPayment({ invId: 102, kind: "tenant", id: "t1", amount: 2790 });
+  assert.deepStrictEqual([b.pct, b.commission, b.first], [20, 558, false]);
+  assert.strictEqual(await h.dealers.onDirectPayment({ invId: 103, kind: "tenant", id: "t1", amount: 2790, test: true }), null, "тестовая оплата — без начисления");
+  assert.strictEqual(await h.dealers.onDirectPayment({ invId: 104, kind: "tenant", id: "t2", amount: 2790 }), null, "чужое заведение — нет");
+  const dash = await h.dealer({ action: "dashboard" });
+  assert.strictEqual(dash.dealer.mode, "direct");
+  assert.strictEqual(dash.commissions.accrued, 1395);
+  const list = await h.adminCall({ action: "list" });
+  assert.strictEqual(list.dealers.find((x) => x.id === "D1").earned, 1395);
+  await h.adminCall({ action: "commissionsPaid", id: "D1" });
+  const after = await h.dealer({ action: "dashboard" });
+  assert.deepStrictEqual([after.commissions.accrued, after.commissions.paid], [0, 1395]);
+  // Вернули режим «баланс» — заведения снова платит дилер.
+  await h.dealers.syncMode("D1", "balance");
+  assert.strictEqual((await h.store.collection("tenants").doc("t1").get()).data().dealerDirect, false);
+  await h.store.collection("partners").doc("D1").set({ dealerMode: "balance" }, { merge: true });
+  assert.strictEqual(await h.dealers.onDirectPayment({ invId: 105, kind: "tenant", id: "t1", amount: 2790 }), null, "режим «баланс» — процента нет");
+});
+
+test("сотрудник дилера: свой процент с первой оплаты и с продлений (и при оплате клиентом напрямую)", async () => {
+  const h = harness();
+  await setup(h);
+  await h.store.collection("partners").doc("D1").set({ dealerMode: "direct", dealerTermsAcceptedAt: T(h.now()) }, { merge: true });
+  const add = await h.dealer({ action: "staffAdd", name: "Анна", percent: 10, renewPercent: 5 });
+  assert.ok(add.id, JSON.stringify(h.sent));
+  await h.store.collection("tenants").doc("t1").set({ dealerStaffId: add.id }, { merge: true });
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+  await h.dealers.onDirectPayment({ invId: 201, kind: "tenant", id: "t1", amount: 2790 });
+  await h.dealers.onDirectPayment({ invId: 202, kind: "tenant", id: "t1", amount: 2790 });
+  const month = new Date(h.now() + 3 * 3600e3).toISOString().slice(0, 7);
+  const rep = await h.dealer({ action: "staffReport", month });
+  const anna = rep.rows.find((r) => r.id === add.id);
+  assert.strictEqual(anna.earn, 418.5, "10 % с первой (279) + 5 % с продления (139,5)");
+  assert.deepStrictEqual(anna.items.map((i) => [i.first, i.pct]), [[true, 10], [false, 5]]);
+  await h.dealer({ action: "staffUpdate", id: add.id, renewPercent: 7 });
+  const st = (await h.dealer({ action: "dashboard" })).staff.find((x) => x.id === add.id);
+  assert.deepStrictEqual([st.percent, st.renewPercent], [10, 7]);
+});
+
 test("дилеру не начисляется процент менеджера с оплат его клиентов", async () => {
   const store = createLocalDb({ admin });
   await store.collection("partners").doc("D1").set({ uid: "u_dealer", kind: "dealer", status: "active", percent: 20, months: 0 });
