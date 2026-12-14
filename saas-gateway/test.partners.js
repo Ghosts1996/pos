@@ -231,6 +231,52 @@ test("бот дилера: своё меню — баланс, заведени�
   assert.match(h.tg[h.tg.length - 1].body.text, /Счетов пока нет/);
 });
 
+test("бот дилеров: вход по почте и коду — только приглашённым; без входа меню нет; вознаграждение и сотрудники", async () => {
+  const h = harness();
+  const { createDealers } = require("./dealers");
+  const dealers = createDealers({ ...h.deps, store: () => h.store, db: () => h.store, quoteSubscription: async () => ({ price: 2790, plan: { name: "Бизнес" }, locationCount: 1 }), applyPayment: async () => {}, notify: async () => {}, notifyAdmins: () => {} });
+  h.partners.setDealers(dealers);
+  await h.store.collection("partners").doc("D1").set({ uid: "u_d", email: "d@d.ru", name: "Дилер", code: "DEAL1", kind: "dealer", discountPct: 30, status: "active", dealerMode: "direct", firstPct: 30, renewPct: 20 });
+  await h.call(h.partners.handleAdminBot, { uid: "sa", body: { token: "123456789:AAAbbbCCCdddEEEfffGGGhhhIIIjjjKKKlll" } });
+  const say = async (text, chat = 777) => { await h.partners._onMessage({ chat: { id: chat, type: "private" }, text }); return h.tg[h.tg.length - 1].body; };
+  const hi = await say("/start");
+  assert.match(hi.text, /почту/);
+  assert.strictEqual(hi.reply_markup.remove_keyboard, true, "без входа — старое меню убирается");
+  const menuless = await say("💰 Баланс");
+  assert.ok(!/Баланс дилера/.test(menuless.text), "без входа данных нет");
+  // Чужая почта: ответ такой же, письма нет.
+  const before = h.mails.length;
+  const stranger = await say("nobody@x.ru");
+  assert.match(stranger.text, /Если/);
+  assert.strictEqual(h.mails.length, before, "незнакомой почте код не отправляется");
+  assert.match((await say("123456")).text, /не подошёл/);
+  // Почта дилера: код в письме, неверный код, верный код → меню.
+  await say("D@d.ru");
+  const mail = h.mails[h.mails.length - 1];
+  assert.strictEqual(mail.to, "d@d.ru");
+  const code = mail.subject.match(/(\d{6})/)[1];
+  assert.match((await say(code === "000000" ? "111111" : "000000")).text, /не подошёл/);
+  const ok = await say(code);
+  assert.match(ok.text, /Вход выполнен/);
+  assert.ok(JSON.stringify(ok.reply_markup).includes("Вознаграждение"));
+  assert.strictEqual((await h.store.collection("partners").doc("D1").get()).data().tgChatId, 777);
+  // Начисление при оплате клиентом напрямую видно в боте.
+  await h.store.collection("tenants").doc("t1").set({ name: "Кафе Лето", ownerUserId: "o1", status: "active", dealerId: "D1", dealerDirect: true });
+  await dealers.onDirectPayment({ invId: 9, kind: "tenant", id: "t1", amount: 2790 });
+  const earned = await say("💸 Вознаграждение");
+  assert.match(earned.text, /837/);
+  assert.match(earned.text, /30% с первой оплаты/);
+  assert.match((await say("👥 Сотрудники")).text, /Сотрудников пока нет/);
+  // Выход — снова нужен вход.
+  await say("/logout");
+  assert.strictEqual((await h.store.collection("partners").doc("D1").get()).data().tgChatId, null);
+  assert.ok(!/Вознаграждение/.test((await say("💸 Вознаграждение")).text));
+  // Пять неверных кодов — нужен новый.
+  await say("d@d.ru");
+  for (let i = 0; i < 4; i++) await say("999999");
+  assert.match((await say("999998")).text, /5 раз/);
+});
+
 test("сотрудники дилера: своя ссылка, заведение — дилера с пометкой, отчёт с процентом; выключенная ссылка не закрепляет", async () => {
   const h = harness();
   const { createDealers } = require("./dealers");
@@ -432,9 +478,10 @@ test("бот: кнопки меню, приглашение в два шага, 
   const chat = { id: 778, type: "private" };
   const msg = (text) => h.partners._onMessage({ chat, text });
   const last = () => h.tg[h.tg.length - 1].body;
-  // Не подключён — кнопка на кабинет.
+  // Не подключён — бот просит войти по почте, старое меню убирается.
   await msg("привет");
-  assert.strictEqual(last().reply_markup.inline_keyboard[0][0].web_app.url, "https://zalpos.ru/?tgapp=1");
+  assert.match(last().text, /почту/);
+  assert.strictEqual(last().reply_markup.remove_keyboard, true);
   await msg(`/start pl_${url.match(/pl_([a-f0-9]+)/)[1]}`);
   const kb = last().reply_markup.keyboard.flat().map((b) => b.text);
   assert.deepStrictEqual(kb, ["🖥 Личный кабинет", "💼 Мой доход", "👥 Клиенты", "📨 Пригласить заведение", "🔗 Моя ссылка", "✍️ Текст для клиента", "📋 Приглашения", "💸 Выплаты", "🆘 Поддержка", "❓ Помощь"]);

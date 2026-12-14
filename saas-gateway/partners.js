@@ -1135,7 +1135,7 @@ function createPartners(deps) {
   }
 
   // Оформление бота: описание до /start, короткое в профиле, меню команд.
-  const BOT_PROFILE_VER = 5;
+  const BOT_PROFILE_VER = 6;
   const BOT_SHORT = "Бот дилеров ZalPOS: баланс, заведения, сроки подписок и счета — в одном чате.";
   const BOT_DESCRIPTION = [
     "💼 Бот для дилеров ZalPOS.",
@@ -1144,9 +1144,11 @@ function createPartners(deps) {
     "🏪 ваши заведения и до какого числа оплачено",
     "⏰ напоминания о сроках подписок за 7 и 3 дня",
     "🧾 счета на пополнение и сообщение, когда оплата пришла",
+    "💸 вознаграждение, когда клиенты платят сами",
+    "👥 ваши сотрудники и их проценты",
     "🖥 кабинет дилера прямо в Telegram: продление и автопродление",
     "",
-    "Чтобы начать, откройте кабинет дилера на zalpos.ru и нажмите «Подключить Telegram».",
+    "Вход — по почте, на которую вас пригласили в дилеры: нажмите «Начать» и введите почту, бот пришлёт код.",
   ].join("\n");
   const BOT_COMMANDS = [
     { command: "start", description: "🚀 Начать" },
@@ -1155,6 +1157,8 @@ function createPartners(deps) {
     { command: "clients", description: "🏪 Заведения" },
     { command: "soon", description: "⏰ Сроки подписок" },
     { command: "invoices", description: "🧾 Счета" },
+    { command: "earned", description: "💸 Вознаграждение" },
+    { command: "staff", description: "👥 Сотрудники" },
     { command: "topup", description: "➕ Пополнить баланс" },
     { command: "link", description: "🔗 Моя ссылка" },
     { command: "invite", description: "📨 Пригласить заведение" },
@@ -1431,15 +1435,17 @@ function createPartners(deps) {
   const DBTN = {
     balance: "💰 Баланс", clients: "🏪 Заведения", soon: "⏰ Сроки подписок", invoices: "🧾 Счета",
     topup: "➕ Пополнить баланс", link: "🔗 Моя ссылка", invite: "📨 Пригласить заведение", support: "🆘 Поддержка", help: "❓ Помощь",
+    earned: "💸 Вознаграждение", staff: "👥 Сотрудники", logout: "🚪 Выйти из бота",
   };
   const DMENU = {
     keyboard: [
       [{ text: "🖥 Кабинет дилера", web_app: { url: appUrl() } }],
-      [{ text: DBTN.balance }, { text: DBTN.clients }],
-      [{ text: DBTN.soon }, { text: DBTN.invoices }],
-      [{ text: DBTN.topup }, { text: DBTN.link }],
-      [{ text: DBTN.invite }],
-      [{ text: DBTN.support }, { text: DBTN.help }],
+      [{ text: DBTN.balance }, { text: DBTN.earned }],
+      [{ text: DBTN.clients }, { text: DBTN.soon }],
+      [{ text: DBTN.invoices }, { text: DBTN.topup }],
+      [{ text: DBTN.link }, { text: DBTN.invite }],
+      [{ text: DBTN.staff }, { text: DBTN.support }],
+      [{ text: DBTN.help }],
     ],
     resize_keyboard: true, is_persistent: false, input_field_placeholder: "Выберите действие",
   };
@@ -1451,7 +1457,10 @@ function createPartners(deps) {
     `${DBTN.soon} — у кого подписка кончается в ближайшие 7 дней`,
     `${DBTN.invoices} — счета на пополнение и их оплата`,
     `${DBTN.topup} — выставить счёт (в кабинете)`,
+    `${DBTN.earned} — ваш процент, когда клиенты платят ZalPOS сами`,
     `${DBTN.link} / ${DBTN.invite} — привести новое заведение`,
+    `${DBTN.staff} — сотрудники, их ссылки, проценты и заработок за месяц`,
+    "/logout — выйти из бота (вход снова — по почте и коду)",
     "",
     "<i>Продлить подписку заведению и включить автопродление — в кабинете (откроется прямо здесь). Бот сам напомнит о сроках за 7 и 3 дня и сообщит, когда пришла оплата счёта.</i>",
   ].join("\n");
@@ -1469,14 +1478,55 @@ function createPartners(deps) {
     if (cmd === "link") return say(chatId, linkText(p).replace("закрепится за вами", "станет вашим заведением: подписку ему продлеваете вы"), { reply_markup: linkButtons(p) });
     if (cmd === "invite") return say(chatId, "📨 <b>Пригласить заведение</b>\n\nПочту владельца введите в кабинете → «Пригласить» (только с его согласия). Так адрес сразу попадает на наш сервер в России, а не в переписку.", { reply_markup: open("📨 Открыть приглашение") });
     if (cmd === "topup") return say(chatId, "➕ <b>Пополнить баланс</b>\n\nВ кабинете нажмите «Пополнить баланс», укажите сумму (от 1 000 ₽) — счёт скачается. Оплатите его с расчётного счёта; когда деньги придут, баланс пополнится, и бот сообщит.", { reply_markup: open("➕ Выставить счёт") });
-    if (!dealerApi || !["balance", "clients", "soon", "invoices"].includes(cmd)) return say(chatId, DHELP, { reply_markup: DMENU });
+    if (cmd === "logout") {
+      await partnersCol().doc(p.id).set({ tgChatId: null }, { merge: true });
+      return say(chatId, "🚪 Вы вышли из бота. Чтобы войти снова — напишите почту, на которую вас пригласили в дилеры.", { reply_markup: { remove_keyboard: true } });
+    }
+    if (!dealerApi || !["balance", "clients", "soon", "invoices", "earned", "staff"].includes(cmd)) return say(chatId, DHELP, { reply_markup: DMENU });
     const d = await dealerApi.dashboard(p);
+    if (cmd === "earned") {
+      const c = d.commissions || { list: [], accrued: 0, paid: 0 };
+      if (d.dealer.mode !== "direct" && !c.list.length) {
+        return say(chatId, `💸 <b>Вознаграждение</b>
+
+Сейчас вы продлеваете клиентов со своего баланса со скидкой ${d.dealer.discountPct}%: ваш доход — разница между вашей ценой и ценой для клиента.
+
+Если удобнее, чтобы клиенты платили ZalPOS сами, а вам шёл процент, — напишите в поддержку.`, { reply_markup: { inline_keyboard: [[{ text: DBTN.support, callback_data: "dmenu_support" }]] } });
+      }
+      const lines = c.list.slice(0, 12).map((x) => `• ${fmtDate(x.at)} · ${h(x.venue)} · ${x.first ? "первая оплата" : "продление"} ${fmtRub(x.amount)} × ${x.pct}% = <b>${fmtRub(x.commission)}</b>${x.status === "paid" ? " ✓" : ""}`);
+      return say(chatId, [
+        "💸 <b>Вознаграждение</b>",
+        "",
+        `К выплате: <b>${fmtRub(c.accrued)}</b>${c.paid ? ` · уже выплачено ${fmtRub(c.paid)}` : ""}`,
+        `Ваш процент: ${d.dealer.firstPct}% с первой оплаты заведения, ${d.dealer.renewPct}% с каждого продления`,
+        "",
+        ...(lines.length ? lines : ["Начислений пока нет — они появятся после первой оплаты вашего клиента."]),
+        "",
+        "<i>Клиенты платят ZalPOS сами в своём кабинете. Вознаграждение переводим на ваш расчётный счёт; ✓ — уже выплачено.</i>",
+      ].join("\n"), { reply_markup: open() });
+    }
+    if (cmd === "staff") {
+      const staff = (d.staff || []).filter((x) => x.status !== "removed");
+      if (!staff.length) return say(chatId, "👥 <b>Сотрудники</b>\n\nСотрудников пока нет. Добавьте их в кабинете → «Сотрудники»: у каждого будет своя ссылка и свои проценты — с первой оплаты и с продлений.", { reply_markup: open("👥 Добавить в кабинете") });
+      const month = new Date(now() + 3 * 3600 * 1000).toISOString().slice(0, 7);
+      let rep = null;
+      try { rep = await dealerApi.staffReport(p, month); } catch (_) {}
+      const earn = new Map(((rep && rep.rows) || []).map((r) => [r.id, r]));
+      const lines = staff.slice(0, 30).map((x) => {
+        const r = earn.get(x.id);
+        return `• <b>${h(x.name)}</b>${x.status !== "active" ? " (ссылка выключена)" : ""} · ${x.percent}% / ${x.renewPercent}%\n   заведений: ${r ? r.venues : 0} · за месяц: <b>${fmtRub(r ? r.earn : 0)}</b>`;
+      });
+      return say(chatId, `👥 <b>Сотрудники</b> — проценты «с первой оплаты / с продлений»\n\n${lines.join("\n")}\n\n<i>Ссылки сотрудников, изменение процентов и отчёт для расчёта — в кабинете.</i>`, { reply_markup: open("👥 Открыть в кабинете") });
+    }
     if (cmd === "balance") {
       return say(chatId, [
         "💰 <b>Баланс дилера</b>",
         "",
         `На балансе: <b>${fmtRub(d.dealer.balance)}</b>`,
-        `Ваша скидка: ${d.dealer.discountPct}% от цен сайта`,
+        ...(d.dealer.mode === "direct"
+          ? [`Клиенты платят ZalPOS сами · ваш процент: ${d.dealer.firstPct}% / ${d.dealer.renewPct}% · к выплате: <b>${fmtRub((d.commissions || {}).accrued || 0)}</b>`]
+          : []),
+        `Ваша скидка при продлении с баланса: ${d.dealer.discountPct}% от цен сайта`,
         `Списано в этом месяце: ${fmtRub(d.summary.spentMonth)}`,
         ...(d.summary.need30 ? [`Нужно на автопродления за 30 дней: ${fmtRub(d.summary.need30)}${d.summary.shortfall ? ` — <b>не хватает ${fmtRub(d.summary.shortfall)}</b>` : " ✓"}`] : []),
         "",
@@ -1497,6 +1547,74 @@ function createPartners(deps) {
     const st = { issued: "⏳ ждёт оплаты", paid: "✅ оплачен", cancelled: "✖️ отменён" };
     const lines = d.invoices.slice(0, 15).map((x) => `• Счёт ${h(x.number)} · ${fmtRub(x.amount)} · ${fmtDate(x.createdAt)}\n   ${st[x.status] || h(x.status)}${x.paidAt ? ` ${fmtDate(x.paidAt)}` : ""}`);
     return say(chatId, `🧾 <b>Счета</b>\n\n${lines.join("\n")}\n\nСкачать счёт и акты — в кабинете → «Счета», «Документы».`, { reply_markup: open() });
+  }
+
+  // ---- Вход в бот по почте и коду: только для дилеров (и прежних
+  // менеджеров), которых завёл владелец платформы. Пока чат не подключён —
+  // ни меню, ни данных.
+  const LOGIN_TTL = 10 * 60 * 1000;
+  const loginState = new Map(); // chatId → { partnerId, email, codeHash, until, tries }
+  const loginRate = new Map(); // chatId → { count, resetAt }
+  const codeHash = (chatId, code) => crypto.createHash("sha256").update(`${chatId}:${code}`).digest("hex");
+  const emailRe = /^[^\s@<>]{1,64}@[^\s@<>]{1,190}\.[a-zа-яё]{2,24}$/i;
+  async function partnerByEmail(email) {
+    const e = String(email || "").trim().toLowerCase();
+    const snap = await partnersCol().where("email", "==", e).limit(3).get();
+    const live = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => x.status !== "removed");
+    return live.find((x) => x.kind === "dealer") || live[0] || null;
+  }
+  async function botLogin(chatId, text, msg) {
+    const st = loginState.get(chatId);
+    const ask = "👋 <b>Вход для дилеров ZalPOS</b>\n\nНапишите почту, на которую вас пригласили в дилеры, — пришлём на неё код из 6 цифр.\n\nСтать дилером — zalpos.ru/#/dealer-terms.";
+    if (/^(\/start|\/login|\/help)\b/.test(text) || !text) {
+      loginState.delete(chatId);
+      // Старое меню (менеджера или после выхода) убираем: без входа его нет.
+      return say(chatId, ask, { reply_markup: { remove_keyboard: true } });
+    }
+    const code = text.replace(/\s+/g, "");
+    if (st && /^\d{6}$/.test(code)) {
+      if (st.until < now()) { loginState.delete(chatId); return say(chatId, "Код устарел. Напишите почту ещё раз — пришлём новый."); }
+      if (!st.partnerId || st.codeHash !== codeHash(chatId, code)) {
+        st.tries = (st.tries || 0) + 1;
+        if (st.tries >= 5) { loginState.delete(chatId); return say(chatId, "Неверный код 5 раз подряд. Напишите почту заново, чтобы получить новый код."); }
+        return say(chatId, `Код не подошёл. Осталось попыток: ${5 - st.tries}.`);
+      }
+      loginState.delete(chatId);
+      const ref = partnersCol().doc(st.partnerId);
+      const pd = (await ref.get()).data();
+      if (!pd || pd.status === "removed") return say(chatId, "Эта учётная запись больше не действует. Напишите в поддержку ZalPOS.");
+      const old = await partnerByChat(chatId);
+      if (old && old.id !== st.partnerId) await partnersCol().doc(old.id).set({ tgChatId: null }, { merge: true });
+      await ref.set({ tgChatId: chatId, tgLinkCode: null, tgLinkedAt: ts(now()), tgLinkedBy: "email" }, { merge: true });
+      if (mailer() && pd.email) {
+        mailer().send({ to: pd.email, ...letters.partnerTelegramLetter({ username: (msg && msg.chat && msg.chat.username) || "", siteUrl: site }) })
+          .catch((e) => console.error(`partners: письмо о Telegram: ${e.message || e}`));
+      }
+      const isDealer = pd.kind === "dealer";
+      return say(chatId, `✅ Вход выполнен${pd.name ? `, ${h(pd.name)}` : ""}!\n\n${isDealer ? DHELP : HELP}\n\nКнопки — внизу чата.`, { reply_markup: isDealer ? DMENU : MENU });
+    }
+    if (!emailRe.test(text)) {
+      return say(chatId, st ? "Введите 6 цифр кода из письма — или новую почту." : ask, st ? {} : { reply_markup: { remove_keyboard: true } });
+    }
+    const r = loginRate.get(chatId);
+    if (r && r.resetAt > now() && r.count >= 5) return say(chatId, "Слишком много запросов кода. Попробуйте через час.");
+    if (!r || r.resetAt <= now()) loginRate.set(chatId, { count: 1, resetAt: now() + 3600 * 1000 });
+    else r.count++;
+    const partner = await partnerByEmail(text);
+    const codeNum = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+    loginState.set(chatId, { partnerId: partner ? partner.id : null, email: text.toLowerCase(), codeHash: codeHash(chatId, codeNum), until: now() + LOGIN_TTL, tries: 0 });
+    if (partner && mailer()) {
+      mailer().send({
+        to: partner.email,
+        subject: `Код для входа в бот дилеров ZalPOS: ${codeNum}`,
+        text: `Ваш код для входа в бот дилеров ZalPOS: ${codeNum}\n\nКод действует 10 минут. Если вы не входили в бот — просто не отвечайте на это письмо.`,
+        html: `<p>Ваш код для входа в бот дилеров ZalPOS:</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${codeNum}</p><p>Код действует 10 минут. Если вы не входили в бот — просто не отвечайте на это письмо.</p>`,
+      }).catch((e) => console.error(`partners: код входа в бот: ${e.message || e}`));
+    } else if (partner && !mailer()) {
+      return say(chatId, "Почта платформы сейчас не настроена — код не отправить. Подключите бота из кабинета дилера: «Подключить Telegram».", { reply_markup: { inline_keyboard: [[cabinetBtn("🖥 Кабинет дилера")]] } });
+    }
+    // Есть ли такая почта у нас — не говорим (иначе почты можно перебирать).
+    return say(chatId, `📧 Если <b>${h(text)}</b> — почта дилера ZalPOS, на неё пришёл код из 6 цифр. Напишите его сюда.\n\n<i>Письма нет 2–3 минуты — проверьте «Спам» или напишите почту ещё раз.</i>`);
   }
 
   async function onMessage(msg) {
@@ -1524,11 +1642,7 @@ function createPartners(deps) {
       return say(chatId, `✅ Готово! Telegram подключён.\n\n${isDealer ? DHELP : HELP}\n\nКнопки — внизу чата.`, { reply_markup: isDealer ? DMENU : MENU });
     }
     const p = await partnerByChat(chatId);
-    if (!p || p.status === "removed") {
-      return say(chatId, "Этот бот — для дилеров ZalPOS. Подключите его в кабинете дилера: «Подключить Telegram». Стать дилером — zalpos.ru/#/dealer-terms.", {
-        reply_markup: { inline_keyboard: [[cabinetBtn("🖥 Кабинет дилера")]] },
-      });
-    }
+    if (!p || p.status === "removed") return botLogin(chatId, text, msg);
     if (p.kind === "dealer") return onDealerMessage(chatId, p, text);
     const byButton = Object.keys(BTN).find((k) => BTN[k] === text);
     const cmd = byButton || (text.match(/^\/(\w+)/) || [])[1] || "";
