@@ -496,9 +496,15 @@ button.chip.on { color: var(--on-primary, #fff); background: var(--primary); fon
 
 /* Меню как в кассе: плитки категорий с фото → карточки позиций. */
 .msearch { width: 100%; margin: 0 0 6px; }
-.mlang { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
-.mlang button { min-width: 48px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 13px; }
-.mlang button.on { background: var(--primary); color: var(--on-primary, #fff); border-color: transparent; }
+.mlang { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+/* Переключатель языка — компактная «таблетка» из трёх сегментов, а не кнопки во всю ширину. */
+.mlang-seg { display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2, transparent); }
+.mlang-seg::-webkit-scrollbar { display: none; }
+.mlang-seg button { flex: none; width: auto; min-width: 44px; min-height: 34px; margin: 0; padding: 0 12px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--muted, var(--text)); font: inherit; font-size: 13px; font-weight: 600; letter-spacing: .04em; box-shadow: none; transition: background-color .2s, color .2s; }
+.mlang-seg button.on { background: var(--primary); color: var(--on-primary, #fff); }
+.mlang-rtl :is(h1, h2, h3, h4, p, b, span, small, div) { unicode-bidi: plaintext; }
+.mlang-note { font-size: 12px; color: var(--muted); }
 h2.mh { margin: 26px 0 12px; }
 .cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .ctile { position: relative; aspect-ratio: 1 / 1.08; border: 1px solid var(--border); padding: 0; border-radius: var(--r); overflow: hidden; cursor: pointer;

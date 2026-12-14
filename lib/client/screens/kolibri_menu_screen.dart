@@ -18,6 +18,9 @@ import '../../models/venue_models.dart';
 import '../../utils/remote_sale.dart';
 import 'kolibri_checkout_screen.dart';
 import '../../build_info.dart';
+import '../../services/app_scope.dart';
+import '../services/menu_translate.dart';
+import '../widgets/menu_lang_bar.dart';
 
 /// Живое меню заведения для гостя — как в кассе: сначала плитки категорий
 /// с фото (и «Популярное» лентой), внутри категории — карточки позиций
@@ -55,6 +58,28 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
   late final Stream<List<MenuCategory>> _categories = _link.publicCategoriesStream();
   late final Stream<List<MenuItem>> _menu = _link.publicMenuStream();
   late final Stream<ClientProfile?> _profile = _link.profileStream(_auth.uid);
+
+  /// Перевод названий и описаний меню (RU / EN / 中文, только SaaS).
+  String _tr(String text) => kSaasMode ? MenuTranslate.instance.tr(text) : text;
+
+  void _onTranslate() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (kSaasMode) {
+      MenuTranslate.instance.addListener(_onTranslate);
+      MenuTranslate.instance.probe(AppScope.tenantId ?? '');
+    }
+  }
+
+  @override
+  void dispose() {
+    if (kSaasMode) MenuTranslate.instance.removeListener(_onTranslate);
+    super.dispose();
+  }
 
   double get _cartTotal => _cart.values.fold(0.0, (s, i) => s + i.total);
 
@@ -140,7 +165,8 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
             final q = _search.trim().toLowerCase();
             final Widget body;
             if (q.isNotEmpty) {
-              bool match(MenuItem i) => i.name.toLowerCase().contains(q) || i.description.toLowerCase().contains(q);
+              bool match(MenuItem i) => i.name.toLowerCase().contains(q) || i.description.toLowerCase().contains(q)
+                  || _tr(i.name).toLowerCase().contains(q);
               body = _searchResults(regular.where(match).toList()..sort(_byName), tobaccoItems.where(match).toList());
             } else if (_categoryId == _tobaccoKey && tobaccoItems.isNotEmpty) {
               body = _categoryPage(
@@ -153,7 +179,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
             } else {
               final open = sections.where((s) => s.id == _categoryId).firstOrNull;
               body = open != null
-                  ? _categoryPage(open.name, _itemsGrid(open.items))
+                  ? _categoryPage(_tr(open.name), _itemsGrid(open.items))
                   : _categoryGrid(sections, regular, tobaccoCount: tobaccoItems.length, hidden: hidden);
             }
 
@@ -268,7 +294,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(s.name,
+                  Text(_tr(s.name),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
@@ -387,7 +413,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-              child: Text(item.name,
+              child: Text(_tr(item.name),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.25)),
@@ -395,7 +421,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
             if (item.description.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 3, 12, 0),
-                child: Text(item.description,
+                child: Text(_tr(item.description),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: KolibriColors.textMuted, fontSize: 12)),
@@ -522,7 +548,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Text(item.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                        child: Text(_tr(item.name), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                       ),
                       if (item.isHit) _hitBadge(),
                     ],
@@ -531,7 +557,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                 if (item.description.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-                    child: Text(item.description,
+                    child: Text(_tr(item.description),
                         style: TextStyle(color: KolibriColors.textMuted, fontSize: 14, height: 1.4)),
                   ),
                 Padding(
@@ -594,15 +620,21 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
 
   Widget _searchBar() => Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: TextField(
-                onChanged: (v) => setState(() => _search = v),
-                decoration: InputDecoration(
-                  hintText: 'Поиск по меню',
-                  prefixIcon: Icon(Icons.search, color: KolibriColors.textMuted),
-                ),
+            if (kSaasMode && MenuTranslate.instance.available == true) ...[
+              MenuLangBar(translate: MenuTranslate.instance),
+              const SizedBox(height: 10),
+            ] else if (kSaasMode && MenuTranslate.instance.error.isNotEmpty) ...[
+              Text(MenuTranslate.instance.error, style: TextStyle(color: KolibriColors.textMuted, fontSize: 12)),
+              const SizedBox(height: 8),
+            ],
+            TextField(
+              onChanged: (v) => setState(() => _search = v),
+              decoration: InputDecoration(
+                hintText: 'Поиск по меню',
+                prefixIcon: Icon(Icons.search, color: KolibriColors.textMuted),
               ),
             ),
           ],
@@ -782,7 +814,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
               children: [
                 Row(children: [
                   Flexible(
-                    child: Text(item.name,
+                    child: Text(_tr(item.name),
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                   ),
                   // «Хит» — топ продаж за 30 дней (сервер не ставит его табаку).
@@ -801,7 +833,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                 ]),
                 if (item.description.isNotEmpty) ...[
                   const SizedBox(height: 3),
-                  Text(item.description,
+                  Text(_tr(item.description),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: KolibriColors.textMuted, fontSize: 12.5, height: 1.3)),

@@ -1792,6 +1792,8 @@ function screenMenu() {
           когда вы за столом.</p>` : ''}`;
     }
 
+    // Арабский перевод — строки справа налево, сама вёрстка остаётся прежней.
+    box.classList.toggle('mlang-rtl', menuLang === 'ar');
     box.innerHTML = `
       ${menuLangBar()}
       <input id="menuSearch" class="msearch" type="search" placeholder="Поиск по меню" value="${esc(search)}">
@@ -2601,11 +2603,11 @@ function paintSbp(s, boxId = 'sbpPanel', takeaway = false) {
   if (btn) btn.onclick = () => startSbp(s, btn, boxId, takeaway);
 }
 
-// ---- Автоперевод меню (RU / EN / 中文): перевод делает ИИ заведения на сервере
+// ---- Автоперевод меню (RU / EN / 中文 / TR / DE / AR / Ирон): перевод делает ИИ заведения на сервере
 // и хранит его там же (/guestMenuTranslate); табачный перечень и надписи
 // приложения остаются на русском (закон о защите прав потребителей и № 15-ФЗ).
-const MENU_LANGS = [['ru', 'RU'], ['en', 'EN'], ['zh', '中文']];
-let menuLang = (() => { try { return ['en', 'zh'].includes(localStorage.getItem('zg_menu_lang')) ? localStorage.getItem('zg_menu_lang') : 'ru'; } catch (_) { return 'ru'; } })();
+const MENU_LANGS = [['ru', 'RU'], ['en', 'EN'], ['zh', '中文'], ['tr', 'TR'], ['de', 'DE'], ['ar', 'AR'], ['os', 'Ирон']];
+let menuLang = (() => { try { return ['en', 'zh', 'tr', 'de', 'ar', 'os'].includes(localStorage.getItem('zg_menu_lang')) ? localStorage.getItem('zg_menu_lang') : 'ru'; } catch (_) { return 'ru'; } })();
 const menuDict = {};
 let menuLangAvail = null; // null — ещё не спрашивали; true/false — ответ сервера
 let menuLangBusy = false;
@@ -2659,9 +2661,9 @@ async function setMenuLang(lang, redraw, silent = false) {
 
 function menuLangBar() {
   if (!menuLangAvail) return menuLangError ? `<p class="small muted">${esc(menuLangError)}</p>` : '';
-  return `<div class="mlang" role="group" aria-label="Язык меню">${MENU_LANGS.map(([id, label]) => `
-    <button type="button" data-mlang="${id}" class="${menuLang === id ? 'on' : ''}"${menuLangBusy ? ' disabled' : ''}>${label}</button>`).join('')}
-    ${menuLangBusy ? '<span class="small muted">Переводим…</span>' : menuLang !== 'ru' ? '<span class="small muted">Перевод автоматический</span>' : ''}
+  return `<div class="mlang"><div class="mlang-seg" role="group" aria-label="Язык меню">${MENU_LANGS.map(([id, label]) => `
+    <button type="button" data-mlang="${id}" class="${menuLang === id ? 'on' : ''}" aria-pressed="${menuLang === id}"${menuLangBusy ? ' disabled' : ''}>${label}</button>`).join('')}</div>
+    ${menuLangBusy ? '<span class="mlang-note">Переводим…</span>' : menuLang !== 'ru' ? '<span class="mlang-note">Перевод автоматический</span>' : ''}
   </div>${menuLangError ? `<p class="small muted">${esc(menuLangError)}</p>` : ''}`;
 }
 

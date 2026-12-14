@@ -194,8 +194,45 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
             const SizedBox(height: 10),
           ],
           const _BackgroundCheck(),
+          if (kSaasMode && BackgroundReliability.supported) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _hideServiceBadge,
+                icon: const Icon(Icons.visibility_off_outlined, size: 18),
+                label: const Text('Скрыть плашку «Касса на связи»'),
+              ),
+            ),
+          ],
         ],
       );
+
+  /// Плашка фоновой службы кассы: Android требует её, пока касса ловит
+  /// вызовы, «Готово» и брони в фоне. Выключенный канал прячет плашку
+  /// (Android 13+), служба и остальные уведомления работают дальше.
+  Future<void> _hideServiceBadge() async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Скрыть плашку'),
+        content: const Text(
+          'Плашку «Касса на связи» требует Android: пока она есть, касса присылает вызовы гостей, '
+          '«Готово» и брони, даже когда экран выключен.\n\n'
+          'Её можно спрятать: на следующем экране выключите переключатель этой плашки. '
+          'Остальные уведомления продолжат приходить (Android 13 и новее).',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Открыть настройку')),
+        ],
+      ),
+    );
+    if (go == true) {
+      await BackgroundReliability.openChannelSettings(
+          package: 'com.hookahpossaas', channelId: 'colibri_hall_watch_quiet');
+    }
+  }
 
   /// Три разных уведомления с паузой: успеть заблокировать телефон, а
   /// на часах — увидеть, что каждое подписано по-своему.
