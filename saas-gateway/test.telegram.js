@@ -256,6 +256,20 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     assert.equal(bk.length, 1, "нет сообщения о брони в теме «Брони»: " + JSON.stringify(sent.map((m) => m.body.text)));
     assert.match(bk[0].body.text, /Новая бронь[\s\S]*Стол: 5\nГостей: 4/);
     assert.ok(!/Мария|7900|окна/.test(bk[0].body.text), "в теме брони нет данных гостя");
+    assert.match(bk[0].body.text, /Позвоните гостю и подтвердите бронь/);
+    const kb = bk[0].body.reply_markup.inline_keyboard;
+    assert.equal(kb[0][0].callback_data, "bk:b1", "кнопка «Подтвердить бронь»");
+    const gUrl = kb[1][0].url;
+    assert.match(gUrl, /\/bookingGuest\?t=A&r=b1&e=\d+&k=[0-9a-f]{32}$/);
+    assert.ok(!/Мария|7900/.test(gUrl), "в ссылке нет данных гостя");
+    // Страница гостя брони — имя и телефон, «Позвонить гостю».
+    let pr = mkRes();
+    await tg.handleBooking({ url: gUrl.replace(/^https?:\/\/[^/]+(\/saas)?/, "") }, pr);
+    assert.equal(pr.code, 200);
+    assert.match(String(pr.body), /Мария[\s\S]*\+79005556677[\s\S]*Позвонить гостю/);
+    pr = mkRes();
+    await tg.handleBooking({ url: gUrl.replace(/^https?:\/\/[^/]+(\/saas)?/, "").replace("r=b1", "r=b2") }, pr);
+    assert.equal(pr.code, 403, "чужая бронь по той же подписи — нельзя");
     sent.length = 0;
     store.set("tenants/A/reservations/b1", { ...store.get("tenants/A/reservations/b1"), status: "confirmed" });
     fire(); await tick(); await tick();
@@ -324,6 +338,15 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   assert.match(ans.body.text, /уже/);
   // Кнопка из чужого чата — нет доступа
   await hookA({ callback_query: { id: "q3", from: { id: 601 }, data: "s:s1abcd:cooking", message: { chat: { id: 12345 }, message_id: 101 } } });
+  // «Подтвердить бронь» из темы «Брони»: только люди из списка, повтор не ломает.
+  store.set("tenants/A/reservations/b7", { status: "new", tableName: "7", guestsCount: 2, startTime: new TS(Date.now() + 5 * 3600 * 1000) });
+  await hookA({ callback_query: { id: "bk0", from: { id: 700 }, data: "bk:b7", message: { chat: { id: -900 }, message_id: 150 } } });
+  assert.equal(store.get("tenants/A/reservations/b7").status, "new", "посторонний не подтверждает бронь");
+  await hookA({ callback_query: { id: "bk1", from: { id: 601 }, data: "bk:b7", message: { chat: { id: -900 }, message_id: 150 } } });
+  assert.equal(store.get("tenants/A/reservations/b7").status, "confirmed", "бронь подтверждена из бота");
+  assert.equal(store.get("tenants/A/reservations/b7").confirmedVia, "bot");
+  await hookA({ callback_query: { id: "bk2", from: { id: 601 }, data: "bk:b7", message: { chat: { id: -900 }, message_id: 150 } } });
+  assert.ok(sent.some((m) => m.method === "answerCallbackQuery" && /уже подтверждена/.test(m.body.text || "")), "повторное нажатие — «уже подтверждена»");
   assert.equal(store.get("tenants/A/sessions/s1abcd").deliveryStatus, "accepted");
   await tick(); await tick();
   assert.ok(sent.some((m) => m.method === "editMessageText" && /Принят/.test(m.body.text)), "карточка обновилась");
