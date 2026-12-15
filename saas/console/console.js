@@ -12779,7 +12779,7 @@ const vfState = new Map(); // tenantId → { days, severity, code, unreviewed, d
 
 // ---- Видеообучение персонала: ролик снят на настоящей кассе (демо-данные),
 // лежит на сайте (media/), открывается в окне и отправляется ссылкой.
-const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4?v=2';
+const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4?v=3';
 const STAFF_TRAINING_CHAPTERS = ['Вход по PIN', 'Зал и столы', 'Вызовы гостей', 'Открыть стол', 'Принять заказ', 'Пожелания',
   'Быстрые действия', 'Кухня и бар', 'Оплата', 'Брони', 'Смена и X-отчёт'];
 function staffTrainingCardHtml() {
