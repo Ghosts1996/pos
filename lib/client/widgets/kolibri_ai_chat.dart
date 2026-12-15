@@ -185,8 +185,13 @@ class _KolibriAiChatState extends State<KolibriAiChat> {
 
     TookenClient.instance.newTurn();
     try {
+      // Гость выбрал другой язык — ИИ отвечает на нём (вопрос в истории — как есть).
+      final langName = const {
+        'en': 'English', 'zh': 'Simplified Chinese', 'es': 'Spanish', 'de': 'German', 'tr': 'Turkish',
+        'ar': 'Arabic', 'os': 'Ossetian (Iron, Cyrillic)', 'kk': 'Kazakh (Cyrillic)', 'uz': 'Uzbek (Latin)',
+      }[GuestLang.instance.code];
       final reply = await AiService.instance.conciergeReply(
-        text,
+        langName == null ? text : '$text\n\n(Answer only in $langName.)',
         guestUid: widget.guestUid,
         history: List.of(_history),
       );

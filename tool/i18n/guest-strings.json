@@ -10639,7 +10639,7 @@
 "Onaylıyorum:",
 "Ich erteile",
 "أمنح",
-"",
+"Дæттын",
 "Doy mi",
 "Беремін",
 "Beraman"
@@ -10651,7 +10651,7 @@
 "kişisel verilerin işlenmesine onay",
 "die Einwilligung zur Verarbeitung personenbezogener Daten",
 "الموافقة على معالجة البيانات الشخصية",
-"",
+"сæрмагонд бæрæггæнæнтæ кусынмæ разыйы фыст",
 "consentimiento para el tratamiento de datos personales",
 "дербес деректерді өңдеуге келісім",
 "shaxsiy ma’lumotlarni qayta ishlashga rozilik"
@@ -10663,7 +10663,7 @@
 "ve kabul ediyorum:",
 "und akzeptiere die",
 "وأقبل",
-"",
+"æмæ исын",
 "y acepto la",
 "және қабылдаймын",
 "va qabul qilaman"
@@ -10675,7 +10675,7 @@
 "gizlilik politikası",
 "Datenschutzerklärung",
 "سياسة الخصوصية",
-"",
+"сусæгдзинады политикæ",
 "política de privacidad",
 "құпиялылық саясатын",
 "maxfiylik siyosatini"
@@ -10687,7 +10687,7 @@
 "Devam etmek için kutuyu işaretleyin",
 "Setzen Sie das Häkchen, um fortzufahren",
 "ضع علامة في المربع للمتابعة",
-"",
+"Адарддæр цæуынæн бакæн нысан",
 "Marque la casilla para continuar",
 "Жалғастыру үшін тармақты белгілеңіз",
 "Davom etish uchun bandni belgilang"
@@ -10699,7 +10699,7 @@
 "Veri işleme politikası",
 "Datenverarbeitungsrichtlinie",
 "سياسة معالجة البيانات",
-"",
+"Бæрæггæнæнтимæ кусыны политикæ",
 "Política de tratamiento de datos",
 "Деректерді өңдеу саясаты",
 "Ma’lumotlarni qayta ishlash siyosati"
@@ -10711,7 +10711,7 @@
 "Veri işleme onayını işaretleyin",
 "Bitte stimmen Sie der Datenverarbeitung zu",
 "يرجى الموافقة على معالجة البيانات",
-"",
+"Бæрæггæнæнтимæ кусынмæ разыйы нысан бакæн",
 "Marque el consentimiento para el tratamiento de datos",
 "Деректерді өңдеуге келісімді белгілеңіз",
 "Ma’lumotlarni qayta ishlashga rozilikni belgilang"
@@ -10723,7 +10723,7 @@
 "Onayınız gerekiyor",
 "Ihre Einwilligung ist erforderlich",
 "نحتاج إلى موافقتك",
-"",
+"Хъæуы уæ разыйы фыст",
 "Necesitamos su consentimiento",
 "Келісіміңіз қажет",
 "Roziligingiz kerak"
@@ -10759,7 +10759,7 @@
 "Kişisel verilerin işlenmesine onay",
 "Einwilligung zur Verarbeitung personenbezogener Daten",
 "الموافقة على معالجة البيانات الشخصية",
-"",
+"Сæрмагонд бæрæггæнæнтимæ кусынмæ разыйы фыст",
 "Consentimiento para el tratamiento de datos personales",
 "Дербес деректерді өңдеуге келісім",
 "Shaxsiy ma’lumotlarni qayta ishlashga rozilik"
@@ -10771,7 +10771,7 @@
 "Teklif almaya onay",
 "Einwilligung zum Erhalt von Angeboten",
 "الموافقة على تلقي العروض",
-"",
+"Фæдзæхстытæ райсынмæ разыйы фыст",
 "Consentimiento para recibir ofertas",
 "Ұсыныстар алуға келісім",
 "Takliflar olishga rozilik"
@@ -10835,6 +10835,186 @@
 "No se pudo cargar el idioma — revise su conexión",
 "Тілді жүктеу мүмкін болмады — интернетті тексеріңіз",
 "Tilni yuklab bo‘lmadi — internetni tekshiring"
+],
+[
+"Уведомления в фоне",
+"Background notifications",
+"后台通知",
+"Arka plan bildirimleri",
+"Benachrichtigungen im Hintergrund",
+"الإشعارات في الخلفية",
+"Фоны фехъусынгæнинæгтæ",
+"Notificaciones en segundo plano",
+"Фондық хабарламалар",
+"Fondagi bildirishnomalar"
+],
+[
+"Разрешите приложению работать в фоне — тогда сообщения о брони, заказе и подарках будут приходить сразу, даже когда приложение закрыто.",
+"Allow the app to run in the background — then messages about bookings, orders and gifts will arrive right away, even when the app is closed.",
+"允许应用在后台运行 — 这样即使应用关闭，预订、订单和礼品消息也会立即送达。",
+"Uygulamanın arka planda çalışmasına izin verin — böylece rezervasyon, sipariş ve hediye mesajları uygulama kapalıyken bile hemen gelir.",
+"Erlauben Sie der App, im Hintergrund zu laufen — dann kommen Nachrichten zu Reservierungen, Bestellungen und Geschenken sofort, auch wenn die App geschlossen ist.",
+"اسمح للتطبيق بالعمل في الخلفية — عندها ستصل رسائل الحجز والطلبات والهدايا فورًا حتى عندما يكون التطبيق مغلقًا.",
+"Бар радт приложенийæн фоны куыст кæнын — уæд бронь, заказ æмæ лæвæрттæй хабæрттæ æрцæудзысты уайтагъд, приложени æхгæд куы уа, уæд дæр.",
+"Permita que la aplicación funcione en segundo plano: así los mensajes sobre reservas, pedidos y regalos llegarán al instante, incluso con la aplicación cerrada.",
+"Қолданбаға фонда жұмыс істеуге рұқсат беріңіз — сонда бронь, тапсырыс және сыйлықтар туралы хабарламалар қолданба жабық болса да бірден келеді.",
+"Ilovaga fonda ishlashga ruxsat bering — shunda bron, buyurtma va sovg‘alar haqidagi xabarlar ilova yopiq bo‘lsa ham darhol keladi."
+],
+[
+"Разрешить",
+"Allow",
+"允许",
+"İzin ver",
+"Erlauben",
+"السماح",
+"Бар радтын",
+"Permitir",
+"Рұқсат беру",
+"Ruxsat berish"
+],
+[
+"Меню и состав блюд, популярное, столы и брони",
+"Menu and ingredients, popular dishes, tables and bookings",
+"菜单与菜品成分、热门、餐桌与预订",
+"Menü ve içerikler, popüler olanlar, masalar ve rezervasyonlar",
+"Menü und Zutaten, Beliebtes, Tische und Reservierungen",
+"القائمة ومكونات الأطباق، الأكثر طلبًا، الطاولات والحجوزات",
+"Меню æмæ хæринæгты конд, адæмыл цы цæуы, стъæлтæ æмæ бронь",
+"Menú e ingredientes, lo más pedido, mesas y reservas",
+"Мәзір мен тағам құрамы, танымал, үстелдер мен бронь",
+"Menyu va taomlar tarkibi, ommabop, stollar va bronlar"
+],
+[
+"Спросите, что взять сегодня — подберу под ваш вкус и настроение.",
+"Ask what to order today — I'll pick something for your taste and mood.",
+"问问今天点什么 — 我会按您的口味和心情推荐。",
+"Bugün ne alacağınızı sorun — zevkinize ve ruh halinize göre seçeyim.",
+"Fragen Sie, was Sie heute nehmen sollen — ich wähle passend zu Geschmack und Stimmung.",
+"اسأل ماذا تطلب اليوم — سأختار ما يناسب ذوقك ومزاجك.",
+"Бафарс, абон цы райсай — равзардзынæн дæ адмæ æмæ уавæрмæ гæсгæ.",
+"Pregunte qué pedir hoy: le propondré algo a su gusto y estado de ánimo.",
+"Бүгін не алу керегін сұраңыз — талғамыңыз бен көңіл-күйіңізге қарай таңдаймын.",
+"Bugun nima olishni so‘rang — didingiz va kayfiyatingizga mos tanlab beraman."
+],
+[
+"Вопрос (без телефона и личных данных)",
+"Question (no phone number or personal data)",
+"问题（请勿填写电话和个人信息）",
+"Soru (telefon ve kişisel veri olmadan)",
+"Frage (ohne Telefonnummer und persönliche Daten)",
+"سؤال (بدون رقم الهاتف أو بيانات شخصية)",
+"Фарст (телефон æмæ сæрмагонд бæрæггæнæнтæ æнæ)",
+"Pregunta (sin teléfono ni datos personales)",
+"Сұрақ (телефонсыз және жеке деректерсіз)",
+"Savol (telefon va shaxsiy ma’lumotlarsiz)"
+],
+[
+"Что у вас популярное?",
+"What's popular here?",
+"你们这里什么受欢迎？",
+"En popüler ne?",
+"Was ist bei Ihnen beliebt?",
+"ما الأكثر طلبًا لديكم?",
+"Уæм адæмыл цы цæуы?",
+"¿Qué es lo más pedido?",
+"Сізде не танымал?",
+"Sizda nima ommabop?"
+],
+[
+"Мы вчетвером, что взять?",
+"There are four of us, what should we order?",
+"我们四个人，点什么好？",
+"Dört kişiyiz, ne alalım?",
+"Wir sind zu viert, was sollen wir nehmen?",
+"نحن أربعة، ماذا نطلب?",
+"Мах цыппарæй стæм, цы райсæм?",
+"Somos cuatro, ¿qué pedimos?",
+"Біз төртеуміз, не алайық?",
+"Biz to‘rt kishimiz, nima olaylik?"
+],
+[
+"Есть свободный стол на вечер?",
+"Is there a free table tonight?",
+"今晚有空桌吗？",
+"Bu akşam boş masa var mı?",
+"Gibt es heute Abend einen freien Tisch?",
+"هل توجد طاولة شاغرة هذا المساء?",
+"Изæрмæ сæрибар стъол ис?",
+"¿Hay mesa libre esta noche?",
+"Кешке бос үстел бар ма?",
+"Kechqurunga bo‘sh stol bormi?"
+],
+[
+"Как работают бонусы?",
+"How do bonuses work?",
+"积分怎么用？",
+"Bonuslar nasıl çalışır?",
+"Wie funktionieren die Bonuspunkte?",
+"كيف تعمل المكافآت?",
+"Бонустæ куыд кусынц?",
+"¿Cómo funcionan los puntos?",
+"Бонустар қалай жұмыс істейді?",
+"Bonuslar qanday ishlaydi?"
+],
+[
+"Подбери микс кальяна",
+"Suggest a hookah mix",
+"推荐一款水烟口味",
+"Bir nargile karışımı öner",
+"Schlag eine Shisha-Mischung vor",
+"اقترح مزيج نرجيلة",
+"Кальяны мисц равзар",
+"Sugiere una mezcla de cachimba",
+"Кальян миксін таңдап бер",
+"Kalyan miksini tanlab ber"
+],
+[
+"ИИ-помощник сейчас недоступен.",
+"The AI assistant is unavailable right now.",
+"AI 助手暂时不可用。",
+"Yapay zekâ asistanı şu anda kullanılamıyor.",
+"Der KI-Assistent ist gerade nicht verfügbar.",
+"المساعد الذكي غير متاح حاليًا.",
+"ИИ-æххуысгæнæг ныр нæй.",
+"El asistente de IA no está disponible ahora.",
+"ЖИ-көмекші қазір қолжетімсіз.",
+"SI-yordamchi hozir mavjud emas."
+],
+[
+"Помощник временно недоступен. Позовите сотрудника — он поможет.",
+"The assistant is temporarily unavailable. Call a staff member — they'll help.",
+"助手暂时不可用。请叫工作人员帮忙。",
+"Asistan geçici olarak kullanılamıyor. Bir çalışanı çağırın — yardımcı olacaktır.",
+"Der Assistent ist vorübergehend nicht verfügbar. Rufen Sie einen Mitarbeiter — er hilft Ihnen.",
+"المساعد غير متاح مؤقتًا. نادِ أحد الموظفين — سيساعدك.",
+"Æххуысгæнæг рæстæгмæ нæй. Фæдзур кусæгмæ — баххуыс дын кæндзæн.",
+"El asistente no está disponible temporalmente. Llame a un empleado: le ayudará.",
+"Көмекші уақытша қолжетімсіз. Қызметкерді шақырыңыз — ол көмектеседі.",
+"Yordamchi vaqtincha mavjud emas. Xodimni chaqiring — u yordam beradi."
+],
+[
+"Помощник сейчас недоступен, позовите сотрудника в зале.",
+"The assistant is unavailable right now, please call a staff member in the hall.",
+"助手暂时不可用，请叫大厅里的工作人员。",
+"Asistan şu anda kullanılamıyor, salondaki bir çalışanı çağırın.",
+"Der Assistent ist gerade nicht verfügbar, rufen Sie einen Mitarbeiter im Saal.",
+"المساعد غير متاح الآن، نادِ أحد الموظفين في الصالة.",
+"Æххуысгæнæг ныр нæй, фæдзур залы кусæгмæ.",
+"El asistente no está disponible ahora, llame a un empleado de la sala.",
+"Көмекші қазір қолжетімсіз, залдағы қызметкерді шақырыңыз.",
+"Yordamchi hozir mavjud emas, zaldagi xodimni chaqiring."
+],
+[
+"Подобрать микс кальяна можно, когда вы за столом: отсканируйте QR-код на столе или спросите кальянщика.",
+"You can pick a hookah mix once you're at your table: scan the QR code on the table or ask the hookah master.",
+"入座后即可挑选水烟口味：扫描桌上的二维码或询问水烟师。",
+"Masadayken nargile karışımı seçebilirsiniz: masadaki QR kodu tarayın veya ustaya sorun.",
+"Eine Shisha-Mischung können Sie am Tisch auswählen: Scannen Sie den QR-Code auf dem Tisch oder fragen Sie den Shisha-Meister.",
+"يمكنك اختيار مزيج النرجيلة وأنت على الطاولة: امسح رمز QR على الطاولة أو اسأل معلّم النرجيلة.",
+"Кальяны мисц равзарæн ис стъолы уæвгæйæ: стъолыл QR-код ракæс кæнæ бафарс кальянгæнæджы.",
+"Puede elegir una mezcla de cachimba cuando esté en la mesa: escanee el código QR de la mesa o pregunte al maestro.",
+"Кальян миксін үстелде отырғанда таңдауға болады: үстелдегі QR-кодты сканерлеңіз немесе мастерден сұраңыз.",
+"Kalyan miksini stolda o‘tirganingizda tanlash mumkin: stoldagi QR-kodni skanerlang yoki ustadan so‘rang."
 ]
 ]
 }

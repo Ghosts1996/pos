@@ -24,6 +24,7 @@ import 'services/chain_venue_switch.dart';
 import 'services/kolibri_auth_service.dart';
 import 'theme/kolibri_theme.dart';
 import 'i18n/guest_lang.dart';
+import 'services/menu_translate.dart';
 import '../widgets/people_refresh.dart';
 import '../services/people_directory.dart';
 import '../data/app_db.dart';
@@ -44,6 +45,10 @@ void main() async {
   await KolibriColors.restoreCachedBranding();
   // Язык, который гость выбрал в прошлый раз (8 языков, только SaaS).
   await GuestLang.instance.restore();
+  // Тексты заведения (афиша, правила, меню) переводит заведение — подключаем
+  // его перевод ко всем надписям приложения и подгружаем новый язык сам.
+  GuestLang.venueFallback = MenuTranslate.instance.venueText;
+  GuestLang.instance.addListener(MenuTranslate.instance.followGuestLang);
   // Гость в SaaS-сборке не видит ключей ИИ (meta/aiSecrets читает только
   // персонал) — ИИ-консьерж ходит к модели через saas-gateway, который
   // подставляет ключ заведения и ограничивает число запросов гостя.
