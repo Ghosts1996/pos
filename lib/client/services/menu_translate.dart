@@ -25,6 +25,7 @@ class MenuTranslate extends ChangeNotifier {
   bool busy = false;
   String error = '';
   final Map<String, Map<String, String>> _dict = {};
+  final Set<String> _followTried = {};
   String _tenant = '';
   bool _probing = false;
 
@@ -32,6 +33,26 @@ class MenuTranslate extends ChangeNotifier {
   String tr(String text) {
     if (lang == 'ru' || text.isEmpty) return text;
     return _dict[lang]?[text.trim()] ?? text;
+  }
+
+  /// Гость сменил язык приложения — подгрузить перевод заведения на него.
+  void followGuestLang() {
+    final code = GuestLang.instance.code;
+    if (busy || available != true || _dict.containsKey(code) || !_followTried.add('$_tenant|$code')) return;
+    if (code != 'ru' && langs.any((l) => l.$1 == code)) choose(code, silent: true);
+  }
+
+  /// Для надписей приложения: перевод текста заведения или null.
+  String? venueText(String text) {
+    final code = GuestLang.instance.code;
+    if (code == 'ru' || text.isEmpty) return null;
+    return _dict[code]?[text.trim()];
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    GuestLang.instance.refresh();
   }
 
   /// Спрашивает сервер, есть ли у заведения перевод (один раз на заведение),

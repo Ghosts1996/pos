@@ -71,6 +71,7 @@ class GuestLang extends ChangeNotifier {
       }
     } else {
       _exact.clear();
+      _lowerMap = null;
       _tpls.clear();
     }
     _code = next;
@@ -93,6 +94,7 @@ class GuestLang extends ChangeNotifier {
   @visibleForTesting
   void compile(Map map) {
     _exact.clear();
+    _lowerMap = null;
     _tpls.clear();
     map.forEach((k, v) {
       final src = k.toString();
@@ -122,6 +124,14 @@ class GuestLang extends ChangeNotifier {
     final key = _norm(text);
     final hit = _exact[key];
     if (hit != null) return _keepEdges(text, hit);
+    // «Доброй ночи,» — знак в конце; «АФИША» — заголовок заглавными.
+    final punct = RegExp(r'^(.*?)([,:.!?…]+)$').firstMatch(key);
+    if (punct != null) {
+      final w = _exact[punct.group(1)!] ?? _upper(punct.group(1)!);
+      if (w != null) return _keepEdges(text, '$w${punct.group(2)}');
+    }
+    final up = _upper(key);
+    if (up != null) return _keepEdges(text, up);
     for (final tp in _tpls) {
       if (tp.need.isNotEmpty && !key.contains(tp.need)) continue;
       final m = tp.re.firstMatch(key);
@@ -145,7 +155,25 @@ class GuestLang extends ChangeNotifier {
       final w = _exact[num.group(2)!];
       if (w != null) return _keepEdges(text, '${num.group(1)} $w');
     }
-    return text;
+    // Тексты заведения (афиша, правила, меню) — из перевода заведения.
+    final venue = venueFallback?.call(text);
+    return venue ?? text;
+  }
+
+  Map<String, String>? _lowerMap;
+
+  /// Перевод текстов заведения (`MenuTranslate`); подключается при запуске.
+  static String? Function(String text)? venueFallback;
+
+  /// Пришёл перевод заведения — перерисовать надписи.
+  void refresh() => notifyListeners();
+
+  /// Текст заглавными («БЫСТРЫЕ ДЕЙСТВИЯ») — ищем без учёта регистра.
+  String? _upper(String key) {
+    if (key != key.toUpperCase() || key == key.toLowerCase()) return null;
+    final m = _lowerMap ??= {for (final e in _exact.entries) e.key.toLowerCase(): e.value};
+    final v = m[key.toLowerCase()];
+    return v?.toUpperCase();
   }
 
   static String _keepEdges(String src, String out) {

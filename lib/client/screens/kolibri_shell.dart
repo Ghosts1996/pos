@@ -22,6 +22,8 @@ import 'kolibri_visit_screen.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../i18n/tr_text.dart';
+import '../i18n/guest_lang.dart';
+import '../services/menu_translate.dart';
 
 /// Корневой каркас приложения гостя: 5 вкладок + плавающая кнопка
 /// ИИ-консьержа снизу справа, доступная с любого экрана.
@@ -54,6 +56,8 @@ class _KolibriShellState extends State<KolibriShell> {
     // Фоном скачиваем все фото меню сразу при запуске: дальше меню
     // открывается мгновенно и работает даже без сети.
     KolibriImageCache.instance.warmUp();
+    // Перевод текстов заведения (афиша, правила) — не только с экрана меню.
+    MenuTranslate.instance.probe(AppScope.tenantId ?? '');
 
     _syncAccount();
     // Вход по номеру телефона меняет uid (анонимный аккаунт связывается с
@@ -200,20 +204,20 @@ class _KolibriShellState extends State<KolibriShell> {
             selectedIndex: _index,
             onDestinationSelected: (i) => setState(() => _index = i),
             destinations: [
-              const NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home),
-                label: 'Главная',
+              NavigationDestination(
+                icon: const Icon(Icons.home_outlined),
+                selectedIcon: const Icon(Icons.home),
+                label: tr(context, 'Главная'),
               ),
-              const NavigationDestination(
-                icon: Icon(Icons.restaurant_menu_outlined),
-                selectedIcon: Icon(Icons.restaurant_menu),
-                label: 'Меню',
+              NavigationDestination(
+                icon: const Icon(Icons.restaurant_menu_outlined),
+                selectedIcon: const Icon(Icons.restaurant_menu),
+                label: tr(context, 'Меню'),
               ),
-              const NavigationDestination(
-                icon: Icon(Icons.event_available_outlined),
-                selectedIcon: Icon(Icons.event_available),
-                label: 'Бронь',
+              NavigationDestination(
+                icon: const Icon(Icons.event_available_outlined),
+                selectedIcon: const Icon(Icons.event_available),
+                label: tr(context, 'Бронь'),
               ),
               NavigationDestination(
                 icon: Badge(
@@ -222,12 +226,12 @@ class _KolibriShellState extends State<KolibriShell> {
                   child: Icon(hookah ? Icons.local_fire_department_outlined : Icons.table_restaurant_outlined),
                 ),
                 selectedIcon: Icon(hookah ? Icons.local_fire_department : Icons.table_restaurant),
-                label: 'Мой стол',
+                label: tr(context, 'Мой стол'),
               ),
-              const NavigationDestination(
-                icon: Icon(Icons.person_outline),
-                selectedIcon: Icon(Icons.person),
-                label: 'Профиль',
+              NavigationDestination(
+                icon: const Icon(Icons.person_outline),
+                selectedIcon: const Icon(Icons.person),
+                label: tr(context, 'Профиль'),
               ),
             ],
           ),
