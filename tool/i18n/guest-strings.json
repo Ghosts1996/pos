@@ -199,7 +199,7 @@
 "Yiyecek ve içecekleri {}, lounge siparişini nargile ustası alır. Onaylandıktan sonra sipariş hesabınızda görünür.",
 "Speisen und Getränke nimmt {} entgegen, die Lounge-Bestellung der Lounge-Meister. Nach der Bestätigung erscheint die Bestellung auf Ihrer Rechnung.",
 "يستلم {} الأطباق والمشروبات، ويستلم معلّم اللاونج طلب اللاونج. بعد التأكيد يظهر الطلب في فاتورتك.",
-"Хæринаг æмæ нуазинæгтæ айсдзæн {}, лаунж — лаунж-мастер. Бафидаргæ куы уа, уæд заказ фæзындзæн счеты.",
+"Хæринаг æмæ нозтытæ айсдзæн {}, лаунж — лаунж-мастер. Бафидаргæ куы уа, уæд заказ фæзындзæн счеты.",
 "Los platos y bebidas los recibirá {}; la shisha, el maestro de shisha. Tras la confirmación, el pedido aparecerá en la cuenta.",
 "Тағамдар мен сусындарды {} қабылдайды, кальян — мастер. Растағаннан кейін тапсырыс шотта пайда болады.",
 "Taomlar va ichimliklarni {} qabul qiladi, kalyan — usta. Tasdiqlangandan so‘ng buyurtma hisobda paydo bo‘ladi."
@@ -211,7 +211,7 @@
 "Yiyecek ve içecekler doğrudan masanıza: {} siparişi onaylar ve hesabınızda görünür.",
 "Speisen und Getränke direkt an den Tisch: {} bestätigt die Bestellung, dann erscheint sie auf Ihrer Rechnung.",
 "الأطباق والمشروبات إلى طاولتك مباشرة: سيؤكد {} الطلب وسيظهر في فاتورتك.",
-"Хæринаг æмæ нуазинæгтæ — стъолмæ: {} заказ бафидардзæн, æмæ счеты фæзындзæн.",
+"Хæринаг æмæ нозтытæ — стъолмæ: {} заказ бафидардзæн, æмæ счеты фæзындзæн.",
 "Platos y bebidas directamente a la mesa: {} confirmará el pedido y aparecerá en la cuenta.",
 "Тағамдар мен сусындар — тікелей үстелге: {} тапсырысты растайды, ол шотта пайда болады.",
 "Taomlar va ichimliklar — to‘g‘ridan-to‘g‘ri stolga: {} buyurtmani tasdiqlaydi va u hisobda paydo bo‘ladi."
@@ -1567,7 +1567,7 @@
 "Sipariş iletildi: yiyecek ve içecekler {}, lounge siparişi nargile ustasına",
 "Bestellung übermittelt: Speisen und Getränke an {}, Lounge-Bestellung an den Lounge-Meister",
 "أُرسل الطلب: الأطباق والمشروبات إلى {}، وطلب اللاونج إلى معلّم اللاونج",
-"Заказ арвыстой: хæринаг æмæ нуазинæгтæ — {}, лаунж — лаунж-мастерæн",
+"Заказ арвыстой: хæринаг æмæ нозтытæ — {}, лаунж — лаунж-мастерæн",
 "Pedido enviado: platos y bebidas — {}, shisha — al maestro de shisha",
 "Тапсырыс берілді: тағамдар мен сусындар — {}, кальян — мастерге",
 "Buyurtma yuborildi: taomlar va ichimliklar — {}, kalyan — ustaga"
@@ -10039,7 +10039,7 @@
 "Sipariş iletildi: yemek ve içecek — {}, lounge — {}",
 "Bestellung übermittelt: Speisen und Getränke — {}, Lounge — {}",
 "أُرسل الطلب: الطعام والمشروبات — {}، اللاونج — {}",
-"Заказ арвыстам: хæринæгтæ æмæ нуазинæгтæ — {}, лаунж — {}",
+"Заказ арвыстам: хæринæгтæ æмæ нозтытæ — {}, лаунж — {}",
 "Pedido enviado: platos y bebidas — {}, shisha — {}",
 "Тапсырыс берілді: тағамдар мен сусындар — {}, кальян — {}",
 "Buyurtma yuborildi: taomlar va ichimliklar — {}, kalyan — {}"
