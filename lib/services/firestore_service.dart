@@ -2780,16 +2780,44 @@ class FirestoreService {
 
   /// Новая категория встаёт в конец. Две одновременные «Новая категория»
   /// могут получить одинаковый order — это безвредно.
-  Future<String> addCategory(String name, {String imageUrl = ''}) async {
+  ///
+  /// [parentId] — подкатегория раздела: она берёт вид раздела (кухня, бар,
+  /// лаунж-зона, услуги) — печать по цехам, проценты и запрет продажи на
+  /// вынос работают как у раздела.
+  Future<String> addCategory(String name, {String imageUrl = '', String parentId = ''}) async {
     final snap = await AppScope.col('menuCategories').get();
     var maxOrder = -1;
+    var kind = '';
     for (final d in snap.docs) {
       final order = (d.data()['order'] as num?)?.toInt() ?? 0;
       if (order > maxOrder) maxOrder = order;
+      if (parentId.isNotEmpty && d.id == parentId) kind = MenuCategory.fromDoc(d).effectiveKind;
     }
     final docRef = AppScope.col('menuCategories').doc();
-    await docRef.set({'name': name, 'order': maxOrder + 1, 'imageUrl': imageUrl});
+    await docRef.set({
+      'name': name,
+      'order': maxOrder + 1,
+      'imageUrl': imageUrl,
+      if (parentId.isNotEmpty) 'parentId': parentId,
+      if (kind.isNotEmpty) 'kind': kind,
+    });
     return docRef.id;
+  }
+
+  /// Перенести категорию в раздел (подкатегория) или наверх ([parentId]
+  /// пусто). В раздел — берёт его вид; у раздела с подкатегориями
+  /// вкладывать нельзя (один уровень).
+  Future<void> setCategoryParent(String id, String parentId) async {
+    if (parentId == id) return;
+    final patch = <String, dynamic>{'parentId': parentId.isEmpty ? FieldValue.delete() : parentId};
+    if (parentId.isNotEmpty) {
+      final p = await AppScope.col('menuCategories').doc(parentId).get();
+      if (p.exists) {
+        final kind = MenuCategory.fromDoc(p).effectiveKind;
+        if (kind.isNotEmpty) patch['kind'] = kind;
+      }
+    }
+    await AppScope.col('menuCategories').doc(id).update(patch);
   }
 
   Future<void> renameCategory(String id, String name) {
@@ -2798,8 +2826,17 @@ class FirestoreService {
 
   /// Что в категории (SaleKind): от этого зависят проценты кальянщику и
   /// бармену и раздельная печать чеков. Пусто — по названию категории.
-  Future<void> setCategoryKind(String id, String kind) {
-    return AppScope.col('menuCategories').doc(id).update({'kind': SaleKind.normalize(kind)});
+  ///
+  /// Подкатегории раздела получают тот же вид — цех у раздела один.
+  Future<void> setCategoryKind(String id, String kind) async {
+    final k = SaleKind.normalize(kind);
+    final kids = await AppScope.col('menuCategories').where('parentId', isEqualTo: id).get();
+    final batch = _db.batch();
+    batch.update(AppScope.col('menuCategories').doc(id), {'kind': k});
+    for (final d in kids.docs) {
+      batch.update(d.reference, {'kind': k});
+    }
+    await batch.commit();
   }
 
   /// Сохраняет ссылку на фото-плитку категории (после загрузки через
@@ -3108,15 +3145,18 @@ class FirestoreService {
 
   /// Удаляет категорию меню вместе со всеми её позициями (каскадно),
   /// чтобы не оставлять "осиротевшие" позиции без категории.
+  /// Удаляет раздел вместе с его подкатегориями и всеми их позициями.
   Future<void> deleteCategoryCascade(String categoryId) async {
-    final items = await AppScope.col('menuItems')
-        .where('categoryId', isEqualTo: categoryId)
-        .get();
+    final kids = await AppScope.col('menuCategories').where('parentId', isEqualTo: categoryId).get();
+    final ids = [categoryId, for (final d in kids.docs) d.id];
     final batch = _db.batch();
-    for (final doc in items.docs) {
-      batch.delete(doc.reference);
+    for (final id in ids) {
+      final items = await AppScope.col('menuItems').where('categoryId', isEqualTo: id).get();
+      for (final doc in items.docs) {
+        batch.delete(doc.reference);
+      }
+      batch.delete(AppScope.col('menuCategories').doc(id));
     }
-    batch.delete(AppScope.col('menuCategories').doc(categoryId));
     await batch.commit();
   }
 

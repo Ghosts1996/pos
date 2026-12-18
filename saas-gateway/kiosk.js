@@ -1,4 +1,5 @@
 "use strict";
+const { fullCategoryName } = require("./menu-tree");
 // Киоск самообслуживания: планшет у стойки, гость сам выбирает блюда и
 // получает номер заказа, платит на кассе. Заказ попадает в кассу как
 // заказ с собой (source "kiosk", номер — общий счётчик с кассой), его
@@ -95,7 +96,7 @@ function createKiosk(deps) {
     const used = new Set(list.map((m) => m.categoryId));
     return {
       venue: String(v.t.name || ""),
-      categories: categories.filter((c) => used.has(c.id)).map((c) => ({ id: c.id, name: String(c.name || "") })),
+      categories: categories.filter((c) => used.has(c.id)).map((c) => ({ id: c.id, name: fullCategoryName(c, categories) })),
       items: list.sort((a, b) => (Number(b.popularRank) || 0) - (Number(a.popularRank) || 0) || String(a.name).localeCompare(String(b.name), "ru")).map((m) => ({
         id: m.id, categoryId: m.categoryId || "", name: String(m.name || ""), price: round2(m.price),
         description: String(m.description || "").slice(0, 300), imageUrl: /^https:\/\//.test(m.imageUrl || "") ? m.imageUrl : "",

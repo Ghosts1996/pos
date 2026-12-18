@@ -1576,6 +1576,16 @@ Z.barStudy = () => X.scr('Барная полка', `${X.chips(['Полка', '�
     `<div class="gx-card"${k ? ' data-tap="ans"' : ''} style="padding:12px 14px;margin-bottom:8px">${t}</div>`).join('')}
   <div class="gx-hide" data-mark="ans" style="font-size:12.5px">${N.ok('Верно. Подача: рокс, лёд крупным кубом.')}</div>`);
 
+// Касса: подкатегории меню.
+Z.subcats = () => X.scr('Меню', `
+  ${X.card(`<div style="display:flex;align-items:center;gap:10px"><b style="flex:1;font-size:16px">Пиво</b><span class="gx-mu" style="font-size:12px">6 позиций · 3 подкатегории</span><span style="font-size:20px" data-tap="more">⋮</span></div>
+    <div style="margin:8px 0 0 10px;border-left:2px solid #C9A24A;padding-left:10px;font-size:14px;line-height:2">↳ Светлое<br>↳ Тёмное<br><span class="gx-unfold" data-mark="sub">↳ Безалкогольное</span></div>`)}
+  ${X.card('<b style="font-size:16px">Кухня</b>')}
+  <div class="gx-mu" style="font-size:12px;margin:10px 2px 6px">У официанта и гостя внутри «Пива»:</div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap">${X.chips(['Все', 'Светлое', 'Тёмное', 'Безалкогольное'], 1)}</div>`);
+Z.subcatsDialog = dialog('Подкатегория в «Пиво»', `${field('Название', { type: 'nm', focus: true })}`,
+  `${btn('Отмена', { kind: 'text' })}${btn('Готово', { kind: 'sm', tap: 'ok' })}`);
+
 // Касса: «Полка миксов» → «Обучение» мастера миксов.
 Z.mixStudy = () => X.scr('Полка миксов', `${X.chips(['Полка и подбор', 'Обучение'], 1)}
   <div style="margin:2px 0 10px">${X.chips(['Основы', 'Забивка и жар', 'Миксы', 'Сервис', 'Экзамен'], 1)}</div>
@@ -2016,7 +2026,7 @@ export const SCENES = {
     label: 'Чья категория: миксы, бар или кухня',
     frames: [
       { screen: menuEditor({ tap: 'kind' }), cap: 'Админ → «Меню». Под названием категории видно, к чему она относится.', acts: [{ wait: 1100 }, { tap: 'kind' }] },
-      { screen: menuEditor({ tap: 'kind' }), over: { kind: 'pop', html: kindPopup }, cap: 'Нажмите значок слева от карандаша и выберите, что в категории: кухня, бар и напитки или миксы.', acts: [{ tap: 'bar' }] },
+      { screen: menuEditor({ tap: 'kind' }), over: { kind: 'pop', html: kindPopup }, cap: 'Нажмите значок цеха справа от названия и выберите, что в категории: кухня, бар и напитки или миксы.', acts: [{ tap: 'bar' }] },
       { screen: menuEditor({ tap: 'kind' }), cap: 'Готово: напитки этой категории идут в процент бармена, а при раздельной печати — в чек «Кухня и бар».', acts: [{ mark: 'k' }, { wait: 1800 }] },
     ],
   },
@@ -2742,6 +2752,14 @@ export const SCENES = {
       { screen: Z.bar(), cap: 'Меню ☰ → «Барная полка» → «Снять полку». Касса узнает бутылки — проверьте и сохраните. Закончилась — выключите переключатель.', acts: [{ wait: 400 }, { tap: 'photo', mark: 'photo' }, { wait: 1400 }] },
       { screen: Z.barCocktails(), cap: '«Коктейли» — что можно сделать прямо сейчас из того, что есть на полке. Пожелание гостя своими словами: «освежающее на джине».', acts: [{ type: 'wish', text: 'освежающее на джине' }, { tap: 'go', mark: 'res' }, { wait: 1800 }] },
       { screen: Z.barStudy(), cap: '«Обучение» — напитки, смешивание, бокалы и инструменты с рисунками, экзамен из 10 вопросов. Лучший результат сохраняется за сотрудником.', acts: [{ wait: 600 }, { tap: 'ans', mark: 'ans' }, { wait: 1600 }] },
+    ],
+  },
+  subcats: {
+    label: 'Подкатегории меню',
+    frames: [
+      { screen: Z.subcats(), cap: 'Админ → «Меню» → ⋮ у раздела → «Добавить подкатегорию».', acts: [{ wait: 700 }, { tap: 'more' }] },
+      { screen: Z.subcats(), over: { kind: 'dialog', html: Z.subcatsDialog }, cap: 'Название подкатегории — «Безалкогольное». Цех берётся у раздела.', acts: [{ type: 'nm', text: 'Безалкогольное' }, { tap: 'ok' }] },
+      { screen: Z.subcats(), cap: 'Официант и гость открывают «Пиво» и выбирают подкатегорию строкой сверху.', acts: [{ mark: 'sub' }, { wait: 1800 }] },
     ],
   },
   'mix-study': {

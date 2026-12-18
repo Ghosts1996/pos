@@ -16,6 +16,7 @@ import '../../utils/constants.dart';
 import '../../utils/promo_policy.dart';
 import '../../models/venue_models.dart';
 import '../../utils/remote_sale.dart';
+import '../../utils/menu_tree.dart';
 import 'kolibri_checkout_screen.dart';
 import '../../build_info.dart';
 import '../../services/app_scope.dart';
@@ -53,6 +54,9 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
 
   final Map<String, OrderItem> _cart = {};
   String _categoryId = '';
+
+  /// Подкатегория внутри открытого раздела; пусто — «Все».
+  String _subId = '';
   String _search = '';
   bool _sending = false;
   // Подписки — одни на весь экран: корзина, чипы категорий и поиск делают
@@ -154,12 +158,20 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
 
             // Категории — плитками, как в кассе, в порядке справочника;
             // позиции без категории собираются в «Прочее», а не теряются.
+            // Подкатегории («Пиво» → «Светлое») — внутри своего раздела:
+            // на плитке все позиции, на странице — строка подкатегорий.
             final sections = <_MenuSection>[];
             final known = <String>{};
-            for (final c in allCategories) {
-              known.add(c.id);
-              final list = regular.where((i) => i.categoryId == c.id).toList()..sort(_byName);
-              if (list.isNotEmpty) sections.add(_MenuSection(c.id, c.name, c.imageUrl, list));
+            final tree = MenuTree(allCategories);
+            for (final c in tree.tops) {
+              final family = tree.familyIds(c.id);
+              known.addAll(family);
+              final list = regular.where((i) => family.contains(i.categoryId)).toList()..sort(_byName);
+              final subs = [
+                for (final k in tree.childrenOf(c.id))
+                  if (list.any((i) => i.categoryId == k.id)) (k.id, k.name),
+              ];
+              if (list.isNotEmpty) sections.add(_MenuSection(c.id, c.name, c.imageUrl, list, subs: subs));
             }
             final rest = regular.where((i) => !known.contains(i.categoryId)).toList()..sort(_byName);
             if (rest.isNotEmpty) sections.add(_MenuSection(_otherKey, 'Прочее', '', rest));
@@ -181,7 +193,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
             } else {
               final open = sections.where((s) => s.id == _categoryId).firstOrNull;
               body = open != null
-                  ? _categoryPage(_tr(open.name), _itemsGrid(open.items))
+                  ? _categoryPage(_tr(open.name), _sectionBody(open))
                   : _categoryGrid(sections, regular, tobaccoCount: tobaccoItems.length, hidden: hidden);
             }
 
@@ -281,7 +293,10 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
       borderRadius: BorderRadius.circular(18),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => setState(() => _categoryId = s.id),
+        onTap: () => setState(() {
+          _categoryId = s.id;
+          _subId = '';
+        }),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -382,6 +397,36 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
           Expanded(child: child),
         ],
       );
+
+  /// Раздел: строка подкатегорий (если есть) и позиции выбранной.
+  Widget _sectionBody(_MenuSection sec) {
+    if (sec.subs.isEmpty) return _itemsGrid(sec.items);
+    final sub = sec.subs.any((x) => x.$1 == _subId) ? _subId : '';
+    final shown = sub.isEmpty ? sec.items : sec.items.where((i) => i.categoryId == sub).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(
+        height: 48,
+        child: ListView(
+          key: const Key('guest-sub-chips'),
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          children: [
+            for (final x in [('', ''), ...sec.subs])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  key: Key('guest-sub-${x.$1.isEmpty ? 'all' : x.$1}'),
+                  label: Text(x.$1.isEmpty ? 'Все' : _tr(x.$2)),
+                  selected: sub == x.$1,
+                  onSelected: (_) => setState(() => _subId = x.$1),
+                ),
+              ),
+          ],
+        ),
+      ),
+      Expanded(child: _itemsGrid(shown)),
+    ]);
+  }
 
   Widget _itemsGrid(List<MenuItem> items) => GridView.builder(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 140),
@@ -1090,7 +1135,10 @@ class _MenuSection {
   final String name;
   final String imageUrl;
   final List<MenuItem> items;
-  const _MenuSection(this.id, this.name, this.imageUrl, this.items);
+
+  /// Подкатегории с позициями: (id, название).
+  final List<(String, String)> subs;
+  const _MenuSection(this.id, this.name, this.imageUrl, this.items, {this.subs = const []});
 }
 
 /// Строка меню «название …… цена»: отточие тянется от конца названия до
