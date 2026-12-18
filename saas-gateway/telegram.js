@@ -183,6 +183,37 @@ function menuKeyboard(pointLabel = "") {
   return { keyboard, resize_keyboard: true, is_persistent: false };
 }
 
+/**
+ * Главное меню — карточкой с сеткой кнопок под сообщением (как у
+ * современных ботов): главное — широкой цветной кнопкой, остальное парами.
+ * style — цвет кнопки Telegram (primary — синяя, success — зелёная,
+ * danger — красная); старые клиенты его просто не показывают, в MAX —
+ * intent. Нажатие — callback m:<отчёт>.
+ */
+function homeKeyboard(pointLabel = "") {
+  const b = (key, text, style) => ({ text, callback_data: `m:${key}`, ...(style ? { style } : {}) });
+  const label = (k) => MENU[k] || (MORE.find(([m]) => m === k) || [])[1] || k;
+  const rows = [];
+  if (pointLabel) rows.push([b("point", `${POINT_MARK} ${pointLabel} · сменить`)]);
+  rows.push(
+    [b("revenue", label("revenue"), "primary")],
+    [b("avg", label("avg")), b("cash", label("cash"))],
+    [b("kinds", label("kinds"))],
+    [b("seating", label("seating")), b("shift", label("shift"))],
+    [b("delivery", label("delivery"), "success")],
+    [b("yesterday", label("yesterday")), b("week", label("week"))],
+    [b("top", label("top")), b("bookings", label("bookings"))],
+    [b("stock", label("stock")), b("voids", label("voids"), "danger")],
+    [b("reviews", label("reviews")), b("help", "📘 Помощь")],
+  );
+  return { inline_keyboard: rows };
+}
+
+/** Под отчётом из меню: обновить и вернуться в меню. */
+function reportKeyboard(key) {
+  return { inline_keyboard: [[{ text: "🔄 Обновить", callback_data: `m:${key}` }, { text: "🏠 Меню", callback_data: "m:home", style: "primary" }]] };
+}
+
 function moreKeyboard() {
   const rows = [];
   for (let i = 0; i < MORE.length; i += 2) rows.push(MORE.slice(i, i + 2).map(([k, t]) => ({ text: t, callback_data: `r:${k}` })));
@@ -688,11 +719,12 @@ function bookingText(r, tz, ev, pointName = "", nowMs = Date.now()) {
 
 /** Кнопки под сообщением о брони: «Подтвердить» (пока бронь новая) и страница гостя. */
 function bookingKeyboard(r, resId, guestUrl) {
-  const rows = [];
+  // Одной строкой, как пара кнопок: «Подтвердить» — зелёная.
+  const row = [];
   const st = (r && r.status) || "new";
-  if (st === "new") rows.push([{ text: "✅ Подтвердить бронь", callback_data: `bk:${resId}`.slice(0, 64) }]);
-  if (guestUrl && (st === "new" || st === "confirmed")) rows.push([{ text: "👤 Гость и телефон", url: guestUrl }]);
-  return { inline_keyboard: rows };
+  if (st === "new") row.push({ text: "✅ Подтвердить", callback_data: `bk:${resId}`.slice(0, 64), style: "success" });
+  if (guestUrl && (st === "new" || st === "confirmed")) row.push({ text: "👤 Гость и телефон", url: guestUrl });
+  return { inline_keyboard: row.length ? [row] : [] };
 }
 
 function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
@@ -756,7 +788,7 @@ function deliveryKeyboard(s, addressUrl, courierUrl = null) {
   // Заказ из приложения подтверждают на кассе после звонка гостю.
   const awaitingCall = s.source === "app" && flow.normalize(type, s.deliveryStatus) === "new";
   const next = awaitingCall ? null : flow.next(type, s.deliveryStatus);
-  if (next) rows.push([{ text: `▶️ ${flow.actionLabel(type, s.deliveryStatus)}`, callback_data: `s:${s.id}:${next}` }]);
+  if (next) rows.push([{ text: `▶️ ${flow.actionLabel(type, s.deliveryStatus)}`, callback_data: `s:${s.id}:${next}`, style: next === "done" ? "success" : "primary" }]);
   if (type === "delivery") {
     const row = [];
     if (next && next !== "done") row.push({ text: "🚴 Назначить курьера", callback_data: `c:${s.id}` });
@@ -1802,12 +1834,26 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     return say(bot, chatId, "Какую точку показывать?", { reply_markup: { inline_keyboard: rows } });
   }
 
+  /** Карточка «Главное меню» с сеткой кнопок. */
+  function sendHome(bot, chatId) {
+    const where = multi(bot) ? viewLabel(bot, viewOf(bot, chatId)) : "";
+    const title = multi(bot) ? `Сеть «${bot.chainName}»` : pointName(bot, bot.tenantId);
+    const text = [
+      `🏠 ${title || "Заведение"} — главное меню`,
+      where ? `${POINT_MARK} Отчёты: ${where}` : "",
+      "",
+      "Выберите отчёт — кнопки ниже. Итоги смены, отмены, брони и заказы приходят сами.",
+    ].filter((l, i) => l || i === 2).join("\n");
+    return say(bot, chatId, text, { reply_markup: homeKeyboard(multi(bot) ? where : "") });
+  }
+
   function helpText(bot) {
     const lines = [
       "📘 Как пользоваться ботом",
       "",
       "Отчёты:",
-      "• Кнопки внизу — выручка, средний чек, цеха, посадка, смена, доставка, касса.",
+      "• /menu — главное меню кнопками: выручка, касса, цеха, посадка, смена, доставка, вчера, неделя, топ, брони, склад, отмены, отзывы.",
+      "• Кнопки внизу экрана — те же отчёты.",
       "• «📊 Ещё отчёты» — вчера, неделя, топ продаж, склад на исходе, брони, отмены и скидки, отзывы.",
     ];
     if (multi(bot)) lines.push(`• Сеть «${bot.chainName}»: кнопка «${POINT_MARK}» сверху — выбрать точку или «Все точки».`);
@@ -1913,7 +1959,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     if (key === "more") return say(bot, chat.id, "Ещё отчёты:", { reply_markup: moreKeyboard() });
     if (key) return say(bot, chat.id, await report(bot, key, viewOf(bot, chat.id)), { reply_markup: keyboardFor(bot, chat.id) });
     if (cmd === "/help") return say(bot, chat.id, helpText(bot), { reply_markup: keyboardFor(bot, chat.id) });
-    return say(bot, chat.id, "Выберите отчёт:", { reply_markup: keyboardFor(bot, chat.id) });
+    return sendHome(bot, chat.id);
   }
 
   /** Точка, к которой относится заказ из карточки: записана в карточке, иначе ищем. */
@@ -1933,7 +1979,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     const [kind, sessionId, arg] = String(q.data || "").split(":");
 
     // Выбор точки и «Ещё отчёты» — только владельцу в его личном чате.
-    if (kind === "p" || kind === "r") {
+    if (kind === "p" || kind === "r" || kind === "m") {
       if (!chatId || !isOwnerChat(bot, chatId) || roleOf(bot.cfg, userId) !== "owner") return answer("Нет доступа");
       if (kind === "p") {
         const view = sessionId === "all" ? "all" : bot.points.some((p) => p.id === sessionId) ? sessionId : null;
@@ -1944,6 +1990,15 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         return say(bot, chatId, view === "all"
           ? `Отчёты — по всей сети «${bot.chainName}». Выберите отчёт:`
           : `Отчёты — по точке «${pointName(bot, view)}». Выберите отчёт:`, { reply_markup: keyboardFor(bot, chatId) });
+      }
+      if (kind === "m") {
+        await answer();
+        if (sessionId === "home") return sendHome(bot, chatId);
+        if (sessionId === "point") return choosePoint(bot, chatId);
+        if (sessionId === "help") return say(bot, chatId, helpText(bot), { reply_markup: reportKeyboard("help") });
+        const mk = MENU[sessionId] && sessionId !== "more" ? sessionId : (MORE.find(([k]) => k === sessionId) || [])[0];
+        if (!mk) return;
+        return say(bot, chatId, await report(bot, mk, viewOf(bot, chatId)), { reply_markup: reportKeyboard(mk) });
       }
       const key = (MORE.find(([k]) => k === sessionId) || [])[0];
       if (!key) return answer();
@@ -3270,7 +3325,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       .catch((e) => console.error(`telegram points (${tenantId}):`, e.message))
       .then(() => {
         const commands = [
-          { command: "menu", description: "Отчёты" },
+          { command: "menu", description: "Главное меню — отчёты кнопками" },
           ...(multi(bot) ? [{ command: "point", description: "Выбрать точку сети" }] : []),
           { command: "id", description: `Мой ${IDN}` },
           { command: "help", description: "Что умеет бот" },
@@ -3391,6 +3446,6 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
 
 module.exports = {
   createTelegram, buildSummary, buildShiftSummary, buildChainSummary, alertText, cashCloseAlert, shiftSummaryLabel, businessDayKeyOf, longShiftAlert, lastBusinessDay, businessDayStart, localParts, encrypt, decrypt,
-  deliveryCardText, bookingText, bookingKeyboard, bookingSig, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard,
+  deliveryCardText, bookingText, bookingKeyboard, bookingSig, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard, homeKeyboard, reportKeyboard,
   secretKey, fmtTg, stripHtml,
 };
