@@ -10,13 +10,22 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../widgets/ai_rich_text.dart';
+import 'mix_training_tab.dart';
 
 /// «Табак и миксы» (кальянная, только SaaS): полка табака заведения и
 /// подбор миксов под просьбу гостя — из того, что реально есть, без ИИ.
 /// Полку кальянщик фотографирует: ИИ читает банки, кальянщик проверяет
 /// список и сохраняет.
 class TobaccoShelfScreen extends StatefulWidget {
-  const TobaccoShelfScreen({super.key});
+  /// Сотрудник — чтобы сохранить итог экзамена (без него экзамен работает,
+  /// но результат не пишется).
+  final String? employeeId;
+  final String employeeName;
+  final int initialTab;
+
+  /// Вкладка «Обучение».
+  static const trainingTab = 1;
+  const TobaccoShelfScreen({super.key, this.employeeId, this.employeeName = '', this.initialTab = 0});
 
   @override
   State<TobaccoShelfScreen> createState() => _TobaccoShelfScreenState();
@@ -32,7 +41,17 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
   final _mixes = MixSession();
   List<TobaccoCan> _shelf = const [];
 
-  static const _quick = ['Кислое', 'Сладкое', 'Свежее', 'Ягодное', 'Тропическое', 'Десертное', 'Для новичка', 'Необычное', 'Напиток'];
+  static const _quick = [
+    'Кислое',
+    'Сладкое',
+    'Свежее',
+    'Ягодное',
+    'Тропическое',
+    'Десертное',
+    'Для новичка',
+    'Необычное',
+    'Напиток'
+  ];
 
   @override
   void dispose() {
@@ -89,10 +108,11 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
         return;
       }
       if (name.text.trim().isEmpty) return;
-      final saved = await TobaccoShelf.edit(c, brand: brand.text, name: name.text, flavorWords: words.text, line: line.text);
+      final saved =
+          await TobaccoShelf.edit(c, brand: brand.text, name: name.text, flavorWords: words.text, line: line.text);
       if (saved.flavors.isEmpty && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Вкус не узнан — допишите его словами, например «малина, мята».')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Вкус не узнан — допишите его словами, например «малина, мята».')));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
@@ -113,8 +133,8 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
     while (shots.length < 4) {
       // Берём крупно и почти без сжатия: осветление тёмного снимка и подгонка
       // под лимит сервера — на кассе (photo_prep.dart).
-      final photo = await AppLock.instance.whileAway(
-          () => picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 92));
+      final photo = await AppLock.instance
+          .whileAway(() => picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 92));
       if (photo == null) break;
       shots.add(photo);
       if (shots.length >= 4 || !mounted) break;
@@ -177,9 +197,13 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Добавить банку'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: brand, decoration: const InputDecoration(labelText: 'Марка', hintText: 'Например, Black Burn')),
+          TextField(
+              controller: brand,
+              decoration: const InputDecoration(labelText: 'Марка', hintText: 'Например, Black Burn')),
           const SizedBox(height: 8),
-          TextField(controller: name, decoration: const InputDecoration(labelText: 'Вкус, как на банке', hintText: 'Например, Спелая малина')),
+          TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'Вкус, как на банке', hintText: 'Например, Спелая малина')),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
@@ -193,7 +217,8 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
       await TobaccoShelf.saveAll([can]);
       if (can.flavors.isEmpty && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Вкус по названию не узнан — эта банка не попадёт в подбор миксов. Допишите вкус словами, например «малина».')));
+            content: Text(
+                'Вкус по названию не узнан — эта банка не попадёт в подбор миксов. Допишите вкус словами, например «малина».')));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
@@ -243,148 +268,179 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Полка миксов'),
-        actions: [IconButton(tooltip: 'Новинки вкусов', icon: const Icon(Icons.new_releases_outlined), onPressed: _fresh)],
+    return DefaultTabController(
+      length: 2,
+      initialIndex: widget.initialTab,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Полка миксов'),
+          actions: [
+            IconButton(tooltip: 'Новинки вкусов', icon: const Icon(Icons.new_releases_outlined), onPressed: _fresh),
+          ],
+          bottom: TabBar(
+            labelColor: AppColors.primary,
+            indicatorColor: AppColors.primary,
+            tabs: const [
+              Tab(key: Key('mix-tab-shelf'), text: 'Полка и подбор'),
+              Tab(key: Key('mix-tab-training'), text: 'Обучение'),
+            ],
+          ),
+        ),
+        body: TabBarView(children: [
+          _shelfBody(),
+          MixTrainingTab(employeeId: widget.employeeId, employeeName: widget.employeeName),
+        ]),
       ),
-      body: StreamBuilder<List<TobaccoCan>>(
-        stream: TobaccoShelf.stream(),
-        builder: (context, snap) {
-          _shelf = snap.data ?? _shelf;
-          final inStock = _shelf.where((c) => c.inStock).length;
-          final byBrand = <String, List<TobaccoCan>>{};
-          for (final c in _shelf) {
-            byBrand.putIfAbsent(c.brand.isEmpty ? 'Без марки' : c.brand, () => []).add(c);
-          }
-          return CenteredBody(
-            maxWidth: Breakpoints.form,
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Icon(Icons.auto_awesome, color: AppColors.primary, size: 20),
-                    const SizedBox(width: 8),
-                    const Expanded(child: Text('Подобрать микс', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
-                  ]),
-                  const SizedBox(height: 4),
-                  Text(inStock == 0
-                      ? 'Полка пустая — подберу из общей базы миксов.'
-                      : 'Из того, что есть на полке ($inStock), без расхода токенов.',
-                      style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                  const SizedBox(height: 10),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final q in _quick)
-                      FilterChip(
-                        label: Text(q),
-                        selected: _chips.contains(q),
-                        onSelected: (v) => setState(() => v ? _chips.add(q) : _chips.remove(q)),
-                      ),
-                  ]),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _ask,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _pick(),
-                    decoration: const InputDecoration(
-                      labelText: 'Что хочет гость',
-                      hintText: 'Например: что-то с малиной, без мяты',
+    );
+  }
+
+  Widget _shelfBody() {
+    return StreamBuilder<List<TobaccoCan>>(
+      stream: TobaccoShelf.stream(),
+      builder: (context, snap) {
+        _shelf = snap.data ?? _shelf;
+        final inStock = _shelf.where((c) => c.inStock).length;
+        final byBrand = <String, List<TobaccoCan>>{};
+        for (final c in _shelf) {
+          byBrand.putIfAbsent(c.brand.isEmpty ? 'Без марки' : c.brand, () => []).add(c);
+        }
+        return CenteredBody(
+          maxWidth: Breakpoints.form,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(Icons.auto_awesome, color: AppColors.primary, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                      child: Text('Подобрать микс', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+                ]),
+                const SizedBox(height: 4),
+                Text(
+                    inStock == 0
+                        ? 'Полка пустая — подберу из общей базы миксов.'
+                        : 'Из того, что есть на полке ($inStock), без расхода токенов.',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final q in _quick)
+                    FilterChip(
+                      label: Text(q),
+                      selected: _chips.contains(q),
+                      onSelected: (v) => setState(() => v ? _chips.add(q) : _chips.remove(q)),
                     ),
+                ]),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _ask,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _pick(),
+                  decoration: const InputDecoration(
+                    labelText: 'Что хочет гость',
+                    hintText: 'Например: что-то с малиной, без мяты',
                   ),
-                  const SizedBox(height: 10),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                      onPressed: _pick,
+                      icon: const Icon(Icons.local_fire_department_outlined),
+                      label: const Text('Подобрать')),
+                ),
+                if (_answer != null) ...[
+                  const SizedBox(height: 14),
+                  AiRichText(_answer!, style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
-                    child: FilledButton.icon(onPressed: _pick, icon: const Icon(Icons.local_fire_department_outlined), label: const Text('Подобрать')),
-                  ),
-                  if (_answer != null) ...[
-                    const SizedBox(height: 14),
-                    AiRichText(_answer!, style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pick(more: true),
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Другие варианты'),
-                      ),
-                    ),
-                  ],
-                ])),
-                const SizedBox(height: 16),
-                Row(children: [
-                  Expanded(
-                    child: Text('На полке · $inStock из ${_shelf.length}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                  ),
-                  IconButton(tooltip: 'Добавить вручную', icon: const Icon(Icons.add), onPressed: _addManual),
-                ]),
-                const SizedBox(height: 6),
-                Row(children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _scanning ? null : () => _scan(ImageSource.camera),
-                      icon: _scanning
-                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.photo_camera_outlined),
-                      label: Text(_scanning ? 'Читаю банки… до минуты' : 'Сфотографировать полку'),
+                    child: OutlinedButton.icon(
+                      onPressed: () => _pick(more: true),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Другие варианты'),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: _scanning ? null : () => _scan(ImageSource.gallery),
-                    child: const Icon(Icons.photo_library_outlined),
-                  ),
-                ]),
-                const SizedBox(height: 6),
-                Text('Снимайте одну-две полки за раз, при хорошем свете, чтобы надписи читались. '
-                    'Название на крышке, а марка сбоку — снимите банку с двух сторон, это одна позиция. '
-                    'Закончилась банка — выключите её, и она пропадёт из подбора. '
-                    'Прочитано неверно — нажмите на банку: исправить или удалить.',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                const SizedBox(height: 8),
-                if (_shelf.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: Text('Банок пока нет', style: TextStyle(color: AppColors.textMuted))),
-                  ),
-                for (final e in byBrand.entries) ...[
-                  _BrandHeader(brand: e.key),
-                  for (final c in e.value)
-                    Dismissible(
-                      key: ValueKey(c.id),
-                      direction: DismissDirection.endToStart,
-                      background: Container(
-                        alignment: Alignment.centerRight,
-                        padding: const EdgeInsets.only(right: 16),
-                        color: AppColors.danger.withValues(alpha: 0.15),
-                        child: Icon(Icons.delete_outline, color: AppColors.danger),
-                      ),
-                      onDismissed: (_) => TobaccoShelf.remove(c.id),
-                      child: SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: InkWell(onTap: () => _editCan(c), child: Text(c.line.isEmpty ? c.name : '${c.name} · ${c.line}')),
-                        subtitle: InkWell(
-                          onTap: () => _editCan(c),
-                          child: Text(
-                            c.flavors.isEmpty
-                                ? 'вкус не узнан — нажмите, чтобы исправить'
-                                : [
-                                    c.flavors.map((f) => kFlavorByKey[f]?.name ?? f).join(', '),
-                                    if (lineStrength(c.brand, c.line) != null) 'крепость ${lineStrength(c.brand, c.line)}/10',
-                                  ].join(' · '),
-                            style: TextStyle(fontSize: 12, color: c.flavors.isEmpty ? AppColors.warning : AppColors.textMuted),
-                          ),
-                        ),
-                        value: c.inStock,
-                        onChanged: (v) => TobaccoShelf.setInStock(c.id, v),
-                      ),
-                    ),
                 ],
+              ])),
+              const SizedBox(height: 16),
+              Row(children: [
+                Expanded(
+                  child: Text('На полке · $inStock из ${_shelf.length}',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                ),
+                IconButton(tooltip: 'Добавить вручную', icon: const Icon(Icons.add), onPressed: _addManual),
+              ]),
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _scanning ? null : () => _scan(ImageSource.camera),
+                    icon: _scanning
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.photo_camera_outlined),
+                    label: Text(_scanning ? 'Читаю банки… до минуты' : 'Сфотографировать полку'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _scanning ? null : () => _scan(ImageSource.gallery),
+                  child: const Icon(Icons.photo_library_outlined),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Text(
+                  'Снимайте одну-две полки за раз, при хорошем свете, чтобы надписи читались. '
+                  'Название на крышке, а марка сбоку — снимите банку с двух сторон, это одна позиция. '
+                  'Закончилась банка — выключите её, и она пропадёт из подбора. '
+                  'Прочитано неверно — нажмите на банку: исправить или удалить.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+              const SizedBox(height: 8),
+              if (_shelf.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: Text('Банок пока нет', style: TextStyle(color: AppColors.textMuted))),
+                ),
+              for (final e in byBrand.entries) ...[
+                _BrandHeader(brand: e.key),
+                for (final c in e.value)
+                  Dismissible(
+                    key: ValueKey(c.id),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 16),
+                      color: AppColors.danger.withValues(alpha: 0.15),
+                      child: Icon(Icons.delete_outline, color: AppColors.danger),
+                    ),
+                    onDismissed: (_) => TobaccoShelf.remove(c.id),
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: InkWell(
+                          onTap: () => _editCan(c), child: Text(c.line.isEmpty ? c.name : '${c.name} · ${c.line}')),
+                      subtitle: InkWell(
+                        onTap: () => _editCan(c),
+                        child: Text(
+                          c.flavors.isEmpty
+                              ? 'вкус не узнан — нажмите, чтобы исправить'
+                              : [
+                                  c.flavors.map((f) => kFlavorByKey[f]?.name ?? f).join(', '),
+                                  if (lineStrength(c.brand, c.line) != null)
+                                    'крепость ${lineStrength(c.brand, c.line)}/10',
+                                ].join(' · '),
+                          style: TextStyle(
+                              fontSize: 12, color: c.flavors.isEmpty ? AppColors.warning : AppColors.textMuted),
+                        ),
+                      ),
+                      value: c.inStock,
+                      onChanged: (v) => TobaccoShelf.setInStock(c.id, v),
+                    ),
+                  ),
               ],
-            ),
-          );
-        },
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -392,6 +448,7 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
 /// Проверка распознанного: галочки, «Сохранить на полку».
 class _ScanReview extends StatefulWidget {
   final List<TobaccoCan> cans;
+
   /// Номера банок, которые уже стоят на полке («уже на полке»).
   final Set<String> onShelf;
   const _ScanReview({required this.cans, this.onShelf = const {}});
@@ -407,12 +464,16 @@ class _ScanReviewState extends State<_ScanReview> {
   String _flavorText(TobaccoCan c) => c.flavors.map((f) => kFlavorByKey[f]?.name ?? f).join(', ');
 
   /// Банка, собранная заново из исправленных полей.
-  TobaccoCan _rebuild(String brand, String name, String words, [String line = '', String look = '']) => TobaccoShelf.fromScan({
+  TobaccoCan _rebuild(String brand, String name, String words, [String line = '', String look = '']) =>
+      TobaccoShelf.fromScan({
         'brand': brand,
         'line': line,
         'look': look,
         'name': name,
-        'flavors': [for (final w in words.split(',')) if (w.trim().isNotEmpty) w.trim()],
+        'flavors': [
+          for (final w in words.split(','))
+            if (w.trim().isNotEmpty) w.trim()
+        ],
       });
 
   void _replace(TobaccoCan old, TobaccoCan now) {
@@ -441,7 +502,9 @@ class _ScanReviewState extends State<_ScanReview> {
             const SizedBox(height: 8),
             TextField(controller: name, decoration: const InputDecoration(labelText: 'Название, как на банке')),
             const SizedBox(height: 8),
-            TextField(controller: words, decoration: const InputDecoration(labelText: 'Вкусы словами', hintText: 'Например: мята, лёд')),
+            TextField(
+                controller: words,
+                decoration: const InputDecoration(labelText: 'Вкусы словами', hintText: 'Например: мята, лёд')),
           ]),
         ),
         actions: [
@@ -456,7 +519,10 @@ class _ScanReviewState extends State<_ScanReview> {
 
   /// Одна марка сразу всем отмеченным банкам без марки.
   Future<void> _brandForUnbranded() async {
-    final seen = {for (final c in _cans) if (c.brand.isNotEmpty) c.brand};
+    final seen = {
+      for (final c in _cans)
+        if (c.brand.isNotEmpty) c.brand
+    };
     final brand = TextEditingController();
     final picked = await showDialog<String>(
       context: context,
@@ -482,7 +548,8 @@ class _ScanReviewState extends State<_ScanReview> {
     if (picked == null || picked.trim().isEmpty || !mounted) return;
     setState(() {
       for (final c in List.of(_cans)) {
-        if (c.brand.isEmpty && _on.contains(c.id)) _replace(c, _rebuild(picked, c.name, _flavorText(c), c.line, c.look));
+        if (c.brand.isEmpty && _on.contains(c.id))
+          _replace(c, _rebuild(picked, c.name, _flavorText(c), c.line, c.look));
       }
     });
   }
@@ -499,7 +566,8 @@ class _ScanReviewState extends State<_ScanReview> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text('Найдено банок: ${_cans.length}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              child: Text('Найдено банок: ${_cans.length}',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -523,16 +591,23 @@ class _ScanReviewState extends State<_ScanReview> {
                     ListTile(
                       onTap: () => _edit(c),
                       title: Text(c.brand.isEmpty ? '«${c.name}» · марка не видна' : c.label),
-                      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                        Text(
-                          c.flavors.isEmpty ? 'вкус не узнан — нажмите, чтобы исправить' : _flavorText(c),
-                          style: TextStyle(color: c.flavors.isEmpty || c.brand.isEmpty ? AppColors.warning : AppColors.textMuted),
-                        ),
-                        if (canProfileLine(c.brand, line: c.line).isNotEmpty)
-                          Text(canProfileLine(c.brand, line: c.line), style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
-                        if (widget.onShelf.contains(c.id))
-                          Text('уже на полке — обновится, копии не будет', style: TextStyle(fontSize: 12, color: AppColors.success)),
-                      ]),
+                      subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              c.flavors.isEmpty ? 'вкус не узнан — нажмите, чтобы исправить' : _flavorText(c),
+                              style: TextStyle(
+                                  color:
+                                      c.flavors.isEmpty || c.brand.isEmpty ? AppColors.warning : AppColors.textMuted),
+                            ),
+                            if (canProfileLine(c.brand, line: c.line).isNotEmpty)
+                              Text(canProfileLine(c.brand, line: c.line),
+                                  style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                            if (widget.onShelf.contains(c.id))
+                              Text('уже на полке — обновится, копии не будет',
+                                  style: TextStyle(fontSize: 12, color: AppColors.success)),
+                          ]),
                       trailing: Checkbox(
                         value: _on.contains(c.id),
                         onChanged: (v) => setState(() => v == true ? _on.add(c.id) : _on.remove(c.id)),
@@ -544,7 +619,12 @@ class _ScanReviewState extends State<_ScanReview> {
             Padding(
               padding: const EdgeInsets.all(16),
               child: FilledButton(
-                onPressed: _on.isEmpty ? null : () => Navigator.pop(context, [for (final c in _cans) if (_on.contains(c.id)) c]),
+                onPressed: _on.isEmpty
+                    ? null
+                    : () => Navigator.pop(context, [
+                          for (final c in _cans)
+                            if (_on.contains(c.id)) c
+                        ]),
                 child: Text('Сохранить на полку (${_on.length})'),
               ),
             ),

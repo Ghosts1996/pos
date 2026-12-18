@@ -1576,6 +1576,17 @@ Z.barStudy = () => X.scr('Барная полка', `${X.chips(['Полка', '�
     `<div class="gx-card"${k ? ' data-tap="ans"' : ''} style="padding:12px 14px;margin-bottom:8px">${t}</div>`).join('')}
   <div class="gx-hide" data-mark="ans" style="font-size:12.5px">${N.ok('Верно. Подача: рокс, лёд крупным кубом.')}</div>`);
 
+// Касса: «Полка миксов» → «Обучение» мастера миксов.
+Z.mixStudy = () => X.scr('Полка миксов', `${X.chips(['Полка и подбор', 'Обучение'], 1)}
+  <div style="margin:2px 0 10px">${X.chips(['Основы', 'Забивка и жар', 'Миксы', 'Сервис', 'Экзамен'], 1)}</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+    ${['Пушистая', 'С отступом', 'Слоями', 'Секторами'].map((t, i) => X.card(`<div style="height:46px;border-radius:0 0 18px 18px;border:2px solid var(--gx-mu, #8a7f72);border-top:0;background:repeating-linear-gradient(90deg, ${['#C9A24A', '#B5653A', '#C9A24A', '#6E9E7A'][i]}55 0 6px, transparent 6px 9px);margin-top:${i === 1 ? 8 : 2}px"></div><b style="font-size:13px">${t}</b>`, 'margin:0')).join('')}
+  </div>
+  ${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:4px">Вопрос 4 из 10 · верно: 3</div><b style="font-size:15px">Горчит. Что сделать первым?</b>`)}
+  ${[['Снять уголь или сдвинуть угли к краю', 'ok'], ['Добавить уголь', ''], ['Прижать смесь в чаше', '']].map(([t, k]) =>
+    `<div class="gx-card"${k ? ' data-tap="ans"' : ''} style="padding:12px 14px;margin-bottom:8px">${t}</div>`).join('')}
+  <div class="gx-hide" data-mark="ans" style="font-size:12.5px">${N.ok('Верно. Горечь — это перегрев.')}</div>`);
+
 // Касса: депозит и долг гостя.
 Z.wallet = ({ dep = false } = {}) => X.scr('Депозит и долг', `<div style="font:600 26px/1.1 var(--serif, Georgia);margin:4px 0 2px">Юрий</div><div class="gx-mu" style="font-size:12.5px;margin-bottom:12px">+7 911 ···-·2-87</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
@@ -2731,6 +2742,13 @@ export const SCENES = {
       { screen: Z.bar(), cap: 'Меню ☰ → «Барная полка» → «Снять полку». Касса узнает бутылки — проверьте и сохраните. Закончилась — выключите переключатель.', acts: [{ wait: 400 }, { tap: 'photo', mark: 'photo' }, { wait: 1400 }] },
       { screen: Z.barCocktails(), cap: '«Коктейли» — что можно сделать прямо сейчас из того, что есть на полке. Пожелание гостя своими словами: «освежающее на джине».', acts: [{ type: 'wish', text: 'освежающее на джине' }, { tap: 'go', mark: 'res' }, { wait: 1800 }] },
       { screen: Z.barStudy(), cap: '«Обучение» — напитки, смешивание, бокалы и инструменты с рисунками, экзамен из 10 вопросов. Лучший результат сохраняется за сотрудником.', acts: [{ wait: 600 }, { tap: 'ans', mark: 'ans' }, { wait: 1600 }] },
+    ],
+  },
+  'mix-study': {
+    label: 'Обучение мастера миксов',
+    frames: [
+      { screen: Z.mixStudy(), cap: 'Меню ☰ → «Полка миксов» → «Обучение»: устройство, угли, схемы забивки, миксы, подача и безопасность.', acts: [{ wait: 1400 }] },
+      { screen: Z.mixStudy(), cap: '«Экзамен» — 10 вопросов с объяснением, сдан от 8 верных. Лучший результат сохраняется за сотрудником.', acts: [{ wait: 500 }, { tap: 'ans', mark: 'ans' }, { wait: 1600 }] },
     ],
   },
   wallet: {
