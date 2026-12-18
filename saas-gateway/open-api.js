@@ -393,7 +393,7 @@ function createOpenApi(deps) {
         db().collection(`tenants/${tid}/menuCategories`).get(),
         db().collection(`tenants/${tid}/menuItems`).get(),
       ]);
-      const categories = cats.docs.map((d) => ({ id: d.id, name: String(d.data().name || ""), order: num(d.data().order), kind: d.data().kind || null }))
+      const categories = cats.docs.map((d) => ({ id: d.id, name: String(d.data().name || ""), order: num(d.data().order), kind: d.data().kind || null, parentId: d.data().parentId || null }))
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, "ru"));
       return { data: { categories, items: items.docs.map((d) => menuItemOut(d.id, d.data())) } };
     },

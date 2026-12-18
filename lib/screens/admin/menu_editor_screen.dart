@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
 import '../../utils/sale_kind.dart';
+import '../../utils/menu_tree.dart';
 import '../../services/firestore_service.dart';
 import '../../services/storage_service.dart';
 import '../../utils/table_label.dart';
@@ -89,110 +90,12 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                 if (categories.isEmpty) {
                   return const Center(child: Text('Добавьте первую категорию (значок папки вверху)'));
                 }
+                final tree = MenuTree(categories);
                 return ListView(
-                  children: categories.map((cat) {
-                    final catItems = items.where((i) => i.categoryId == cat.id).toList();
-                    return ExpansionTile(
-                      leading: _EditableThumb(
-                        imageUrl: cat.imageUrl,
-                        uploading: _uploadingIds.contains(cat.id),
-                        icon: Icons.restaurant_menu,
-                        onTap: () => _pickAndUploadCategoryImage(cat),
-                      ),
-                      title: Text(cat.name),
-                      subtitle: Text('${catItems.length} ${pluralRu(catItems.length, 'позиция', 'позиции', 'позиций')}'
-                          ' · ${SaleKind.label(cat.effectiveKind)}${cat.kind.isEmpty ? ' (по названию)' : ''}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Что в категории — для процентов кальянщику и
-                          // бармену и для раздельной печати чеков.
-                          PopupMenuButton<String>(
-                            tooltip: 'Что в категории',
-                            icon: Icon(
-                              switch (cat.effectiveKind) {
-                                SaleKind.hookah => Icons.local_fire_department_outlined,
-                                SaleKind.bar => Icons.local_bar_outlined,
-                                SaleKind.service => Icons.room_service_outlined,
-                                _ => Icons.restaurant_outlined,
-                              },
-                              size: 20,
-                            ),
-                            onSelected: (k) => _fs.setCategoryKind(cat.id, k == 'auto' ? '' : k),
-                            itemBuilder: (_) => [
-                              const PopupMenuItem(enabled: false, child: Text('Что в категории')),
-                              for (final k in kSaasMode ? SaleKind.kinds : SaleKind.all)
-                                CheckedPopupMenuItem(
-                                    value: k, checked: cat.kind == k, child: Text(SaleKind.label(k))),
-                              CheckedPopupMenuItem(
-                                  value: 'auto', checked: cat.kind.isEmpty, child: const Text('По названию')),
-                            ],
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.edit_outlined, size: 20),
-                            tooltip: 'Переименовать',
-                            onPressed: () async {
-                              final name = await _promptText(
-                                  context, 'Переименовать категорию', 'Название',
-                                  initial: cat.name);
-                              if (name != null && name.isNotEmpty) {
-                                await _fs.renameCategory(cat.id, name);
-                              }
-                            },
-                          ),
-                          const Icon(Icons.expand_more),
-                        ],
-                      ),
-                      children: [
-                        ...catItems.map((item) => ListTile(
-                              leading: _EditableThumb(
-                                imageUrl: item.imageUrl,
-                                uploading: _uploadingIds.contains(item.id),
-                                icon: Icons.fastfood_outlined,
-                                onTap: () => _pickAndUploadItemImage(item, cat.name),
-                              ),
-                              title: Text(item.name),
-                              subtitle: Text(_buildItemSubtitle(item)),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Switch(
-                                    value: item.available,
-                                    onChanged: (v) => _fs.updateMenuItem(item.copyWith(available: v)),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline),
-                                    onPressed: () => _confirmDelete(
-                                      context,
-                                      title: 'Удалить позицию?',
-                                      message: '«${item.name}» будет удалена без возможности отмены.',
-                                      onConfirm: () => _fs.deleteMenuItem(item.id),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              onTap: () => _editItem(context, item, categoryId: cat.id),
-                            )),
-                        ListTile(
-                          leading: const Icon(Icons.add),
-                          title: const Text('Добавить позицию'),
-                          onTap: () => _editItem(context, null, categoryId: cat.id),
-                        ),
-                        ListTile(
-                          leading: Icon(Icons.delete_forever, color: AppColors.danger),
-                          title: Text('Удалить категорию', style: TextStyle(color: AppColors.danger)),
-                          onTap: () => _confirmDelete(
-                            context,
-                            title: 'Удалить категорию?',
-                            message: catItems.isEmpty
-                                ? 'Категория «${cat.name}» будет удалена.'
-                                : 'Категория «${cat.name}» и все её позиции (${catItems.length} шт.) будут удалены без возможности отмены.',
-                            onConfirm: () => _fs.deleteCategoryCascade(cat.id),
-                          ),
-                        ),
-                      ],
-                    );
-                  }).toList(),
+                  padding: const EdgeInsets.only(bottom: 24),
+                  children: [
+                    for (final cat in tree.tops) _categoryTile(context, cat, tree, items),
+                  ],
                 );
               },
             );
@@ -200,6 +103,183 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         ),
       ),
     );
+  }
+
+  /// Раздел меню или его подкатегория: позиции, подкатегории (у раздела),
+  /// «Добавить позицию», «Добавить подкатегорию», перенос и удаление.
+  Widget _categoryTile(BuildContext context, MenuCategory cat, MenuTree tree, List<MenuItem> items) {
+    final sub = !tree.isTop(cat);
+    final kids = sub ? const <MenuCategory>[] : tree.childrenOf(cat.id);
+    final catItems = items.where((i) => i.categoryId == cat.id).toList();
+    final total = items.where((i) => tree.familyIds(cat.id).contains(i.categoryId)).length;
+    final tile = ExpansionTile(
+      key: PageStorageKey('menu-cat-${cat.id}'),
+      leading: _EditableThumb(
+        imageUrl: cat.imageUrl,
+        uploading: _uploadingIds.contains(cat.id),
+        icon: sub ? Icons.subdirectory_arrow_right : Icons.restaurant_menu,
+        onTap: () => _pickAndUploadCategoryImage(cat),
+      ),
+      title: Text(cat.name, style: sub ? null : const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text([
+        '$total ${pluralRu(total, 'позиция', 'позиции', 'позиций')}',
+        if (kids.isNotEmpty) '${kids.length} ${pluralRu(kids.length, 'подкатегория', 'подкатегории', 'подкатегорий')}',
+        if (!sub) '${SaleKind.label(cat.effectiveKind)}${cat.kind.isEmpty ? ' (по названию)' : ''}',
+      ].join(' · ')),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Что в категории — для процентов и раздельной печати чеков.
+          // У подкатегории вид — как у раздела.
+          if (!sub)
+            PopupMenuButton<String>(
+              tooltip: 'Что в категории',
+              icon: Icon(
+                switch (cat.effectiveKind) {
+                  SaleKind.hookah => Icons.local_fire_department_outlined,
+                  SaleKind.bar => Icons.local_bar_outlined,
+                  SaleKind.service => Icons.room_service_outlined,
+                  _ => Icons.restaurant_outlined,
+                },
+                size: 20,
+              ),
+              onSelected: (k) => _fs.setCategoryKind(cat.id, k == 'auto' ? '' : k),
+              itemBuilder: (_) => [
+                const PopupMenuItem(enabled: false, child: Text('Что в категории')),
+                for (final k in kSaasMode ? SaleKind.kinds : SaleKind.all)
+                  CheckedPopupMenuItem(value: k, checked: cat.kind == k, child: Text(SaleKind.label(k))),
+                CheckedPopupMenuItem(value: 'auto', checked: cat.kind.isEmpty, child: const Text('По названию')),
+              ],
+            ),
+          PopupMenuButton<String>(
+            key: Key('menu-cat-more-${cat.id}'),
+            tooltip: 'Ещё',
+            icon: const Icon(Icons.more_vert, size: 20),
+            onSelected: (a) => _categoryAction(context, a, cat, tree, total),
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'rename', child: Text('Переименовать')),
+              if (!sub) const PopupMenuItem(value: 'addSub', child: Text('Добавить подкатегорию')),
+              if (kids.isEmpty) PopupMenuItem(value: 'move', child: Text(sub ? 'Перенести в другой раздел' : 'Вложить в раздел')),
+              if (sub) const PopupMenuItem(value: 'top', child: Text('Сделать отдельным разделом')),
+              PopupMenuItem(
+                value: 'delete',
+                child: Text(sub ? 'Удалить подкатегорию' : 'Удалить категорию', style: TextStyle(color: AppColors.danger)),
+              ),
+            ],
+          ),
+          const Icon(Icons.expand_more),
+        ],
+      ),
+      childrenPadding: sub ? const EdgeInsets.only(left: 12) : EdgeInsets.zero,
+      children: [
+        ...catItems.map((item) => ListTile(
+              leading: _EditableThumb(
+                imageUrl: item.imageUrl,
+                uploading: _uploadingIds.contains(item.id),
+                icon: Icons.fastfood_outlined,
+                onTap: () => _pickAndUploadItemImage(item, cat.name),
+              ),
+              title: Text(item.name),
+              subtitle: Text(_buildItemSubtitle(item)),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Switch(
+                    value: item.available,
+                    onChanged: (v) => _fs.updateMenuItem(item.copyWith(available: v)),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => _confirmDelete(
+                      context,
+                      title: 'Удалить позицию?',
+                      message: '«${item.name}» будет удалена без возможности отмены.',
+                      onConfirm: () => _fs.deleteMenuItem(item.id),
+                    ),
+                  ),
+                ],
+              ),
+              onTap: () => _editItem(context, item, categoryId: cat.id),
+            )),
+        ListTile(
+          key: Key('menu-add-item-${cat.id}'),
+          leading: const Icon(Icons.add),
+          title: Text(kids.isEmpty ? 'Добавить позицию' : 'Добавить позицию в «${cat.name}»'),
+          onTap: () => _editItem(context, null, categoryId: cat.id),
+        ),
+        for (final k in kids)
+          Padding(
+            padding: const EdgeInsets.only(left: 12),
+            child: Container(
+              decoration: BoxDecoration(border: Border(left: BorderSide(color: AppColors.brass.withValues(alpha: .5), width: 2))),
+              child: _categoryTile(context, k, tree, items),
+            ),
+          ),
+        if (!sub)
+          ListTile(
+            key: Key('menu-add-sub-${cat.id}'),
+            leading: const Icon(Icons.create_new_folder_outlined),
+            title: const Text('Добавить подкатегорию'),
+            subtitle: const Text('Например, «Пиво» → «Светлое», «Тёмное», «Безалкогольное»'),
+            onTap: () => _categoryAction(context, 'addSub', cat, tree, total),
+          ),
+      ],
+    );
+    return tile;
+  }
+
+  Future<void> _categoryAction(BuildContext context, String a, MenuCategory cat, MenuTree tree, int total) async {
+    final sub = !tree.isTop(cat);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      switch (a) {
+        case 'rename':
+          final name = await _promptText(context, sub ? 'Переименовать подкатегорию' : 'Переименовать категорию', 'Название',
+              initial: cat.name);
+          if (name != null && name.isNotEmpty) await _fs.renameCategory(cat.id, name);
+        case 'addSub':
+          final name = await _promptText(context, 'Подкатегория в «${cat.name}»', 'Название');
+          if (name != null && name.isNotEmpty) await _fs.addCategory(name, parentId: cat.id);
+        case 'top':
+          await _fs.setCategoryParent(cat.id, '');
+          messenger.showSnackBar(SnackBar(content: Text('«${cat.name}» — теперь отдельный раздел')));
+        case 'move':
+          final targets = [for (final t in tree.tops) if (t.id != cat.id && t.id != cat.parentId) t];
+          if (targets.isEmpty) {
+            messenger.showSnackBar(const SnackBar(content: Text('Нет другого раздела — сначала создайте его.')));
+            return;
+          }
+          final to = await showDialog<MenuCategory>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: Text('Куда перенести «${cat.name}»?'),
+              children: [
+                for (final t in targets)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, t),
+                    child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text(t.name)),
+                  ),
+              ],
+            ),
+          );
+          if (to == null) return;
+          await _fs.setCategoryParent(cat.id, to.id);
+          messenger.showSnackBar(SnackBar(content: Text('«${cat.name}» — подкатегория раздела «${to.name}»')));
+        case 'delete':
+          if (!context.mounted) return;
+          final kids = tree.childrenOf(cat.id);
+          await _confirmDelete(
+            context,
+            title: sub ? 'Удалить подкатегорию?' : 'Удалить категорию?',
+            message: total == 0 && kids.isEmpty
+                ? '«${cat.name}» будет удалена.'
+                : '«${cat.name}»${kids.isEmpty ? '' : ', её подкатегории (${kids.length})'} и все позиции ($total шт.) будут удалены без возможности отмены.',
+            onConfirm: () => _fs.deleteCategoryCascade(cat.id),
+          );
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(humanError(e))));
+    }
   }
 
   String _buildItemSubtitle(MenuItem item) => [_buildItemSubtitleBase(item), _costLine(item)].where((s) => s.isNotEmpty).join(' · ');

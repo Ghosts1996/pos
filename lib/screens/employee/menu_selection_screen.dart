@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../utils/menu_tree.dart';
 import '../../services/staff_perms.dart';
 import 'package:flutter/services.dart';
 import '../../models/fiscal_receipt.dart';
@@ -232,7 +233,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     }
   }
 
-  void _openCategory(MenuCategory category, List<MenuItem> items) {
+  void _openCategory(MenuCategory category, List<MenuItem> items, {List<MenuCategory> subs = const []}) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => _CategoryItemsScreen(
         session: widget.session,
@@ -240,6 +241,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
         employeeName: widget.employeeName,
         category: category,
         items: items,
+        subs: subs,
         onAdd: _add,
       ),
     ));
@@ -318,6 +320,8 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
                 return _SearchResultsList(items: found, onAdd: _add);
               }
 
+              final tree = MenuTree(categories);
+              final tops = tree.tops;
               return GridView.builder(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
                 // Ширина плитки, а не число колонок: на телефоне так же 3
@@ -329,14 +333,21 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
                   mainAxisSpacing: 10,
                   childAspectRatio: 0.82,
                 ),
-                itemCount: categories.length,
+                itemCount: tops.length,
                 itemBuilder: (context, index) {
-                  final cat = categories[index];
-                  final catItems = allAvailable.where((i) => i.categoryId == cat.id).toList();
+                  final cat = tops[index];
+                  // Раздел с подкатегориями: на плитке — все позиции,
+                  // внутри — строка подкатегорий.
+                  final family = tree.familyIds(cat.id);
+                  final catItems = allAvailable.where((i) => family.contains(i.categoryId)).toList();
+                  final subs = [
+                    for (final c in tree.childrenOf(cat.id))
+                      if (catItems.any((i) => i.categoryId == c.id)) c,
+                  ];
                   return _CategoryTile(
                     category: cat,
                     itemCount: catItems.length,
-                    onTap: catItems.isEmpty ? null : () => _openCategory(cat, catItems),
+                    onTap: catItems.isEmpty ? null : () => _openCategory(cat, catItems, subs: subs),
                   );
                 },
               );
@@ -443,10 +454,15 @@ class _CategoryTile extends StatelessWidget {
 
 /// Экран блюд одной категории: сетка карточек с фото, ценой и степпером
 /// количества (+/-), который живьём отражает то, что уже добавлено в счёт.
-class _CategoryItemsScreen extends StatelessWidget {
+class _CategoryItemsScreen extends StatefulWidget {
   final SessionModel session;
   final MenuCategory category;
+
+  /// Позиции раздела и всех его подкатегорий.
   final List<MenuItem> items;
+
+  /// Подкатегории раздела (с позициями): строка фильтров над сеткой.
+  final List<MenuCategory> subs;
   final ValueChanged<MenuItem> onAdd;
   final String employeeId;
   final String employeeName;
@@ -457,14 +473,54 @@ class _CategoryItemsScreen extends StatelessWidget {
     this.employeeName = '',
     required this.category,
     required this.items,
+    this.subs = const [],
     required this.onAdd,
   });
+
+  @override
+  State<_CategoryItemsScreen> createState() => _CategoryItemsScreenState();
+}
+
+class _CategoryItemsScreenState extends State<_CategoryItemsScreen> {
+  /// Выбранная подкатегория; пусто — «Все».
+  String _sub = '';
+
+  SessionModel get session => widget.session;
+  MenuCategory get category => widget.category;
+  ValueChanged<MenuItem> get onAdd => widget.onAdd;
+  String get employeeId => widget.employeeId;
+  String get employeeName => widget.employeeName;
+  List<MenuItem> get items => _sub.isEmpty ? widget.items : widget.items.where((i) => i.categoryId == _sub).toList();
+
+  Widget _subChips() => SizedBox(
+        height: 52,
+        child: ListView(
+          key: const Key('menu-sub-chips'),
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          children: [
+            for (final c in [null, ...widget.subs])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  key: Key('menu-sub-${c?.id ?? 'all'}'),
+                  label: Text(c == null ? 'Все' : c.name),
+                  selected: _sub == (c?.id ?? ''),
+                  onSelected: (_) => setState(() => _sub = c?.id ?? ''),
+                ),
+              ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
     final fs = FirestoreService();
     return Scaffold(
-      appBar: AppBar(title: Text(category.name)),
+      appBar: AppBar(
+        title: Text(category.name),
+        bottom: widget.subs.isEmpty ? null : PreferredSize(preferredSize: const Size.fromHeight(52), child: _subChips()),
+      ),
       body: StreamBuilder<SessionModel?>(
         stream: fs.sessionStream(session.id),
         builder: (context, snap) {

@@ -1,4 +1,5 @@
 "use strict";
+const { fullCategoryName } = require("./menu-tree");
 // Заказы Яндекс Еды и Купера — сразу в кассу.
 //
 // Кабинет · «Настройки» → «Яндекс Еда и Купер» (владелец, админ) выдаёт:
@@ -59,7 +60,7 @@ function yandexComposition(cats, items) {
   const used = new Set(items.map((m) => m.categoryId || "other"));
   return {
     categories: [
-      ...cats.filter((c) => used.has(c.id)).map((c, i) => ({ id: c.id, name: String(c.name || "Меню"), sortOrder: Number(c.order) || i })),
+      ...cats.filter((c) => used.has(c.id)).map((c, i) => ({ id: c.id, name: fullCategoryName(c, cats) || "Меню", sortOrder: Number(c.order) || i })),
       ...(used.has("other") ? [{ id: "other", name: "Меню", sortOrder: 999 }] : []),
     ],
     items: items.map((m, i) => ({

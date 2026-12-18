@@ -1677,6 +1677,8 @@ function screenMenu() {
   // Как в кассе: null — плитки категорий, id — открытая категория,
   // '__tobacco' — перечень табака.
   let activeCat = null;
+  // Подкатегория внутри открытого раздела; '' — «Все».
+  let activeSub = '';
   let search = '';
 
   const draw = () => {
@@ -1703,12 +1705,20 @@ function screenMenu() {
     const canTakeAway = (i) => deliveryOn() && !remoteSaleBanned(i, cats.find((c) => c.id === i.categoryId) || '');
 
     // Категории в порядке справочника; позиции без категории — «Прочее».
+    // Подкатегории («Пиво» → «Светлое») — внутри своего раздела: на плитке
+    // все позиции, на странице раздела — строка подкатегорий. Подкатегория
+    // без живого раздела — обычный раздел.
     const sections = [];
     const known = new Set();
-    cats.forEach((c) => {
-      known.add(c.id);
-      const list = regular.filter((i) => i.categoryId === c.id);
-      if (list.length) sections.push({ id: c.id, name: c.name || '', imageUrl: c.imageUrl || '', items: list });
+    const byId = new Map(cats.map((c) => [c.id, c]));
+    const isTop = (c) => !c.parentId || !byId.has(c.parentId) || byId.get(c.parentId).parentId || c.parentId === c.id;
+    cats.filter(isTop).forEach((c) => {
+      const kids = cats.filter((k) => k.parentId === c.id && !isTop(k));
+      const family = new Set([c.id, ...kids.map((k) => k.id)]);
+      family.forEach((id) => known.add(id));
+      const list = regular.filter((i) => family.has(i.categoryId));
+      const subs = kids.filter((k) => list.some((i) => i.categoryId === k.id)).map((k) => ({ id: k.id, name: k.name || '' }));
+      if (list.length) sections.push({ id: c.id, name: c.name || '', imageUrl: c.imageUrl || '', items: list, subs });
     });
     const rest = regular.filter((i) => !known.has(i.categoryId));
     if (rest.length) sections.push({ id: '__other', name: 'Прочее', imageUrl: '', items: rest });
@@ -1777,7 +1787,11 @@ function screenMenu() {
       body = backBar('Табак и кальяны') + tobaccoBlock(tobaccoItems);
     } else if (activeCat) {
       const s = sections.find((x) => x.id === activeCat);
-      body = `${backBar(trMenu(s.name))}<div class="mgrid">${s.items.map(itemCard).join('')}</div>`;
+      if (activeSub && !s.subs.some((x) => x.id === activeSub)) activeSub = '';
+      const shown = activeSub ? s.items.filter((i) => i.categoryId === activeSub) : s.items;
+      const subBar = s.subs.length ? `<div class="msubs" role="tablist">${[{ id: '', name: 'Все' }, ...s.subs].map((x) =>
+        `<button class="msub${activeSub === x.id ? ' on' : ''}" data-sub="${esc(x.id)}" role="tab" aria-selected="${activeSub === x.id}">${esc(x.id ? trMenu(x.name) : 'Все')}</button>`).join('')}</div>` : '';
+      body = `${backBar(trMenu(s.name))}${subBar}<div class="mgrid">${shown.map(itemCard).join('')}</div>`;
     } else {
       const hits = regular.filter(isHit).sort((a, b) => Number(a.popularRank) - Number(b.popularRank));
       body = `
@@ -1820,7 +1834,10 @@ function screenMenu() {
       again.setSelectionRange(again.value.length, again.value.length);
     };
     box.querySelectorAll('[data-cat]').forEach((el) => {
-      el.onclick = () => { activeCat = el.dataset.cat; draw(); window.scrollTo(0, 0); };
+      el.onclick = () => { activeCat = el.dataset.cat; activeSub = ''; draw(); window.scrollTo(0, 0); };
+    });
+    box.querySelectorAll('[data-sub]').forEach((el) => {
+      el.onclick = () => { activeSub = el.dataset.sub; draw(); };
     });
     bindLangButtons(box, draw);
     probeMenuLang(draw);

@@ -19,13 +19,20 @@ class MenuCategory {
   /// и раздельная печать чеков.
   final String kind;
 
+  /// Подкатегория: id раздела, в который она вложена («Пиво» → «Светлое»).
+  /// Пусто — раздел верхнего уровня. Вложенность — один уровень.
+  final String parentId;
+
   MenuCategory({
     required this.id,
     required this.name,
     this.order = 0,
     this.imageUrl = '',
     this.kind = '',
+    this.parentId = '',
   });
+
+  bool get isSub => parentId.isNotEmpty;
 
   /// Вид категории: выбранный владельцем или угаданный по названию.
   String get effectiveKind => kind.isNotEmpty ? kind : SaleKind.inferFromCategoryName(name);
@@ -38,6 +45,7 @@ class MenuCategory {
       order: (data['order'] as num?)?.toInt() ?? 0,
       imageUrl: data['imageUrl'] ?? '',
       kind: SaleKind.normalize(data['kind'] as String?),
+      parentId: data['parentId'] as String? ?? '',
     );
   }
 
@@ -47,16 +55,19 @@ class MenuCategory {
         order: (map['order'] as num?)?.toInt() ?? 0,
         imageUrl: map['imageUrl'] as String? ?? '',
         kind: SaleKind.normalize(map['kind'] as String?),
+        parentId: map['parentId'] as String? ?? '',
       );
 
-  Map<String, dynamic> toMap() => {'name': name, 'order': order, 'imageUrl': imageUrl, 'kind': kind};
+  Map<String, dynamic> toMap() =>
+      {'name': name, 'order': order, 'imageUrl': imageUrl, 'kind': kind, if (parentId.isNotEmpty) 'parentId': parentId};
 
-  MenuCategory copyWith({String? name, int? order, String? imageUrl, String? kind}) => MenuCategory(
+  MenuCategory copyWith({String? name, int? order, String? imageUrl, String? kind, String? parentId}) => MenuCategory(
         id: id,
         name: name ?? this.name,
         order: order ?? this.order,
         imageUrl: imageUrl ?? this.imageUrl,
         kind: kind ?? this.kind,
+        parentId: parentId ?? this.parentId,
       );
 }
 

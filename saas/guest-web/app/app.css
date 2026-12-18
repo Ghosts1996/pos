@@ -688,3 +688,10 @@ a.order-link .ic-wrap .i { width: 28px; height: 28px; }
 @keyframes lang-pulse { 50% { opacity: .35; } }
 .lang-note { margin: 12px 2px 0; }
 html.lang-rtl .lang-sheet, html.lang-rtl .lang-foot { direction: rtl; }
+
+/* Подкатегории раздела меню («Пиво» → «Светлое»): строка пилюль, листается вбок. */
+.msubs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 12px; margin: 0 0 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.msubs::-webkit-scrollbar { display: none; }
+.msub { flex: 0 0 auto; min-height: 44px; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
+.msub.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #fff); font-weight: 600; }

@@ -6,6 +6,15 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const http = require("http");
+const assertTree = require("assert");
+// Подкатегории меню: в плоских списках (киоск, агрегаторы) — «Раздел · Подкатегория».
+{
+  const { fullCategoryName } = require("./menu-tree");
+  const cats = [{ id: "beer", name: "Пиво" }, { id: "light", name: "Светлое", parentId: "beer" }, { id: "lost", name: "Тёмное", parentId: "gone" }];
+  assertTree.equal(fullCategoryName(cats[1], cats), "Пиво · Светлое");
+  assertTree.equal(fullCategoryName(cats[0], cats), "Пиво");
+  assertTree.equal(fullCategoryName(cats[2], cats), "Тёмное", "раздела нет — просто название");
+}
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kiosk-"));
 const PORT = 8090;
 Object.assign(process.env, {
