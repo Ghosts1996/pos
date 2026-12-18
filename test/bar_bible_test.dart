@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/screens/employee/bar_shelf_screen.dart';
 import 'package:hookah_pos/services/bar/bar_bible.dart';
+import 'package:hookah_pos/services/bar/bar_photos.dart';
 import 'package:hookah_pos/services/bar/bar_shelf.dart';
 import 'package:hookah_pos/services/bar/cocktails.dart';
 import 'package:hookah_pos/widgets/bar_atlas.dart';
@@ -33,6 +34,17 @@ void main() {
     test('у каждого бокала (кроме снифтера — его не мешают) есть коктейль из справочника', () {
       for (final g in kGlassAtlas.where((g) => g.glass != BarGlass.snifter)) {
         expect(kCocktails.any((c) => c.glass == g.glass), isTrue, reason: g.glass.label);
+      }
+    });
+
+    test('фото атласа: файлы на месте, автор и лицензия указаны', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec.contains('- assets/bar/'), isTrue);
+      for (final p in [...kGlassPhotos.values, ...kToolPhotos.values]) {
+        expect(File(p.asset).existsSync(), isTrue, reason: p.asset);
+        expect(File(p.asset).lengthSync(), lessThan(60 * 1024), reason: 'лёгкое фото: ${p.asset}');
+        expect(p.author, isNotEmpty);
+        expect(p.license, isNotEmpty);
       }
     });
 
@@ -166,6 +178,7 @@ void main() {
         await t.pumpAndSettle();
         for (var i = 0; i < 10; i++) {
           expect(find.byKey(const Key('bar-exam-q')), findsOneWidget);
+          await t.scrollUntilVisible(find.byKey(const Key('bar-exam-opt-0')), 150, scrollable: list('bar-exam'));
           await t.tap(find.byKey(const Key('bar-exam-opt-0')));
           await t.pumpAndSettle();
           await t.scrollUntilVisible(find.byKey(const Key('bar-exam-why')), 200, scrollable: list('bar-exam'));

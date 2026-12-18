@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/bar/bar_bible.dart';
+import '../../services/bar/bar_photos.dart';
 import '../../services/bar/bar_shelf.dart';
 import '../../services/bar/cocktail_engine.dart';
 import '../../services/bar/cocktails.dart';
@@ -53,34 +54,39 @@ class _BarTrainingTabState extends State<BarTrainingTab> with AutomaticKeepAlive
   Widget build(BuildContext context) {
     super.build(context);
     final have = CocktailEngine.haveFrom([for (final i in widget.shelf) (kind: i.kind, inStock: i.inStock)]);
-    return Column(children: [
-      SingleChildScrollView(
-        key: const Key('bar-study-parts'),
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-        child: Row(children: [
-          for (final p in BarStudy.values)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: ChoiceChip(
-                key: Key('bar-study-${p.name}'),
-                label: Text(p.label),
-                selected: _part == p,
-                onSelected: (_) => setState(() => _part = p),
+    return DefaultTextStyle.merge(
+      style: TextStyle(color: AppColors.textPrimary),
+      child: Column(children: [
+        SingleChildScrollView(
+          key: const Key('bar-study-parts'),
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Row(children: [
+            for (final p in BarStudy.values)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  key: Key('bar-study-${p.name}'),
+                  label: Text(p.label),
+                  selected: _part == p,
+                  onSelected: (_) => setState(() => _part = p),
+                ),
               ),
-            ),
-        ]),
-      ),
-      Expanded(
-        child: switch (_part) {
-          BarStudy.drinks => const _Chapters(key: Key('bar-list-drinks'), chapters: kBarEncyclopedia, intro: _drinksIntro),
-          BarStudy.mixing => _Chapters(key: const Key('bar-list-mixing'), chapters: [..._methodsChapter(), ...kBarMixology], intro: _mixIntro),
-          BarStudy.glasses => _Glasses(have: have),
-          BarStudy.tools => const _Tools(),
-          BarStudy.exam => _Exam(employeeId: widget.employeeId, employeeName: widget.employeeName),
-        },
-      ),
-    ]);
+          ]),
+        ),
+        Expanded(
+          child: switch (_part) {
+            BarStudy.drinks =>
+              const _Chapters(key: Key('bar-list-drinks'), chapters: kBarEncyclopedia, intro: _drinksIntro),
+            BarStudy.mixing => _Chapters(
+                key: const Key('bar-list-mixing'), chapters: [..._methodsChapter(), ...kBarMixology], intro: _mixIntro),
+            BarStudy.glasses => _Glasses(have: have),
+            BarStudy.tools => const _Tools(),
+            BarStudy.exam => _Exam(employeeId: widget.employeeId, employeeName: widget.employeeName),
+          },
+        ),
+      ]),
+    );
   }
 
   static const _drinksIntro = 'Что за напиток, из чего, как подают и что с ним смешивают. Без марок — виды и стили.';
@@ -164,7 +170,8 @@ class _Glasses extends StatelessWidget {
       key: const Key('bar-list-glasses'),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
-        Text('Какой бокал для чего. Нажмите на коктейль — откроется рецепт.', style: TextStyle(color: AppColors.textMuted)),
+        Text('Какой бокал для чего. Нажмите на коктейль — откроется рецепт.',
+            style: TextStyle(color: AppColors.textMuted)),
         const SizedBox(height: 10),
         for (final g in kGlassAtlas) _GlassCard(info: g, have: have),
       ],
@@ -191,15 +198,10 @@ class _GlassCard extends StatelessWidget {
           border: Border.all(color: AppColors.border),
         ),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            width: 76,
-            height: 76,
-            decoration: BoxDecoration(
-              color: AppColors.brass.withValues(alpha: .08),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            alignment: Alignment.center,
-            child: GlassPicture(glass: info.glass, size: 64, color: AppColors.brass),
+          _AtlasTile(
+            photo: kGlassPhotos[info.glass],
+            tint: AppColors.brass,
+            drawing: GlassPicture(glass: info.glass, size: 76, color: AppColors.brass),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -224,12 +226,57 @@ class _GlassCard extends StatelessWidget {
                     ),
                 ]),
               ],
+              if (kGlassPhotos[info.glass] case final ph?) _Credit(ph),
             ]),
           ),
         ]),
       ),
     );
   }
+}
+
+/// Квадрат атласа: фото (если есть свободный снимок) или рисунок.
+class _AtlasTile extends StatelessWidget {
+  final BarPhoto? photo;
+  final Color tint;
+  final Widget drawing;
+  const _AtlasTile({required this.photo, required this.tint, required this.drawing});
+
+  @override
+  Widget build(BuildContext context) {
+    const side = 104.0;
+    final ph = photo;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: side,
+        height: side,
+        color: ph == null ? tint.withValues(alpha: .08) : Colors.white,
+        alignment: Alignment.center,
+        child: ph == null
+            ? drawing
+            : Image.asset(
+                ph.asset,
+                width: side,
+                height: side,
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
+                cacheWidth: 320,
+                errorBuilder: (_, e, s) => drawing,
+              ),
+      ),
+    );
+  }
+}
+
+class _Credit extends StatelessWidget {
+  final BarPhoto photo;
+  const _Credit(this.photo);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(photo.credit, style: TextStyle(color: AppColors.textMuted, fontSize: 10.5)),
+      );
 }
 
 // ═════════════════════════════════════════════════════════════════════
@@ -256,15 +303,10 @@ class _Tools extends StatelessWidget {
                 border: Border.all(color: AppColors.border),
               ),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: .07),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  alignment: Alignment.center,
-                  child: ToolPicture(tool: t.tool, size: 54, color: AppColors.primary),
+                _AtlasTile(
+                  photo: kToolPhotos[t.tool],
+                  tint: AppColors.primary,
+                  drawing: ToolPicture(tool: t.tool, size: 76, color: AppColors.primary),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -272,6 +314,7 @@ class _Tools extends StatelessWidget {
                     Text(t.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                     const SizedBox(height: 4),
                     Text(t.use, style: const TextStyle(fontSize: 13, height: 1.35)),
+                    if (kToolPhotos[t.tool] case final ph?) _Credit(ph),
                   ]),
                 ),
               ]),
@@ -433,7 +476,8 @@ class _ExamState extends State<_Exam> {
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
         color: bg ?? AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: border, width: 1.4)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12), side: BorderSide(color: border, width: 1.4)),
         child: InkWell(
           key: Key('bar-exam-opt-$k'),
           borderRadius: BorderRadius.circular(12),
@@ -479,7 +523,8 @@ class _ExamState extends State<_Exam> {
                   r.passed
                       ? 'Экзамен сдан. Лучший результат: ${r.best} из ${r.total}, попыток: ${r.attempts}.'
                       : 'Лучший результат: ${r.best} из ${r.total}, попыток: ${r.attempts}. Нужно ${BarExam.passMark(r.total)}.',
-                  style: TextStyle(color: r.passed ? AppColors.success : AppColors.textMuted, fontWeight: FontWeight.w600),
+                  style:
+                      TextStyle(color: r.passed ? AppColors.success : AppColors.textMuted, fontWeight: FontWeight.w600),
                 ),
               );
             },
@@ -501,15 +546,19 @@ class _ExamState extends State<_Exam> {
       key: const Key('bar-exam-done'),
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 32),
       children: [
-        Icon(pass ? Icons.emoji_events_outlined : Icons.menu_book_outlined, size: 56, color: pass ? AppColors.brass : AppColors.textMuted),
+        Icon(pass ? Icons.emoji_events_outlined : Icons.menu_book_outlined,
+            size: 56, color: pass ? AppColors.brass : AppColors.textMuted),
         const SizedBox(height: 10),
         Text('$_right из $total', textAlign: TextAlign.center, style: AppFonts.display(40)),
         const SizedBox(height: 6),
         Text(
-          pass ? 'Экзамен сдан!' : 'Пока не сдан — нужно ${BarExam.passMark(total)} верных. Перечитайте разделы и попробуйте снова.',
+          pass
+              ? 'Экзамен сдан!'
+              : 'Пока не сдан — нужно ${BarExam.passMark(total)} верных. Перечитайте разделы и попробуйте снова.',
           key: const Key('bar-exam-verdict'),
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: pass ? AppColors.success : AppColors.textPrimary),
+          style: TextStyle(
+              fontSize: 16, fontWeight: FontWeight.w600, color: pass ? AppColors.success : AppColors.textPrimary),
         ),
         if (_saveError != null) ...[
           const SizedBox(height: 10),
