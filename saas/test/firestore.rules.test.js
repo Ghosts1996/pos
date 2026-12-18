@@ -551,6 +551,15 @@ describe("Ролевая модель внутри одного заведени
     await assertFails(getDoc(doc(guestDb, "tenants/tenantA/aiKnowledge/m1")));
   });
 
+  it("барная полка (barShelf): пишет и читает только персонал своего заведения", async () => {
+    const empDb = ctxFor("empA");
+    await assertSucceeds(setDoc(doc(empDb, "tenants/tenantA/barShelf/b1"), { name: "Beefeater", kind: "gin", inStock: true }));
+    await assertSucceeds(getDoc(doc(empDb, "tenants/tenantA/barShelf/b1")));
+    await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/barShelf/b1")));
+    await assertFails(setDoc(doc(ctxFor("guestA"), "tenants/tenantA/barShelf/b2"), { name: "x" }));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/barShelf/b1")));
+  });
+
   it("процент за обслуживание (settings/serviceCharge) читает гость своего заведения, пишет только сотрудник", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(ctx.firestore().doc("tenants/tenantA/settings/serviceCharge"), { enabled: true, percent: 10 });

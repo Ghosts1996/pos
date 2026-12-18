@@ -135,7 +135,7 @@ async function main() {
   await set(`tenantMembers/tenA_${emp.uid}`, { tenantId: "tenA", userId: emp.uid, role: "employee", status: "active" });
   const STAFF_OK = {
     "/onlinePayCheck": null, "/chainPoints": null, "/chainPointJoin": null, "/invoiceImportAi": ["start"],
-    "/tobaccoShelf": ["catalog", "scanStart", "learn", "scanResult"], "/antifraud": ["cameras"],
+    "/tobaccoShelf": ["catalog", "scanStart", "learn", "scanResult"], "/barShelf": ["", "scanStart"], "/antifraud": ["cameras"],
     "/vision": ["", "get", "test", "testEvent"], "/chainOps": ["", "stock", "points"],
   };
   const extra = [];

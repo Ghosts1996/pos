@@ -37,6 +37,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
   bool _referralEnabled = true;
   bool _kegs = false;
   bool _tobaccoShelf = true;
+  bool _barShelf = true;
   // Депозиты и долги гостей (settings/wallet) — отдельные выключатели.
   bool _deposits = false;
   bool _debts = false;
@@ -111,6 +112,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
     _referralEnabled = p.referralEnabled;
     _kegs = p.showKegs;
     _tobaccoShelf = p.tobaccoShelfEnabled ?? true;
+    _barShelf = p.showBarShelf;
     _refInviter.text = p.referralInviterBonus.toStringAsFixed(0);
     _refInvitee.text = p.referralInviteeBonus.toStringAsFixed(0);
     _guestSbpPay = p.guestSbpPay;
@@ -193,6 +195,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       referralEnabled: _referralEnabled,
       kegsEnabled: kSaasMode ? _kegs : null,
       tobaccoShelfEnabled: kSaasMode ? _tobaccoShelf : null,
+      barShelfEnabled: kSaasMode ? _barShelf : null,
       referralInviterBonus: _bonusField(_refInviter, _profile.referralInviterBonus),
       referralInviteeBonus: _bonusField(_refInvitee, _profile.referralInviteeBonus),
       guestSbpPay: _guestSbpPay,
@@ -299,6 +302,19 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 subtitle: Text(
                   'Раздел в меню персонала: банки на полке по фото и подбор миксов из того, что есть. '
                   'Выключите — раздела не будет в меню кассы.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+            if (kSaasMode)
+              SwitchListTile(
+                key: const Key('bar-shelf-enabled'),
+                contentPadding: EdgeInsets.zero,
+                value: _barShelf,
+                onChanged: (v) => setState(() => _barShelf = v),
+                title: const Text('Барная полка'),
+                subtitle: Text(
+                  'Раздел в меню персонала: бутылки на полке по фото, коктейли из того, что есть, '
+                  'вино к блюду и «Библия бармена». Без бара — выключите.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),
