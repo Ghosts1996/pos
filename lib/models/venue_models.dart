@@ -76,6 +76,9 @@ class VenueProfile {
   /// кеги показываем бару, табак — заведению с кальянами.
   final bool? kegsEnabled;
   final bool? tobaccoShelfEnabled;
+  /// «Барная полка» (бутылки, коктейли, вино к блюду, «Библия бармена»):
+  /// null — по умолчанию включена.
+  final bool? barShelfEnabled;
 
   /// Кроме конкретного сотрудника, гостю доступен вариант «Всей смене» —
   /// сумма делится поровну между теми, кто был на смене в этот момент.
@@ -172,6 +175,7 @@ class VenueProfile {
     this.referralInviteeBonus = 200,
     this.kegsEnabled,
     this.tobaccoShelfEnabled,
+    this.barShelfEnabled,
     this.guestSbpPay = false,
     this.onlinePay = '',
     this.deliveryEnabled = false,
@@ -215,6 +219,7 @@ class VenueProfile {
       referralInviteeBonus: _bonusOr(data['referralInviteeBonus'], 200),
       kegsEnabled: data['kegsEnabled'] is bool ? data['kegsEnabled'] as bool : null,
       tobaccoShelfEnabled: data['tobaccoShelfEnabled'] is bool ? data['tobaccoShelfEnabled'] as bool : null,
+      barShelfEnabled: data['barShelfEnabled'] is bool ? data['barShelfEnabled'] as bool : null,
       guestSbpPay: data['guestSbpPay'] == true,
       onlinePay: asText(data['onlinePay']),
       piiMode: asText(data['piiMode']),
@@ -256,6 +261,7 @@ class VenueProfile {
           'referralInviteeBonus': referralInviteeBonus,
           if (kegsEnabled != null) 'kegsEnabled': kegsEnabled,
           if (tobaccoShelfEnabled != null) 'tobaccoShelfEnabled': tobaccoShelfEnabled,
+          if (barShelfEnabled != null) 'barShelfEnabled': barShelfEnabled,
         },
         'guestSbpPay': guestSbpPay,
         'deliveryEnabled': deliveryEnabled,
@@ -272,6 +278,9 @@ class VenueProfile {
 
   /// «Табак и миксы»: только где подают кальяны, и если владелец не выключил.
   bool get showTobaccoShelf => terms.isHookah && (tobaccoShelfEnabled ?? true);
+
+  /// «Барная полка»: у всех, пока владелец не выключил.
+  bool get showBarShelf => barShelfEnabled ?? true;
 
   /// Бонус «Пригласить друга»: число 0…100000, иначе — по умолчанию.
   static double _bonusOr(Object? v, double fallback) {
@@ -305,6 +314,7 @@ class VenueProfile {
     double? referralInviteeBonus,
     bool? kegsEnabled,
     bool? tobaccoShelfEnabled,
+    bool? barShelfEnabled,
     bool? guestSbpPay,
     bool? deliveryEnabled,
     String? sellerName,
@@ -334,6 +344,7 @@ class VenueProfile {
         referralInviteeBonus: referralInviteeBonus ?? this.referralInviteeBonus,
         kegsEnabled: kegsEnabled ?? this.kegsEnabled,
         tobaccoShelfEnabled: tobaccoShelfEnabled ?? this.tobaccoShelfEnabled,
+        barShelfEnabled: barShelfEnabled ?? this.barShelfEnabled,
         guestSbpPay: guestSbpPay ?? this.guestSbpPay,
         onlinePay: onlinePay,
         piiMode: piiMode,

@@ -12,6 +12,7 @@ import '../screens/employee/receipts_history_screen.dart';
 import '../screens/employee/inventory_count_entry_screen.dart';
 import '../screens/employee/kegs_screen.dart';
 import '../screens/employee/tobacco_shelf_screen.dart';
+import '../screens/employee/bar_shelf_screen.dart';
 import '../build_info.dart';
 import '../services/venue_service.dart';
 import '../screens/employee/stock_view_screen.dart';
@@ -587,13 +588,27 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
       ),
       // Кальянная: табак на полке и подбор миксов (без ИИ). Выключается в
       // «Профиле заведения».
-      if (kSaasMode && profile.showTobaccoShelf)
+      if (kSaasMode &&
+          profile.showTobaccoShelf &&
+          AppConstants.seesMixShelf(position: widget.employee.position, role: widget.employee.role))
         _item(
           icon: Icons.local_fire_department_outlined,
           title: 'Полка миксов',
           subtitle: 'Полка по фото, подбор микса под гостя',
           tint: stockTint,
           onTap: () => _go(const TobaccoShelfScreen()),
+        ),
+      // Бар: бутылки на полке, коктейли из того, что есть, вино к блюду.
+      // Бармену, универсалу и администратору; выключается в «Профиле заведения».
+      if (kSaasMode &&
+          profile.showBarShelf &&
+          AppConstants.seesBarShelf(position: widget.employee.position, role: widget.employee.role))
+        _item(
+          icon: Icons.local_bar_outlined,
+          title: 'Барная полка',
+          subtitle: 'Бутылки по фото, коктейли и вино к блюду',
+          tint: stockTint,
+          onTap: () => _go(const BarShelfScreen()),
         ),
       // Разливное пиво — только если владелец включил в «Профиле заведения»
       // (у бара — по умолчанию).

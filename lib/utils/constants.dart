@@ -118,6 +118,21 @@ class AppConstants {
   static String normalizePosition(String? raw) =>
       employeePositions.contains(raw) ? raw! : positionUniversal;
 
+  /// Полки в меню персонала: «Полка миксов» — мастеру миксов, «Барная
+  /// полка» — бармену; универсал и администратор видят обе. Официант,
+  /// повар и хостес — ни одной (меню не захламляется).
+  static bool seesMixShelf({required String position, String role = roleEmployee}) {
+    if (role == roleAdmin) return true;
+    final p = normalizePosition(position);
+    return p == positionHookahMaster || p == positionUniversal;
+  }
+
+  static bool seesBarShelf({required String position, String role = roleEmployee}) {
+    if (role == roleAdmin) return true;
+    final p = normalizePosition(position);
+    return p == positionBartender || p == positionUniversal;
+  }
+
   /// Кальянные обязанности — кнопка «Перезабивка» на экране стола и
   /// напоминания про угли. Кальянщику — всегда (кальяны бывают и в
   /// ресторане); универсалу и администратору — если заведение кальянная.
