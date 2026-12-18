@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../client/i18n/guest_lang.dart';
 import '../services/app_update_service.dart';
 
 /// Плашка «Вышла новая версия» поверх любого экрана приложения — ставится
@@ -30,7 +31,12 @@ class AppUpdateBanner extends StatelessWidget {
                 curve: Curves.easeOut,
                 alignment: Alignment.topCenter,
                 child: visible
-                    ? AppUpdateStrip(service: svc, state: st)
+                    // Язык гостя (в кассе всегда русский): плашка
+                    // переводится вместе с приложением гостя.
+                    ? ListenableBuilder(
+                        listenable: GuestLang.instance,
+                        builder: (context, _) => AppUpdateStrip(service: svc, state: st),
+                      )
                     : const SizedBox(width: double.infinity),
               ),
               Expanded(
@@ -80,6 +86,7 @@ class AppUpdateStrip extends StatelessWidget {
         subtitle = _windows
             ? 'Касса закроется на несколько секунд и откроется уже обновлённой — все данные сохранятся'
             : 'Обновление ставится поверх — все данные и настройки сохранятся';
+        subtitle = _t(subtitle);
         if (size.isNotEmpty) subtitle = '$subtitle · $size';
         actions
           ..add(_later())
@@ -88,10 +95,10 @@ class AppUpdateStrip extends StatelessWidget {
       case AppUpdatePhase.downloading:
         icon = Icons.downloading_rounded;
         final p = state.progress;
-        title = p == null ? 'Загружаем обновление…' : 'Загружаем обновление · ${(p * 100).floor()}%';
+        title = p == null ? _t('Загружаем обновление…') : _t('Загружаем обновление · ${(p * 100).floor()}%');
         subtitle = state.total > 0
-            ? '${formatUpdateSize(state.received)} из ${formatUpdateSize(state.total)} — можно продолжать работу'
-            : 'Можно продолжать работу';
+            ? _t('${formatUpdateSize(state.received)} из ${formatUpdateSize(state.total)} — можно продолжать работу')
+            : _t('Можно продолжать работу');
         actions.add(_text('Отмена', service.cancel));
         bar = _progress(p, accent, scheme);
         break;
@@ -124,12 +131,12 @@ class AppUpdateStrip extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(title,
+        Text(_t(title),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: scheme.onSurface)),
         const SizedBox(height: 2),
-        Text(subtitle, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: muted, height: 1.25)),
+        Text(_t(subtitle), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: muted, height: 1.25)),
       ],
     );
     final badge = Container(
@@ -196,19 +203,26 @@ class AppUpdateStrip extends StatelessWidget {
         ),
       );
 
+  /// Перевод на язык гостя (в кассе — как есть).
+  static String _t(String s) {
+    final lang = GuestLang.instance;
+    if (lang.code == 'ru') return s;
+    return lang.tr(s).replaceAll(' МБ', ' ${lang.tr('МБ')}');
+  }
+
   Widget _later() => _text('Позже', service.later);
 
   Widget _text(String label, VoidCallback onTap) => TextButton(
         onPressed: onTap,
         style: TextButton.styleFrom(minimumSize: const Size(0, 40)),
-        child: Text(label),
+        child: Text(_t(label)),
       );
 
   Widget _primary(String label, IconData icon, Future<void> Function() onTap) => FilledButton.icon(
         onPressed: () => onTap(),
         style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 16)),
         icon: Icon(icon, size: 18),
-        label: Text(label),
+        label: Text(_t(label)),
       );
 }
 
