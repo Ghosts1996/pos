@@ -174,15 +174,23 @@ void main() {
         await t.tap(find.byKey(const Key('bar-study-exam')));
         await t.pumpAndSettle();
         await t.scrollUntilVisible(find.byKey(const Key('bar-exam-start')), 200, scrollable: list('bar-exam-intro'));
+        await t.ensureVisible(find.byKey(const Key('bar-exam-start')));
+        await t.pumpAndSettle();
         await t.tap(find.byKey(const Key('bar-exam-start')));
         await t.pumpAndSettle();
         for (var i = 0; i < 10; i++) {
           expect(find.byKey(const Key('bar-exam-q')), findsOneWidget);
           await t.scrollUntilVisible(find.byKey(const Key('bar-exam-opt-0')), 150, scrollable: list('bar-exam'));
+          await t.ensureVisible(find.byKey(const Key('bar-exam-opt-0')));
+          await t.pumpAndSettle();
           await t.tap(find.byKey(const Key('bar-exam-opt-0')));
           await t.pumpAndSettle();
           await t.scrollUntilVisible(find.byKey(const Key('bar-exam-why')), 200, scrollable: list('bar-exam'));
+          await t.ensureVisible(find.byKey(const Key('bar-exam-why')));
+          await t.pumpAndSettle();
           await t.scrollUntilVisible(find.byKey(const Key('bar-exam-next')), 200, scrollable: list('bar-exam'));
+          await t.ensureVisible(find.byKey(const Key('bar-exam-next')));
+          await t.pumpAndSettle();
           await t.tap(find.byKey(const Key('bar-exam-next')));
           await t.pumpAndSettle();
         }

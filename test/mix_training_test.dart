@@ -123,13 +123,19 @@ void main() {
         await t.pumpAndSettle();
         expect(find.text('Экзамен мастера миксов'), findsOneWidget);
         await t.scrollUntilVisible(find.byKey(const Key('mix-exam-start')), 200, scrollable: list('mix-exam-intro'));
+        await t.ensureVisible(find.byKey(const Key('mix-exam-start')));
+        await t.pumpAndSettle();
         await t.tap(find.byKey(const Key('mix-exam-start')));
         await t.pumpAndSettle();
         for (var i = 0; i < 10; i++) {
           await t.scrollUntilVisible(find.byKey(const Key('mix-exam-opt-0')), 150, scrollable: list('mix-exam'));
+          await t.ensureVisible(find.byKey(const Key('mix-exam-opt-0')));
+          await t.pumpAndSettle();
           await t.tap(find.byKey(const Key('mix-exam-opt-0')));
           await t.pumpAndSettle();
           await t.scrollUntilVisible(find.byKey(const Key('mix-exam-next')), 200, scrollable: list('mix-exam'));
+          await t.ensureVisible(find.byKey(const Key('mix-exam-next')));
+          await t.pumpAndSettle();
           await t.tap(find.byKey(const Key('mix-exam-next')));
           await t.pumpAndSettle();
         }
