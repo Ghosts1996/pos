@@ -70,6 +70,29 @@ const server = require("./server.js");
   assert.deepStrictEqual(server.extractJson('Вот: ```json\n[1,2]\n```'), [1, 2]);
   assert.deepStrictEqual(server.extractJson('{"a":1} хвост'), { a: 1 }); n++;
 
+  // Осетинский: строки из словаря — без ИИ («Тёмное пиво» = «Сау бæгæны»),
+  // остальное — ИИ со словарём и правилами в подсказке.
+  await t.collection("menuCategories").doc("c2").set({ name: "Пиво" });
+  await t.collection("menuItems").doc("b1").set({ name: "Тёмное пиво", categoryId: "c2", price: 250 });
+  await t.collection("menuItems").doc("b2").set({ name: "Пиво безалкогольное", categoryId: "c2", price: 200 });
+  await t.collection("menuItems").doc("b3").set({ name: "Пирог с сыром", categoryId: "c2", price: 500 });
+  let osSystem = "";
+  const osAsked = [];
+  const fakeOs = async (vendor, { system, content }) => {
+    osSystem = system; const arr = JSON.parse(content); osAsked.push(...arr);
+    return JSON.stringify(arr.map((s) => `OS:${s}`));
+  };
+  const ros = await server.translateMenu("tr1", "os", { complete: fakeOs, vendorOf });
+  assert.strictEqual(ros.map["Тёмное пиво"], "Сау бæгæны");
+  assert.strictEqual(ros.map["Пиво"], "Бæгæны");
+  assert.strictEqual(ros.map["Пиво безалкогольное"], "Æнæалкоголь бæгæны");
+  assert.strictEqual(ros.map["Пирог с сыром"], "Уæлибах");
+  assert.ok(!osAsked.includes("Тёмное пиво") && osAsked.includes("Борщ"));
+  assert.ok(/темное пиво = сау бæгæны/.test(osSystem) && /BEFORE the noun/.test(osSystem));
+  const glossary = require("./menu-glossary");
+  assert.strictEqual(glossary.exact("en", "Пиво"), null);
+  assert.strictEqual(glossary.promptHint("en"), ""); n++;
+
   // Правила базы: словари переводов клиентам закрыты (их пишет только сервер).
   const rules = fs.readFileSync(path.join(__dirname, "..", "saas", "firestore.rules"), "utf8");
   assert.ok(!/menuTranslations/.test(rules)); n++;
