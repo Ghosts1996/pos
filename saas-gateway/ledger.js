@@ -572,14 +572,15 @@ function createLedger(deps) {
     return { kinds: new Set(k.kinds.map(String)), name: String(k.name || "Второе юрлицо") };
   }
 
-  async function monthAuto(tid, ym, st, k2) {
-    const key = `${tid}|${ym}|${JSON.stringify([st.collectionTo, st.expensesFrom, st.assets, st.startMonth, st.tax])}`;
+  async function monthAuto(tid, ym, st, k2, basis = "all") {
+    const key = `${tid}|${ym}|${basis}|${JSON.stringify([st.collectionTo, st.expensesFrom, st.assets, st.startMonth, st.tax])}`;
     const cur = currentYm();
     const ttl = ym >= addMonths(cur, -1) ? 5 * 60e3 : 6 * 3600e3;
     const hit = cache.get(key);
     if (hit && now() - hit.at < ttl) return hit.val;
-    const md = await finance.monthData(tid, ym);
+    const md = await finance.monthData(tid, ym, basis);
     const val = autoPostings(ym, md, { kinds2: k2 ? k2.kinds : null, collectionTo: st.collectionTo, expensesFrom: st.expensesFrom, assets: st.assets, startMonth: st.startMonth });
+    val.unfiscal = md.unfiscal || { count: 0, sum: 0 };
     cache.set(key, { at: now(), val });
     if (cache.size > 500) cache.delete(cache.keys().next().value);
     return val;
@@ -592,18 +593,18 @@ function createLedger(deps) {
   }
 
   /** Все проводки по месяцам с начала учёта по `to`. */
-  async function monthsFor(tid, to, st, k2) {
+  async function monthsFor(tid, to, st, k2, basis = "all") {
     const start = st.startMonth || addMonths(to, -2);
     if (monthsBetween(start, to) < 0) return { start, months: [] };
     if (monthsBetween(start, to) >= MAX_SPAN) throw new HttpError(400, `Отчёт — не дальше ${MAX_SPAN} месяцев от начала учёта. Перенесите начало учёта в настройках (остатки — на эту дату).`);
     const manual = await manualEntries(tid);
     const months = [];
     for (const ym of monthList(start, to)) {
-      const auto = await monthAuto(tid, ym, st, k2);
+      const auto = await monthAuto(tid, ym, st, k2, basis);
       const man = manual.filter((e) => e.date.slice(0, 7) === ym);
       const ps = [...auto.postings, ...man];
       const close = closingPostings(ym, ps, st.tax);
-      months.push({ ym, postings: [...ps, ...close], centres: auto.centres, entityShare: auto.entityShare });
+      months.push({ ym, postings: [...ps, ...close], centres: auto.centres, entityShare: auto.entityShare, unfiscal: auto.unfiscal });
     }
     return { start, months };
   }
@@ -611,14 +612,20 @@ function createLedger(deps) {
   async function report(tid, from, to, opts = {}) {
     const st = await settingsOf(tid);
     const k2 = await kinds2Of(tid);
-    const { start, months } = await monthsFor(tid, to, st, k2);
+    // Основа учёта: «all» — все чеки (общая), «fiscal» — только пробитые на кассе.
+    const basis = opts.basis === "fiscal" ? "fiscal" : "all";
+    const { start, months } = await monthsFor(tid, to, st, k2, basis);
     const rep = buildReport({ months, from: from < start ? start : from, to, opening: st.opening, entity: opts.entity || "all", allocation: st.allocation, journalAcc: opts.account || "" });
     const openSum = r2(Object.values(st.opening || {}).reduce((s, v) => s + num(v), 0));
     const warnings = [];
     if (Math.abs(openSum) >= 0.01) warnings.push(`Начальные остатки не сходятся на ${openSum} ₽: дебет должен равняться кредиту (разницу отнесите на счёт 84).`);
     if (!rep.balance.ok && !warnings.length) warnings.push("Баланс не сошёлся — проверьте начальные остатки.");
+    // Сколько оплаченных чеков за период не пробито на кассе — в «фискальную» бухгалтерию они не вошли.
+    const nf = months.filter((m) => m.ym >= from && m.ym <= to && m.unfiscal)
+      .reduce((a, m) => ({ count: a.count + (m.unfiscal.count || 0), sum: r2(a.sum + num(m.unfiscal.sum)) }), { count: 0, sum: 0 });
+    if (basis === "fiscal" && nf.count) warnings.push(`За период не пробито на кассе чеков: ${nf.count} на ${nf.sum.toLocaleString("ru-RU")} ₽ — в эту бухгалтерию они не вошли. По 54-ФЗ на каждую оплату нужен кассовый чек: пробейте чек коррекции.`);
     return {
-      ...rep, startMonth: start, settings: { ...st, entity2: k2 ? st.entity2 || k2.name : "", hasEntity2: !!k2 },
+      ...rep, basis, unfiscal: nf, startMonth: start, settings: { ...st, entity2: k2 ? st.entity2 || k2.name : "", hasEntity2: !!k2 },
       chart: Object.entries(CHART).map(([acc, x]) => ({ acc, name: x.name, type: x.type })),
       sub: Object.entries(SUB).map(([acc, name]) => ({ acc, name })),
       centres: CENTRES, warnings,
@@ -626,13 +633,13 @@ function createLedger(deps) {
   }
 
   /** Сводный отчёт сети: каждая точка — своё юрлицо. */
-  async function chainReport(chainId, from, to) {
+  async function chainReport(chainId, from, to, basis = "all") {
     const pts = await db().collection("tenants").where("chainId", "==", chainId).get();
     const points = pts.docs.filter((d) => !["deleted", "dissolved"].includes(String(d.data().status || ""))).slice(0, 30);
     const parts = [];
     for (const p of points) {
       try {
-        const r = await report(p.id, from, to);
+        const r = await report(p.id, from, to, { basis });
         const st = r.settings || {};
         parts.push({ tenantId: p.id, name: st.entity1 || String(p.data().name || p.id), pnl: r.pnl, balance: r.balance, cashflow: { net: r.cashflow.net, closing: r.cashflow.closing }, trial: r.trial });
       } catch (e) {
@@ -643,7 +650,7 @@ function createLedger(deps) {
     const sumPnl = {};
     for (const p of ok) for (const [k, v] of Object.entries(p.pnl)) sumPnl[k] = r2((sumPnl[k] || 0) + v);
     const trial = mergeTrials(ok.map((p) => p.trial));
-    return { from, to, points: parts.map(({ trial: _t, ...rest }) => rest), pnl: sumPnl, trial, balance: balanceSheet(trial) };
+    return { from, to, basis, points: parts.map(({ trial: _t, ...rest }) => rest), pnl: sumPnl, trial, balance: balanceSheet(trial) };
   }
 
   async function handle(req, res) {
@@ -657,7 +664,7 @@ function createLedger(deps) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(chainId) || !requireChainRole) throw new HttpError(400, "Не указана сеть");
       await requireChainRole(chainId, decoded.uid, ["owner", "admin"]);
       if (!from || !to || to < from || monthsBetween(from, to) > 11) throw new HttpError(400, "Период — от 1 до 12 месяцев");
-      return sendJson(res, 200, await chainReport(chainId, from, to));
+      return sendJson(res, 200, await chainReport(chainId, from, to, body.basis === "fiscal" ? "fiscal" : "all"));
     }
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw new HttpError(400, "Не указано заведение");
@@ -695,7 +702,7 @@ function createLedger(deps) {
     if (!from || !to || to < from || monthsBetween(from, to) > 11) throw new HttpError(400, "Период — от 1 до 12 месяцев");
     const account = body.account && validAcc(body.account) ? String(body.account) : "";
     const entity = ["1", "2"].includes(String(body.entity)) ? String(body.entity) : "all";
-    sendJson(res, 200, await report(tid, from, to, { entity, account }));
+    sendJson(res, 200, await report(tid, from, to, { entity, account, basis: body.basis }));
   }
 
   /** Для коннекторов: внешняя бухгалтерия добавляет проводку (с номером, без повторов). */

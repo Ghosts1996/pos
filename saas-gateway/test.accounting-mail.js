@@ -54,7 +54,7 @@ const msk = (y, m, d, h = 12) => Date.UTC(y, m - 1, d, h - 3);
   await store.doc(`tenants/${TID}/menuItems/m1`).set({ name: "Суп", price: 350, vat: "vat22" });
   await store.doc(`tenants/${TID}/menuItems/m2`).set({ name: "Доставка", price: 200, fiscalSubject: "service" });
   const s = (id, ms, extra) => store.doc(`tenants/${TID}/sessions/${id}`).set({ status: "closed", closedAt: ts(ms), tableName: "1", ...extra });
-  await s("a", msk(2026, 11, 10), { orderItems: [{ menuItemId: "m1", name: "Суп", price: 350, qty: 2 }], paymentCash: 700, customerPhone: "+79001112233" });
+  await s("a", msk(2026, 11, 10), { orderItems: [{ menuItemId: "m1", name: "Суп", price: 350, qty: 2 }], paymentCash: 700, customerPhone: "+79001112233", fiscalReceiptPrinted: true });
   await s("b", msk(2026, 11, 11), { orderItems: [{ menuItemId: "m1", name: "Суп", price: 350, qty: 1 }, { menuItemId: "m2", name: "Доставка", price: 200, qty: 1 }], discountPercent: 10, paymentCard: 515 });
   await s("c", msk(2026, 12, 1, 1), { orderItems: [{ menuItemId: "m1", name: "Суп", price: 350, qty: 1 }], paymentCash: 350 });
   await s("t", msk(2026, 11, 12), { orderItems: [{ menuItemId: "m1", name: "Суп", price: 350, qty: 5 }], paymentCash: 1750, training: true });
@@ -90,6 +90,22 @@ const msk = (y, m, d, h = 12) => Date.UTC(y, m - 1, d, h - 3);
   assert.equal(r.code, 200, JSON.stringify(r.body));
   assert.equal(r.body.label, "30.11.2026");
   assert.equal(sent.length, 2);
+
+  // Только кассовые чеки: в письме — пробитый «a», непробитый «b» — владельцу в ответе.
+  r = await call("owner", { action: "send", period: "month", basis: "fiscal" });
+  assert.equal(r.code, 200, JSON.stringify(r.body));
+  assert.equal(r.body.checks, 1);
+  assert.equal(r.body.total, 700);
+  assert.equal(r.body.basis, "fiscal");
+  assert.equal(r.body.unfiscal.count, 1);
+  assert.match(sent[2].subject, /\(по кассовым чекам\)/);
+  assert.match(sent[2].text, /только чеки, пробитые на кассе/);
+  r = await call("owner", { action: "settings", enabled: true, email: "buh@example.ru", period: "month", basis: "fiscal" });
+  assert.equal(r.body.basis, "fiscal");
+  assert.equal((await call("owner", { action: "settings", enabled: true, email: "buh@example.ru", period: "month", basis: "что-то" })).body.basis, "all");
+  const fj = await M.accountingJson(() => store, admin, TID, msk(2026, 11, 1), msk(2026, 12, 1), tz, "fiscal");
+  assert.equal(fj.basis, "fiscal");
+  assert.equal(fj.retail.reduce((a, x) => a + x.sum, 0), 700);
 
   // Нет почты сервера — понятная ошибка, а в журнал задачи — причина.
   const noMail = M.createAccountingMail({ ...deps, getMailer: () => null });

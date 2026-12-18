@@ -84,7 +84,7 @@ function lastPeriod(kind, nowMs, tz) {
 }
 
 /** Данные для книги — те же запросы, что у кнопки в кабинете. */
-async function collect(db, admin, tid, from, to) {
+async function collect(db, admin, tid, from, to, basis = "all") {
   const t = db().collection("tenants").doc(tid);
   const ts = admin.firestore.Timestamp.fromMillis(from);
   const ms = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : v instanceof Date ? v.getTime() : 0);
@@ -101,13 +101,14 @@ async function collect(db, admin, tid, from, to) {
   const menu = {};
   menuSnap.docs.forEach((d) => { menu[d.id] = d.data(); });
   const ex = loyalty && loyalty.exists ? loyalty.data().excludeTobaccoFromPromo : undefined;
-  return {
-    data: {
-      sessions: rows(sales, "closedAt").filter((s) => s.status === "closed"), refunds: rows(refunds, "refundedAt"),
-      movements: rows(moves, "createdAt"), shifts: rows(shifts, "startedAt"), adjustments: rows(adj, "at"), menu,
-    },
-    excludeTobacco: typeof ex === "boolean" ? ex : true,
+  const all = {
+    sessions: rows(sales, "closedAt").filter((s) => s.status === "closed"), refunds: rows(refunds, "refundedAt"),
+    movements: rows(moves, "createdAt"), shifts: rows(shifts, "startedAt"), adjustments: rows(adj, "at"), menu,
   };
+  const X = await accountingExport();
+  const excludeTobacco = typeof ex === "boolean" ? ex : true;
+  // «Фискальная» основа: только чеки, пробитые на кассе; сколько не пробито — для владельца.
+  return { data: X.applyBasis(all, basis), excludeTobacco, basis: X.accBasis(basis), unfiscal: X.unfiscalized(all.sessions, excludeTobacco, X.BILL_TOBACCO_RE) };
 }
 
 async function venueTz(db, tid, tenant) {
@@ -117,14 +118,15 @@ async function venueTz(db, tid, tenant) {
 }
 
 /** Книга Excel за период → { buf, checks, total }. */
-async function buildBook(db, admin, tid, from, to, tz) {
+async function buildBook(db, admin, tid, from, to, tz, basis = "all") {
   const X = await accountingExport();
-  const { data, excludeTobacco } = await collect(db, admin, tid, from, to);
-  const sheets = X.buildAccountingSheets(data, { tz, excludeTobacco, tobaccoRe: X.BILL_TOBACCO_RE });
+  const { data, excludeTobacco, unfiscal } = await collect(db, admin, tid, from, to, basis);
+  // data уже по основе учёта — книга строится как «все» из отобранных чеков, подпись основы — своя.
+  const sheets = X.buildAccountingSheets(data, { tz, excludeTobacco, tobaccoRe: X.BILL_TOBACCO_RE, basis });
   const checks = Math.max(0, ((sheets.find((x) => x.name === "Чеки") || {}).rows || []).length - 2);
   const total = data.sessions.filter((s) => !s.closedWithoutPayment && s.training !== true)
     .reduce((a, s) => a + X.checkTotal(s, excludeTobacco, X.BILL_TOBACCO_RE), 0);
-  return { buf: Buffer.from(X.buildXlsx(sheets)), checks, total, sheets };
+  return { buf: Buffer.from(X.buildXlsx(sheets)), checks, total, sheets, basis: X.accBasis(basis), unfiscal };
 }
 
 function createAccountingMail(deps) {
@@ -136,12 +138,13 @@ function createAccountingMail(deps) {
     const ms = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : null);
     return {
       enabled: d.enabled === true, email: d.email || "", period: PERIODS.includes(d.period) ? d.period : "month",
+      basis: d.basis === "fiscal" ? "fiscal" : "all",
       lastSentAt: ms(d.lastSentAt), lastLabel: d.lastLabel || "", lastError: d.lastError || "",
       mailReady: !!getMailer(),
     };
   }
 
-  async function send(tid, period, { email } = {}) {
+  async function send(tid, period, { email, basis } = {}) {
     const tsnap = await db().collection("tenants").doc(tid).get();
     const tenant = tsnap.data() || {};
     const tz = await venueTz(db, tid, tenant);
@@ -151,16 +154,19 @@ function createAccountingMail(deps) {
     if (!to) throw new HttpError(400, "Укажите почту бухгалтера");
     const mailer = getMailer();
     if (!mailer) throw new HttpError(503, "Почта сервера не настроена — письмо отправить нельзя");
-    const book = await buildBook(db, admin, tid, p.from, p.to, tz);
+    const b = basis === "fiscal" || basis === "all" ? basis : (s.basis === "fiscal" ? "fiscal" : "all");
+    const book = await buildBook(db, admin, tid, p.from, p.to, tz, b);
+    const fiscal = book.basis === "fiscal";
     const name = String(tenant.name || "Заведение").replace(/[\\/:*?"<>|]/g, " ").trim();
     const rub = (v) => `${Math.round(v).toLocaleString("ru-RU")} ₽`;
     await mailer.send({
       to,
-      subject: `${name}: выгрузка для бухгалтера и 1С — ${p.label}`,
+      subject: `${name}: выгрузка для бухгалтера и 1С${fiscal ? " (по кассовым чекам)" : ""} — ${p.label}`,
       text: [
         `Здравствуйте!`,
         ``,
         `Выгрузка продаж ${name} за ${p.label}: чеков ${book.checks}, выручка ${rub(book.total)}.`,
+        fiscal ? `В выгрузке только чеки, пробитые на кассе (54-ФЗ), и возвраты по ним — как в данных ОФД.` : `В выгрузке все оплаченные чеки заведения.`,
         `В файле: чеки, позиции, возвраты, склад, смены и листы для 1С — розничные продажи по дням (номенклатура, количество, сумма, ставка НДС), оплаты по дням и номенклатура.`,
         ``,
         `Письмо пришло автоматически из ZalPOS. Изменить почту или отключить — в кабинете заведения: «Обзор» → «Для бухгалтера».`,
@@ -168,7 +174,7 @@ function createAccountingMail(deps) {
       attachments: [{ filename: `${name} — ${p.start} — для бухгалтера.xlsx`, content: book.buf,
         contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }],
     });
-    return { ...p, checks: book.checks, total: book.total, to };
+    return { ...p, checks: book.checks, total: book.total, to, basis: book.basis, unfiscal: book.unfiscal };
   }
 
   async function handle(req, res) {
@@ -184,14 +190,15 @@ function createAccountingMail(deps) {
       const enabled = body.enabled === true;
       if (enabled && !EMAIL_RE.test(email)) throw new HttpError(400, "Почта бухгалтера указана неверно");
       const period = PERIODS.includes(body.period) ? body.period : "month";
-      await settingsRef(tid).set({ enabled, email, period, updatedAt: admin.firestore.Timestamp.fromMillis(now()), updatedBy: decoded.uid }, { merge: true });
+      const basis = body.basis === "fiscal" ? "fiscal" : "all";
+      await settingsRef(tid).set({ enabled, email, period, basis, updatedAt: admin.firestore.Timestamp.fromMillis(now()), updatedBy: decoded.uid }, { merge: true });
       return sendJson(res, 200, await publicSettings(tid));
     }
     if (action === "send") {
       const cur = await publicSettings(tid);
       const period = PERIODS.includes(body.period) ? body.period : cur.period;
-      const r = await send(tid, period);
-      return sendJson(res, 200, { ok: true, label: r.label, checks: r.checks, total: Math.round(r.total * 100) / 100, to: r.to });
+      const r = await send(tid, period, { basis: body.basis });
+      return sendJson(res, 200, { ok: true, label: r.label, checks: r.checks, total: Math.round(r.total * 100) / 100, to: r.to, basis: r.basis, unfiscal: r.unfiscal });
     }
     throw new HttpError(400, "Неизвестное действие");
   }
@@ -231,9 +238,9 @@ function createAccountingMail(deps) {
 }
 
 /** Листы для 1С в JSON (GET /api/v1/accounting): строки таблиц → объекты. */
-async function accountingJson(db, admin, tid, from, to, tz) {
+async function accountingJson(db, admin, tid, from, to, tz, basis = "all") {
   const X = await accountingExport();
-  const { data, excludeTobacco } = await collect(db, admin, tid, from, to);
+  const { data, excludeTobacco } = await collect(db, admin, tid, from, to, basis);
   const sheets = X.build1cSheets(data.sessions.filter((s) => !s.closedWithoutPayment && s.training !== true && s.refunded !== true), data.menu,
     { tz, excludeTobacco, tobaccoRe: X.BILL_TOBACCO_RE });
   const rows = (i) => (sheets[i].rows || []).slice(1);
@@ -241,6 +248,8 @@ async function accountingJson(db, admin, tid, from, to, tz) {
     retail: rows(0).map(([date, name, qty, price, sum, vat, kind]) => ({ date, name, qty, price, sum, vat: vat || null, kind: kind === "Услуга" ? "service" : "goods" })),
     payments: rows(1).map(([date, cash, cashless, aggregator, comp, total]) => ({ date, cash, cashless, aggregator, comp, total })),
     nomenclature: rows(2).map(([name, unit, vat, kind]) => ({ name, unit, vat: vat || null, kind: kind === "Услуга" ? "service" : "goods" })),
+
+    basis: X.accBasis(basis),
   };
 }
 

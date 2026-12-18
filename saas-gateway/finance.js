@@ -160,13 +160,13 @@ function createFinance(deps) {
   }
 
   // Данные месяца: свод (summarize) и то, из чего он собран, — для бухгалтерии (ledger.js).
-  async function monthData(tid, ym) {
+  async function monthData(tid, ym, basis = "all") {
     const tsnap = await tenant(tid).get();
     const tz = await venueTz(db, tid, tsnap.data() || {});
     const { from, to, days } = monthBounds(ym, tz);
     const X = await accountingExport();
-    const [{ data, excludeTobacco }, stockSnap, movesSnap, opsSnap, settingsSnap, list] = await Promise.all([
-      collect(db, admin, tid, from, to),
+    const [{ data, excludeTobacco, unfiscal }, stockSnap, movesSnap, opsSnap, settingsSnap, list] = await Promise.all([
+      collect(db, admin, tid, from, to, basis),
       tenant(tid).collection("inventoryItems").get(),
       tenant(tid).collection("inventoryMovements").where("createdAt", ">=", Timestamp.fromMillis(Math.min(from, now()) - fifo.HISTORY_DAYS * DAY)).get(),
       tenant(tid).collection("cashOps").where("createdAt", ">=", Timestamp.fromMillis(from)).get(),
@@ -190,7 +190,7 @@ function createFinance(deps) {
     }
     const expenses = expensesOf(list, ym, days);
     const sum = summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts });
-    return { tz, from, to, days, X, data, excludeTobacco, fifoRep, cashOps, settings, receipts, expenses, list, sum, stock };
+    return { tz, from, to, days, X, data, excludeTobacco, unfiscal, fifoRep, cashOps, settings, receipts, expenses, list, sum, stock };
   }
 
   async function report(tid, ym) {

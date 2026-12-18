@@ -417,7 +417,8 @@ function createOpenApi(deps) {
       const tz = await venueTz(tid);
       const range = parseRange(query, tz, HttpError, now);
       const { accountingJson } = require("./accounting-mail");
-      return { data: await accountingJson(db, admin, tid, range.from, range.to, tz), from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() };
+      const basis = query.get("basis") === "fiscal" ? "fiscal" : "all";
+      return { data: await accountingJson(db, admin, tid, range.from, range.to, tz, basis), from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString() };
     },
     // Для систем бюджетирования: бухгалтерия ZalPOS (ledger.js) — ОСВ, прибыли
     // и убытки по месяцам, баланс, движение денег, затраты по цехам. ?from=ГГГГ-ММ&to=ГГГГ-ММ (до 12 мес.).
@@ -426,8 +427,9 @@ function createOpenApi(deps) {
       const from = String(query.get("from") || "");
       const to = String(query.get("to") || from);
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(from) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(to) || to < from) throw new HttpError(400, "Период: ?from=ГГГГ-ММ&to=ГГГГ-ММ");
-      const r = await deps.ledgerReport(tid, from, to);
-      return { data: { from: r.from, to: r.to, trial: r.trial, pnl: r.pnl, monthly: r.monthly, balance: r.balance, cashflow: r.cashflow, allocation: r.allocation } };
+      const basis = query.get("basis") === "fiscal" ? "fiscal" : "all";
+      const r = await deps.ledgerReport(tid, from, to, { basis });
+      return { data: { basis, from: r.from, to: r.to, trial: r.trial, pnl: r.pnl, monthly: r.monthly, balance: r.balance, cashflow: r.cashflow, allocation: r.allocation } };
     },
     async shifts(tid, tenant, query) {
       const range = parseRange(query, await venueTz(tid), HttpError, now);

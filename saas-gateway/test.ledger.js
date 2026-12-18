@@ -99,7 +99,7 @@ const balanced = (ps, msg) => {
   await t.set({ name: "Кафе", status: "active", timezone: "Europe/Moscow", chainId: "ch1" });
   await t.collection("settings").doc("integrations").set({ kassa2: { enabled: true, name: "ООО Бар", kinds: ["bar"] } });
   const S = t.collection("sessions");
-  await S.doc("s1").set({ status: "closed", closedAt: ts(msk(12, 5)), orderItems: [{ name: "Стейк", price: 5000, qty: 2, kind: "kitchen" }], paymentCash: 10000 });
+  await S.doc("s1").set({ status: "closed", closedAt: ts(msk(12, 5)), orderItems: [{ name: "Стейк", price: 5000, qty: 2, kind: "kitchen" }], paymentCash: 10000, fiscalReceiptPrinted: true });
   await S.doc("s2").set({ status: "closed", closedAt: ts(msk(12, 6)), orderItems: [{ name: "Ужин", price: 15000, qty: 1, kind: "kitchen" }, { name: "Вино", price: 5000, qty: 1, kind: "bar" }], paymentCard: 20000 });
   await S.doc("s3").set({ status: "closed", closedAt: ts(msk(12, 6)), training: true, orderItems: [{ name: "Учебный", price: 999, qty: 1 }], paymentCash: 999 });
   await S.doc("s4").set({ status: "closed", closedAt: ts(msk(11, 28)), orderItems: [{ name: "Ноябрь", price: 7000, qty: 1, kind: "kitchen" }], paymentCash: 7000 });
@@ -203,6 +203,16 @@ const balanced = (ps, msg) => {
   const ext = (await call("owner", { from: "2026-12", to: "2026-12" })).body;
   assert.equal(ext.journal.filter((p) => p.text === "Связь").length, 1);
   assert.ok(ext.balance.ok);
+  assert.equal(ext.basis, "all");
+
+  // Только кассовые чеки: в декабре пробит один чек (10 000), остальные — в предупреждении.
+  const fis = (await call("owner", { from: "2026-12", to: "2026-12", basis: "fiscal" })).body;
+  assert.equal(fis.basis, "fiscal");
+  near(fis.pnl.revenue, 10000, "выручка только по кассовым чекам");
+  assert.ok(fis.balance.ok, JSON.stringify(fis.balance));
+  assert.equal(fis.unfiscal.count, 2);
+  assert.ok(fis.warnings.some((w) => /не пробито на кассе чеков: 2/.test(w)), JSON.stringify(fis.warnings));
+  near((await call("owner", { from: "2026-12", to: "2026-12" })).body.pnl.revenue, 31500 - 2000, "общая — без изменений (кэш по основе свой)");
 
   // Слишком длинный период и отчёт за 13 месяцев — нельзя.
   assert.equal((await call("owner", { from: "2026-01", to: "2027-01" })).code, 400);

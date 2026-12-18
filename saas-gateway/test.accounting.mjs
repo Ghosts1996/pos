@@ -4,7 +4,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { buildAccountingSheets, buildXlsx, checkTotal } from '../saas/console/accounting-export.js';
+import { buildAccountingSheets, buildXlsx, checkTotal, isFiscalCheck, applyBasis, unfiscalized } from '../saas/console/accounting-export.js';
 import { readXlsx } from '../saas/console/import-core.js';
 
 let n = 0;
@@ -93,4 +93,23 @@ for n in z.namelist():
 print(len(z.namelist()))
 `, file]).toString().trim();
 assert.equal(Number(out), 5 + sheets.length); n++;
+// Основа учёта: «только кассовые чеки» — пробитые на кассе и возвраты по ним.
+assert.equal(isFiscalCheck({ fiscalReceiptPrinted: true }), true); n++;
+assert.equal(isFiscalCheck({ fiscalAuto: { full: { ok: true } } }), true); n++;
+assert.equal(isFiscalCheck({ fiscalAuto: { full: { error: 'касса отклонила' } } }), false); n++;
+assert.equal(isFiscalCheck({}), false); n++;
+// Возврат — тот же документ чека: флаг пробития у него свой, как при оплате.
+const fdata = applyBasis({ ...data, refunds: [{ id: 'r1', refunded: true, fiscalReceiptPrinted: true }, { id: 'r2', refunded: true }] }, 'fiscal');
+assert.deepEqual(fdata.sessions.map((s) => s.id), ['s1']); n++;
+assert.deepEqual(fdata.refunds.map((s) => s.id), ['r1']); n++;
+assert.equal(applyBasis(data, 'all'), data); n++;
+const fsheets = buildAccountingSheets(data, { tz: 'Europe/Moscow', basis: 'fiscal' });
+const fby = Object.fromEntries(fsheets.map((s) => [s.name, s.rows]));
+const fsum = Object.fromEntries(fby['Сводка'].slice(1));
+assert.equal(fsum['Чеков'], 1); n++;
+assert.equal(fsum['Выручка по чекам, ₽'], 1860); n++;
+assert.match(fsum['Учёт'], /пробитые на кассе/); n++;
+assert.match(Object.fromEntries(by['Сводка'].slice(1))['Учёт'], /Все чеки/); n++;
+// Не пробито: s2 (300 ₽); без оплаты и учебные не считаются.
+assert.deepEqual(unfiscalized(data.sessions), { count: 1, sum: 300 }); n++;
 console.log(`accounting: ${n} проверок`);
