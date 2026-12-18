@@ -2179,7 +2179,7 @@
 "Bahşiş",
 "Trinkgeld",
 "البقشيش",
-"Чаевые",
+"Чайы æхца",
 "Propina",
 "Шай пұл",
 "Choychaqa"
@@ -2407,7 +2407,7 @@
 "Hesabı kendiniz ödeyin {}, garson ve terminal beklemeden. Hesaba eklenen bahşiş de dahildir.",
 "Bezahlen Sie die Rechnung selbst {}, ohne auf Kellner und Terminal zu warten. Trinkgeld auf der Rechnung ist enthalten.",
 "ادفع الفاتورة بنفسك {} دون انتظار النادل أو الجهاز. البقشيش المضاف إلى الفاتورة مشمول.",
-"Счет дæхæдæг бафид {}, официантмæ æмæ терминалмæ æнæ æнхъæлмæ кæсгæйæ. Счетмæ бафтаугæ чаевые дæр бацæудзысты.",
+"Счет дæхæдæг бафид {}, официантмæ æмæ терминалмæ æнæ æнхъæлмæ кæсгæйæ. Счетмæ бафтаугæ чайы æхца дæр бацæудзысты.",
 "Pague la cuenta usted mismo {}, sin esperar al camarero ni al datáfono. La propina añadida a la cuenta se incluirá en el importe.",
 "Шотты өзіңіз төлеңіз {}, даяшы мен терминалды күтпей. Шотқа қосылған шай пұл сомаға кіреді.",
 "Hisobni o‘zingiz to‘lang {}, ofitsiant va terminalni kutmasdan. Hisobga qo‘shilgan choychaqa summaga kiradi."
@@ -5803,7 +5803,7 @@
 "Bahşiş, hediye kartı, sıra, arkadaş davet et",
 "Trinkgeld, Gutschein, Warteliste, Freund einladen",
 "البقشيش، بطاقة الهدية، الطابور، دعوة صديق",
-"Чаевые, сертификат, рад, æрбахон æрдхорды",
+"Чайы æхца, сертификат, рад, æрбахон æрдхорды",
 "Propina, certificado, cola, invitar a un amigo",
 "Шай пұл, сертификат, кезек, досты шақыру",
 "Choychaqa, sertifikat, navbat, do‘stni taklif qilish"
@@ -6967,7 +6967,7 @@
 "Bahşiş mekânın hesabına dahil değildir — {} alır.",
 "Trinkgeld gehört nicht zur Rechnung des Lokals — {} erhält es.",
 "البقشيش ليس ضمن فاتورة المنشأة — سيحصل عليه {}.",
-"Чаевые бынаты счетмæ нæ цæуынц — сæ айсдзæн {}.",
+"Чайы æхца бынаты счетмæ нæ цæуынц — сæ айсдзæн {}.",
 "La propina no entra en la cuenta del local: la recibirá {}.",
 "Шай пұл мекеме шотына кірмейді — оны {} алады.",
 "Choychaqa muassasa hisobiga kirmaydi — uni {} oladi."
@@ -6991,7 +6991,7 @@
 "Vardiya henüz işaretlenmedi — bahşişi tüm vardiya alır.",
 "Die Schicht ist noch nicht eingetragen — das Trinkgeld geht an die ganze Schicht.",
 "لم تُسجَّل الوردية بعد — ستحصل الوردية كاملة على البقشيش.",
-"Смена нырма нысангонд нæу — чаевые айсдзæн æппæт сменæ.",
+"Смена нырма нысангонд нæу — чайы æхца айсдзæн æппæт сменæ.",
 "El turno aún no está registrado: la propina la recibirá todo el turno.",
 "Ауысым әлі белгіленбеген — шай пұлды бүкіл ауысым алады.",
 "Smena hali belgilanmagan — choychaqani butun smena oladi."
@@ -7111,7 +7111,7 @@
 "Bu ziyaretteki bahşişleriniz",
 "Ihr Trinkgeld für diesen Besuch",
 "بقشيشك لهذه الزيارة",
-"Ацы æрбацыдæн дæ чаевые",
+"Ацы æрбацыдæн дæ чайы æхца",
 "Su propina de esta visita",
 "Осы келу үшін шай пұлыңыз",
 "Bu tashrif uchun choychaqangiz"
@@ -7159,7 +7159,7 @@
 "Teşekkürler! {} bahşiş gönderdiğinizi görecek",
 "Danke! {} sieht, dass Sie Trinkgeld gesendet haben",
 "شكرًا! سيرى {} أنك أرسلت البقشيش",
-"Бузныг! {} фендзæн, чаевые кæй арвыстай",
+"Бузныг! {} фендзæн, чайы æхца кæй арвыстай",
 "¡Gracias! {} verá que ha transferido la propina",
 "Рахмет! {} шай пұл аударғаныңызды көреді",
 "Rahmat! {} choychaqa o‘tkazganingizni ko‘radi"
@@ -7231,7 +7231,7 @@
 "Ziyaret sırasında bahşiş bırakabilirsiniz — masanızı açın.",
 "Trinkgeld können Sie während des Besuchs geben — öffnen Sie Ihren Tisch.",
 "يمكنك ترك البقشيش أثناء الزيارة — افتح طاولتك.",
-"Чаевые ныууадзæн ис æрбацыды рæстæг — дæ стъол бакæн.",
+"Чайы æхца ныууадзæн ис æрбацыды рæстæг — дæ стъол бакæн.",
 "Puede dejar propina durante la visita: abra su mesa.",
 "Шай пұлды келу кезінде қалдыруға болады — үстеліңізді ашыңыз.",
 "Choychaqani tashrif vaqtida qoldirish mumkin — stolingizni oching."
@@ -7243,7 +7243,7 @@
 "Bahşiş bırak",
 "Trinkgeld geben",
 "اترك بقشيشًا",
-"Чаевые ныууадз",
+"Чайы æхца ныууадз",
 "Dejar propina",
 "Шай пұл қалдыру",
 "Choychaqa qoldirish"
@@ -7255,7 +7255,7 @@
 "Hesaba bahşiş:",
 "Trinkgeld auf der Rechnung:",
 "البقشيش في الفاتورة:",
-"Счетмæ чаевые:",
+"Счетмæ чайы æхца:",
 "Propina en la cuenta:",
 "Шотқа шай пұл:",
 "Hisobga choychaqa:"
@@ -9739,7 +9739,7 @@
 "Hesaba bahşiş: {} — ödemeyle birlikte alınır",
 "Trinkgeld auf der Rechnung: {} — wird mit der Zahlung kassiert",
 "البقشيش في الفاتورة: {} — يُؤخذ مع الدفع",
-"Счетмæ чаевые: {} — фидимæ сæ айсдзыстæм",
+"Счетмæ чайы æхца: {} — фидимæ сæ айсдзыстæм",
 "Propina en la cuenta: {} — la cobraremos junto con el pago",
 "Шотқа шай пұл: {} — төлеммен бірге аламыз",
 "Hisobga choychaqa: {} — to‘lov bilan birga olamiz"

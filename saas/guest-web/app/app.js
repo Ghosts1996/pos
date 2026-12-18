@@ -4807,14 +4807,14 @@ function watchVisits() {
       box.innerHTML = snap.docs.map((d) => {
         const v = d.data();
         const date = toDate(v.date);
-        const items = (v.items || []).map((i) => `${i.name} ×${i.qty}`).join(', ');
+        const items = (v.items || []).map((i) => `${trMenu(i.name)} ×${i.qty}`).join(', ');
         return `
           <div class="card">
             <div class="row">
               <div class="grow">
                 <div style="font-weight:600">${date ? dmy(date) + ' в ' + hhmm(date) : ''}
-                  ${v.tableName ? '· ' + esc(tableTitle(v.tableName)) : ''}</div>
-                ${items ? `<div class="small muted ellipsis">${esc(items)}</div>` : ''}
+                  ${v.tableName ? `· <span>${esc(tableTitle(v.tableName))}</span>` : ''}</div>
+                ${items ? `<div class="small muted ellipsis" data-notr>${esc(items)}</div>` : ''}
               </div>
               <div style="text-align:right">
                 ${v.refunded

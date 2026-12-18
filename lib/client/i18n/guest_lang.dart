@@ -155,6 +155,27 @@ class GuestLang extends ChangeNotifier {
       final w = _exact[num.group(2)!];
       if (w != null) return _keepEdges(text, '${num.group(1)} $w');
     }
+    // «Стол 4», «Стол 6 (VIP)»: слово «Стол» — из словаря, имя стола — как есть.
+    final stol = _exact['Стол'];
+    final tbl = RegExp(r'^([^А-Яа-яЁё]*)Стол\s+(.+)$').firstMatch(key);
+    if (stol != null && tbl != null) {
+      final rest = tbl.group(2)!;
+      return _keepEdges(text, '${tbl.group(1)}$stol ${venueFallback?.call(rest) ?? rest}');
+    }
+    // Список блюд «Название ×2, Название ×1» (история визитов) — по позициям.
+    if (key.contains(' ×')) {
+      var any = false;
+      final out = key.split(', ').map((p) {
+        final m = RegExp(r'^(.+?) ×(\d+)$').firstMatch(p);
+        if (m == null) return p;
+        final name = m.group(1)!;
+        final t = _exact[name] ?? venueFallback?.call(name);
+        if (t == null) return p;
+        any = true;
+        return '$t ×${m.group(2)}';
+      }).join(', ');
+      if (any) return _keepEdges(text, out);
+    }
     // Тексты заведения (афиша, правила, меню) — из перевода заведения.
     final venue = venueFallback?.call(text);
     return venue ?? text;
