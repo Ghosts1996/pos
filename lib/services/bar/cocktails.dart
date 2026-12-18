@@ -15,7 +15,7 @@ extension BarMethodInfo on BarMethod {
         BarMethod.build => 'Билд',
         BarMethod.blend => 'Бленд',
         BarMethod.muddle => 'Мадл',
-        BarMethod.throwing => 'Фроулинг',
+        BarMethod.throwing => 'Троуинг',
       };
   String get how => switch (this) {
         BarMethod.shake => 'Взбить в шейкере со льдом 10–12 секунд, процедить.',

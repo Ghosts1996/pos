@@ -12,6 +12,7 @@ import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/human_error.dart';
+import 'bar_training_tab.dart';
 
 /// «Барная полка» (меню персонала, SaaS): бутылки на полке по фото и
 /// вручную, коктейли из того, что есть, и вино к блюдам стола. Подбор —
@@ -21,7 +22,22 @@ class BarShelfScreen extends StatefulWidget {
   final List<BarItem>? debugShelf;
   final List<SessionModel>? debugChecks;
   final int initialTab;
-  const BarShelfScreen({super.key, this.debugShelf, this.debugChecks, this.initialTab = 0});
+
+  /// Сотрудник — чтобы сохранить итог экзамена (без него экзамен работает,
+  /// но результат не пишется).
+  final String? employeeId;
+  final String employeeName;
+
+  /// Вкладка «Обучение».
+  static const trainingTab = 3;
+  const BarShelfScreen({
+    super.key,
+    this.debugShelf,
+    this.debugChecks,
+    this.initialTab = 0,
+    this.employeeId,
+    this.employeeName = '',
+  });
 
   @override
   State<BarShelfScreen> createState() => _BarShelfScreenState();
@@ -35,19 +51,21 @@ class _BarShelfScreenState extends State<BarShelfScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Барная полка'),
           bottom: TabBar(
-            isScrollable: false,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: AppColors.primary,
             indicatorColor: AppColors.primary,
             tabs: const [
               Tab(key: Key('bar-tab-shelf'), text: 'Полка'),
               Tab(key: Key('bar-tab-cocktails'), text: 'Коктейли'),
               Tab(key: Key('bar-tab-wine'), text: 'Вино к блюду'),
+              Tab(key: Key('bar-tab-training'), text: 'Обучение'),
             ],
           ),
         ),
@@ -63,6 +81,7 @@ class _BarShelfScreenState extends State<BarShelfScreen> {
               _ShelfTab(shelf: shelf, busy: _busy, onScan: _scan, onEdit: _edit),
               _CocktailsTab(shelf: shelf),
               _WineTab(shelf: shelf, debugChecks: widget.debugChecks),
+              BarTrainingTab(shelf: shelf, employeeId: widget.employeeId, employeeName: widget.employeeName),
             ]);
           },
         ),
