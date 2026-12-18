@@ -190,7 +190,8 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
 
   /// Пункт меню под правом сотрудника (SaaS): нет права — PIN администратора.
   Future<void> _goIf(String perm, Widget screen) async {
-    if (!await StaffPerms.ensure(context, employeeId: widget.employee.id, key: perm, employeeName: widget.employee.name)) return;
+    if (!await StaffPerms.ensure(context,
+        employeeId: widget.employee.id, key: perm, employeeName: widget.employee.name)) return;
     if (!mounted) return;
     _go(screen);
   }
@@ -434,7 +435,9 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
                   : 'С ${_formatTime(mine.startedAt)} · нажмите, когда уходите';
           return _shiftTile(
             icon: isOpen ? Icons.timer_outlined : Icons.timer_off_outlined,
-            color: stale ? AppColors.warning : (isOpen ? AppColors.success : (kSaasMode ? AppColors.textMuted : Colors.grey)),
+            color: stale
+                ? AppColors.warning
+                : (isOpen ? AppColors.success : (kSaasMode ? AppColors.textMuted : Colors.grey)),
             title: isOpen ? 'Моя смена идёт' : 'Моя смена не начата',
             subtitle: subtitle,
             busy: _myShiftBusy,
@@ -517,8 +520,11 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         builder: (context, snap) {
           final station = KitchenScreen.stationFor(widget.employee.position);
           // Счётчик — тем, кто готовит: повару, бармену, кальянщику.
-          final cooks = const [AppConstants.positionCook, AppConstants.positionBartender, AppConstants.positionHookahMaster]
-              .contains(AppConstants.normalizePosition(widget.employee.position));
+          final cooks = const [
+            AppConstants.positionCook,
+            AppConstants.positionBartender,
+            AppConstants.positionHookahMaster
+          ].contains(AppConstants.normalizePosition(widget.employee.position));
           final count = cooks ? KitchenScreen.ticketsFor(snap.data ?? const [], station).length : 0;
           return _item(
             icon: Icons.soup_kitchen_outlined,
@@ -594,9 +600,25 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         _item(
           icon: Icons.local_fire_department_outlined,
           title: 'Полка миксов',
-          subtitle: 'Полка по фото, подбор микса под гостя',
+          subtitle: 'Полка по фото, подбор микса, обучение',
           tint: stockTint,
-          onTap: () => _go(const TobaccoShelfScreen()),
+          onTap: () => _go(TobaccoShelfScreen(employeeId: widget.employee.id, employeeName: widget.employee.name)),
+        ),
+      // Стажёру — сразу в «Обучение» мастера миксов.
+      if (kSaasMode &&
+          widget.employee.trainee &&
+          profile.showTobaccoShelf &&
+          AppConstants.seesMixShelf(position: widget.employee.position, role: widget.employee.role))
+        _item(
+          icon: Icons.school_outlined,
+          title: 'Обучение мастера миксов',
+          subtitle: 'Угли, забивка, миксы, сервис и экзамен',
+          tint: stockTint,
+          onTap: () => _go(TobaccoShelfScreen(
+            employeeId: widget.employee.id,
+            employeeName: widget.employee.name,
+            initialTab: TobaccoShelfScreen.trainingTab,
+          )),
         ),
       // Бар: бутылки на полке, коктейли из того, что есть, вино к блюду.
       // Бармену, универсалу и администратору; выключается в «Профиле заведения».

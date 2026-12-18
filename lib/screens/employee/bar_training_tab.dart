@@ -77,12 +77,20 @@ class _BarTrainingTabState extends State<BarTrainingTab> with AutomaticKeepAlive
         Expanded(
           child: switch (_part) {
             BarStudy.drinks =>
-              const _Chapters(key: Key('bar-list-drinks'), chapters: kBarEncyclopedia, intro: _drinksIntro),
-            BarStudy.mixing => _Chapters(
+              const StudyChapters(key: Key('bar-list-drinks'), chapters: kBarEncyclopedia, intro: _drinksIntro),
+            BarStudy.mixing => StudyChapters(
                 key: const Key('bar-list-mixing'), chapters: [..._methodsChapter(), ...kBarMixology], intro: _mixIntro),
             BarStudy.glasses => _Glasses(have: have),
             BarStudy.tools => const _Tools(),
-            BarStudy.exam => _Exam(employeeId: widget.employeeId, employeeName: widget.employeeName),
+            BarStudy.exam => StudyExam(
+                employeeId: widget.employeeId,
+                employeeName: widget.employeeName,
+                track: 'bar',
+                title: 'Экзамен бармена',
+                about: 'напитки, смешивание, сервис и классические рецепты',
+                build: (n) => BarExam.build(count: n),
+                passMark: BarExam.passMark,
+              ),
           },
         ),
       ]),
@@ -100,62 +108,71 @@ class _BarTrainingTabState extends State<BarTrainingTab> with AutomaticKeepAlive
 }
 
 // ═════════════════════════════════════════════════════════════════════
-class _Chapters extends StatelessWidget {
+/// Список глав справочника (бар и полка миксов).
+class StudyChapters extends StatelessWidget {
   final List<BibleChapter> chapters;
   final String intro;
-  const _Chapters({super.key, required this.chapters, required this.intro});
+
+  /// Начало ключей виджетов: «bar» или «mix».
+  final String prefix;
+
+  /// Внутри другого списка: без своей прокрутки и отступов.
+  final bool embedded;
+  const StudyChapters(
+      {super.key, required this.chapters, required this.intro, this.prefix = 'bar', this.embedded = false});
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-      children: [
+    final children = <Widget>[
+      if (intro.isNotEmpty) ...[
         Text(intro, style: TextStyle(color: AppColors.textMuted)),
         const SizedBox(height: 10),
-        for (final c in chapters)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Material(
-              color: AppColors.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: AppColors.border),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Theme(
-                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  key: Key('bar-ch-${c.id}'),
-                  tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                  childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                  title: Text(c.title, style: AppFonts.display(20)),
-                  subtitle: Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(c.lead, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                  ),
-                  children: [
-                    for (final p in c.points)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 7, right: 10),
-                            child: Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(color: AppColors.brass, shape: BoxShape.circle),
-                            ),
-                          ),
-                          Expanded(child: Text(p, style: const TextStyle(height: 1.35))),
-                        ]),
-                      ),
-                  ],
+      ],
+      for (final c in chapters)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Material(
+            color: AppColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: AppColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                key: Key('$prefix-ch-${c.id}'),
+                tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                title: Text(c.title, style: AppFonts.display(20)),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(c.lead, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
                 ),
+                children: [
+                  for (final p in c.points)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 7, right: 10),
+                          child: Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(color: AppColors.brass, shape: BoxShape.circle),
+                          ),
+                        ),
+                        Expanded(child: Text(p, style: const TextStyle(height: 1.35))),
+                      ]),
+                    ),
+                ],
               ),
             ),
           ),
-      ],
-    );
+        ),
+    ];
+    if (embedded) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: children);
   }
 }
 
@@ -328,16 +345,35 @@ class _Tools extends StatelessWidget {
 // ═════════════════════════════════════════════════════════════════════
 // Экзамен
 // ═════════════════════════════════════════════════════════════════════
-class _Exam extends StatefulWidget {
+/// Экзамен: вопросы с объяснением, итог — в «Обучение» сотрудника.
+class StudyExam extends StatefulWidget {
   final String? employeeId;
   final String employeeName;
-  const _Exam({required this.employeeId, required this.employeeName});
+
+  /// «bar» или «mix» — дорожка итога и начало ключей виджетов.
+  final String track;
+  final String title;
+  final String about;
+  final List<ExamQuestion> Function(int count) build;
+  final int Function(int count) passMark;
+  const StudyExam({
+    super.key,
+    required this.employeeId,
+    required this.employeeName,
+    required this.track,
+    required this.title,
+    required this.about,
+    required this.build,
+    required this.passMark,
+  });
 
   @override
-  State<_Exam> createState() => _ExamState();
+  State<StudyExam> createState() => _StudyExamState();
 }
 
-class _ExamState extends State<_Exam> {
+class _StudyExamState extends State<StudyExam> {
+  String get _p => widget.track;
+
   static const _count = 10;
   List<ExamQuestion>? _qs;
   int _i = 0;
@@ -354,10 +390,10 @@ class _ExamState extends State<_Exam> {
   }
 
   late final Stream<TrainingResult?>? _best$ =
-      widget.employeeId == null ? null : TrainingResults.watch(widget.employeeId!, 'bar');
+      widget.employeeId == null ? null : TrainingResults.watch(widget.employeeId!, widget.track);
 
   void _start() => setState(() {
-        _qs = BarExam.build(count: _count);
+        _qs = widget.build(_count);
         _i = 0;
         _right = 0;
         _picked = null;
@@ -396,10 +432,10 @@ class _ExamState extends State<_Exam> {
       await TrainingResults.record(
         employeeId: id,
         name: widget.employeeName,
-        track: 'bar',
+        track: widget.track,
         score: _right,
         total: _qs!.length,
-        passed: _right >= BarExam.passMark(_qs!.length),
+        passed: _right >= widget.passMark(_qs!.length),
       );
     } catch (_) {
       if (mounted) setState(() => _saveError = 'Результат не сохранился — нет связи. Пройдите ещё раз позже.');
@@ -413,7 +449,7 @@ class _ExamState extends State<_Exam> {
     if (_i >= qs.length) return _finish(qs.length);
     final q = qs[_i];
     return ListView(
-      key: const Key('bar-exam'),
+      key: Key('$_p-exam'),
       controller: _scroll,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
@@ -428,7 +464,7 @@ class _ExamState extends State<_Exam> {
           child: LinearProgressIndicator(value: (_i + (_picked == null ? 0 : 1)) / qs.length, minHeight: 6),
         ),
         const SizedBox(height: 16),
-        Text(q.text, key: const Key('bar-exam-q'), style: AppFonts.display(22)),
+        Text(q.text, key: Key('$_p-exam-q'), style: AppFonts.display(22)),
         const SizedBox(height: 14),
         for (var k = 0; k < q.options.length; k++) _option(q, k),
         if (_picked != null) ...[
@@ -441,12 +477,12 @@ class _ExamState extends State<_Exam> {
             ),
             child: Text(
               '${_picked == q.answer ? 'Верно.' : 'Неверно. Правильно: ${q.options[q.answer]}.'} ${q.why}',
-              key: const Key('bar-exam-why'),
+              key: Key('$_p-exam-why'),
             ),
           ),
           const SizedBox(height: 12),
           FilledButton(
-            key: const Key('bar-exam-next'),
+            key: Key('$_p-exam-next'),
             onPressed: _next,
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
             child: Text(_i + 1 < qs.length ? 'Дальше' : 'Результат'),
@@ -479,7 +515,7 @@ class _ExamState extends State<_Exam> {
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12), side: BorderSide(color: border, width: 1.4)),
         child: InkWell(
-          key: Key('bar-exam-opt-$k'),
+          key: Key('$_p-exam-opt-$k'),
           borderRadius: BorderRadius.circular(12),
           onTap: picked == null ? () => _pick(k) : null,
           child: ConstrainedBox(
@@ -499,14 +535,14 @@ class _ExamState extends State<_Exam> {
 
   Widget _intro() {
     return ListView(
-      key: const Key('bar-exam-intro'),
+      key: Key('$_p-exam-intro'),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
-        Text('Экзамен бармена', style: AppFonts.display(26)),
+        Text(widget.title, style: AppFonts.display(26)),
         const SizedBox(height: 6),
         Text(
-          '$_count вопросов: напитки, смешивание, сервис и классические рецепты. '
-          'Сдан — от ${BarExam.passMark(_count)} верных. После каждого ответа — объяснение. '
+          '$_count вопросов: ${widget.about}. '
+          'Сдан — от ${widget.passMark(_count)} верных. После каждого ответа — объяснение. '
           'Вопросы каждый раз новые.',
           style: const TextStyle(height: 1.4),
         ),
@@ -522,7 +558,7 @@ class _ExamState extends State<_Exam> {
                 child: Text(
                   r.passed
                       ? 'Экзамен сдан. Лучший результат: ${r.best} из ${r.total}, попыток: ${r.attempts}.'
-                      : 'Лучший результат: ${r.best} из ${r.total}, попыток: ${r.attempts}. Нужно ${BarExam.passMark(r.total)}.',
+                      : 'Лучший результат: ${r.best} из ${r.total}, попыток: ${r.attempts}. Нужно ${widget.passMark(r.total)}.',
                   style:
                       TextStyle(color: r.passed ? AppColors.success : AppColors.textMuted, fontWeight: FontWeight.w600),
                 ),
@@ -530,7 +566,7 @@ class _ExamState extends State<_Exam> {
             },
           ),
         FilledButton.icon(
-          key: const Key('bar-exam-start'),
+          key: Key('$_p-exam-start'),
           onPressed: _start,
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           icon: const Icon(Icons.school_outlined),
@@ -541,9 +577,9 @@ class _ExamState extends State<_Exam> {
   }
 
   Widget _finish(int total) {
-    final pass = _right >= BarExam.passMark(total);
+    final pass = _right >= widget.passMark(total);
     return ListView(
-      key: const Key('bar-exam-done'),
+      key: Key('$_p-exam-done'),
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 32),
       children: [
         Icon(pass ? Icons.emoji_events_outlined : Icons.menu_book_outlined,
@@ -554,8 +590,8 @@ class _ExamState extends State<_Exam> {
         Text(
           pass
               ? 'Экзамен сдан!'
-              : 'Пока не сдан — нужно ${BarExam.passMark(total)} верных. Перечитайте разделы и попробуйте снова.',
-          key: const Key('bar-exam-verdict'),
+              : 'Пока не сдан — нужно ${widget.passMark(total)} верных. Перечитайте разделы и попробуйте снова.',
+          key: Key('$_p-exam-verdict'),
           textAlign: TextAlign.center,
           style: TextStyle(
               fontSize: 16, fontWeight: FontWeight.w600, color: pass ? AppColors.success : AppColors.textPrimary),
@@ -566,7 +602,7 @@ class _ExamState extends State<_Exam> {
         ],
         const SizedBox(height: 18),
         FilledButton(
-          key: const Key('bar-exam-again'),
+          key: Key('$_p-exam-again'),
           onPressed: _start,
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           child: const Text('Пройти ещё раз'),

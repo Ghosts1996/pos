@@ -16,6 +16,7 @@ import '../firestore_service.dart';
 import '../hookah/brand_profiles.dart';
 import '../hookah/mix_engine.dart';
 import '../hookah/tobacco_shelf.dart';
+import 'study_knowledge.dart';
 import '../venue_service.dart';
 import 'ai_agents.dart';
 import 'ai_context_service.dart';
@@ -61,8 +62,12 @@ class StaffBrain {
     return sha1.convert(utf8.encode(s)).toString().substring(0, 12);
   }
 
-  static String _norm(String s) =>
-      s.toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'[^a-zа-я0-9 ]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  static String _norm(String s) => s
+      .toLowerCase()
+      .replaceAll('ё', 'е')
+      .replaceAll(RegExp(r'[^a-zа-я0-9 ]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 
   /// Позиция меню, названная в вопросе: «что в цезаре», «рецепт мохито».
   MenuItem? itemIn(String question, List<MenuItem> items) {
@@ -89,16 +94,21 @@ class StaffBrain {
   static bool _lastWasMix = false;
 
   static final _mixRe = RegExp(r'микс|забить|забивк|какой кальян|кальян\w* .*(вкус|посоветуй|подбери)|табак');
-  static final _infoRe = RegExp(r'что в |что входит|состав|из чего|рецепт|как готов|расскажи|что такое|аллерг|выход|сколько грам|описани');
-  static final _pairRe = RegExp(r'что (предложить|подать|посоветовать|допродать) к|с чем (подать|предложить)|к (нему|ней|этому) предложить|допродаж');
+  static final _infoRe =
+      RegExp(r'что в |что входит|состав|из чего|рецепт|как готов|расскажи|что такое|аллерг|выход|сколько грам|описани');
+  static final _pairRe = RegExp(
+      r'что (предложить|подать|посоветовать|допродать) к|с чем (подать|предложить)|к (нему|ней|этому) предложить|допродаж');
   static final _stockRe = RegExp(r'заканчива|на складе|остатк|что мало|стоп.?лист');
 
   /// Вопросы про то, что сейчас в зале: на них кэш не годится.
-  static final _liveRe = RegExp(r'стол|брон|сейчас|смен|заказ|чек|гост|свобод|занят|сегодня|вчера|выручк|склад|остат|кто ');
+  static final _liveRe =
+      RegExp(r'стол|брон|сейчас|смен|заказ|чек|гост|свобод|занят|сегодня|вчера|выручк|склад|остат|кто ');
 
   static final _dryRe = RegExp(r'сух(ой|ого|им) табак|для крепости|как (сделать|добавить) крепост|усилител');
-  static final _brandQRe = RegExp(r'забив|жаро|крепост|угл|прогре|как курит|расскажи|что за|какой лист|лист|сколько грам|греть|пригора|горчит|держит жар');
-  static final _rulesRe = RegExp(r'как (правильно )?(миксовать|смешивать|собрать микс|составить микс|делать микс)|правила микс|как сочетать|пропорци');
+  static final _brandQRe = RegExp(
+      r'забив|жаро|крепост|угл|прогре|как курит|расскажи|что за|какой лист|лист|сколько грам|греть|пригора|горчит|держит жар');
+  static final _rulesRe = RegExp(
+      r'как (правильно )?(миксовать|смешивать|собрать микс|составить микс|делать микс)|правила микс|как сочетать|пропорци');
 
   /// Про марку табака («как забивать бонч», «жаростойкость дарксайда») и
   /// про правила миксов — по справочнику, без ИИ. null — вопрос не про это.
@@ -121,6 +131,19 @@ class StaffBrain {
       final tobacco = tobaccoAnswer(question);
       if (tobacco != null) return tobacco;
     }
+    // Вопрос «по учебнику» (угли, забивка, температура подачи, рецепт
+    // коктейля) — по «Обучению» кассы. Позиция меню с вопросом о составе —
+    // её техкарта важнее справочника.
+    if (!RegExp(r'микс|подбер|посовет|предлож').hasMatch(q) &&
+        !_liveRe.hasMatch(q) &&
+        StudyKnowledge.looksLikeStudy(question)) {
+      final items = await menu();
+      final item = itemIn(question, items);
+      if (!(item != null && _infoRe.hasMatch(q))) {
+        final study = StudyKnowledge.answer(question, hookah: venue.terms.isHookah);
+        if (study != null) return study;
+      }
+    }
     final mixFollow = _lastWasMix && MixRequest.parse(question).more;
     _lastWasMix = false;
     if (venue.terms.isHookah && (_mixRe.hasMatch(q) || mixFollow)) {
@@ -141,7 +164,9 @@ class StaffBrain {
     if (item != null && _infoRe.hasMatch(q)) return itemAnswer(item, items);
     if (_stockRe.hasMatch(q) && !q.contains('стол')) {
       final text = await AiContextService().stockSnapshot(onlyProblems: true);
-      return text == 'Склад в норме.' ? 'Склад в норме: ниже минимума ничего нет.' : 'Ниже минимума:\n${text.replaceAll('- ', '— ').replaceAll(' ← НИЖЕ МИНИМУМА', '')}';
+      return text == 'Склад в норме.'
+          ? 'Склад в норме: ниже минимума ничего нет.'
+          : 'Ниже минимума:\n${text.replaceAll('- ', '— ').replaceAll(' ← НИЖЕ МИНИМУМА', '')}';
     }
     // Кэш ответов ИИ на «вечные» вопросы.
     if (!_liveRe.hasMatch(q)) {
@@ -165,14 +190,17 @@ class StaffBrain {
     if (q.isEmpty || answer.trim().length < 20 || _liveRe.hasMatch(q)) return;
     final items = await menu();
     try {
-      await _kb.doc(_qaId(q)).set({'q': q, 'answer': answer.trim(), 'menuVer': menuVersion(items), 'at': FieldValue.serverTimestamp()});
+      await _kb
+          .doc(_qaId(q))
+          .set({'q': q, 'answer': answer.trim(), 'menuVer': menuVersion(items), 'at': FieldValue.serverTimestamp()});
     } catch (_) {}
   }
 
   /// Всё про позицию: описание, выход, цена, состав по техкарте, карточка знаний.
   Future<String> itemAnswer(MenuItem item, List<MenuItem> menu) async {
     final b = StringBuffer('${item.name} · ${item.price.toStringAsFixed(0)} ₽');
-    if (item.weight > 0) b.write(' · выход ${item.weight.toStringAsFixed(0)} ${item.weightUnit == InventoryUnit.ml ? 'мл' : 'г'}');
+    if (item.weight > 0)
+      b.write(' · выход ${item.weight.toStringAsFixed(0)} ${item.weightUnit == InventoryUnit.ml ? 'мл' : 'г'}');
     if (!item.available) b.write(' · сейчас в стоп-листе');
     b.writeln();
     if (item.description.trim().isNotEmpty) b.writeln(item.description.trim());
@@ -208,8 +236,11 @@ class StaffBrain {
 
   // ------------------------------------------------- карточки знаний
 
-  String _itemHash(MenuItem m) =>
-      sha1.convert(utf8.encode('${m.name}|${m.description}|${m.components.map((c) => '${c.inventoryItemId}:${c.weight}').join(',')}')).toString().substring(0, 12);
+  String _itemHash(MenuItem m) => sha1
+      .convert(utf8.encode(
+          '${m.name}|${m.description}|${m.components.map((c) => '${c.inventoryItemId}:${c.weight}').join(',')}'))
+      .toString()
+      .substring(0, 12);
 
   Future<String?> cardFor(MenuItem m) async {
     try {
@@ -233,13 +264,19 @@ class StaffBrain {
     _lastBuild = DateTime.now();
     var made = 0;
     try {
-      final items = [for (final m in await menu()) if (!PromoPolicy.menuTobacco(m) && m.id.isNotEmpty) m];
+      final items = [
+        for (final m in await menu())
+          if (!PromoPolicy.menuTobacco(m) && m.id.isNotEmpty) m
+      ];
       final have = <String, String>{};
       final snap = await _kb.where('kind', isEqualTo: 'item').get().timeout(const Duration(seconds: 10));
       for (final d in snap.docs) {
         have[d.id] = '${d.data()['hash'] ?? ''}';
       }
-      final todo = [for (final m in items) if (have['item_${m.id}'] != _itemHash(m)) m].take(30).toList();
+      final todo = [
+        for (final m in items)
+          if (have['item_${m.id}'] != _itemHash(m)) m
+      ].take(30).toList();
       for (var i = 0; i < todo.length; i += 15) {
         final part = todo.sublist(i, i + 15 > todo.length ? todo.length : i + 15);
         final lines = <String>[];
@@ -272,15 +309,17 @@ class StaffBrain {
 
   /// Карточки позиций, названных в вопросе, — в контекст ИИ (дёшево).
   Future<String> cardsContext(String question) async {
+    final study = StudyKnowledge.context(question, hookah: VenueService.instance.cached.terms.isHookah);
     final items = await menu();
     final item = itemIn(question, items);
-    if (item == null) return '';
+    if (item == null) return study;
     final card = await cardFor(item);
     final comp = await componentsText(item);
     return [
       'ПОЗИЦИЯ «${item.name}»: ${item.price.toStringAsFixed(0)} ₽${item.description.isNotEmpty ? '. ${item.description}' : ''}',
       if (comp.isNotEmpty) 'Состав: $comp',
       if (card != null) card,
+      if (study.isNotEmpty) study,
     ].join('\n');
   }
 
@@ -307,10 +346,15 @@ class StaffBrain {
     final counts = <String, int>{};
     try {
       final to = DateTime.now();
-      final sessions = await _fs.closedSessionsInRange(to.subtract(const Duration(days: 30)), to).timeout(const Duration(seconds: 15));
+      final sessions = await _fs
+          .closedSessionsInRange(to.subtract(const Duration(days: 30)), to)
+          .timeout(const Duration(seconds: 15));
       for (final s in sessions.take(1500)) {
         if (s.refunded || s.training) continue;
-        final ids = {for (final i in s.orderItems) if (i.menuItemId.isNotEmpty && !ServiceCharge.isLine(i)) i.menuItemId};
+        final ids = {
+          for (final i in s.orderItems)
+            if (i.menuItemId.isNotEmpty && !ServiceCharge.isLine(i)) i.menuItemId
+        };
         for (final a in ids) {
           counts[a] = (counts[a] ?? 0) + 1;
           for (final b in ids) {
@@ -370,7 +414,10 @@ class StaffBrain {
     if (DateTime.now().difference(_servicesAt) < const Duration(minutes: 2)) return _services;
     try {
       final cats = await _fs.categoriesStream().first.timeout(const Duration(seconds: 8));
-      _services = {for (final c in cats) if (c.effectiveKind == SaleKind.service) c.id};
+      _services = {
+        for (final c in cats)
+          if (c.effectiveKind == SaleKind.service) c.id
+      };
       _servicesAt = DateTime.now();
     } catch (_) {}
     return _services;
@@ -378,7 +425,10 @@ class StaffBrain {
 
   /// Подсказки к открытому чеку: пары по продажам; чек пустой — хиты.
   Future<List<MenuItem>> upsellFor(SessionModel s) async {
-    final ids = {for (final i in s.orderItems) if (i.menuItemId.isNotEmpty) i.menuItemId};
+    final ids = {
+      for (final i in s.orderItems)
+        if (i.menuItemId.isNotEmpty) i.menuItemId
+    };
     if (ids.isEmpty) return const [];
     return pairsFor(ids, limit: 3);
   }
