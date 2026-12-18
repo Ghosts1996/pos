@@ -96,6 +96,9 @@ export function t(text) {
   // «5 позиций», «3 бонуса», «· 2 гостя»: число и слово из словаря.
   const num = key.match(/^([·•\s]*[+−-]?[\d\s.,]+)\s(\S+)$/);
   if (num && exact.has(num[2])) return `${num[1]} ${exact.get(num[2])}`;
+  // «Стол 4», «Стол 6 (VIP)»: слово «Стол» — из словаря, имя стола — как есть.
+  const tbl = key.match(/^Стол\s+(.+)$/);
+  if (tbl && exact.has('Стол')) return `${exact.get('Стол')} ${tbl[1]}`;
   return raw;
 }
 

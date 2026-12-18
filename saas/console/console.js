@@ -12783,19 +12783,21 @@ const vfState = new Map(); // tenantId → { days, severity, code, unreviewed, d
 
 // ---- Видеообучение персонала: ролик снят на настоящей кассе (демо-данные),
 // лежит на сайте (media/), открывается в окне и отправляется ссылкой.
-const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4?v=3';
-const STAFF_TRAINING_CHAPTERS = ['Вход по PIN', 'Зал и столы', 'Вызовы гостей', 'Открыть стол', 'Принять заказ', 'Пожелания',
-  'Быстрые действия', 'Кухня и бар', 'Оплата', 'Брони', 'Смена и X-отчёт'];
+const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4?v=4';
+const STAFF_TRAINING_CHAPTERS = ['Вход по PIN', 'Смена и меню', 'Зал и столы', 'Гости зовут', 'Открыть стол', 'Заказ из меню',
+  'Пожелания и курсы', 'Пересадка и раздельный счёт', 'Оплата, бонусы, чаевые', 'С собой и доставка', 'Очередь заказов',
+  'Кухня и бар', 'Брони и банкеты', 'Лист ожидания', 'X-отчёт и касса', 'История чеков', 'Склад и инвентаризация',
+  'Ассистент зала', 'Тема оформления', 'Барная полка', 'Коктейли и обучение бармена'];
 function staffTrainingCardHtml() {
   return `<div class="card train-card" id="f-train">
     <button type="button" class="train-thumb" id="f-train-play" aria-label="Смотреть видеообучение персонала">
       <img src="media/obuchenie-personala.jpg" alt="" loading="lazy" width="320" height="180">
       <span class="train-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z"/></svg></span>
-      <span class="train-len">3:44</span>
+      <span class="train-len">11:07</span>
     </button>
     <div class="train-body">
       <h3 style="margin:0">Видеообучение персонала</h3>
-      <p class="small muted" style="margin:4px 0 8px">Как работать на кассе: от входа по PIN до оплаты и X-отчёта — 11 коротких глав с озвучкой. Покажите новому сотруднику в первый день.</p>
+      <p class="small muted" style="margin:4px 0 8px">Всё, что сотрудник делает на кассе: от входа по PIN до оплаты, X-отчёта, склада и барной полки — 21 короткая глава с озвучкой. Покажите новому сотруднику в первый день.</p>
       <div class="train-tags">${STAFF_TRAINING_CHAPTERS.map((c) => `<span>${esc(c)}</span>`).join('')}</div>
       <div class="btn-row" style="margin-top:10px">
         <button type="button" class="btn btn-primary" id="f-train-open" style="width:auto">Смотреть</button>
