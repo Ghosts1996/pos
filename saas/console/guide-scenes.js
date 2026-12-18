@@ -1557,6 +1557,25 @@ Z.mix = () => sheet(`<b style="font-size:16px">Подобрать микс</b>
   <div class="gx-unfold" data-mark="res" style="--max:200px"><div class="gx-card" style="padding:12px;margin-top:10px"><b>Малина с холодком</b><div style="font-size:13px;margin:4px 0">Pinkman 5 · Ice Baby 3 · Kriek 2</div><div class="gx-mu" style="font-size:12px">Крепость 5 из 10 · забивка слоями, 2 угля</div></div></div>
   <div style="margin-top:10px">${btn('Подобрать', { tap: 'go', style: 'width:100%' })}</div>`);
 
+// Касса: барная полка — бутылки, коктейли из того, что есть, обучение.
+Z.bar = () => X.scr('Барная полка', `${X.chips(['Полка', 'Коктейли', 'Вино к блюду', 'Обучение'])}
+  ${btn('Снять полку', { icon: 'image', tap: 'photo', style: 'width:100%;margin:4px 0 10px' })}
+  <div class="gx-hide" data-mark="photo" style="font-size:12.5px;margin-bottom:8px">${N.ok('Найдено бутылок: 5 · проверьте и «Сохранить»')}</div>
+  ${[['Джин', 'лондонский сухой'], ['Белый ром', 'ром'], ['Красный вермут', 'вермут'], ['Красный биттер', 'аперитив'], ['Тоник', 'газировка']].map(([n, k]) =>
+    `<div style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--bd)"><span class="gx-ico">${ic('glass', 18)}</span><div style="flex:1"><b style="font-size:14px">${n}</b><div class="gx-mu" style="font-size:11.5px">${k}</div></div><span class="gx-sw on"></span></div>`).join('')}`);
+Z.barCocktails = () => X.scr('Барная полка', `${X.chips(['Полка', 'Коктейли', 'Вино к блюду', 'Обучение'], 1)}
+  ${field('Пожелание гостя', { type: 'wish', style: 'height:44px' })}
+  <div class="gx-unfold" data-mark="res" style="--max:260px">
+  ${[['Негрони', 'Стир · Рокс', 'джин · красный вермут · красный биттер'], ['Джин-тоник', 'Билд · Хайбол', 'джин · тоник'], ['Дайкири', 'Шейк · Шампанка', 'белый ром · сок лайма · сахарный сироп']].map(([n, m, c]) =>
+    X.card(`<b>${n}</b><div class="gx-mu" style="font-size:12px">${m}</div><div style="font-size:13px;margin-top:4px">${c}</div>`)).join('')}</div>
+  <div style="margin-top:10px">${btn('Подобрать', { tap: 'go', style: 'width:100%' })}</div>`);
+Z.barStudy = () => X.scr('Барная полка', `${X.chips(['Полка', 'Коктейли', 'Вино к блюду', 'Обучение'], 3)}
+  <div style="margin:2px 0 10px">${X.chips(['Напитки', 'Смешивание', 'Бокалы', 'Инструменты', 'Экзамен'], 4)}</div>
+  ${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:4px">Вопрос 3 из 10 · верно: 2</div><b style="font-size:15px">В каком бокале подают «Негрони»?</b>`)}
+  ${[['Хайбол', ''], ['Рокс', 'ok'], ['Шампанка', ''], ['Флюте', '']].map(([t, k]) =>
+    `<div class="gx-card"${k ? ' data-tap="ans"' : ''} style="padding:12px 14px;margin-bottom:8px">${t}</div>`).join('')}
+  <div class="gx-hide" data-mark="ans" style="font-size:12.5px">${N.ok('Верно. Подача: рокс, лёд крупным кубом.')}</div>`);
+
 // Касса: депозит и долг гостя.
 Z.wallet = ({ dep = false } = {}) => X.scr('Депозит и долг', `<div style="font:600 26px/1.1 var(--serif, Georgia);margin:4px 0 2px">Юрий</div><div class="gx-mu" style="font-size:12.5px;margin-bottom:12px">+7 911 ···-·2-87</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
@@ -2704,6 +2723,14 @@ export const SCENES = {
     frames: [
       { screen: Z.shelf(), cap: '«Полка миксов» → «Сфотографировать полку». ИИ прочитает марку, линейку и вкус каждой банки — проверьте и сохраните.', acts: [{ wait: 400 }, { tap: 'photo', mark: 'photo' }, { wait: 1400 }] },
       { screen: Z.shelf(), over: { kind: 'sheet', html: Z.mix() }, cap: 'Гость просит микс — отметьте пожелания или напишите своими словами. Касса соберёт микс только из банок, что есть на полке.', acts: [{ tap: 'fresh' }, { type: 'wish', text: 'с малиной, без мяты' }, { tap: 'go', mark: 'res' }, { wait: 2000 }] },
+    ],
+  },
+  'bar-shelf': {
+    label: 'Барная полка и обучение бармена',
+    frames: [
+      { screen: Z.bar(), cap: 'Меню ☰ → «Барная полка» → «Снять полку». Касса узнает бутылки — проверьте и сохраните. Закончилась — выключите переключатель.', acts: [{ wait: 400 }, { tap: 'photo', mark: 'photo' }, { wait: 1400 }] },
+      { screen: Z.barCocktails(), cap: '«Коктейли» — что можно сделать прямо сейчас из того, что есть на полке. Пожелание гостя своими словами: «освежающее на джине».', acts: [{ type: 'wish', text: 'освежающее на джине' }, { tap: 'go', mark: 'res' }, { wait: 1800 }] },
+      { screen: Z.barStudy(), cap: '«Обучение» — напитки, смешивание, бокалы и инструменты с рисунками, экзамен из 10 вопросов. Лучший результат сохраняется за сотрудником.', acts: [{ wait: 600 }, { tap: 'ans', mark: 'ans' }, { wait: 1600 }] },
     ],
   },
   wallet: {

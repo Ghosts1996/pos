@@ -606,9 +606,25 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         _item(
           icon: Icons.local_bar_outlined,
           title: 'Барная полка',
-          subtitle: 'Бутылки по фото, коктейли и вино к блюду',
+          subtitle: 'Бутылки по фото, коктейли, вино к блюду, обучение',
           tint: stockTint,
-          onTap: () => _go(const BarShelfScreen()),
+          onTap: () => _go(BarShelfScreen(employeeId: widget.employee.id, employeeName: widget.employee.name)),
+        ),
+      // Стажёру — отдельный пункт сразу в «Обучение» (справочник и экзамен).
+      if (kSaasMode &&
+          widget.employee.trainee &&
+          profile.showBarShelf &&
+          AppConstants.seesBarShelf(position: widget.employee.position, role: widget.employee.role))
+        _item(
+          icon: Icons.school_outlined,
+          title: 'Обучение бармена',
+          subtitle: 'Напитки, бокалы, инструменты и экзамен',
+          tint: stockTint,
+          onTap: () => _go(BarShelfScreen(
+            employeeId: widget.employee.id,
+            employeeName: widget.employee.name,
+            initialTab: BarShelfScreen.trainingTab,
+          )),
         ),
       // Разливное пиво — только если владелец включил в «Профиле заведения»
       // (у бара — по умолчанию).

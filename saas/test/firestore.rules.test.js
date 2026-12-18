@@ -559,6 +559,18 @@ describe("Ролевая модель внутри одного заведени
     await assertFails(setDoc(doc(ctxFor("guestA"), "tenants/tenantA/barShelf/b2"), { name: "x" }));
     await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/barShelf/b1")));
   });
+  it("итоги экзамена (trainingResults): персонал своего заведения, только известные поля", async () => {
+    const empDb = ctxFor("empA");
+    const ok = { employeeId: "e1", name: "Аня", track: "bar", best: 8, last: 8, total: 10, attempts: 1 };
+    await assertSucceeds(setDoc(doc(empDb, "tenants/tenantA/trainingResults/e1_bar"), ok));
+    await assertSucceeds(getDoc(doc(empDb, "tenants/tenantA/trainingResults/e1_bar")));
+    await assertFails(setDoc(doc(empDb, "tenants/tenantA/trainingResults/e1_x"), { ...ok, track: "x" }));
+    await assertFails(setDoc(doc(empDb, "tenants/tenantA/trainingResults/e1_bar"), { ...ok, best: 1000 }));
+    await assertFails(setDoc(doc(empDb, "tenants/tenantA/trainingResults/e1_bar"), { ...ok, salary: 1 }));
+    await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/trainingResults/e1_bar")));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/trainingResults/e1_bar")));
+  });
+
 
   it("процент за обслуживание (settings/serviceCharge) читает гость своего заведения, пишет только сотрудник", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
