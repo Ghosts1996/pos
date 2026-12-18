@@ -49,6 +49,15 @@ import '../../utils/terminal_charge.dart';
 /// счёт заведения,
 /// указать контакт гостя, напечатать чек на принтере и отправить
 /// фискальный чек в онлайн-кассу (Настройки → Интеграции).
+/// Первое нажатие на поле способа оплаты при раздельной оплате: в других
+/// полях уже вписано [typedOthers] из [due] — вернуть остаток для этого
+/// поля. null — вписано ноль или вся сумма: тогда сумма переезжает целиком.
+double? splitRestOnReveal(double due, double typedOthers) {
+  if (typedOthers <= 0.004) return null;
+  final rest = due - typedOthers;
+  return rest > 0.004 ? double.parse(rest.toStringAsFixed(2)) : null;
+}
+
 class PaymentScreen extends StatefulWidget {
   final SessionModel session;
 
@@ -479,11 +488,22 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// чтение (см. AbsorbPointer в _amountField).
   void _revealAmount(_PaymentMethod method) {
     setState(() {
+      // Раздельная оплата: в другое поле уже вписали часть суммы (картой
+      // 1000 из 2080) — сюда встаёт остаток, вписанное не обнуляется.
+      // Иначе (там вся сумма или ничего) — вся сумма переезжает сюда.
+      final typedOthers = _methods
+          .where((m) => m != method && _revealed.contains(m))
+          .fold(0.0, (sum, m) => sum + m.parse());
+      final keepSplit = kSaasMode && splitRestOnReveal(_due, typedOthers) != null;
       _revealed.add(method);
       // Полученный безнал не обнуляем: деньги уже у заведения.
-      final got = method == _terminal ? 0.0 : _terminalReceived;
-      for (final other in _methods) {
-        if (other != method) other.controller.text = other == _terminal && got > 0.004 ? _fmt(got) : '0';
+      final got = keepSplit ? typedOthers : (method == _terminal ? 0.0 : _terminalReceived);
+      if (!keepSplit) {
+        for (final other in _methods) {
+          if (other != method) other.controller.text = other == _terminal && got > 0.004 ? _fmt(got) : '0';
+        }
+      } else {
+        method.controller.text = '0';
       }
       if (_due - got > 0.004) {
         var amount = _due - got;

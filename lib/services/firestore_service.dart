@@ -38,6 +38,7 @@ import '../utils/shift_time.dart';
 import '../utils/promo_policy.dart';
 import '../utils/sale_kind.dart';
 import '../utils/hourly.dart';
+import '../utils/kitchen_mode.dart';
 import 'audit_log_service.dart';
 import 'net_status.dart';
 import '../utils/guest_items.dart';
@@ -89,12 +90,8 @@ class FirestoreService {
   // ---------- СТОЛЫ ----------
   Stream<List<TableModel>> tablesStream() => _tablesS.get(
       _k(),
-      () => AppScope.col('tables')
-          .snapshots()
-          .map((snap) => snap.docs
-              .where((d) => d.id != TableModel.takeawayId)
-              .map((d) => TableModel.fromDoc(d))
-              .toList()));
+      () => AppScope.col('tables').snapshots().map(
+          (snap) => snap.docs.where((d) => d.id != TableModel.takeawayId).map((d) => TableModel.fromDoc(d)).toList()));
 
   /// Служебный стол заказов с собой и доставки — создаётся при первом заказе.
   Future<TableModel> ensureTakeawayTable() async {
@@ -166,7 +163,8 @@ class FirestoreService {
       if (data == null) throw StateError('Заказ не найден');
       final type = (data['orderType'] ?? '').toString();
       if (!DeliveryFlow.canMove(type, data['deliveryStatus'] as String?, to)) {
-        throw StateError('Статус уже изменили: сейчас «${DeliveryFlow.label(type, data['deliveryStatus'] as String?)}»');
+        throw StateError(
+            'Статус уже изменили: сейчас «${DeliveryFlow.label(type, data['deliveryStatus'] as String?)}»');
       }
     }
 
@@ -202,7 +200,8 @@ class FirestoreService {
         }
         final dayAgo = DateTime.now().subtract(const Duration(hours: 24));
         return byId.values
-            .where((s) => s.status == 'active' || (s.status == 'closed' && s.deliveryOpen && s.startTime.isAfter(dayAgo)))
+            .where(
+                (s) => s.status == 'active' || (s.status == 'closed' && s.deliveryOpen && s.startTime.isAfter(dayAgo)))
             .toList()
           ..sort((a, b) => a.startTime.compareTo(b.startTime));
       },
@@ -289,9 +288,8 @@ class FirestoreService {
   }
 
   /// Кабинка (SaaS): цена часа стола; 0 — обычный стол.
-  Future<void> setTableHourlyPrice(String tableId, double price) => AppScope.col('tables')
-      .doc(tableId)
-      .update({'hourlyPrice': price > 0 ? price : FieldValue.delete()});
+  Future<void> setTableHourlyPrice(String tableId, double price) =>
+      AppScope.col('tables').doc(tableId).update({'hourlyPrice': price > 0 ? price : FieldValue.delete()});
 
   Future<void> updateTable(TableModel table) {
     return AppScope.col('tables').doc(table.id).update(table.toMap());
@@ -398,12 +396,8 @@ class FirestoreService {
   /// коллекцию столов — используется на экране конкретного стола, чтобы
   /// открытие/изменение любого другого стола в зале не вызывало лишних
   /// перестроений и сетевого трафика на этом экране.
-  Stream<TableModel?> tableStream(String tableId) => _tableS.get(
-      _k(tableId),
-      () => AppScope.col('tables')
-          .doc(tableId)
-          .snapshots()
-          .map((doc) => doc.exists ? TableModel.fromDoc(doc) : null));
+  Stream<TableModel?> tableStream(String tableId) => _tableS.get(_k(tableId),
+      () => AppScope.col('tables').doc(tableId).snapshots().map((doc) => doc.exists ? TableModel.fromDoc(doc) : null));
 
   String newTableId() => _uuid.v4();
 
@@ -428,17 +422,13 @@ class FirestoreService {
       // Пока кассир выбирал стол, чек могли закрыть или уже пересадить с
       // другого устройства — тогда переносить нечего.
       final session = (await tx.get(sessionRef)).data();
-      if (session == null ||
-          session['status'] != 'active' ||
-          session['tableId'] != fromTableId) {
+      if (session == null || session['status'] != 'active' || session['tableId'] != fromTableId) {
         throw StateError('Чек уже закрыт или пересажен');
       }
 
       final toSnap = await tx.get(toRef);
       final toData = toSnap.data();
-      final toIds = ((toData?['activeSessionIds'] ?? []) as List)
-          .map((e) => e.toString())
-          .toList();
+      final toIds = ((toData?['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList();
       final toMax = (toData?['maxOpenSessions'] as num?)?.toInt() ?? 2;
       if (toIds.length >= toMax) {
         throw TableFullException(toMax);
@@ -446,9 +436,7 @@ class FirestoreService {
 
       final fromSnap = await tx.get(fromRef);
       final fromData = fromSnap.data();
-      final fromIds = ((fromData?['activeSessionIds'] ?? []) as List)
-          .map((e) => e.toString())
-          .toList();
+      final fromIds = ((fromData?['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList();
       fromIds.remove(sessionId);
 
       final toName = (toData?['name'] as String?) ?? '';
@@ -472,9 +460,7 @@ class FirestoreService {
     // с ним: по activeTableId приложение зовёт персонал, и вызов уходил бы
     // к пустому столу, за которым гостя уже нет.
     try {
-      final bound = await AppScope.loyaltyCol('clients')
-          .where('activeSessionId', isEqualTo: sessionId)
-          .get();
+      final bound = await AppScope.loyaltyCol('clients').where('activeSessionId', isEqualTo: sessionId).get();
       for (final d in bound.docs) {
         await d.reference.update({'activeTableId': toTableId});
       }
@@ -604,12 +590,12 @@ class FirestoreService {
 
     // Новый чек и стол: [write] получает свежие данные стола и пишет через
     // [set]/[update] — транзакцией со связью или пакетом в память без неё.
-    void build(Map<String, dynamic>? data, void Function(DocumentReference<Map<String, dynamic>>, Map<String, dynamic>) set,
+    void build(
+        Map<String, dynamic>? data,
+        void Function(DocumentReference<Map<String, dynamic>>, Map<String, dynamic>) set,
         void Function(DocumentReference<Map<String, dynamic>>, Map<String, dynamic>) update,
         [int orderNo = 0]) {
-      final ids = ((data?['activeSessionIds'] ?? []) as List)
-          .map((e) => e.toString())
-          .toList();
+      final ids = ((data?['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList();
       final maxOpen = (data?['maxOpenSessions'] as num?)?.toInt() ?? table.maxOpenSessions;
 
       if (ids.length >= maxOpen) {
@@ -650,8 +636,7 @@ class FirestoreService {
       update(tableRef, {
         'activeSessionIds': ids,
         'status': 'occupied',
-        'busyUntil': Timestamp.fromDate(
-            prevEnd != null && prevEnd.isAfter(newEnd) ? prevEnd : newEnd),
+        'busyUntil': Timestamp.fromDate(prevEnd != null && prevEnd.isAfter(newEnd) ? prevEnd : newEnd),
       });
     }
 
@@ -777,8 +762,7 @@ class FirestoreService {
   /// [tableId] нужен, чтобы обновить денормализованную занятость стола —
   /// см. [syncTableBusyUntil].
   Future<void> refillSession(String sessionId,
-      {int durationMinutes = AppConstants.defaultSessionMinutes,
-      String tableId = ''}) async {
+      {int durationMinutes = AppConstants.defaultSessionMinutes, String tableId = ''}) async {
     final now = DateTime.now();
     await _write(AppScope.col('sessions').doc(sessionId).update({
       'plannedEnd': Timestamp.fromDate(now.add(Duration(minutes: durationMinutes))),
@@ -800,8 +784,7 @@ class FirestoreService {
   }
 
   /// Обновить/продлить таймер на N минут (может быть отрицательным)
-  Future<void> extendSession(String sessionId, DateTime currentPlannedEnd, int minutes,
-      {String tableId = ''}) async {
+  Future<void> extendSession(String sessionId, DateTime currentPlannedEnd, int minutes, {String tableId = ''}) async {
     final newEnd = currentPlannedEnd.add(Duration(minutes: minutes));
     await _write(AppScope.col('sessions').doc(sessionId).update({
       'plannedEnd': Timestamp.fromDate(newEnd),
@@ -854,6 +837,9 @@ class FirestoreService {
     // Услуга (SaaS): категория «Услуги» или почасовая позиция — без кухни.
     final hourly = kSaasMode && HourlySettings.enabled && menuItem.hourly;
     final service = kSaasMode && (hourly || kind == SaleKind.service);
+    // «На кухню — только по кнопке»: новые штуки ждут, пока официант не
+    // отправит заказ (услуги на кухню не идут вовсе).
+    final draft = kSaasMode && kitchenByButton && !service;
     await _editCheckItems(sessionId, (items) {
       final idx = items.indexWhere((i) => i.lineId == lineId);
       if (hourly && idx >= 0) {
@@ -862,7 +848,7 @@ class FirestoreService {
       }
       if (idx >= 0) {
         final next = items[idx].plus(qty, employeeId: employeeId);
-        items[idx] = service ? HourlyLines.served(next) : next;
+        items[idx] = service ? HourlyLines.served(next) : (draft ? next.withDraft(next.draft + qty) : next);
       } else {
         final line = OrderItem(
           menuItemId: menuItem.id,
@@ -875,14 +861,18 @@ class FirestoreService {
           by: employeeId.isEmpty ? const {} : {employeeId: hourly ? 1 : qty},
           since: hourly ? HourlyLines.now() : DateTime.now(),
           hourly: hourly,
+          draft: draft ? qty : 0,
         );
         items.add(service ? HourlyLines.served(line) : line);
       }
       return true;
     });
-    if (service) return;
+    if (service || draft) return;
     SignalHub.instance.itemAdded(sessionId,
-        station: kind, lineId: lineId, name: chosen.isEmpty ? menuItem.name : '${menuItem.name} (${chosen.join(', ')})', qty: qty);
+        station: kind,
+        lineId: lineId,
+        name: chosen.isEmpty ? menuItem.name : '${menuItem.name} (${chosen.join(', ')})',
+        qty: qty);
   }
 
   /// Тайм-кафе: строка «Время в тайм-кафе» по времени за столом и числу
@@ -894,7 +884,8 @@ class FirestoreService {
       return true;
     });
     // За сколько гостей платят время — столько и за столом.
-    unawaited(AppScope.col('sessions').doc(sessionId).update({'guests': guests < 1 ? 1 : guests}).catchError((Object _) {}));
+    unawaited(
+        AppScope.col('sessions').doc(sessionId).update({'guests': guests < 1 ? 1 : guests}).catchError((Object _) {}));
   }
 
   /// Сколько гостей за столом. Время тайм-кафе в счёте пересчитывается на
@@ -919,25 +910,40 @@ class FirestoreService {
       final old = items[i];
       items[i] = old.name.endsWith(' · вручную')
           ? OrderItem(
-              menuItemId: old.menuItemId, name: old.name, price: old.price, qty: n, kind: old.kind,
-              ready: n, sent: n, accepted: n, served: n, since: old.since)
+              menuItemId: old.menuItemId,
+              name: old.name,
+              price: old.price,
+              qty: n,
+              kind: old.kind,
+              ready: n,
+              sent: n,
+              accepted: n,
+              served: n,
+              since: old.since)
           : TimeCafe.line(TimeCafe.sat(s.startTime), n);
       return true;
     });
   }
 
   /// Позиции от гостя по текущему меню — см. [priceGuestItems].
-  Future<List<OrderItem>> menuPricedItems(List<OrderItem> items, {bool skipWeighed = kSaasMode, bool skipUnavailable = kSaasMode}) async {
+  Future<List<OrderItem>> menuPricedItems(List<OrderItem> items,
+      {bool skipWeighed = kSaasMode, bool skipUnavailable = kSaasMode}) async {
     final ids = items.map((i) => i.menuItemId).where((id) => id.isNotEmpty).toSet();
     if (ids.isEmpty) return const [];
     final docs = await Future.wait(ids.map((id) => AppScope.col('menuItems').doc(id).get()));
-    final menu = {for (final d in docs) if (d.exists) d.id: MenuItem.fromDoc(d)};
+    final menu = {
+      for (final d in docs)
+        if (d.exists) d.id: MenuItem.fromDoc(d)
+    };
     final catIds = menu.values.map((m) => m.categoryId).where((id) => id.isNotEmpty).toSet();
     final cats = await Future.wait(catIds.map((id) => AppScope.col('menuCategories').doc(id).get()));
     final categoryNames = {for (final c in cats) c.id: (c.data()?['name'] ?? '').toString()};
     final categoryKinds = {for (final c in cats) c.id: SaleKind.normalize(c.data()?['kind'] as String?)};
     return priceGuestItems(items, menu,
-        categoryNames: categoryNames, categoryKinds: categoryKinds, skipWeighed: skipWeighed, skipUnavailable: skipUnavailable);
+        categoryNames: categoryNames,
+        categoryKinds: categoryKinds,
+        skipWeighed: skipWeighed,
+        skipUnavailable: skipUnavailable);
   }
 
   /// Изменить количество позиции в заказе на delta (может быть отрицательным).
@@ -962,6 +968,28 @@ class FirestoreService {
         }
         return true;
       });
+
+  /// «На кухню» (SaaS, режим «только по кнопке»): ждущие кнопки штуки
+  /// уходят в работу — их видит экран «Кухня и бар», на них печатается
+  /// бегунок. Возвращает, сколько штук ушло.
+  Future<int> releaseDrafts(String sessionId) async {
+    final out = <OrderItem>[];
+    await _editCheckItems(sessionId, (items) {
+      out.clear();
+      for (var k = 0; k < items.length; k++) {
+        if (items[k].draft <= 0) continue;
+        out.add(items[k]);
+        items[k] = items[k].released();
+      }
+      return out.isNotEmpty;
+    });
+    for (final i in out) {
+      if (i.hold) continue;
+      SignalHub.instance
+          .itemAdded(sessionId, station: i.effectiveKind, lineId: i.lineId, name: i.displayName, qty: i.draft);
+    }
+    return out.fold<int>(0, (a, i) => a + i.draft);
+  }
 
   /// Экран «Кухня и бар»: отметить строки чека готовыми целиком.
   Future<void> markItemsReady(String sessionId, Set<String> lineIds) async {
@@ -1066,7 +1094,9 @@ class FirestoreService {
       fired = next;
       for (var k = 0; k < items.length; k++) {
         final i = items[k];
-        if (i.hold && courseOf(i) == next) items[k] = i.withHold(false);
+        // «Подать» — команда официанта: курс уходит на кухню весь, и то,
+        // что ждало кнопки «На кухню», тоже.
+        if (i.hold && courseOf(i) == next) items[k] = i.withHold(false).released();
       }
       return true;
     });
@@ -1196,10 +1226,13 @@ class FirestoreService {
     // Скидка чека уменьшает зачтённую сумму: депозит — это сколько гость платит.
     var disc = 0.0;
     try {
-      disc = ((await AppScope.col('sessions').doc(sessionId).get()).data()?['discountPercent'] as num?)?.toDouble() ?? 0;
+      disc =
+          ((await AppScope.col('sessions').doc(sessionId).get()).data()?['discountPercent'] as num?)?.toDouble() ?? 0;
     } catch (_) {}
-    await _editCheckItems(sessionId,
-        (items) => TableDeposit.syncList(items, deposit: deposit, burn: WalletSettings.tableDepositBurn, discountPercent: disc));
+    await _editCheckItems(
+        sessionId,
+        (items) => TableDeposit.syncList(items,
+            deposit: deposit, burn: WalletSettings.tableDepositBurn, discountPercent: disc));
     return deposit;
   }
 
@@ -1361,7 +1394,8 @@ class FirestoreService {
     final local = db is LocalFirestore ? db : null;
     if (offline && local != null && kSaasMode) {
       try {
-        final stock = isTraining ? const <void Function(Transaction tx)>[] : await _offlineSaleWrites(orderItems, employeeName);
+        final stock =
+            isTraining ? const <void Function(Transaction tx)>[] : await _offlineSaleWrites(orderItems, employeeName);
         var runs = 0;
         outcome = await local.runTransactionOffline<_CloseOutcome>((tx) async {
           final first = runs++ == 0;
@@ -1441,7 +1475,8 @@ class FirestoreService {
       }
       if (!tableDone) {
         try {
-          final doc = await tableRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => tableRef.get());
+          final doc =
+              await tableRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => tableRef.get());
           unawaited(tableRef.update(freed(doc.data())).catchError((Object _) {}));
         } catch (_) {
           // Стола нет в памяти устройства (вынос, доставка, зал не открывали):
@@ -1451,7 +1486,8 @@ class FirestoreService {
       }
       // Остальное — после возвращения связи, не задерживая кассира.
       // Склад уже списан в самой транзакции закрытия (stockInClose).
-      unawaited(_afterClose(sessionId, tableId, alreadyClosed || stockInClose || isTraining, orderItems, employeeName).catchError((Object _) {}));
+      unawaited(_afterClose(sessionId, tableId, alreadyClosed || stockInClose || isTraining, orderItems, employeeName)
+          .catchError((Object _) {}));
       return !alreadyClosed;
     }
     // Чек уже закрыт и оплата записана: сбой дальше (стол, склад) — не
@@ -1492,9 +1528,7 @@ class FirestoreService {
     // навсегда числил бы гостя за закрытым чеком: он не мог ни сесть за
     // другой стол по-человечески, ни удалить свои данные.
     try {
-      final bound = await AppScope.loyaltyCol('clients')
-          .where('activeSessionId', isEqualTo: sessionId)
-          .get();
+      final bound = await AppScope.loyaltyCol('clients').where('activeSessionId', isEqualTo: sessionId).get();
       for (final d in bound.docs) {
         await d.reference.update({
           'activeSessionId': '',
@@ -1523,8 +1557,7 @@ class FirestoreService {
 
   /// Блюда чека (с блюдами-вариантами комбо) и нужные им позиции склада.
   Future<(Map<String, MenuItem>, Map<String, InventoryItem>)> _recipeDataFor(List<OrderItem> orderItems) async {
-    final menu = await menuItemsByIds(
-        orderItems.map((o) => o.menuItemId).where((id) => id.isNotEmpty).toSet());
+    final menu = await menuItemsByIds(orderItems.map((o) => o.menuItemId).where((id) => id.isNotEmpty).toSet());
     final combo = comboDishIds(orderItems, menu).difference(menu.keys.toSet());
     if (combo.isNotEmpty) menu.addAll(await menuItemsByIds(combo));
     final invIds = stockIdsFor(menu.values);
@@ -1536,7 +1569,10 @@ class FirestoreService {
 
   Future<Map<String, InventoryItem>> _stockByIds(Set<String> ids) async {
     final docs = await Future.wait(ids.map((id) => AppScope.col('inventoryItems').doc(id).get()));
-    return {for (final d in docs) if (d.exists) d.id: InventoryItem.fromDoc(d)};
+    return {
+      for (final d in docs)
+        if (d.exists) d.id: InventoryItem.fromDoc(d)
+    };
   }
 
   /// Списывает склад по проданным строкам чека: рецепт блюда (с отходом и
@@ -1551,10 +1587,12 @@ class FirestoreService {
   /// (см. closeSessionWithPayment): меню и остатки — из памяти устройства,
   /// остаток — приращением (другие кассы могли продать то же самое), номера
   /// строк журнала заданы заранее, чтобы повтор транзакции их не удвоил.
-  Future<List<void Function(Transaction tx)>> _offlineSaleWrites(List<OrderItem> orderItems, String employeeName) async {
+  Future<List<void Function(Transaction tx)>> _offlineSaleWrites(
+      List<OrderItem> orderItems, String employeeName) async {
     if (orderItems.isEmpty) return const [];
     const cache = GetOptions(source: Source.cache);
-    Future<Map<String, T>> read<T>(String col, Set<String> ids, T Function(DocumentSnapshot<Map<String, dynamic>>) make) async {
+    Future<Map<String, T>> read<T>(
+        String col, Set<String> ids, T Function(DocumentSnapshot<Map<String, dynamic>>) make) async {
       final out = <String, T>{};
       for (final id in ids) {
         try {
@@ -1567,7 +1605,8 @@ class FirestoreService {
       return out;
     }
 
-    final menu = await read('menuItems', orderItems.map((o) => o.menuItemId).where((id) => id.isNotEmpty).toSet(), MenuItem.fromDoc);
+    final menu = await read(
+        'menuItems', orderItems.map((o) => o.menuItemId).where((id) => id.isNotEmpty).toSet(), MenuItem.fromDoc);
     final combo = comboDishIds(orderItems, menu).difference(menu.keys.toSet());
     if (combo.isNotEmpty) menu.addAll(await read('menuItems', combo, MenuItem.fromDoc));
     var stock = await read('inventoryItems', stockIdsFor(menu.values), InventoryItem.fromDoc);
@@ -1575,8 +1614,12 @@ class FirestoreService {
     final now = DateTime.now();
     // Мульти-склад (SaaS): сколько убрать из цехов — по памяти устройства.
     final zones = kSaasMode && anyZones(stock.values)
-        ? zoneDraws(orderItems, menu, stock,
-            _kindOfWith(await read('menuCategories', menu.values.map((m) => m.categoryId).where((id) => id.isNotEmpty).toSet(), MenuCategory.fromDoc)))
+        ? zoneDraws(
+            orderItems,
+            menu,
+            stock,
+            _kindOfWith(await read('menuCategories',
+                menu.values.map((m) => m.categoryId).where((id) => id.isNotEmpty).toSet(), MenuCategory.fromDoc)))
         : const <String, Map<String, double>>{};
     return [
       for (final d in saleDraws(orderItems, menu, stock).values)
@@ -1675,7 +1718,8 @@ class FirestoreService {
   /// куда его переместили в кабинете. Общий остаток уже списан — здесь только
   /// раскладка по местам, приращениями (другие кассы пишут туда же). Сбой не
   /// мешает оплате: в худшем случае остаток числится на основном складе.
-  Future<void> _takeFromWorkshops(List<OrderItem> orderItems, Map<String, MenuItem> menu, Map<String, InventoryItem> stock) async {
+  Future<void> _takeFromWorkshops(
+      List<OrderItem> orderItems, Map<String, MenuItem> menu, Map<String, InventoryItem> stock) async {
     if (!anyZones(stock.values)) return;
     try {
       final catIds = menu.values.map((m) => m.categoryId).where((id) => id.isNotEmpty).toSet();
@@ -1700,7 +1744,8 @@ class FirestoreService {
 
   /// Вернуть на склад продукты по возвращённому чеку — если товар вернулся
   /// целым (закрытая бутылка, банка). Повторно не возвращает.
-  Future<int> restockRefundedSession(String sessionId, {String employeeName = '', String reason = 'Возврат чека'}) async {
+  Future<int> restockRefundedSession(String sessionId,
+      {String employeeName = '', String reason = 'Возврат чека'}) async {
     final ref = AppScope.col('sessions').doc(sessionId);
     final snap = await ref.get();
     final data = snap.data();
@@ -1758,7 +1803,9 @@ class FirestoreService {
       unitCost: cost ?? prepared.costPrice,
     );
     if (cost != null && (cost - prepared.costPrice).abs() > 0.005) {
-      await AppScope.col('inventoryItems').doc(prepared.id).update({'costPrice': double.parse(cost.toStringAsFixed(2))});
+      await AppScope.col('inventoryItems')
+          .doc(prepared.id)
+          .update({'costPrice': double.parse(cost.toStringAsFixed(2))});
     }
   }
 
@@ -1888,7 +1935,10 @@ class FirestoreService {
       {List<Map<String, dynamic>> more = const []}) {
     return _write(AppScope.col('sessions').doc(sessionId).update({
       'fiscalReceipt': {...receipt}..remove('buyerContact'),
-      if (more.isNotEmpty) 'fiscalReceiptMore': [for (final m in more) {...m}..remove('buyerContact')],
+      if (more.isNotEmpty)
+        'fiscalReceiptMore': [
+          for (final m in more) {...m}..remove('buyerContact')
+        ],
     }));
   }
 
@@ -1902,7 +1952,8 @@ class FirestoreService {
     final d = (await AppScope.col('sessions').doc(sessionId).get()).data() ?? const {};
     return [
       if (d['fiscalReceipt'] is Map) Map<String, dynamic>.from(d['fiscalReceipt'] as Map),
-      for (final m in (d['fiscalReceiptMore'] as List? ?? const [])) if (m is Map) Map<String, dynamic>.from(m),
+      for (final m in (d['fiscalReceiptMore'] as List? ?? const []))
+        if (m is Map) Map<String, dynamic>.from(m),
     ];
   }
 
@@ -2057,10 +2108,8 @@ class FirestoreService {
           .limit(1)
           .get();
       if (ops.docs.isNotEmpty) return (ops.docs.first.data()['clientUid'] as String?) ?? '';
-      final clients = await AppScope.loyaltyCol('clients')
-          .where('bonusAccruedFor', isEqualTo: sessionId)
-          .limit(1)
-          .get();
+      final clients =
+          await AppScope.loyaltyCol('clients').where('bonusAccruedFor', isEqualTo: sessionId).limit(1).get();
       if (clients.docs.isNotEmpty) return clients.docs.first.id;
     } catch (_) {
       // Не нашли — вернём деньги без правки бонусов, чек важнее.
@@ -2069,8 +2118,8 @@ class FirestoreService {
   }
 
   /// Строка в истории бонусов гостя — то, что он видит в профиле.
-  static void _bonusOp(Transaction tx, String uid, String sessionId, String type, String reason,
-      double amount, Timestamp at) {
+  static void _bonusOp(
+      Transaction tx, String uid, String sessionId, String type, String reason, double amount, Timestamp at) {
     if (amount <= 0) return;
     tx.set(AppScope.loyaltyCol('bonusOperations').doc(), {
       'clientUid': uid,
@@ -2110,10 +2159,7 @@ class FirestoreService {
   Future<ShiftModel?> currentOpenShift() async {
     // Только where по status: orderBy по другому полю требует составного
     // индекса. Открытая смена всегда одна (транзакция через meta/shiftState).
-    final snap = await AppScope.col('shifts')
-        .where('status', isEqualTo: 'open')
-        .limit(1)
-        .get();
+    final snap = await AppScope.col('shifts').where('status', isEqualTo: 'open').limit(1).get();
     if (snap.docs.isEmpty) return null;
     return ShiftModel.fromDoc(snap.docs.first);
   }
@@ -2127,15 +2173,15 @@ class FirestoreService {
     return _openShiftS.get(
         _k(),
         () => AppScope.col('shifts')
-                .where('status', isEqualTo: 'open')
-                .limit(1)
-                .snapshots()
-                .map((snap) => snap.docs.isEmpty ? null : ShiftModel.fromDoc(snap.docs.first))
-                // Ошибку глушим: экраны остаются на последнем известном
-                // состоянии смены. Firestore после ошибки закрывает
-                // подписку, SharedStreams выбрасывает ключ, и следующая
-                // перерисовка подпишется заново.
-                .handleError((_) {}));
+            .where('status', isEqualTo: 'open')
+            .limit(1)
+            .snapshots()
+            .map((snap) => snap.docs.isEmpty ? null : ShiftModel.fromDoc(snap.docs.first))
+            // Ошибку глушим: экраны остаются на последнем известном
+            // состоянии смены. Firestore после ошибки закрывает
+            // подписку, SharedStreams выбрасывает ключ, и следующая
+            // перерисовка подпишется заново.
+            .handleError((_) {}));
   }
 
   /// Открывает смену, если открытой нет, и возвращает её id. Указатель —
@@ -2191,8 +2237,7 @@ class FirestoreService {
   /// [cash] — пересчёт кассы: сколько должно быть, сколько насчитали,
   /// сколько инкассировать и сколько оставить на размен. Инкассация
   /// записывается в эту же смену той же транзакцией.
-  Future<void> closeShift(String shiftId, String employeeName,
-      {String employeeId = '', ShiftCashClose? cash}) async {
+  Future<void> closeShift(String shiftId, String employeeName, {String employeeId = '', ShiftCashClose? cash}) async {
     final now = DateTime.now();
     final shiftRef = AppScope.col('shifts').doc(shiftId);
     final stateRef = AppScope.col('meta').doc('shiftState');
@@ -2374,8 +2419,7 @@ class FirestoreService {
       ..sort((a, b) => a.at.compareTo(b.at));
   }
 
-  Future<void> addPayrollAdjustment(PayrollAdjustment a) =>
-      AppScope.col('payrollAdjustments').add(a.toMap());
+  Future<void> addPayrollAdjustment(PayrollAdjustment a) => AppScope.col('payrollAdjustments').add(a.toMap());
 
   Future<void> cancelPayrollAdjustment(String id, String by) => AppScope.col('payrollAdjustments')
       .doc(id)
@@ -2389,8 +2433,10 @@ class FirestoreService {
   /// — живые, по времени. Одно равенство — индекс не нужен.
   Stream<List<CashOp>> cashOpsStream(String shiftId) => _cashOpsS.get(
       _k(shiftId),
-      () => AppScope.col('cashOps').where('shiftId', isEqualTo: shiftId).snapshots().map(
-          (snap) => snap.docs.map(CashOp.fromDoc).toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt))));
+      () => AppScope.col('cashOps')
+          .where('shiftId', isEqualTo: shiftId)
+          .snapshots()
+          .map((snap) => snap.docs.map(CashOp.fromDoc).toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt))));
 
   Future<List<CashOp>> cashOpsForShift(String shiftId) async {
     final snap = await AppScope.col('cashOps').where('shiftId', isEqualTo: shiftId).get();
@@ -2428,10 +2474,7 @@ class FirestoreService {
   /// Последние N смен (для просмотра прошлых смен в X-отчёте), отсортированы
   /// от самой свежей к самой старой.
   Future<List<ShiftModel>> recentShifts({int limit = 30}) async {
-    final snap = await AppScope.col('shifts')
-        .orderBy('openedAt', descending: true)
-        .limit(limit)
-        .get();
+    final snap = await AppScope.col('shifts').orderBy('openedAt', descending: true).limit(limit).get();
     return snap.docs.map((d) => ShiftModel.fromDoc(d)).toList();
   }
 
@@ -2472,8 +2515,7 @@ class FirestoreService {
 
     final id = await _db.runTransaction<String>((tx) async {
       final stateDoc = await tx.get(stateRef);
-      final openByEmployee =
-          Map<String, dynamic>.from(stateDoc.data()?['openByEmployee'] ?? {});
+      final openByEmployee = Map<String, dynamic>.from(stateDoc.data()?['openByEmployee'] ?? {});
       final currentOpenId = openByEmployee[employee.id] as String?;
 
       // Как и в openShiftIfNeeded: доверяем указателю, только если смена,
@@ -2586,8 +2628,7 @@ class FirestoreService {
           'editedAt': FieldValue.serverTimestamp(),
         },
       });
-      final openByEmployee =
-          Map<String, dynamic>.from(stateDoc.data()?['openByEmployee'] ?? {});
+      final openByEmployee = Map<String, dynamic>.from(stateDoc.data()?['openByEmployee'] ?? {});
       if (openByEmployee[employeeId] == shiftId) {
         openByEmployee[employeeId] = null;
         tx.set(stateRef, {'openByEmployee': openByEmployee}, SetOptions(merge: true));
@@ -2658,17 +2699,13 @@ class FirestoreService {
         .where('endedAt', isLessThan: Timestamp.fromDate(end))
         .orderBy('endedAt', descending: true)
         .get();
-    return snap.docs
-        .map((d) => StaffShiftModel.fromDoc(d))
-        .where((s) => includeCancelled || !s.cancelled)
-        .toList();
+    return snap.docs.map((d) => StaffShiftModel.fromDoc(d)).where((s) => includeCancelled || !s.cancelled).toList();
   }
 
   /// Все личные смены сотрудника — для проверки пересечения при ручном
   /// вводе. Их сотни за всё время, сравнить на клиенте дешевле индекса.
   Future<List<StaffShiftModel>> allStaffShiftsForEmployee(String employeeId) async {
-    final snap =
-        await AppScope.col('staffShifts').where('employeeId', isEqualTo: employeeId).get();
+    final snap = await AppScope.col('staffShifts').where('employeeId', isEqualTo: employeeId).get();
     return snap.docs.map((d) => StaffShiftModel.fromDoc(d)).toList();
   }
 
@@ -2750,15 +2787,20 @@ class FirestoreService {
       yield* cache.menuCategoriesStream;
       return;
     }
-    yield* AppScope.col('menuCategories').orderBy('order').snapshots().map(
-        (snap) => snap.docs.map(MenuCategory.fromDoc).toList());
+    yield* AppScope.col('menuCategories')
+        .orderBy('order')
+        .snapshots()
+        .map((snap) => snap.docs.map(MenuCategory.fromDoc).toList());
   }
 
   /// Позиции меню по id (для фискального чека: ставка НДС, предмет
   /// расчёта). Удалённые позиции просто отсутствуют в ответе.
   Future<Map<String, MenuItem>> menuItemsByIds(Set<String> ids) async {
     final docs = await Future.wait(ids.map((id) => AppScope.col('menuItems').doc(id).get()));
-    return {for (final d in docs) if (d.exists) d.id: MenuItem.fromDoc(d)};
+    return {
+      for (final d in docs)
+        if (d.exists) d.id: MenuItem.fromDoc(d)
+    };
   }
 
   /// Позиции меню. В SaaS с настроенным шлюзом данные берутся из
@@ -2774,8 +2816,7 @@ class FirestoreService {
       yield* cache.menuItemsStream;
       return;
     }
-    yield* AppScope.col('menuItems').snapshots().map(
-        (snap) => snap.docs.map(MenuItem.fromDoc).toList());
+    yield* AppScope.col('menuItems').snapshots().map((snap) => snap.docs.map(MenuItem.fromDoc).toList());
   }
 
   /// Новая категория встаёт в конец. Две одновременные «Новая категория»
@@ -2874,8 +2915,9 @@ class FirestoreService {
 
   // ---------- СКИДОЧНЫЕ КАРТЫ ----------
   Stream<List<DiscountCard>> discountCardsStream() {
-    return AppScope.col('discountCards').snapshots().map(
-        (snap) => snap.docs.map((d) => DiscountCard.fromDoc(d)).toList());
+    return AppScope.col('discountCards')
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => DiscountCard.fromDoc(d)).toList());
   }
 
   // Имя гостя и заметка — сначала в справочник (на этой кассе сразу,
@@ -2940,9 +2982,7 @@ class FirestoreService {
       yield* cache.employeesStream;
       return;
     }
-    yield* AppScope.col('employees')
-        .snapshots()
-        .map((snap) => snap.docs.map(Employee.fromDoc).toList());
+    yield* AppScope.col('employees').snapshots().map((snap) => snap.docs.map(Employee.fromDoc).toList());
   }
 
   /// Список сотрудников разово — для отчётов. Не `employeesStream().first`:
@@ -2960,10 +3000,7 @@ class FirestoreService {
   /// поэтому в списке «кто на смене» его нет.
   Future<List<Employee>> shiftCandidates() async {
     final snap = await AppScope.col('employees').get();
-    return snap.docs
-        .map(Employee.fromDoc)
-        .where((e) => e.role != AppConstants.roleAdmin)
-        .toList()
+    return snap.docs.map(Employee.fromDoc).where((e) => e.role != AppConstants.roleAdmin).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
@@ -3035,10 +3072,8 @@ class FirestoreService {
   /// убираем его из списка «кому чаевые»: иначе удалённый числился бы на
   /// смене у коллег («вы уходите не последним») и в выборе у гостя.
   Future<void> deleteEmployee(String id) async {
-    final open = await AppScope.col('staffShifts')
-        .where('employeeId', isEqualTo: id)
-        .where('status', isEqualTo: 'open')
-        .get();
+    final open =
+        await AppScope.col('staffShifts').where('employeeId', isEqualTo: id).where('status', isEqualTo: 'open').get();
     for (final d in open.docs) {
       await clockOut(d.id, id);
     }
@@ -3211,8 +3246,7 @@ class FirestoreService {
     return AppScope.col('inventoryItems').doc(id).update({'active': active});
   }
 
-  Future<void> deleteInventoryItem(String id) =>
-      AppScope.col('inventoryItems').doc(id).delete();
+  Future<void> deleteInventoryItem(String id) => AppScope.col('inventoryItems').doc(id).delete();
 
   /// Ищет позицию склада по GTIN (штрихкод/код маркировки) — используется
   /// при сканировании на экране меню, чтобы найти, какую позицию добавить
@@ -3223,10 +3257,7 @@ class FirestoreService {
     // те же цифры с нулём впереди (GTIN-14). Ищем оба вида.
     final variants = kSaasMode ? gtinVariants(gtin) : [gtin];
     if (variants.isEmpty) return null;
-    final snap = await AppScope.col('inventoryItems')
-        .where('gtin', whereIn: variants)
-        .limit(1)
-        .get();
+    final snap = await AppScope.col('inventoryItems').where('gtin', whereIn: variants).limit(1).get();
     if (snap.docs.isEmpty) return null;
     return InventoryItem.fromDoc(snap.docs.first);
   }
@@ -3235,10 +3266,7 @@ class FirestoreService {
   /// сканирования штрихкода/кода маркировки добавить в чек не саму
   /// складскую позицию, а соответствующую ей позицию меню (с ценой).
   Future<MenuItem?> findMenuItemByInventoryItemId(String inventoryItemId) async {
-    final snap = await AppScope.col('menuItems')
-        .where('inventoryItemId', isEqualTo: inventoryItemId)
-        .limit(1)
-        .get();
+    final snap = await AppScope.col('menuItems').where('inventoryItemId', isEqualTo: inventoryItemId).limit(1).get();
     if (snap.docs.isEmpty) return null;
     return MenuItem.fromDoc(snap.docs.first);
   }
@@ -3262,7 +3290,8 @@ class FirestoreService {
     // SaaS: цена прихода в строке журнала — партия для учёта по FIFO;
     // срок годности партии — «ГГГГ-ММ-ДД» (lib/utils/stock_expiry.dart).
     final costField = <String, dynamic>{
-      if (kSaasMode && unitCost != null && unitCost > 0 && delta > 0) 'unitCost': double.parse(unitCost.toStringAsFixed(4)),
+      if (kSaasMode && unitCost != null && unitCost > 0 && delta > 0)
+        'unitCost': double.parse(unitCost.toStringAsFixed(4)),
       if (kSaasMode && expiresAt != null && delta > 0) 'expiresAt': ymdOf(expiresAt),
     };
     if (!NetStatus.online.value) {
@@ -3344,10 +3373,18 @@ class FirestoreService {
     batch
       ..update(AppScope.col('inventoryItems').doc(raw.id), {'quantity': FieldValue.increment(-take), 'updatedAt': ts})
       ..set(actRef, {
-        'itemId': raw.id, 'itemName': raw.name, 'unit': raw.unit.name, 'type': 'processing', 'delta': -take,
-        'resultingQty': raw.quantity - take, 'unitCost': raw.costPrice, 'actId': actId,
-        'reason': cut('Разделка: ${raw.name} → $names'), 'wastePct': plan.wastePct,
-        'employeeName': employeeName, 'createdAt': ts,
+        'itemId': raw.id,
+        'itemName': raw.name,
+        'unit': raw.unit.name,
+        'type': 'processing',
+        'delta': -take,
+        'resultingQty': raw.quantity - take,
+        'unitCost': raw.costPrice,
+        'actId': actId,
+        'reason': cut('Разделка: ${raw.name} → $names'),
+        'wastePct': plan.wastePct,
+        'employeeName': employeeName,
+        'createdAt': ts,
       });
     final levels = <String, (double, InventoryUnit)>{raw.id: (raw.quantity - take, raw.unit)};
     final current = {for (final i in await inventoryItemsStream().first) i.id: i};
@@ -3363,28 +3400,55 @@ class FirestoreService {
         final unitCost = it.unit == o.unit ? p.unitCost : p.cost / addQ;
         final cost = it.costPrice > 0 && wasQ > 0 ? (wasQ * it.costPrice + addQ * unitCost) / (wasQ + addQ) : unitCost;
         resulting = it.quantity + qty;
-        batch.update(AppScope.col('inventoryItems').doc(it.id),
-            {'quantity': FieldValue.increment(qty), 'costPrice': double.parse(cost.toStringAsFixed(2)), 'updatedAt': ts});
+        batch.update(AppScope.col('inventoryItems').doc(it.id), {
+          'quantity': FieldValue.increment(qty),
+          'costPrice': double.parse(cost.toStringAsFixed(2)),
+          'updatedAt': ts
+        });
         levels[it.id] = (resulting, it.unit);
         batch.set(AppScope.col('inventoryMovements').doc(), {
-          'itemId': it.id, 'itemName': it.name, 'unit': it.unit.name, 'type': 'processing', 'delta': qty,
-          'resultingQty': resulting, 'unitCost': double.parse(unitCost.toStringAsFixed(2)), 'coef': o.coef, 'actId': actId,
-          'reason': cut('Разделка из «${raw.name}»'), 'employeeName': employeeName, 'createdAt': ts,
+          'itemId': it.id,
+          'itemName': it.name,
+          'unit': it.unit.name,
+          'type': 'processing',
+          'delta': qty,
+          'resultingQty': resulting,
+          'unitCost': double.parse(unitCost.toStringAsFixed(2)),
+          'coef': o.coef,
+          'actId': actId,
+          'reason': cut('Разделка из «${raw.name}»'),
+          'employeeName': employeeName,
+          'createdAt': ts,
         });
         continue;
       }
       final ref = AppScope.col('inventoryItems').doc();
       id = ref.id;
       batch.set(ref, {
-        ...InventoryItem(id: id, name: o.name.trim(), category: raw.category, unit: o.unit, quantity: o.qty, costPrice: p.unitCost,
+        ...InventoryItem(
+                id: id,
+                name: o.name.trim(),
+                category: raw.category,
+                unit: o.unit,
+                quantity: o.qty,
+                costPrice: p.unitCost,
                 note: cut('Выход разделки «${raw.name}»'))
             .toMap(),
         'updatedAt': ts,
       });
       batch.set(AppScope.col('inventoryMovements').doc(), {
-        'itemId': id, 'itemName': o.name.trim(), 'unit': o.unit.name, 'type': 'processing', 'delta': o.qty,
-        'resultingQty': o.qty, 'unitCost': p.unitCost, 'coef': o.coef, 'actId': actId,
-        'reason': cut('Разделка из «${raw.name}»'), 'employeeName': employeeName, 'createdAt': ts,
+        'itemId': id,
+        'itemName': o.name.trim(),
+        'unit': o.unit.name,
+        'type': 'processing',
+        'delta': o.qty,
+        'resultingQty': o.qty,
+        'unitCost': p.unitCost,
+        'coef': o.coef,
+        'actId': actId,
+        'reason': cut('Разделка из «${raw.name}»'),
+        'employeeName': employeeName,
+        'createdAt': ts,
       });
     }
     if (!NetStatus.online.value) {
@@ -3450,11 +3514,15 @@ class FirestoreService {
         final delta = ((m['delta'] as num?) ?? 0).toDouble();
         final at = (m['createdAt'] as Timestamp?)?.toDate();
         if (delta <= 0 || at == null) continue;
-        moves.add(ExpiryMove(itemId: m['itemId'] as String, delta: delta, createdAt: at, expires: parseYmd(m['expiresAt'])));
+        moves.add(
+            ExpiryMove(itemId: m['itemId'] as String, delta: delta, createdAt: at, expires: parseYmd(m['expiresAt'])));
       }
     }
     final batches = expiringBatches({for (final i in items.values) i.id: i.quantity}, moves, now: t);
-    return [for (final b in batches) if (items[b.itemId] != null && items[b.itemId]!.active) (items[b.itemId]!, b)];
+    return [
+      for (final b in batches)
+        if (items[b.itemId] != null && items[b.itemId]!.active) (items[b.itemId]!, b)
+    ];
   }
 
   /// Несколько движений склада одной транзакцией (продажа, возврат чека):
@@ -3466,7 +3534,8 @@ class FirestoreService {
   }) async {
     if (moves.isEmpty) return;
     final now = DateTime.now();
-    InventoryMovement move(({InventoryItem item, double delta, String reason}) m, String id, double after) => InventoryMovement(
+    InventoryMovement move(({InventoryItem item, double delta, String reason}) m, String id, double after) =>
+        InventoryMovement(
           id: id,
           itemId: m.item.id,
           itemName: m.item.name,
@@ -3484,7 +3553,8 @@ class FirestoreService {
       for (final m in moves) {
         final itemRef = AppScope.col('inventoryItems').doc(m.item.id);
         final moveRef = AppScope.col('inventoryMovements').doc();
-        final cached = await itemRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => itemRef.get());
+        final cached =
+            await itemRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => itemRef.get());
         final after = ((cached.data()?['quantity'] as num?)?.toDouble() ?? 0) + m.delta;
         batch
           ..update(itemRef, {'quantity': FieldValue.increment(m.delta), 'updatedAt': Timestamp.fromDate(now)})
@@ -3500,7 +3570,9 @@ class FirestoreService {
       for (final m in moves) {
         if (current.containsKey(m.item.id)) continue;
         final snap = await tx.get(AppScope.col('inventoryItems').doc(m.item.id));
-        if (!snap.exists) throw FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: 'Нет позиции склада ${m.item.name}');
+        if (!snap.exists)
+          throw FirebaseException(
+              plugin: 'cloud_firestore', code: 'not-found', message: 'Нет позиции склада ${m.item.name}');
         current[m.item.id] = (snap.data()?['quantity'] as num?)?.toDouble() ?? 0;
       }
       for (final m in moves) {
@@ -3511,7 +3583,8 @@ class FirestoreService {
         tx.set(moveRef, move(m, moveRef.id, after).toMap());
       }
       for (final e in current.entries) {
-        tx.update(AppScope.col('inventoryItems').doc(e.key), {'quantity': e.value, 'updatedAt': Timestamp.fromDate(now)});
+        tx.update(
+            AppScope.col('inventoryItems').doc(e.key), {'quantity': e.value, 'updatedAt': Timestamp.fromDate(now)});
       }
     });
     try {
@@ -3695,10 +3768,7 @@ class FirestoreService {
           .map((snap) => snap.docs.isEmpty ? null : InventoryCount.fromDoc(snap.docs.first)));
 
   Future<InventoryCount?> currentOpenInventoryCount() async {
-    final snap = await AppScope.col('inventoryCounts')
-        .where('status', isEqualTo: 'in_progress')
-        .limit(1)
-        .get();
+    final snap = await AppScope.col('inventoryCounts').where('status', isEqualTo: 'in_progress').limit(1).get();
     if (snap.docs.isEmpty) return null;
     return InventoryCount.fromDoc(snap.docs.first);
   }
@@ -3707,8 +3777,7 @@ class FirestoreService {
   /// позиций склада как ожидаемые значения. Позиции, выключенные из
   /// отслеживания, в пересчёт не попадают.
   Future<String> startInventoryCount(String employeeName) async {
-    final itemsSnap =
-        await AppScope.col('inventoryItems').where('active', isEqualTo: true).get();
+    final itemsSnap = await AppScope.col('inventoryItems').where('active', isEqualTo: true).get();
     final entries = itemsSnap.docs.map((d) {
       final item = InventoryItem.fromDoc(d);
       return InventoryCountEntry(
@@ -3764,8 +3833,7 @@ class FirestoreService {
       // этого учтутся при завершении.
       final item = countedQty == null ? null : await tx.get(itemRef);
       final systemNow = (item?.data()?['quantity'] as num?)?.toDouble();
-      entries[idx] = entries[idx]
-          .copyWith(countedQty: countedQty, systemAtCount: systemNow, clear: countedQty == null);
+      entries[idx] = entries[idx].copyWith(countedQty: countedQty, systemAtCount: systemNow, clear: countedQty == null);
       tx.update(ref, {'entries': entries.map((e) => e.toMap()).toList()});
     });
   }
@@ -3802,8 +3870,7 @@ class FirestoreService {
         .map((e) => InventoryCountEntry.fromMap(Map<String, dynamic>.from(e as Map)))
         .where((e) => e.countedQty != null)
         .toList();
-    final current = await Future.wait(
-        entries.map((e) => AppScope.col('inventoryItems').doc(e.itemId).get()));
+    final current = await Future.wait(entries.map((e) => AppScope.col('inventoryItems').doc(e.itemId).get()));
 
     // Лимит батча — 500 операций, на позицию их до двух.
     var batch = _db.batch();
@@ -3813,8 +3880,8 @@ class FirestoreService {
       final snap = current[i];
       if (!snap.exists) continue; // позицию удалили, пока считали
       final before = (snap.data()?['quantity'] as num?)?.toDouble() ?? 0;
-      final counted = inventoryCountFinalQty(
-          counted: entry.countedQty!, systemAtCount: entry.systemAtCount, currentQty: before);
+      final counted =
+          inventoryCountFinalQty(counted: entry.countedQty!, systemAtCount: entry.systemAtCount, currentQty: before);
       final diff = counted - before;
       // Приращением, а не записью числа: продажа, прошедшая в эту же
       // секунду, не потеряется.
@@ -3864,10 +3931,7 @@ class FirestoreService {
 
   /// Последние завершённые/отменённые инвентаризации — для истории.
   Future<List<InventoryCount>> recentInventoryCounts({int limit = 20}) async {
-    final snap = await AppScope.col('inventoryCounts')
-        .orderBy('startedAt', descending: true)
-        .limit(limit)
-        .get();
+    final snap = await AppScope.col('inventoryCounts').orderBy('startedAt', descending: true).limit(limit).get();
     return snap.docs.map((d) => InventoryCount.fromDoc(d)).toList();
   }
 }
@@ -3915,7 +3979,8 @@ class ZReportInput {
   final List<CashOp> ops;
   final int voidsCount;
   final double voidsTotal;
-  const ZReportInput({required this.sold, required this.refunds, required this.ops, this.voidsCount = 0, this.voidsTotal = 0});
+  const ZReportInput(
+      {required this.sold, required this.refunds, required this.ops, this.voidsCount = 0, this.voidsTotal = 0});
 }
 
 /// Касса не получила с сервера секрет PIN заведения — PIN, заданные в

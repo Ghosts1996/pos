@@ -100,8 +100,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   void _showError(Object e) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(e.toString())));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
   }
 
   Future<void> _startSession() async {
@@ -249,9 +248,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     if (newId == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: const Text('Счёт разделён — создан отдельный чек'),
-      action: SnackBarAction(label: 'Открыть', onPressed: () {
-        if (mounted) setState(() => _sessionId = newId);
-      }),
+      action: SnackBarAction(
+          label: 'Открыть',
+          onPressed: () {
+            if (mounted) setState(() => _sessionId = newId);
+          }),
     ));
   }
 
@@ -270,8 +271,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       // Таймер уменьшили — в журнал (антифрод, видеоконтроль TABLE_TIMER_MANIPULATION).
       if (kSaasMode && choice < 0) {
         unawaited(AuditLogService.instance.timerChanged(
-            employeeName: (_me ?? widget.employee).name, sessionId: session.id, minutes: choice,
-            tableName: session.tableName, tableId: session.tableId));
+            employeeName: (_me ?? widget.employee).name,
+            sessionId: session.id,
+            minutes: choice,
+            tableName: session.tableName,
+            tableId: session.tableId));
       }
       if (!mounted) return;
       final end = session.plannedEnd.add(Duration(minutes: choice));
@@ -301,7 +305,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           scrollable: true,
           title: const Text('Время в счёт'),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('За столом ${TimeCafe.durationLabel(TimeCafe.billedMinutes(sat))} · по тарифу ${calc.toStringAsFixed(0)} ₽ за гостя',
+            Text(
+                'За столом ${TimeCafe.durationLabel(TimeCafe.billedMinutes(sat))} · по тарифу ${calc.toStringAsFixed(0)} ₽ за гостя',
                 style: TextStyle(color: AppColors.textMuted)),
             const SizedBox(height: 14),
             const Text('Сколько гостей платят за время'),
@@ -315,7 +320,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               decoration: const InputDecoration(labelText: 'Сумма за гостя, ₽'),
             ),
             const SizedBox(height: 8),
-            Text(per == null || per < 0 ? 'Введите сумму' : 'Итого за время: ${(per.roundToDouble() * n).toStringAsFixed(0)} ₽',
+            Text(
+                per == null || per < 0
+                    ? 'Введите сумму'
+                    : 'Итого за время: ${(per.roundToDouble() * n).toStringAsFixed(0)} ₽',
                 style: const TextStyle(fontWeight: FontWeight.w600)),
           ]),
           actions: [
@@ -343,7 +351,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (mounted) {
         final sum = (perGuest ?? TimeCafe.costPerGuest(sat)).roundToDouble() * guests;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Время в счёте: ${TimeCafe.durationLabel(TimeCafe.billedMinutes(sat))} · ${sum.toStringAsFixed(0)} ₽'),
+          content: Text(
+              'Время в счёте: ${TimeCafe.durationLabel(TimeCafe.billedMinutes(sat))} · ${sum.toStringAsFixed(0)} ₽'),
           duration: const Duration(seconds: 2),
         ));
       }
@@ -372,7 +381,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('Добавить время в счёт?'),
-            content: Text('Гости за столом ${TimeCafe.durationLabel(TimeCafe.billedMinutes(TimeCafe.sat(session.startTime)))}. '
+            content: Text(
+                'Гости за столом ${TimeCafe.durationLabel(TimeCafe.billedMinutes(TimeCafe.sat(session.startTime)))}. '
                 'Тайм-кафе включено, а время ещё не добавлено в счёт.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Без времени')),
@@ -408,11 +418,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
     final paySession = session;
     final done = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => PaymentScreen(
-          session: paySession,
-          tableDeposit: tableDeposit,
-          employeeId: (_me ?? widget.employee).id,
-          employeeName: (_me ?? widget.employee).name)),
+      MaterialPageRoute(
+          builder: (_) => PaymentScreen(
+              session: paySession,
+              tableDeposit: tableDeposit,
+              employeeId: (_me ?? widget.employee).id,
+              employeeName: (_me ?? widget.employee).name)),
     );
     if (done == true && mounted) Navigator.pop(context);
   }
@@ -506,9 +517,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
-              child: const Text('Применить')),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Применить')),
         ],
       ),
     );
@@ -522,8 +531,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       await _fs.applyDiscountCard(sessionId, card);
       if (kSaasMode) {
         unawaited(AuditLogService.instance.discountApplied(
-            employeeName: (_me ?? widget.employee).name, sessionId: sessionId,
-            percent: card.discountPercent, cardNumber: card.cardNumber));
+            employeeName: (_me ?? widget.employee).name,
+            sessionId: sessionId,
+            percent: card.discountPercent,
+            cardNumber: card.cardNumber));
       }
     } catch (e) {
       _showError('Не удалось применить карту — проверьте интернет');
@@ -547,9 +558,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
-              child: const Text('Сохранить')),
+          FilledButton(onPressed: () => Navigator.pop(context, controller.text.trim()), child: const Text('Сохранить')),
         ],
       ),
     );
@@ -754,14 +763,17 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${courseLabel(first)} ждёт команды · $n шт.', style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(lines.map((i) => i.qty > 1 ? '${i.name} ×${i.qty}' : i.name).join(', '),
-                  maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
               if (later.isNotEmpty)
                 Text('дальше: $later', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
             ]),
           ),
           const SizedBox(width: 8),
           FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14)),
+            style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14)),
             onPressed: () => _fireHeld(session),
             icon: const Icon(Icons.play_arrow_rounded, size: 20),
             label: Text('Подать ${first}-й'),
@@ -784,12 +796,14 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       return;
     }
     // Бегунки сразу — если так настроено в «Интеграциях».
-    if (printKitchenTickets && printKitchenAuto && mounted) {
+    if (printKitchenTickets && printKitchenAuto && !kitchenByButton && mounted) {
       final fresh = await _fs.sessionStream(session.id).first;
       if (fresh != null && mounted) await _sendToKitchen(fresh, auto: true);
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(fired >= 2 ? '${courseLabel(fired)} подан — ушёл на кухню и бар' : 'Подано — позиции ушли на кухню и бар')));
+          content: Text(fired >= 2
+              ? '${courseLabel(fired)} подан — ушёл на кухню и бар'
+              : 'Подано — позиции ушли на кухню и бар')));
     }
   }
 
@@ -806,7 +820,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// Плашка «Новое в заказе» с кнопкой «На кухню» — когда в «Интеграциях»
   /// включены бегунки и есть позиции, которые ещё не печатали.
   Widget _kitchenStrip(SessionModel session) {
-    final n = printKitchenTickets ? kitchenUnsentCount(session) : 0;
+    final drafts = kitchenDraftCount(session);
+    final n = drafts + (printKitchenTickets ? kitchenUnsentCount(session) : 0);
     if (n == 0) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -826,12 +841,14 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Новое в заказе: $n шт.', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  Text('бегунок ещё не печатали', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                  Text(drafts > 0 ? 'кухня и бар ещё не видят — проверьте и отправьте' : 'бегунок ещё не печатали',
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
                 ],
               ),
             ),
             FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 14)),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 14)),
               onPressed: _sending ? null : () => _sendToKitchen(session),
               icon: _sending
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
@@ -851,6 +868,30 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// бара — его позиции остаются в «Новое в заказе», кухня не повторится.
   Future<void> _sendToKitchen(SessionModel session, {bool auto = false}) async {
     if (_sending) return;
+    // «Только по кнопке»: сначала отдаём ждущие позиции кухне и бару, потом
+    // печатаем на них бегунок (если бегунки включены).
+    if (kitchenDraftCount(session) > 0) {
+      setState(() => _sending = true);
+      var n = 0;
+      try {
+        n = await _fs.releaseDrafts(session.id);
+      } catch (e) {
+        if (mounted) {
+          setState(() => _sending = false);
+          _showError('Не удалось отправить на кухню: ${humanError(e, lower: true)}');
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _sending = false);
+      if (!printKitchenTickets) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Отправлено на кухню и бар: $n шт.')));
+        return;
+      }
+      final fresh = await _fs.sessionStream(session.id).first.catchError((_) => null);
+      if (fresh == null || !mounted) return;
+      session = fresh;
+    }
     final slips = kitchenSlipsFor(session);
     if (slips.isEmpty) return;
     final groups = <String, (ReceiptPrinter, List<KitchenSlip>)>{};
@@ -941,9 +982,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       ));
       // Отметка «предчек был» (SaaS): позиция, убранная после него, — событие видеоконтроля.
       if (kSaasMode && session.precheckAt == null) {
-        AppScope.col('sessions').doc(session.id)
-            .update({'precheckAt': AuditLogService.nowForLog().millisecondsSinceEpoch})
-            .then((_) {}, onError: (Object _) {});
+        AppScope.col('sessions').doc(session.id).update(
+            {'precheckAt': AuditLogService.nowForLog().millisecondsSinceEpoch}).then((_) {}, onError: (Object _) {});
       }
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Предчек напечатан')));
     } catch (e) {
@@ -961,13 +1001,18 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// то, что уже готовят, — отмена с причиной и PIN администратора.
   Future<void> _changeQty(SessionModel session, OrderItem line, int delta) async {
     final me = _me ?? widget.employee;
-    if (delta < 0 && !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.remove, employeeName: me.name)) return;
-    if (delta > 0 && !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.add, employeeName: me.name)) return;
+    if (delta < 0 &&
+        !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.remove, employeeName: me.name)) return;
+    if (delta > 0 && !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.add, employeeName: me.name))
+      return;
     if (!mounted) return;
     final approved = delta < 0 && voidNeedsApproval(line);
     if (approved) {
       final ok = await confirmVoid(context,
-          employee: widget.employee, line: line, sessionId: session.id, tableName: session.tableName,
+          employee: widget.employee,
+          line: line,
+          sessionId: session.id,
+          tableName: session.tableName,
           afterPrecheck: kSaasMode && session.precheckAt != null);
       if (!ok) return;
     }
@@ -995,7 +1040,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       }
       if (delta < 0) {
         AuditLogService.instance.noteRemoval(session, line, -delta,
-            employeeName: (_me ?? widget.employee).name, employeeId: (_me ?? widget.employee).id, how: approved ? 'void' : 'remove');
+            employeeName: (_me ?? widget.employee).name,
+            employeeId: (_me ?? widget.employee).id,
+            how: approved ? 'void' : 'remove');
       }
     } catch (e) {
       _showError('Не удалось изменить заказ: ${humanError(e, lower: true)}');
@@ -1014,8 +1061,47 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
   }
 
+  /// Чек на экране — для вопроса «отправить на кухню?» при выходе.
+  SessionModel? _shown;
+
+  /// Выход из счёта, когда позиции ждут кнопки «На кухню»: официант мог
+  /// забыть отправить — спрашиваем.
+  Future<void> _leave() async {
+    final s = _shown;
+    final n = s == null ? 0 : kitchenDraftCount(s);
+    if (n == 0) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final go = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Заказ не отправлен на кухню'),
+        content: Text('В счёте $n шт. ждут кнопки «На кухню» — кухня и бар их ещё не видят.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'stay'), child: const Text('Остаться')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'leave'), child: const Text('Выйти без отправки')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'send'), child: const Text('На кухню')),
+        ],
+      ),
+    );
+    if (!mounted || go == null || go == 'stay') return;
+    if (go == 'send') await _sendToKitchen(s!);
+    if (mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !kitchenByButton,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_leave());
+      },
+      child: _scaffold(context),
+    );
+  }
+
+  Widget _scaffold(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(tableLabel(widget.table.name))),
       // Подписка только на этот стол — изменения других столов экран не
@@ -1066,6 +1152,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               }
               _missingTimer?.cancel();
               _missingTimer = null;
+              _shown = session;
 
               // Чек закрыли (в т.ч. с другого устройства через оплату) —
               // переключаемся на другой открытый чек этого стола или на
@@ -1082,8 +1169,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                     Navigator.of(context).maybePop();
                     return;
                   }
-                  final others =
-                      t.activeSessionIds.where((id) => id != _sessionId).toList();
+                  final others = t.activeSessionIds.where((id) => id != _sessionId).toList();
                   // Стол всё ещё числит закрытый чек — освобождаем его (SaaS).
                   if (kSaasMode && t.activeSessionIds.contains(_sessionId)) {
                     unawaited(_fs.repairStaleTables(tableId: t.id));
@@ -1136,8 +1222,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                 child: FilledButton.icon(
                   onPressed: _busy ? null : _startSession,
                   icon: _busy
-                      ? const SizedBox(
-                          width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.play_arrow_rounded),
                   label: Text(_startLabel, style: const TextStyle(fontSize: 18)),
                 ),
@@ -1222,9 +1307,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         _TableAction(
           icon: Icons.receipt_long_outlined,
           label: hasOtherChecks ? 'Чеки' : 'Ещё чек',
-          hint: hasOtherChecks
-              ? '${t.activeSessionIds.length} из ${t.maxOpenSessions}'
-              : 'отдельный счёт',
+          hint: hasOtherChecks ? '${t.activeSessionIds.length} из ${t.maxOpenSessions}' : 'отдельный счёт',
           onTap: () => _pickAnotherCheck(t),
         ),
     ];
@@ -1235,91 +1318,93 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       final side = box.maxWidth > 792 ? (box.maxWidth - 760) / 2 : 16.0;
       // Чаевые гостя из приложения видны прямо в счёте (SaaS), а не только
       // на экране оплаты.
-      return SessionTipsWatch(sessionId: session.id, builder: (context, tips) => Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(side, 12, side, 24),
-              children: [
-                if (t.isTakeaway)
-                  DeliveryOrderCard(session: session, employee: widget.employee)
-                else
-                  _SessionStatusCard(
-                      session: session, showRefills: canRefill, unlimited: unlimited, onGuests: () => _editGuests(session)),
-                // Кабинка (SaaS): цена часа есть, а время в счёте не идёт —
-                // стол сделали кабинкой, когда гости уже сидели.
-                if (kSaasMode &&
-                    HourlySettings.enabled &&
-                    t.isCabin &&
-                    !session.isTakeaway &&
-                    !session.orderItems.any((i) => i.menuItemId == HourlyLines.cabinLineId))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Material(
-                      color: AppColors.surface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: BorderSide(color: AppColors.brass),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-                        child: Row(children: [
-                          Icon(Icons.schedule, color: AppColors.brass),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text('Кабинка · ${_money(t.hourlyPrice)} в час — время пока не считается',
-                                style: const TextStyle(fontWeight: FontWeight.w600)),
+      return SessionTipsWatch(
+          sessionId: session.id,
+          builder: (context, tips) => Column(
+                children: [
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(side, 12, side, 24),
+                      children: [
+                        if (t.isTakeaway)
+                          DeliveryOrderCard(session: session, employee: widget.employee)
+                        else
+                          _SessionStatusCard(
+                              session: session,
+                              showRefills: canRefill,
+                              unlimited: unlimited,
+                              onGuests: () => _editGuests(session)),
+                        // Кабинка (SaaS): цена часа есть, а время в счёте не идёт —
+                        // стол сделали кабинкой, когда гости уже сидели.
+                        if (kSaasMode &&
+                            HourlySettings.enabled &&
+                            t.isCabin &&
+                            !session.isTakeaway &&
+                            !session.orderItems.any((i) => i.menuItemId == HourlyLines.cabinLineId))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Material(
+                              color: AppColors.surface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(color: AppColors.brass),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                                child: Row(children: [
+                                  Icon(Icons.schedule, color: AppColors.brass),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text('Кабинка · ${_money(t.hourlyPrice)} в час — время пока не считается',
+                                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                                  ),
+                                  FilledButton(
+                                    key: const Key('cabin-start'),
+                                    onPressed: () async {
+                                      try {
+                                        await _fs.startCabinTime(session.id, t);
+                                      } catch (e) {
+                                        _showError('Не удалось: ${humanError(e, lower: true)}');
+                                      }
+                                    },
+                                    child: const Text('Начать'),
+                                  ),
+                                ]),
+                              ),
+                            ),
                           ),
-                          FilledButton(
-                            key: const Key('cabin-start'),
-                            onPressed: () async {
-                              try {
-                                await _fs.startCabinTime(session.id, t);
-                              } catch (e) {
-                                _showError('Не удалось: ${humanError(e, lower: true)}');
-                              }
-                            },
-                            child: const Text('Начать'),
-                          ),
-                        ]),
-                      ),
+                        const SizedBox(height: 12),
+                        _ActionGrid(actions: actions),
+                        SizedBox(height: kSaasMode && MediaQuery.sizeOf(context).height < 720 ? 14 : 24),
+                        _orderHeader(session),
+                        const SizedBox(height: 10),
+                        _heldStrip(session),
+                        _kitchenStrip(session),
+                        if (session.orderItems.isEmpty) _emptyOrder(session) else _orderList(session),
+                        // Допродажи без ИИ: что чаще берут вместе (только SaaS).
+                        if (kSaasMode && session.orderItems.isNotEmpty) TableAiTipsBar(session: session),
+                        if (tips.isNotEmpty) TableTipsCard(tips: tips),
+                      ],
                     ),
                   ),
-                const SizedBox(height: 12),
-                _ActionGrid(actions: actions),
-                SizedBox(height: kSaasMode && MediaQuery.sizeOf(context).height < 720 ? 14 : 24),
-                _orderHeader(session),
-                const SizedBox(height: 10),
-                _heldStrip(session),
-                _kitchenStrip(session),
-                if (session.orderItems.isEmpty)
-                  _emptyOrder(session)
-                else
-                  _orderList(session),
-                // Допродажи без ИИ: что чаще берут вместе (только SaaS).
-                if (kSaasMode && session.orderItems.isNotEmpty) TableAiTipsBar(session: session),
-                if (tips.isNotEmpty) TableTipsCard(tips: tips),
-              ],
-            ),
-          ),
-          _TotalBar(
-            session: session,
-            side: side,
-            tips: tipsOnBill(tips),
-            onPay: () => _openPayment(session, takeaway: t.isTakeaway),
-            onPrecheck: session.orderItems.isEmpty ? null : () => _printPrecheck(session),
-          ),
-        ],
-      ));
+                  _TotalBar(
+                    session: session,
+                    side: side,
+                    tips: tipsOnBill(tips),
+                    onPay: () => _openPayment(session, takeaway: t.isTakeaway),
+                    onPrecheck: session.orderItems.isEmpty ? null : () => _printPrecheck(session),
+                  ),
+                ],
+              ));
     });
   }
 
   Future<void> _openMenu(SessionModel session) async {
-    await Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => MenuSelectionScreen(
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => MenuSelectionScreen(
             session: session, employeeId: widget.employee.id, employeeName: (_me ?? widget.employee).name)));
     // «Отправлять сразу»: вернулись из меню — новое уходит на кухню и бар.
-    if (!mounted || !printKitchenTickets || !printKitchenAuto) return;
+    if (!mounted || !printKitchenTickets || !printKitchenAuto || kitchenByButton) return;
     final fresh = await _fs.sessionStream(session.id).first.catchError((_) => null);
     if (fresh != null && mounted && kitchenUnsentCount(fresh) > 0) await _sendToKitchen(fresh, auto: true);
   }
@@ -1388,13 +1473,20 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             ),
           ],
         );
+    if (i.draft > 0) {
+      return tag(Icons.outbox_outlined, i.draft < i.qty ? 'ещё ${i.draft} не отправлено' : 'не отправлено на кухню',
+          AppColors.brass);
+    }
     if (i.toServe > 0) {
-      return tag(Icons.check_circle, i.toServe < i.qty ? 'готово ${i.toServe} из ${i.qty} — заберите' : 'готово — заберите', AppColors.success);
+      return tag(Icons.check_circle,
+          i.toServe < i.qty ? 'готово ${i.toServe} из ${i.qty} — заберите' : 'готово — заберите', AppColors.success);
     }
     if (i.cooking > 0) return tag(Icons.local_fire_department, 'готовится', AppColors.warning);
-    if (kds && i.pending > 0 && i.since != null && !i.hold) return tag(Icons.schedule, 'ждёт кухню', AppColors.textMuted);
+    if (kds && i.pending > 0 && i.since != null && !i.hold)
+      return tag(Icons.schedule, 'ждёт кухню', AppColors.textMuted);
     if (i.ready > 0 && i.ready == i.qty && i.readyAt != null) return tag(Icons.done_all, 'подано', AppColors.textMuted);
-    if (i.ready > 0) return tag(Icons.check_circle, i.pending > 0 ? 'готово ${i.ready} из ${i.qty}' : 'готово', AppColors.success);
+    if (i.ready > 0)
+      return tag(Icons.check_circle, i.pending > 0 ? 'готово ${i.ready} из ${i.qty}' : 'готово', AppColors.success);
     return const SizedBox.shrink();
   }
 
@@ -1419,89 +1511,91 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       rows.add(InkWell(
         onTap: svc ? () => _serviceLineTap(session) : (hr ? () => _hourlyTap(session, i) : null),
         child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(i.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                  if (i.mods.isNotEmpty)
-                    Text(i.mods.join(' · '),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(i.name,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: AppColors.brass)),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(svc
-                            ? 'от суммы счёта · нажмите, если гость отказался'
-                            : hr
-                                ? 'с ${_hhmmOr(i.since)} · ${_money(i.price)} × ${i.qty} ч · идёт, нажмите, чтобы остановить'
-                                : '${_money(i.price)} × ${i.qty}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                      ),
-                      if (!svc) ...[
-                        const SizedBox(width: 8),
-                        Flexible(child: _kitchenState(i, kds: kds)),
-                      ],
-                    ],
-                  ),
-                  // Готово на раздаче — официант забрал и отдал гостю.
-                  if (i.toServe > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.success,
-                          side: BorderSide(color: AppColors.success.withValues(alpha: 0.6)),
-                          visualDensity: VisualDensity.compact,
-                          minimumSize: const Size(0, 34),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                        ),
-                        onPressed: () => _markServed(session, i),
-                        icon: const Icon(Icons.room_service_outlined, size: 16),
-                        label: Text(i.toServe > 1 ? 'Подано ×${i.toServe}' : 'Подано'),
-                      ),
-                    ),
-                  if (i.menuItemId.isNotEmpty && !svc)
-                    Wrap(
-                      spacing: 14,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    if (i.mods.isNotEmpty)
+                      Text(i.mods.join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, color: AppColors.brass)),
+                    const SizedBox(height: 2),
+                    Row(
                       children: [
-                        _noteLink(session.id, i),
-                        // Следующий курс: не уходит на кухню до «Подать».
-                        if (kSaasMode)
-                          (i.hold || (i.sent == 0 && i.accepted == 0 && i.ready == 0) ? _courseLink(session.id, i) : const SizedBox.shrink())
-                        else if (i.hold || i.unsent > 0)
-                          _holdLink(session.id, i),
+                        Flexible(
+                          child: Text(
+                              svc
+                                  ? 'от суммы счёта · нажмите, если гость отказался'
+                                  : hr
+                                      ? 'с ${_hhmmOr(i.since)} · ${_money(i.price)} × ${i.qty} ч · идёт, нажмите, чтобы остановить'
+                                      : '${_money(i.price)} × ${i.qty}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                        ),
+                        if (!svc) ...[
+                          const SizedBox(width: 8),
+                          Flexible(child: _kitchenState(i, kds: kds)),
+                        ],
                       ],
                     ),
-                ],
+                    // Готово на раздаче — официант забрал и отдал гостю.
+                    if (i.toServe > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.success,
+                            side: BorderSide(color: AppColors.success.withValues(alpha: 0.6)),
+                            visualDensity: VisualDensity.compact,
+                            minimumSize: const Size(0, 34),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          onPressed: () => _markServed(session, i),
+                          icon: const Icon(Icons.room_service_outlined, size: 16),
+                          label: Text(i.toServe > 1 ? 'Подано ×${i.toServe}' : 'Подано'),
+                        ),
+                      ),
+                    if (i.menuItemId.isNotEmpty && !svc)
+                      Wrap(
+                        spacing: 14,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _noteLink(session.id, i),
+                          // Следующий курс: не уходит на кухню до «Подать».
+                          if (kSaasMode)
+                            (i.hold || (i.sent == 0 && i.accepted == 0 && i.ready == 0)
+                                ? _courseLink(session.id, i)
+                                : const SizedBox.shrink())
+                          else if (i.hold || i.unsent > 0)
+                            _holdLink(session.id, i),
+                        ],
+                      ),
+                  ],
+                ),
               ),
-            ),
-            if (i.menuItemId.isNotEmpty && !svc)
-              _QtyStepper(
-                qty: i.qty,
-                onMinus: () => _changeQty(session, i, -1),
-                onPlus: () => _changeQty(session, i, 1),
+              if (i.menuItemId.isNotEmpty && !svc)
+                _QtyStepper(
+                  qty: i.qty,
+                  onMinus: () => _changeQty(session, i, -1),
+                  onPlus: () => _changeQty(session, i, 1),
+                ),
+              SizedBox(
+                width: 76,
+                child: Text(_money(i.total),
+                    textAlign: TextAlign.right, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
               ),
-            SizedBox(
-              width: 76,
-              child: Text(_money(i.total),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ));
     }
     // Гость отказался от процента за обслуживание — можно вернуть.
@@ -1512,7 +1606,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         child: Row(
           children: [
             Expanded(
-              child: Text('${ServiceCharge.title} ${ServiceCharge.percentLabel(ServiceCharge.percent)} — гость отказался',
+              child: Text(
+                  '${ServiceCharge.title} ${ServiceCharge.percentLabel(ServiceCharge.percent)} — гость отказался',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
             ),
             TextButton(onPressed: () => _serviceBack(session), child: const Text('Вернуть')),
@@ -1730,9 +1825,7 @@ class _GuestsStepper extends StatelessWidget {
             child: Text('$value',
                 textAlign: TextAlign.center, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700))),
         IconButton.filledTonal(
-            onPressed: value < 50 ? () => onChanged(value + 1) : null,
-            tooltip: 'Больше',
-            icon: const Icon(Icons.add)),
+            onPressed: value < 50 ? () => onChanged(value + 1) : null, tooltip: 'Больше', icon: const Icon(Icons.add)),
       ]);
 }
 
@@ -1796,7 +1889,8 @@ class _ActionGrid extends StatelessWidget {
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 11,
-                                  color: a.accent ? AppColors.textPrimary.withValues(alpha: 0.8) : AppColors.textMuted)),
+                                  color:
+                                      a.accent ? AppColors.textPrimary.withValues(alpha: 0.8) : AppColors.textMuted)),
                       ],
                     ),
                   ),
@@ -1840,8 +1934,8 @@ class _QtyStepper extends StatelessWidget {
           customBorder: const CircleBorder(),
           onTap: () => ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
-            ..showSnackBar(const SnackBar(
-                content: Text('Чтобы убрать позицию, удерживайте «−»'), duration: Duration(seconds: 2))),
+            ..showSnackBar(
+                const SnackBar(content: Text('Чтобы убрать позицию, удерживайте «−»'), duration: Duration(seconds: 2))),
           onLongPress: () {
             HapticFeedback.mediumImpact();
             onMinus();
@@ -1862,8 +1956,7 @@ class _QtyStepper extends StatelessWidget {
           minus,
           SizedBox(
             width: 24,
-            child: Text('$qty',
-                textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+            child: Text('$qty', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
           ),
           btn(Icons.add, onPlus, 'Больше'),
         ],
@@ -1878,6 +1971,7 @@ class _TotalBar extends StatelessWidget {
   final double side;
   final VoidCallback onPay;
   final VoidCallback? onPrecheck;
+
   /// Чаевые гостя «к счёту» — подпись под итогом.
   final double tips;
   const _TotalBar({required this.session, required this.side, required this.onPay, this.onPrecheck, this.tips = 0});
@@ -2151,8 +2245,7 @@ class _TimeAdjustSheet extends StatelessWidget {
           children: [
             const Text('Время стола', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
-            Text('Сейчас до ${_hhmm(plannedEnd)} · $leftText',
-                style: TextStyle(color: AppColors.textMuted)),
+            Text('Сейчас до ${_hhmm(plannedEnd)} · $leftText', style: TextStyle(color: AppColors.textMuted)),
             const SizedBox(height: 20),
             row('Добавить', Icons.add_circle_outline, true),
             const SizedBox(height: 18),

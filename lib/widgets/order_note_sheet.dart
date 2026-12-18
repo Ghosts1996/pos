@@ -25,6 +25,19 @@ String toggleNotePreset(String note, String preset) {
   return OrderItem.cleanNote(parts.join(', '));
 }
 
+/// Пожелание к сохранению: без висящей запятой в конце (её ставит поле,
+/// когда после быстрых вариантов дописывают свои слова).
+String finishNote(String note) => OrderItem.cleanNote(note.replaceFirst(RegExp(r'[\s,]+$'), ''));
+
+/// Перед своими словами — запятая, если в поле уже есть пожелание:
+/// «Соус отдельно» + «без гренок» = «Соус отдельно, без гренок», а не
+/// «Соус отдельноБез гренок».
+String noteReadyToType(String note) {
+  final t = note.trimRight();
+  if (t.isEmpty || t.endsWith(',')) return t.isEmpty ? '' : '$t ';
+  return '$t, ';
+}
+
 /// Лист «Пожелание к позиции». Возвращает новое пожелание ('' — убрать)
 /// или null, если закрыли без изменений.
 Future<String?> showOrderNoteSheet(BuildContext context, OrderItem item) {
@@ -47,15 +60,29 @@ class _OrderNoteSheet extends StatefulWidget {
 
 class _OrderNoteSheetState extends State<_OrderNoteSheet> {
   late final TextEditingController _ctrl = TextEditingController(text: widget.item.note);
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) return;
+      final ready = noteReadyToType(_ctrl.text);
+      if (ready == _ctrl.text) return;
+      _ctrl.value = TextEditingValue(text: ready, selection: TextSelection.collapsed(offset: ready.length));
+    });
+  }
 
   @override
   void dispose() {
+    _focus.dispose();
     _ctrl.dispose();
     super.dispose();
   }
 
   void _toggle(String preset) {
-    final next = toggleNotePreset(_ctrl.text, preset);
+    var next = toggleNotePreset(_ctrl.text, preset);
+    if (_focus.hasFocus) next = noteReadyToType(next);
     setState(() {
       _ctrl.text = next;
       _ctrl.selection = TextSelection.collapsed(offset: next.length);
@@ -94,6 +121,7 @@ class _OrderNoteSheetState extends State<_OrderNoteSheet> {
           const SizedBox(height: 14),
           TextField(
             controller: _ctrl,
+            focusNode: _focus,
             maxLength: OrderItem.noteMaxLength,
             textCapitalization: TextCapitalization.sentences,
             onChanged: (_) => setState(() {}),
@@ -112,7 +140,7 @@ class _OrderNoteSheetState extends State<_OrderNoteSheet> {
                 ),
               const Spacer(),
               FilledButton(
-                onPressed: () => Navigator.pop(context, OrderItem.cleanNote(_ctrl.text)),
+                onPressed: () => Navigator.pop(context, finishNote(_ctrl.text)),
                 child: const Text('Сохранить'),
               ),
             ],

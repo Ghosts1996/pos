@@ -9,6 +9,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_scope.dart';
+import '../data/server_clock.dart';
 import 'camera_onvif.dart';
 
 /// Камера через кассу заведения (только SaaS).
@@ -85,7 +86,8 @@ class CamRelay {
       final p = await SharedPreferences.getInstance();
       var id = p.getString('zal_cam_relay_id');
       if (id == null || id.isEmpty) {
-        id = 'd${Random.secure().nextInt(1 << 30).toRadixString(36)}${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
+        id =
+            'd${Random.secure().nextInt(1 << 30).toRadixString(36)}${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
         await p.setString('zal_cam_relay_id', id);
       }
       return _myId = id;
@@ -96,11 +98,14 @@ class CamRelay {
 
   /// Тесты подменяют: как назвать устройство в списке передатчиков.
   static Future<String> Function() deviceLabel = () async {
-    final os = Platform.isWindows ? 'Компьютер Windows' : (Platform.isAndroid ? 'Телефон/планшет Android' : Platform.operatingSystem);
+    final os = Platform.isWindows
+        ? 'Компьютер Windows'
+        : (Platform.isAndroid ? 'Телефон/планшет Android' : Platform.operatingSystem);
     try {
       for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
         for (final a in i.addresses) {
-          if (!a.isLoopback && (a.address.startsWith('192.168.') || a.address.startsWith('10.') || a.address.startsWith('172.'))) {
+          if (!a.isLoopback &&
+              (a.address.startsWith('192.168.') || a.address.startsWith('10.') || a.address.startsWith('172.'))) {
             return '$os · ${a.address}';
           }
         }
@@ -108,6 +113,10 @@ class CamRelay {
     } catch (_) {}
     return os;
   };
+
+  /// «Сейчас» по часам сервера (если касса с ним уже сверилась), иначе по
+  /// часам устройства: часы телефонов заведения часто расходятся на минуты.
+  static int nowMs() => (ServerClock.now() ?? DateTime.now()).millisecondsSinceEpoch;
 
   /// Включить ответы на просьбы других касс (вызывается после входа).
   void start() {
@@ -132,7 +141,8 @@ class CamRelay {
     if (t == null) return;
     // Поток данных на заблокированном телефоне может тихо оборваться —
     // раз в 10 с спрашиваем просьбы сами.
-    unawaited(AppScope.col('camLinks').where('status', isEqualTo: 'offer').get().then(_onOffers).catchError((Object _) {}));
+    unawaited(
+        AppScope.col('camLinks').where('status', isEqualTo: 'offer').get().then(_onOffers).catchError((Object _) {}));
     // Раз в минуту — «я на связи»: смотрящая касса покажет, какие
     // устройства передают камеры и когда были на связи.
     if (_ticks % 6 == 1) unawaited(_heartbeat());
@@ -153,15 +163,19 @@ class CamRelay {
         'status': 'relay',
         'device': await deviceLabel(),
         'hold': await holdOn(),
-        'at': DateTime.now().millisecondsSinceEpoch,
+        'at': nowMs(),
         if (_lastText.isNotEmpty) 'last': _lastText,
         if (_lastText.isNotEmpty) 'lastAt': _lastAt,
+        if (_lastFor.isNotEmpty) 'lastFor': _lastFor,
       });
     } catch (_) {}
   }
 
   /// Устройства-передатчики заведения: подпись и когда были на связи.
-  static Future<List<({String device, bool hold, DateTime at, String last})>> relays() async {
+  /// [forOffers] — просьбы этой кассы: тогда «что сделало» берём только
+  /// про них (а не про чужую или давнюю просьбу).
+  static Future<List<({String device, bool hold, DateTime at, String last})>> relays(
+      {Set<String> forOffers = const {}}) async {
     try {
       final q = await AppScope.col('camLinks').where('status', isEqualTo: 'relay').get();
       final out = [
@@ -170,7 +184,9 @@ class CamRelay {
             device: '${d.data()['device'] ?? 'Устройство'}',
             hold: d.data()['hold'] == true,
             at: DateTime.fromMillisecondsSinceEpoch((d.data()['at'] as num?)?.toInt() ?? 0),
-            last: _lastNote(d.data()),
+            last: forOffers.isEmpty
+                ? _lastNote(d.data())
+                : (forOffers.contains('${d.data()['lastFor'] ?? ''}') ? '${d.data()['last'] ?? ''}' : ''),
           )
       ]..sort((a, b) => b.at.compareTo(a.at));
       return out;
@@ -183,12 +199,13 @@ class CamRelay {
     final at = (d['lastAt'] as num?)?.toInt() ?? 0;
     final text = '${d['last'] ?? ''}';
     // Только свежее — про просьбу, которую сейчас и ждали.
-    if (text.isEmpty || DateTime.now().millisecondsSinceEpoch - at > 3 * 60000) return '';
+    if (text.isEmpty || nowMs() - at > 3 * 60000) return '';
     return text;
   }
 
   /// Подсказка, почему ни одно устройство не ответило.
-  static String relaysHint(List<({String device, bool hold, DateTime at, String last})> list, DateTime now, {String camHost = ''}) {
+  static String relaysHint(List<({String device, bool hold, DateTime at, String last})> list, DateTime now,
+      {String camHost = ''}) {
     if (list.isEmpty) {
       return 'В заведении ещё нет ни одного устройства-передатчика. На кассе в Wi-Fi заведения откройте '
           'Админ → «Камеры» и включите «Это устройство передаёт камеры».';
@@ -210,7 +227,10 @@ class CamRelay {
     // Передатчики на связи, но все в другой сети, чем камера (два роутера,
     // гостевой Wi-Fi) — до камеры они не достают.
     final camNet = subnetOf(camHost);
-    final aliveNets = {for (final r in list) if (now.difference(r.at).inMinutes < 2) subnetOf(r.device)}..remove('');
+    final aliveNets = {
+      for (final r in list)
+        if (now.difference(r.at).inMinutes < 2) subnetOf(r.device)
+    }..remove('');
     if (alive && camNet.isNotEmpty && aliveNets.isNotEmpty && !aliveNets.contains(camNet)) {
       return [
         'Устройство заведения на связи, но оно в другой сети (${aliveNets.map((n) => '$n.x').join(', ')}), а камера — в $camNet.x ($camHost). '
@@ -250,14 +270,17 @@ class CamRelay {
   /// Что этот передатчик сделал с последней просьбой — видно смотрящей
   /// кассе в тексте ошибки (без этого причину не узнать).
   String _lastText = '';
+  String _lastFor = '';
   int _lastAt = 0;
-  Future<void> _note(String text) async {
+  Future<void> _note(String text, String offerId) async {
     _lastText = text;
-    _lastAt = DateTime.now().millisecondsSinceEpoch;
+    _lastFor = offerId;
+    _lastAt = nowMs();
     try {
       await AppScope.col('camLinks').doc('relay_${await myId()}').update({
         'last': text,
-        'lastAt': DateTime.now().millisecondsSinceEpoch,
+        'lastAt': _lastAt,
+        'lastFor': offerId,
       });
     } catch (_) {}
   }
@@ -266,10 +289,13 @@ class CamRelay {
     final host = '${d['host'] ?? ''}';
     final port = (d['port'] as num?)?.toInt() ?? 554;
     final at = (d['createdAt'] as num?)?.toInt() ?? 0;
-    // Часы телефонов могут расходиться — просьбу ждём до 5 минут.
     if (host.isEmpty) return;
-    if ((DateTime.now().millisecondsSinceEpoch - at).abs() > 5 * 60000) {
-      unawaited(_note('просьбу пропустило: часы этого устройства и смотрящей кассы расходятся больше чем на 5 минут'));
+    // Время просьбы — по часам сервера (у обеих касс), поэтому разница в
+    // часах телефонов не мешает. Давняя просьба — касса, которая её
+    // оставила, закрылась: молча пропускаем (и убираем совсем старые).
+    final age = nowMs() - at;
+    if (age > 3 * 60000) {
+      if (age > 15 * 60000) unawaited(AppScope.col('camLinks').doc(id).delete().catchError((Object _) {}));
       return;
     }
     final me = await myId();
@@ -277,10 +303,10 @@ class CamRelay {
     _busy.add(id);
     try {
       if (!await canReach(host, port)) {
-        unawaited(_note('просьбу видело, но камеру $host:$port не достаёт из своей сети'));
+        unawaited(_note('просьбу видело, но камеру $host:$port не достаёт из своей сети', id));
         return;
       }
-      unawaited(_note('просьбу видело, камеру $host:$port видит — соединяется'));
+      unawaited(_note('просьбу видело, камеру $host:$port видит — соединяется', id));
       final ref = AppScope.col('camLinks').doc(id);
       // Устройства с включённым «передаёт камеры» отвечают первыми,
       // остальные — запасные, если передатчик молчит.
@@ -297,7 +323,9 @@ class CamRelay {
       }
       final again = (await ref.get()).data();
       if (again == null || again['relay'] != me) return;
-      final pc = await createPeerConnection({'iceServers': iceServers});
+      unawaited(_note('взяло просьбу, готовит соединение', id));
+      final pc = await createPeerConnection({'iceServers': iceServers}).timeout(const Duration(seconds: 15),
+          onTimeout: () => throw 'соединение не создалось за 15 с (телефон спит или экономит батарею)');
       final sockets = <int, Socket>{};
       pc.onDataChannel = (ch) => _relayChannel(ch, host, port, sockets, pc);
       await pc.setRemoteDescription(RTCSessionDescription('${d['offer']}', 'offer'));
@@ -305,7 +333,7 @@ class CamRelay {
       await pc.setLocalDescription(answer);
       final sdp = await _gathered(pc);
       await ref.update({'status': 'answered', 'answer': sdp});
-      unawaited(_note('ответило на просьбу — камера $host:$port'));
+      unawaited(_note('ответило на просьбу — камера $host:$port', id));
       // Никто не подключился за минуту — закрываем.
       Timer(const Duration(seconds: 60), () {
         if (sockets.isEmpty && pc.connectionState != RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
@@ -314,7 +342,7 @@ class CamRelay {
       });
     } catch (e) {
       // Просьба другой кассы не должна мешать работе этой.
-      unawaited(_note('ошибка при ответе: ${'$e'.split('\n').first}'));
+      unawaited(_note('ошибка при ответе: ${'$e'.split('\n').first}', id));
     } finally {
       Timer(const Duration(minutes: 2), () => _busy.remove(id));
     }
@@ -426,11 +454,12 @@ class CamRelay {
     if (AppScope.tenantId == null) throw 'Нет входа в заведение';
     // Не вышло через одно устройство — пробуем другое (до трёх).
     final exclude = <String>[];
+    final asked = <String>{};
     Object? last;
     for (var attempt = 0; attempt < 3; attempt++) {
       final t = _Tunnel();
       try {
-        await t.open(u.host, port, _mine, exclude);
+        await t.open(u.host, port, _mine, exclude, asked);
         _tunnels[key] = t;
         return t.local(u);
       } catch (e) {
@@ -438,7 +467,8 @@ class CamRelay {
         last = e;
         if (t.noAnswer) {
           if (attempt == 0) {
-            final hint = relaysHint(await relays(), DateTime.now(), camHost: u.host);
+            final hint = relaysHint(await relays(forOffers: asked), DateTime.fromMillisecondsSinceEpoch(nowMs()),
+                camHost: u.host);
             throw 'Ни одно устройство заведения сейчас не передаёт эту камеру.\n$hint';
           }
           break;
@@ -448,7 +478,8 @@ class CamRelay {
       }
     }
     // Что сделали устройства заведения с просьбой — по скриншоту видна причина.
-    final hint = relaysHint(await relays(), DateTime.now(), camHost: u.host);
+    final hint =
+        relaysHint(await relays(forOffers: asked), DateTime.fromMillisecondsSinceEpoch(nowMs()), camHost: u.host);
     throw '${last ?? 'Не удалось соединиться с кассой заведения'}\n$hint';
   }
 
@@ -482,7 +513,8 @@ class _Tunnel {
     return '${cam.scheme}://${auth}127.0.0.1:${_server!.port}${cam.path}$q';
   }
 
-  Future<void> open(String host, int port, Set<String> mine, [List<String> exclude = const []]) async {
+  Future<void> open(String host, int port, Set<String> mine,
+      [List<String> exclude = const [], Set<String>? asked]) async {
     final pc = _pc = await createPeerConnection({'iceServers': CamRelay.iceServers});
     final ch = _ch = await pc.createDataChannel('cam', RTCDataChannelInit()..binaryType = 'binary');
     final opened = Completer<void>();
@@ -531,12 +563,13 @@ class _Tunnel {
     final sdp = await CamRelay._gathered(pc);
     final ref = AppScope.col('camLinks').doc();
     mine.add(ref.id);
+    asked?.add(ref.id);
     await ref.set({
       'status': 'offer',
       'host': host,
       'port': port,
       'offer': sdp,
-      'createdAt': DateTime.now().millisecondsSinceEpoch,
+      'createdAt': CamRelay.nowMs(),
       if (exclude.isNotEmpty) 'exclude': exclude,
     });
     try {
@@ -646,7 +679,12 @@ class RtspRewriter {
   Uint8List feed(List<int> chunk) {
     bytes += chunk.length;
     if (_rtsp == false) return Uint8List.fromList(chunk);
-    _pending = _pending.isEmpty ? Uint8List.fromList(chunk) : (BytesBuilder(copy: false)..add(_pending)..add(chunk)).takeBytes();
+    _pending = _pending.isEmpty
+        ? Uint8List.fromList(chunk)
+        : (BytesBuilder(copy: false)
+              ..add(_pending)
+              ..add(chunk))
+            .takeBytes();
     if (_rtsp == null) {
       if (_pending.length < 5) return Uint8List(0);
       _rtsp = _pending[0] == 0x24 || latin1.decode(_pending.sublist(0, 5)) == 'RTSP/';
@@ -702,8 +740,7 @@ class RtspRewriter {
   String fix(String t) {
     final h = RegExp.escape(host);
     final local = '127.0.0.1:$localPort';
-    return t.replaceAllMapped(
-        RegExp('(rtsps?://)([^/@\\s"]*@)?$h(:$port)?(?=[/\\s";]|\$)', caseSensitive: false),
+    return t.replaceAllMapped(RegExp('(rtsps?://)([^/@\\s"]*@)?$h(:$port)?(?=[/\\s";]|\$)', caseSensitive: false),
         (m) => '${m[1]}${m[2] ?? ''}$local');
   }
 
@@ -731,14 +768,16 @@ class RtspCamProxy {
   int _nc = 0;
   final _reqs = <String, ({String head, Uint8List body, bool retried})>{};
 
-  static final _methods = RegExp(r'^(OPTIONS|DESCRIBE|SETUP|PLAY|PAUSE|TEARDOWN|GET_PARAMETER|SET_PARAMETER|ANNOUNCE|RECORD) ');
+  static final _methods =
+      RegExp(r'^(OPTIONS|DESCRIBE|SETUP|PLAY|PAUSE|TEARDOWN|GET_PARAMETER|SET_PARAMETER|ANNOUNCE|RECORD) ');
 
   Uint8List fromClient(List<int> chunk) {
     if (_rtsp == false) return Uint8List.fromList(chunk);
     _cin = _join(_cin, chunk);
     if (_rtsp == null) {
       if (_cin.length < 8 && !_cin.contains(0x20)) return Uint8List(0);
-      _rtsp = _cin[0] == 0x24 || _methods.hasMatch(latin1.decode(_cin.sublist(0, min(_cin.length, 16)), allowInvalid: true));
+      _rtsp = _cin[0] == 0x24 ||
+          _methods.hasMatch(latin1.decode(_cin.sublist(0, min(_cin.length, 16)), allowInvalid: true));
       if (_rtsp == false) {
         final all = _cin;
         _cin = Uint8List(0);
@@ -759,7 +798,10 @@ class RtspCamProxy {
       final end = RtspRewriter._headEnd(_cin, i);
       if (end < 0) break;
       final head = latin1.decode(Uint8List.sublistView(_cin, i, end));
-      final blen = int.tryParse(RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ?? '') ?? 0;
+      final blen = int.tryParse(
+              RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ??
+                  '') ??
+          0;
       if (_cin.length - end < blen) break;
       final body = Uint8List.fromList(Uint8List.sublistView(_cin, end, end + blen));
       final clean = cleanRequest(head);
@@ -797,7 +839,10 @@ class RtspCamProxy {
         break;
       }
       final head = latin1.decode(Uint8List.sublistView(_cam, i, end));
-      final blen = int.tryParse(RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ?? '') ?? 0;
+      final blen = int.tryParse(
+              RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ??
+                  '') ??
+          0;
       if (_cam.length - end < blen) break;
       final cseq = RegExp(r'^cseq:\s*(\S+)', caseSensitive: false, multiLine: true).firstMatch(head)?.group(1) ?? '';
       final req = _reqs[cseq];
@@ -825,8 +870,8 @@ class RtspCamProxy {
 
   /// Адрес плеера → настоящий адрес камеры, без чужого Authorization.
   String cleanRequest(String head) {
-    var h = head.replaceAllMapped(RegExp(r'(rtsps?://)([^/@\s]*@)?127\.0\.0\.1(:\d+)?', caseSensitive: false),
-        (m) => '${m[1]}$host:$port');
+    var h = head.replaceAllMapped(
+        RegExp(r'(rtsps?://)([^/@\s]*@)?127\.0\.0\.1(:\d+)?', caseSensitive: false), (m) => '${m[1]}$host:$port');
     h = h.replaceAll(RegExp(r'^authorization:[^\r\n]*\r\n', caseSensitive: false, multiLine: true), '');
     return h;
   }
@@ -841,8 +886,12 @@ class RtspCamProxy {
     return '${head.substring(0, head.length - 2)}Authorization: $auth\r\n\r\n';
   }
 
-  static Uint8List _join(Uint8List a, List<int> b) =>
-      a.isEmpty ? Uint8List.fromList(b) : (BytesBuilder(copy: false)..add(a)..add(b)).takeBytes();
+  static Uint8List _join(Uint8List a, List<int> b) => a.isEmpty
+      ? Uint8List.fromList(b)
+      : (BytesBuilder(copy: false)
+            ..add(a)
+            ..add(b))
+          .takeBytes();
 }
 
 /// Authorization для RTSP (uri — как в строке запроса, RFC 2326/2617).

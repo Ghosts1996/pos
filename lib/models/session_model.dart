@@ -82,6 +82,11 @@ class OrderItem {
   /// сама добавляет час, когда начинается следующий (HourlyLines).
   final bool hourly;
 
+  /// Штук, которые ждут кнопки «На кухню» (SaaS, «На кухню — только по
+  /// кнопке официанта»): в счёте они есть, но экран кухни их не видит и
+  /// бегунок на них не печатается, пока официант не отправит заказ.
+  final int draft;
+
   OrderItem({
     this.menuItemId = '',
     required this.name,
@@ -101,18 +106,23 @@ class OrderItem {
     int served = 0,
     this.readyAt,
     this.hourly = false,
+    int draft = 0,
   })  : ready = _clampQty(ready, qty),
+        draft = _clampQty(draft, qty - _clampQty(ready, qty)),
         sent = _clampQty(sent, qty),
         accepted = _clampQty(accepted, qty),
         served = _clampQty(served, _clampQty(ready, qty));
 
   static int _clampQty(int v, int qty) => v < 0 ? 0 : (v > qty ? (qty < 0 ? 0 : qty) : v);
 
-  /// Штук ещё не готово.
-  int get pending => qty - ready;
+  /// Штук, которые кухня уже видит: всё, кроме ждущих кнопки «На кухню».
+  int get live => qty - draft;
+
+  /// Штук ещё не готово (из тех, что уже ушли на кухню).
+  int get pending => live - ready;
 
   /// Ещё не приняты кухней — новые.
-  int get fresh => qty - (accepted > ready ? accepted : ready);
+  int get fresh => live - (accepted > ready ? accepted : ready);
 
   /// Приняты, но ещё не готовы — готовятся.
   int get cooking => accepted > ready ? accepted - ready : 0;
@@ -130,7 +140,7 @@ class OrderItem {
 
   /// Штук для следующего бегунка: не отправленные и не отмеченные готовыми.
   /// Строки без «ждёт с» — из чеков до бегунков, их давно вынесли.
-  int get unsent => since == null || hold ? 0 : qty - (sent > ready ? sent : ready);
+  int get unsent => since == null || hold ? 0 : live - (sent > ready ? sent : ready);
 
   static String cleanNote(Object? raw) {
     final s = (raw ?? '').toString().replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -165,8 +175,12 @@ class OrderItem {
       served: m['served'] is num ? (m['served'] as num).toInt() : 0,
       readyAt: m['readyAt'] is num ? DateTime.fromMillisecondsSinceEpoch((m['readyAt'] as num).toInt()) : null,
       hourly: m['hourly'] == true,
+      draft: m['draft'] is num ? (m['draft'] as num).toInt() : 0,
       mods: m['mods'] is List
-          ? [for (final v in m['mods'] as List) if (v != null && v.toString().trim().isNotEmpty) v.toString().trim()]
+          ? [
+              for (final v in m['mods'] as List)
+                if (v != null && v.toString().trim().isNotEmpty) v.toString().trim()
+            ]
           : const [],
     );
   }
@@ -190,13 +204,62 @@ class OrderItem {
         if (served > 0) 'served': served,
         if (readyAt != null) 'readyAt': readyAt!.millisecondsSinceEpoch,
         if (hourly) 'hourly': true,
+        if (draft > 0) 'draft': draft,
       };
 
   /// Всё готово: [ready] = [qty]; заодно и принято.
-  OrderItem markReady() => pending <= 0 ? this : _with(ready: qty, accepted: qty, readyAt: DateTime.now());
+  OrderItem markReady() => pending <= 0 ? this : _with(ready: live, accepted: live, readyAt: DateTime.now());
 
   /// Кухня приняла все новые штуки в работу.
-  OrderItem markAccepted() => fresh <= 0 ? this : _with(accepted: qty);
+  OrderItem markAccepted() => fresh <= 0 ? this : _with(accepted: live);
+
+  /// Официант нажал «На кухню»: ждущие кнопки штуки уходят в работу. Кухня
+  /// до этого ничего по строке не ждала — ждут с этой минуты.
+  OrderItem released() => draft <= 0
+      ? this
+      : OrderItem(
+          menuItemId: menuItemId,
+          name: name,
+          price: price,
+          qty: qty,
+          noPromo: noPromo,
+          kind: kind,
+          by: by,
+          note: note,
+          ready: ready,
+          since: pending <= 0 ? DateTime.now() : since,
+          sent: sent,
+          mods: mods,
+          hold: hold,
+          course: course,
+          accepted: accepted,
+          served: served,
+          readyAt: readyAt,
+          hourly: hourly);
+
+  /// Ещё [n] штук ждут кнопки «На кухню».
+  OrderItem withDraft(int n) => n == draft
+      ? this
+      : OrderItem(
+          menuItemId: menuItemId,
+          name: name,
+          price: price,
+          qty: qty,
+          noPromo: noPromo,
+          kind: kind,
+          by: by,
+          note: note,
+          ready: ready,
+          since: since,
+          sent: sent,
+          mods: mods,
+          hold: hold,
+          course: course,
+          accepted: accepted,
+          served: served,
+          readyAt: readyAt,
+          hourly: hourly,
+          draft: n);
 
   /// Все готовые штуки отдали гостю.
   OrderItem markServed() => toServe <= 0 ? this : _with(served: ready);
@@ -215,9 +278,25 @@ class OrderItem {
     final c = n.clamp(0, 9);
     if (c == course) return this;
     final next = OrderItem(
-        menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
-        note: note, ready: ready, since: since, sent: sent, mods: mods, hold: hold, course: c,
-        accepted: accepted, served: served, readyAt: readyAt, hourly: hourly);
+        menuItemId: menuItemId,
+        name: name,
+        price: price,
+        qty: qty,
+        noPromo: noPromo,
+        kind: kind,
+        by: by,
+        note: note,
+        ready: ready,
+        since: since,
+        sent: sent,
+        mods: mods,
+        hold: hold,
+        course: c,
+        accepted: accepted,
+        served: served,
+        readyAt: readyAt,
+        hourly: hourly,
+        draft: draft);
     final started = sent > 0 || accepted > 0 || ready > 0;
     if (started) return next;
     return next.withHold(c >= 2);
@@ -227,14 +306,46 @@ class OrderItem {
   OrderItem withHold(bool value) => value == hold
       ? this
       : OrderItem(
-          menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
-          note: note, ready: ready, since: value ? since : DateTime.now(), sent: sent, mods: mods, hold: value, course: course,
-          accepted: accepted, served: served, readyAt: readyAt, hourly: hourly);
+          menuItemId: menuItemId,
+          name: name,
+          price: price,
+          qty: qty,
+          noPromo: noPromo,
+          kind: kind,
+          by: by,
+          note: note,
+          ready: ready,
+          since: value ? since : DateTime.now(),
+          sent: sent,
+          mods: mods,
+          hold: value,
+          course: course,
+          accepted: accepted,
+          served: served,
+          readyAt: readyAt,
+          hourly: hourly,
+          draft: draft);
 
   OrderItem _with({String? note, int? ready, int? sent, int? accepted, int? served, DateTime? readyAt}) => OrderItem(
-      menuItemId: menuItemId, name: name, price: price, qty: qty, noPromo: noPromo, kind: kind, by: by,
-      note: note ?? this.note, ready: ready ?? this.ready, since: since, sent: sent ?? this.sent, mods: mods, hold: hold, course: course,
-      accepted: accepted ?? this.accepted, served: served ?? this.served, readyAt: readyAt ?? this.readyAt, hourly: hourly);
+      menuItemId: menuItemId,
+      name: name,
+      price: price,
+      qty: qty,
+      noPromo: noPromo,
+      kind: kind,
+      by: by,
+      note: note ?? this.note,
+      ready: ready ?? this.ready,
+      since: since,
+      sent: sent ?? this.sent,
+      mods: mods,
+      hold: hold,
+      course: course,
+      accepted: accepted ?? this.accepted,
+      served: served ?? this.served,
+      readyAt: readyAt ?? this.readyAt,
+      hourly: hourly,
+      draft: draft);
 
   /// Новое количество. Если штук стало меньше, учёт авторов урезается с
   /// самых крупных долей — сумма никогда не больше [qty].
@@ -253,11 +364,13 @@ class OrderItem {
       since: since,
       sent: sent,
       mods: mods,
-      hold: hold, course: course,
+      hold: hold,
+      course: course,
       accepted: accepted,
       served: served,
       readyAt: readyAt,
       hourly: hourly,
+      draft: q < this.qty ? (draft - (this.qty - q) > 0 ? draft - (this.qty - q) : 0) : draft,
     );
   }
 
@@ -284,6 +397,7 @@ class OrderItem {
       served: served,
       readyAt: readyAt,
       hourly: hourly,
+      draft: draft,
     );
   }
 
@@ -322,6 +436,8 @@ class OrderItem {
       served: served,
       readyAt: readyAt,
       hourly: hourly,
+      // Убираем сначала то, что ещё не ушло на кухню.
+      draft: draft - n > 0 ? draft - n : 0,
     );
   }
 
@@ -352,12 +468,33 @@ class OrderItem {
     final sentOut = sent < n ? sent : n;
     final acceptedOut = accepted < n ? accepted : n;
     final servedOut = served < readyOut ? served : readyOut;
-    OrderItem part(int q, Map<String, int> b, int r, int sn, int a, int sv) => OrderItem(
-        menuItemId: menuItemId, name: name, price: price, qty: q, noPromo: noPromo, kind: kind, by: b, note: note,
-        ready: r, since: since, sent: sn, mods: mods, hold: hold, course: course, accepted: a, served: sv, readyAt: readyAt, hourly: hourly);
+    // Ждущие кнопки «На кухню» уходят последними.
+    final liveLeft = qty - ready - draft;
+    final draftOut = (n - readyOut) - liveLeft > 0 ? (n - readyOut) - liveLeft : 0;
+    OrderItem part(int q, Map<String, int> b, int r, int sn, int a, int sv, int d) => OrderItem(
+        menuItemId: menuItemId,
+        name: name,
+        price: price,
+        qty: q,
+        noPromo: noPromo,
+        kind: kind,
+        by: b,
+        note: note,
+        ready: r,
+        since: since,
+        sent: sn,
+        mods: mods,
+        hold: hold,
+        course: course,
+        accepted: a,
+        served: sv,
+        readyAt: readyAt,
+        hourly: hourly,
+        draft: d);
     return (
-      part(n, taken, readyOut, sentOut, acceptedOut, servedOut),
-      part(qty - n, kept, ready - readyOut, sent - sentOut, accepted - acceptedOut, served - servedOut),
+      part(n, taken, readyOut, sentOut, acceptedOut, servedOut, draftOut),
+      part(qty - n, kept, ready - readyOut, sent - sentOut, accepted - acceptedOut, served - servedOut,
+          draft - draftOut),
     );
   }
 
@@ -531,6 +668,7 @@ class SessionModel {
 
   /// Заказ оформил гость в приложении.
   bool get fromApp => source == 'app';
+
   /// Телефон или email гостя для электронного чека, необязательно.
   final String _guestContact;
   String get guestContact => Pd.extra('session', id, 'guestContact', _guestContact);
@@ -538,6 +676,7 @@ class SessionModel {
   /// Когда печатали предчек (SaaS): позиция, убранная после него, — событие
   /// видеоконтроля ITEM_REMOVED_AFTER_PRECHECK. null — предчека не было.
   final DateTime? precheckAt;
+
   /// Учебный чек стажёра (SaaS): без ОФД, склада и бонусов, вне выручки и отчётов.
   final bool training;
 
@@ -637,7 +776,14 @@ class SessionModel {
     this.reopenedTo = '',
     this.reopenedFrom = '',
     this.loyaltyClientUid = '',
-  }) : _guestContact = guestContact, _employeeName = employeeName, _customerPhone = customerPhone, _deliveryAddress = deliveryAddress, _courierName = courierName, _courierPhone = courierPhone, _customerName = customerName, _deliveryComment = deliveryComment;
+  })  : _guestContact = guestContact,
+        _employeeName = employeeName,
+        _customerPhone = customerPhone,
+        _deliveryAddress = deliveryAddress,
+        _courierName = courierName,
+        _courierPhone = courierPhone,
+        _customerName = customerName,
+        _deliveryComment = deliveryComment;
 
   factory SessionModel.fromDoc(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>? ?? {};
@@ -656,12 +802,14 @@ class SessionModel {
       plannedEnd: end is Timestamp ? end.toDate() : now,
       refillCount: data['refillCount'] ?? 0,
       refillHistory: asList(data['refillHistory'])
-          .whereType<Map>().map((e) => RefillEvent.fromMap(Map<String, dynamic>.from(e)))
+          .whereType<Map>()
+          .map((e) => RefillEvent.fromMap(Map<String, dynamic>.from(e)))
           .toList(),
       discountCardId: data['discountCardId'],
       discountPercent: (data['discountPercent'] ?? 0).toDouble(),
       orderItems: asList(data['orderItems'])
-          .whereType<Map>().map((e) => OrderItem.fromMap(Map<String, dynamic>.from(e)))
+          .whereType<Map>()
+          .map((e) => OrderItem.fromMap(Map<String, dynamic>.from(e)))
           .toList(),
       status: asText(data['status'], 'active'),
       closedAt: data['closedAt'] != null ? (data['closedAt'] as Timestamp).toDate() : null,
@@ -791,6 +939,7 @@ class SessionModel {
 
   Duration get remaining => plannedEnd.difference(DateTime.now());
 }
+
 /// Номер заказа: порядковый, а если его нет (старый заказ) — последние 4
 /// знака id. Тот же расчёт — saas-gateway (orderLabel) и веб-версия гостя.
 String orderNumberLabel(String id, int orderNo) {

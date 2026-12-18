@@ -50,6 +50,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   bool _splitHookah = true;
   bool _kitchenTickets = false;
   bool _kitchenAuto = false;
+  bool _kitchenByButton = false;
   final _kitchenIpCtrl = TextEditingController();
   final _barIpCtrl = TextEditingController();
   final _hookahIpCtrl = TextEditingController();
@@ -162,6 +163,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _splitHookah = data['printSplitHookah'] as bool? ?? true;
     _kitchenTickets = data['printKitchenTickets'] as bool? ?? false;
     _kitchenAuto = data['printKitchenAuto'] as bool? ?? false;
+    _kitchenByButton = data['kitchenByButton'] as bool? ?? false;
     _kitchenIpCtrl.text = data['kitchenPrinterIp'] as String? ?? '';
     _barIpCtrl.text = data['barPrinterIp'] as String? ?? '';
     _hookahIpCtrl.text = data['hookahPrinterIp'] as String? ?? '';
@@ -214,7 +216,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _czCircuit = data['czCircuit'] ?? 'pilot';
     _czTokenCtrl.text = data['czToken'] ?? '';
     // Новое заведение в SaaS — сразу ТС ПИоТ: проверка по токену отключается с 1.10.2026.
-    _czMode = kSaasMode && (data['czMode'] == 'piot' || (data['czMode'] == null && (data['czToken'] ?? '') == '')) ? 'piot' : 'token';
+    _czMode = kSaasMode && (data['czMode'] == 'piot' || (data['czMode'] == null && (data['czToken'] ?? '') == ''))
+        ? 'piot'
+        : 'token';
     _piotUrlCtrl.text = data['czPiotUrl'] as String? ?? PiotService.defaultUrl;
     _piotIdCtrl.text = data['czPiotId'] as String? ?? '';
     _piotTokenCtrl.text = data['czPiotToken'] as String? ?? '';
@@ -291,6 +295,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     printHookahSeparately = _splitHookah;
     printKitchenTickets = _kitchenTickets;
     printKitchenAuto = _kitchenAuto;
+    if (kSaasMode) kitchenByButton = _kitchenByButton;
     kitchenPrinterIp = _kitchenIpCtrl.text.trim();
     barPrinterIp = _barIpCtrl.text.trim();
     hookahPrinterIp = _hookahIpCtrl.text.trim();
@@ -299,6 +304,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       'printSplitHookah': _splitHookah,
       'printKitchenTickets': _kitchenTickets,
       'printKitchenAuto': _kitchenAuto,
+      if (kSaasMode) 'kitchenByButton': _kitchenByButton,
       'kitchenPrinterIp': _kitchenIpCtrl.text.trim(),
       'barPrinterIp': _barIpCtrl.text.trim(),
       'hookahPrinterIp': _hookahIpCtrl.text.trim(),
@@ -464,7 +470,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 labelText: p.urlLabel,
-                errorText: _onlineUrlCtrl.text.trim().isEmpty ? null : OnlinePayProvider.urlProblem(_onlineUrlCtrl.text),
+                errorText:
+                    _onlineUrlCtrl.text.trim().isEmpty ? null : OnlinePayProvider.urlProblem(_onlineUrlCtrl.text),
               ),
             ),
           TextField(controller: _onlineLoginCtrl, decoration: InputDecoration(labelText: p.loginLabel)),
@@ -540,8 +547,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           ),
       ];
 
-  void _setAgg(AggregatorSettings a) =>
-      setState(() => _aggs = [for (final x in _aggs) x.id == a.id ? a : x]);
+  void _setAgg(AggregatorSettings a) => setState(() => _aggs = [for (final x in _aggs) x.id == a.id ? a : x]);
 
   Widget _aggregatorSection() {
     final on = _aggsEdited.where((a) => a.enabled).toList();
@@ -577,8 +583,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             contentPadding: EdgeInsets.zero,
             value: a.enabled,
             onChanged: (v) => _setAgg(a.copyWith(enabled: v)),
-            title: Text(Aggregator.byId(a.id)?.name ?? a.label,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
+            title: Text(Aggregator.byId(a.id)?.name ?? a.label, style: const TextStyle(fontWeight: FontWeight.w600)),
             subtitle: a.id == 'custom' ? const Text('Delivery Club, Самокат, свой сервис доставки…') : null,
           ),
           if (a.enabled) ...[
@@ -800,7 +805,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           children: [
             const ListTile(title: Text('Найдены принтеры (порт 9100)')),
             for (final ip in found)
-              ListTile(leading: const Icon(Icons.print_outlined), title: Text(ip), onTap: () => Navigator.of(ctx).pop(ip)),
+              ListTile(
+                  leading: const Icon(Icons.print_outlined), title: Text(ip), onTap: () => Navigator.of(ctx).pop(ip)),
           ],
         ),
       ),
@@ -823,7 +829,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           shrinkWrap: true,
           children: [
             for (final n in list)
-              ListTile(leading: const Icon(Icons.print_outlined), title: Text(n), onTap: () => Navigator.of(ctx).pop(n)),
+              ListTile(
+                  leading: const Icon(Icons.print_outlined), title: Text(n), onTap: () => Navigator.of(ctx).pop(n)),
           ],
         ),
       ),
@@ -871,7 +878,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         initialValue: _encoding,
         decoration: const InputDecoration(
           labelText: 'Кодировка русского текста',
-          helperText: 'Вместо букв непонятные символы — нажмите «Подобрать кодировку» и выберите номер строки, которая читается',
+          helperText:
+              'Вместо букв непонятные символы — нажмите «Подобрать кодировку» и выберите номер строки, которая читается',
           helperMaxLines: 2,
         ),
         isExpanded: true,
@@ -1142,7 +1150,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         _terminalTestResult = _terminalProvider == TerminalProvider.sberUpos
             ? 'Терминал через UPOS подключается к Windows-кассе — проверьте с неё'
             : _terminalProvider == TerminalProvider.cli
-                ? (isWindowsApp ? 'Ошибка: укажите путь к программе банка' : 'Терминал по кабелю подключается к Windows-кассе — проверьте с неё')
+                ? (isWindowsApp
+                    ? 'Ошибка: укажите путь к программе банка'
+                    : 'Терминал по кабелю подключается к Windows-кассе — проверьте с неё')
                 : 'Заполните логин/пароль терминала';
       });
       return;
@@ -1190,8 +1200,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         setState(() => _czTestResult = !r.valid
             ? '$via${r.errorMessage ?? 'Код не найден в системе (возможна подделка)'}$off'
             : r.alreadyRetired
-                ? '$via''Код найден, но уже выведен из оборота ранее$off'
-                : '$via''Код найден и не продан — можно продавать$off${r.reqId.isNotEmpty ? '\nИдентификатор проверки для чека: ${r.reqId}' : ''}');
+                ? '$via' 'Код найден, но уже выведен из оборота ранее$off'
+                : '$via'
+                    'Код найден и не продан — можно продавать$off${r.reqId.isNotEmpty ? '\nИдентификатор проверки для чека: ${r.reqId}' : ''}');
       }
     } catch (e) {
       if (mounted) setState(() => _czTestResult = 'Ошибка: ${humanError(e, lower: true)}');
@@ -1347,7 +1358,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                 Expanded(child: Text('Экранная клавиатура', style: TextStyle(fontWeight: FontWeight.w700))),
               ]),
               const SizedBox(height: 4),
-              const Text('Для сенсорного моноблока без клавиатуры: нажали на поле ввода — открылась клавиатура Windows. '
+              const Text(
+                  'Для сенсорного моноблока без клавиатуры: нажали на поле ввода — открылась клавиатура Windows. '
                   'Если экран не открывает её касанием, выберите «При любом поле ввода».'),
               const SizedBox(height: 8),
               SegmentedButton<String>(
@@ -1454,14 +1466,25 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           subtitle: const Text('Кнопка «На кухню» в счёте печатает новые позиции отдельно для кухни, '
               'бара и кальянов. Не нужны, если на кухне есть экран «Кухня и бар».'),
         ),
-        if (_kitchenTickets) ...[
+        if (kSaasMode)
           SwitchListTile(
+            key: const ValueKey('kitchen-by-button'),
             contentPadding: EdgeInsets.zero,
-            value: _kitchenAuto,
-            onChanged: (v) => setState(() => _kitchenAuto = v),
-            title: const Text('Отправлять сразу'),
-            subtitle: const Text('Бегунок печатается сам, когда официант вернулся из меню в счёт.'),
+            value: _kitchenByButton,
+            onChanged: (v) => setState(() => _kitchenByButton = v),
+            title: const Text('На кухню — только по кнопке официанта'),
+            subtitle: const Text('Официант набирает заказ, проверяет и нажимает «На кухню»: только тогда позиции видят '
+                'экран «Кухня и бар» и принтеры цехов печатают бон. До этого позицию можно убрать без отмены.'),
           ),
+        if (_kitchenTickets) ...[
+          if (!(kSaasMode && _kitchenByButton))
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _kitchenAuto,
+              onChanged: (v) => setState(() => _kitchenAuto = v),
+              title: const Text('Отправлять сразу'),
+              subtitle: const Text('Бегунок печатается сам, когда официант вернулся из меню в счёт.'),
+            ),
           TextField(
             controller: _kitchenIpCtrl,
             decoration: InputDecoration(
@@ -1598,7 +1621,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                 helperMaxLines: 2,
               ),
             ),
-            TextField(controller: _kassaLoginCtrl, decoration: const InputDecoration(labelText: 'Логин kkmserver (если задан)')),
+            TextField(
+                controller: _kassaLoginCtrl,
+                decoration: const InputDecoration(labelText: 'Логин kkmserver (если задан)')),
             TextField(
               controller: _kassaPasswordCtrl,
               decoration: const InputDecoration(labelText: 'Пароль kkmserver (если задан)'),
@@ -1899,12 +1924,15 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         TextField(
           controller: _cliExeCtrl,
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Программа банка (.exe)', hintText: r'C:\Arcus2\CommandLineTool\bin\CommandLineTool.exe'),
+          decoration: const InputDecoration(
+              labelText: 'Программа банка (.exe)', hintText: r'C:\Arcus2\CommandLineTool\bin\CommandLineTool.exe'),
         ),
         TextField(
           controller: _cliArgsCtrl,
           decoration: const InputDecoration(
-              labelText: 'Параметры оплаты', hintText: '/o1 /a{kop} /c643', helperText: '{kop} — сумма в копейках, {rub} — в рублях'),
+              labelText: 'Параметры оплаты',
+              hintText: '/o1 /a{kop} /c643',
+              helperText: '{kop} — сумма в копейках, {rub} — в рублях'),
         ),
         TextField(
           controller: _cliResultCtrl,
@@ -1935,13 +1963,13 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         _Choice<TerminalProvider>(
           value: _terminalProvider,
           options: [
-            const _Opt(TerminalProvider.manual, 'Терминал любого банка',
+            const _Opt(
+                TerminalProvider.manual,
+                'Терминал любого банка',
                 'Сбер, ВТБ, Альфа, Т-Банк, Газпромбанк, ПСБ, Райффайзен, Совкомбанк и ещё 20 банков, а также '
                     'терминал в телефоне и табличка с QR СБП: сумму набирают на терминале, касса спрашивает, '
                     'прошла ли оплата'),
-            _Opt(
-                TerminalProvider.onlineQr,
-                'QR на экране кассы — без терминала',
+            _Opt(TerminalProvider.onlineQr, 'QR на экране кассы — без терминала',
                 '${_onlineBankForQr()}. Гость платит телефоном: по СБП или на странице банка картой'),
             const _Opt(TerminalProvider.sberUpos, 'Сбер — терминал на кассе',
                 'Сумма уходит на терминал сама: Windows-касса с кабелем, UPOS'),
@@ -2131,23 +2159,25 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
           ]),
         ],
-        if (!piot) _Choice<String>(
-          value: _czCircuit,
-          options: const [
-            _Opt('pilot', 'Пилот (тестовый контур)', 'markirovka.sandbox.crptech.ru — начните с него'),
-            _Opt('prod', 'Боевой контур', 'markirovka.crpt.ru'),
-          ],
-          onChanged: (v) => setState(() => _czCircuit = v),
-        ),
-        if (!piot) TextField(
-          controller: _czTokenCtrl,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'Токен для ККТ',
-            hintText: 'честныйзнак.рф → профиль',
+        if (!piot)
+          _Choice<String>(
+            value: _czCircuit,
+            options: const [
+              _Opt('pilot', 'Пилот (тестовый контур)', 'markirovka.sandbox.crptech.ru — начните с него'),
+              _Opt('prod', 'Боевой контур', 'markirovka.crpt.ru'),
+            ],
+            onChanged: (v) => setState(() => _czCircuit = v),
           ),
-          obscureText: true,
-        ),
+        if (!piot)
+          TextField(
+            controller: _czTokenCtrl,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Токен для ККТ',
+              hintText: 'честныйзнак.рф → профиль',
+            ),
+            obscureText: true,
+          ),
         TextField(
           controller: _czTestCodeCtrl,
           decoration: InputDecoration(
@@ -2234,8 +2264,7 @@ class _SectionState extends State<_Section> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(widget.title,
-                            style: TextStyle(
-                                color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
+                            style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 3),
                         Row(
                           children: [
@@ -2297,8 +2326,7 @@ class _SectionState extends State<_Section> {
     );
   }
 
-  static Widget _material(Widget child) =>
-      kSaasMode ? Material(type: MaterialType.transparency, child: child) : child;
+  static Widget _material(Widget child) => kSaasMode ? Material(type: MaterialType.transparency, child: child) : child;
 }
 
 class _Opt<T> {
@@ -2367,8 +2395,7 @@ class _Choice<T> extends StatelessWidget {
                             color: AppColors.textPrimary, fontWeight: on ? FontWeight.w600 : FontWeight.w500)),
                     if (o.subtitle.isNotEmpty) ...[
                       const SizedBox(height: 2),
-                      Text(o.subtitle,
-                          style: TextStyle(color: AppColors.textMuted, fontSize: 12.5, height: 1.3)),
+                      Text(o.subtitle, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5, height: 1.3)),
                     ],
                   ],
                 ),
@@ -2417,8 +2444,8 @@ class _Label extends StatelessWidget {
   const _Label(this.text);
 
   @override
-  Widget build(BuildContext context) => Text(text,
-      style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600));
+  Widget build(BuildContext context) =>
+      Text(text, style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600));
 }
 
 /// Адреса и значения, которые переписывают в кабинет банка, — моноширинно
@@ -2436,8 +2463,7 @@ class _CodeBox extends StatelessWidget {
           border: Border.all(color: AppColors.border),
         ),
         child: SelectableText(text,
-            style: TextStyle(
-                color: AppColors.textPrimary, fontSize: 12.5, height: 1.5, fontFamily: 'monospace')),
+            style: TextStyle(color: AppColors.textPrimary, fontSize: 12.5, height: 1.5, fontFamily: 'monospace')),
       );
 }
 
@@ -2455,7 +2481,12 @@ class _Result extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.background,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: bad ? AppColors.danger : good ? AppColors.success : AppColors.border),
+        border: Border.all(
+            color: bad
+                ? AppColors.danger
+                : good
+                    ? AppColors.success
+                    : AppColors.border),
       ),
       child: SelectableText(text, style: TextStyle(color: AppColors.textPrimary, height: 1.4)),
     );

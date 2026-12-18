@@ -60,6 +60,9 @@ class KitchenSlip {
 }
 
 /// Сколько штук счёта ещё не ушло бегунком.
+/// Штук, которые ждут кнопки «На кухню» (режим «только по кнопке»).
+int kitchenDraftCount(SessionModel s) => s.orderItems.fold(0, (a, i) => a + (i.menuItemId.isEmpty ? 0 : i.draft));
+
 int kitchenUnsentCount(SessionModel s) => s.orderItems.fold(0, (a, i) => a + (i.menuItemId.isEmpty ? 0 : i.unsent));
 
 /// Бегунки по счёту [s]: новые штуки, по листку на цех — кухня, бар,
