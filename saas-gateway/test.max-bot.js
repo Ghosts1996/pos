@@ -159,6 +159,8 @@ const lastText = (q) => { const l = sentTo(q); return l.length ? String(l[l.leng
   const reply = keyboardOf({ keyboard: [[{ text: "💰 Выручка" }]], resize_keyboard: true });
   assert.deepStrictEqual(reply[0].payload.buttons, [[{ type: "message", text: "💰 Выручка" }]], "кнопки внизу Telegram — кнопки «отправить текст»");
   assert.deepStrictEqual(keyboardOf({ remove_keyboard: true }), [], "убрать клавиатуру");
+  const colored = keyboardOf({ inline_keyboard: [[{ text: "Да", callback_data: "x", style: "success" }, { text: "Нет", callback_data: "y", style: "danger" }, { text: "Ок", callback_data: "z" }]] });
+  assert.deepStrictEqual(colored[0].payload.buttons[0].map((b) => b.intent), ["positive", "negative", undefined], "цвет кнопки → intent MAX");
   assert.deepStrictEqual(keyboardOf({ inline_keyboard: [] }), []);
   assert.strictEqual(keyboardOf(undefined), undefined);
   // События MAX → вид Telegram.

@@ -42,7 +42,11 @@ function keyboardOf(markup) {
     rows = markup.inline_keyboard.map((row) => (row || []).map((b) => {
       if (!b || !b.text) return null;
       if (b.url) return { type: "link", text: String(b.text).slice(0, 128), url: String(b.url) };
-      if (b.callback_data != null) return { type: "callback", text: String(b.text).slice(0, 128), payload: String(b.callback_data) };
+      // Цвет кнопки Telegram (style) → intent MAX: зелёная/синяя — positive, красная — negative.
+      const intent = b.style === "danger" ? "negative" : b.style === "success" || b.style === "primary" ? "positive" : "";
+      if (b.callback_data != null) {
+        return { type: "callback", text: String(b.text).slice(0, 128), payload: String(b.callback_data), ...(intent ? { intent } : {}) };
+      }
       return null;
     }).filter(Boolean));
   } else if (Array.isArray(markup.keyboard)) {
