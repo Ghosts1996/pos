@@ -100,6 +100,17 @@ const server = require("./server.js");
   assert.strictEqual(glossary.exact("os", "Гренки в ассортименте"), "Алыхуызон сурхгонд дзул");
   assert.strictEqual(glossary.exact("os", "Борщ 300 г"), null);
   assert.ok(/U\+00C6/.test(glossary.promptHint("os")) && /₽/.test(glossary.promptHint("os"))); n++;
+  // большой словарь HoReCa владельца: рюмка, бутылка — без ИИ; остальное — в подсказке
+  assert.strictEqual(glossary.exact("os", "Рюмка"), "Агуывзæ");
+  assert.strictEqual(glossary.exact("os", "Бутылка"), "Авг");
+  assert.strictEqual(glossary.exact("os", "Лёгкое"), "Рухс нозт");
+  {
+    const h = glossary.promptHint("os");
+    assert.ok(glossary.GUIDE.length >= 200);
+    for (const w of ["фысы фыд", "хъæдындзæй", "цыхтимæ", "уазал æнцон хæринæгтæ", "untranslated"]) assert.ok(h.includes(w), w);
+    assert.ok(!/цæхæраджынтæ|цыхтджын/.test(h.split("More menu words")[1] || ""), "спорные строки не попали");
+  }
+  n++;
 
   // Правила базы: словари переводов клиентам закрыты (их пишет только сервер).
   const rules = fs.readFileSync(path.join(__dirname, "..", "saas", "firestore.rules"), "utf8");
