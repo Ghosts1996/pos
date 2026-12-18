@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'app_scope.dart';
+import '../utils/kitchen_mode.dart';
+export '../utils/kitchen_mode.dart';
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -969,6 +971,7 @@ void _applyPrintFlags(Map<String, dynamic> data) {
   printHookahSeparately = data['printSplitHookah'] as bool? ?? true;
   printKitchenTickets = data['printKitchenTickets'] as bool? ?? false;
   printKitchenAuto = data['printKitchenAuto'] as bool? ?? false;
+  kitchenByButton = kSaasMode && (data['kitchenByButton'] as bool? ?? false);
   kitchenPrinterIp = (data['kitchenPrinterIp'] as String? ?? '').trim();
   barPrinterIp = (data['barPrinterIp'] as String? ?? '').trim();
   hookahPrinterIp = (data['hookahPrinterIp'] as String? ?? '').trim();

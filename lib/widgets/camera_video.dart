@@ -254,16 +254,16 @@ class _CameraVideoState extends State<CameraVideo> {
     // Камера не видна отсюда (другая сеть) — через кассу заведения:
     // VLC играет поток с этой кассы, касса берёт его у кассы в заведении.
     final u = Uri.tryParse(first);
-    if (u != null && isLanCameraHost(u.host) &&
-        !await CamRelay.canReach(u.host, u.hasPort ? u.port : 554)) {
+    if (u != null && isLanCameraHost(u.host) && !await CamRelay.canReach(u.host, u.hasPort ? u.port : 554)) {
       final m = ScaffoldMessenger.maybeOf(context);
       m?.showSnackBar(const SnackBar(content: Text('Соединяемся с камерой через кассу заведения…')));
       try {
         url = await CamRelay.instance.tunnel(first);
-        if (Uri.parse(url).userInfo.isEmpty) url = await CameraSecrets.authorize(first).then((a) {
-          final au = Uri.parse(a);
-          return au.userInfo.isEmpty ? url : Uri.parse(url).replace(userInfo: au.userInfo).toString();
-        });
+        if (Uri.parse(url).userInfo.isEmpty)
+          url = await CameraSecrets.authorize(first).then((a) {
+            final au = Uri.parse(a);
+            return au.userInfo.isEmpty ? url : Uri.parse(url).replace(userInfo: au.userInfo).toString();
+          });
       } catch (e) {
         m?.showSnackBar(SnackBar(content: Text(e is String ? e : 'Не удалось соединиться с кассой заведения')));
         return;
@@ -282,7 +282,8 @@ class _CameraVideoState extends State<CameraVideo> {
       final app = cameraOfficialApp(widget.vendor);
       return _note(Icons.ondemand_video_outlined, 'На этом устройстве видео камеры открывается в VLC',
           action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
-            FilledButton.icon(onPressed: _openVlc, icon: const Icon(Icons.play_arrow), label: const Text('Открыть в VLC')),
+            FilledButton.icon(
+                onPressed: _openVlc, icon: const Icon(Icons.play_arrow), label: const Text('Открыть в VLC')),
             if (app != null && !kIsWeb && Platform.isAndroid)
               OutlinedButton(onPressed: () => openCameraApp(app), child: Text('Приложение ${app.name}')),
           ]));
@@ -291,7 +292,8 @@ class _CameraVideoState extends State<CameraVideo> {
       return _note(Icons.portable_wifi_off, _error!,
           action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
             OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
               onPressed: _start,
               icon: const Icon(Icons.refresh),
               label: const Text('Повторить'),
@@ -304,7 +306,8 @@ class _CameraVideoState extends State<CameraVideo> {
                 label: Text('Открыть в приложении ${cameraOfficialApp(widget.vendor)!.name}'),
               )
             else
-              TextButton(onPressed: _openVlc, child: const Text('Открыть в VLC', style: TextStyle(color: Colors.white70))),
+              TextButton(
+                  onPressed: _openVlc, child: const Text('Открыть в VLC', style: TextStyle(color: Colors.white70))),
           ]));
     }
     if (_playing != null) {
@@ -319,7 +322,8 @@ class _CameraVideoState extends State<CameraVideo> {
     if (!widget.active) return _note(Icons.pause_circle_outline, 'Пауза');
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white70)),
+        const SizedBox(
+            width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white70)),
         const SizedBox(height: 10),
         Text(_status ?? 'Подключаемся к камере…',
             textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 13)),
@@ -327,15 +331,24 @@ class _CameraVideoState extends State<CameraVideo> {
     );
   }
 
-  Widget _note(IconData icon, String text, {Widget? action}) => Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(14),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, color: Colors.white70, size: 30),
-            const SizedBox(height: 8),
-            Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.35)),
-            if (action != null) ...[const SizedBox(height: 10), action],
-          ]),
+  // Текст листается под шапкой камеры (название, «на весь экран»), а не по
+  // ней: верх отдан шапке, листается только своя область.
+  Widget _note(IconData icon, String text, {Widget? action}) => Padding(
+        padding: const EdgeInsets.only(top: 44),
+        child: ClipRect(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, color: Colors.white70, size: 30),
+                const SizedBox(height: 8),
+                Text(text,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.35)),
+                if (action != null) ...[const SizedBox(height: 10), action],
+              ]),
+            ),
+          ),
         ),
       );
 

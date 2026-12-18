@@ -17,6 +17,9 @@
 const WORDS = {
   // напитки
   "пиво": "бæгæны",
+  // сметана — «сæр» (Абаев: «сæр» — сливки, сметана); webtran даёт «æхсыры æртæхтæ» («капли молока») — отброшено фильтром
+  "сметана": "сæр",
+  "со сметаной": "сæримæ",
   "темное пиво": "сау бæгæны",
   "пиво темное": "сау бæгæны",
   "светлое пиво": "рухс бæгæны",
@@ -257,6 +260,42 @@ function exact(lang, src) {
   return capFirst(src, head) + " " + tail;
 }
 
+
+// Международные слова, которые осетины пишут так же (не «недопереведённые»).
+const LOANS = new Set(("сидр коктейль коктейли лимонад пицца бургер кетчуп фильтр мохито капучино латте раф эспрессо американо "
+  + "апероль негрони каберне шардоне мерло совиньон рислинг просекко шампанское виски ром джин текила ликер вермут бренди коньяк "
+  + "меню чай кофе какао смузи фреш сок соус салат суп стейк ролл роллы суши сет сеты паста пицца пиццы карбонара болоньезе "
+  + "цезарь том ям рамен гедза баоцзы пуэр улун матча чизкейк тирамису маффин круассан вафли панкейк панкейки попкорн "
+  + "манго маракуйя ананас банан киви авокадо халапеньо барбекю бекон моцарелла пармезан чеддер филадельфия рибай "
+  + "фондан брауни макарон десерт кальцоне лаваш шаурма донер хот-дог картофель фри наггетсы снэк снэки чипсы "
+  + "сервис депозит профиль телефон курьер бонус бонусы бронь официант бармен хостес сертификат алмаз").split(/\s+/));
+
+const WORD_RE = /[А-Яа-яЁёÆæ-]+/g;
+
+/**
+ * Русские слова, которые ИИ оставил без перевода: слово есть и в исходной
+ * строке, и в переводе, нет «æ», это не международное слово и не марка.
+ */
+function leftovers(lang, src, out) {
+  if (lang !== "os") return [];
+  const from = new Set((String(src).match(WORD_RE) || []).map((w) => norm(w)));
+  const res = [];
+  for (const w0 of String(out || "").match(WORD_RE) || []) {
+    const w = norm(w0);
+    if (w.length < 4 || /æ/.test(w) || LOANS.has(w) || !from.has(w)) continue;
+    if (Object.values(WORDS).some((v) => norm(v).split(" ").includes(w))) continue; // слово и по-осетински такое же
+    if (!res.includes(w)) res.push(w);
+  }
+  return res;
+}
+
+/** Подсказка второго прохода: какие слова остались русскими. */
+function leftoverHint(words) {
+  return " SECOND PASS (filter): in the previous translation these Russian words were left untranslated: " + words.join(", ")
+    + ". Translate them into real Iron Ossetian by meaning (check case endings and the letter Æ æ). If Ossetians really use the word as a loan, "
+    + "write it in Ossetian form with Ossetian endings. Do not leave Russian words.";
+}
+
 /** Подсказка ИИ: правила и словарь. Пусто — для других языков. */
 function promptHint(lang) {
   if (lang !== "os") return "";
@@ -282,4 +321,4 @@ function promptHint(lang) {
     + "Leave no Russian word untranslated: if there is no exact Ossetian word, use the closest real Ossetian word or a short Ossetian description; only international food and drink terms may stay as they are.";
 }
 
-module.exports = { WORDS, GUIDE, exact, promptHint, norm };
+module.exports = { WORDS, GUIDE, LOANS, exact, promptHint, leftovers, leftoverHint, norm };

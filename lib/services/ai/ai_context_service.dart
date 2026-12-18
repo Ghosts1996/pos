@@ -244,8 +244,8 @@ class AiContextService {
       final low = i.minQuantity > 0 && i.quantity <= i.minQuantity;
       if (onlyProblems && !low) continue;
       buf.writeln(
-        '- ${i.name}: ${i.quantity.toStringAsFixed(1)} ${i.unit.name}'
-        '${i.minQuantity > 0 ? ' (мин. ${i.minQuantity.toStringAsFixed(1)})' : ''}'
+        '- ${i.name}: ${i.unit.formatWithLabel(i.quantity)}'
+        '${i.minQuantity > 0 ? ' (мин. ${i.unit.formatWithLabel(i.minQuantity)})' : ''}'
         '${low ? ' ← НИЖЕ МИНИМУМА' : ''}',
       );
     }

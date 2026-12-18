@@ -13,8 +13,8 @@ import '../theme/app_colors.dart';
 class CamRelayHoldCard extends StatefulWidget {
   const CamRelayHoldCard({super.key});
 
-  static bool Function() supported =
-      () => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows);
+  static bool Function() supported = () =>
+      !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows);
   static bool get _android => defaultTargetPlatform == TargetPlatform.android;
 
   @override
@@ -36,11 +36,12 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
     final on = await CamRelay.holdOn();
     final r = CamRelayHoldCard._android ? await BackgroundReliability.isRestricted() : false;
     final list = await CamRelay.relays();
-    if (mounted) setState(() {
-      _on = on;
-      _restricted = r;
-      _relays = list;
-    });
+    if (mounted)
+      setState(() {
+        _on = on;
+        _restricted = r;
+        _relays = list;
+      });
   }
 
   Future<void> _set(bool v) async {
@@ -56,7 +57,7 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
   }
 
   static String _ago(DateTime at) {
-    final m = DateTime.now().difference(at).inMinutes;
+    final m = DateTime.fromMillisecondsSinceEpoch(CamRelay.nowMs()).difference(at).inMinutes;
     if (m < 3) return 'на связи';
     if (m < 60) return '$m мин назад';
     final h = m ~/ 60;
@@ -88,15 +89,21 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Устройства заведения', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppColors.textMuted)),
+                Text('Устройства заведения',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppColors.textMuted)),
                 for (final r in _relays.take(6))
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Row(children: [
-                      Icon(Icons.circle, size: 9, color: DateTime.now().difference(r.at).inMinutes < 3 ? AppColors.success : AppColors.textMuted),
+                      Icon(Icons.circle,
+                          size: 9,
+                          color: DateTime.fromMillisecondsSinceEpoch(CamRelay.nowMs()).difference(r.at).inMinutes < 3
+                              ? AppColors.success
+                              : AppColors.textMuted),
                       const SizedBox(width: 8),
                       Expanded(
-                          child: Text('${r.device}${r.hold ? ' · передаёт' : ' · запасное'}', style: muted, maxLines: 2, overflow: TextOverflow.ellipsis)),
+                          child: Text('${r.device}${r.hold ? ' · передаёт' : ' · запасное'}',
+                              style: muted, maxLines: 2, overflow: TextOverflow.ellipsis)),
                       Text(_ago(r.at), style: muted),
                     ]),
                   ),

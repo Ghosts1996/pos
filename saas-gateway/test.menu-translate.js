@@ -3,6 +3,7 @@
 // строки, один запрос к ИИ на всех гостей сразу, ИИ выключен — «недоступно».
 const fs = require("fs");
 const os = require("os");
+process.env.OS_UNKNOWN_FILE = process.env.OS_UNKNOWN_FILE || require("path").join(os.tmpdir(), `os-unknown-${process.pid}.json`);
 const path = require("path");
 const assert = require("assert");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "menu-tr-"));
@@ -89,6 +90,21 @@ const server = require("./server.js");
   assert.strictEqual(ros.map["Пирог с сыром"], "Уæлибах");
   assert.ok(!osAsked.includes("Тёмное пиво") && osAsked.includes("Борщ"));
   assert.ok(/темное пиво = сау бæгæны/.test(osSystem) && /BEFORE the noun/.test(osSystem));
+  // Второй уровень: ИИ оставил «Сырники» по-русски — второй проход со списком слов; не вышло — слово в список для словаря.
+  await t.collection("menuItems").doc("b4").set({ name: "Сырники", categoryId: "c2", price: 300 });
+  await t.collection("menuItems").doc("b5").set({ name: "Кулебяка", categoryId: "c2", price: 300 });
+  const second = [];
+  const fakeOs2 = async (vendor, { system, content }) => {
+    const arr = JSON.parse(content);
+    if (/SECOND PASS/.test(system)) { second.push(...arr); return JSON.stringify(arr.map((x) => (x === "Сырники" ? "Цыхтын лæгъзтæ" : x))); }
+    return JSON.stringify(arr.map((x) => (x === "Борщ" ? "Борщ" : x)));
+  };
+  const ros2 = await server.translateMenu("tr1", "os", { complete: fakeOs2, vendorOf });
+  assert.strictEqual(ros2.map["Сырники"], "Цыхтын лæгъзтæ");
+  assert.ok(second.includes("Сырники") && second.includes("Кулебяка"));
+  const unknown = JSON.parse(fs.readFileSync(process.env.OS_UNKNOWN_FILE, "utf8"));
+  assert.ok(unknown["кулебяка"] >= 1 && !unknown["сырники"]);
+  n++;
   const glossary = require("./menu-glossary");
   assert.strictEqual(glossary.exact("en", "Пиво"), null);
   assert.strictEqual(glossary.promptHint("en"), "");
@@ -109,6 +125,18 @@ const server = require("./server.js");
     assert.ok(glossary.GUIDE.length >= 200);
     for (const w of ["фысы фыд", "хъæдындзæй", "цыхтимæ", "уазал æнцон хæринæгтæ", "untranslated"]) assert.ok(h.includes(w), w);
     assert.ok(!/цæхæраджынтæ|цыхтджын/.test(h.split("More menu words")[1] || ""), "спорные строки не попали");
+  }
+  n++;
+
+  // Второй уровень: русские слова, оставленные ИИ, находятся; международные и осетинские — нет.
+  {
+    const g = require("./menu-glossary");
+    assert.deepStrictEqual(g.leftovers("os", "Сырники со сметаной", "Сырники сметанæимæ"), ["сырники"]);
+    assert.deepStrictEqual(g.leftovers("os", "Бургер с говядиной", "Бургер стуры фыдимæ"), []);
+    assert.deepStrictEqual(g.leftovers("os", "Пиво темное", "Сау бæгæны"), []);
+    assert.deepStrictEqual(g.leftovers("en", "Сырники", "Сырники"), []);
+    assert.ok(g.leftoverHint(["сырники"]).includes("сырники"));
+    assert.strictEqual(g.exact("os", "Сметана"), "Сæр");
   }
   n++;
 

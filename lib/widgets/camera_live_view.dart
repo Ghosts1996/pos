@@ -28,7 +28,8 @@ Stream<Uint8List> defaultCameraFrames(String url, String kind) {
   Timer? poll;
   // Логин и пароль камеры — только из памяти этого устройства (SaaS).
   Map<String, String>? cred;
-  Future<Map<String, String>?> creds() async => cred ??= kSaasMode ? (await CameraSecrets.of(url) ?? const {}) : const {};
+  Future<Map<String, String>?> creds() async =>
+      cred ??= kSaasMode ? (await CameraSecrets.of(url) ?? const {}) : const {};
   Future<http.StreamedResponse> get() async {
     final c = await creds();
     return cameraAuthSend(client, Uri.parse(url), user: c?['user'] ?? '', password: c?['password'] ?? '');
@@ -107,7 +108,8 @@ class CameraLiveView extends StatefulWidget {
   final VoidCallback? onFullscreen;
   final Widget? overlay;
 
-  const CameraLiveView({super.key, required this.camera, this.active = true, this.compact = false, this.onFullscreen, this.overlay});
+  const CameraLiveView(
+      {super.key, required this.camera, this.active = true, this.compact = false, this.onFullscreen, this.overlay});
 
   static CameraFrameSource frames = defaultCameraFrames;
 
@@ -195,7 +197,8 @@ class _CameraLiveViewState extends State<CameraLiveView> {
     final ok = await launchUrl(Uri.parse(widget.camera.liveUrl), mode: LaunchMode.inAppBrowserView)
         .catchError((Object _) => false);
     if (!ok) {
-      await launchUrl(Uri.parse(widget.camera.liveUrl), mode: LaunchMode.externalApplication).catchError((Object _) => false);
+      await launchUrl(Uri.parse(widget.camera.liveUrl), mode: LaunchMode.externalApplication)
+          .catchError((Object _) => false);
     }
   }
 
@@ -224,7 +227,8 @@ class _CameraLiveViewState extends State<CameraLiveView> {
         icon: Icons.live_tv_outlined,
         text: cam.liveKind == 'hls' ? 'Трансляция идёт в плеере облака' : 'Плеер облака',
         hint: 'Видео — прямо из облака заведения, без серверов ZalPOS',
-        action: FilledButton.icon(onPressed: _openCloud, icon: const Icon(Icons.play_arrow), label: const Text('Смотреть')),
+        action:
+            FilledButton.icon(onPressed: _openCloud, icon: const Icon(Icons.play_arrow), label: const Text('Смотреть')),
       );
     } else if (_error != null) {
       body = _Message(
@@ -239,12 +243,17 @@ class _CameraLiveViewState extends State<CameraLiveView> {
         ),
       );
     } else if (!widget.active && _frame == null) {
-      body = const _Message(icon: Icons.pause_circle_outline, text: 'Пауза', hint: 'Просмотр продолжится, когда вернётесь');
+      body = const _Message(
+          icon: Icons.pause_circle_outline, text: 'Пауза', hint: 'Просмотр продолжится, когда вернётесь');
     } else if (_frame == null) {
       body = const _Skeleton();
     } else {
       live = widget.active;
-      body = Image.memory(_frame!, gaplessPlayback: true, fit: BoxFit.contain, width: double.infinity, height: double.infinity,
+      body = Image.memory(_frame!,
+          gaplessPlayback: true,
+          fit: BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
           errorBuilder: (_, __, ___) => const _Message(icon: Icons.broken_image_outlined, text: 'Кадр не прочитался'));
     }
     return ClipRRect(
@@ -259,15 +268,27 @@ class _CameraLiveViewState extends State<CameraLiveView> {
             right: 56,
             child: Row(children: [
               if (live)
-                Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: _LivePill(short: widget.compact)))
+                Flexible(
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: _LivePill(short: widget.compact)))
               else if (!_video && _native && cam.hasLive && _error == null)
-                Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: _WaitPill(short: widget.compact))),
+                Flexible(
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: _WaitPill(short: widget.compact))),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(cam.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600, shadows: [Shadow(blurRadius: 4)])),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        shadows: [Shadow(blurRadius: 4)])),
               ),
             ]),
           ),
@@ -296,7 +317,8 @@ class _LivePill extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(color: const Color(0xFFB3261E), borderRadius: BorderRadius.circular(20)),
-        child: Text(short ? 'LIVE' : 'LIVE • В эфире', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .3)),
+        child: Text(short ? 'LIVE' : 'LIVE • В эфире',
+            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .3)),
       );
 }
 
@@ -319,20 +341,28 @@ class _Message extends StatelessWidget {
   const _Message({required this.icon, required this.text, this.hint = '', this.action});
 
   @override
-  Widget build(BuildContext context) => Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 40, 16, 16),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, color: AppColors.brass, size: 30),
-            const SizedBox(height: 8),
-            Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-            if (hint.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(hint, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.3)),
-            ],
-            if (action != null) ...[const SizedBox(height: 10), action!],
-          ]),
-        ),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 44),
+        child: ClipRect(
+            child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, color: AppColors.brass, size: 30),
+              const SizedBox(height: 8),
+              Text(text,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+              if (hint.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(hint,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.3)),
+              ],
+              if (action != null) ...[const SizedBox(height: 10), action!],
+            ]),
+          ),
+        )),
       );
 }
 
@@ -344,7 +374,8 @@ class _Skeleton extends StatefulWidget {
 }
 
 class _SkeletonState extends State<_Skeleton> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))
+    ..repeat();
 
   @override
   void dispose() {

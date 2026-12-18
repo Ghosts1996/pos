@@ -3032,7 +3032,8 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
           if (!it || !it.menuItemId || it.menuItemId === "timecafe" || pricing.isFeeLine(it)) continue;
           const mods = Array.isArray(it.mods) ? it.mods : [];
           const key = mods.length ? `${it.menuItemId}|${mods.join("|")}` : it.menuItemId;
-          const qty = Number(it.qty) || 0;
+          // Штуки, которые ждут кнопки «На кухню» (draft), цех ещё не видит.
+          const qty = Math.max(0, (Number(it.qty) || 0) - (Number(it.draft) || 0));
           next.set(key, (next.get(key) || 0) + qty);
           const more = (next.get(key) || 0) - (prev.get(key) || 0);
           if (more <= 0 || !live) continue;

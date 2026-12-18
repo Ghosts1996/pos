@@ -1783,6 +1783,12 @@ Z.kitchenVoice = () => X.scr('Кухня', `${X.card(`<b>Стол 5</b> <span cl
   ${btn('Микрофон', { kind: 'ghost', tap: 'mic', style: 'width:100%' })}
   <div class="gx-hide" data-mark="mic" style="font-size:13px;margin-top:8px">«Стол пять готово» — ${N.ok('Стол 5: готово, официант получил сигнал')}</div>`);
 
+// Касса: бон на кухню только по кнопке официанта.
+Z.kitchenButton = () => X.scr('Стол 7', `${X.card(`<b style="font-size:13.5px"><span class="gx-show" data-mark="send">Новое в заказе · 3 шт.</span><span class="gx-alt" data-mark="send">Отправлено на кухню и бар: 3 шт.</span></b><div class="gx-mu" style="font-size:12px"><span class="gx-show" data-mark="send">кухня и бар ещё не видят — проверьте и отправьте</span><span class="gx-alt" data-mark="send">бегунки напечатаны в цехах</span></div>`)}
+  ${X.line('Цезарь с курицей', '590 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px"><span class="gx-show" data-mark="send">не отправлено на кухню</span><span class="gx-alt" data-mark="send">готовится</span></div>
+  ${X.line('Лимонад облепиховый × 2', '640 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px"><span class="gx-show" data-mark="send">не отправлено на кухню</span><span class="gx-alt" data-mark="send">готовится</span></div>`,
+  { bottom: btn('На кухню', { tap: 'send', style: 'width:100%' }) });
+
 // Кабинет: партии и FIFO.
 Z.fifo = () => web('Склад', `<h3>Партии и FIFO</h3><div class="gx-cols wide2">${[['Остаток по FIFO', '214 380 ₽'], ['По средней цене', '209 950 ₽'], ['Себестоимость продаж · 30 дн.', '386 120 ₽'], ['Срок годности ≤ 48 ч', '2 партии']].map(([t, v]) =>
   `<div class="gx-web-card" style="padding:10px 12px;margin:0"><div class="gx-mu" style="font-size:12px">${t}</div><b style="font-size:20px">${v}</b></div>`).join('')}</div>
@@ -1836,6 +1842,12 @@ Z.noAi = () => web('Склад', `<h3>Приход по накладной</h3>$
   <div style="margin-top:6px">${wBtn('Провести приход', { tap: 'post' })}<span class="gx-hide" data-mark="post" style="margin-left:10px;font-size:13px">${N.ok('Остатки обновлены')}</span></div>`)}`, {});
 
 export const SCENES = {
+  'kitchen-button': {
+    label: 'Бон на кухню по кнопке',
+    frames: [
+      { screen: Z.kitchenButton(), cap: 'Позиции добавлены, но кухня их ещё не видит. Официант проверяет заказ и нажимает «На кухню» — бегунки печатаются.', acts: [{ wait: 1100 }, { tap: 'send', mark: 'send' }, { wait: 1500 }] },
+    ],
+  },
   courses: {
     label: 'Курсы подачи и голос на кухне',
     frames: [
