@@ -11554,7 +11554,7 @@ partners.setDealers(dealers);
 // только чтение (меню, стоп-лист, чеки, Z-отчёты, склад) без ПДн.
 const openApi = createOpenApi({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, writeAuditLog, clientIp,
-  ledgerReport: (tid, from, to) => ledger.report(tid, from, to),
+  ledgerReport: (tid, from, to, opts) => ledger.report(tid, from, to, opts),
 });
 
 // Вебхуки заведения: события (чек закрыт, смена, бронь, доставка, стоп-лист,

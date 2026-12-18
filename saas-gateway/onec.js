@@ -234,7 +234,8 @@ function createOnec(deps) {
     const from = midnightIn(tz, day);
     const to = midnightIn(tz, addDays(day, 1));
     if (!Number.isFinite(from) || !Number.isFinite(to)) throw new HttpError(400, "Нет такого дня");
-    const data = await accountingJson(db, admin, tid, from, to, tz);
+    // Основа учёта: «fiscal» — в 1С только чеки, пробитые на кассе (как в ОФД).
+    const data = await accountingJson(db, admin, tid, from, to, tz, cfg.basis === "fiscal" ? "fiscal" : "all");
     const lines = data.retail;
     const ref = stateRef(tid);
     const st = (await ref.get()).data() || {};
@@ -325,6 +326,7 @@ function createOnec(deps) {
     return {
       connected: true, url: d.url, login: d.login || "", orgId: d.orgId || "", orgName: d.orgName || "", storeId: d.storeId || "", storeName: d.storeName || "",
       orgs: d.orgs || [], stores: d.stores || [], auto: d.auto === true, post: d.post === true, createItems: d.createItems !== false,
+      basis: d.basis === "fiscal" ? "fiscal" : "all",
       vat: (d.schema && d.schema.vat) || "", services: !!(d.schema && d.schema.serviceFields && d.schema.serviceFields.length),
       lastError: st.lastError || "", lastAt: st.lastAt || 0, days,
     };
@@ -354,6 +356,7 @@ function createOnec(deps) {
         url: root.href, login, passwordEnc: password ? encrypt(password) : "", schema, orgs: orgs.slice(0, 100), stores: stores.slice(0, 100),
         orgId: org ? org.id : "", orgName: org ? org.name : "", storeId: store ? store.id : "", storeName: store ? store.name : "",
         auto: old ? old.auto === true : false, post: old ? old.post === true : false, createItems: old ? old.createItems !== false : true,
+        basis: old && old.basis === "fiscal" ? "fiscal" : "all",
         connectedAt: now(), connectedBy: decoded.uid,
       });
     } else if (action === "settings") {
@@ -366,6 +369,7 @@ function createOnec(deps) {
       await settingsRef(tid).set({
         orgId: org ? org.id : "", orgName: org ? org.name : "", storeId: store ? store.id : "", storeName: store ? store.name : "",
         auto: s.auto === true, post: s.post === true, createItems: s.createItems !== false,
+        basis: s.basis === "fiscal" ? "fiscal" : "all",
       }, { merge: true });
     } else if (action === "send") {
       const day = String(body.day || "");

@@ -131,6 +131,11 @@ const call = async (uid, body) => {
   r = await call("owner", { action: "settings", settings: { orgId: base.orgs[1].Ref_Key, storeId: base.stores[0].Ref_Key, auto: true } });
   assert.equal(r.body.orgName, "ООО Ромашка");
   assert.equal(r.body.auto, true);
+  assert.equal(r.body.basis, "all", "по умолчанию — все чеки");
+  r = await call("owner", { action: "settings", settings: { orgId: base.orgs[1].Ref_Key, storeId: base.stores[0].Ref_Key, auto: true, basis: "fiscal" } });
+  assert.equal(r.body.basis, "fiscal");
+  r = await call("owner", { action: "settings", settings: { orgId: base.orgs[1].Ref_Key, storeId: base.stores[0].Ref_Key, auto: true } });
+  assert.equal(r.body.basis, "all");
 
   // Продажи 3 декабря (по Москве).
   await t.set({ name: "Колибри", status: "active" });

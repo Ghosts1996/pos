@@ -19,7 +19,7 @@ import {
   collection, query, where, orderBy, limit, Timestamp, deleteField, writeBatch, increment,
 } from './zal-db.js';
 import { savingsEstimate } from './savings.js';
-import { buildAccountingSheets, buildXlsx } from './accounting-export.js';
+import { buildAccountingSheets, buildXlsx, unfiscalized } from './accounting-export.js';
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
@@ -8973,6 +8973,7 @@ function watchDashboardData(tenantId) {
           <span class="small muted">Один файл Excel за месяц: чеки и виды оплаты, продажи по позициям, возвраты, приходы по накладным,
           смены сотрудников, премии и штрафы. Отдельные листы «1С — …»: продажи по дням со ставкой НДС, оплаты по дням
           и номенклатура — в виде таблиц «Отчёта о розничных продажах» для загрузки в 1С.</span></div>
+        ${accBasisPickHtml('f-acc-basis', 'all')}
         <div class="row acc-export-row">
           <select id="f-acc-month" aria-label="Месяц выгрузки">${accMonthOptions()}</select>
           <button type="button" class="btn btn-primary" id="f-acc-export" style="width:auto">Скачать Excel</button>
@@ -13377,6 +13378,22 @@ function bindMenuAbc(tenantId, draw) {
   };
 }
 
+// ---------- Основа учёта: все чеки (общая бухгалтерия) или только пробитые на кассе (54-ФЗ).
+// Одна и та же для Excel, письма бухгалтеру, 1С по сети и «Бухгалтерии» (accounting-export.js: applyBasis).
+function accBasisPickHtml(name, cur) {
+  const v = cur === 'fiscal' ? 'fiscal' : 'all';
+  const item = (val, title, sub) => `<label class="acc-basis-opt${v === val ? ' on' : ''}"><input type="radio" name="${name}" value="${val}"${v === val ? ' checked' : ''}>
+    <span><b>${title}</b><br><span class="small muted">${sub}</span></span></label>`;
+  return `<div class="acc-basis" role="radiogroup" aria-label="Какие чеки учитывать">
+    ${item('all', 'Общая — все чеки', 'Вся выручка заведения: для владельца и управленческого учёта.')}
+    ${item('fiscal', 'Только кассовые чеки (54-ФЗ)', 'Чеки, пробитые на кассе, и возвраты по ним — сходится с ОФД и налоговой.')}
+  </div>`;
+}
+function accBasisOf(name) {
+  const el = document.querySelector(`input[name="${name}"]:checked`);
+  return el && el.value === 'fiscal' ? 'fiscal' : 'all';
+}
+
 // ---------- «Для бухгалтера» → сама на почту и 1С по адресу (saas-gateway/accounting-mail.js)
 const accMailCache = new Map(); // tenantId → настройки | { error } | null
 const ACC_PERIODS = [['day', 'каждый день — за вчера'], ['week', 'каждый понедельник — за прошлую неделю'], ['month', '1-го числа — за прошлый месяц']];
@@ -13393,6 +13410,7 @@ function accMailHtml(tenantId) {
       <input id="f-accmail-email" type="email" inputmode="email" autocomplete="off" placeholder="buh@example.ru" value="${esc(st.email || '')}" aria-label="Почта бухгалтера">
       <select id="f-accmail-period" aria-label="Как часто">${ACC_PERIODS.map(([v, t]) => `<option value="${v}" ${st.period === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
     </div>
+    ${accBasisPickHtml('f-accmail-basis', st.basis)}
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
       <button class="btn btn-ghost" id="f-accmail-save" style="width:auto">Сохранить</button>
       <button class="btn btn-ghost" id="f-accmail-send" style="width:auto" ${st.email ? '' : 'disabled'}>Отправить сейчас</button>
@@ -13452,6 +13470,7 @@ function onecBoxHtml(tenantId) {
       <label class="small">Организация<select id="f-onec-org">${d.orgId ? '' : '<option value="">— выберите —</option>'}${opt(d.orgs || [], d.orgId)}</select></label>
       <label class="small">Склад (торговая точка)<select id="f-onec-store"><option value="">— не указывать —</option>${opt(d.stores || [], d.storeId)}</select></label>
     </div>
+    ${accBasisPickHtml('f-onec-basis', d.basis)}
     <label class="accmail-on"><input type="checkbox" id="f-onec-auto"${d.auto ? ' checked' : ''}><span>Отправлять сам каждое утро — за вчера, после 7:00</span></label>
     <label class="accmail-on"><input type="checkbox" id="f-onec-items"${d.createItems ? ' checked' : ''}><span>Новые блюда создавать в 1С в папке «Из ZalPOS» <span class="small muted">(иначе такие строки не попадут в документ)</span></span></label>
     <label class="accmail-on"><input type="checkbox" id="f-onec-post"${d.post ? ' checked' : ''}><span>Сразу проводить документ <span class="small muted">(только если бухгалтер настроил счета учёта по умолчанию)</span></span></label>
@@ -13508,6 +13527,7 @@ function bindOnecBox(tenantId, redraw) {
   const settings = () => ({
     orgId: ($('f-onec-org') || {}).value || '', storeId: ($('f-onec-store') || {}).value || '',
     auto: !!($('f-onec-auto') || {}).checked, post: !!($('f-onec-post') || {}).checked, createItems: !!($('f-onec-items') || {}).checked,
+    basis: accBasisOf('f-onec-basis'),
   });
   if ($('f-onec-save')) $('f-onec-save').onclick = () => run({ action: 'settings', settings: settings() }, 'Сохранено');
   if ($('f-onec-day')) $('f-onec-day').onchange = (e) => { st.day = e.target.value; };
@@ -13546,7 +13566,7 @@ function bindAccMail(tenantId, redraw) {
     call({ action: 'get' }).then(set).catch((e) => set({ error: e.message || 'Не загрузилось' }));
     return;
   }
-  const form = () => ({ email: $('f-accmail-email').value.trim(), period: $('f-accmail-period').value, enabled: $('f-accmail-on').checked });
+  const form = () => ({ email: $('f-accmail-email').value.trim(), period: $('f-accmail-period').value, enabled: $('f-accmail-on').checked, basis: accBasisOf('f-accmail-basis') });
   const save = async (quiet) => {
     try {
       set(await call({ action: 'settings', ...form() }));
@@ -13556,6 +13576,7 @@ function bindAccMail(tenantId, redraw) {
   };
   if ($('f-accmail-save')) $('f-accmail-save').onclick = () => save(false);
   if ($('f-accmail-on')) $('f-accmail-on').onchange = () => save(true);
+  document.querySelectorAll('input[name="f-accmail-basis"]').forEach((el) => { el.onchange = () => save(true); });
   if ($('f-accmail-email')) $('f-accmail-email').oninput = () => { if ($('f-accmail-send')) $('f-accmail-send').disabled = !$('f-accmail-email').value.trim(); };
   if ($('f-accmail-send')) {
     $('f-accmail-send').onclick = async () => {
@@ -13564,8 +13585,9 @@ function bindAccMail(tenantId, redraw) {
       btn.textContent = 'Отправляю…';
       if (!(await save(true))) return;
       try {
-        const r = await call({ action: 'send', period: form().period });
-        toast(`Отправлено на ${r.to}: за ${r.label}, чеков ${r.checks}`);
+        const r = await call({ action: 'send', period: form().period, basis: form().basis });
+        toast(`Отправлено на ${r.to}: за ${r.label}, чеков ${r.checks}`
+          + (r.basis === 'fiscal' && r.unfiscal && r.unfiscal.count ? `. Не пробито на кассе: ${r.unfiscal.count} — в письмо не вошли` : ''));
       } catch (e) { set({ ...accMailCache.get(tenantId), error: e.message || String(e) }); }
       finally { const b = $('f-accmail-send'); if (b) { b.disabled = false; b.textContent = 'Отправить сейчас'; } }
     };
@@ -13599,21 +13621,29 @@ async function exportForAccountant(tenantId, venueName, tz) {
     if (menuSnap) menuSnap.docs.forEach((d) => { menu[d.id] = d.data(); });
     const rows = (snap, field) => snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => inRange(x[field]));
     const ex = loyalty && loyalty.data ? loyalty.data()?.excludeTobaccoFromPromo : undefined;
+    const basis = accBasisOf('f-acc-basis');
+    const excl = typeof ex === 'boolean' ? ex : true;
+    const allSessions = rows(sales, 'closedAt');
     const sheets = buildAccountingSheets({
-      sessions: rows(sales, 'closedAt'), refunds: rows(refunds, 'refundedAt'), movements: rows(moves, 'createdAt'),
+      sessions: allSessions, refunds: rows(refunds, 'refundedAt'), movements: rows(moves, 'createdAt'),
       shifts: rows(shifts, 'startedAt'), adjustments: rows(adj, 'at'), menu,
-    }, { tz, excludeTobacco: typeof ex === 'boolean' ? ex : true, tobaccoRe: BILL_TOBACCO_RE });
+    }, { tz, excludeTobacco: excl, tobaccoRe: BILL_TOBACCO_RE, basis });
+    const nf = basis === 'fiscal' ? unfiscalized(allSessions, excl, BILL_TOBACCO_RE) : { count: 0 };
     const blob = new Blob([buildXlsx(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${String(venueName || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — ${ym} — для бухгалтера.xlsx`;
+    a.download = `${String(venueName || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — ${ym} — для бухгалтера${basis === 'fiscal' ? ' (кассовые чеки)' : ''}.xlsx`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     const checks = sheets.find((x) => x.name === 'Чеки').rows.length - 2;
-    if (status) { status.className = 'small'; status.textContent = `Готово, чеков в файле: ${checks}. Файл — в папке «Загрузки».`; }
+    if (status) {
+      status.className = 'small';
+      status.textContent = `Готово, чеков в файле: ${checks}. Файл — в папке «Загрузки».`
+        + (nf.count ? ` Не пробито на кассе: ${nf.count} чек(ов) на ${Math.round(nf.sum).toLocaleString('ru-RU')} ₽ — в файл не вошли. По 54-ФЗ на каждую оплату нужен кассовый чек: пробейте чек коррекции.` : '');
+    }
   } catch (e) {
     if (status) { status.className = 'small error'; status.textContent = `Не удалось собрать выгрузку: ${e.message || e}`; }
   } finally {
@@ -20338,6 +20368,9 @@ function ledgerBoxHtml(tenantId, tenant) {
   const pick = `<div class="row acc-export-row led-pick">
       <label class="small">с <select id="f-led-from" aria-label="С месяца">${opt(st.from)}</select></label>
       <label class="small">по <select id="f-led-to" aria-label="По месяц">${opt(st.to)}</select></label>
+      <select id="f-led-basis" aria-label="Какие чеки учитывать">
+        <option value="all"${st.basis !== 'fiscal' ? ' selected' : ''}>Общая — все чеки</option>
+        <option value="fiscal"${st.basis === 'fiscal' ? ' selected' : ''}>Только кассовые чеки (54-ФЗ)</option></select>
       ${d && d.settings && d.settings.hasEntity2 ? `<select id="f-led-entity" aria-label="Юрлицо">
         <option value="all"${st.entity === 'all' ? ' selected' : ''}>Все юрлица</option>
         <option value="1"${st.entity === '1' ? ' selected' : ''}>${esc(d.settings.entity1 || 'Основное юрлицо')}</option>
@@ -20495,7 +20528,7 @@ function bindLedgerBox(tenantId, tenant, redraw) {
     try {
       if (extra) await callSaasGateway('ledger', { tenantId, ...extra });
       if (okText) toast(okText);
-      st.data = (await callSaasGateway('ledger', { tenantId, action: 'report', from: st.from, to: st.to, entity: st.entity, account: st.account || '' })).data;
+      st.data = (await callSaasGateway('ledger', { tenantId, action: 'report', from: st.from, to: st.to, entity: st.entity, account: st.account || '', basis: st.basis || 'all' })).data;
       return true;
     } catch (e) {
       st.error = e && e.message ? e.message : 'Не удалось посчитать';
@@ -20509,6 +20542,7 @@ function bindLedgerBox(tenantId, tenant, redraw) {
   sel('f-led-from', (v) => { st.from = v; if (st.to < v) st.to = v; });
   sel('f-led-to', (v) => { st.to = v; if (st.from > v) st.from = v; });
   sel('f-led-entity', (v) => { st.entity = v; });
+  sel('f-led-basis', (v) => { st.basis = v === 'fiscal' ? 'fiscal' : 'all'; });
   sel('f-led-acc', (v) => { st.account = v; st.jrOpen = true; });
   if ($('f-led-run')) $('f-led-run').onclick = () => { st.from = $('f-led-from').value; st.to = $('f-led-to').value; if (st.to < st.from) [st.from, st.to] = [st.to, st.from]; run(); };
   for (const [id, key] of [['f-led-jr-det', 'jrOpen'], ['f-led-add-det', 'addOpen'], ['f-led-set-det', 'setOpen']]) {
@@ -20567,7 +20601,7 @@ function bindLedgerBox(tenantId, tenant, redraw) {
     st.chain = { loading: true };
     redraw();
     try {
-      st.chain = (await callSaasGateway('ledger', { action: 'chain', chainId: tenant.chainId, from: st.from, to: st.to })).data;
+      st.chain = (await callSaasGateway('ledger', { action: 'chain', chainId: tenant.chainId, from: st.from, to: st.to, basis: st.basis || 'all' })).data;
     } catch (e) {
       st.chain = { error: e && e.message ? e.message : 'Не удалось собрать отчёт сети' };
     }
@@ -20590,7 +20624,7 @@ function bindLedgerBox(tenantId, tenant, redraw) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${String((tenant && tenant.name) || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — бухгалтерия ${d.from}_${d.to}.xlsx`;
+    a.download = `${String((tenant && tenant.name) || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — бухгалтерия${d.basis === 'fiscal' ? ' по кассовым чекам' : ''} ${d.from}_${d.to}.xlsx`;
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -40,13 +40,46 @@ export function checkTotal(s, excludeTobacco = true, tobaccoRe = BILL_TOBACCO_RE
   return r2(total - (promoBase * num(s.discountPercent)) / 100);
 }
 
+/** Чек пробит на кассе (54-ФЗ): при оплате ушёл на ККТ или в её очередь,
+ *  у доставки — автоматический чек (fiscalAuto: предоплата или полный расчёт). */
+export function isFiscalCheck(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (s.fiscalReceiptPrinted === true) return true;
+  const a = s.fiscalAuto && typeof s.fiscalAuto === 'object' ? s.fiscalAuto : null;
+  return !!(a && ['full', 'prepay'].some((k) => a[k] && typeof a[k] === 'object' && a[k].ok === true));
+}
+
+/** Основа учёта: 'all' — все чеки (общая), 'fiscal' — только пробитые на кассе. */
+export const ACC_BASES = ['all', 'fiscal'];
+export const accBasis = (v) => (v === 'fiscal' ? 'fiscal' : 'all');
+export const ACC_BASIS_LABEL = { all: 'Все чеки (общая бухгалтерия)', fiscal: 'Только чеки, пробитые на кассе (54-ФЗ)' };
+
+/** Данные выгрузки по основе учёта: в «фискальной» — только пробитые чеки и их возвраты. */
+export function applyBasis(data, basis) {
+  if (accBasis(basis) !== 'fiscal') return data;
+  return { ...data, sessions: (data.sessions || []).filter(isFiscalCheck), refunds: (data.refunds || []).filter(isFiscalCheck) };
+}
+
+/** Сколько оплаченных чеков не пробито на кассе: { count, sum }. */
+export function unfiscalized(sessions, excludeTobacco = true, tobaccoRe = BILL_TOBACCO_RE) {
+  let count = 0;
+  let sum = 0;
+  for (const s of sessions || []) {
+    if (!s || s.status !== 'closed' || s.closedWithoutPayment || s.training === true || isFiscalCheck(s)) continue;
+    count++;
+    sum += checkTotal(s, excludeTobacco, tobaccoRe);
+  }
+  return { count, sum: r2(sum) };
+}
+
 /**
  * Листы выгрузки. data: { sessions (закрытые за период), refunds (возвраты за
  * период), movements (движения склада за период), shifts (смены сотрудников),
  * adjustments (корректировки зарплаты) }. Возвращает [{ name, rows }], первая
  * строка — заголовки.
  */
-export function buildAccountingSheets(data, { tz = 'Europe/Moscow', excludeTobacco = true, tobaccoRe } = {}) {
+export function buildAccountingSheets(data, { tz = 'Europe/Moscow', excludeTobacco = true, tobaccoRe, basis = 'all' } = {}) {
+  data = applyBasis(data || {}, basis);
   const sessions = (data.sessions || []).filter((s) => s && s.status === 'closed' && !s.closedWithoutPayment && s.training !== true);
   const refunds = (data.refunds || []).filter((s) => s && s.refunded === true && !s.closedWithoutPayment && s.training !== true);
 
@@ -96,7 +129,7 @@ export function buildAccountingSheets(data, { tz = 'Europe/Moscow', excludeTobac
       r2(x.amount), String(x.comment || ''), x.cancelled === true || x.cancelledAt ? 'да' : 'нет']);
   }
 
-  const summary = [['Показатель', 'Значение'],
+  const summary = [['Показатель', 'Значение'], ['Учёт', ACC_BASIS_LABEL[accBasis(basis)]],
     ['Чеков', sessions.length], ['Выручка по чекам, ₽', r2(sumChecks)], ['Возвраты, ₽', r2(sumRefunds)],
     ['Выручка за вычетом возвратов, ₽', r2(sumChecks - sumRefunds)],
     ['Наличными, ₽', r2(sessions.reduce((a, s) => a + num(s.paymentCash), 0))],

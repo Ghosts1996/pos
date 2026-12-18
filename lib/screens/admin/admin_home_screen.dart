@@ -229,14 +229,14 @@ Widget _saasAdminBody(BuildContext context, Employee employee, Map<String, List<
   return ValueListenableBuilder<PlanCapabilities>(
     valueListenable: PlanCapabilitiesService.current,
     builder: (context, caps, _) => LayoutBuilder(builder: (context, box) {
-      final cols = box.maxWidth >= 1100 ? 3 : (box.maxWidth >= 720 ? 2 : 1);
-      const gap = 20.0;
+      // На широком мониторе страница не растягивается во всю ширину.
+      const maxW = 1240.0;
       final pad = box.maxWidth >= 720 ? 28.0 : 16.0;
-      final cardW = (box.maxWidth - pad * 2 - gap * (cols - 1)) / cols;
-      final cards = [
-        for (final e in groups.entries)
-          SizedBox(
-            width: cardW,
+      final inner = (box.maxWidth > maxW ? maxW : box.maxWidth) - pad * 2;
+      final cols = inner >= 1040 ? 3 : (inner >= 660 ? 2 : 1);
+      const gap = 20.0;
+      Widget group(MapEntry<String, List<_AdminTile>> e) => Padding(
+            padding: const EdgeInsets.only(bottom: 26),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
@@ -250,22 +250,45 @@ Widget _saasAdminBody(BuildContext context, Employee employee, Map<String, List<
                     : Navigator.of(context).push(MaterialPageRoute(builder: t.builder)),
               ),
             ]),
-          ),
-      ];
+          );
+      // Колонки «как в журнале»: группа встаёт в самую короткую колонку —
+      // под короткой карточкой не остаётся пустоты до следующего ряда (19.12.2026).
+      final columns = List.generate(cols, (_) => <Widget>[]);
+      final heights = List<double>.filled(cols, 0);
+      for (final e in groups.entries) {
+        var c = 0;
+        for (var i = 1; i < cols; i++) {
+          if (heights[i] < heights[c] - 0.5) c = i;
+        }
+        columns[c].add(group(e));
+        heights[c] += 1.6 + e.value.length;
+      }
       return ListView(
         padding: EdgeInsets.fromLTRB(pad, 4, pad, 32),
         children: [
-          Text('Управление', style: AppFonts.display(34)),
-          const SizedBox(height: 4),
-          Text('${employee.name} · администратор', style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
-          const SizedBox(height: 20),
-          StreamBuilder<bool>(
-            stream: TableKeyService.instance.reprintNeededStream(),
-            builder: (context, snap) => snap.data == true && caps.guestApp
-                ? const _ReprintBanner()
-                : const SizedBox.shrink(),
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: inner),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Управление', style: AppFonts.display(34)),
+                const SizedBox(height: 4),
+                Text('${employee.name} · администратор', style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
+                const SizedBox(height: 20),
+                StreamBuilder<bool>(
+                  stream: TableKeyService.instance.reprintNeededStream(),
+                  builder: (context, snap) => snap.data == true && caps.guestApp
+                      ? const _ReprintBanner()
+                      : const SizedBox.shrink(),
+                ),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  for (var i = 0; i < cols; i++) ...[
+                    if (i > 0) const SizedBox(width: gap),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: columns[i])),
+                  ],
+                ]),
+              ]),
+            ),
           ),
-          Wrap(spacing: gap, runSpacing: 28, children: cards),
         ],
       );
     }),
@@ -352,13 +375,16 @@ class _ReprintBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // SaaS: спокойная карточка в цвет страницы с латунной меткой, а не жёлтая
+    // полоса во всю ширину (19.12.2026, «не красиво»).
+    final tint = kSaasMode ? AppColors.brass : AppColors.warning;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: EdgeInsets.only(bottom: kSaasMode ? 24 : 16),
       child: Material(
-        color: Color.alphaBlend(AppColors.warning.withValues(alpha: 0.14), AppColors.surface),
+        color: kSaasMode ? AppColors.surface : Color.alphaBlend(AppColors.warning.withValues(alpha: 0.14), AppColors.surface),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          side: BorderSide(color: AppColors.warning.withValues(alpha: 0.45)),
+          borderRadius: BorderRadius.circular(kSaasMode ? 18 : AppRadius.md),
+          side: BorderSide(color: tint.withValues(alpha: kSaasMode ? 0.55 : 0.45), width: kSaasMode ? 0.8 : 1),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -366,7 +392,15 @@ class _ReprintBanner extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
             child: Row(children: [
-              Icon(Icons.qr_code_2, color: AppColors.warning, size: 28),
+              kSaasMode
+                  ? Container(
+                      width: 36,
+                      height: 36,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(shape: BoxShape.circle, color: tint.withValues(alpha: AppColors.isLight ? 0.10 : 0.14)),
+                      child: Icon(Icons.qr_code_2, color: tint, size: 20),
+                    )
+                  : Icon(Icons.qr_code_2, color: AppColors.warning, size: 28),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -382,7 +416,9 @@ class _ReprintBanner extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.chevron_right),
+              kSaasMode
+                  ? Text('Распечатать', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tint))
+                  : const Icon(Icons.chevron_right),
             ]),
           ),
         ),
