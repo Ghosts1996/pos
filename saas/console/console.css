@@ -1200,6 +1200,8 @@ a:hover { color: var(--primary-2); }
 .l-footer-cols a:hover { color: var(--primary); text-decoration: underline; }
 .l-footer-cols span { color: var(--muted); line-height: 1.45; }
 .l-footer-pay { margin: 0; padding-top: 16px; border-top: 1px solid var(--border); }
+/* Реквизиты ИП — мелко и приглушённо, в самом низу подвала */
+.l-footer-req { margin: 10px 0 0; font-size: 11px; line-height: 1.4; opacity: .7; overflow-wrap: anywhere; }
 .l-footer-back { color: var(--primary); font-weight: 500; text-decoration: none; white-space: nowrap; }
 .l-footer-back:hover { text-decoration: underline; }
 /* Тот же подвал под документами, статусом и FAQ. */

@@ -8,6 +8,7 @@ import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
 import '../../models/session_model.dart';
 import '../../utils/promo_policy.dart';
+import '../../utils/sale_kind.dart';
 import '../../utils/service_charge.dart';
 import '../app_scope.dart';
 import '../../data/app_db.dart';
@@ -349,13 +350,30 @@ class StaffBrain {
     }
     final out = <MenuItem>[];
     final sorted = score.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final services = await _serviceCategoryIds();
     for (final e in sorted) {
       final m = items[e.key];
       if (m == null || !m.available || inCheck.contains(m.id) || PromoPolicy.menuTobacco(m) || m.byWeight) continue;
+      // Услуги (пробковый сбор, бой посуды, почасовая оплата) — не допродажа.
+      if (m.hourly || services.contains(m.categoryId)) continue;
       out.add(m);
       if (out.length >= limit) break;
     }
     return out;
+  }
+
+  Set<String> _services = const {};
+  DateTime _servicesAt = DateTime(2000);
+
+  /// Категории вида «Услуги (без кухни)».
+  Future<Set<String>> _serviceCategoryIds() async {
+    if (DateTime.now().difference(_servicesAt) < const Duration(minutes: 2)) return _services;
+    try {
+      final cats = await _fs.categoriesStream().first.timeout(const Duration(seconds: 8));
+      _services = {for (final c in cats) if (c.effectiveKind == SaleKind.service) c.id};
+      _servicesAt = DateTime.now();
+    } catch (_) {}
+    return _services;
   }
 
   /// Подсказки к открытому чеку: пары по продажам; чек пустой — хиты.

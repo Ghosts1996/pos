@@ -284,10 +284,11 @@ ${body}
     <div><div class="foot-h">Продукт</div><a href="/podpiska/">Что входит в подписку</a><a href="/vozmozhnosti/">Все возможности</a><a href="/integracii/">Интеграции</a><a href="/guide/">Инструкция</a><a href="/blog/">Блог</a><a href="/faq/">Частые вопросы</a><a href="/#/status">Статус сервиса</a></div>
     ${landingLinks() ? `<div><div class="foot-h">Для кого</div>${landingLinks()}</div>` : ''}
     <div><div class="foot-h">Документы</div><a href="/#/legal/offer">Оферта</a><a href="/#/legal/payment">Оплата и возврат</a><a href="/#/legal/privacy">Конфиденциальность</a><a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
-    <div><div class="foot-h">Доверие</div><span>Персональные данные первично записываются на сервер в России (152-ФЗ)</span><span>Реквизиты исполнителя — в оферте, раздел 14</span></div>
+    <div><div class="foot-h">Доверие</div><span>Персональные данные первично записываются на сервер в России (152-ФЗ)</span></div>
   </nav>
   <p class="muted foot-note">Материалы блога носят справочный характер. Законы и цены меняются — сверяйтесь с первоисточниками и консультируйтесь с бухгалтером или юристом.</p>
   <p class="muted foot-note">Оплата банковскими картами «Мир», Visa, Mastercard и через СБП — платёжный сервис Robokassa</p>
+  <p class="muted foot-req">ИП Бикоев Константин Николаевич · ИНН 151211052290 · ОГРНИП 326150000028364</p>
 </div></footer>
 </body>
 </html>

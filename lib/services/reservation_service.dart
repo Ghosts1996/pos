@@ -60,6 +60,25 @@ class ReservationService {
             .toList());
   }
 
+  static final _nextS = SharedStreams<List<ReservationModel>>();
+
+  /// Ближайшие активные брони от текущего момента (по дате и времени) —
+  /// экран броней показывает их, когда на выбранный день броней нет.
+  Stream<List<ReservationModel>> nextStream({int count = 4}) =>
+      _nextS.get('${AppScope.tenantId ?? '-'}|next$count', () {
+        final from = DateTime.now().subtract(const Duration(minutes: 30));
+        return _col
+            .where('startTime', isGreaterThanOrEqualTo: Timestamp.fromDate(from))
+            .orderBy('startTime')
+            .limit(40)
+            .snapshots()
+            .map((s) => s.docs
+                .map(ReservationModel.fromDoc)
+                .where((r) => r.status != ReservationStatus.cancelled && r.status != ReservationStatus.noShow)
+                .take(count)
+                .toList());
+      });
+
   /// Брони конкретного гостя (клиентское приложение).
   static final _clientS = SharedStreams<List<ReservationModel>>();
 

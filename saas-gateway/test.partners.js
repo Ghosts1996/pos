@@ -916,8 +916,8 @@ test("бот: «🆘 Поддержка» ведёт в кабинет; об о�
   await msg(`/start pl_${url.match(/pl_([a-f0-9]+)/)[1]}`);
   // Вопрос в поддержку — в кабинете (данные сразу на сервер в РФ), не в чате.
   await msg("🆘 Поддержка");
-  assert.match(last().text, /Напишите вопрос в кабинете/);
-  assert.strictEqual(last().reply_markup.inline_keyboard[0][0].web_app.url, "https://zalpos.ru/?tgapp=1");
+  assert.match(last().text, /чат со специалистом/);
+  assert.strictEqual(last().reply_markup.inline_keyboard[0][0].web_app.url, "https://zalpos.ru/?tgapp=1&sup=1", "кабинет сразу на вкладке «Поддержка»");
   await msg("Когда придёт выплата?");
   assert.strictEqual(sentToSupport.length, 0, "текст из чата в поддержку не уходит");
   // Ответ специалиста: в Telegram — только сигнал, без текста ответа.

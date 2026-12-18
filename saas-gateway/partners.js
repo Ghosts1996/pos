@@ -1311,7 +1311,7 @@ function createPartners(deps) {
     const p = await partnerByUid(String(uid || ""));
     // Текст ответа в Telegram не пересылаем — только сигнал и кнопка в кабинет.
     void html;
-    if (p) await notify(p.id, "💬 <b>Специалист поддержки ответил</b> — ответ в кабинете → «Поддержка».", { reply_markup: { inline_keyboard: [[cabinetBtn("🆘 Открыть поддержку")]] } });
+    if (p) await notify(p.id, "💬 <b>Специалист поддержки ответил</b> — откройте чат поддержки.", { reply_markup: { inline_keyboard: [[{ text: "🆘 Открыть поддержку", web_app: { url: `${appUrl()}&sup=1` } }]] } });
   }
 
   /** Кабинет: «Подключить Telegram» — одноразовая ссылка на бота. */
@@ -1369,9 +1369,11 @@ function createPartners(deps) {
     "",
     "<i>Бот сам пишет о новых клиентах, оплатах и выплатах и за 3 дня до конца подписки клиента напомнит предложить продление.</i>",
   ].join("\n");
-  async function askSupport(chatId) {
-    return say(chatId, "🆘 <b>Поддержка менеджеров ZalPOS</b>\n\nНапишите вопрос в кабинете → «Поддержка» — он откроется прямо здесь, в Telegram. Ответ специалиста появится там же, а бот сообщит, что он пришёл.", {
-      reply_markup: { inline_keyboard: [[cabinetBtn("🆘 Открыть поддержку")]] },
+  async function askSupport(chatId, dealer = false) {
+    // Кнопка открывает кабинет сразу на вкладке «Поддержка» (…&sup=1).
+    const btn = { text: "🆘 Открыть поддержку", web_app: { url: `${appUrl()}&sup=1` } };
+    return say(chatId, `🆘 <b>Поддержка ${dealer ? "дилеров" : "менеджеров"} ZalPOS</b>\n\nНажмите кнопку — откроется чат со специалистом прямо здесь, в Telegram. Напишите вопрос, ответ появится там же, а бот сообщит, что он пришёл.`, {
+      reply_markup: { inline_keyboard: [[btn]] },
     });
   }
 
@@ -1473,7 +1475,7 @@ function createPartners(deps) {
     const byButton = Object.keys(DBTN).find((k) => DBTN[k] === text);
     const cmd = byButton || (text.match(/^\/(\w+)/) || [])[1] || "";
     const open = (label = "🖥 Открыть кабинет") => ({ inline_keyboard: [[cabinetBtn(label)]] });
-    if (cmd === "support") return askSupport(chatId);
+    if (cmd === "support") return askSupport(chatId, true);
     if (cmd === "cabinet") return say(chatId, `🖥 <b>Кабинет дилера</b> — откроется прямо в Telegram, вход без пароля.\n\n${VPN_HINT}`, { reply_markup: open() });
     if (cmd === "link") return say(chatId, linkText(p).replace("закрепится за вами", "станет вашим заведением: подписку ему продлеваете вы"), { reply_markup: linkButtons(p) });
     if (cmd === "invite") return say(chatId, "📨 <b>Пригласить заведение</b>\n\nПочту владельца введите в кабинете → «Пригласить» (только с его согласия). Так адрес сразу попадает на наш сервер в России, а не в переписку.", { reply_markup: open("📨 Открыть приглашение") });

@@ -116,6 +116,15 @@ function createShowcase(deps) {
     return { tenantId, isChain, billingId, owner, demo };
   }
 
+  /** Город из адреса заведения: «г. Санкт-Петербург, Невский пр., 28» → «Санкт-Петербург».
+   *  Улица и дом на сайт не попадают. */
+  function cityFromAddress(address) {
+    const first = String(address || "").split(",")[0].replace(/^\s*(г\.|город)\s*/i, "").replace(/\s+/g, " ").trim();
+    if (!first || first.length > 40 || /\d/.test(first)) return "";
+    if (/^(ул|улица|пр|просп|проспект|пер|переулок|наб|набережная|ш|шоссе|д|дом|пл|площадь|б-р|бульвар)\b\.?/i.test(first)) return "";
+    return /^[А-Яа-яЁёA-Za-z][А-Яа-яЁёA-Za-z\s.-]*$/.test(first) ? first : "";
+  }
+
   /** Название и логотип так, как их увидит сайт. */
   async function brandOf(isChain, billingId, owner) {
     const b = (await db().collection(isChain ? "chains" : "tenants").doc(billingId)
@@ -124,9 +133,19 @@ function createShowcase(deps) {
     const raw = appName && !OLD_APP_NAMES.includes(appName) ? appName : owner.name;
     const logoUrl = String(b.logoUrl || "");
     let logo = "";
-    if (/^https:\/\/[^\s"'<>]+$/.test(logoUrl)) logo = logoUrl;
-    else if (/^\/branding\/[A-Za-z0-9_-]{1,64}\/logo\.(png|jpg|webp)(\?[\w=.&-]*)?$/.test(logoUrl)) logo = `${publicUrl}${logoUrl}`;
-    const city = String(owner.city || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    // Логотип, загруженный в кабинете, — через сервер (/brandingLogoFile отдаёт
+    // его с CORS и правильными заголовками): прямая ссылка /branding/… с
+    // zalpos.ru могла не открыться, и сайт показывал значок ZalPOS.
+    const own = /^(?:https:\/\/[^/?#]+)?\/(?:saas\/)?branding\/([A-Za-z0-9_-]{1,64})\/logo\.(?:png|jpg|webp)(?:\?[\w=.&-]*)?$/.exec(logoUrl);
+    if (own) logo = `${publicUrl}/brandingLogoFile?tenantId=${own[1]}`;
+    else if (/^https:\/\/[^\s"'<>]+$/.test(logoUrl)) logo = logoUrl;
+    let city = String(owner.city || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    if (!city && !isChain) {
+      try {
+        const vp = (await db().collection("tenants").doc(billingId).collection("meta").doc("venueProfile").get()).data() || {};
+        city = cityFromAddress(vp.address || owner.address);
+      } catch (_) {}
+    }
     return { rawName: String(raw || "").trim(), name: publicName(raw), logo, city };
   }
 

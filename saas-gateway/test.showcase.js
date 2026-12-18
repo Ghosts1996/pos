@@ -95,7 +95,8 @@ test("включает только владелец, с галочкой; по�
 });
 
 test("сайт: только с согласием, без демо и удалённых; после окончания подписки — ещё 14 дней", async () => {
-  await set("tenants/A/branding/config", { logoUrl: "/branding/A/logo.png", appName: "Кофейня Зерно" });
+  await set("tenants/A/branding/config", { logoUrl: "https://pii.zalpos.ru/branding/A/logo.png?v=5", appName: "Кофейня Зерно" });
+  await set("tenants/A/meta/venueProfile", { address: "г. Санкт-Петербург, Невский пр., 28" });
   await venue("B", "uB"); // без согласия
   await venue("D", "uD", { demo: true });
   await set("showcase/t_D", { billingId: "D", isChain: false, on: true, acceptedAt: T(now) });
@@ -112,7 +113,8 @@ test("сайт: только с согласием, без демо и удал�
   const names = res.data.venues.map((v) => v.name).sort();
   assert.deepEqual(names, ["Кафе P", "Кофейня Зерно"]);
   const a = res.data.venues.find((v) => v.name === "Кофейня Зерно");
-  assert.equal(a.logo, "https://pii.zalpos.ru/saas/branding/A/logo.png");
+  assert.equal(a.logo, "https://pii.zalpos.ru/saas/brandingLogoFile?tenantId=A", "логотип — через сервер");
+  assert.equal(a.city, "Санкт-Петербург", "город — из адреса, без улицы");
   assert.ok(!JSON.stringify(res.data).match(/uA|203\.0\.113|ownerUserId/), "наружу — без служебных данных");
 });
 

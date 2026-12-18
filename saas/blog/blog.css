@@ -175,6 +175,7 @@ tr:last-child td { border-bottom: 0; }
 .foot-cols span { color: var(--muted); line-height: 1.45; }
 .foot-note { font-size: 13px; padding-top: 14px; border-top: 1px solid var(--border); }
 .foot-note + .foot-note { border-top: 0; padding-top: 0; }
+.foot-req { margin: 10px 0 0; font-size: 11px; line-height: 1.4; opacity: .7; overflow-wrap: anywhere; }
 @media (min-width: 720px) {
   .foot-cols { grid-template-columns: 1fr 1fr 1.4fr; }
   .foot-cols > div:last-child { grid-column: auto; }
