@@ -42,6 +42,60 @@ const WORDS = {
   "горячие напитки": "тæвд нозтытæ",
   "холодные напитки": "уазал нозтытæ",
   "сидр": "сидр",
+  // поправки владельца (носитель языка, 18.12.2026)
+  "фильтрованное": "фæрсудзгæ",
+  "нефильтрованное": "æнæфæрсудзгæ",
+  "пиво фильтрованное": "фæрсудзгæ бæгæны",
+  "пиво нефильтрованное": "æнæфæрсудзгæ бæгæны",
+  "нефильтрованное пиво": "æнæфæрсудзгæ бæгæны",
+  "бæгæны нефильтрованное": "æнæфæрсудзгæ бæгæны",
+  "светлое фильтрованное": "фæрсудзгæ рухс бæгæны",
+  "рухс фильтрованное": "фæрсудзгæ рухс бæгæны",
+  "светлое нефильтрованное": "æнæфæрсудзгæ рухс бæгæны",
+  "газированная": "газимæ",
+  "негазированная": "æнæ газæй",
+  "без газа": "æнæ газæй",
+  "вода газированная": "дон газимæ",
+  "вода без газа": "дон æнæ газæй",
+  "вода газ/негаз": "дон газимæ / æнæ газæй",
+  "дон газ/негаз": "дон газимæ / æнæ газæй",
+  "сок": "дыргъты дон",
+  "сок натуральный": "æрдзон дыргъты дон",
+  "натуральный сок": "æрдзон дыргъты дон",
+  "соки": "дыргъты дæттæ",
+  "авторский чай": "авторы цай",
+  "разные купажи": "алыхуызон купажтæ",
+  "чай разные купажи": "алыхуызон купажтимæ цай",
+  "цай разные купажи": "алыхуызон купажтимæ цай",
+  "с фруктами": "дыргътимæ",
+  "кола": "кола",
+  "латте": "латте",
+  "лате": "латте",
+  "капучино": "капучино",
+  "американо": "американо",
+  "крепкое": "хъæбæр нозт",
+  "крепкие напитки": "хъæбæр нозтытæ",
+  "среднее": "астæуккаг нозт",
+  "пробковый сбор": "пробкæйы фиддон",
+  "хит": "хит",
+  "снэки": "снэктæ",
+  "снеки": "снэктæ",
+  "тарелка снэков": "снэкты тæбæгъ",
+  "тарелка снеков": "снэкты тæбæгъ",
+  "гренки": "сурхгонд дзул",
+  "гренки в ассортименте": "алыхуызон сурхгонд дзул",
+  "орешки": "æнгузтæ",
+  "орехи": "æнгузтæ",
+  "орешки в панировке": "панировкæйы æнгузтæ",
+  "чипсы": "чипсытæ",
+  "чипсы в ассортименте": "алыхуызон чипсытæ",
+  "чипсы орешки гренки": "чипсытæ, æнгузтæ, сурхгонд дзул",
+  "шоколад": "шоколад",
+  "шоколадка": "шоколад",
+  "шоколадка в ассортименте": "алыхуызон шоколад",
+  "шоколад в ассортименте": "алыхуызон шоколад",
+  "в ассортименте": "алыхуызон",
+  "или": "кæнæ",
   // еда
   "хлеб": "дзул",
   "мясо": "фыд",
@@ -97,11 +151,20 @@ const norm = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/
 
 const capFirst = (src, out) => (/^[А-ЯЁA-Z]/.test(String(src).trim()) ? out.charAt(0).toUpperCase() + out.slice(1) : out);
 
+// Объём или вес в конце строки: «Кола 0.5 или 0.33», «Сок натуральный 0,33 л».
+const TAIL_RE = /^(.+?)\s+((?:[\d]+(?:[.,]\d+)?\s*(?:л|мл|г|кг|шт)?\.?\s*(?:или|\/)?\s*)+)$/i;
+
 /** Перевод строки меню целиком по словарю или null. */
 function exact(lang, src) {
   if (lang !== "os") return null;
   const hit = WORDS[norm(src)];
-  return hit ? capFirst(src, hit) : null;
+  if (hit) return capFirst(src, hit);
+  const m = String(src || "").trim().match(TAIL_RE);
+  if (!m) return null;
+  const head = WORDS[norm(m[1])];
+  if (!head) return null;
+  const tail = m[2].trim().replace(/или/gi, "кæнæ");
+  return capFirst(src, head) + " " + tail;
 }
 
 /** Подсказка ИИ: правила и словарь. Пусто — для других языков. */
@@ -113,9 +176,13 @@ function promptHint(lang) {
     .join("; ");
   return " OSSETIAN RULES: use ONLY real Iron Ossetian words. Use this verified glossary exactly (Russian = Ossetian): "
     + list + ". In Ossetian the adjective goes BEFORE the noun (сау бæгæны, not бæгæны сау; æнæалкоголь бæгæны, not алкоголь æнæ). "
-    + "Never invent words and never glue Ossetian endings onto Russian roots (wrong: «Темæн бæгæны», «Пробкæйы сбор»). "
+    + "Never invent words and never glue Ossetian endings onto Russian roots (wrong: «Темæн бæгæны», «Пробкæйы сбор» — right: «Сау бæгæны», «Пробкæйы фиддон»). "
     + "International words that Ossetians write the same way (сидр, коктейль, лимонад, пицца, бургер, кетчуп, фильтр, мохито, капучино, латте) stay as they are. "
     + "Brand names and foreign names of drinks (Krušovice, Hoegaarden, Kozel, Мистер Лис) stay exactly as in the source — never translate them. "
+    + "Write only the Ossetian letter «Æ æ» (U+00C6/U+00E6) — never Latin «ae», Russian «а» or «э» instead of it. "
+    + "Menu and app texts must be short and natural, as an Ossetian waiter would say them. Loan words take Ossetian plural endings (чипсытæ, снэктæ). "
+    + "«в ассортименте» = алыхуызон (before the noun); «или» = кæнæ. "
+    + "Keep code keys and placeholders ({price}, %s), HTML tags, numbers, volumes (0.5, 0,33 л) and the ₽ sign exactly as in the source. "
     + "If you are not sure of the Ossetian word, keep that one word in Russian rather than inventing one.";
 }
 

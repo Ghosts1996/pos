@@ -9322,7 +9322,7 @@ function extractJson(text) {
 // на сервере (menuTranslations/{точка}_{язык}, клиентам закрыт правилами): каждую
 // строку меню переводим один раз; новые позиции — только они.
 // Поднять число у языка — его старый перевод меню делается заново.
-const MENU_PROMPT_VER = { os: 3 };
+const MENU_PROMPT_VER = { os: 4 };
 const menuGlossary = require("./menu-glossary");
 const MENU_LANGS = { en: "English", zh: "简体中文 (Simplified Chinese)", tr: "Türkçe (Turkish)", de: "Deutsch (German)", ar: "العربية (Modern Standard Arabic)", os: "Ирон æвзаг (Ossetian, Iron dialect, Cyrillic script with the letter æ). Use only real Ossetian words, never invented ones", es: "Español (Spanish)", kk: "Қазақ тілі (Kazakh, Cyrillic script)", uz: "Oʻzbekcha (Uzbek, Latin script)" };
 const menuTranslateJobs = new Map(); // точка|язык → Promise

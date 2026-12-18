@@ -91,7 +91,15 @@ const server = require("./server.js");
   assert.ok(/темное пиво = сау бæгæны/.test(osSystem) && /BEFORE the noun/.test(osSystem));
   const glossary = require("./menu-glossary");
   assert.strictEqual(glossary.exact("en", "Пиво"), null);
-  assert.strictEqual(glossary.promptHint("en"), ""); n++;
+  assert.strictEqual(glossary.promptHint("en"), "");
+  // Поправки владельца (носитель языка): объём в конце строки сохраняется.
+  assert.strictEqual(glossary.exact("os", "Кола 0.5 или 0.33"), "Кола 0.5 кæнæ 0.33");
+  assert.strictEqual(glossary.exact("os", "Сок натуральный 0.33"), "Æрдзон дыргъты дон 0.33");
+  assert.strictEqual(glossary.exact("os", "Пробковый сбор"), "Пробкæйы фиддон");
+  assert.strictEqual(glossary.exact("os", "Пиво нефильтрованное"), "Æнæфæрсудзгæ бæгæны");
+  assert.strictEqual(glossary.exact("os", "Гренки в ассортименте"), "Алыхуызон сурхгонд дзул");
+  assert.strictEqual(glossary.exact("os", "Борщ 300 г"), null);
+  assert.ok(/U\+00C6/.test(glossary.promptHint("os")) && /₽/.test(glossary.promptHint("os"))); n++;
 
   // Правила базы: словари переводов клиентам закрыты (их пишет только сервер).
   const rules = fs.readFileSync(path.join(__dirname, "..", "saas", "firestore.rules"), "utf8");
