@@ -6747,9 +6747,10 @@ function siteFooterHtml({ home = false, top: topHtml = '', extraDocs = '' } = {}
           <div><div class="l-footer-h">Документы</div>
             <a href="#/legal/offer">Оферта</a><a href="#/legal/payment">Оплата и возврат</a><a href="#/legal/privacy">Конфиденциальность</a>${extraDocs}<a href="#" data-cookie-settings hidden>Настройки cookie</a></div>
           <div><div class="l-footer-h">Доверие</div>
-            <span>${DATA_IN_RF && AUTH_IN_RF ? 'Вход и все данные — на серверах в России (152-ФЗ)' : 'Персональные данные первично записываются на сервер в России (152-ФЗ)'}</span><span>Реквизиты исполнителя — в оферте, раздел 14</span></div>
+            <span>${DATA_IN_RF && AUTH_IN_RF ? 'Вход и все данные — на серверах в России (152-ФЗ)' : 'Персональные данные первично записываются на сервер в России (152-ФЗ)'}</span></div>
         </nav>
-        <p class="small muted l-footer-pay">${PAYMENT_METHODS_TEXT}</p>`;
+        <p class="small muted l-footer-pay">${PAYMENT_METHODS_TEXT}</p>
+        <p class="muted l-footer-req">${PLATFORM_REQUISITES_TEXT}</p>`;
 }
 
 // Платёжный сервис и способы оплаты — для оферты, подвала и страницы
@@ -6757,6 +6758,9 @@ function siteFooterHtml({ home = false, top: topHtml = '', extraDocs = '' } = {}
 // провайдер (BILLING_PROVIDER на сервере), поправить здесь.
 const PAYMENT_SERVICE = 'Robokassa (Робокасса)';
 const PAYMENT_METHODS_TEXT = 'Оплата банковскими картами «Мир», Visa, Mastercard и через СБП — платёжный сервис Robokassa';
+// Реквизиты продавца в подвале каждой страницы. Те же — в оферте, раздел 14;
+// сменились — поправить и в saas/scripts/build-blog.mjs (подвал блога и страниц).
+const PLATFORM_REQUISITES_TEXT = 'ИП Бикоев Константин Николаевич · ИНН 151211052290 · ОГРНИП 326150000028364';
 
 // Реквизиты владельца платформы (Безопасность → Платформа → «Реквизиты»).
 let legalCache = null;
@@ -15168,7 +15172,28 @@ function screenDealer() {
   let d = null;
   let pdash = null;
   let error = '';
-  let tab = 'clients';
+  // Бот дилера открывает кабинет сразу на поддержке (…?tgapp=1&sup=1).
+  let tab = new URLSearchParams(location.search).get('sup') === '1' ? 'support' : 'clients';
+  // Поддержка дилеров: один диалог со специалистом (saas-gateway/support-bot.js,
+  // тот же канал, что у менеджеров).
+  const sup = { loaded: false, started: false, messages: [], waiting: false, error: '' };
+  let supTimer = null;
+  const loadSupport = async () => {
+    try {
+      const r = (await callSaasGateway('supportPartnerMessages', {})).data;
+      Object.assign(sup, { loaded: true, started: !!r.started, messages: r.messages || [], waiting: !!r.waitingHuman, error: '' });
+    } catch (e) {
+      Object.assign(sup, { loaded: true, error: e?.message || String(e) });
+    }
+    if (tab === 'support' && location.hash === '#/partner') draw();
+  };
+  const startSupport = () => {
+    loadSupport();
+    if (!supTimer) {
+      supTimer = setInterval(() => { if (tab === 'support' && document.visibilityState === 'visible') loadSupport(); }, 10000);
+      sub(() => { clearInterval(supTimer); supTimer = null; });
+    }
+  };
   // Отчёт по сотрудникам дилера (за выбранный месяц).
   let staffMonth = (() => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`; })();
   let staffRep = null;
@@ -15313,6 +15338,7 @@ function screenDealer() {
       ['docs', 'Документы'],
       ['legal', needLegal ? 'Реквизиты · заполнить' : 'Реквизиты'],
       ['guide', 'Инструкция'],
+      ['support', `Поддержка${sup.waiting ? ' · ждём ответ' : ''}`],
     ];
     const months = [...new Set([monthIso(Date.now()), ...d.ops.map((o) => monthIso(o.at))])].sort().reverse().slice(0, 12);
     const opLabel = (o) => ({
@@ -15323,7 +15349,23 @@ function screenDealer() {
       withdraw: 'Возврат аванса на ваш расчётный счёт (заявление)',
       withdrawCancel: `Возврат отменён — деньги снова на балансе${o.note ? ` (${esc(o.note)})` : ''}`,
     }[o.type] || esc(o.type));
+    const supportPanel = `
+      <div class="card pt-sup">
+        <div class="pt-kicker">Поддержка дилеров</div>
+        <p class="small muted" style="margin:6px 0 12px">Баланс, счета, продления, договор, ваши заведения — отвечает специалист ZalPOS, обычно в течение рабочего дня. Ответ придёт сюда и в Telegram-бот.</p>
+        ${!sup.loaded ? '<div class="spinner"></div>' : sup.error ? `<p class="small" style="color:var(--danger)">${esc(sup.error)}</p>` : `
+          <div class="pt-sup-list" id="dl-sup-list">${sup.messages.length ? sup.messages.map((m) => `
+            <div class="pt-sup-msg ${m.role === 'you' ? 'you' : 'staff'}"><div class="pt-sup-who">${m.role === 'you' ? 'Вы' : `Поддержка ZalPOS${m.name ? ` · ${esc(m.name)}` : ''}`} · ${m.at ? new Date(m.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div><div class="pt-sup-text">${esc(m.text)}</div></div>`).join('')
+            : '<p class="small muted" style="margin:0">Сообщений пока нет — задайте вопрос ниже.</p>'}</div>
+          ${sup.waiting ? '<p class="small muted" style="margin:8px 0 0">⏳ Вопрос у специалиста — ответ придёт сюда и в Telegram.</p>' : ''}`}
+        <label class="field" style="margin-top:12px"><span>Ваш вопрос</span><textarea id="f-dl-sup-text" rows="3" maxlength="4000" placeholder="Например: оплатил счёт Д-0003, когда пополнится баланс?"></textarea></label>
+        ${sup.loaded && !sup.started ? `<label class="consent-row"><input type="checkbox" id="f-dl-sup-consent">
+          <span class="consent-text"><span>Согласен на обработку данных обращения</span>
+          <span class="small muted">Обращение хранится на сервере в России; в рабочий чат поддержки уходит без вашего имени и почты, телефоны, почты, ИНН и номера карт в тексте скрываются автоматически. Не пишите пароли и коды из СМС. <a href="#/legal/privacy" target="_blank" rel="noopener" class="nowrap">Политика конфиденциальности</a></span></span></label>` : ''}
+        <button class="btn btn-primary" id="f-dl-sup-send" style="width:auto">Отправить</button>
+      </div>`;
     const panels = {
+      support: supportPanel,
       clients: `<div class="card pt-rows">${d.targets.length ? d.targets.map((x) => `
           <div class="pt-row dl-client">
             <div class="pt-row-main"><b>${esc(x.name)}</b>
@@ -15487,7 +15529,27 @@ function screenDealer() {
     const $$ = (id) => document.getElementById(id);
     if ($$('f-dl-signout')) $$('f-dl-signout').onclick = (e) => { e.preventDefault(); signOut(state.auth); };
     if ($$('f-dl-retry')) $$('f-dl-retry').onclick = () => { error = ''; load(); };
-    screenEl().querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { tab = b.dataset.dtab; draw(); if (tab === 'guide') loadDealerGuide(); if (tab === 'staff' && (!staffRep || staffRep.month !== staffMonth)) loadStaffRep(); }; });
+    const supList = $$('dl-sup-list');
+    if (supList) supList.scrollTop = supList.scrollHeight;
+    if ($$('f-dl-sup-send')) {
+      $$('f-dl-sup-send').onclick = async () => {
+        const text = $$('f-dl-sup-text').value.trim();
+        if (!text) { toast('Напишите вопрос'); return; }
+        if (!sup.started && !$$('f-dl-sup-consent')?.checked) { toast('Отметьте согласие на обработку данных обращения'); return; }
+        const btn = $$('f-dl-sup-send');
+        btn.disabled = true;
+        try {
+          const r = (await callSaasGateway('supportPartnerSend', { text, consent: true, consentEdition: LEGAL_EDITION })).data;
+          $$('f-dl-sup-text').value = '';
+          toast(r.masked ? 'Отправлено. Личные данные в тексте скрыты' : 'Отправлено специалисту');
+          await loadSupport();
+        } catch (e) {
+          btn.disabled = false;
+          toast(`Не отправилось: ${e?.message || e}`);
+        }
+      };
+    }
+    screenEl().querySelectorAll('[data-dtab]').forEach((b) => { b.onclick = () => { tab = b.dataset.dtab; draw(); if (tab === 'support') startSupport(); if (tab === 'guide') loadDealerGuide(); if (tab === 'staff' && (!staffRep || staffRep.month !== staffMonth)) loadStaffRep(); }; });
     screenEl().querySelectorAll('.dl-guide-item').forEach((el) => {
       el.addEventListener('toggle', () => {
         const fig = el.querySelector('figure.gx');
@@ -15625,6 +15687,7 @@ function screenDealer() {
   };
 
   load();
+  if (tab === 'support') startSupport();
 }
 
 function screenDealerTerms() {

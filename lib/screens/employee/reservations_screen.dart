@@ -293,6 +293,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
           }
           final list = snap.data!;
           if (list.isEmpty) {
+            if (kSaasMode) return _nearest();
             return Center(
               child: Text('На этот день броней нет',
                   style: TextStyle(color: AppColors.textMuted)),
@@ -307,6 +308,55 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
           );
         },
     );
+  }
+
+  /// На выбранный день пусто — 4 ближайшие брони, сначала самые скорые.
+  Widget _nearest() {
+    return StreamBuilder<List<ReservationModel>>(
+      stream: _service.nextStream(count: 4),
+      builder: (context, snap) {
+        final next = snap.data ?? const <ReservationModel>[];
+        final muted = TextStyle(color: AppColors.textMuted);
+        return ListView(
+          padding: EdgeInsets.fromLTRB(12, 16, 12, 160),
+          children: [
+            Text('На этот день броней нет', textAlign: TextAlign.center, style: muted),
+            const SizedBox(height: 20),
+            if (next.isNotEmpty) ...[
+              Text('БЛИЖАЙШИЕ БРОНИ',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12, letterSpacing: 1.4, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 10),
+              for (final r in next) ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _day = r.startTime),
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6, left: 2),
+                    child: Text(_dayLabel(r.startTime),
+                        style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                _tile(r),
+                const SizedBox(height: 12),
+              ],
+            ] else if (snap.hasData)
+              Text('Впереди броней пока нет', textAlign: TextAlign.center, style: muted),
+          ],
+        );
+      },
+    );
+  }
+
+  static const _weekdays = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+  static const _months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+  String _dayLabel(DateTime d) {
+    final now = DateTime.now();
+    final day = DateTime(d.year, d.month, d.day);
+    final diff = day.difference(DateTime(now.year, now.month, now.day)).inDays;
+    final hm = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final when = diff == 0 ? 'Сегодня' : diff == 1 ? 'Завтра' : '${d.day} ${_months[d.month - 1]}, ${_weekdays[d.weekday - 1]}';
+    return '$when · $hm';
   }
 
   Widget _tile(ReservationModel r) {
