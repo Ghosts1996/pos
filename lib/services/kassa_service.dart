@@ -12,6 +12,9 @@ import 'atol_local_kassa.dart';
 import 'kassa_more.dart';
 import '../utils/z_report.dart';
 import '../build_info.dart';
+import '../models/delivery_status.dart';
+import '../models/session_model.dart';
+import '../utils/service_charge.dart';
 
 /// Фискализация чека по 54-ФЗ. Экран оплаты знает только этот интерфейс,
 /// провайдер выбирается в одном месте ([kassaService]), как и терминал в
@@ -835,3 +838,13 @@ KassaService kassaProviderFrom(Map<String, dynamic> data) {
       return NoKassaService();
   }
 }
+
+/// Юрлицо строки счёта: '2' — позиция цеха второго юрлица (Админ →
+/// «Интеграции» → «Второе юрлицо» → цеха), '' — основное. Строка «Доставка»
+/// и процент за обслуживание — всегда основному.
+String entityOfLine(OrderItem line) => kassa2Active &&
+        line.menuItemId != kDeliveryFeeItemId &&
+        !ServiceCharge.isLine(line) &&
+        kassa2Kinds.contains(line.effectiveKind)
+    ? '2'
+    : '';

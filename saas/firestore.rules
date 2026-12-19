@@ -1336,6 +1336,13 @@ service cloud.firestore {
     match /tenants/{tenantId}/kegs/{doc} {
       allow read, write: if isStaff(tenantId);
     }
+    // Бутылки ЕГАИС по акцизным маркам (касса, egais_bottles.dart):
+    // записываются при приёмке накладной, списываются при вскрытии.
+    // Удалять нельзя — это след: какая марка, когда и кем списана.
+    match /tenants/{tenantId}/egaisBottles/{doc} {
+      allow read, create, update: if isStaff(tenantId);
+      allow delete: if false;
+    }
 
     // Входящие звонки (телефония для доставки): пишет только сервер
     // (telephony.js), касса читает и отмечает «взяли / скрыли».

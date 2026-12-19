@@ -2352,3 +2352,20 @@ describe("Подписи на схеме зала", () => {
     await assertFails(setDoc(doc(owner, "tenants/tenantA/hallLabels/b4"), label({ color: "red" })));
   });
 });
+
+describe("Бутылки ЕГАИС (egaisBottles)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+  });
+
+  it("персонал записывает и списывает; удалить нельзя; гость и чужое заведение не видят", async () => {
+    const owner = ctxFor("ownerA");
+    const ref = doc(owner, "tenants/tenantA/egaisBottles/b1");
+    await assertSucceeds(setDoc(ref, { amc: "X".repeat(68), alcCode: "0123", regId: "TTN-1" }));
+    await assertSucceeds(updateDoc(ref, { status: "writtenOff" }));
+    await assertFails(deleteDoc(ref));
+    await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/egaisBottles/b1")));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/egaisBottles/b1")));
+    await assertFails(setDoc(doc(ctxFor("ownerB"), "tenants/tenantA/egaisBottles/b2"), { amc: "Y" }));
+  });
+});

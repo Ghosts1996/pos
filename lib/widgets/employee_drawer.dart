@@ -10,7 +10,9 @@ import '../screens/employee/x_report_screen.dart';
 import '../screens/employee/cash_screen.dart';
 import '../screens/employee/receipts_history_screen.dart';
 import '../screens/employee/inventory_count_entry_screen.dart';
+import '../screens/employee/egais_bottles_screen.dart';
 import '../screens/employee/kegs_screen.dart';
+import '../services/egais_service.dart';
 import '../screens/employee/tobacco_shelf_screen.dart';
 import '../screens/employee/bar_shelf_screen.dart';
 import '../build_info.dart';
@@ -657,6 +659,15 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
           subtitle: 'Разливное пиво: код кеги в чеке, остаток литров',
           tint: stockTint,
           onTap: () => _go(KegsScreen(employee: widget.employee)),
+        ),
+      // ЕГАИС включён в «Интеграциях» — бармен списывает вскрытые бутылки.
+      if (kSaasMode && activeEgaisService != null)
+        _item(
+          icon: Icons.liquor_outlined,
+          title: 'Вскрытие бутылок ЕГАИС',
+          subtitle: 'Вскрыли крепкое или вино — отсканируйте марку',
+          tint: stockTint,
+          onTap: () => _go(EgaisBottlesScreen(service: activeEgaisService!, employeeName: widget.employee.name)),
         ),
 
       if (kSaasMode)

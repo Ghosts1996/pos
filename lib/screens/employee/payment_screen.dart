@@ -1099,12 +1099,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           widget.session.orderItems.map((l) => l.menuItemId).where((id) => id.isNotEmpty).toSet());
       // Два юрлица (SaaS): позиции цехов второго юрлица — на его кассу.
       // Строка «Доставка» — всегда основному.
-      String entityOf(OrderItem line) => kassa2Active &&
-              line.menuItemId != kDeliveryFeeItemId &&
-              !ServiceCharge.isLine(line) &&
-              kassa2Kinds.contains(line.effectiveKind)
-          ? '2'
-          : '';
+      String entityOf(OrderItem line) => entityOfLine(line);
       FiscalVatRate vatOf(OrderItem line) {
         final own = menu[line.menuItemId]?.vat ?? '';
         final def = entityOf(line) == '2' ? kassa2DefaultVat : kassaDefaultVat;
@@ -1439,6 +1434,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 const SizedBox(height: 12),
                 const Divider(height: 28),
               ],
+              if (kassa2Active && !_closeWithoutPayment) _entitiesNote(),
               if (!_closeWithoutPayment) _tipsSection(),
               if (_walletOn && !_closeWithoutPayment) _walletSection(),
               for (final m in _methods)
@@ -1707,6 +1703,38 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   /// Депозит и долг гостя (SaaS): чем гость может заплатить, депозит
   /// стола и «погасить долг вместе со счётом» — карточкой над полями оплаты.
+  /// Два юрлица: какая часть счёта уйдёт на какую кассу (до скидки —
+  /// скидка делится по позициям каждого чека).
+  Widget _entitiesNote() {
+    var a = 0.0, b = 0.0;
+    for (final l in widget.session.orderItems) {
+      final v = l.price * l.qty;
+      if (entityOfLine(l) == '2') {
+        b += v;
+      } else {
+        a += v;
+      }
+    }
+    if (b <= 0) return const SizedBox.shrink();
+    final second = kassa2Name.isEmpty ? 'второе юрлицо' : '«$kassa2Name»';
+    return Padding(
+      key: const ValueKey('pay-entities'),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.receipt_long_outlined, size: 18, color: AppColors.textMuted),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            a > 0
+                ? 'Два кассовых чека: основное юрлицо — ${_fmt(a)} ₽, $second — ${_fmt(b)} ₽. Оплата делится между ними сама.'
+                : 'Весь счёт — на кассу $second: ${_fmt(b)} ₽.',
+            style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+          ),
+        ),
+      ]),
+    );
+  }
+
   Widget _walletSection() {
     final g = _guest;
     final rows = <Widget>[];

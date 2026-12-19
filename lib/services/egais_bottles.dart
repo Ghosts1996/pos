@@ -1,0 +1,215 @@
+import 'dart:convert';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart';
+
+import '../data/app_db.dart';
+import '../data/server_clock.dart';
+import 'app_scope.dart';
+import 'egais_service.dart';
+
+/// Бутылки крепкого алкоголя и вина из принятых накладных ЕГАИС — по одной
+/// на акцизную марку (`tenants/{t}/egaisBottles/{sha1 марки}`).
+///
+/// Как устроено у общепита (171-ФЗ, правила ФСРАР):
+/// 1. Накладную поставщика принимаем актом — продукция на складе (регистр 1).
+/// 2. Переводим её в торговый зал (TransferToShop, регистр 2).
+/// 3. Бутылку вскрыли — в тот же день сканируем её акцизную марку, касса
+///    отправляет акт списания «Реализация» с этой маркой (ActWriteOffShop_v2).
+///    Списывается ровно та бутылка, чью марку отсканировали.
+/// Продажа порций (50 мл) в ЕГАИС не передаётся — её учитывает касса
+/// и склад по техкартам.
+class EgaisBottles {
+  EgaisBottles._();
+
+  static CollectionReference<Map<String, dynamic>> get _col => AppScope.col('egaisBottles');
+  static DocumentReference<Map<String, dynamic>> get _actsRef => AppScope.col('settings').doc('egaisActs');
+
+  /// Марка без пробелов и переводов строки (сканер добавляет Enter/Tab).
+  static String normalizeMark(String raw) => raw.replaceAll(RegExp(r'[\s\u001d]'), '').trim();
+
+  /// Акцизная/федеральная марка: старая (PDF-417) — 68 знаков, новая
+  /// (DataMatrix) — 150. Иначе это штрихкод бутылки, а не марка.
+  static String? markProblem(String mark) {
+    if (mark.isEmpty) return 'Отсканируйте акцизную марку на бутылке';
+    if (RegExp(r'^\d{8,14}$').hasMatch(mark)) {
+      return 'Это штрихкод бутылки, а не акцизная марка. Сканируйте марку — наклейку с большим квадратным или длинным кодом.';
+    }
+    if (mark.length != 68 && mark.length != 150) {
+      return 'Код не похож на акцизную марку (${mark.length} знаков, а у марки 68 или 150). Отсканируйте марку ещё раз.';
+    }
+    return null;
+  }
+
+  static String idOf(String mark) => sha1.convert(utf8.encode(mark)).toString();
+
+  /// Документы бутылок по принятой накладной: по марке — бутылка. Позиции
+  /// без марок (пиво, сидр) сюда не попадают — их вскрытие не списывается.
+  static List<Map<String, dynamic>> docsFromWaybill(EgaisWaybill wb, {String kind = 'accepted', Map<String, num> real = const {}}) {
+    final out = <Map<String, dynamic>>[];
+    for (final p in wb.positions) {
+      final product = p.product;
+      if (product == null || p.marks.isEmpty) continue;
+      for (final m in p.marks) {
+        final mark = normalizeMark(m);
+        if (mark.isEmpty) continue;
+        out.add({
+          'id': idOf(mark),
+          'amc': mark,
+          'alcCode': product.alcCode,
+          'name': product.fullName.isNotEmpty ? product.fullName : p.name,
+          'capacity': product.capacity,
+          'abv': product.alcVolume,
+          'product': product.toMap(),
+          'regId': wb.regId,
+          'waybillNo': wb.number,
+          'waybillDate': wb.date,
+          'shipper': wb.shipper,
+          'position': p.identity,
+          'f2RegId': p.informF2RegId,
+        });
+      }
+    }
+    return out;
+  }
+
+  /// Записать бутылки принятой накладной. Статус (вскрыта/списана) не
+  /// трогаем — повторная запись той же накладной ничего не ломает.
+  static Future<int> registerWaybill(EgaisWaybill wb) async {
+    final docs = docsFromWaybill(wb);
+    for (var i = 0; i < docs.length; i += 300) {
+      final batch = AppDb.instance.batch();
+      for (final d in docs.skip(i).take(300)) {
+        final data = Map<String, dynamic>.from(d)..remove('id');
+        data['receivedAt'] = FieldValue.serverTimestamp();
+        batch.set(_col.doc(d['id'] as String), data, SetOptions(merge: true));
+      }
+      await batch.commit();
+    }
+    return docs.length;
+  }
+
+  /// Можно ли списать бутылку: null — можно, иначе понятная причина.
+  static String? openProblem(Map<String, dynamic>? bottle, Map<String, dynamic> acts) {
+    if (bottle == null) {
+      return 'Этой марки нет в принятых накладных. Проверьте: накладная принята через кассу? '
+          'Бутылка с этой точки, а не с другой? Если накладную принимали в другой программе — '
+          'спишите бутылку там или в личном кабинете ЕГАИС.';
+    }
+    final status = bottle['status'];
+    if (status == 'writtenOff') return 'Эту бутылку уже списали${_when(bottle['writtenOffAt'])} — второй раз нельзя.';
+    if (status == 'opening') return 'Эту бутылку сейчас списывают на другой кассе — подождите минуту и обновите.';
+    final act = acts[bottle['regId']];
+    final kind = act is Map ? act['kind'] : null;
+    if (kind == 'rejected') return 'От накладной № ${bottle['waybillNo']} отказались — бутылка не ваша.';
+    if (act is! Map || act['shopAt'] == null) {
+      return 'Накладная № ${bottle['waybillNo']} ещё не переведена в торговый зал. '
+          'Админ → «Интеграции» → ЕГАИС → «Накладные» → «Перевести в торговый зал», потом списывайте.';
+    }
+    return null;
+  }
+
+  static String _when(Object? at) {
+    final d = at is Timestamp ? at.toDate() : at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null;
+    if (d == null) return '';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return ' ${two(d.day)}.${two(d.month)} в ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  static Future<Map<String, dynamic>> _acts() async {
+    final d = await _actsRef.get();
+    return Map<String, dynamic>.from((d.data()?['acts'] as Map?) ?? const {});
+  }
+
+  /// Найти бутылку по марке (для показа перед списанием).
+  static Future<({Map<String, dynamic>? bottle, String? problem})> lookup(String rawMark) async {
+    final mark = normalizeMark(rawMark);
+    final bad = markProblem(mark);
+    if (bad != null) return (bottle: null, problem: bad);
+    final snap = await _col.doc(idOf(mark)).get();
+    final bottle = snap.exists ? snap.data() : null;
+    return (bottle: bottle, problem: openProblem(bottle, await _acts()));
+  }
+
+  /// Вскрыли бутылку: занимаем её транзакцией (две кассы не спишут одну
+  /// марку дважды), отправляем акт списания в УТМ. Не ушло — бутылка снова
+  /// свободна, ошибку видно кассиру.
+  static Future<String> open(EgaisUtmService utm, String rawMark, {required String employeeName}) async {
+    final mark = normalizeMark(rawMark);
+    final bad = markProblem(mark);
+    if (bad != null) throw EgaisException(bad);
+    final ref = _col.doc(idOf(mark));
+    final acts = await _acts();
+    final now = ServerClock.now() ?? DateTime.now();
+    final bottle = await AppDb.instance.runTransaction<Map<String, dynamic>>((tx) async {
+      final snap = await tx.get(ref);
+      final data = snap.exists ? snap.data() : null;
+      final problem = openProblem(data, acts);
+      if (problem != null) throw EgaisException(problem);
+      tx.update(ref, {'status': 'opening', 'openedAt': now.millisecondsSinceEpoch, 'openedBy': employeeName});
+      return data!;
+    });
+    try {
+      final product = EgaisProduct.fromMap(Map<String, dynamic>.from(bottle['product'] as Map? ?? const {}));
+      final req = await utm.writeOffOpened(product, [mark], date: now);
+      await ref.update({
+        'status': 'writtenOff',
+        'writtenOffAt': now.millisecondsSinceEpoch,
+        'writeOffReq': req,
+      });
+      return '${bottle['name']} — акт списания отправлен в УТМ. Квитанция ЕГАИС придёт во входящие.';
+    } catch (e) {
+      await ref.update({'status': FieldValue.delete(), 'openedAt': FieldValue.delete(), 'openedBy': FieldValue.delete()})
+          .catchError((Object _) {});
+      if (e is EgaisException) rethrow;
+      throw EgaisException('Не удалось отправить акт: $e');
+    }
+  }
+
+  /// Перевести принятую накладную в торговый зал. [real] — сколько пришло
+  /// по позициям, если был акт расхождений.
+  static Future<String> transferWaybill(EgaisUtmService utm, EgaisWaybill wb, {Map<String, num> real = const {}}) async {
+    final lines = shopLines(wb, real: real);
+    if (lines.isEmpty) throw EgaisException('В накладной нет позиций со справкой Б — дождитесь справки в УТМ и обновите');
+    // Занимаем перевод: две кассы не переведут одну накладную дважды.
+    await AppDb.instance.runTransaction<void>((tx) async {
+      final snap = await tx.get(_actsRef);
+      final act = ((snap.data()?['acts'] as Map?) ?? const {})[wb.regId];
+      if (act is! Map || (act['kind'] != 'accepted' && act['kind'] != 'differences')) {
+        throw EgaisException('Сначала примите накладную');
+      }
+      if (act['shopAt'] != null || act['shopBusy'] == true) {
+        throw EgaisException('Накладная уже переведена в торговый зал');
+      }
+      tx.set(_actsRef, {'acts': {wb.regId: {'shopBusy': true}}}, SetOptions(merge: true));
+    });
+    try {
+      final req = await utm.transferToShop(lines);
+      await _actsRef.set({
+        'acts': {
+          wb.regId: {'shopBusy': FieldValue.delete(), 'shopAt': FieldValue.serverTimestamp(), 'shopReq': req},
+        },
+      }, SetOptions(merge: true));
+      return 'Перевод в торговый зал отправлен в УТМ. Теперь бутылки можно списывать при вскрытии.';
+    } catch (e) {
+      await _actsRef.set({'acts': {wb.regId: {'shopBusy': FieldValue.delete()}}}, SetOptions(merge: true))
+          .catchError((Object _) {});
+      rethrow;
+    }
+  }
+
+  /// Строки перевода в зал: по позиции — алкокод, количество (с учётом
+  /// расхождений), справка Б. Без справки Б или с нулём — пропускаем.
+  static List<EgaisShopLine> shopLines(EgaisWaybill wb, {Map<String, num> real = const {}}) => [
+        for (final p in wb.positions)
+          if ((p.product?.alcCode ?? '').isNotEmpty && p.informF2RegId.isNotEmpty && (real[p.identity] ?? p.quantity) > 0)
+            EgaisShopLine(alcCode: p.product!.alcCode, quantity: real[p.identity] ?? p.quantity, f2RegId: p.informF2RegId),
+      ];
+
+  /// Бутылки, вскрытые за сегодня (по времени кассы).
+  static Stream<List<Map<String, dynamic>>> openedSince(DateTime from) => _col
+      .where('openedAt', isGreaterThanOrEqualTo: from.millisecondsSinceEpoch)
+      .snapshots()
+      .map((s) => [for (final d in s.docs) d.data()]
+        ..sort((a, b) => ((b['openedAt'] as num?) ?? 0).compareTo((a['openedAt'] as num?) ?? 0)));
+}
