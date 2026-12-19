@@ -75,6 +75,7 @@ function createKiosk(deps) {
     const tid = k.data().tenantId;
     const [t, cfg] = await Promise.all([tenant(tid).get(), current(tid)]);
     if (!t.exists || cfg.key !== key || ["deleted", "suspended", "past_due"].includes((t.data() || {}).status)) return null;
+    if (deps.isOperational && !(await deps.isOperational(tid))) return null; // подписка заведения или сети не оплачена
     return { tid, t: t.data() || {} };
   }
 

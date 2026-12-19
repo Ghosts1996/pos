@@ -168,6 +168,7 @@ function createAggregators(deps) {
     const [t, cfg] = await Promise.all([tenant(tid).get(), current(tid)]);
     const c = cfg[kind] || {};
     if (!t.exists || c.key !== key || ["deleted", "suspended", "past_due"].includes((t.data() || {}).status)) return null;
+    if (deps.isOperational && !(await deps.isOperational(tid))) return null; // подписка заведения или сети не оплачена
     return { tid, t: t.data() || {}, c, key };
   }
 

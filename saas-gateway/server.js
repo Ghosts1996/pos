@@ -248,6 +248,11 @@ function sendJson(res, statusCode, obj) {
 }
 
 function readBody(req, maxBytes = 262144) {
+  // Тело уже прочитала проверка оплаты (paidRouteGate) — отдаём его же,
+  // с тем же пределом размера, что у обработчика.
+  if (typeof req._zalBody === "string") {
+    return Buffer.byteLength(req._zalBody) > maxBytes ? Promise.reject(new HttpError(413, "тело запроса слишком большое")) : Promise.resolve(req._zalBody);
+  }
   return new Promise((resolve, reject) => {
     // Буферы, а не строка: иначе кириллица бьётся на стыке чанков.
     const chunks = [];
@@ -1058,6 +1063,31 @@ const DEFAULT_TRIAL_PLAN_ID = "standard";
  * владелец, настройки, брендинг, код приглашения, подписка одиночного
  * заведения. Права и оплату проверяет вызывающий.
  */
+/**
+ * Пробный период — один на аккаунт: если у владельца уже было своё заведение
+ * или сеть, чей пробный срок кончился без оплаты, новое начинается без
+ * бесплатных дней (иначе «новое заведение каждые 7 дней» = касса даром).
+ * Демо, удалённые до конца пробного срока и оплаченные не считаются.
+ */
+async function trialAlreadyUsed(uid) {
+  if (!uid) return false;
+  const firestore = db();
+  const nowMs = Date.now();
+  for (const col of ["tenants", "chains"]) {
+    const snap = await firestore.collection(col).where("ownerUserId", "==", uid).limit(30).get().catch(() => null);
+    for (const d of (snap && snap.docs) || []) {
+      const v = d.data() || {};
+      if (v.demo === true || v.isDemo === true || (col === "tenants" && v.chainId)) continue;
+      const sub = (await firestore.collection("subscriptions").doc(d.id).get().catch(() => null));
+      const sv = sub && sub.exists ? sub.data() || {} : {};
+      const paid = sv.currentPeriodEnd || sv.lastPaymentId || sv.provider || v.testPayment !== undefined;
+      const ended = sv.trialEndsAt && typeof sv.trialEndsAt.toMillis === "function" && sv.trialEndsAt.toMillis() < nowMs;
+      if (!paid && ended) return true;
+    }
+  }
+  return false;
+}
+
 async function createTenantRecords({ name, slug, chainId = null, uid, email = null, planId = null, venueType = "hookah" }) {
   const firestore = db();
   await assertSlugFree(firestore, slug, "Этот код заведения уже занят, выберите другой");
@@ -1083,7 +1113,7 @@ async function createTenantRecords({ name, slug, chainId = null, uid, email = nu
   // У точки сети своего тарифа нет, биллинг — на chains/{chainId}; «start» —
   // заглушка, возможности точки считаются по тарифу сети.
   const planSnap = await firestore.collection("plans").doc(resolvedPlanId).get();
-  const trialDays = Number(planSnap.data()?.trialDays) || 7;
+  const trialDays = !chainId && await trialAlreadyUsed(uid) ? 0 : Number(planSnap.data()?.trialDays) || 7;
 
   const batch = firestore.batch();
   batch.set(tenantRef, {
@@ -1255,7 +1285,7 @@ async function handleCreateChain(req, res) {
     if (requestedSnap.exists && requestedSnap.data().isChainPlan) resolvedPlanId = planId.trim();
   }
   const planSnap = await firestore.collection("plans").doc(resolvedPlanId).get();
-  const trialDays = Number(planSnap.data()?.trialDays) || 7;
+  const trialDays = await trialAlreadyUsed(uid) ? 0 : Number(planSnap.data()?.trialDays) || 7;
 
   const batch = firestore.batch();
   batch.set(chainRef, {
@@ -10317,6 +10347,7 @@ const botDeps = {
   requireTenantRole,
   publicUrl: (process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, ""),
   pii,
+  isOperational: (tid) => venueOperational("t", String(tid || "")),
 };
 const tgBot = createTelegram(botDeps);
 const maxBot = createTelegram({ ...botDeps, platform: "max" });
@@ -10336,6 +10367,7 @@ const telegram = {
 // delivery-admin.js и docs/delivery.md.
 const courier = createCourier({
   getMailer: () => getAuthMailer(),
+  rootOperational: (root) => (/^[tc]_/.test(root) ? venueOperational(root[0], root.slice(2)) : Promise.resolve(true)),
   courierLimit: (root) => courierLimitOf(root),
   appUrl: `${(process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, "")}/courier/`,
   db,
@@ -11554,7 +11586,7 @@ partners.setDealers(dealers);
 
 // Открытый API заведения: ключи создаёт владелец в кабинете, по ключу —
 // только чтение (меню, стоп-лист, чеки, Z-отчёты, склад) без ПДн.
-const openApi = createOpenApi({
+const openApi = createOpenApi({ isOperational: (tid) => venueOperational("t", String(tid || "")),
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, writeAuditLog, clientIp,
   ledgerReport: (tid, from, to, opts) => ledger.report(tid, from, to, opts),
 });
@@ -11583,7 +11615,7 @@ const foodcost = createFoodcost({
 // ZalPOS Vision AI: события кассы и умных камер → риск 0–100, тревоги в
 // Telegram/MAX/почту, ссылки «Смотреть момент −7 с». Видео не принимаем и не
 // храним — только текст (vision.js).
-const vision = createVision({
+const vision = createVision({ isOperational: (tid) => venueOperational("t", String(tid || "")),
   db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, clientIp,
   encrypt: (v) => tgEncrypt(tgSecretKey(), v), decrypt: (v) => tgDecrypt(tgSecretKey(), v),
   ownerAlertTelegram: (tid, text) => tgBot.ownerAlert(tid, text),
@@ -11715,7 +11747,7 @@ const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson
 const pinPepper = createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError });
 // Коннекторы: отели (PMS), СКУД, бюджетирование, бухгалтерия, CRM, Albato/ApiX-Drive (connectors.js).
 // eslint-disable-next-line no-var
-var connectors = createConnectors({
+var connectors = createConnectors({ isOperational: (tid) => venueOperational("t", String(tid || "")),
   db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, writeAuditLog,
   encrypt: (v) => tgEncrypt(tgSecretKey(), v), decrypt: (v) => tgDecrypt(tgSecretKey(), v),
   ownerAlert: (tid, text) => telegram.ownerAlert(tid, text), webhooks, ledger,
@@ -11744,17 +11776,17 @@ const advisor = createAdvisor({
 });
 
 // Заказы Яндекс Еды и Купера — сразу в кассу (aggregators.js).
-const aggregators = createAggregators({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole });
+const aggregators = createAggregators({ isOperational: (tid) => venueOperational("t", String(tid || "")), db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole });
 
 // Киоск самообслуживания: заказ на планшете, оплата на кассе (kiosk.js, kiosk-web/).
-const kiosk = createKiosk({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
+const kiosk = createKiosk({ isOperational: (tid) => venueOperational("t", String(tid || "")), db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 
 // Телефония для доставки: входящий звонок от АТС → карточка на кассе (telephony.js).
-const telephony = createTelephony({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, pii,
+const telephony = createTelephony({ isOperational: (tid) => venueOperational("t", String(tid || "")), db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, pii,
   encrypt: (v) => tgEncrypt(tgSecretKey(), v), decrypt: (v) => tgDecrypt(tgSecretKey(), v) });
 
 // Табло заказов для гостей «Готовится / Готов» (board.js, board-web/).
-const board = createBoard({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
+const board = createBoard({ isOperational: (tid) => venueOperational("t", String(tid || "")), db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 
 // Гости: сегменты, согласие на рекламные сообщения, «Вернуть гостя»
 // (guest-marketing.js). Рассылка — раз в час проверка, раз в день по поясу заведения.
@@ -11953,6 +11985,72 @@ async function handlePublicMenu(req, res) {
 }
 
 // ------------------------------------------------------------- routing
+
+// ---- Платные возможности — только при действующей подписке ----
+// Касса без оплаты закрывается, а записи в базу сервер не принимает
+// (dataWriteGate). Эти адреса пишут или считают через сервер в обход базы —
+// без проверки неоплаченное заведение пользовалось бы киоском, доставкой,
+// агрегаторами, ИИ, отчётами и сборкой приложений. Оплата, вход, выгрузка
+// своих данных, удаление, поддержка и уже начатые оплаты гостей — открыты.
+const PAID_ROUTES = new Set([
+  "/telegramSetup", "/telegramLinkCode", "/telegramAccess", "/telegramNotify", "/telegramJoinChain",
+  "/maxSetup", "/maxLinkCode", "/maxAccess", "/maxNotify", "/maxJoinChain",
+  "/guestPayStart", "/guestBookingPay", "/kassaPayStart", "/guestDeliveryOrder", "/guestDeliveryQuote",
+  "/courierAdminList", "/courierAdminSave", "/courierAdminWelcome", "/courierAdminEnable", "/courierAdminCash", "/courierAdminAssign", "/courierAdminRates", "/courierAdminReport",
+  "/deliverySettings", "/deliverySettingsSave", "/deliveryVenuePos", "/deliveryMenuSave", "/deliveryServices", "/deliveryServicesSave",
+  "/deliveryExtQuote", "/deliveryExtCall", "/deliveryExtApprove",
+  "/createBuildJob", "/rolloutApps", "/dataMigrate", "/inviteTenantMember",
+  "/apiKeys", "/webhooks", "/guestReviews", "/guestWallet", "/foodcost", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiReport",
+  "/mercury", "/edo", "/onec", "/accountingMail", "/finance", "/taxes", "/bankStatement", "/ledger", "/connectors", "/antifraud", "/vision",
+  "/advisor", "/chainOps", "/aggregatorLink", "/boardLink", "/kioskLink", "/telephonyLink", "/guestSegments", "/guestCampaign",
+  "/aiProxy", "/guestMenuTranslate", "/menuImportAi", "/invoiceImportAi",
+  "/uploadMenuImage", "/uploadBrandingLogo", "/uploadBrandingIcon",
+]);
+// Загрузки файлов: тело — не JSON, заведение — в адресе.
+// Снимки, PDF, выписки и разборы — тела до 16 МБ (точный предел — у обработчика); остальное — до 1 МБ.
+const BIG_BODY_ROUTES = new Set(["/bankStatement", "/menuImportAi", "/invoiceImportAi", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiProxy", "/aiReport", "/dataMigrate"]);
+const PAID_QUERY_ROUTES = new Set(["/uploadMenuImage", "/uploadBrandingLogo", "/uploadBrandingIcon"]);
+const operationalCache = new Map(); // "t:<id>" | "c:<id>" → { at, ok }
+
+/** Заведение (и его сеть) с действующей подпиской? Кэш 30 с. Нет такого — не блокируем (ответит обработчик). */
+async function venueOperational(kind, id) {
+  const key = `${kind}:${id}`;
+  const hit = operationalCache.get(key);
+  if (hit && Date.now() - hit.at < 30000) return hit.ok;
+  let ok = true;
+  const snap = await db().collection(kind === "c" ? "chains" : "tenants").doc(id).get().catch(() => null);
+  const d = snap && snap.exists ? snap.data() || {} : null;
+  if (d && d.status && !OPERATIONAL.has(d.status)) ok = false;
+  if (ok && d && kind === "t" && d.chainId) ok = await venueOperational("c", String(d.chainId));
+  operationalCache.set(key, { at: Date.now(), ok });
+  if (operationalCache.size > 5000) operationalCache.delete(operationalCache.keys().next().value);
+  return ok;
+}
+const SUB_BLOCKED = "Подписка заведения не оплачена — эта возможность откроется после оплаты в кабинете («Оплата»)";
+function blockedError() { const e = new HttpError(402, SUB_BLOCKED); e.code = "SUBSCRIPTION_BLOCKED"; return e; }
+async function requireOperational(tid) {
+  if (typeof tid === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(tid) && !(await venueOperational("t", tid))) throw blockedError();
+}
+
+/** Обёртка платного адреса: сначала оплата заведения или сети, потом обработчик. */
+function paidRouteGate(urlPath, handler) {
+  return async (req, res) => {
+    let tid = "";
+    let cid = "";
+    if (PAID_QUERY_ROUTES.has(urlPath)) {
+      try { tid = new URL(req.url || "/", "http://x").searchParams.get("tenantId") || ""; } catch (_) { tid = ""; }
+    } else {
+      req._zalBody = await readBody(req, BIG_BODY_ROUTES.has(urlPath) ? 16 * 1048576 : 1048576);
+      let b = {};
+      try { b = JSON.parse(req._zalBody || "{}") || {}; } catch (_) { b = {}; }
+      tid = typeof b.tenantId === "string" ? b.tenantId : "";
+      cid = typeof b.chainId === "string" ? b.chainId : "";
+    }
+    await requireOperational(tid);
+    if (cid && /^[A-Za-z0-9_-]{1,64}$/.test(cid) && !(await venueOperational("c", cid))) throw blockedError();
+    return handler(req, res);
+  };
+}
 
 const ROUTES = {
   "/supportUpload": handleSupportUpload,
@@ -12397,7 +12495,7 @@ const server = http.createServer((req, res) => {
 
   const handler = ROUTES[urlPath];
   if (!handler) return sendJson(res, 404, { error: "адрес не найден" });
-  runHandler(handler, req, res);
+  runHandler(PAID_ROUTES.has(urlPath) ? paidRouteGate(urlPath, handler) : handler, req, res);
 });
 
 scheduleDemoCleanup();
@@ -12537,4 +12635,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk });
+Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed });
