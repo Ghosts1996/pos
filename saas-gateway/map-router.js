@@ -193,7 +193,8 @@ function createRouter({ dir, log = () => {}, checkMs = 60000, now = Date.now } =
 
   function info() {
     refresh();
-    return { regions: loaded.map((g) => ({ bounds: g.bounds, builtAt: g.createdAt || null })) };
+    // regions — сети дорог в памяти (грузятся по первому маршруту, ≤3), ready — готовые файлы на диске.
+    return { regions: loaded.map((g) => ({ bounds: g.bounds, builtAt: g.createdAt || null })), ready: listGraphs(dir).length };
   }
 
   function close() {

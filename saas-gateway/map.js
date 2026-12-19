@@ -240,7 +240,7 @@ function createMap({
         // Вне районов городов подробность — до этого масштаба (карта страны).
         countryMaxzoom: country ? country.header.maxZoom : null,
       } : null,
-      route: router.available() ? { modes: [...MODES], regions: r.regions } : null,
+      route: router.available() ? { modes: [...MODES], regions: r.regions, ready: r.ready || 0 } : null,
       areas: areas(),
       build: buildStatus(),
       attribution: "© OpenStreetMap",

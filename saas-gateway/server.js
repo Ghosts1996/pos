@@ -10702,7 +10702,7 @@ function mapDigestLines() {
   const lines = ["🗺 <b>Своя карта</b>"];
   const parts = [];
   parts.push(info.tiles ? `тайлы есть (до ${info.tiles.maxzoom}-го масштаба)` : "тайлов пока нет — курьеры видят схему Яндекса");
-  parts.push(info.route ? `маршруты: районов ${info.route.regions.length}` : "маршрутов пока нет");
+  parts.push(info.route ? `маршруты: готово районов ${info.route.ready || info.route.regions.length}${info.route.regions.length ? `, в памяти ${info.route.regions.length}` : ""}` : "маршрутов пока нет");
   lines.push(parts.join(" · "));
   if (!st) lines.push("Сборка ещё не завершалась (идёт в фоне после обновления; журнал /var/log/zalpos-map.log)");
   else if (!st.ok) lines.push(`⚠️ Последняя сборка ${String(st.finishedAt || "").slice(0, 16).replace("T", " ")}: ${(st.errors || []).slice(0, 2).map((e) => String(e).slice(0, 160).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))).join("; ")}`);
@@ -10731,7 +10731,7 @@ function securityDigestLines() {
   else if (h.sshPassword === "on") parts.push("⚠️ вход по паролю SSH включён");
   parts.push(Array.isArray(h.exposed) && h.exposed.length ? `⚠️ наружу открыты порты баз: ${h.exposed.join(", ")}` : "базы данных наружу закрыты");
   lines.push(`Сервер: ${parts.join(" · ")}`);
-  if (h.rebootRequired) lines.push("ℹ️ Обновления ждут перезагрузки сервера — перезагрузите в тихое время (reboot)");
+  if (h.rebootRequired) lines.push("ℹ️ Обновления ждут перезагрузки — сервер перезагрузится сам ближайшим вт–чт в 05:40 МСК (около минуты, касса работает без связи)");
   return lines;
 }
 
