@@ -2039,7 +2039,7 @@ async function startTenantBuildLocked(tenantId, { requestedBy, rolloutSha = null
       completedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     await Promise.all([jobRefPos, jobRefKolibri, jobRefPosWindows].filter(Boolean).map((r) => r.update(failUpdate)));
-    throw new HttpError(500, "Не удалось запустить сборку в GitHub Actions — см. записи в buildJobs");
+    throw new HttpError(503, "Сервис сборки сейчас не отвечает — попробуйте через несколько минут");
   }
 
   // По этой отметке автообновление решает, кого пересобирать. Ручная
