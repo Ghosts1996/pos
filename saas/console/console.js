@@ -3044,7 +3044,7 @@ async function netFetch(url, opts = {}, ms = 30000) {
 }
 
 /** Долгие действия сервера (перенос данных, копии, удаление, сборки) — ждём дольше. */
-const LONG_CALL = /import|migrat|backup|Backup|Delete|Purge|purge|authBackend|build|Build|restore|export|Export|robokassaCheck|aiKey|ai[A-Z]/;
+const LONG_CALL = /taxes|bankStatement|ledger|import|migrat|backup|Backup|Delete|Purge|purge|authBackend|build|Build|restore|export|Export|robokassaCheck|aiKey|ai[A-Z]/;
 
 const prevMonthIso = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
@@ -6905,8 +6905,10 @@ function applyLegalMode(status) {
     // № 15 (14 декабря 2026 г.) — данные хранятся 14 дней после окончания подписки (было 10);
     // оферта п. 7.13 — «Нам доверяют» на сайте по согласию Заказчика.
     const ed15 = new Date('2026-12-14T00:00:00+03:00');
-    const num = Date.now() >= ed15.getTime() ? 15 : Date.now() >= ed14.getTime() ? 14 : Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
-    const top = num >= 15 ? ed15 : num >= 14 ? ed14 : num >= 12 ? ed12 : base;
+    // № 16 (19 декабря 2026 г.) — оферта п. 7.11: «Налоги и календарь», банковская выписка, КУДиР, строки деклараций.
+    const ed16 = new Date('2026-12-19T00:00:00+03:00');
+    const num = Date.now() >= ed16.getTime() ? 16 : Date.now() >= ed15.getTime() ? 15 : Date.now() >= ed14.getTime() ? 14 : Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
+    const top = num >= 16 ? ed16 : num >= 15 ? ed15 : num >= 14 ? ed14 : num >= 12 ? ed12 : base;
     const from = since > top ? since : top;
     LEGAL_EDITION = `Редакция № ${num} от ${from.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}`;
   }
@@ -6984,7 +6986,7 @@ function screenLegalOffer() {
         '<b>7.8. Подарки и предложения Гостям («Вернуть гостя»).</b> По поручению Заказчика Исполнитель показывает в приложении Заведения сообщения и начисляет бонусы Гостям, которые давно не приходили. Сообщения получают только Гости, давшие Исполнителю отдельное согласие на получение рекламы (ст. 18 Федерального закона «О рекламе»); Гость отказывается от них в профиле приложения, и направление прекращается сразу. Содержание сообщений и размер подарка определяет Заказчик как рекламодатель и отвечает за их соответствие законодательству; Платформа не принимает тексты с упоминанием табачной, никотинсодержащей и алкогольной продукции и ссылок. Исполнитель не передаёт Заказчику сведения о том, кто из Гостей получил сообщение, — только общие цифры.',
         '<b>7.9. Курьеры и приложение курьера.</b> Курьеров Заказчик подключает сам в личном кабинете (раздел «Доставка» → «Курьеры») в пределах числа активных курьеров по Тарифу; самостоятельной регистрации курьеров в Платформе нет, курьер видит заказы только Заведения, которое его подключило. Курьер входит в приложение курьера по адресу электронной почты и одноразовому коду из письма и при входе подписывает простой электронной подписью (ст. 5 Федерального закона от 06.04.2011 № 63-ФЗ) согласие с условиями использования приложения и согласие Заказчику на обработку своих персональных данных, в том числе на передачу местоположения во время смены; запись о согласии (дата и время, IP-адрес, адрес почты, редакция условий) хранится в Платформе. Оператором персональных данных курьеров является Заказчик; Исполнитель обрабатывает их только по поручению Заказчика (ч. 3 ст. 6 Федерального закона № 152-ФЗ) для работы Платформы, с соблюдением конфиденциальности и мер защиты, и с курьерами в договорных или иных отношениях не состоит. Курьер может сам в любой момент удалить свои данные и отозвать согласие кнопкой в приложении курьера — тогда его имя, почта, телефон и запись о согласии стираются, в истории поездок остаётся только номер курьера. Условия работы и оплаты курьера устанавливает Заказчик по договору с курьером (трудовому или гражданско-правовому); Исполнитель не является работодателем или заказчиком курьера, не оказывает услуги доставки, не принимает оплату от Гостей, не производит выплат курьерам и не рассматривает споры между Заказчиком и курьером. Заказчик отвечает за наличие договора с курьером и за то, что указанный адрес почты принадлежит курьеру, и своевременно блокирует доступ курьера, с которым прекращены отношения (блокировка действует сразу и освобождает место в лимите Тарифа). Наличные и оплату картой у двери курьер принимает от имени Заказчика; применение контрольно-кассовой техники при расчётах с Гостем — обязанность Заказчика.',
         '<b>7.10. Видеоконтроль кассы (ZalPOS Vision AI).</b> Модуль видеоконтроля — программная интеграция, которая передаёт только текстовые метаданные кассовых операций и событий (вид события, время, сумма, номер чека, условный номер сотрудника и кассы) и формирует ссылки на запись в облаке видеонаблюдения или видеорегистраторе Заказчика. Исполнитель не осуществляет сбор, запись, хранение, просмотр, обработку или передачу видеоизображений, кадров, аудиозаписей и биометрических персональных данных; видеопоток идёт от камер Заказчика к Заказчику, минуя серверы Исполнителя. Видеосъёмку ведёт Заказчик своими средствами; оператором персональных данных, содержащихся в видеозаписях, является Заказчик, и именно Заказчик обязан при необходимости уведомить Роскомнадзор об обработке персональных данных (в том числе указать цель видеонаблюдения), разместить уведомления о видеонаблюдении, ознакомить работников под подпись (ст. 74 ТК РФ) и не использовать распознавание лиц без оснований, предусмотренных ст. 11 Федерального закона № 152-ФЗ. Подключая камеры, Заказчик отмечает это в интерфейсе; Платформа сохраняет дату и время отметки, IP-адрес и учётную запись. Ключи доступа к облакам видеонаблюдения хранятся в Платформе в зашифрованном виде и показываются только в замаскированном виде. Оценка риска событий — подсказка для проверки записи, а не вывод о виновности работника; решения принимает Заказчик.',
-        '<b>7.11. Бухгалтерия, коннекторы, телефония.</b> Модули «Бухгалтерия», «Коннекторы», вебхуки, открытый API и телефонию Заказчик включает сам. «Бухгалтерия» — управленческий учёт по данным Платформы (проводки, оборотно-сальдовая ведомость, баланс, прибыли и убытки, движение денег); он не заменяет бухгалтерскую (финансовую) и налоговую отчётность, за которую отвечает Заказчик, а оценка налога в нём носит справочный характер. Подключая внешнюю систему (гостиничную, контроля доступа, бюджетирования, учёта, CRM, платформу интеграций), Заказчик поручает Исполнителю передавать в неё выбранные Заказчиком сведения и принимать из неё данные; договор с владельцем системы, законность обработки в ней данных работников Заказчика (в том числе уведомление работников о контроле доступа) и правильность принятых данных — на Заказчике. Имена, телефоны и адреса Гостей в коннекторы не передаются. Исполнитель не отвечает за работу внешних систем и за изменения их программных интерфейсов; ключи доступа к ним хранятся в зашифрованном виде.',
+        '<b>7.11. Бухгалтерия, коннекторы, телефония.</b> Модули «Бухгалтерия», «Коннекторы», вебхуки, открытый API и телефонию Заказчик включает сам. «Бухгалтерия» — управленческий учёт по данным Платформы (проводки, оборотно-сальдовая ведомость, баланс, прибыли и убытки, движение денег); он не заменяет бухгалтерскую (финансовую) и налоговую отчётность, за которую отвечает Заказчик, а оценка налога в нём носит справочный характер. Модуль «Налоги и календарь» по выбранной Заказчиком системе налогообложения рассчитывает налоги, страховые взносы и НДС по данным Платформы и загруженной Заказчиком банковской выписки, напоминает о сроках, формирует книгу учёта доходов и расходов и значения строк деклараций и расчётов; Исполнитель не является налоговым агентом, бухгалтером или представителем Заказчика и не сдаёт отчётность за него. Заказчик проверяет расчёты перед уплатой и сдачей, сам представляет отчётность и уплачивает налоги и отвечает за их полноту и сроки, в том числе за доходы и расходы, не отражённые в Платформе. Подключая внешнюю систему (гостиничную, контроля доступа, бюджетирования, учёта, CRM, платформу интеграций), Заказчик поручает Исполнителю передавать в неё выбранные Заказчиком сведения и принимать из неё данные; договор с владельцем системы, законность обработки в ней данных работников Заказчика (в том числе уведомление работников о контроле доступа) и правильность принятых данных — на Заказчике. Имена, телефоны и адреса Гостей в коннекторы не передаются. Исполнитель не отвечает за работу внешних систем и за изменения их программных интерфейсов; ключи доступа к ним хранятся в зашифрованном виде.',
         '<b>7.12. Оплата через дилера.</b> Заказчик может получить право использования Платформы через дилера ZalPOS — индивидуального предпринимателя или организацию, которым Исполнитель по отдельному договору предоставил право выдавать сублицензии (ст. 1238 ГК РФ). В этом случае стоимость, порядок оплаты, возврат денежных средств и документы об оплате определяются договором Заказчика с дилером, оплату периодов доступа Исполнителю вносит дилер, а в личном кабинете Заказчика указывается, что подписку оплачивает дилер; оплатить такую подписку напрямую Исполнителю нельзя, пока Заказчик не переведён на прямую оплату. Объём прав, правила использования Платформы, обработка персональных данных и остальные условия настоящей Оферты действуют для Заказчика в полном объёме. Дилер не является представителем или агентом Исполнителя, не вправе изменять условия Оферты и обещать функции, которых нет на Платформе; Исполнитель не отвечает по обязательствам дилера перед Заказчиком. Дилер видит в своём кабинете только название заведения Заказчика, тариф и сроки оплаченного доступа — без персональных данных Заказчика, его работников и Гостей. Заказчик в любой момент может перейти на прямую оплату, обратившись в поддержку: оплаченный дилером срок сохраняется.',
         '<b>7.13. Упоминание Заказчика на сайте («Нам доверяют»).</b> По собственному желанию Заказчик может разрешить Исполнителю безвозмездно указывать на сайте zalpos.ru и в материалах о Платформе, что Заказчик пользуется Платформой, — с наименованием заведения (сети), его логотипом и городом (простая неисключительная лицензия, ст. 1235, 1286 ГК РФ). Разрешение даётся отметкой в личном кабинете (раздел «Брендинг»), по умолчанию не дано и на стоимость и работу Платформы не влияет. Отметка в личном кабинете — письменная форма разрешения (п. 2 ст. 434 ГК РФ); Исполнитель хранит дату, время, учётную запись и IP-адрес отметки. Разрешение действует в течение срока доступа к Платформе и 14 календарных дней после его окончания, после чего упоминание снимается автоматически. В течение срока доступа отменить отметку в личном кабинете нельзя: Заказчик вправе отозвать разрешение письменным заявлением в поддержку, и Исполнитель удаляет упоминание в течение 30 календарных дней со дня получения заявления. Исполнитель не указывает фамилию, имя и отчество индивидуального предпринимателя и иные персональные данные, а также наименования, которые не могут использоваться в рекламе по закону; Исполнитель вправе не показывать любое упоминание без объяснения причин. Заказчик гарантирует, что вправе разрешить использование наименования и логотипа.',
         'Обработка персональных данных самого Заказчика и его представителей осуществляется по Политике обработки персональных данных, опубликованной на сайте.',
@@ -8983,6 +8985,8 @@ function watchDashboardData(tenantId) {
         ${role === 'owner' || role === 'admin' ? `<div id="f-onec-box">${onecBoxHtml(tenantId)}</div>` : ''}
       </div>
       ${role === 'owner' || role === 'admin' ? `<div id="f-fin-box">${financeBoxHtml(tenantId)}</div>` : ''}
+      ${role === 'owner' || role === 'admin' ? `<div id="f-tax-box">${taxBoxHtml(tenantId, employees || [], empName)}</div>` : ''}
+      ${role === 'owner' || role === 'admin' ? `<div id="f-bank-box">${bankBoxHtml(tenantId)}</div>` : ''}
       ${role === 'owner' || role === 'admin' ? `<div id="f-led-box">${ledgerBoxHtml(tenantId, tenant)}</div>` : ''}
       ${menuAbcBoxHtml(tenantId)}
       <h2>Быстрый доступ</h2>
@@ -10390,6 +10394,8 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'overview' && $('f-onec-box')) bindOnecBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-fin-box')) bindFinanceBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-led-box')) bindLedgerBox(tenantId, tenant, draw);
+    if (activeTab === 'overview' && $('f-tax-box')) bindTaxBox(tenantId, draw);
+    if (activeTab === 'overview' && $('f-bank-box')) bindBankBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-adv-box')) bindAdvisorBox(tenantId, draw);
     if (activeTab === 'overview' && $('f-acc-export')) {
       $('f-acc-export').onclick = () => exportForAccountant(tenantId, tenant.name, generalSettings?.timezone || 'Europe/Moscow');
@@ -13149,6 +13155,280 @@ const finState = new Map(); // tenantId → { month, data, error, loading, form 
 function finMonthNow() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+// ---------- «Налоги и календарь» (saas-gateway/taxes.js): система налогообложения,
+// налог по кварталам из данных ZalPOS, взносы, НДС на УСН, сроки — без бухгалтера.
+const taxState = new Map(); // tenantId → { year, data, error, loading, edit, showAll }
+
+function taxBoxHtml(tenantId, employees = [], nameOf = null) {
+  const st = taxState.get(tenantId) || { year: new Date().getFullYear() };
+  const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
+  const head = `<div class="acc-export-head"><b>Налоги и календарь</b>
+    <span class="small muted">Выберите систему налогообложения — налог, взносы и НДС посчитаются сами из чеков, склада, зарплаты и расходов,
+    а сроки уведомлений и платежей придут вам в бот заранее.</span></div>`;
+  const d = st.data;
+  if (!d) {
+    return `<div class="card fin-card tax-card">${head}
+      <div class="small ${st.error ? '' : 'muted'}" style="margin-top:10px;${st.error ? 'color:var(--danger)' : ''}">${st.error ? esc(st.error) : 'Считаю налоги за год…'}</div></div>`;
+  }
+  const s = d.settings || {};
+  const busy = st.loading ? ' disabled aria-busy="true"' : '';
+  const opt = (v, t, cur) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${t}</option>`;
+  const psn = s.psn || {};
+  const form = `<div class="tax-form">
+      <label class="small">Кто вы<select id="f-tax-form">${opt('ip', 'ИП', s.form)}${opt('ooo', 'ООО', s.form)}</select></label>
+      <label class="small">Система налогообложения<select id="f-tax-regime">${s.regime ? '' : '<option value="">— выберите —</option>'}${(d.regimes || []).map((r) => opt(r.id, r.name, s.regime)).join('')}</select></label>
+      <label class="small">Ставка, % <span class="muted">(если регион снизил)</span><input id="f-tax-rate" type="number" inputmode="decimal" step="0.1" min="0" max="25" value="${esc(String(s.rate || ''))}"></label>
+      <label class="small">НДС<select id="f-tax-vat">${opt('auto', 'Сам по доходу', s.vatMode)}${opt('exempt', 'Освобождён', s.vatMode)}${opt('5', '5 %', s.vatMode)}${opt('7', '7 %', s.vatMode)}${opt('22', '22 % с вычетами', s.vatMode)}</select></label>
+      <label class="small">Доход за прошлый год, ₽<input id="f-tax-prev" type="number" inputmode="numeric" min="0" value="${s.prevYearIncome || ''}" placeholder="для НДС на УСН"></label>
+      <label class="small">Доходы вне кассы за год, ₽<input id="f-tax-other" type="number" inputmode="numeric" min="0" value="${s.otherIncome || ''}" placeholder="аренда, проценты банка"></label>
+      <label class="accmail-on"><input type="checkbox" id="f-tax-emp"${s.employees ? ' checked' : ''}><span>Есть работники по трудовому договору</span></label>
+      <label class="accmail-on"><input type="checkbox" id="f-tax-ipq"${s.ipQuarterly !== false ? ' checked' : ''}><span>Взносы ИП за себя плачу каждый квартал <span class="small muted">(авансы по УСН меньше)</span></span></label>
+      <details class="tax-psn"${(s.staff || []).length ? ' open' : ''}><summary class="small"><b>Работники по трудовому договору — оклады</b></summary>
+        <p class="small muted" style="margin:6px 0">Впишите официальный оклад в месяц — НДФЛ, взносы, 6-НДФЛ, РСВ и сроки посчитаются сами. Пусто — сотрудник не оформлен.</p>
+        <div class="tax-staff">${(employees || []).filter((e) => e && e.active !== false).slice(0, 300).map((e) => {
+          const cur = (s.staff || []).find((x) => x.id === e.id);
+          const nm = (typeof nameOf === 'function' ? nameOf(e) : e.name) || 'Сотрудник';
+          return `<label class="small">${esc(nm)}<input type="number" inputmode="numeric" min="0" class="tax-sal" data-emp="${esc(e.id)}" value="${cur ? cur.salary : ''}" placeholder="оклад, ₽"></label>`;
+        }).join('') || '<span class="small muted">Сотрудников пока нет — добавьте их в «Команде».</span>'}</div>
+        <label class="accmail-on"><input type="checkbox" id="f-tax-msp"${s.msp !== false ? ' checked' : ''}><span>В реестре МСП, основной вид — общепит (ОКВЭД 56): взносы 15 % сверх 1,5 МРОТ</span></label>
+        <label class="small">Взносы «на травматизм», %<input id="f-tax-inj" type="number" inputmode="decimal" step="0.1" min="0.2" max="8.5" value="${s.injuryPct || 0.2}"></label>
+      </details>
+      <details class="tax-psn"${psn.cost ? ' open' : ''}><summary class="small"><b>Есть патент (ПСН)</b></summary>
+        <div class="tax-form">
+          <label class="small">Стоимость патента, ₽<input id="f-tax-psn-cost" type="number" inputmode="numeric" min="0" value="${psn.cost || ''}"></label>
+          <label class="small">С<input id="f-tax-psn-from" type="date" value="${esc(psn.from || '')}"></label>
+          <label class="small">По<input id="f-tax-psn-to" type="date" value="${esc(psn.to || '')}"></label>
+          <label class="small">Доля выручки под патентом, %<input id="f-tax-psn-share" type="number" inputmode="numeric" min="0" max="100" value="${psn.share ?? ''}"></label>
+        </div>
+        <p class="small muted" style="margin:4px 0 0">Стоимость возьмите из калькулятора патента на сайте ФНС.</p>
+      </details>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary" id="f-tax-save" style="width:auto"${busy}>Сохранить и посчитать</button>
+      ${s.regime ? '<button type="button" class="btn btn-ghost" id="f-tax-cancel" style="width:auto">Отмена</button>' : ''}</div>
+    </div>`;
+  const warn = (d.warnings || []).map((w) => `<div class="small" style="color:var(--warning);margin:6px 0">⚠️ ${esc(w)}</div>`).join('');
+  const err = st.error ? `<div class="small" style="color:var(--danger);margin:8px 0">${esc(st.error)}</div>` : '';
+  if (!s.regime || st.edit) return `<div class="card fin-card tax-card">${head}${err}${form}</div>`;
+  const t = d.totals || {};
+  const ipc = t.ipContrib || {};
+  const yearPick = `<select id="f-tax-year" aria-label="Год">${[0, 1].map((k) => { const y = new Date().getFullYear() - k; return opt(y, `${y} год`, st.year); }).join('')}</select>`;
+  const fmtD = (ymd) => ymd.split('-').reverse().join('.');
+  const upcoming = (d.events || []).filter((e) => !e.past);
+  const list = st.showAll ? d.events || [] : upcoming.slice(0, 6);
+  const KIND = { pay: 'Платёж', notice: 'Уведомление', report: 'Отчёт' };
+  return `<div class="card fin-card tax-card">${head}${err}
+    <div class="row acc-export-row" style="align-items:center">
+      <span class="small"><b>${esc(d.regimeName)}</b>${s.rate && !String(s.regime).startsWith('ausn') && s.regime !== 'psn' ? ` · ${String(s.rate).replace('.', ',')} %` : ''} · ${s.form === 'ooo' ? 'ООО' : 'ИП'}</span>
+      ${yearPick}
+      <button type="button" class="btn btn-ghost" id="f-tax-edit" style="width:auto">Изменить</button>
+      <button type="button" class="btn btn-ghost" id="f-tax-papers" style="width:auto"${busy}>Скачать бумаги за год</button>
+    </div>
+    ${warn}
+    <div class="fin-kpis">
+      <div><span class="small muted">Налог за ${d.year}</span><b class="num">${rub(t.tax)}</b><span class="small muted">с дохода ${rub(t.income)}</span></div>
+      ${ipc.total ? `<div><span class="small muted">Взносы ИП за себя</span><b class="num">${rub(ipc.total)}</b><span class="small muted">${rub(ipc.fixed)} + 1 % ${rub(ipc.onePct)}</span></div>` : ''}
+      ${t.payroll ? `<div><span class="small muted">Зарплата: НДФЛ и взносы</span><b class="num">${rub(t.payroll.ndfl + t.payroll.contrib + t.payroll.injury)}</b><span class="small muted">с окладов ${rub(t.payroll.gross)} за год</span></div>` : ''}
+      ${t.vatRate ? `<div><span class="small muted">НДС ${t.vatRate} %</span><b class="num">${rub(t.vat)}</b><span class="small muted">${t.vatFrom && t.vatFrom > 1 ? `с ${String(t.vatFrom).padStart(2, '0')}.${d.year}` : 'с начала года'}</span></div>` : ''}
+    </div>
+    <details class="fin-details"><summary><b>По кварталам</b></summary>
+      <div class="table-wrap"><table class="fin-table"><thead><tr><th>Квартал</th><th class="num">Доход</th><th class="num">Расходы</th>${t.vatRate ? '<th class="num">НДС</th>' : ''}<th class="num">К уплате</th></tr></thead><tbody>
+        ${(d.quarters || []).map((q) => `<tr><td>${q.q} кв.<div class="small muted">${esc(q.detail || '')}</div></td><td class="num">${rub(q.income)}</td><td class="num">${rub(q.expenses)}</td>${t.vatRate ? `<td class="num">${rub(q.vat)}</td>` : ''}<td class="num"><b>${rub(q.tax)}</b></td></tr>`).join('')}
+      </tbody></table></div>
+    </details>
+    <div class="tax-cal"><b>Календарь</b>
+      ${list.length ? list.map((e) => `<div class="tax-ev${e.past ? ' past' : ''}"><span class="tax-date num">${fmtD(e.date)}</span>
+        <span><span class="small muted">${KIND[e.kind] || ''}</span><br>${esc(e.title)}</span><span class="num">${e.amount != null ? rub(e.amount) : ''}</span></div>`).join('') : '<div class="small muted">Ближайших сроков нет.</div>'}
+      ${(d.events || []).length > list.length || st.showAll ? `<button type="button" class="btn-link" id="f-tax-all" style="width:auto">${st.showAll ? 'Только ближайшие' : `Все сроки года (${(d.events || []).length})`}</button>` : ''}
+    </div>
+    <p class="small muted" style="margin:10px 0 0">Сроки на выходных перенесены на понедельник; праздничные переносы сверяйте с календарём ФНС. Расчёт делает программа по данным ZalPOS — проверьте перед уплатой: сдаёт отчёты и отвечает за них заведение.</p>
+  </div>`;
+}
+
+/** Листы Excel «бумаг за год»: КУДиР, строки декларации УСН, зарплата для 6-НДФЛ и РСВ. */
+function taxPaperSheets(p) {
+  const ru = (ymd) => String(ymd || '').split('-').reverse().join('.');
+  const k = p.kudir || { rows: [] };
+  const kRows = [['№', 'Дата и номер первичного документа', 'Содержание операции', 'Доходы, учитываемые при исчислении налоговой базы, ₽', 'Расходы, учитываемые при исчислении налоговой базы, ₽']];
+  let inc = 0, exp = 0;
+  k.rows.forEach((r, i) => { inc += r.income; exp += r.expense; kRows.push([i + 1, `${ru(r.date)} · ${r.doc}`, r.text, r.income || '', k.withExpenses ? r.expense || '' : '']); });
+  kRows.push(['', '', 'Итого за год', Math.round(inc * 100) / 100, k.withExpenses ? Math.round(exp * 100) / 100 : '']);
+  const sheets = [
+    { name: 'КУДиР — раздел I', rows: kRows },
+    { name: 'КУДиР — справка', rows: [['Показатель', 'Значение'], ['Год', p.year], ['Система', p.regimeName || ''], ['Доходы за год, ₽', Math.round(inc * 100) / 100],
+      ...(k.withExpenses ? [['Расходы за год, ₽', Math.round(exp * 100) / 100]] : []), ...(k.psnShare ? [['Доля выручки под патентом, %', k.psnShare]] : []),
+      ['Как сдать', 'КУДиР в налоговую не сдают — храните 4 года и распечатайте по требованию ФНС.']] },
+  ];
+  if ((p.declaration || []).length) {
+    sheets.push({ name: 'Декларация УСН — строки', rows: [['Раздел', 'Строка', 'Что это', 'Значение'], ...p.declaration,
+      ['', '', 'Как сдать: личный кабинет налогоплательщика → «Декларации» → «Заполнить онлайн» (или программа оператора ЭДО) — перенесите значения по номерам строк. Сверьте с формой текущего года.', '']] });
+  }
+  if (p.payroll) {
+    const q = [0, 1, 2, 3].map((i) => p.payroll.slice(i * 3, i * 3 + 3).reduce((a, m) => ({ gross: a.gross + m.gross, ndfl: a.ndfl + m.ndfl, contrib: a.contrib + m.contrib, injury: a.injury + m.injury }), { gross: 0, ndfl: 0, contrib: 0, injury: 0 }));
+    const rnd = (v) => Math.round(v * 100) / 100;
+    sheets.push({ name: 'Зарплата — 6-НДФЛ и РСВ', rows: [['Период', 'Начислено, ₽', 'НДФЛ, ₽', 'Страховые взносы, ₽', 'Травматизм, ₽'],
+      ...p.payroll.map((m, i) => [`${String(i + 1).padStart(2, '0')}.${p.year}`, rnd(m.gross), rnd(m.ndfl), rnd(m.contrib), rnd(m.injury)]),
+      ...q.map((x, i) => [`${i + 1} кв. (для 6-НДФЛ, РСВ, ЕФС-1)`, rnd(x.gross), rnd(x.ndfl), rnd(x.contrib), rnd(x.injury)])] });
+  }
+  return sheets;
+}
+
+function bindTaxBox(tenantId, redraw) {
+  const st = taxState.get(tenantId) || { year: new Date().getFullYear() };
+  taxState.set(tenantId, st);
+  const run = async (extra = null) => {
+    st.loading = true;
+    st.error = '';
+    if (st.data) redraw();
+    try {
+      st.data = (await callSaasGateway('taxes', { tenantId, year: st.year, action: extra ? 'settings' : 'get', ...(extra ? { settings: extra } : {}) })).data;
+      if (extra) { st.edit = false; toast('Сохранено'); }
+    } catch (e) {
+      st.error = e && e.message ? e.message : 'Не удалось посчитать налоги';
+    } finally {
+      st.loading = false;
+      redraw();
+    }
+  };
+  if (!st.data && !st.loading && !st.error) { run(); return; }
+  const val = (id) => ($(id) || {}).value || '';
+  if ($('f-tax-save')) $('f-tax-save').onclick = () => {
+    const cost = Number(val('f-tax-psn-cost')) || 0;
+    run({
+      form: val('f-tax-form'), regime: val('f-tax-regime'), rate: Number(val('f-tax-rate')) || 0, vatMode: val('f-tax-vat'),
+      prevYearIncome: Number(val('f-tax-prev')) || 0, otherIncome: Number(val('f-tax-other')) || 0,
+      employees: !!($('f-tax-emp') || {}).checked, ipQuarterly: !!($('f-tax-ipq') || {}).checked,
+      staff: [...document.querySelectorAll('.tax-sal')].map((el) => ({ id: el.dataset.emp, salary: Number(el.value) || 0 })).filter((x) => x.salary > 0),
+      msp: !!($('f-tax-msp') || {}).checked, injuryPct: Number(val('f-tax-inj')) || 0.2,
+      psn: cost > 0 ? { cost, from: val('f-tax-psn-from'), to: val('f-tax-psn-to'), share: Number(val('f-tax-psn-share')) || 0 } : null,
+    });
+  };
+  if ($('f-tax-regime')) $('f-tax-regime').onchange = () => {
+    const r = ((st.data && st.data.regimes) || []).find((x) => x.id === val('f-tax-regime'));
+    if (r && $('f-tax-rate')) $('f-tax-rate').value = r.rate || '';
+  };
+  if ($('f-tax-edit')) $('f-tax-edit').onclick = () => { st.edit = true; redraw(); };
+  if ($('f-tax-papers')) $('f-tax-papers').onclick = async () => {
+    const btn = $('f-tax-papers');
+    btn.disabled = true; btn.textContent = 'Собираю…';
+    try {
+      const p = (await callSaasGateway('taxes', { tenantId, year: st.year, action: 'papers' })).data;
+      const blob = new Blob([buildXlsx(taxPaperSheets(p))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `Налоги ${p.year} — КУДиР и декларация.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { toast(e.message || 'Не удалось собрать'); }
+    finally { const b = $('f-tax-papers'); if (b) { b.disabled = false; b.textContent = 'Скачать бумаги за год'; } }
+  };
+  if ($('f-tax-cancel')) $('f-tax-cancel').onclick = () => { st.edit = false; redraw(); };
+  if ($('f-tax-all')) $('f-tax-all').onclick = () => { st.showAll = !st.showAll; redraw(); };
+  if ($('f-tax-year')) $('f-tax-year').onchange = () => { st.year = Number(val('f-tax-year')); run(); };
+}
+
+// ---------- «Банковская выписка» (saas-gateway/bank.js): файл «1С: клиент-банк» →
+// расчётный счёт в «Бухгалтерии» и «Налогах»; вид операции можно поменять.
+const bankState = new Map(); // tenantId → { month, data, error, loading, msg }
+
+/** Текст выписки: UTF-8, если файл в ней читается; иначе windows-1251 («Кодировка=Windows»)
+ *  или cp866 («Кодировка=DOS»). Банки чаще всего отдают windows-1251. */
+function decodeBankFile(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { /* не UTF-8 */ }
+  const win = new TextDecoder('windows-1251').decode(buf);
+  if (/=DOS\s*$/im.test(win.slice(0, 600))) return new TextDecoder('ibm866').decode(buf);
+  return win;
+}
+/** Большую выписку — частями по документам: кириллица — 2 байта на знак, запрос к серверу ≤ ~0,7 МБ. */
+function splitBankText(text, max = 340000) {
+  if (text.length <= max) return [text];
+  const i0 = text.indexOf('СекцияДокумент=');
+  const head = i0 > 0 ? text.slice(0, i0) : '1CClientBankExchange\r\n';
+  const docs = text.slice(i0).split(/(?<=КонецДокумента)\r?\n/);
+  const parts = [];
+  let cur = head;
+  for (const d of docs) {
+    if (cur.length + d.length > max && cur !== head) { parts.push(cur); cur = head; }
+    cur += `${d}\r\n`;
+  }
+  if (cur !== head) parts.push(cur);
+  return parts;
+}
+
+function bankBoxHtml(tenantId) {
+  const st = bankState.get(tenantId) || { month: finMonthNow() };
+  const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
+  const opt = accMonthOptions().replace(/ selected/g, '').replace(`value="${st.month}"`, `value="${st.month}" selected`);
+  const d = st.data;
+  const cats = (d && d.categories) || [];
+  const sel = (o) => `<select class="bank-cat" data-bank-id="${esc(o.id)}" aria-label="Вид операции">${cats.filter((c) => c.dir === o.dir)
+    .map((c) => `<option value="${esc(c.id)}"${c.id === o.category ? ' selected' : ''}>${esc(c.name)}${c.note ? ` — ${esc(c.note)}` : ''}</option>`).join('')}</select>`;
+  return `<div class="card fin-card bank-card">
+    <div class="acc-export-head"><b>Банковская выписка</b>
+      <span class="small muted">В интернет-банке выберите «Экспорт в 1С» и загрузите файл .txt: оплаты поставщикам, аренда, налоги и прочие поступления
+      попадут в «Бухгалтерию» и «Налоги» сами. Деньги от эквайринга и агрегаторов уже есть в выручке кассы — второй раз не считаются.</span></div>
+    <div class="row acc-export-row">
+      <label class="btn btn-primary" style="width:auto;margin:0"${st.loading ? ' aria-busy="true"' : ''}>Загрузить выписку<input type="file" id="f-bank-file" accept=".txt,text/plain" hidden></label>
+      <select id="f-bank-month" aria-label="Месяц">${opt}</select>
+    </div>
+    ${st.msg ? `<div class="small" style="color:var(--success);margin:6px 0">${esc(st.msg)}</div>` : ''}
+    ${st.error ? `<div class="small" style="color:var(--danger);margin:6px 0">${esc(st.error)}</div>` : ''}
+    ${st.loading ? '<div class="small muted">Загружаю…</div>' : ''}
+    ${d ? (d.ops.length ? `<div class="small muted" style="margin:6px 0">Пришло ${rub(d.totals.in)} · ушло ${rub(d.totals.out)} · операций ${d.totals.count}. Вид определён сам — поправьте, если нужно.</div>
+      <div class="bank-list">${d.ops.map((o) => `<div class="bank-op"><div><span class="small muted">${esc(o.date.split('-').reverse().join('.'))}</span>
+        <b class="num" style="color:${o.dir === 'in' ? 'var(--success)' : 'inherit'}">${o.dir === 'in' ? '+' : '−'}${rub(o.amount)}</b></div>
+        <div class="small"><b>${esc(o.who || '—')}</b>${o.inn ? ` · ИНН ${esc(o.inn)}` : ''}<br><span class="muted">${esc(o.purpose || '')}</span></div>${sel(o)}</div>`).join('')}</div>
+      <button type="button" class="btn-link" id="f-bank-del" style="width:auto;color:var(--danger)">Удалить выписку за этот месяц</button>`
+      : '<div class="small muted">За этот месяц выписки нет.</div>') : ''}
+  </div>`;
+}
+
+function bindBankBox(tenantId, redraw) {
+  const st = bankState.get(tenantId) || { month: finMonthNow() };
+  bankState.set(tenantId, st);
+  const call = (body) => callSaasGateway('bankStatement', { tenantId, ...body }).then((r) => r.data);
+  const load = async () => {
+    st.loading = true; st.error = ''; redraw();
+    try { st.data = await call({ action: 'list', month: st.month }); } catch (e) { st.error = e.message || 'Не загрузилось'; }
+    finally { st.loading = false; redraw(); }
+  };
+  if (!st.data && !st.loading && !st.error) { load(); return; }
+  if ($('f-bank-month')) $('f-bank-month').onchange = (e) => { st.month = e.target.value; st.msg = ''; load(); };
+  if ($('f-bank-file')) $('f-bank-file').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    st.loading = true; st.error = ''; st.msg = ''; redraw();
+    try {
+      if (f.size > 20 * 1024 * 1024) throw new Error('Файл больше 20 МБ — выгрузите месяц или квартал');
+      const parts = splitBankText(decodeBankFile(await f.arrayBuffer()));
+      let added = 0, same = 0, months = [];
+      for (const text of parts) {
+        const r = await call({ action: 'import', text });
+        added += r.added; same += r.same; months = [...new Set([...months, ...r.months])];
+      }
+      if (months.length) st.month = months[months.length - 1];
+      st.msg = `Загружено операций: ${added}${same ? `, уже были: ${same}` : ''}. Месяцы: ${months.map((m) => m.split('-').reverse().join('.')).join(', ')}.`;
+      st.data = await call({ action: 'list', month: st.month });
+      if (typeof taxState !== 'undefined') taxState.delete(tenantId);
+    } catch (err) { st.error = err.message || String(err); }
+    finally { st.loading = false; redraw(); }
+  };
+  document.querySelectorAll('.bank-cat').forEach((el) => {
+    el.onchange = async () => {
+      try {
+        await call({ action: 'category', id: el.dataset.bankId, category: el.value });
+        const o = st.data && st.data.ops.find((x) => x.id === el.dataset.bankId);
+        if (o) o.category = el.value;
+        taxState.delete(tenantId);
+        toast('Сохранено');
+      } catch (err) { toast(err.message || 'Не сохранилось'); }
+    };
+  });
+  if ($('f-bank-del')) $('f-bank-del').onclick = async () => {
+    if (!(await uiConfirm(`Удалить загруженную выписку за ${st.month.split('-').reverse().join('.')}? Операции уйдут из бухгалтерии и налогов; файл можно загрузить снова.`))) return;
+    try { st.data = await call({ action: 'delete', month: st.month }); taxState.delete(tenantId); } catch (err) { st.error = err.message; }
+    redraw();
+  };
 }
 
 function financeBoxHtml(tenantId) {

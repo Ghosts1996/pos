@@ -2205,11 +2205,19 @@ describe("Камеры для журнала кассы (meta/cameras)", () => {
       await setDoc(doc(ctx.firestore(), "connectors/c1"), { tenantId: "tenantA", credEnc: "v1:xxx" });
       await setDoc(doc(ctx.firestore(), "tenants/tenantA/accessEvents/a1"), { dir: "in" });
       await setDoc(doc(ctx.firestore(), "tenants/tenantA/pmsRooms/214"), { occupied: true });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/taxSettings/main"), { regime: "usn6" });
+      await setDoc(doc(ctx.firestore(), "taxState/tenantA"), { sent: {} });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/bankOps/x1"), { amount: 1 });
     });
     for (const who of ["ownerA", "empA", "guestA", "ownerB"]) {
       await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/ledgerEntries/e1")));
       await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/ledgerEntries/e2"), { debit: "50", credit: "90.01", amount: 1 }));
       await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/ledgerSettings/main"), { closedUntil: "" }));
+      await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/taxSettings/main")));
+      await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/taxSettings/main"), { regime: "usn15" }));
+      await assertFails(getDoc(doc(ctxFor(who), "taxState/tenantA")));
+      await assertFails(getDoc(doc(ctxFor(who), "tenants/tenantA/bankOps/x1")));
+      await assertFails(setDoc(doc(ctxFor(who), "tenants/tenantA/bankOps/x2"), { amount: 1 }));
       await assertFails(getDoc(doc(ctxFor(who), "connectors/c1")));
       await assertFails(setDoc(doc(ctxFor(who), "connectors/c2"), { tenantId: "tenantA" }));
       await assertFails(getDoc(doc(ctxFor(who), "connectorState/tenantA")));
