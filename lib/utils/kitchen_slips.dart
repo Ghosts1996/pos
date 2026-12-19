@@ -41,6 +41,10 @@ class KitchenSlip {
   final DateTime at;
   final List<KitchenSlipLine> lines;
 
+  /// Листок «ОТМЕНА»: позицию убрали из счёта после бегунка — цех её не
+  /// готовит (SaaS, видео 19.12.2026).
+  final bool cancel;
+
   const KitchenSlip({
     required this.station,
     required this.tableName,
@@ -48,13 +52,16 @@ class KitchenSlip {
     this.waiter = '',
     required this.at,
     required this.lines,
+    this.cancel = false,
   });
 
-  String get title => switch (station) {
+  String get stationTitle => switch (station) {
         SaleKind.bar => 'БАР',
         SaleKind.hookah => 'КАЛЬЯНЫ',
         _ => 'КУХНЯ',
       };
+
+  String get title => cancel ? 'ОТМЕНА · $stationTitle' : stationTitle;
 
   int get pieces => lines.fold(0, (a, l) => a + l.qty);
 }
@@ -102,3 +109,42 @@ Map<String, int> kitchenSlipsSentQty(List<KitchenSlip> slips) => {
       for (final slip in slips)
         for (final l in slip.lines) l.lineId: l.lineQty,
     };
+
+/// Сколько из [removed] убираемых штук строки [line] уже ушло бегунком.
+/// Убираются сначала ждущие кнопки «На кухню», потом ещё не напечатанные,
+/// и только потом напечатанные — на них цеху нужен листок «ОТМЕНА».
+int kitchenCancelledPrinted(OrderItem line, int removed) {
+  if (removed <= 0 || line.menuItemId.isEmpty) return 0;
+  final printed = line.sent < line.live ? line.sent : line.live;
+  if (printed <= 0) return 0;
+  final fromLive = removed - line.draft;
+  if (fromLive <= 0) return 0;
+  final left = line.live - fromLive;
+  final n = printed - (left < 0 ? 0 : left);
+  return n < 0 ? 0 : n;
+}
+
+/// Листок «ОТМЕНА» в цех позиции [line], если убрали уже напечатанное.
+KitchenSlip? kitchenCancelSlip(SessionModel s, OrderItem line, int removed,
+    {String reason = '', String waiter = '', DateTime? at}) {
+  final n = kitchenCancelledPrinted(line, removed);
+  if (n <= 0) return null;
+  return KitchenSlip(
+    station: line.effectiveKind,
+    tableName: s.tableName,
+    guestTag: s.guestTag,
+    waiter: waiter.isNotEmpty ? waiter : s.employeeName,
+    at: at ?? DateTime.now(),
+    cancel: true,
+    lines: [
+      KitchenSlipLine(
+        menuItemId: line.menuItemId,
+        lineId: line.lineId,
+        name: line.displayName,
+        qty: n,
+        lineQty: line.qty - removed,
+        note: reason,
+      ),
+    ],
+  );
+}

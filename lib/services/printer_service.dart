@@ -320,9 +320,10 @@ Future<List<int>> buildKitchenSlipsBytes(List<KitchenSlip> slips, {PaperSize? pa
         styles: const PosStyles(align: PosAlign.center)));
     bytes.addAll(g.hr());
     for (final l in slip.lines) {
-      bytes.addAll(g.text('${l.qty} x ${l.name}${l.more ? ' (ещё)' : ''}',
+      bytes.addAll(g.text(
+          slip.cancel ? 'НЕ ГОТОВИТЬ: ${l.qty} x ${l.name}' : '${l.qty} x ${l.name}${l.more ? ' (ещё)' : ''}',
           styles: const PosStyles(bold: true, height: PosTextSize.size2)));
-      if (l.note.isNotEmpty) bytes.addAll(g.text('   ! ${l.note}'));
+      if (l.note.isNotEmpty) bytes.addAll(g.text(slip.cancel ? '   Причина: ${l.note}' : '   ! ${l.note}'));
     }
     bytes.addAll(g.hr());
     bytes.addAll(g.text('Всего: ${slip.pieces} шт.', styles: const PosStyles(align: PosAlign.right, fontType: PosFontType.fontB)));
