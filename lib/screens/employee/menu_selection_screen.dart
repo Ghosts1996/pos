@@ -11,6 +11,8 @@ import '../../models/session_model.dart';
 import '../../models/menu_models.dart';
 import '../../services/audit_log_service.dart';
 import '../../services/firestore_service.dart';
+import '../../services/kitchen_cancel_print.dart';
+import '../../widgets/printer_issue_snack.dart';
 import '../../services/scanner_service.dart';
 import '../../services/chestny_znak_service.dart';
 import '../../services/piot_service.dart';
@@ -568,6 +570,10 @@ class _CategoryItemsScreenState extends State<_CategoryItemsScreen> {
                   }
                   try {
                     await fs.changeOrderItemQty(session.id, line.lineId, -1, employeeId: employeeId);
+                    unawaited(printKitchenCancel(snap.data ?? session, line, 1, reason: reason, waiter: employeeName)
+                        .then((problem) {
+                      if (problem != null && context.mounted) showPrinterIssue(context, problem);
+                    }));
                     // Любое удаление — в журнал кассы: владелец видит, что и кто убрал.
                     unawaited(AuditLogService.instance.orderItemRemoved(
                       employeeName: employeeName,

@@ -12,6 +12,7 @@ import '../../models/table_model.dart';
 import '../../models/session_model.dart';
 import '../../services/audit_log_service.dart';
 import '../../services/firestore_service.dart';
+import '../../services/kitchen_cancel_print.dart';
 import '../../services/printer_service.dart';
 import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/delivery_order_card.dart';
@@ -1025,6 +1026,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
     try {
       await _fs.changeOrderItemQty(session.id, line.lineId, delta, employeeId: widget.employee.id);
+      if (delta < 0) {
+        unawaited(printKitchenCancel(session, line, -delta, reason: reason, waiter: (_me ?? widget.employee).name)
+            .then((problem) {
+          if (problem != null && mounted) showPrinterIssue(context, problem, detail: 'Позиция убрана из счёта');
+        }));
+      }
       if (delta < 0 && !approved) {
         unawaited(AuditLogService.instance.orderItemRemoved(
           employeeName: (_me ?? widget.employee).name,

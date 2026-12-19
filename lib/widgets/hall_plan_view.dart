@@ -73,6 +73,11 @@ class HallPlanView extends StatefulWidget {
   /// краем. Редактору важнее видеть, куда ставить.
   final bool fitWidth;
 
+  /// Кнопки «＋ / − / все столы» поверх схемы. Сенсорный экран моноблока
+  /// с Windows часто отдаёт касания как мышь — щипок не работает, а
+  /// кнопками масштаб меняется на любом экране (видео 19.12.2026).
+  final bool zoomButtons;
+
   HallPlanView({
     super.key,
     required this.tables,
@@ -91,6 +96,7 @@ class HallPlanView extends StatefulWidget {
     this.transformationController,
     this.frameKey,
     this.fitWidth = false,
+    this.zoomButtons = true,
   })  : wallColor = wallColor ?? HallPlanView.kHallWallColor,
         floorColor = floorColor ?? AppColors.surface,
         lineColor = lineColor ?? AppColors.border;
@@ -268,7 +274,10 @@ class _HallPlanViewState extends State<HallPlanView> {
     var h = math.max(viewport.height / low, area.height);
     var ox = (w - area.width) / 2 - area.left;
     var oy = (h - area.height) / 2 - area.top;
-    if (_keptField && _fittedFor != null && _fittedFor!.contains('|') && fitKey.contains('|') &&
+    if (_keptField &&
+        _fittedFor != null &&
+        _fittedFor!.contains('|') &&
+        fitKey.contains('|') &&
         _fittedFor!.substring(_fittedFor!.indexOf('|')) != fitKey.substring(fitKey.indexOf('|'))) {
       _keptField = false;
     }
@@ -318,22 +327,87 @@ class _HallPlanViewState extends State<HallPlanView> {
     }
     if (!keepView) _field = Rect.fromLTWH(ox, oy, w, h);
     _placedViewport = viewport;
-    return _touchAware(InteractiveViewer(
-      transformationController: _transform,
-      constrained: false,
-      minScale: low,
-      maxScale: math.max(2.5, start * 2),
-      scaleFactor: _wheelScale,
-      panEnabled: widget.panEnabled,
-      boundaryMargin: EdgeInsets.zero,
-      child: SizedBox(
-        width: w,
-        height: h,
-        child: Stack(clipBehavior: Clip.hardEdge, children: [
-          Positioned(left: ox, top: oy, child: _canvas()),
+    final high = math.max(2.5, start * 2);
+    final fw = w, fh = h;
+    return _withZoomButtons(
+        viewport: viewport,
+        minScale: low,
+        maxScale: high,
+        clamp: () => _clampInto(viewport, fw, fh),
+        viewer: _touchAware(InteractiveViewer(
+          transformationController: _transform,
+          constrained: false,
+          minScale: low,
+          maxScale: high,
+          scaleFactor: _wheelScale,
+          panEnabled: widget.panEnabled,
+          boundaryMargin: EdgeInsets.zero,
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: Stack(clipBehavior: Clip.hardEdge, children: [
+              Positioned(left: ox, top: oy, child: _canvas()),
+            ]),
+          ),
+        )));
+  }
+
+  /// Приблизить/отдалить в [factor] раз вокруг середины экрана.
+  void _zoomBy(double factor, Size viewport, double minScale, double maxScale, VoidCallback clamp) {
+    final m = _transform.value;
+    final s = m.storage[0];
+    if (!(s > 0)) return;
+    final next = (s * factor).clamp(minScale, maxScale).toDouble();
+    if ((next - s).abs() < 1e-6) return;
+    final t = m.getTranslation();
+    final cx = viewport.width / 2, cy = viewport.height / 2;
+    final px = (cx - t.x) / s, py = (cy - t.y) / s;
+    _transform.value = Matrix4.identity()
+      ..translateByDouble(cx - px * next, cy - py * next, 0, 1)
+      ..scaleByDouble(next, next, 1, 1);
+    clamp();
+  }
+
+  Widget _withZoomButtons({
+    required Widget viewer,
+    required Size viewport,
+    required double minScale,
+    required double maxScale,
+    required VoidCallback clamp,
+  }) {
+    if (!widget.zoomButtons) return viewer;
+    Widget btn(String key, IconData icon, String tip, VoidCallback onTap) => Tooltip(
+          message: tip,
+          child: Material(
+            color: AppColors.surfaceElevated.withValues(alpha: 0.92),
+            shape: CircleBorder(side: BorderSide(color: AppColors.border)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: ValueKey(key),
+              onTap: onTap,
+              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: AppColors.textPrimary)),
+            ),
+          ),
+        );
+    return Stack(children: [
+      Positioned.fill(child: viewer),
+      Positioned(
+        right: 10,
+        bottom: 10,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          btn('hall-zoom-in', Icons.add, 'Приблизить', () => _zoomBy(1.25, viewport, minScale, maxScale, clamp)),
+          const SizedBox(height: 8),
+          btn('hall-zoom-out', Icons.remove, 'Отдалить', () => _zoomBy(0.8, viewport, minScale, maxScale, clamp)),
+          if (_placed != null) ...[
+            const SizedBox(height: 8),
+            btn('hall-zoom-fit', Icons.fit_screen_outlined, 'Как было', () {
+              _transform.value = _placed!.clone();
+              clamp();
+            }),
+          ],
         ]),
       ),
-    ));
+    ]);
   }
 
   /// Сменился только размер экрана (касание в режиме «Весь экран» на миг
@@ -475,16 +549,36 @@ class _HallPlanViewState extends State<HallPlanView> {
             place(content.top, kHallCanvas.height, box.maxHeight), 0, 1)
         ..scaleByDouble(start, start, 1, 1);
     }
-    return _touchAware(InteractiveViewer(
-      transformationController: _transform,
-      constrained: false,
-      minScale: fit,
-      maxScale: 2.5,
-      scaleFactor: _wheelScale,
-      panEnabled: widget.panEnabled,
-      boundaryMargin: EdgeInsets.all(pad),
-      child: _canvas(),
-    ));
+    return _withZoomButtons(
+        viewport: Size(box.maxWidth, box.maxHeight),
+        minScale: fit,
+        maxScale: 2.5,
+        clamp: () => _clampEditor(Size(box.maxWidth, box.maxHeight), pad),
+        viewer: _touchAware(InteractiveViewer(
+          transformationController: _transform,
+          constrained: false,
+          minScale: fit,
+          maxScale: 2.5,
+          scaleFactor: _wheelScale,
+          panEnabled: widget.panEnabled,
+          boundaryMargin: EdgeInsets.all(pad),
+          child: _canvas(),
+        )));
+  }
+
+  /// Редактор: холст с полями [pad] не уходит за край экрана.
+  void _clampEditor(Size viewport, double pad) {
+    final m = _transform.value;
+    final s = m.storage[0];
+    final t = m.getTranslation();
+    double c(double v, double canvas, double view) {
+      final size = canvas * s + pad * 2;
+      if (size <= view) return (view - canvas * s) / 2;
+      return v.clamp(view - pad - canvas * s, pad).toDouble();
+    }
+
+    _transform.value = m.clone()
+      ..setTranslationRaw(c(t.x, kHallCanvas.width, viewport.width), c(t.y, kHallCanvas.height, viewport.height), t.z);
   }
 }
 
