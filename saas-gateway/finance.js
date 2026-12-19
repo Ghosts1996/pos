@@ -23,6 +23,8 @@
 const fifo = require("./stock-fifo");
 const { collect, accountingExport, venueTz } = require("./accounting-mail");
 const { midnightIn } = require("./open-api");
+const { bankMonth } = require("./bank");
+const { payrollMonth } = require("./taxes");
 
 const DAY = 86400000;
 const CATEGORIES = ["Аренда", "Коммунальные", "Зарплата вне кассы", "Налоги и взносы", "Реклама", "Ремонт и оборудование", "Хозтовары", "Связь и сервисы", "Банк", "Прочее"];
@@ -165,13 +167,15 @@ function createFinance(deps) {
     const tz = await venueTz(db, tid, tsnap.data() || {});
     const { from, to, days } = monthBounds(ym, tz);
     const X = await accountingExport();
-    const [{ data, excludeTobacco, unfiscal }, stockSnap, movesSnap, opsSnap, settingsSnap, list] = await Promise.all([
+    const [{ data, excludeTobacco, unfiscal }, stockSnap, movesSnap, opsSnap, settingsSnap, list, bankSnap, taxSnap] = await Promise.all([
       collect(db, admin, tid, from, to, basis),
       tenant(tid).collection("inventoryItems").get(),
       tenant(tid).collection("inventoryMovements").where("createdAt", ">=", Timestamp.fromMillis(Math.min(from, now()) - fifo.HISTORY_DAYS * DAY)).get(),
       tenant(tid).collection("cashOps").where("createdAt", ">=", Timestamp.fromMillis(from)).get(),
       tenant(tid).collection("finSettings").doc("main").get(),
       loadExpenses(tid),
+      tenant(tid).collection("bankOps").where("ym", "==", ym).get().catch(() => ({ docs: [] })),
+      tenant(tid).collection("taxSettings").doc("main").get().catch(() => null),
     ]);
     const stock = {};
     stockSnap.docs.forEach((d) => { stock[d.id] = d.data() || {}; });
@@ -190,7 +194,13 @@ function createFinance(deps) {
     }
     const expenses = expensesOf(list, ym, days);
     const sum = summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts });
-    return { tz, from, to, days, X, data, excludeTobacco, unfiscal, fifoRep, cashOps, settings, receipts, expenses, list, sum, stock };
+    // Банковская выписка (bank.js): проводки по расчётному счёту и суммы для налога.
+    const bank = bankMonth(bankSnap.docs.map((d) => d.data() || {}), expenses);
+    // Официальная зарплата по окладам (taxes.js): начисление, НДФЛ, взносы — для бухгалтерии и налога.
+    const tx = taxSnap && taxSnap.exists ? taxSnap.data() || {} : {};
+    const payroll = Array.isArray(tx.staff) && tx.staff.length
+      ? payrollMonth(tx.staff, Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), { msp: tx.msp !== false, injuryPct: num(tx.injuryPct) || 0.2 }) : null;
+    return { tz, from, to, days, X, data, excludeTobacco, unfiscal, bank, payroll, fifoRep, cashOps, settings, receipts, expenses, list, sum, stock };
   }
 
   async function report(tid, ym) {

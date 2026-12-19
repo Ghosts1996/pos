@@ -78,6 +78,8 @@ const { createEdo } = require("./edo");
 const { createOnec } = require("./onec");
 const { createAccountingMail } = require("./accounting-mail");
 const { createFinance } = require("./finance");
+const { createTaxes } = require("./taxes");
+const { createBank } = require("./bank");
 const { createLedger } = require("./ledger");
 const { createChainOps } = require("./chain-ops");
 const { createPinPepper } = require("./pin-pepper");
@@ -11704,6 +11706,10 @@ const accountingMail = createAccountingMail({
 const finance = createFinance({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 // Бухгалтерия: план счетов, проводки из данных кассы, ОСВ, баланс, P&L, деньги (ledger.js).
 const ledger = createLedger({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, requireChainRole, finance });
+// Налоги без бухгалтера: система налогообложения, расчёт, календарь, напоминания (taxes.js).
+// Банковская выписка «1С: клиент-банк» → расчётный счёт в бухгалтерии и налогах (bank.js).
+const bank = createBank({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, onChange: (tid) => { taxes.invalidate(tid); ledger.invalidate(tid); } });
+const taxes = createTaxes({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, finance, ownerAlert: (tid, text) => telegram.ownerAlert(tid, text), onSettings: (tid) => ledger.invalidate(tid) });
 const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole, requireTenantRole });
 // Секрет заведения для хеша PIN — кассам и владельцу/администратору (pin-pepper.js).
 const pinPepper = createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError });
@@ -12100,6 +12106,8 @@ const ROUTES = {
   "/onec": (req, res) => onec.handle(req, res),
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
   "/finance": (req, res) => finance.handle(req, res),
+  "/taxes": (req, res) => taxes.handle(req, res),
+  "/bankStatement": (req, res) => bank.handle(req, res),
   "/ledger": (req, res) => ledger.handle(req, res),
   "/connectors": (req, res) => connectors.handle(req, res),
   "/antifraud": (req, res) => antifraud.handle(req, res),
@@ -12413,6 +12421,7 @@ scheduleDailyJob("deliveryPiiRetention", 24 * 3600 * 1000, runDeliveryPiiRetenti
 scheduleDailyJob("guestWinback", 60 * 60 * 1000, () => guestMarketing.runAll(), 12 * 60 * 1000);
 // Каждый час: подорожавшие блюда и вечерняя заявка на закупку (по настройке).
 scheduleDailyJob("foodcostWatch", 60 * 60 * 1000, () => foodcost.runAll(), 17 * 60 * 1000);
+scheduleDailyJob("taxReminders", 24 * 60 * 60 * 1000, () => taxes.remindAll(), 47 * 60 * 1000);
 scheduleDailyJob("antifraudWatch", 60 * 60 * 1000, () => antifraud.runAll(), 23 * 60 * 1000);
 // Новые входящие ВСД «Меркурия» — владельцу в бот (гасить в течение рабочего дня).
 scheduleDailyJob("mercuryWatch", 60 * 60 * 1000, () => mercury.runAll(), 23 * 60 * 1000);

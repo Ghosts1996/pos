@@ -1023,6 +1023,7 @@ service cloud.firestore {
     // Бухгалтерия и коннекторы: tenants/{t}/ledgerEntries, ledgerSettings,
     // accessEvents (проходы СКУД), pmsRooms (номера отеля), connectors,
     // connectorState — тоже без match: пишет и читает только сервер.
+    // Налоги (taxes.js): tenants/{t}/taxSettings, taxState, выписка банка bankOps (bank.js) — без match, только сервер.
     match /tenants/{tenantId}/meta/cameras {
       allow read: if isStaff(tenantId);
       allow write: if false;

@@ -225,7 +225,14 @@ function autoPostings(ym, md, opts = {}) {
   P("10", "60", md.receipts, "Приход продуктов по накладным");
 
   // 6) Зарплата: начислена и выдана.
-  P("44", "70", pnl.salary, "Зарплата и авансы (начислено)");
+  if (md.payroll && md.payroll.gross > 0) {
+    // Официальные оклады (Налоги → работники): начисление, НДФЛ и взносы; выплаты из кассы гасят 70.
+    P("44", "70", md.payroll.gross, `Начислена зарплата по окладам (${md.payroll.people} чел.)`);
+    P("70", "68", md.payroll.ndfl, "НДФЛ удержан из зарплаты");
+    P("44", "69", r2(md.payroll.contrib + md.payroll.injury), "Страховые взносы с зарплаты");
+  } else {
+    P("44", "70", pnl.salary, "Зарплата и авансы (начислено)");
+  }
   P("70", "50", pnl.salary, "Зарплата и авансы выданы из кассы");
 
   // 7) Кассовые операции.
@@ -240,6 +247,9 @@ function autoPostings(ym, md, opts = {}) {
     const acc = EXPENSE_ACC[e.category] || "44";
     P(acc, opts.expensesFrom === "50" ? "50" : "51", num(e.amount), `${e.category || "Расход"}${e.title ? `: ${e.title}` : ""}`, { cat: e.category || "Прочее" });
   }
+
+  // 8б) Банковская выписка: поставщикам, налоги, аренда (если не вписана вручную), прочий доход…
+  for (const p of (md.bank && md.bank.postings) || []) P(p.debit, p.credit, p.amount, p.text, p.debit === "44" ? { cat: p.cat } : {});
 
   // 9) Амортизация основных средств (линейно, со следующего месяца после ввода).
   for (const a of opts.assets || []) {
@@ -722,7 +732,8 @@ function createLedger(deps) {
     return { id, created };
   }
 
-  return { handle, report, chainReport, addExternal, settingsOf, _cache: cache };
+  function invalidate(tid) { for (const k of [...cache.keys()]) if (k.startsWith(`${tid}|`)) cache.delete(k); }
+  return { handle, report, chainReport, addExternal, settingsOf, invalidate, _cache: cache };
 }
 
 module.exports = {

@@ -3597,3 +3597,28 @@ body.su-open { overflow: hidden; }
 .train-video { display: block; width: 100%; max-height: 70vh; border-radius: 12px; background: #000; margin-top: 4px; }
 .zd-card:has(.train-video) { width: min(960px, calc(100vw - 32px)); max-width: none; }
 @media (max-width: 640px) { .train-card { grid-template-columns: 1fr; } .train-tags { display: none; } }
+
+/* Налоги и календарь (taxBoxHtml) */
+.tax-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 10px 0; }
+.tax-form label.small { display: flex; flex-direction: column; gap: 4px; }
+.tax-form .accmail-on, .tax-form .tax-psn, .tax-form > .row { grid-column: 1 / -1; }
+.tax-cal { margin-top: 12px; }
+.tax-ev { display: grid; grid-template-columns: 92px 1fr auto; gap: 10px; align-items: start; padding: 9px 0; border-top: 1px solid var(--border); }
+.tax-ev.past { opacity: .55; }
+.tax-date { font-weight: 600; }
+@media (max-width: 480px) {
+  .tax-ev { grid-template-columns: 1fr auto; gap: 2px 10px; }
+  .tax-ev > .tax-date { grid-column: 1; grid-row: 1; }
+  .tax-ev > :last-child { grid-column: 2; grid-row: 1; font-weight: 600; }
+  .tax-ev > span:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Банковская выписка (bankBoxHtml) */
+.bank-list { display: grid; gap: 0; margin: 8px 0; max-height: 520px; overflow: auto; }
+.bank-op { display: grid; grid-template-columns: 120px 1fr minmax(180px, 240px); gap: 10px; align-items: start; padding: 9px 0; border-top: 1px solid var(--border); }
+.bank-op > div:first-child { display: flex; flex-direction: column; }
+.bank-op .small { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .bank-op { grid-template-columns: 1fr; gap: 4px; } }
+.tax-staff { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.tax-staff label.small { display: flex; flex-direction: column; gap: 4px; }
+.tax-psn > label.small { display: flex; flex-direction: column; gap: 4px; max-width: 260px; }
