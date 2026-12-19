@@ -108,6 +108,7 @@ function createBoard(deps) {
     const [tenant, cfg] = await Promise.all([db().collection("tenants").doc(tid).get(), current(tid)]);
     const t = tenant.data() || {};
     if (!tenant.exists || t.status === "deleted" || cfg.key !== key) return null;
+    if (deps.isOperational && !(await deps.isOperational(tid))) return null; // подписка заведения или сети не оплачена
     const since = Timestamp.fromMillis(now() - WINDOW_MS);
     const snap = await db().collection("tenants").doc(tid).collection("sessions").where("startTime", ">=", since).get();
     const cooking = [];

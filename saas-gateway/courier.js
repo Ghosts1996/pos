@@ -232,6 +232,8 @@ function createCourier({
   authFailed = () => {}, guestPay = null, now = () => Date.now(),
   // Почта платформы (auth-email.createMailer) и лимит курьеров тарифа: -1 — без ограничений.
   getMailer = () => null, courierLimit = async () => -1, appUrl = "",
+  // Подписка точки или сети оплачена? (root "t_<id>" / "c_<id>").
+  rootOperational = async () => true,
 }) {
   const letters = require("./auth-email");
   const Timestamp = admin.firestore.Timestamp;
@@ -513,7 +515,7 @@ function createCourier({
 
   // ------------------------------------------------------------ вход курьера
 
-  async function courierByToken(req) {
+  async function courierByToken(req, { unpaidOk = false } = {}) {
     const auth = String(req.headers && req.headers.authorization || "");
     const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(auth);
     if (!m) throw new HttpError(401, "Войдите по почте: код придёт в письме");
@@ -530,6 +532,9 @@ function createCourier({
       throw new HttpError(401, "Вход устарел — войдите заново по почте");
     }
     if (c.enabled === false) throw Object.assign(new HttpError(403, "Доступ закрыт администратором заведения"), { code: "COURIER_BLOCKED" });
+    if (!unpaidOk && c.root && !(await rootOperational(String(c.root)))) {
+      throw Object.assign(new HttpError(402, "Подписка заведения не оплачена — приложение курьера заработает после оплаты"), { code: "SUBSCRIPTION_BLOCKED" });
+    }
     if (now() - Math.max(ms(c.lastSeenAt), ms(c.tokenAt)) > TOKEN_IDLE_MS) {
       throw new HttpError(401, "Вы долго не заходили — войдите заново по почте");
     }
@@ -784,7 +789,7 @@ function createCourier({
   }
 
   async function handleLogout(req, res) {
-    const c = await courierByToken(req);
+    const c = await courierByToken(req, { unpaidOk: true });
     if (c.onShift && Object.keys(c.active || {}).length) throw new HttpError(409, "Сначала завершите заказы и смену");
     await couriersCol().doc(c.id).update({ tokenHash: del(), tokenAt: del(), ...(c.onShift ? await shiftEndPatch(c) : {}) });
     forget(`tok:${c.tokenHash}`);
@@ -799,7 +804,8 @@ function createCourier({
    * персональных данных. Заведение видит «Курьер №N удалил свои данные».
    */
   async function handleSelfForget(req, res) {
-    const c = await courierByToken(req);
+    // Удалить свои данные курьер может всегда (152-ФЗ), оплачено заведение или нет.
+    const c = await courierByToken(req, { unpaidOk: true });
     const body = await parseJsonBody(req).catch(() => ({}));
     if (body.confirm !== true) throw new HttpError(400, "Подтвердите удаление данных");
     if (Object.keys(c.active || {}).length) throw new HttpError(409, "Сначала вручите заказы или верните их в заведение — потом удалите данные");

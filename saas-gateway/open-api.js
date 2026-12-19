@@ -451,6 +451,7 @@ function createOpenApi(deps) {
     if (!hit(`key:${key.id}`, RATE_PER_MIN)) throw new HttpError(429, `Не больше ${RATE_PER_MIN} запросов в минуту на ключ`);
 
     const tid = key.tenantId;
+    if (deps.isOperational && !(await deps.isOperational(tid))) throw new HttpError(402, "Подписка заведения не оплачена — API откроется после оплаты");
     const tenant = await cached(tenantCache, tid, async () => {
       const snap = await db().collection("tenants").doc(tid).get();
       return snap.exists ? snap.data() : null;

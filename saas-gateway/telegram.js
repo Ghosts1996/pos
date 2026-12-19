@@ -860,7 +860,7 @@ a{color:var(--pr);text-underline-offset:3px}
 .foot{text-align:center;color:var(--mu);font-size:12.5px;margin-top:18px}
 `;
 
-function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, publicUrl, fetchImpl, pii, platform = "telegram" }) {
+function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJson, HttpError, requireTenantRole, publicUrl, fetchImpl, pii, platform = "telegram", isOperational }) {
   const doFetch = fetchImpl || fetch;
   // platform "max" — тот же бот в мессенджере MAX (см. max-bot.js): свои
   // настройки maxBots/{tenantId}, коды maxLinks, вебхук /maxHook/<tenantId>.
@@ -1803,6 +1803,13 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         if (m && m.chat && m.chat.type === "group" && /^\/start\b/.test(m.text || "")) {
           m.chat.title = ((await api(bot.token, "getChat", { chat_id: m.chat.id }).catch(() => null)) || {}).title || "";
         }
+      }
+      // Подписка заведения (или сети) не оплачена — отчёты и кнопки не работают.
+      if (typeof isOperational === "function" && !(await isOperational(tenantId))) {
+        const text = "Подписка заведения не оплачена — бот снова заработает после оплаты в кабинете («Оплата»).";
+        if (update.callback_query) await api(bot.token, "answerCallbackQuery", { callback_query_id: update.callback_query.id, text, show_alert: true }).catch(() => {});
+        else if (update.message && update.message.chat) await say(bot, update.message.chat.id, text);
+        return;
       }
       if (update.callback_query) await onCallback(bot, update.callback_query);
       else if (update.message) await onMessage(bot, update.message);

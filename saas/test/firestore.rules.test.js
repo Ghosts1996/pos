@@ -303,6 +303,13 @@ describe("Полный путь joinAsDevice() как реальный клие�
     );
   });
 
+  it("дата подключения — только «сейчас»: касса не встаёт в лимит тарифа раньше оплаченных", async () => {
+    const db = ctxFor("device7");
+    const base = { inviteCode: "DEMO1234", deviceName: "Касса", deviceType: "pos", platform: "android", userId: "device7", status: "active" };
+    await assertFails(setDoc(doc(db, "tenants/tenantA/devices/device7"), { ...base, createdAt: Timestamp.fromMillis(Date.UTC(2020, 0, 1)) }));
+    await assertSucceeds(setDoc(doc(db, "tenants/tenantA/devices/device7"), { ...base, createdAt: serverTimestamp() }));
+  });
+
   it("касса отмечает в своём документе только сборку и готовность к режиму РФ", async () => {
     const db = ctxFor("device1");
     await setDoc(doc(db, "tenants/tenantA/devices/device1"), {

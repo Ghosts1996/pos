@@ -366,6 +366,7 @@ function createConnectors(deps) {
       authed = !verifySignature(secret, raw, req.headers, now());
     } else if (c.keyOnly === true && (c.accepts || []).every((k) => k === "skud")) authed = true;
     if (!authed) return sendJson(res, 401, { error: "Нужен секрет: Authorization: Bearer <секрет> или подпись X-ZalPOS-Signature" });
+    if (deps.isOperational && !(await deps.isOperational(c.tenantId))) return sendJson(res, 402, { error: "Подписка заведения не оплачена" });
 
     if (req.method === "GET" && sub === "charges") return pmsCharges(c, u, res);
     let j;

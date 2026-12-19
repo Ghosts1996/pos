@@ -554,9 +554,13 @@ service cloud.firestore {
       // показывает «Устройство удалено» и открывается сама, когда его
       // восстановят в кабинете.
       allow read: if isMember(tenantId) || isSelf(deviceId);
+      // Дата подключения — только «сейчас»: по ней сервер считает, какие
+      // кассы входят в лимит тарифа (dataWriteGate), и касса с датой «из
+      // прошлого» вытеснила бы оплаченные.
       allow create: if isSelf(deviceId) &&
         request.resource.data.inviteCode ==
-          get(/databases/$(database)/documents/tenants/$(tenantId)/settings/deviceInvite).data.code;
+          get(/databases/$(database)/documents/tenants/$(tenantId)/settings/deviceInvite).data.code &&
+        (!('createdAt' in request.resource.data) || nowish(request.resource.data.createdAt));
       // Сама касса отмечает только свою сборку, готовность к режиму rf и
       // для чего её используют — «Экран кухни», «Бармен» (StaffDeviceService)
       // — больше ничего в своём документе.

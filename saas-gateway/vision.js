@@ -987,6 +987,7 @@ function createVision(deps) {
     const key = await keysCol().doc(token).get();
     if (!key.exists) return sendJson(res, 404, { error: "адрес не найден" });
     const tid = String((key.data() || {}).tenantId || "");
+    if (deps.isOperational && !(await deps.isOperational(tid))) return sendJson(res, 402, { error: "Подписка заведения не оплачена" });
     const d = await rawCfg(tid);
     const v = d.vision || {};
     if (v.inboundToken !== token || !v.inboundSecretEnc) return sendJson(res, 404, { error: "адрес не найден" });
