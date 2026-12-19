@@ -3622,3 +3622,10 @@ body.su-open { overflow: hidden; }
 .tax-staff { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin: 6px 0 10px; }
 .tax-staff label.small { display: flex; flex-direction: column; gap: 4px; }
 .tax-psn > label.small { display: flex; flex-direction: column; gap: 4px; max-width: 260px; }
+
+/* Раздел «Бухгалтерия» (19.12.2026): из «Обзора» — карточка-переход. */
+.acc-jump { display: grid; gap: 4px; width: 100%; text-align: left; cursor: pointer; border: 1px solid var(--border); font: inherit; color: inherit; }
+.acc-jump:hover { border-color: var(--accent, #B35C30); }
+.acc-jump-go { color: var(--accent, #B35C30); font-weight: 600; font-size: 14px; }
+.acc-intro { margin-bottom: 12px; }
+.acc-intro h1 { margin: 0 0 6px; }

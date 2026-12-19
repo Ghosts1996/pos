@@ -110,7 +110,7 @@ const SCREEN_MARK = `<script>if(!document.documentElement.classList.contains('no
 // Вопросы, которые видны на главной (LANDING_FAQ_PREVIEW в console.js:
 // FAQ_ITEMS[11]…[14], [0], [4], [8]) — FAQPage только по ним: разметка должна
 // совпадать с текстом страницы.
-export const LANDING_FAQ_IDX = [19, 11, 16, 18, 4];
+export const LANDING_FAQ_IDX = [19, 11, 16, 20, 18, 4];
 
 export function withProductLd(html, productFile) {
   let ld;
@@ -129,11 +129,14 @@ export function withProductLd(html, productFile) {
       const i = graph.findIndex((n) => n && n['@type'] === 'SoftwareApplication');
       const node = { ...ld, publisher: { '@id': 'https://zalpos.ru/#org' } };
       if (i >= 0) graph[i] = node; else graph.push(node);
-      if (faq.length && !graph.some((n) => n && n['@type'] === 'FAQPage')) {
-        graph.push({
+      // FAQPage — всегда по текущим вопросам главной (старая из шаблона заменяется).
+      if (faq.length) {
+        const node2 = {
           '@type': 'FAQPage', '@id': 'https://zalpos.ru/#faq', inLanguage: 'ru-RU',
           mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
-        });
+        };
+        const k = graph.findIndex((n) => n && n['@type'] === 'FAQPage');
+        if (k >= 0) graph[k] = node2; else graph.push(node2);
       }
       return a + JSON.stringify(data).replace(/</g, '\\u003c') + b;
     } catch (_) { return m; }

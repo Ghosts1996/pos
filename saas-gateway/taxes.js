@@ -3,7 +3,7 @@
 // взносов по кварталам из данных ZalPOS, календарь платежей и уведомлений,
 // напоминания владельцу в бот.
 //
-// Кабинет · «Обзор» → «Налоги и календарь» (/taxes: get/settings — owner/admin).
+// Кабинет · «Бухгалтерия» → «Налоги и календарь» (/taxes: get/settings — owner/admin).
 // Настройки — tenants/{t}/taxSettings/main, журнал напоминаний — taxState/{t}
 // (обе коллекции закрыты правилами: пишет только сервер).
 //
@@ -532,7 +532,7 @@ function createTaxes(deps) {
           const key = `${e.date}|${e.title}|${step}`.slice(0, 200);
           if (sent[key]) continue;
           const sum = e.amount ? ` — ${e.amount.toLocaleString("ru-RU")} ₽` : "";
-          await ownerAlert(tid, `🧾 ${step === "day" ? "Сегодня последний день" : `Срок ${e.date.split("-").reverse().join(".")}`}: ${e.title}${sum}. Кабинет · «Обзор» → «Налоги и календарь».`);
+          await ownerAlert(tid, `🧾 ${step === "day" ? "Сегодня последний день" : `Срок ${e.date.split("-").reverse().join(".")}`}: ${e.title}${sum}. Кабинет · «Бухгалтерия» → «Налоги и календарь».`);
           fresh[key] = now();
           n++;
         }
