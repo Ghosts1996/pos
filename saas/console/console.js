@@ -171,6 +171,11 @@ function telegramBoxHtml(st) {
   const ROLE = { owner: 'владелец или управляющий', staff: 'сотрудник — только кнопки заказов' };
   return `
     <div class="small">Бот: <b>@${esc(st.username)}</b> · токен хранится зашифрованным</div>
+    ${st.revoked ? `<div class="small" style="margin-top:8px;padding:8px 10px;border:1px solid var(--danger);border-radius:10px;color:var(--danger)">
+      ⚠️ Telegram больше не принимает этот бот: его удалили или сменили токен в @BotFather. Сообщения не уходят.
+      Возьмите новый токен в @BotFather (/mybots → бот → API Token) и вставьте его сюда — список людей и настройки сохранятся.
+      <label class="field" style="margin-top:8px"><span>Новый токен бота</span><input id="f-tg-token" type="password" autocomplete="off" placeholder="123456789:AA…"></label>
+      <button class="btn btn-primary" id="f-tg-setup" style="width:auto">Подключить заново</button></div>` : ''}
     ${chain ? `<div class="small" style="margin-top:8px;padding:8px 10px;border:1px solid var(--border);border-radius:10px">
       Бот сети «${esc(chain.name)}» — показывает все точки: ${esc(chain.points.join(', '))}.
       В Telegram кнопка «📍» сверху переключает точку или «Все точки» (сводка по сети).

@@ -925,8 +925,18 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       return api(token, method, params);
     }
   }
-  const say = (bot, chatId, text, extra = {}) => apiHtml(bot.token, "sendMessage", { chat_id: chatId, text: clip(text), disable_web_page_preview: true, ...extra })
-    .catch((e) => console.error(`telegram send (${bot.tenantId}):`, e.message));
+  // Telegram ответил «Unauthorized» — бот удалён или токен отозван в BotFather.
+  // Дальше этот токен не используем (не шумим в журнале каждую минуту), в кабинете —
+  // «Бот отключён в Telegram — вставьте новый токен»; новый токен снимает отметку.
+  function markRevoked(bot) {
+    if (!bot || bot.revoked) return;
+    bot.revoked = true;
+    console.error(`telegram send (${bot.tenantId}): токен бота недействителен (Unauthorized) — сообщения этому боту остановлены до нового токена`);
+    botsCol().doc(bot.tenantId).update({ tokenRevokedAt: admin.firestore.Timestamp.now() }).catch(() => {});
+  }
+  const say = (bot, chatId, text, extra = {}) => (bot && bot.revoked ? Promise.resolve(null)
+    : apiHtml(bot.token, "sendMessage", { chat_id: chatId, text: clip(text), disable_web_page_preview: true, ...extra })
+      .catch((e) => { if (/Unauthorized/i.test(e.message || "")) markRevoked(bot); else console.error(`telegram send (${bot.tenantId}):`, e.message); }));
 
   function checkTenantId(tenantId) {
     if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
@@ -1167,6 +1177,7 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const group = staffChatOf(d, body.tenantId, botId);
     sendJson(res, 200, {
       configured: true,
+      revoked: !!d.tokenRevokedAt,
       username: d.username || "",
       owners: (d.ownerChats || []).filter((c) => roleOf(d, c.id) === "owner").map((c) => chatLabel(d, c)),
       allowed: allowedList(d),
@@ -3311,7 +3322,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       return;
     }
     const bot = {
-      tenantId, token, cfg, startedAt: admin.firestore.Timestamp.now(),
+      tenantId, token, cfg, revoked: !!cfg.tokenRevokedAt, startedAt: admin.firestore.Timestamp.now(),
       chainId: "", chainName: "", points: [{ id: tenantId, name: "Заведение" }], pointsAt: 0, pointUnsubs: new Map(),
     };
     bots.set(tenantId, bot);

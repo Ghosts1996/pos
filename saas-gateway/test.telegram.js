@@ -104,6 +104,7 @@ const admin = { firestore: { Timestamp: { now: () => new TS(Date.now()), fromMil
 
 // ---- мини-Telegram
 const sent = [];
+const revokedTokens = new Set();
 let msgId = 100;
 const fetchImpl = async (url, opts) => {
   const [, token, method] = url.match(/bot([^/]+)\/(\w+)$/);
@@ -113,6 +114,7 @@ const fetchImpl = async (url, opts) => {
     ? { ...raw, html: raw.text, text: String(raw.text || "").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&") }
     : raw;
   sent.push({ token, method, body });
+  if (revokedTokens.has(token) && method === "sendMessage") return { json: async () => ({ ok: false, error_code: 401, description: "Unauthorized" }) };
   if (method === "getMe") {
     const k = token.slice(0, 3);
     const [id, username] = { 111: [111, "venue_a_bot"], 222: [222, "venue_b_bot"] }[k] || [Number(k), `bot${k}_bot`];
@@ -1069,6 +1071,33 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     assert.equal(tgmod.longShiftAlert({ ...sh, status: "closed" }, o(30)), null, "закрытая смена — не о чем");
     assert.equal(tgmod.longShiftAlert({ status: "open" }, o(30)), null, "без времени открытия — молчим");
     assert.ok(/Точка 2 · кассовая/.test(tgmod.longShiftAlert(sh, { ...o(23.5), label: "Точка 2" }).text));
+  }
+
+  // Токен отозван в BotFather: первое «Unauthorized» — отметка, дальше сообщения не уходят, в кабинете — предупреждение.
+  {
+    const tokB = "111111:" + "a".repeat(35);
+    revokedTokens.add(tokB);
+    // Владелец в личном чате — чтобы бот было куда писать.
+    const cfgNow = store.get("telegramBots/A");
+    cfgNow.ownerChats = [{ id: 777, title: "Владелец" }];
+    cfgNow.allowed = [...(cfgNow.allowed || []), { id: 777, name: "Владелец", role: "owner" }];
+    await tg.handleSetup(mkReq({ tenantId: "A", token: tokB }), mkRes()); // тот же бот — список людей сохраняется
+    await new Promise((r) => setTimeout(r, 50));
+    const before = sent.filter((x) => x.token === tokB && x.method === "sendMessage").length;
+    await tg.ownerAlert("A", "проверка 1");
+    await new Promise((r) => setTimeout(r, 50));
+    const after1 = sent.filter((x) => x.token === tokB && x.method === "sendMessage").length;
+    await tg.ownerAlert("A", "проверка 2");
+    await tg.ownerAlert("A", "проверка 3");
+    await new Promise((r) => setTimeout(r, 50));
+    const after3 = sent.filter((x) => x.token === tokB && x.method === "sendMessage").length;
+    assert.ok(after1 > before, "первое сообщение пробовали отправить");
+    assert.equal(after3, after1, "после Unauthorized сообщения этому боту не уходят");
+    assert.ok(store.get("telegramBots/A").tokenRevokedAt, "отметка в базе");
+    const rs = mkRes();
+    await tg.handleStatus(mkReq({ tenantId: "A" }), rs);
+    assert.equal(rs.body.revoked, true, "кабинет знает, что бот отключён");
+    revokedTokens.delete(tokB);
   }
 
   console.log("SIM OK");

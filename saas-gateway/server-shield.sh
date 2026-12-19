@@ -108,6 +108,17 @@ ignoreip = 127.0.0.1/8 ::1
 enabled = true
 backend = systemd
 port = $ssh_ports
+# aggressive — ещё и обрывы на этапе ключей/протокола, которыми сканеры прощупывают сервер.
+mode = aggressive
+
+# Кто попал в бан 3 раза за сутки — закрыт на неделю (по журналу самого fail2ban).
+[recidive]
+enabled = true
+backend = auto
+logpath = /var/log/fail2ban.log
+findtime = 1d
+maxretry = 3
+bantime = 7d
 JAIL
 )"
     changed=0
@@ -129,6 +140,47 @@ JAIL
     if systemctl is-active --quiet fail2ban; then say "ok: fail2ban работает (SSH, порт $ssh_ports)"; else say "!! fail2ban не запустился: journalctl -u fail2ban -n 30"; fi
   else
     say "!! fail2ban не установился (нет доступа к репозиторию Ubuntu?) — повторю при следующем обновлении"
+  fi
+fi
+
+# ---------------------------------------------------------------- перезагрузка после обновлений ядра
+# Обновления безопасности ядра и библиотек начинают действовать только после
+# перезагрузки. Сервер перезагружается сам, только если она нужна
+# (/var/run/reboot-required), — вт–чт в 05:40 по Москве, когда заведения закрыты;
+# касса этот минуту работает без связи и потом досылает всё сама.
+if [[ $QUICK -eq 0 ]]; then
+  cat > /usr/local/sbin/zalpos-reboot-if-needed <<'SH'
+#!/bin/bash
+# Создано server-shield.sh (ZalPOS): перезагрузка, только если её ждут обновления.
+[[ -f /var/run/reboot-required ]] || exit 0
+pkgs="$(tr '\n' ' ' < /var/run/reboot-required.pkgs 2>/dev/null | cut -c1-300)"
+logger -t zalpos-reboot "перезагрузка после обновлений безопасности: ${pkgs:-ядро}"
+echo "$(date -Is) перезагрузка после обновлений: ${pkgs:-ядро}" >> /var/log/zalpos-reboot.log
+sync
+systemctl reboot
+SH
+  chmod 755 /usr/local/sbin/zalpos-reboot-if-needed
+  cat > /etc/systemd/system/zalpos-reboot.service <<'UNIT'
+[Unit]
+Description=ZalPOS: reboot after security updates (only when required)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zalpos-reboot-if-needed
+UNIT
+  cat > /etc/systemd/system/zalpos-reboot.timer <<'UNIT'
+[Unit]
+Description=ZalPOS: reboot window Tue-Thu 05:40 Moscow time
+[Timer]
+OnCalendar=Tue..Thu *-*-* 05:40:00 Europe/Moscow
+Persistent=false
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  if systemctl enable --now zalpos-reboot.timer >/dev/null 2>&1; then
+    say "ok: перезагрузка после обновлений ядра — сама, вт–чт 05:40 МСК (только если нужна)"
+  else
+    say "!! таймер перезагрузки не включился: systemctl status zalpos-reboot.timer"
   fi
 fi
 
@@ -244,6 +296,6 @@ mv "$STATE/status.json.tmp" "$STATE/status.json"
 chmod 644 "$STATE/status.json"
 if [[ $QUICK -eq 0 ]]; then
   [[ "$pw" == "on" ]] && say "!! вход по паролю SSH включён — лучше только по ключу (PasswordAuthentication no)"
-  [[ "$reboot" == "true" ]] && say "i: обновления ждут перезагрузки сервера — перезагрузите в тихое время: reboot"
+  [[ "$reboot" == "true" ]] && say "i: обновления ждут перезагрузки — сервер перезагрузится сам ближайшим вт–чт в 05:40 МСК (или: reboot)"
 fi
 exit 0
