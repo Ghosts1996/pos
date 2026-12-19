@@ -106,6 +106,106 @@ class EgaisUtmService {
     return RegExp(r'<url>([^<]+)</url>').firstMatch(body)?.group(1)?.trim() ?? '';
   }
 
+  /// Отправить документ в УТМ (`/opt/in/<тип>`). Возвращает номер запроса.
+  Future<String> _post(String docType, String xml) async {
+    if (fsrarId.isEmpty) throw EgaisException('Укажите ФСРАР ИД организации в настройках ЕГАИС');
+    final req = http.MultipartRequest('POST', Uri.parse('http://$utmHost:$utmPort/opt/in/$docType'))
+      ..files.add(http.MultipartFile.fromBytes('xml_file', utf8.encode(xml), filename: '$docType.xml'));
+    final http.Response resp;
+    try {
+      resp = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 30)));
+    } catch (_) {
+      throw EgaisException('УТМ не отвечает ($utmHost:$utmPort) — проверьте, что компьютер с УТМ включён');
+    }
+    final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
+    final err = RegExp(r'<error>([\s\S]*?)</error>').firstMatch(body)?.group(1)?.trim();
+    if (resp.statusCode != 200 || err != null) {
+      throw EgaisException('УТМ не принял документ: ${err ?? 'код ${resp.statusCode}'}');
+    }
+    return RegExp(r'<url>([^<]+)</url>').firstMatch(body)?.group(1)?.trim() ?? '';
+  }
+
+  /// Перевод продукции из накладной в торговый зал (регистр 2): общепит
+  /// списывает вскрытые бутылки только из торгового зала.
+  Future<String> transferToShop(List<EgaisShopLine> lines, {DateTime? date, String number = ''}) {
+    if (lines.isEmpty) throw EgaisException('Нечего переводить: нет позиций со справкой Б');
+    final d = date ?? DateTime.now();
+    return _post('TransferToShop',
+        buildTransferToShopXml(fsrarId: fsrarId, lines: lines, date: d, number: number.isEmpty ? _docNo('T', d) : number));
+  }
+
+  /// Акт списания из торгового зала — вскрытая бутылка («Реализация»),
+  /// с её акцизной маркой.
+  Future<String> writeOffOpened(EgaisProduct product, List<String> marks, {DateTime? date, String note = ''}) {
+    if (product.alcCode.isEmpty) throw EgaisException('У бутылки нет алкокода — примите накладную заново');
+    final d = date ?? DateTime.now();
+    return _post('ActWriteOffShop_v2',
+        buildWriteOffShopXml(fsrarId: fsrarId, product: product, marks: marks, date: d, actNumber: _docNo('W', d), note: note));
+  }
+
+  static String _docNo(String p, DateTime d) => '$p${d.millisecondsSinceEpoch % 1000000000}';
+
+  static String _date(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  static String _num(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+
+  /// XML перевода в торговый зал (TransferToShop) — вынесен для теста.
+  static String buildTransferToShopXml(
+      {required String fsrarId, required List<EgaisShopLine> lines, required DateTime date, required String number}) {
+    final content = StringBuffer();
+    var i = 0;
+    for (final l in lines) {
+      i++;
+      content.write('<tts:Position><tts:Identity>$i</tts:Identity>'
+          '<tts:ProductCode>${_esc(l.alcCode)}</tts:ProductCode>'
+          '<tts:Quantity>${_num(l.quantity)}</tts:Quantity>'
+          '<tts:InformF2><pref:F2RegId>${_esc(l.f2RegId)}</pref:F2RegId></tts:InformF2></tts:Position>');
+    }
+    return '<?xml version="1.0" encoding="UTF-8"?>'
+        '<ns:Documents Version="1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+        ' xmlns:ns="http://fsrar.ru/WEGAIS/WB_DOC_SINGLE_01"'
+        ' xmlns:tts="http://fsrar.ru/WEGAIS/TransferToShop"'
+        ' xmlns:pref="http://fsrar.ru/WEGAIS/ProductRef_v2"'
+        ' xmlns:c="http://fsrar.ru/WEGAIS/Common">'
+        '<ns:Owner><ns:FSRAR_ID>${_esc(fsrarId)}</ns:FSRAR_ID></ns:Owner>'
+        '<ns:Document><ns:TransferToShop><tts:Identity>${_esc(number)}</tts:Identity>'
+        '<tts:Header><tts:TransferNumber>${_esc(number)}</tts:TransferNumber>'
+        '<tts:TransferDate>${_date(date)}</tts:TransferDate></tts:Header>'
+        '<tts:Content>$content</tts:Content></ns:TransferToShop></ns:Document></ns:Documents>';
+  }
+
+  /// XML акта списания из торгового зала (ActWriteOffShop_v2) — вынесен для теста.
+  static String buildWriteOffShopXml({
+    required String fsrarId,
+    required EgaisProduct product,
+    required List<String> marks,
+    required DateTime date,
+    required String actNumber,
+    String type = 'Реализация',
+    String note = '',
+  }) {
+    final qty = marks.isEmpty ? 1 : marks.length;
+    final markXml = marks.isEmpty
+        ? ''
+        : '<awr:MarkCodeInfo>${marks.map((m) => '<ce:amc>${_esc(m)}</ce:amc>').join()}</awr:MarkCodeInfo>';
+    return '<?xml version="1.0" encoding="UTF-8"?>'
+        '<ns:Documents Version="1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+        ' xmlns:ns="http://fsrar.ru/WEGAIS/WB_DOC_SINGLE_01"'
+        ' xmlns:awr="http://fsrar.ru/WEGAIS/ActWriteOffShop_v2"'
+        ' xmlns:pref="http://fsrar.ru/WEGAIS/ProductRef_v2"'
+        ' xmlns:oref="http://fsrar.ru/WEGAIS/ClientRef_v2"'
+        ' xmlns:ce="http://fsrar.ru/WEGAIS/CommonV3">'
+        '<ns:Owner><ns:FSRAR_ID>${_esc(fsrarId)}</ns:FSRAR_ID></ns:Owner>'
+        '<ns:Document><ns:ActWriteOffShop_v2><awr:Identity>${_esc(actNumber)}</awr:Identity>'
+        '<awr:Header><awr:ActNumber>${_esc(actNumber)}</awr:ActNumber><awr:ActDate>${_date(date)}</awr:ActDate>'
+        '<awr:TypeWriteOff>${_esc(type)}</awr:TypeWriteOff>'
+        '<awr:Note>${_esc(note.isEmpty ? 'Вскрытие тары' : note)}</awr:Note></awr:Header>'
+        '<awr:Content><awr:Position><awr:Identity>1</awr:Identity>${product.toXml()}'
+        '<awr:Quantity>$qty</awr:Quantity>$markXml</awr:Position></awr:Content>'
+        '</ns:ActWriteOffShop_v2></ns:Document></ns:Documents>';
+  }
+
   static String _esc(String v) => v.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
   /// XML акта приёмки WayBillAct_v4 (вынесен для теста).
@@ -155,6 +255,9 @@ class EgaisUtmService {
       }).toList();
 }
 
+String _xmlEsc(String v) =>
+    v.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
 /// Значение тега без учёта префикса пространства имён (<wb:NUMBER>, <NUMBER>).
 String _tag(String xml, String name) =>
     RegExp('<(?:[\\w-]+:)?$name(?:\\s[^>]*)?>([^<]*)</(?:[\\w-]+:)?$name>').firstMatch(xml)?.group(1)?.trim() ?? '';
@@ -162,14 +265,166 @@ String _tag(String xml, String name) =>
 Iterable<String> _blocks(String xml, String name) =>
     RegExp('<(?:[\\w-]+:)?$name(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?$name>').allMatches(xml).map((m) => m.group(1)!);
 
+/// Строка перевода в торговый зал: алкокод, сколько, справка Б.
+class EgaisShopLine {
+  final String alcCode;
+  final num quantity;
+  final String f2RegId;
+  const EgaisShopLine({required this.alcCode, required this.quantity, required this.f2RegId});
+}
+
+/// Продукция из накладной (ProductRef_v2): нужна в акте списания бутылки.
+class EgaisProduct {
+  final String fullName;
+  final String shortName;
+  final String alcCode;
+  final String capacity;
+  final String unitType;
+  final String alcVolume;
+  final String productVCode;
+
+  /// Производитель: вид (UL, FL, FO, TS) и поля (ClientRegId, INN, KPP,
+  /// FullName, ShortName, Country, RegionCode, description).
+  final String producerKind;
+  final Map<String, String> producer;
+
+  const EgaisProduct({
+    this.fullName = '',
+    this.shortName = '',
+    required this.alcCode,
+    this.capacity = '',
+    this.unitType = '',
+    this.alcVolume = '',
+    this.productVCode = '',
+    this.producerKind = 'UL',
+    this.producer = const {},
+  });
+
+  /// Крепкое/вино в бутылках (есть объём тары) — вскрытие списывается актом.
+  bool get packed => unitType.isEmpty ? capacity.isNotEmpty : unitType.toLowerCase() == 'packed';
+
+  static const _producerKinds = ['UL', 'FL', 'FO', 'TS'];
+  static const _producerFields = ['ClientRegId', 'INN', 'KPP', 'FullName', 'ShortName'];
+  static const _addressFields = ['Country', 'RegionCode', 'description'];
+
+  static EgaisProduct? parse(String positionXml) {
+    final p = _blocks(positionXml, 'Product').firstOrNull;
+    if (p == null) return null;
+    final prodBlock = _blocks(p, 'Producer').firstOrNull ?? '';
+    var kind = 'UL';
+    var inner = prodBlock;
+    for (final k in _producerKinds) {
+      final b = _blocks(prodBlock, k).firstOrNull;
+      if (b != null) {
+        kind = k;
+        inner = b;
+        break;
+      }
+    }
+    final producer = <String, String>{};
+    if (prodBlock.isNotEmpty) {
+      for (final f in [..._producerFields, ..._addressFields]) {
+        final v = _tag(inner, f);
+        if (v.isNotEmpty) producer[f] = v;
+      }
+    }
+    // Поля самой продукции — без тех, что внутри производителя.
+    final own = p.replaceAll(RegExp(r'<(?:[\w-]+:)?Producer[\s\S]*?</(?:[\w-]+:)?Producer>'), '')
+        .replaceAll(RegExp(r'<(?:[\w-]+:)?Importer[\s\S]*?</(?:[\w-]+:)?Importer>'), '');
+    return EgaisProduct(
+      fullName: _tag(own, 'FullName'),
+      shortName: _tag(own, 'ShortName'),
+      alcCode: _tag(own, 'AlcCode'),
+      capacity: _tag(own, 'Capacity'),
+      unitType: _tag(own, 'UnitType'),
+      alcVolume: _tag(own, 'AlcVolume'),
+      productVCode: _tag(own, 'ProductVCode'),
+      producerKind: kind,
+      producer: producer,
+    );
+  }
+
+  factory EgaisProduct.fromMap(Map<String, dynamic> m) => EgaisProduct(
+        fullName: '${m['fullName'] ?? ''}',
+        shortName: '${m['shortName'] ?? ''}',
+        alcCode: '${m['alcCode'] ?? ''}',
+        capacity: '${m['capacity'] ?? ''}',
+        unitType: '${m['unitType'] ?? ''}',
+        alcVolume: '${m['alcVolume'] ?? ''}',
+        productVCode: '${m['productVCode'] ?? ''}',
+        producerKind: '${m['producerKind'] ?? 'UL'}',
+        producer: {
+          for (final e in ((m['producer'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}',
+        },
+      );
+
+  Map<String, dynamic> toMap() => {
+        'fullName': fullName,
+        'shortName': shortName,
+        'alcCode': alcCode,
+        'capacity': capacity,
+        'unitType': unitType,
+        'alcVolume': alcVolume,
+        'productVCode': productVCode,
+        'producerKind': producerKind,
+        'producer': producer,
+      };
+
+  String toXml() {
+    String t(String name, String v) => v.isEmpty ? '' : '<pref:$name>${_xmlEsc(v)}</pref:$name>';
+    final prod = StringBuffer();
+    if (producer.isNotEmpty) {
+      prod.write('<pref:Producer><oref:$producerKind>');
+      for (final f in _producerFields) {
+        final v = producer[f];
+        if (v != null && v.isNotEmpty) prod.write('<oref:$f>${_xmlEsc(v)}</oref:$f>');
+      }
+      if (_addressFields.any((f) => (producer[f] ?? '').isNotEmpty)) {
+        prod.write('<oref:address>');
+        for (final f in _addressFields) {
+          final v = producer[f];
+          if (v != null && v.isNotEmpty) prod.write('<oref:$f>${_xmlEsc(v)}</oref:$f>');
+        }
+        prod.write('</oref:address>');
+      }
+      prod.write('</oref:$producerKind></pref:Producer>');
+    }
+    return '<awr:Product>${t('FullName', fullName)}${t('ShortName', shortName)}${t('AlcCode', alcCode)}'
+        '${t('Capacity', capacity)}${t('UnitType', unitType)}${t('AlcVolume', alcVolume)}'
+        '${t('ProductVCode', productVCode)}$prod</awr:Product>';
+  }
+}
+
 /// Позиция накладной.
 class EgaisPosition {
   final String identity;
   final String name;
   final num quantity;
   final String informF2RegId;
-  const EgaisPosition({required this.identity, required this.name, required this.quantity, this.informF2RegId = ''});
+
+  /// Продукция (алкокод, объём, производитель) — для списания бутылки.
+  final EgaisProduct? product;
+
+  /// Акцизные марки бутылок позиции (если поставщик их передал).
+  final List<String> marks;
+
+  const EgaisPosition({
+    required this.identity,
+    required this.name,
+    required this.quantity,
+    this.informF2RegId = '',
+    this.product,
+    this.marks = const [],
+  });
+
+  EgaisPosition withF2(String f2) =>
+      EgaisPosition(identity: identity, name: name, quantity: quantity, informF2RegId: f2, product: product, marks: marks);
 }
+
+/// Все акцизные марки в куске XML (`<ce:amc>…</ce:amc>`).
+List<String> egaisMarksIn(String xml) => [
+      for (final m in RegExp(r'<(?:[\w-]+:)?amc>\s*([^<\s]+)\s*</(?:[\w-]+:)?amc>').allMatches(xml)) m.group(1)!,
+    ];
 
 /// Справка к накладной (FORM2REGINFO): номер накладной в ЕГАИС и справки Б
 /// по позициям.
@@ -234,6 +489,8 @@ class EgaisWaybill {
             identity: _tag(p, 'Identity'),
             name: _tag(p, 'FullName').isNotEmpty ? _tag(p, 'FullName') : _tag(p, 'ShortName'),
             quantity: num.tryParse(_tag(p, 'Quantity').replaceAll(',', '.')) ?? 0,
+            product: EgaisProduct.parse(p),
+            marks: egaisMarksIn(p),
           ),
       ],
     );
@@ -247,8 +504,7 @@ class EgaisWaybill {
         shipper: shipper,
         regId: reg.regId,
         positions: [
-          for (final p in positions)
-            EgaisPosition(identity: p.identity, name: p.name, quantity: p.quantity, informF2RegId: reg.informF2ByPosition[p.identity] ?? ''),
+          for (final p in positions) p.withF2(reg.informF2ByPosition[p.identity] ?? ''),
         ],
       );
 }

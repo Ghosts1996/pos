@@ -52,4 +52,59 @@ void main() {
     expect(out.items.where((i) => i.name == 'Чай').every((i) => i.entity == '2'), isTrue);
     expect(out.items.firstWhere((i) => i.name == 'Кальян').entity, '');
   });
+
+  test('аванс брони и «в долг» — в чек основного юрлица (их пробивала его касса)', () {
+    final r = FiscalReceipt(
+      receiptId: 's2',
+      items: [it('Ужин', 3000), it('Бар', 2000, e: '2')],
+      payments: const [FiscalPayment('prepayment', 2500), FiscalPayment('card', 2000), FiscalPayment('credit', 500)],
+    );
+    final parts = splitReceiptByEntity(r);
+    double of(FiscalReceipt p, String t) => p.payments.where((x) => x.type == t).fold(0.0, (a, x) => a + x.amount);
+    expect(of(parts[0], 'prepayment'), 2500);
+    expect(of(parts[0], 'credit'), 500);
+    expect(of(parts[0], 'card'), 0);
+    expect(of(parts[1], 'prepayment'), 0, reason: 'второе юрлицо аванс не получало');
+    expect(of(parts[1], 'card'), 2000);
+    for (final p in parts) {
+      expect(sum(p.payments), p.total);
+    }
+  });
+
+  test('аванс больше чека основного юрлица — остаток зачитывается во втором', () {
+    final r = FiscalReceipt(
+      receiptId: 's3',
+      items: [it('Чай', 400), it('Бар', 1600, e: '2')],
+      payments: const [FiscalPayment('prepayment', 1000), FiscalPayment('cash', 1000)],
+    );
+    final parts = splitReceiptByEntity(r);
+    expect(parts[0].payments.single.type, 'prepayment');
+    expect(parts[0].payments.single.amount, 400);
+    expect(sum(parts[1].payments), 1600);
+    expect(parts[1].payments.firstWhere((p) => p.type == 'prepayment').amount, 600);
+  });
+
+  test('копейки сходятся при любых суммах', () {
+    for (var n = 1; n < 400; n++) {
+      final a = (n * 37.13) % 997 + 0.01, b = (n * 11.07) % 503 + 0.01;
+      final total = ((a + b) * 100).round() / 100;
+      final adv = (n % 3 == 0) ? ((total / 3) * 100).round() / 100 : 0.0;
+      final card = ((total - adv) * 0.4 * 100).round() / 100;
+      final r = FiscalReceipt(
+        receiptId: 'k$n',
+        items: [it('A', a), it('B', b, e: '2')],
+        payments: [
+          if (adv > 0) FiscalPayment('prepayment', adv),
+          FiscalPayment('card', card),
+          FiscalPayment('cash', ((total - adv - card) * 100).round() / 100),
+        ],
+      );
+      final parts = splitReceiptByEntity(r);
+      for (final p in parts) {
+        expect(sum(p.payments), p.total, reason: 'чек $n');
+        expect(p.payments.every((x) => x.amount > 0), isTrue);
+      }
+      expect(((parts[0].total + parts[1].total) * 100).round(), (r.total * 100).round());
+    }
+  });
 }

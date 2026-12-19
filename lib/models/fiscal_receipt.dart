@@ -335,24 +335,51 @@ class FiscalReceipt {
 }
 
 /// Два юрлица в одном заведении (SaaS): позиции второго юрлица ([FiscalReceiptItem.entity]
-/// == '2') уходят отдельным чеком на его кассу. Оплата делится в той же
-/// пропорции, что и суммы позиций (гость платил картой — оба чека картой),
-/// копейки подгоняет [balancePayments]. Все позиции одного юрлица — один чек.
-/// Номер второго чека — `<номер>-2`, чтобы касса не приняла его за повтор.
+/// == '2') уходят отдельным чеком на его кассу. Все позиции одного юрлица —
+/// один чек. Номер второго чека — `<номер>-2`, чтобы касса не приняла его
+/// за повтор.
+///
+/// Как делится оплата (54-ФЗ: каждое юрлицо пробивает только свои деньги):
+/// * зачёт аванса (предоплата брони, депозит гостя — `prepayment`) и «в долг»
+///   (`credit`) — в чек основного юрлица: чек аванса и чек погашения долга
+///   пробивает его касса. Не поместилось в сумму его позиций — остаток во
+///   второй чек;
+/// * живые деньги (наличные, карта, терминал, агрегатор) закрывают остаток
+///   каждого чека в той же доле: гость платил картой — оба чека картой;
+/// * копейки подгоняет [balancePayments]; сумма двух чеков = итог счёта.
 List<FiscalReceipt> splitReceiptByEntity(FiscalReceipt r) {
   final second = r.items.where((i) => i.entity == '2').toList();
   if (second.isEmpty) return [r.copyWith(entity: '')];
   final first = r.items.where((i) => i.entity != '2').toList();
   if (first.isEmpty) return [r.copyWith(entity: '2')];
-  double sumOf(List<FiscalReceiptItem> l) => (l.fold<double>(0, (a, i) => a + i.sum) * 100).roundToDouble() / 100;
-  final t2 = sumOf(second);
-  final total = r.total;
-  final ratio = total > 0 ? t2 / total : 0.0;
   double k(double v) => (v * 100).roundToDouble() / 100;
-  final p2 = [for (final p in r.payments) FiscalPayment(p.type, k(p.amount * ratio))];
-  final p1 = [for (var i = 0; i < r.payments.length; i++) FiscalPayment(r.payments[i].type, k(r.payments[i].amount - p2[i].amount))];
+  double sumOf(List<FiscalReceiptItem> l) => k(l.fold<double>(0, (a, i) => a + i.sum));
+  final t1 = sumOf(first);
+  final t2 = sumOf(second);
+  bool bound(FiscalPayment p) => p.type == 'prepayment' || p.type == 'credit';
+  final p1 = <FiscalPayment>[];
+  final p2 = <FiscalPayment>[];
+  // 1) Аванс и долг — основному юрлицу, сколько вмещает его чек.
+  var room1 = t1;
+  for (final p in r.payments.where(bound)) {
+    final a1 = k(p.amount < room1 ? p.amount : room1);
+    room1 = k(room1 - a1);
+    if (a1 > 0) p1.add(FiscalPayment(p.type, a1));
+    final rest = k(p.amount - a1);
+    if (rest > 0) p2.add(FiscalPayment(p.type, rest));
+  }
+  // 2) Живые деньги закрывают остатки обоих чеков в одной доле.
+  final need2 = k(t2 - p2.fold<double>(0, (a, p) => a + p.amount));
+  final need = room1 + (need2 > 0 ? need2 : 0);
+  final ratio2 = need > 0 ? (need2 > 0 ? need2 : 0) / need : 0.0;
+  for (final p in r.payments.where((p) => !bound(p))) {
+    final a2 = k(p.amount * ratio2);
+    if (a2 > 0) p2.add(FiscalPayment(p.type, a2));
+    final a1 = k(p.amount - a2);
+    if (a1 > 0) p1.add(FiscalPayment(p.type, a1));
+  }
   return [
-    r.copyWith(items: first, payments: balancePayments(p1, sumOf(first)), entity: ''),
+    r.copyWith(items: first, payments: balancePayments(p1, t1), entity: ''),
     r.copyWith(receiptId: '${r.receiptId}-2', items: second, payments: balancePayments(p2, t2), entity: '2'),
   ];
 }

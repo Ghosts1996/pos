@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/app_db.dart';
 import '../../services/app_scope.dart';
+import '../../services/egais_bottles.dart';
 import '../../services/egais_service.dart';
 import '../../utils/human_error.dart';
 
@@ -82,7 +83,20 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
         final snap = await tx.get(_actsRef);
         final acts = (snap.data()?['acts'] as Map?) ?? const {};
         if (acts[wb.regId] != null) return 'Ответ по этой накладной уже отправлен с другой кассы — ждите квитанцию ЕГАИС во входящих.';
-        tx.set(_actsRef, {'acts': {wb.regId: {'kind': kind, 'at': FieldValue.serverTimestamp(), 'number': wb.number}}}, SetOptions(merge: true));
+        tx.set(
+            _actsRef,
+            {
+              'acts': {
+                wb.regId: {
+                  'kind': kind,
+                  'at': FieldValue.serverTimestamp(),
+                  'number': wb.number,
+                  // Сколько пришло по позициям — для перевода в торговый зал.
+                  if (real.isNotEmpty) 'real': real,
+                }
+              }
+            },
+            SetOptions(merge: true));
         return null;
       });
     } catch (e) {
@@ -94,7 +108,15 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
     }
     try {
       final reply = await widget.service.sendAct(wb, accept: accept, real: real);
+      // Принятые бутылки с акцизными марками — для списания при вскрытии.
+      var bottles = 0;
+      if (accept) bottles = await EgaisBottles.registerWaybill(wb).catchError((Object _) => 0);
+      _acts = {..._acts, wb.regId: {'kind': kind, if (real.isNotEmpty) 'real': real}};
       if (!mounted) return;
+      if (bottles > 0) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Записано бутылок с марками: $bottles. Дальше — «Перевести в торговый зал».')));
+      }
       setState(() => _done[wb.url] = !accept
           ? 'Отказ отправлен в УТМ${reply.isEmpty ? '' : ' (запрос $reply)'} — ждите квитанцию ЕГАИС во входящих.'
           : 'Акт отправлен в УТМ${reply.isEmpty ? '' : ' (запрос $reply)'} — ждите квитанцию ЕГАИС во входящих.');
@@ -104,6 +126,41 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
       }
+    } finally {
+      if (mounted) setState(() => _busy.remove(wb.url));
+    }
+  }
+
+  /// Принятая накладная → торговый зал. Без этого ЕГАИС не даст списать
+  /// вскрытые бутылки.
+  Future<void> _toShop(EgaisWaybill wb) async {
+    final act = _acts[wb.regId];
+    final real = <String, num>{
+      if (act is Map && act['real'] is Map)
+        for (final e in (act['real'] as Map).entries) '${e.key}': (e.value as num?) ?? 0,
+    };
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Перевести в торговый зал'),
+        content: Text('Продукция накладной № ${wb.number} перейдёт со склада (регистр 1) в торговый зал (регистр 2). '
+            'После этого вскрытые бутылки можно списывать по акцизной марке.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Перевести')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy.add(wb.url));
+    try {
+      // Бутылки могли не записаться при приёмке (старая версия кассы) — дописываем.
+      await EgaisBottles.registerWaybill(wb).catchError((Object _) => 0);
+      final text = await EgaisBottles.transferWaybill(widget.service, wb, real: real);
+      _acts = {..._acts, wb.regId: {...(act is Map ? Map<String, dynamic>.from(act) : const {}), 'shopAt': DateTime.now()}};
+      if (mounted) setState(() => _done[wb.url] = text);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
     } finally {
       if (mounted) setState(() => _busy.remove(wb.url));
     }
@@ -165,6 +222,34 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
     return '$what уже отправлен(а) в УТМ — ждите квитанцию ЕГАИС во входящих.';
   }
 
+  /// Ответ уже отправлен: принятую накладную можно перевести в зал.
+  Widget _answered(EgaisWaybill wb) {
+    final a = _acts[wb.regId];
+    final kind = a is Map ? a['kind'] : null;
+    final accepted = kind == 'accepted' || kind == 'differences';
+    final inShop = a is Map && a['shopAt'] != null;
+    final marks = wb.positions.fold<int>(0, (n, p) => n + p.marks.length);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(_answeredText(a), style: const TextStyle(fontSize: 13)),
+      if (accepted && marks > 0)
+        Text('Бутылок с акцизными марками: $marks', style: const TextStyle(fontSize: 13)),
+      if (accepted && inShop)
+        const Text('✓ Переведена в торговый зал — вскрытые бутылки списывайте сканом марки.', style: TextStyle(fontSize: 13)),
+      if (accepted && !inShop)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: _busy.contains(wb.url)
+              ? const LinearProgressIndicator()
+              : FilledButton.icon(
+                  key: ValueKey('egais-shop-${wb.regId}'),
+                  onPressed: () => _toShop(wb),
+                  icon: const Icon(Icons.storefront_outlined),
+                  label: const Text('Перевести в торговый зал'),
+                ),
+        ),
+    ]);
+  }
+
   static String _fmt(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString().replaceAll('.', ',');
 
   @override
@@ -203,7 +288,7 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
                                   else if (_done[wb.url] != null)
                                     Text(_done[wb.url]!, style: const TextStyle(fontSize: 13))
                                   else if (_acts[wb.regId] != null)
-                                    Text(_answeredText(_acts[wb.regId]), style: const TextStyle(fontSize: 13))
+                                    _answered(wb)
                                   else if (_busy.contains(wb.url))
                                     const LinearProgressIndicator()
                                   else
