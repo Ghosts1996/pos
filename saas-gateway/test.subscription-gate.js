@@ -147,6 +147,17 @@ test("смена без интернета: время нажатия прини
   st.close();
 });
 
+test("колокольчик панели: закрытое обращение не висит, открытое без ответа — видно", async () => {
+  const col = server.supportRouter.collection("supportTickets");
+  await col.doc("tk13").set({ no: 13, status: "closed", channel: "cabinet", lastAuthorRole: "owner" });
+  await col.doc("tk14").set({ no: 14, status: "open", channel: "site", lastAuthorRole: "guest" });
+  await col.doc("tk15").set({ no: 15, status: "open", lastAuthorRole: "super_admin" });
+  const items = await server.adminInboxItems();
+  const sup = items.find((i) => i.kind === "support");
+  assert.equal(sup && sup.count, 1);
+  assert.ok(sup.hint.includes("№14") && !sup.hint.includes("№13"), sup.hint);
+});
+
 (async () => {
   let ok = 0;
   for (const [name, fn] of tests) {

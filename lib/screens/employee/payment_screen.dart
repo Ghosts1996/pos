@@ -96,6 +96,11 @@ class _PaymentMethod {
 class _PaymentScreenState extends State<PaymentScreen> {
   final _fs = FirestoreService();
 
+  /// Два юрлица (SaaS): чеки, которые уже пробились на этом экране. Если
+  /// касса второго юрлица отказала, повторное «Оплатить» не пробивает чек
+  /// первого юрлица второй раз — только тот, что не прошёл.
+  final Map<String, FiscalReceipt> _fiscalSentParts = {};
+
   late final _PaymentMethod _cash;
   late final _PaymentMethod _card;
   late final _PaymentMethod _terminal;
@@ -1265,10 +1270,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
       final sent = <FiscalReceipt>[];
       final results = <FiscalReceiptResult>[];
       for (final part in parts) {
+        final done = parts.length > 1 ? _fiscalSentParts[part.entity] : null;
+        if (done != null) {
+          sent.add(done);
+          continue;
+        }
         final r = await FiscalQueue.send(part);
         results.add(r);
-        if (r.success || r.queued) sent.add(part);
+        if (r.success || r.queued) {
+          sent.add(part);
+          if (parts.length > 1) _fiscalSentParts[part.entity] = part;
+        }
       }
+      if (results.isEmpty) results.add(const FiscalReceiptResult.success());
       // Итог — по худшему из чеков: ошибка важнее очереди, очередь — успеха.
       final failed = results.where((r) => !r.success && !r.queued);
       final result = failed.isNotEmpty
