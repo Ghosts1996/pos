@@ -5665,15 +5665,12 @@ async function loadLandingTrust() {
   if (!sec || !grid || venues.length < LANDING_TRUST_MIN) return;
   grid.innerHTML = venues.map((v) => {
     const logo = trustLogoHtml(v.logo);
-    const sd = Number(v.since) > 0 ? new Date(Number(v.since)) : null;
-    const since = sd ? `${['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'][sd.getMonth()]} ${sd.getFullYear()}` : '';
     const pts = Number(v.points) > 1 ? `${v.points} ${pluralPoints(Number(v.points))}` : '';
     const facts = [v.kind ? esc(v.kind) : '', pts].filter(Boolean).join(' · ');
     return `<div class="l-trust-item${v.review ? ' has-review' : ''}">${logo}<span class="l-trust-name">${esc(v.name)}</span>`
       + (facts ? `<span class="l-trust-kind">${facts}</span>` : '')
       + (v.city ? `<span class="l-trust-city">${esc(v.city)}</span>` : '')
       + (v.review ? `<q class="l-trust-review">${esc(v.review)}</q><button type="button" class="l-trust-more" hidden>Читать полностью</button>` : '')
-      + `<span class="l-trust-since"><i aria-hidden="true">✓</i>Работает на ZalPOS${since ? ` с ${esc(since)}` : ''}</span>`
       + '</div>';
   }).join('');
   sec.hidden = false;
@@ -10405,6 +10402,9 @@ function watchDashboardData(tenantId) {
         if (activeTab !== el.dataset.tab) window.scrollTo(0, 0);
         activeTab = el.dataset.tab;
         rememberTab(activeTab);
+        // Выбрали раздел — меню закрывается (перерисовка открытое меню сохраняет).
+        $('nav-drawer')?.classList.remove('open');
+        $('nav-backdrop')?.classList.remove('open');
         // Ссылка на конкретную статью: инструкция откроется с поиском по ней.
         if (el.dataset.guideQ) guidePendingQuery = el.dataset.guideQ;
         draw();
@@ -14423,8 +14423,19 @@ function renderKeepingInputs(root, html) {
   const focusId = active && active.id && root.contains(active) ? active.id : '';
   let caret = null;
   try { caret = focusId ? [active.selectionStart, active.selectionEnd] : null; } catch (_) { /* select, checkbox */ }
+  // Открытое меню на телефоне и его прокрутка: данные обновляются фоном
+  // (обращения раз в 30 с, подписки) — меню не должно закрываться само.
+  const opened = [];
+  root.querySelectorAll('.nav-drawer[id], .nav-backdrop[id]').forEach((el) => {
+    if (el.classList.contains('open')) opened.push(el.id);
+  });
+  const scrolls = [];
+  root.querySelectorAll('.nav-drawer[id]').forEach((el) => { if (el.scrollTop) scrolls.push([el.id, el.scrollTop]); });
 
   root.innerHTML = html;
+
+  opened.forEach((id) => { const el = document.getElementById(id); if (el && root.contains(el)) el.classList.add('open'); });
+  scrolls.forEach(([id, top]) => { const el = document.getElementById(id); if (el && root.contains(el)) el.scrollTop = top; });
 
   saved.forEach((value, id) => {
     const el = document.getElementById(id);

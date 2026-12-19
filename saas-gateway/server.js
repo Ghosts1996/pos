@@ -544,11 +544,19 @@ async function superAdminData(uid) {
 async function handleAdminInbox(req, res) {
   const decoded = await verifyAuth(req);
   await requireSuperAdmin(decoded);
+  const items = await adminInboxItems();
+  sendJson(res, 200, { items, total: items.reduce((a, it) => a + it.count, 0) });
+}
+
+/** Колокольчик панели. Обращения — из базы поддержки (supportRouter): после
+ *  переезда поддержки в свой файл старая копия в основной базе не меняется,
+ *  и закрытое обращение висело бы в колокольчике вечно. */
+async function adminInboxItems() {
   const safe = async (fn) => { try { return await fn(); } catch (_) { return []; } };
   const docs = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const [show, tickets, dInv, dRef, bInv] = await Promise.all([
     safe(async () => docs(await db().collection("showcase").limit(500).get())),
-    safe(async () => docs(await db().collection("supportTickets").where("status", "==", "open").limit(300).get())),
+    safe(async () => docs(await supportRouter.collection("supportTickets").where("status", "==", "open").limit(300).get())),
     safe(async () => docs(await db().collection("dealerInvoices").where("status", "==", "issued").limit(200).get())),
     safe(async () => docs(await db().collection("dealerRefunds").where("status", "==", "requested").limit(200).get())),
     safe(async () => docs(await db().collection("bankInvoices").where("status", "==", "pending").limit(200).get())),
@@ -568,7 +576,7 @@ async function handleAdminInbox(req, res) {
     title: `Счета дилеров ждут оплаты: ${dInv.length}`, hint: "Пришли деньги — нажмите «Оплата пришла»" });
   if (bInv.length) items.push({ kind: "bankInvoices", tab: "overview", anchor: "admin-bank-invoices", count: bInv.length,
     title: `Счета ИП и организаций ждут оплаты: ${bInv.length}`, hint: "Деньги на счёте — «Оплата получена»" });
-  sendJson(res, 200, { items, total: items.reduce((a, it) => a + it.count, 0) });
+  return items;
 }
 
 async function requireSuperAdmin(decoded) {
@@ -12635,4 +12643,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed });
+Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter });
