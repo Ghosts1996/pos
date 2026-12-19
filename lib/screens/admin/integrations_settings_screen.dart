@@ -51,7 +51,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   bool _splitHookah = true;
   bool _kitchenTickets = false;
   bool _kitchenAuto = false;
-  bool _kitchenByButton = false;
+  bool _kitchenByButton = kSaasMode;
   final _kitchenIpCtrl = TextEditingController();
   final _barIpCtrl = TextEditingController();
   final _hookahIpCtrl = TextEditingController();
@@ -164,7 +164,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _splitHookah = data['printSplitHookah'] as bool? ?? true;
     _kitchenTickets = data['printKitchenTickets'] as bool? ?? false;
     _kitchenAuto = data['printKitchenAuto'] as bool? ?? false;
-    _kitchenByButton = data['kitchenByButton'] as bool? ?? false;
+    _kitchenByButton = data['kitchenByButton'] as bool? ?? kSaasMode;
     _kitchenIpCtrl.text = data['kitchenPrinterIp'] as String? ?? '';
     _barIpCtrl.text = data['barPrinterIp'] as String? ?? '';
     _hookahIpCtrl.text = data['hookahPrinterIp'] as String? ?? '';

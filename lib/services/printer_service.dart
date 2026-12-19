@@ -972,7 +972,7 @@ void _applyPrintFlags(Map<String, dynamic> data) {
   printHookahSeparately = data['printSplitHookah'] as bool? ?? true;
   printKitchenTickets = data['printKitchenTickets'] as bool? ?? false;
   printKitchenAuto = data['printKitchenAuto'] as bool? ?? false;
-  kitchenByButton = kSaasMode && (data['kitchenByButton'] as bool? ?? false);
+  kitchenByButton = kSaasMode && (data['kitchenByButton'] as bool? ?? true);
   kitchenPrinterIp = (data['kitchenPrinterIp'] as String? ?? '').trim();
   barPrinterIp = (data['barPrinterIp'] as String? ?? '').trim();
   hookahPrinterIp = (data['hookahPrinterIp'] as String? ?? '').trim();

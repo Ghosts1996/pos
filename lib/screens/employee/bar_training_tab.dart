@@ -243,7 +243,6 @@ class _GlassCard extends StatelessWidget {
                     ),
                 ]),
               ],
-              if (kGlassPhotos[info.glass] case final ph?) _Credit(ph),
             ]),
           ),
         ]),
@@ -268,7 +267,13 @@ class _AtlasTile extends StatelessWidget {
       child: Container(
         width: side,
         height: side,
-        color: ph == null ? tint.withValues(alpha: .08) : Colors.white,
+        color: ph == null ? tint.withValues(alpha: .08) : const Color(0xFF0B0A09),
+        foregroundDecoration: ph == null
+            ? null
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: tint.withValues(alpha: .22)),
+              ),
         alignment: Alignment.center,
         child: ph == null
             ? drawing
@@ -286,15 +291,6 @@ class _AtlasTile extends StatelessWidget {
   }
 }
 
-class _Credit extends StatelessWidget {
-  final BarPhoto photo;
-  const _Credit(this.photo);
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Text(photo.credit, style: TextStyle(color: AppColors.textMuted, fontSize: 10.5)),
-      );
-}
 
 // ═════════════════════════════════════════════════════════════════════
 class _Tools extends StatelessWidget {
@@ -331,7 +327,6 @@ class _Tools extends StatelessWidget {
                     Text(t.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                     const SizedBox(height: 4),
                     Text(t.use, style: const TextStyle(fontSize: 13, height: 1.35)),
-                    if (kToolPhotos[t.tool] case final ph?) _Credit(ph),
                   ]),
                 ),
               ]),

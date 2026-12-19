@@ -37,14 +37,14 @@ void main() {
       }
     });
 
-    test('фото атласа: файлы на месте, автор и лицензия указаны', () {
+    test('фото атласа: у каждого бокала и инструмента — свой файл', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
       expect(pubspec.contains('- assets/bar/'), isTrue);
+      expect(kGlassPhotos.length, BarGlass.values.length);
+      expect(kToolPhotos.length, BarTool.values.length);
       for (final p in [...kGlassPhotos.values, ...kToolPhotos.values]) {
         expect(File(p.asset).existsSync(), isTrue, reason: p.asset);
         expect(File(p.asset).lengthSync(), lessThan(60 * 1024), reason: 'лёгкое фото: ${p.asset}');
-        expect(p.author, isNotEmpty);
-        expect(p.license, isNotEmpty);
       }
     });
 

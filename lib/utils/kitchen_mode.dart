@@ -1,5 +1,8 @@
+import '../build_info.dart';
+
 /// «На кухню — только по кнопке официанта» (SaaS,
 /// settings/integrations.kitchenByButton): новые позиции ждут в счёте, экран
 /// «Кухня и бар» и бегунки получают их, когда официант нажмёт «На кухню».
-/// Значение ставит printer_service при чтении настроек интеграций.
-bool kitchenByButton = false;
+/// Значение ставит printer_service при чтении настроек интеграций; поля нет —
+/// включено (решение владельца 19.12.2026). Действует только в SaaS.
+bool kitchenByButton = kSaasMode;
