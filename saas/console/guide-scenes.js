@@ -1870,7 +1870,7 @@ export const SCENES = {
   finance: {
     label: 'Прибыль и деньги', device: 'web',
     frames: [
-      { screen: Z.finance(), cap: '«Обзор» → «Прибыль и деньги»: выручка, себестоимость по партиям, зарплата, аренда, комиссия банка — и прибыль.', acts: [{ wait: 900 }, { tap: 'rep', mark: 'rep' }, { tap: 'add', mark: 'add' }, { wait: 1200 }] },
+      { screen: Z.finance(), cap: '«Бухгалтерия» → «Прибыль и деньги»: выручка, себестоимость по партиям, зарплата, аренда, комиссия банка — и прибыль.', acts: [{ wait: 900 }, { tap: 'rep', mark: 'rep' }, { tap: 'add', mark: 'add' }, { wait: 1200 }] },
     ],
   },
   advisor: {
@@ -1900,7 +1900,7 @@ export const SCENES = {
   ledger: {
     label: 'Бухгалтерия: проводки, ОСВ, баланс', device: 'web',
     frames: [
-      { screen: Z.ledger(), cap: '«Обзор» → «Бухгалтерия»: проводки собираются сами из кассы и склада, месяц закрывается сам.', acts: [{ tap: 'osv', mark: 'osv' }, { wait: 900 }, { tap: 'add', mark: 'add' }, { wait: 900 }] },
+      { screen: Z.ledger(), cap: '«Бухгалтерия» → «Проводки и баланс»: проводки собираются сами из кассы и склада, месяц закрывается сам.', acts: [{ tap: 'osv', mark: 'osv' }, { wait: 900 }, { tap: 'add', mark: 'add' }, { wait: 900 }] },
     ],
   },
   connectors: {
@@ -2597,7 +2597,7 @@ export const SCENES = {
   'acc-mail': {
     label: 'Бухгалтеру и 1С автоматически', device: 'web',
     frames: [
-      { screen: N.accMail(), cap: 'Кабинет → «Обзор» → «Для бухгалтера» → «Отправлять бухгалтеру автоматически»: почта и как часто.', acts: [{ tap: 'auto', mark: 'auto' }, { type: 'mail', text: 'buh@example.ru' }, { tap: 'wk' }, { tap: 'save' }, { wait: 400 }] },
+      { screen: N.accMail(), cap: 'Кабинет → «Бухгалтерия» → «Для бухгалтера» → «Отправлять бухгалтеру автоматически»: почта и как часто.', acts: [{ tap: 'auto', mark: 'auto' }, { type: 'mail', text: 'buh@example.ru' }, { tap: 'wk' }, { tap: 'save' }, { wait: 400 }] },
       { screen: N.accMail(), cap: '«Отправить сейчас» — проверьте письмо. Дальше книга Excel с листами для 1С приходит сама после 7:00.', acts: [{ mark: 'auto' }, { tap: 'send', mark: 'send' }, { wait: 1600 }] },
     ],
   },
