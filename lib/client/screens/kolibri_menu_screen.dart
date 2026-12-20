@@ -381,7 +381,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
             child: Row(
               children: [
                 IconButton(
-                  tooltip: 'Все категории',
+                  tooltip: tr(context, 'Все категории'),
                   icon: const Icon(Icons.arrow_back),
                   onPressed: () => setState(() => _categoryId = ''),
                 ),
@@ -515,7 +515,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
         visualDensity: density,
         constraints: small,
         padding: pad,
-        tooltip: 'Добавить',
+        tooltip: tr(context, 'Добавить'),
         onPressed: () => _add(item),
         icon: Icon(Icons.add_circle, color: KolibriColors.primary, size: compact ? 28 : 30),
       );

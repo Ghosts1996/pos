@@ -458,11 +458,11 @@ class _KolibriBookingScreenState extends State<KolibriBookingScreen> {
           },
           decoration: InputDecoration(
             labelText: tr(context, 'Телефон (обязательно)'),
-            helperText: _phoneLocked
+            helperText: tr(context, _phoneLocked
                 ? 'Сменить номер можно только через администратора'
-                : 'По нему подтвердим бронь. Можно +7, 8 или просто 9…',
+                : 'По нему подтвердим бронь. Можно +7, 8 или просто 9…'),
             helperMaxLines: 2,
-            errorText: _phoneError,
+            errorText: _phoneError == null ? null : tr(context, _phoneError!),
             errorMaxLines: 2,
             suffixIcon: _phoneLocked
                 ? Icon(Icons.lock_outline, size: 18, color: KolibriColors.textMuted)

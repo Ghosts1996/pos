@@ -243,7 +243,7 @@ class _KolibriCheckoutScreenState extends State<KolibriCheckoutScreen> {
                 controller: _comment,
                 maxLength: 300,
                 decoration: InputDecoration(
-                  labelText: _delivery ? 'Комментарий курьеру и кухне' : 'Комментарий к заказу',
+                  labelText: tr(context, _delivery ? 'Комментарий курьеру и кухне' : 'Комментарий к заказу'),
                   hintText: tr(context, 'Например: без лука, позвонить за 10 минут'),
                 ),
               ),

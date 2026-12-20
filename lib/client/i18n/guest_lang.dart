@@ -121,6 +121,15 @@ class GuestLang extends ChangeNotifier {
   /// Перевод строки; нет перевода — как есть.
   String tr(String text) {
     if (_code == 'ru' || text.isEmpty || !_cyr.hasMatch(text)) return text;
+    // Несколько строк (правила заведения, описание) — по строке: перевод
+    // заведения хранит каждую строку правил отдельно, без маркера «- ».
+    if (text.contains('\n')) {
+      return text.split('\n').map((line) {
+        final m = RegExp(r'^(\s*(?:[-•*]\s*)?)(.*?)(\s*)$').firstMatch(line)!;
+        final body = m.group(2)!;
+        return body.isEmpty ? line : '${m.group(1)}${tr(body)}${m.group(3)}';
+      }).join('\n');
+    }
     final key = _norm(text);
     final hit = _exact[key];
     if (hit != null) return _keepEdges(text, hit);

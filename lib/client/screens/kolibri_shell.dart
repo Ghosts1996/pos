@@ -188,7 +188,7 @@ class _KolibriShellState extends State<KolibriShell> {
                 ? FloatingActionButton.small(
                     backgroundColor: KolibriColors.primary,
                     onPressed: () => KolibriAiChat.show(context, guestUid: _auth.uid),
-                    tooltip: 'ИИ-помощник',
+                    tooltip: tr(context, 'ИИ-помощник'),
                     child: Icon(Icons.auto_awesome, color: KolibriColors.onPrimary, size: 18),
                   )
                 : const SizedBox.shrink(),
