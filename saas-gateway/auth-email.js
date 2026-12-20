@@ -196,6 +196,56 @@ function renewalReminderLetter({ venueName = "", planName, periodLabel, amount, 
   });
 }
 
+/** Таблица «название — значение» для писем (всё экранируется). */
+function detailRows(rows, { strongLast = false } = {}) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px;border-top:1px solid ${C.border};">`
+    + rows.map(([k, v], i) => `<tr><td style="padding:11px 12px 11px 0;border-bottom:1px solid ${C.border};font-family:${SANS};font-size:14px;line-height:1.45;color:${C.muted};vertical-align:top;width:42%;">${esc(k)}</td>`
+      + `<td style="padding:11px 0;border-bottom:1px solid ${C.border};font-family:${SANS};font-size:14px;line-height:1.45;color:${C.text};vertical-align:top;${strongLast && i === rows.length - 1 ? "font-weight:700;" : ""}">${esc(v)}</td></tr>`).join("")
+    + "</table>";
+}
+
+/**
+ * Подтверждение оплаты подписки (20.12.2026, просьба владельца): сумма, тариф,
+ * период, до какого числа оплачено, номер платежа и реквизиты продавца.
+ * Это не кассовый чек: чек присылает платёжный сервис отдельным письмом.
+ */
+function paymentReceiptLetter({ venueName = "", planName, periodLabel, amount, paidAt, paidUntil = "", invoiceNo = "", method = "", seller = {}, siteUrl = "https://zalpos.ru/" }) {
+  const sum = `${Number(amount).toLocaleString("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ₽`;
+  const pay = [
+    ["Сумма", sum],
+    ["Услуга", `Подписка на ПО ZalPOS — тариф «${planName}»${periodLabel ? `, ${periodLabel}` : ""}`],
+    ...(venueName ? [["Заведение", venueName]] : []),
+    ["Дата оплаты", paidAt],
+    ...(paidUntil ? [["Оплачено до", paidUntil]] : []),
+    ...(method ? [["Способ оплаты", method]] : []),
+    ...(invoiceNo ? [["Номер платежа", invoiceNo]] : []),
+  ];
+  const sel = [
+    ...(seller.fullName ? [["Продавец", seller.fullName]] : []),
+    ...(seller.inn ? [["ИНН", seller.inn]] : []),
+    ...(seller.ogrnip ? [[String(seller.ogrnip).length === 15 ? "ОГРНИП" : "ОГРН", seller.ogrnip]] : []),
+    ...(seller.address ? [["Адрес", seller.address]] : []),
+    ...(seller.taxRegime === "npd" ? [["Налоговый режим", "Налог на профессиональный доход"]] : []),
+    ...(seller.email ? [["Почта для обращений", seller.email]] : []),
+  ];
+  const amountHtml = `<div style="margin:0 0 22px;padding:18px 20px;border-radius:12px;background:${C.ink};color:${C.onInk};font-family:${SANS};">`
+    + `<div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#D9AE6E;">Оплачено</div>`
+    + `<div style="margin-top:4px;font-family:${SERIF};font-size:40px;font-weight:600;line-height:1.1;">${esc(sum)}</div></div>`;
+  const head = (t) => `<div style="margin:0 0 6px;font-family:${SANS};font-size:12px;letter-spacing:2px;text-transform:uppercase;color:${C.primary};">${t}</div>`;
+  return renderLetter({
+    subject: `Оплата получена: ${sum} — ZalPOS`,
+    title: "Спасибо, оплата получена",
+    lead: `${venueName ? `«${venueName}»: ` : ""}подписка ZalPOS продлена${paidUntil ? ` до ${paidUntil}` : ""}. Всё работает как прежде — ничего делать не нужно.`,
+    extraHtml: amountHtml + head("Платёж") + detailRows(pay) + (sel.length ? head("Реквизиты продавца") + detailRows(sel) : ""),
+    extraText: [...pay.map(([k, v]) => `${k}: ${v}`), "", ...sel.map(([k, v]) => `${k}: ${v}`)],
+    button: "Открыть оплату в кабинете",
+    link: `${siteUrl}#/billing`,
+    note: "Это подтверждение оплаты, а не кассовый чек. Чек приходит отдельным письмом от платёжного сервиса. Вопросы по оплате — напишите в поддержку из личного кабинета.",
+    siteUrl,
+    hideRawLink: true,
+  });
+}
+
 /** Уведомление о безопасности: к почте подбирали пароль (shield.js). */
 function passwordAttackLetter({ siteUrl = "https://zalpos.ru/" } = {}) {
   return renderLetter({
@@ -248,7 +298,7 @@ const C = {
 const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif";
 const SERIF = "'Cormorant Garamond',Cormorant,Georgia,'Times New Roman',serif";
 
-function renderLetter({ subject, title, lead, code, button, link, note, siteUrl, hideRawLink = false, footer = null }) {
+function renderLetter({ subject, title, lead, code, button, link, note, siteUrl, hideRawLink = false, footer = null, extraHtml = "", extraText = [] }) {
   const l = { subject, title, lead, button, note };
   const site = siteUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
   const text = [
@@ -256,6 +306,7 @@ function renderLetter({ subject, title, lead, code, button, link, note, siteUrl,
     "",
     l.lead,
     ...(code ? ["", code] : []),
+    ...(extraText.length ? ["", ...extraText] : []),
     ...(button && link ? ["", `${l.button}: ${link}`] : []),
     ...(l.note ? ["", l.note] : []),
     ...(footer ? ["", `${footer.text}: ${footer.link}`] : []),
@@ -299,7 +350,7 @@ function renderLetter({ subject, title, lead, code, button, link, note, siteUrl,
           <td style="background:${C.card};border:1px solid ${C.border};border-radius:16px;padding:34px 32px 30px;font-family:${SANS};color:${C.text};">
             <h1 style="margin:0 0 14px;font-family:${SERIF};font-size:30px;line-height:1.12;font-weight:600;color:${C.text};">${esc(l.title)}</h1>
             <p style="margin:0 0 26px;font-size:16px;line-height:1.6;color:${C.muted};">${esc(l.lead)}</p>
-            ${code ? `<div style="margin:0 0 26px;padding:16px;border-radius:12px;background:${C.soft};text-align:center;font-family:Menlo,Consolas,'Courier New',monospace;font-size:22px;font-weight:700;letter-spacing:1px;color:${C.text};">${esc(code)}</div>` : ""}${buttonHtml}
+            ${code ? `<div style="margin:0 0 26px;padding:16px;border-radius:12px;background:${C.soft};text-align:center;font-family:Menlo,Consolas,'Courier New',monospace;font-size:22px;font-weight:700;letter-spacing:1px;color:${C.text};">${esc(code)}</div>` : ""}${extraHtml}${buttonHtml}
             ${l.note ? `<p style="margin:24px 0 0;font-size:14px;line-height:1.55;color:${C.muted};">${esc(l.note)}</p>` : ""}
             ${footer ? `<p style="margin:14px 0 0;font-size:13px;line-height:1.5;"><a href="${esc(footer.link)}" target="_blank" style="color:${C.muted};">${esc(footer.text)}</a></p>` : ""}
             ${hideRawLink || !link || !button ? "" : `<p style="margin:24px 0 0;padding-top:18px;border-top:1px solid ${C.border};font-size:12px;line-height:1.55;color:${C.faint};">
@@ -358,4 +409,4 @@ function createMailer(env = process.env) {
 
 module.exports = {
   authEmailLetter, passwordLetter, partnerInviteLetter, courierCodeLetter, courierWelcomeLetter, partnerWelcomeLetter, superAdminGrantedLetter, superAdminRevokedLetter,
-  partnerTelegramLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, brandAuthLink, createMailer, AUTH_EMAIL_TYPES: Object.keys(LETTERS) };
+  partnerTelegramLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, paymentReceiptLetter, brandAuthLink, createMailer, AUTH_EMAIL_TYPES: Object.keys(LETTERS) };
