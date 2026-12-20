@@ -8416,6 +8416,17 @@ function watchDashboardData(tenantId) {
   const importLog = () => { try { return JSON.parse(window.localStorage.getItem(IMPORT_LOG_KEY) || '[]'); } catch (_) { return []; } };
   const saveImportLog = (list) => { try { window.localStorage.setItem(IMPORT_LOG_KEY, JSON.stringify(list.slice(0, 20))); } catch (_) {} };
   const loadImportCore = async () => (importCore = importCore || await import('./import-core.js'));
+  // Выгрузка «всей базой»: архив, JSON/XML, SQL-дамп, DBF, SQLite (import-db.js).
+  let importDb = null;
+  const loadImportDb = async () => (importDb = importDb || await import('./import-db.js'));
+  const LABEL_IMP = { menu: 'Меню', stock: 'Склад', recipes: 'Техкарты', staff: 'Сотрудники', cards: 'Скидочные карты' };
+  // Письмо прежнему поставщику: попросить выгрузку данных заведения.
+  const IMPORT_LETTER = `Здравствуйте! Прошу выгрузить данные нашего заведения из вашей системы (наша учётная запись — ___):
+— номенклатуру (меню) с ценами и группами;
+— технологические карты и полуфабрикаты с составом, количеством и выходом;
+— остатки склада с единицами и ценами закупки;
+— список сотрудников (имя и должность) и дисконтные карты.
+Подойдёт любой формат: Excel, CSV, JSON, XML, SQL-скрипт или архив с файлами. Это данные нашего заведения, выгрузку прошу прислать на эту почту.`;
   // Подтверждения перед переносом (коды проверяет /recordImportConsent).
   // text — готовый HTML, без данных пользователя.
   const IMPORT_CONSENTS = [
@@ -8533,8 +8544,15 @@ function watchDashboardData(tenantId) {
       } else {
         for (const s of plan.newStock) newItem({ name: s.name, unit: s.unit, quantity: 0, category: 'Продукты' });
         for (const d of [...plan.create, ...plan.update]) {
+          const comps = d.lines.map((l) => ({ inventoryItemId: stockId.get(I.nameKey(l.ingredient)), weight: l.amount, weightUnit: l.unit, ...(l.loss > 0 ? { lossPercent: l.loss } : {}) }));
+          if (d.prepared) {
+            // Техкарта заготовки (полуфабриката): рецепт и выход — у позиции склада.
+            ops.push({ type: 'update', ref: doc(tcol('inventoryItems'), d.id), data: { recipe: comps, recipeOutput: d.output, recipeImportId: importId, updatedAt: now } });
+            if (d.hadRecipe) result.updated++; else result.created++;
+            continue;
+          }
           ops.push({ type: 'update', ref: doc(tcol('menuItems'), d.id), data: {
-            components: d.lines.map((l) => ({ inventoryItemId: stockId.get(I.nameKey(l.ingredient)), weight: l.amount, weightUnit: l.unit, ...(l.loss > 0 ? { lossPercent: l.loss } : {}) })),
+            components: comps,
             recipePortions: d.portions, inventoryItemId: '', recipeImportId: importId,
           } });
           if (d.hadRecipe) result.updated++; else result.created++;
@@ -8609,6 +8627,11 @@ function watchDashboardData(tenantId) {
     const recipes = await getDocs(query(tcol('menuItems'), where('recipeImportId', '==', importId)));
     for (const d of recipes.docs) {
       if (!created.menuItems.some((x) => x.id === d.id)) ops.push({ type: 'update', ref: d.ref, data: { components: [], recipePortions: 1, recipeImportId: deleteField() } });
+    }
+    // Рецепты заготовок (полуфабрикатов) на складе.
+    const preps = await getDocs(query(tcol('inventoryItems'), where('recipeImportId', '==', importId)));
+    for (const d of preps.docs) {
+      if (!created.inventoryItems.some((x) => x.id === d.id)) ops.push({ type: 'update', ref: d.ref, data: { recipe: [], recipeOutput: 0, recipeImportId: deleteField() } });
     }
     await commitOps(ops);
     for (const d of created.employees) await piiCall({ tenantId, kind: 'pii_erase', k: 'staff', id: d.id }).catch(() => {});
@@ -9986,9 +10009,9 @@ function watchDashboardData(tenantId) {
           <p class="small" style="margin-top:0">Перенесите данные из прежней кассы — и касса ZalPOS сразу готова к работе:
           меню с ценами и категориями, склад с остатками и ценами закупки, техкарты, сотрудники с новыми PIN-кодами, скидочные карты.</p>
           <ol class="small muted" style="padding-left:18px;margin:8px 0">
-            <li>В прежней системе выгрузите данные в Excel или CSV её штатной функцией «Экспорт» / «Выгрузить в Excel»: номенклатуру (меню), остатки склада, техкарты, сотрудников, дисконтные карты.</li>
-            <li>Выберите сразу все файлы выгрузки (или одну книгу Excel, где меню, склад и сотрудники — на разных листах). Мы узнаем, что где, и перенесём по очереди: меню → склад → техкарты → сотрудники → карты.</li>
-            <li>Проверьте, какие столбцы мы узнали, посмотрите предпросмотр и нажмите «Перенести». Ошибся — «Отменить перенос».</li>
+            <li>Выгрузите данные из прежней системы («Экспорт» / «Выгрузить в Excel») или попросите выгрузку всей базы у её поставщика — письмо ниже. Подойдут Excel, CSV, архив, JSON, XML, SQL-дамп, DBF или база SQLite.</li>
+            <li>Загрузите сразу все файлы или архив. Мы узнаем, где меню, склад, техкарты, полуфабрикаты, сотрудники и карты, и сами свяжем таблицы между собой (номера продуктов в техкартах станут названиями).</li>
+            <li>Нажмите «Перенести всё сразу» и проверьте общий предпросмотр — или переносите по очереди, проверяя столбцы каждой части. Ошибся — «Отменить перенос».</li>
           </ol>
           <p class="small muted" style="margin:0">Формат своей системы не подошёл — скачайте шаблон, вставьте в него столбцы из выгрузки и загрузите:
             ${KIND_ORDER.map((k) => `<a href="#" class="f-imp-template" data-kind="${k}">${LABEL[k]}</a>`).join(' · ')}</p>
@@ -10015,10 +10038,23 @@ function watchDashboardData(tenantId) {
       if (imp.step === 'pick' || !kinds) {
         return `${intro}
           <div class="card" style="margin-top:10px">
-            <label class="field"><span>Файлы выгрузки: Excel (.xlsx, .xls), .ods, .xml или CSV — можно несколько сразу</span>
-              <input type="file" id="f-imp-file" multiple accept=".xlsx,.xls,.ods,.xml,.htm,.html,.csv,.txt,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.spreadsheet"></label>
+            <label class="field"><span>Файлы выгрузки или вся база целиком: Excel, CSV, архив .zip, JSON, XML, SQL-дамп, DBF, база SQLite — можно несколько сразу</span>
+              <input type="file" id="f-imp-file" multiple></label>
+            <p class="small muted" style="margin:-4px 0 0">Меню, склад, техкарты (и полуфабрикаты), сотрудников и карты узнаем сами, свяжем между собой и перенесём одной кнопкой.</p>
             ${imp.busy ? '<p class="small muted">Читаю файл…</p>' : ''}
             ${imp.error ? `<p class="small" style="color:var(--danger)">${esc(imp.error)}</p>` : ''}
+            <details style="margin-top:8px"><summary class="small">Вставить выгрузку текстом (JSON, SQL, CSV, XML)</summary>
+              <textarea id="f-imp-paste" rows="6" style="width:100%;margin-top:6px;font-family:ui-monospace,monospace;font-size:12px" placeholder="Вставьте сюда то, что прислал прежний поставщик"></textarea>
+              <button class="btn btn-ghost" id="f-imp-paste-go" style="width:auto;margin-top:6px">Разобрать</button>
+            </details>
+          </div>
+          <div class="card" style="margin-top:10px">
+            <div class="small" style="font-weight:600;margin-bottom:4px">Нет выгрузки? Попросите её у прежней кассы</div>
+            <p class="small muted" style="margin-top:0">Данные заведения — ваши: прежний поставщик выгружает их по вашей просьбе. Отправьте ему письмо
+            (в поддержку или своему менеджеру) — подойдёт любой формат, который он пришлёт: файл или архив загрузите выше.
+            Можете выгрузить и сами в прежней программе: «Экспорт» / «Выгрузить в Excel».</p>
+            <pre class="small" style="white-space:pre-wrap;background:var(--surface-2,rgba(0,0,0,.04));padding:10px;border-radius:8px;margin:6px 0">${esc(IMPORT_LETTER)}</pre>
+            <button class="btn btn-ghost" id="f-imp-letter" style="width:auto">Скопировать письмо</button>
           </div>
           <div class="card" style="margin-top:10px">
             <div class="small" style="font-weight:600;margin-bottom:4px">Меню на фото или в PDF</div>
@@ -10037,9 +10073,10 @@ function watchDashboardData(tenantId) {
         // Несколько файлов или листов: что где узнали — проверить и начать по очереди.
         return `${head}
           <div class="card" style="margin-top:10px">
-            <div class="small" style="font-weight:600;margin-bottom:6px">Нашли данные для переноса: ${imp.queue.length}</div>
-            <p class="small muted" style="margin-top:0">Перенесём по очереди. Каждую часть вы проверите в предпросмотре перед переносом.</p>
-            ${imp.queue.map((q, i) => `
+            <div class="small" style="font-weight:600;margin-bottom:6px">Нашли данные для переноса: ${imp.queue.filter((q) => q.kind).length}${imp.queue.some((q) => !q.kind) ? ` · не узнали таблиц: ${imp.queue.filter((q) => !q.kind).length}` : ''}</div>
+            <p class="small muted" style="margin-top:0">«Перенести всё сразу» — меню, склад, техкарты, сотрудники и карты одним действием, с общим предпросмотром.
+            «По очереди» — каждую часть проверите отдельно и поправите столбцы. Что в части — можно поменять, ненужное — «Пропустить».</p>
+            ${(() => { const row = (q, i) => `
               <div class="row" style="gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--border);flex-wrap:wrap">
                 <div class="grow small" style="min-width:160px">${esc(q.fileName)}${q.sheets.length > 1 ? ` · лист «${esc(q.sheets[q.sheetIdx].name)}»` : ''}
                   <div class="muted">${(() => { const n = q.sheets[q.sheetIdx].rows.length; const m10 = n % 10, m100 = n % 100; return `${n} ${m10 === 1 && m100 !== 11 ? 'строка' : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'строки' : 'строк'}`; })()}</div></div>
@@ -10047,11 +10084,78 @@ function watchDashboardData(tenantId) {
                   <option value="">Пропустить</option>
                   ${KIND_ORDER.map((k) => `<option value="${k}" ${k === q.kind ? 'selected' : ''}>${LABEL[k]}</option>`).join('')}
                 </select>
-              </div>`).join('')}
+              </div>`;
+              const known = imp.queue.map((q, i) => [q, i]).filter(([q]) => q.kind || q.touched);
+              const other = imp.queue.map((q, i) => [q, i]).filter(([q]) => !q.kind && !q.touched);
+              return `${known.map(([q, i]) => row(q, i)).join('')}${other.length ? `<details style="margin-top:6px"><summary class="small muted">Остальные таблицы (${other.length}) — служебные или не узнали</summary>${other.slice(0, 200).map(([q, i]) => row(q, i)).join('')}</details>` : ''}`; })()}
             ${imp.error ? `<p class="small" style="color:var(--danger)">${esc(imp.error)}</p>` : ''}
             <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
               <button class="btn btn-ghost" id="f-imp-back" style="width:auto">Другие файлы</button>
-              <button class="btn btn-primary" id="f-imp-qstart" style="width:auto">Начать перенос по очереди</button>
+              <button class="btn btn-ghost" id="f-imp-qstart" style="width:auto">По очереди, с проверкой каждой части</button>
+              <button class="btn btn-primary" id="f-imp-bulk" style="width:auto" ${imp.busy ? 'disabled' : ''}>${imp.busy ? 'Проверяю…' : 'Перенести всё сразу'}</button>
+            </div>
+          </div>${history}`;
+      }
+      if (imp.step === 'bulk') {
+        // Всё сразу: общий предпросмотр по частям, одно подтверждение.
+        const parts = imp.bulk;
+        const total = (k) => parts.reduce((a, b) => a + (b.plan ? b.plan[k].length : 0), 0);
+        const hasStaff = parts.some((b) => b.kind === 'staff' && b.plan && b.plan.create.length);
+        const consents = IMPORT_CONSENTS.filter((c) => !c.staff || hasStaff);
+        const consentOk = consents.every((c) => imp.consent && imp.consent[c.id]);
+        const any = total('create') + total('update') > 0;
+        return `${head}
+          <div class="card" style="margin-top:10px">
+            <div class="small" style="font-weight:600">Перенести всё сразу</div>
+            <p class="small" style="margin:8px 0">Создадим: <b>${total('create')}</b> · обновим: <b>${total('update')}</b> · пропустим: <b>${total('skip')}</b>.
+              Порядок: меню → склад → техкарты → сотрудники → карты; каждую часть сверим с тем, что уже записали перед ней.</p>
+            ${parts.map((b) => {
+              const errs = b.plan ? [...b.rowErrors.map((e) => `Строка ${e.row}: ${e.msg}`), ...b.plan.errors.map((e) => e.msg)] : [];
+              return `<div style="padding:8px 0;border-top:1px solid var(--border)">
+                <div class="small"><b>${esc(LABEL[b.kind])}</b> · ${esc(b.fileName)}</div>
+                ${b.problem ? `<div class="small" style="color:var(--warning)">${esc(b.problem)} — эту часть перенесите «по очереди» и укажите столбцы.</div>`
+                  : `<div class="small muted">создадим ${b.plan.create.length}${b.plan.newStock && b.plan.newStock.length ? ` (новых продуктов на складе: ${b.plan.newStock.length})` : ''} · обновим ${b.plan.update.length} · пропустим ${b.plan.skip.length}${errs.length ? ` · ошибок ${errs.length}` : ''}</div>
+                  ${b.sample ? `<div class="small" style="margin-top:2px">${b.sample}</div>` : ''}
+                  ${errs.length ? `<details class="small" style="color:var(--danger)"><summary>Ошибки — эти строки не перенесём</summary>${errs.slice(0, 30).map((m) => `<div>${esc(m)}</div>`).join('')}${errs.length > 30 ? `<div>и ещё ${errs.length - 30}</div>` : ''}</details>` : ''}`}
+              </div>`;
+            }).join('')}
+            <label class="consent-row" style="margin-top:8px">
+              <input type="checkbox" id="f-imp-bulk-update" ${imp.update ? 'checked' : ''} ${imp.busy ? 'disabled' : ''}>
+              <span class="consent-text"><span>Обновить то, что уже есть с тем же названием</span><span class="small muted">Цены меню, остатки и цены закупки склада, рецепты, скидки карт. Иначе совпавшее пропустим.</span></span>
+            </label>
+            <div class="imp-warn small">
+              <b>Перенос может быть неполным.</b> Базы разных систем устроены по-разному: переносим только то, что показано выше.
+              Модификаторы, фото, налоги, история чеков и данные гостей не переносятся. Единицы в техкартах проверьте в кассе. Ошибся — «Отменить перенос» в «Прошлых переносах».
+            </div>
+            ${consents.map((c) => `
+              <label class="consent-row">
+                <input type="checkbox" class="f-imp-consent" data-id="${c.id}" ${imp.consent && imp.consent[c.id] ? 'checked' : ''} ${imp.busy ? 'disabled' : ''}>
+                <span class="consent-text"><span>${esc(c.title)}</span><span class="small muted">${c.text}</span></span>
+              </label>`).join('')}
+            ${imp.progress ? `<p class="small muted">${esc(imp.progress)}</p>` : ''}
+            ${imp.error ? `<p class="small" style="color:var(--danger)">${esc(imp.error)}</p>` : ''}
+            <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+              <button class="btn btn-ghost" id="f-imp-bulk-back" style="width:auto" ${imp.busy ? 'disabled' : ''}>Назад</button>
+              <button class="btn btn-primary" id="f-imp-bulk-run" style="width:auto" ${imp.busy || !consentOk || !any ? 'disabled' : ''}>${imp.busy ? 'Переношу…' : 'Перенести всё'}</button>
+            </div>
+          </div>${history}`;
+      }
+      if (imp.step === 'bulkdone') {
+        const res = imp.bulkResults || [];
+        const pins = res.flatMap((r) => r.result ? r.result.pins : []);
+        return `${head}
+          <div class="card" style="margin-top:10px">
+            <div class="small" style="font-weight:600">Перенос завершён</div>
+            ${res.map((r) => `<div class="small" style="padding:6px 0;border-top:1px solid var(--border)"><b>${esc(LABEL[r.kind])}</b> · ${esc(r.fileName)} —
+              ${r.error ? `<span style="color:var(--danger)">не перенесено: ${esc(r.error)}</span>` : `создано ${r.result.created}${r.result.updated ? `, обновлено ${r.result.updated}` : ''}`}
+              ${r.result ? r.result.warnings.map((w) => `<div style="color:var(--warning)">${esc(w)}</div>`).join('') : ''}</div>`).join('')}
+            <p class="small" style="margin:8px 0">Касса подхватит изменения в течение нескольких минут — или перезапустите её. Проверьте меню, склад и техкарты перед началом работы.</p>
+            ${pins.length ? `
+              <div class="small" style="font-weight:600;margin-top:10px">PIN-коды для входа в кассу — сохраните сейчас, больше не покажем</div>
+              <div class="small" style="margin:6px 0;font-family:ui-monospace,monospace">${pins.map((x) => `<div>${esc(x.name)} — ${x.role === 'admin' ? 'администратор' : 'сотрудник'} — ${x.pin}</div>`).join('')}</div>
+              <button class="btn btn-ghost" id="f-imp-copy-bulk-pins" style="width:auto">Скопировать список</button>` : ''}
+            <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+              <button class="btn btn-primary" id="f-imp-next" style="width:auto">Перенести ещё</button>
             </div>
           </div>${history}`;
       }
@@ -10086,7 +10190,7 @@ function watchDashboardData(tenantId) {
         const line = (x) => ({
           menu: () => `${esc(x.name)}${x.weight > 0 ? `, ${String(x.weight).replace('.', ',')} ${({ g: 'г', ml: 'мл', pcs: 'шт' })[x.weightUnit] || x.weightUnit}` : ''} — ${rub(x.price)} · ${esc(x.category)}`,
           stock: () => `${esc(x.name)} — ${x.quantity} ${x.unit}${x.cost ? ` · ${rub(x.cost)} за ${{ g: 'кг', ml: 'л' }[x.unit] || x.unit}` : ''}`,
-          recipes: () => `${esc(x.dish)}: ${x.lines.map((l) => `${esc(l.ingredient)} ${l.amount} ${l.unit}`).join(', ')}${x.portions > 1 ? ` · на ${x.portions} порц.` : ''}`,
+          recipes: () => `${esc(x.dish)}${x.prepared ? ' (заготовка)' : ''}: ${x.lines.map((l) => `${esc(l.ingredient)} ${l.amount} ${l.unit}`).join(', ')}${x.portions > 1 ? ` · на ${x.portions} порц.` : ''}`,
           staff: () => `${esc(x.name)} — ${x.role === 'admin' ? 'администратор' : 'сотрудник'}`,
           cards: () => `Карта ${esc(x.number)} — ${x.percent} %`,
         }[plan.kind])();
@@ -10866,46 +10970,134 @@ function watchDashboardData(tenantId) {
           setTimeout(() => URL.revokeObjectURL(a.href), 2000);
         };
       });
-      if ($('f-imp-file')) {
-        $('f-imp-file').onchange = async (e) => {
-          const files = [...(e.target.files || [])].slice(0, 10);
-          if (!files.length) return;
-          imp = { step: 'pick', busy: true };
-          draw();
-          try {
-            const core = await loadImportCore();
-            const ORDER = ['menu', 'stock', 'recipes', 'staff', 'cards'];
-            const parts = [];
-            const failed = [];
-            for (const file of files) {
-              try {
-                if (file.size > 15 * 1024 * 1024) throw new Error('больше 15 МБ — выгрузите данные частями');
-                const sheets = await core.readTable(new Uint8Array(await file.arrayBuffer()), file.name);
-                // Каждый лист со строками — отдельная часть; что в нём, угадываем по заголовкам.
-                const found = sheets.map((sh, i) => ({ sh, i })).filter(({ sh }) => sh.rows.length > 1).map(({ sh, i }) => ({
-                  fileName: file.name, sheets, sheetIdx: i, kind: core.guessKind(sh.rows[core.findHeader(sh.rows)]) || '',
-                }));
-                const known = found.filter((x) => x.kind);
-                parts.push(...(known.length ? known : found.slice(0, 1)));
-              } catch (err) {
-                failed.push(`${file.name}: ${err?.message || err}`);
-              }
-            }
-            if (!parts.length) throw new Error(failed.join('; ') || 'в файлах нет строк');
-            if (parts.length === 1 && !failed.length) {
-              const [q] = parts;
-              imp = { step: 'map', fileName: q.fileName, sheets: q.sheets, sheetIdx: q.sheetIdx, update: false };
-              toMap(q.kind);
-            } else {
-              parts.sort((a, b) => (ORDER.indexOf(a.kind) + 1 || 99) - (ORDER.indexOf(b.kind) + 1 || 99));
-              imp = { step: 'queue', queue: parts, error: failed.length ? `Не прочитали: ${failed.join('; ')}` : '' };
-            }
-          } catch (err) {
-            imp = { step: 'pick', error: `Не получилось прочитать файл: ${err?.message || err}` };
+      // Файлы выгрузки или вставленный текст → части переноса. Таблицы баз
+      // (JSON, XML, SQL, DBF, SQLite, архив) связываются номерами (import-db.js).
+      const readParts = async (files) => {
+        imp = { step: 'pick', busy: true };
+        draw();
+        try {
+          const [, db] = await Promise.all([loadImportCore(), loadImportDb()]);
+          const ORDER = ['menu', 'stock', 'recipes', 'staff', 'cards'];
+          const totalSize = files.reduce((a, f) => a + (f.size || 0), 0);
+          if (totalSize > 150 * 1024 * 1024) throw new Error('файлы больше 150 МБ — выгрузите данные частями');
+          const loaded = [];
+          for (const f of files) {
+            if (f.size > 100 * 1024 * 1024) throw new Error(`${f.name}: больше 100 МБ — выгрузите данные частями`);
+            loaded.push({ name: f.name, bytes: f instanceof Blob ? new Uint8Array(await f.arrayBuffer()) : f.bytes });
           }
-          draw();
+          const { sheets, errors: failed } = await db.readBundle(loaded);
+          const parts = sheets.map((sh) => ({ fileName: `${sh.file}${sh.name && sh.name !== sh.file ? ` · ${sh.name}` : ''}`, sheets: [sh], sheetIdx: 0, kind: db.classify(sh) }));
+          if (!parts.length) throw new Error(failed.join('; ') || 'в файлах нет строк');
+          if (parts.length === 1 && !failed.length) {
+            const [q] = parts;
+            imp = { step: 'map', fileName: q.fileName, sheets: q.sheets, sheetIdx: 0, update: false };
+            toMap(q.kind);
+          } else {
+            parts.sort((a, b) => (ORDER.indexOf(a.kind) + 1 || 99) - (ORDER.indexOf(b.kind) + 1 || 99));
+            imp = { step: 'queue', queue: parts, error: failed.length ? `Не прочитали: ${failed.join('; ')}` : '' };
+          }
+        } catch (err) {
+          imp = { step: 'pick', error: `Не получилось прочитать: ${err?.message || err}` };
+        }
+        draw();
+      };
+      if ($('f-imp-file')) {
+        $('f-imp-file').onchange = (e) => {
+          const files = [...(e.target.files || [])].slice(0, 30);
+          if (files.length) readParts(files);
         };
       }
+      if ($('f-imp-paste-go')) $('f-imp-paste-go').onclick = () => {
+        const text = ($('f-imp-paste').value || '').trim();
+        if (!text) { toast('Вставьте выгрузку в поле'); return; }
+        const bytes = new TextEncoder().encode(text);
+        readParts([{ name: 'Вставленный текст', size: bytes.length, bytes }]);
+      };
+      if ($('f-imp-letter')) $('f-imp-letter').onclick = () => copyToClipboard(IMPORT_LETTER);
+      // «Перенести всё сразу»: план каждой части — по тому, что уже есть, и по
+      // тому, что запишут части перед ней (меню → склад → техкарты).
+      const KIND_RANK = ['menu', 'stock', 'recipes', 'staff', 'cards'];
+      const bulkPlans = (queue, existing, update) => {
+        const core = importCore;
+        const ex = { ...existing, categories: [...existing.categories], menu: [...existing.menu], stock: [...existing.stock], cards: [...existing.cards], staffNames: [...existing.staffNames] };
+        const out = [];
+        for (const q of queue.filter((x) => x.kind).sort((a, b) => KIND_RANK.indexOf(a.kind) - KIND_RANK.indexOf(b.kind))) {
+          const sh = q.sheets[q.sheetIdx];
+          const hi = core.findHeader(sh.rows);
+          const map = core.guessMapping(q.kind, sh.rows[hi] || []);
+          const part = { q, kind: q.kind, fileName: q.fileName, rowErrors: [] };
+          const missing = core.KINDS[q.kind].fields.filter((f) => f.required && map[f.key] == null);
+          if (missing.length) { part.problem = `не нашли столбец: ${missing.map((f) => f.label).join(', ')}`; out.push(part); continue; }
+          const { items, errors } = core.buildRows(q.kind, sh.rows.slice(hi + 1), map, { headerIndex: hi, headers: sh.rows[hi] || [] });
+          if (!items.length) { part.problem = 'строк для переноса нет'; out.push(part); continue; }
+          part.items = items;
+          part.rowErrors = errors;
+          part.plan = core.planImport(q.kind, items, ex, { update });
+          const nm = (x) => x.name || x.dish || x.number;
+          part.sample = part.plan.create.slice(0, 4).map((x) => esc(nm(x))).join(', ') + (part.plan.create.length > 4 ? ` и ещё ${part.plan.create.length - 4}` : '');
+          // То, что создаст эта часть, видят следующие.
+          if (q.kind === 'menu') {
+            for (const c of part.plan.newCategories) ex.categories.push({ name: c });
+            for (const x of part.plan.create) ex.menu.push({ id: '', name: x.name });
+          } else if (q.kind === 'stock') {
+            for (const x of part.plan.create) ex.stock.push({ id: '', name: x.name, unit: x.unit });
+          } else if (q.kind === 'recipes') {
+            for (const x of part.plan.newStock) ex.stock.push({ id: '', name: x.name, unit: x.unit });
+          } else if (q.kind === 'staff') {
+            for (const x of part.plan.create) ex.staffNames.push(x.name);
+          } else if (q.kind === 'cards') {
+            for (const x of part.plan.create) ex.cards.push({ cardNumber: x.number });
+          }
+          out.push(part);
+        }
+        return out;
+      };
+      if ($('f-imp-bulk')) $('f-imp-bulk').onclick = async () => {
+        if (!imp.queue.some((q) => q.kind)) { imp.error = 'Выберите, что в файлах, хотя бы для одной части'; draw(); return; }
+        imp.busy = true;
+        imp.error = '';
+        draw();
+        try {
+          await loadImportCore();
+          const existing = await importExisting();
+          imp = { step: 'bulk', queue: imp.queue, update: false, consent: {}, bulk: bulkPlans(imp.queue, existing, false), existing };
+        } catch (err) {
+          imp.error = `Не получилось проверить данные заведения: ${err?.message || err}`;
+        }
+        imp.busy = false;
+        draw();
+      };
+      if ($('f-imp-bulk-update')) $('f-imp-bulk-update').onchange = (e) => {
+        imp.update = e.target.checked;
+        imp.bulk = bulkPlans(imp.queue, imp.existing, imp.update);
+        draw();
+      };
+      if ($('f-imp-bulk-back')) $('f-imp-bulk-back').onclick = () => { imp = { step: 'queue', queue: imp.queue }; draw(); };
+      if ($('f-imp-bulk-run')) $('f-imp-bulk-run').onclick = async () => {
+        imp.busy = true;
+        imp.error = '';
+        draw();
+        const results = [];
+        const parts = imp.bulk.filter((b) => b.plan);
+        for (let n = 0; n < parts.length; n++) {
+          const b = parts[n];
+          imp.progress = `Переношу: ${LABEL_IMP[b.kind]} (${n + 1} из ${parts.length})…`;
+          draw();
+          try {
+            // План — заново, по тому, что уже записали предыдущие части.
+            const existing = await importExisting();
+            const plan = importCore.planImport(b.kind, b.items, existing, { update: imp.update });
+            if (!(plan.create.length + plan.update.length)) { results.push({ kind: b.kind, fileName: b.fileName, result: { created: 0, updated: 0, pins: [], warnings: plan.errors.slice(0, 3).map((e) => e.msg) } }); continue; }
+            imp.fileName = b.fileName;
+            results.push({ kind: b.kind, fileName: b.fileName, result: await runImport(plan, existing) });
+          } catch (err) {
+            results.push({ kind: b.kind, fileName: b.fileName, error: err?.message || String(err) });
+          }
+        }
+        imp = { step: 'bulkdone', bulkResults: results };
+        draw();
+      };
+      if ($('f-imp-copy-bulk-pins')) $('f-imp-copy-bulk-pins').onclick = () => copyToClipboard((imp.bulkResults || []).flatMap((r) => (r.result ? r.result.pins : [])).map((x) => `${x.name} — ${x.role === 'admin' ? 'администратор' : 'сотрудник'} — PIN ${x.pin}`).join('\n'));
       if ($('f-hall-file') || $('f-hall-add')) bindHallImportBox(tenantId, draw);
       if ($('f-imp-ai')) {
         $('f-imp-ai').onchange = async (e) => {
@@ -10976,7 +11168,7 @@ function watchDashboardData(tenantId) {
       if ($('f-imp-edit')) $('f-imp-edit').onclick = () => { imp.step = 'map'; imp.error = ''; draw(); };
       if ($('f-imp-next')) $('f-imp-next').onclick = () => { imp = { step: 'pick' }; draw(); };
       document.querySelectorAll('.f-imp-qkind').forEach((el) => {
-        el.onchange = () => { imp.queue[Number(el.dataset.i)].kind = el.value; };
+        el.onchange = () => { const q = imp.queue[Number(el.dataset.i)]; q.kind = el.value; q.touched = true; };
       });
       if ($('f-imp-qstart')) $('f-imp-qstart').onclick = () => {
         const ORDER = ['menu', 'stock', 'recipes', 'staff', 'cards'];

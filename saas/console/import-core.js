@@ -20,9 +20,9 @@ export const KINDS = {
     label: 'Меню',
     hint: 'Номенклатура или прайс: название, цена продажи, категория (группа).',
     fields: [
-      F('name', 'Название', ['наименование', 'название', 'блюдо', 'товар', 'позиция', 'номенклатура', 'наименование блюда', 'наименование товара', 'название товара', 'товар услуга', 'name', 'item', 'title'], { required: true }),
-      F('price', 'Цена продажи, ₽', ['цена', 'цена продажи', 'цена руб', 'стоимость', 'розничная цена', 'цена в меню', 'базовая цена', 'цена реализации', 'продажная цена', 'розница', 'price', 'sale price'], { required: true }),
-      F('category', 'Категория', ['категория', 'группа', 'раздел', 'папка', 'родительская группа', 'группа меню', 'категория меню', 'группа товаров', 'категория товара', 'category', 'group']),
+      F('name', 'Название', ['наименование', 'название', 'блюдо', 'товар', 'позиция', 'номенклатура', 'наименование блюда', 'наименование товара', 'название товара', 'товар услуга', 'name', 'item', 'title', 'product name', 'dish name', 'item name'], { required: true }),
+      F('price', 'Цена продажи, ₽', ['цена', 'цена продажи', 'цена руб', 'стоимость', 'розничная цена', 'цена в меню', 'базовая цена', 'цена реализации', 'продажная цена', 'розница', 'price', 'sale price', 'current price', 'base price', 'price value'], { required: true }),
+      F('category', 'Категория', ['категория', 'группа', 'раздел', 'папка', 'родительская группа', 'группа меню', 'категория меню', 'группа товаров', 'категория товара', 'category', 'group', 'category name', 'group name', 'parent group', 'menu category']),
       F('description', 'Описание / состав', ['описание', 'состав', 'комментарий', 'description']),
       F('weight', 'Граммовка (выход)', ['выход', 'выход г', 'выход гр', 'выход блюда', 'выход порции', 'граммовка', 'вес', 'вес г', 'вес гр', 'вес порции', 'вес нетто', 'масса', 'объем', 'объем мл', 'объем порции', 'порция', 'weight', 'yield', 'portion', 'volume']),
     ],
@@ -31,10 +31,10 @@ export const KINDS = {
     label: 'Склад',
     hint: 'Остатки: название продукта, единица, количество, цена закупки.',
     fields: [
-      F('name', 'Продукт', ['наименование', 'название', 'продукт', 'товар', 'номенклатура', 'ингредиент', 'сырье', 'name', 'item', 'product'], { required: true }),
-      F('unit', 'Единица', ['ед', 'ед изм', 'единица', 'единица измерения', 'ед измерения', 'unit', 'uom']),
-      F('quantity', 'Остаток', ['остаток', 'количество', 'кол во', 'конечный остаток', 'остаток на складе', 'остаток на конец', 'фактический остаток', 'остаток на дату', 'qty', 'quantity', 'stock']),
-      F('cost', 'Цена закупки, ₽', ['себестоимость', 'закупочная цена', 'цена закупки', 'учетная цена', 'средняя цена', 'цена поставщика', 'последняя закупочная цена', 'цена', 'cost', 'purchase price']),
+      F('name', 'Продукт', ['наименование', 'название', 'продукт', 'товар', 'номенклатура', 'ингредиент', 'сырье', 'name', 'item', 'product', 'ingredient name', 'product name', 'good name'], { required: true }),
+      F('unit', 'Единица', ['ед', 'ед изм', 'единица', 'единица измерения', 'ед измерения', 'unit', 'uom', 'measure unit', 'main unit', 'ingredient unit', 'unit name']),
+      F('quantity', 'Остаток', ['остаток', 'количество', 'кол во', 'конечный остаток', 'остаток на складе', 'остаток на конец', 'фактический остаток', 'остаток на дату', 'qty', 'quantity', 'stock', 'ingredient left', 'left', 'balance', 'amount left', 'rest']),
+      F('cost', 'Цена закупки, ₽', ['себестоимость', 'закупочная цена', 'цена закупки', 'учетная цена', 'средняя цена', 'цена поставщика', 'последняя закупочная цена', 'цена', 'cost', 'purchase price', 'prime cost', 'cost price', 'ingredient cost', 'average cost']),
       F('min', 'Мин. остаток', ['мин остаток', 'минимальный остаток', 'минимум', 'неснижаемый остаток', 'min']),
       F('category', 'Категория', ['категория', 'группа', 'раздел', 'category', 'group']),
     ],
@@ -43,19 +43,21 @@ export const KINDS = {
     label: 'Техкарты',
     hint: 'Каждая строка — продукт в блюде: блюдо, продукт, количество, единица.',
     fields: [
-      F('dish', 'Блюдо', ['блюдо', 'техкарта', 'тех карта', 'технологическая карта', 'наименование блюда', 'готовое блюдо', 'позиция меню', 'наименование техкарты', 'блюдо заготовка', 'dish', 'recipe'], { required: true }),
-      F('ingredient', 'Продукт', ['ингредиент', 'продукт', 'сырье', 'компонент', 'ингредиенты', 'товар', 'наименование ингредиента', 'ингредиент полуфабрикат', 'ingredient', 'product'], { required: true }),
-      F('amount', 'Количество', ['количество', 'кол во', 'брутто', 'нетто', 'вес', 'расход', 'норма', 'норма закладки', 'amount', 'qty']),
-      F('unit', 'Единица', ['ед', 'ед изм', 'единица', 'единица измерения', 'unit']),
+      F('dish', 'Блюдо', ['блюдо', 'техкарта', 'тех карта', 'технологическая карта', 'наименование блюда', 'готовое блюдо', 'позиция меню', 'наименование техкарты', 'блюдо заготовка', 'заготовка', 'полуфабрикат', 'dish', 'recipe', 'assembled product', 'parent product'], { required: true }),
+      F('ingredient', 'Продукт', ['ингредиент', 'продукт', 'сырье', 'компонент', 'ингредиенты', 'товар', 'наименование ингредиента', 'ингредиент полуфабрикат', 'ingredient', 'product', 'ingredient name', 'component'], { required: true }),
+      F('amount', 'Количество', ['количество', 'кол во', 'брутто', 'нетто', 'вес', 'расход', 'норма', 'норма закладки', 'amount', 'qty', 'amount in', 'amount out', 'structure brutto', 'structure netto', 'gross', 'net', 'quantity']),
+      F('unit', 'Единица', ['ед', 'ед изм', 'единица', 'единица измерения', 'unit', 'structure unit', 'measure unit']),
       F('loss', 'Отход, %', ['отход', 'отход %', 'процент отхода', 'потери', 'отходы', 'loss']),
       F('portions', 'Порций в рецепте', ['порций', 'кол во порций', 'выход порций', 'на порций', 'portions']),
+      // Выход заготовки (полуфабриката): сколько её получается из продуктов строки.
+      F('output', 'Выход заготовки', ['выход', 'выход заготовки', 'выход полуфабриката', 'assembled amount', 'yield', 'output']),
     ],
   },
   staff: {
     label: 'Сотрудники',
     hint: 'Имя и должность. PIN-коды для входа в кассу создадим новые.',
     fields: [
-      F('name', 'Имя', ['имя', 'фио', 'ф и о', 'сотрудник', 'работник', 'официант', 'name', 'employee'], { required: true }),
+      F('name', 'Имя', ['имя', 'фио', 'ф и о', 'сотрудник', 'работник', 'официант', 'name', 'employee', 'fio', 'full name', 'employee name', 'user name'], { required: true }),
       F('role', 'Должность', ['должность', 'роль', 'профессия', 'position', 'role']),
     ],
   },
@@ -189,14 +191,14 @@ const unxml = (s) => String(s).replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => {
 const textOf = (xml) => [...String(xml).matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => unxml(m[1])).join('');
 
 /** Распаковать zip: имя файла → байты. */
-async function unzip(bytes) {
+export async function unzip(bytes, want = (name) => /^(xl\/(sharedStrings\.xml|workbook\.xml|_rels\/workbook\.xml\.rels|worksheets\/sheet\d+\.xml)|content\.xml)$/.test(name)) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   let eocd = -1;
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) {
     if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
-  if (eocd < 0) throw new Error('файл повреждён или это не таблица Excel');
+  if (eocd < 0) throw new Error('файл повреждён или это не таблица Excel и не архив');
   const entries = dv.getUint16(eocd + 10, true);
   let p = dv.getUint32(eocd + 16, true);
   const out = new Map();
@@ -210,7 +212,7 @@ async function unzip(bytes) {
     const local = dv.getUint32(p + 42, true);
     const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + extraLen + commentLen;
-    if (!/^(xl\/(sharedStrings\.xml|workbook\.xml|_rels\/workbook\.xml\.rels|worksheets\/sheet\d+\.xml)|content\.xml)$/.test(name)) continue;
+    if (!want(name)) continue;
     const lNameLen = dv.getUint16(local + 26, true);
     const lExtraLen = dv.getUint16(local + 28, true);
     const data = u8.subarray(local + 30 + lNameLen + lExtraLen, local + 30 + lNameLen + lExtraLen + size);
@@ -692,6 +694,7 @@ export function buildRows(kind, rows, map, { headerIndex = 0, headers = null } =
         dish: dish.slice(0, 120), ingredient: ingredient.slice(0, 120), amount,
         unit: parseUnit(cell(r, map.unit)), loss: loss != null && loss > 0 && loss < 95 ? loss : 0,
         portions: Math.max(1, Math.round(parseNumber(cell(r, map.portions)) || 1)),
+        output: Math.max(0, parseNumber(cell(r, map.output)) || 0),
       });
     } else if (kind === 'staff') {
       const name = cell(r, map.name).replace(/\s+/g, ' ');
@@ -758,7 +761,10 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
     for (const it of items) {
       const dk = nameKey(it.dish);
       const dish = menu.get(dk);
-      if (!dish) { plan.errors.push({ msg: `«${it.dish}»: такого блюда нет в меню — сначала перенесите меню` }); continue; }
+      // Нет в меню, но есть на складе — это заготовка (полуфабрикат): рецепт
+      // встанет ей, «Приготовить» в кассе спишет продукты.
+      const prep = dish ? null : stock.get(dk);
+      if (!dish && !prep) { plan.errors.push({ msg: `«${it.dish}»: такого блюда нет в меню и такой заготовки нет на складе — сначала перенесите меню и склад` }); continue; }
       const ik = nameKey(it.ingredient);
       let inv = stock.get(ik) || plan.newStock.find((s) => nameKey(s.name) === ik);
       const unit = it.unit || (inv ? (inv.unit === 'kg' ? 'g' : inv.unit === 'l' ? 'ml' : inv.unit) : 'g');
@@ -770,14 +776,24 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
         plan.errors.push({ msg: `«${it.dish}» → «${it.ingredient}»: в техкарте ${unit}, на складе ${inv.unit} — строка пропущена` });
         continue;
       }
-      const d = dishes.get(dk) || { dish: dish.name, id: dish.id, portions: it.portions, lines: [], hadRecipe: (dish.components || []).length > 0 };
+      if (prep && nameKey(prep.name) === ik) { plan.errors.push({ msg: `«${it.dish}»: заготовка не может входить в саму себя — строка пропущена` }); continue; }
+      const d = dishes.get(dk) || (prep
+        ? { dish: prep.name, id: prep.id, prepared: true, prepUnit: prep.unit, portions: 1, output: 0, lines: [], hadRecipe: (prep.recipe || []).length > 0 }
+        : { dish: dish.name, id: dish.id, portions: it.portions, lines: [], hadRecipe: (dish.components || []).length > 0 });
       d.portions = Math.max(d.portions, it.portions);
+      if (d.prepared && it.output > 0) d.output = Math.max(d.output, it.output);
       const same = d.lines.find((l) => nameKey(l.ingredient) === ik);
       if (same && same.unit === unit) same.amount += it.amount;
       else d.lines.push({ ingredient: inv.name, unit, amount: it.amount, loss: it.loss });
       dishes.set(dk, d);
     }
     for (const d of dishes.values()) {
+      // Выход заготовки не указан — сумма продуктов в её единице (суп из
+      // 1 кг овощей и 1 л воды — 2 кг), иначе 1 единица.
+      if (d.prepared && !(d.output > 0)) {
+        const sum = d.lines.reduce((a, l) => { const v = convertUnit(l.amount, l.unit, d.prepUnit); return v == null || a == null ? null : a + v; }, 0);
+        d.output = sum && sum > 0 ? Math.round(sum * 1000) / 1000 : 1;
+      }
       if (d.hadRecipe && !update) plan.skip.push({ ...d, why: 'у блюда уже есть рецепт' });
       else (d.hadRecipe ? plan.update : plan.create).push(d);
     }
