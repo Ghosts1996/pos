@@ -1054,6 +1054,15 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     ].join("\n"));
     assert.equal(tgmod.businessDayKeyOf(new Date(c), "Europe/Moscow"), "2026-11-20", "закрытие в 02:15 — сутки 20.11");
     assert.equal(tgmod.businessDayKeyOf(new Date(Date.parse("2026-11-21T04:00:00Z")), "Europe/Moscow"), "2026-11-21", "07:00 — уже 21.11");
+    // Смена 19.12 16:00 → 20.12 12:56: утром 20.12 ушли итоги за 19.12, днём —
+    // итоги смены (отметка 20.12). Утренние итоги за 19.12 второй раз не идут.
+    assert.equal(tgmod.summaryDone("2026-12-20", "2026-12-19"), true, "отметка следующих суток закрывает прошедшие");
+    assert.equal(tgmod.summaryDone("2026-12-19", "2026-12-19"), true);
+    assert.equal(tgmod.summaryDone("2026-12-18", "2026-12-19"), false);
+    assert.equal(tgmod.summaryDone("", "2026-12-19"), false);
+    assert.equal(tgmod.laterDay("2026-12-20", "2026-12-19"), "2026-12-20", "отметка не уезжает назад");
+    assert.equal(tgmod.laterDay("2026-12-19", "2026-12-20"), "2026-12-20");
+    assert.equal(tgmod.laterDay("", "2026-12-20"), "2026-12-20");
   }
   // Сторож 24-часовой смены ККТ: за час — предупреждение со сроком, после суток — тревога.
   {
