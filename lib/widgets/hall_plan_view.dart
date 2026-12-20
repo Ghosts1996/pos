@@ -169,7 +169,10 @@ class _HallPlanViewState extends State<HallPlanView> {
         child: viewer,
       );
 
-  double get _wheelScale => _touches > 0 ? double.infinity : kDefaultMouseScrollToScaleFactor;
+  // Колёсико мыши: в SaaS шаг вдвое крупнее (на моноблоке колесо почти не
+  // приближало); при касании пальцами колесо не масштабирует.
+  double get _wheelScale =>
+      _touches > 0 ? double.infinity : (kSaasMode ? kDefaultMouseScrollToScaleFactor / 2 : kDefaultMouseScrollToScaleFactor);
 
   @override
   void dispose() {
@@ -327,7 +330,9 @@ class _HallPlanViewState extends State<HallPlanView> {
     }
     if (!keepView) _field = Rect.fromLTWH(ox, oy, w, h);
     _placedViewport = viewport;
-    final high = math.max(2.5, start * 2);
+    // SaaS: приблизить можно сильно — до 4× от начального вида (не меньше 6×
+    // от натурального): на моноблоке 2,5× почти не увеличивали столы.
+    final high = kSaasMode ? math.max(6.0, start * 4) : math.max(2.5, start * 2);
     final fw = w, fh = h;
     return _withZoomButtons(
         viewport: viewport,
@@ -395,9 +400,9 @@ class _HallPlanViewState extends State<HallPlanView> {
         right: 10,
         bottom: 10,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          btn('hall-zoom-in', Icons.add, 'Приблизить', () => _zoomBy(1.25, viewport, minScale, maxScale, clamp)),
+          btn('hall-zoom-in', Icons.add, 'Приблизить', () => _zoomBy(kSaasMode ? 1.5 : 1.25, viewport, minScale, maxScale, clamp)),
           const SizedBox(height: 8),
-          btn('hall-zoom-out', Icons.remove, 'Отдалить', () => _zoomBy(0.8, viewport, minScale, maxScale, clamp)),
+          btn('hall-zoom-out', Icons.remove, 'Отдалить', () => _zoomBy(kSaasMode ? 1 / 1.5 : 0.8, viewport, minScale, maxScale, clamp)),
           if (_placed != null) ...[
             const SizedBox(height: 8),
             btn('hall-zoom-fit', Icons.fit_screen_outlined, 'Как было', () {
@@ -552,13 +557,13 @@ class _HallPlanViewState extends State<HallPlanView> {
     return _withZoomButtons(
         viewport: Size(box.maxWidth, box.maxHeight),
         minScale: fit,
-        maxScale: 2.5,
+        maxScale: kSaasMode ? 6.0 : 2.5,
         clamp: () => _clampEditor(Size(box.maxWidth, box.maxHeight), pad),
         viewer: _touchAware(InteractiveViewer(
           transformationController: _transform,
           constrained: false,
           minScale: fit,
-          maxScale: 2.5,
+          maxScale: kSaasMode ? 6.0 : 2.5,
           scaleFactor: _wheelScale,
           panEnabled: widget.panEnabled,
           boundaryMargin: EdgeInsets.all(pad),
