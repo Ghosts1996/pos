@@ -267,6 +267,13 @@ check('для ИИ: llms.txt, llms-full.txt, product.json и /podpiska/ — та
   assert.ok((all.match(/<li><a href="\/guide\//g) || []).length >= 100, 'на /vozmozhnosti/ не все функции');
   const map2 = fs.readFileSync(path.join(out, 'sitemap.xml'), 'utf8');
   for (const u of ['/integracii/</loc>', '/integracii/egais/</loc>', '/vozmozhnosti/</loc>']) assert.ok(map2.includes(u), `нет в карте сайта: ${u}`);
+  {
+    // Каталог шаблонов коннекторов — списком на /integracii/ (поиск видит каждую систему).
+    const intHtml = fs.readFileSync(path.join(out, 'integracii', 'index.html'), 'utf8');
+    const m = /Каталог подключений: (\d+) систем/.exec(intHtml);
+    assert.ok(m && Number(m[1]) >= 110, '/integracii/: нет каталога подключений');
+    assert.ok(intHtml.includes('Albato'), '/integracii/: нет Albato');
+  }
   const robots = fs.readFileSync(path.join(SAAS, 'console', 'robots.txt'), 'utf8');
   assert.ok(/User-agent: GPTBot[\s\S]*Allow: \//.test(robots) && robots.includes('ClaudeBot'), 'ИИ-боты не пущены в robots.txt');
   fs.rmSync(out, { recursive: true, force: true });
