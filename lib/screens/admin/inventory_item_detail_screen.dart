@@ -7,6 +7,7 @@ import '../../services/app_scope.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/recipe_math.dart';
+import '../../utils/money.dart';
 import '../../utils/table_label.dart';
 import '../../widgets/recipe_editor.dart';
 import '../../widgets/expiry_field.dart';
@@ -604,8 +605,17 @@ class _PreparedCard extends StatelessWidget {
                         ? 'Заранее не готовим: при продаже блюда спишутся продукты рецепта (и вложенных заготовок)'
                         : 'Готовим заранее кнопкой «Приготовить», блюда списывают саму заготовку',
                     style: const TextStyle(fontSize: 12.5)),
-                onChanged: (v) => AppScope.col('inventoryItems').doc(item.id).update({'madeToOrder': v}),
+                onChanged: (v) => _setMadeToOrder(context, v),
               ),
+              if (item.madeToOrder && item.quantity.abs() > 0.0005)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    'На складе числится ${item.unit.formatWithLabel(item.quantity)} этой заготовки — '
+                    'продажи её больше не списывают. Спишите остаток или выключите «под заказ».',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.warning),
+                  ),
+                ),
             ],
             const SizedBox(height: 12),
             if (!(kSaasMode && item.madeToOrder)) Row(children: [
@@ -637,6 +647,45 @@ class _PreparedCard extends StatelessWidget {
     );
   }
 
+  /// Переключить «под заказ». Если заготовка уже лежит на складе — сказать,
+  /// что этот остаток продажи больше не спишут, и предложить списать его.
+  Future<void> _setMadeToOrder(BuildContext context, bool v) async {
+    final ref = AppScope.col('inventoryItems').doc(item.id);
+    if (!v || item.quantity <= 0.0005) {
+      await ref.update({'madeToOrder': v});
+      return;
+    }
+    final left = item.unit.formatWithLabel(item.quantity);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Готовить под заказ?'),
+        content: Text(
+            'На складе уже есть $left «${item.name}». Под заказ продажи списывают продукты рецепта, '
+            'а этот остаток так и останется на складе.\n\n'
+            'Если заготовка закончилась или испортилась — спишите остаток.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'keep'), child: const Text('Оставить остаток')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'writeoff'), child: Text('Списать $left')),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    if (choice == 'writeoff') {
+      await FirestoreService().adjustInventoryQuantity(
+        itemId: item.id,
+        itemName: item.name,
+        unit: item.unit,
+        delta: -item.quantity,
+        type: 'writeoff',
+        employeeName: employee.name,
+        reason: 'Заготовка переведена «под заказ» — остаток списан',
+      );
+    }
+    await ref.update({'madeToOrder': true});
+  }
+
   Future<void> _editRecipe(BuildContext context) async {
     final r = await openRecipeEditor(context, title: 'Заготовка: ${item.name}', lines: item.recipe, prepared: item);
     if (r == null) return;
@@ -654,6 +703,12 @@ class _PreparedCard extends StatelessWidget {
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final out = double.tryParse(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
         final draws = productionDraws(item, out, stock);
+        final missing = missingRecipeLines(item, stock);
+        final unitCost = preparedCostPrice(item, stock);
+        final costLine = unitCost == null || out <= 0
+            ? null
+            : 'Себестоимость партии ≈ ${rub(unitCost * item.unit.convertTo(out, item.unit.priceUnit))} '
+                '(${rub(unitCost)} за ${item.unit.priceUnit.label})';
         return AlertDialog(
           scrollable: true,
           title: Text('Приготовить: ${item.name}'),
@@ -679,6 +734,17 @@ class _PreparedCard extends StatelessWidget {
                         fontSize: 13, color: stock[e.key]!.quantity < e.value ? AppColors.warning : null),
                   ),
               ],
+              if (missing > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                    '$missing ${pluralRu(missing, 'продукт рецепта удалён', 'продукта рецепта удалены', 'продуктов рецепта удалены')} '
+                    'со склада и не спишется — поправьте рецепт.',
+                    style: TextStyle(fontSize: 13, color: AppColors.warning)),
+              ],
+              if (costLine != null) ...[
+                const SizedBox(height: 8),
+                Text(costLine, style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+              ],
             ],
           ),
           actions: [
@@ -690,7 +756,15 @@ class _PreparedCard extends StatelessWidget {
     );
     final out = double.tryParse(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
     if (ok != true || out <= 0) return;
-    await fs.producePrepared(item, out, employeeName: employee.name);
+    try {
+      await fs.producePrepared(item, out, employeeName: employee.name);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Не получилось провести заготовку. Проверьте связь и повторите: $e')));
+      }
+      return;
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${item.name}: +${item.unit.formatWithLabel(out)}, продукты списаны')));

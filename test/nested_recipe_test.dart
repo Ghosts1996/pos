@@ -103,4 +103,33 @@ void main() {
     expect(full.keys.toSet(), stock.keys.toSet());
     expect(calls, 2);
   });
+
+  test('потребность порции раскрывает заготовки «под заказ»', () {
+    final need = portionNeeds(napoleon, stock)!;
+    if (!kSaasMode) {
+      expect(need, {'cake': closeTo(125, 1e-9)});
+      return;
+    }
+    // 125 г коржа = 100 г теста + 25 г крема.
+    expect(need['flour'], closeTo(0.0625, 1e-9));
+    expect(need['egg'], closeTo(0.25, 1e-9));
+    expect(need['butter'], closeTo(25 + 12.5, 1e-9));
+    expect(need['sugar'], closeTo(12.5, 1e-9));
+    expect(portionNeeds(MenuItem(id: 'x', categoryId: 'd', name: 'X', price: 1, components: [_c('nope', 10)]), stock), isNull);
+  });
+
+  test('средняя цена заготовки после «Приготовить»', () {
+    expect(averagedCost(have: 0, oldCost: 0, output: 2, batchCost: 300), 300);
+    expect(averagedCost(have: 2, oldCost: 100, output: 2, batchCost: 300), closeTo(200, 1e-9));
+    // Минус на складе или без цены — берётся цена партии.
+    expect(averagedCost(have: -1, oldCost: 100, output: 2, batchCost: 300), 300);
+    expect(averagedCost(have: 5, oldCost: 0, output: 1, batchCost: 300), 300);
+  });
+
+  test('удалённые продукты рецепта заготовки видны до «Приготовить»', () {
+    final p = InventoryItem(
+        id: 'p', name: 'Соус', unit: InventoryUnit.g, recipeOutput: 100,
+        recipe: [_c('butter', 50), _c('gone', 50)]);
+    expect(missingRecipeLines(p, stock), 1);
+  });
 }
