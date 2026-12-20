@@ -162,22 +162,30 @@ Map<String, StockDraw> saleDraws(
   };
 }
 
-/// Сколько порций блюда можно продать из текущих остатков. null — блюдо
-/// не списывает склад. Отрицательный остаток считается нулём.
-int? portionsAvailable(MenuItem item, Map<String, InventoryItem> stock) {
-  final lines = item.perPortion;
-  if (lines.isEmpty) return null;
-  // Сколько каждого продукта уходит на порцию — с раскрытыми заготовками «под заказ».
+/// Сколько каждого продукта склада уходит на одну порцию блюда, в единицах
+/// продукта: заготовки «под заказ» раскрыты до продуктов (вложенные тоже).
+/// null — какого-то продукта рецепта нет в [stock].
+Map<String, double>? portionNeeds(MenuItem item, Map<String, InventoryItem> stock) {
   final needs = <String, double>{};
-  for (final c in lines) {
+  for (final c in item.perPortion) {
     final inv = stock[c.inventoryItemId];
-    if (inv == null) return 0;
+    if (inv == null) return null;
     final need = c.weightUnit.convertTo(c.weight, inv.unit);
     if (need <= 0) continue;
     (inv.expandsOnSale ? flattenStock(inv.id, need, stock) : {inv.id: need}).forEach((id, q) {
       needs[id] = (needs[id] ?? 0) + q;
     });
   }
+  return needs;
+}
+
+/// Сколько порций блюда можно продать из текущих остатков. null — блюдо
+/// не списывает склад. Отрицательный остаток считается нулём.
+int? portionsAvailable(MenuItem item, Map<String, InventoryItem> stock) {
+  if (item.perPortion.isEmpty) return null;
+  // Сколько каждого продукта уходит на порцию — с раскрытыми заготовками «под заказ».
+  final needs = portionNeeds(item, stock);
+  if (needs == null) return 0;
   int? best;
   for (final e in needs.entries) {
     final inv = stock[e.key];
@@ -235,6 +243,22 @@ Map<String, double> productionDraws(
     });
   }
   return out;
+}
+
+/// Продукты рецепта заготовки, которых нет на складе (удалены) — при
+/// «Приготовить» они не спишутся. Названий нет — показываем, сколько строк.
+int missingRecipeLines(InventoryItem prepared, Map<String, InventoryItem> stock) => prepared.recipe
+    .where((c) => c.inventoryItemId.isNotEmpty && c.inventoryItemId != prepared.id && !stock.containsKey(c.inventoryItemId))
+    .length;
+
+/// Новая цена закупки заготовки после «Приготовить»: средняя между тем,
+/// что уже лежит на складе ([have] по цене [oldCost]), и новой партией
+/// ([output] по цене [batchCost]). Так же считается приход по накладной.
+double averagedCost({required double have, required double oldCost, required double output, required double batchCost}) {
+  final old = have > 0 && oldCost > 0 ? have : 0.0;
+  final total = old + output;
+  if (total <= 0) return batchCost;
+  return (old * oldCost + output * batchCost) / total;
 }
 
 /// Себестоимость заготовки, ₽ за её единицу цены (за кг, литр, штуку) по

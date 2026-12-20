@@ -417,14 +417,15 @@ class _ItemTile extends StatelessWidget {
       title: Text(item.name, style: TextStyle(color: dimmed ? AppColors.textMuted : null)),
       subtitle: Text(
         [
-          if (item.isPrepared) 'заготовка',
+          if (item.expandsOnSale) 'заготовка под заказ — списываются продукты рецепта' else if (item.isPrepared) 'заготовка',
           if (item.minQuantity > 0) 'мин. ${item.unit.formatWithLabel(item.minQuantity)}',
           if (item.costPrice > 0) '${item.costPrice.toStringAsFixed(0)} ₽/${item.unit.priceUnit.label}',
           if (dimmed) 'отключена',
         ].join(' · '),
       ),
       trailing: Text(
-        item.unit.formatWithLabel(item.quantity),
+        // Под заказ заготовку не держат — пустой остаток не показываем нулём.
+        item.expandsOnSale && item.quantity.abs() < 0.0005 ? '—' : item.unit.formatWithLabel(item.quantity),
         style: TextStyle(color: qtyColor, fontWeight: FontWeight.w700, fontSize: 15),
       ),
       onTap: onTap,

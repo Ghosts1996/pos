@@ -1497,6 +1497,12 @@ class FirestoreService {
         final doc = await tx.get(tableRef);
         tx.update(tableRef, freed(doc.data()));
       });
+    } catch (e) {
+      // Стол не освободился (его нет, сбой) — склад и остальное всё равно
+      // делаем: раньше продажа тогда не списывалась со склада вовсе.
+      debugPrint('closeSessionWithPayment: чек $sessionId закрыт, стол не обновлён: $e');
+    }
+    try {
       await _afterClose(sessionId, tableId, alreadyClosed || isTraining, orderItems, employeeName);
     } catch (e) {
       debugPrint('closeSessionWithPayment: чек $sessionId закрыт, но после закрытия ошибка: $e');
@@ -1517,7 +1523,11 @@ class FirestoreService {
       String sessionId, String tableId, bool alreadyClosed, List<OrderItem> orderItems, String employeeName) async {
     // 3. Пересчитываем занятость стола для гостевого приложения и снимаем
     //    закрепление чека за гостем: счёт закрыт, держать его незачем.
-    await syncTableBusyUntil(tableId);
+    try {
+      await syncTableBusyUntil(tableId);
+    } catch (_) {
+      // Подсказка гостю о занятости — не повод не списать склад ниже.
+    }
     try {
       await AppScope.col('sessionClaims').doc(sessionId).delete();
     } catch (_) {
@@ -1773,13 +1783,93 @@ class FirestoreService {
   /// Приготовить заготовку: продукты рецепта списываются, заготовка
   /// приходуется на [output] (в её единицах). Цена закупки заготовки
   /// пересчитывается по продуктам, если у всех есть цена.
-  Future<void> producePrepared(InventoryItem prepared, double output, {String employeeName = ''}) async {
-    if (!prepared.isPrepared || output <= 0) return;
+  Future<void> producePrepared(InventoryItem given, double output, {String employeeName = ''}) async {
+    if (!given.isPrepared || output <= 0) return;
+    // Остаток и цена — свежие: карточку могли открыть давно.
+    var prepared = given;
+    if (kSaasMode) {
+      try {
+        prepared = (await _stockByIds({given.id}))[given.id] ?? given;
+        if (!prepared.isPrepared) prepared = given;
+      } catch (_) {}
+    }
     final ids = {for (final c in prepared.recipe) c.inventoryItemId}..remove(prepared.id);
     var stock = await _stockByIds(ids);
     if (kSaasMode) stock = await withNestedStock(stock, _stockByIds);
     final label = 'Заготовка: ${prepared.name} ${prepared.unit.formatWithLabel(output)}';
-    for (final e in productionDraws(prepared, output, stock).entries) {
+    final draws = productionDraws(prepared, output, stock);
+    final cost = preparedCostPrice(prepared, stock);
+    if (kSaasMode) {
+      // Всё одной пачкой приращений: продукты и заготовка проводятся вместе
+      // (не бывает «продукты списались, а заготовка не пришла»), работает без
+      // связи, две кассы не затирают остатки друг друга.
+      final now = DateTime.now();
+      final ts = Timestamp.fromDate(now);
+      final batch = _db.batch();
+      final levels = <String, (double, InventoryUnit)>{};
+      draws.forEach((id, q) {
+        final inv = stock[id]!;
+        final moveRef = AppScope.col('inventoryMovements').doc();
+        batch
+          ..update(AppScope.col('inventoryItems').doc(id), {'quantity': FieldValue.increment(-q), 'updatedAt': ts})
+          ..set(
+              moveRef,
+              InventoryMovement(
+                id: moveRef.id,
+                itemId: id,
+                itemName: inv.name,
+                unit: inv.unit,
+                type: 'writeoff',
+                delta: -q,
+                resultingQty: inv.quantity - q,
+                reason: label,
+                employeeName: employeeName,
+                createdAt: now,
+              ).toMap());
+        levels[id] = (inv.quantity - q, inv.unit);
+      });
+      // Цена заготовки — средняя между остатком и новой партией (как приход).
+      final batchCost = cost ?? prepared.costPrice;
+      final newCost = batchCost > 0
+          ? averagedCost(have: prepared.quantity, oldCost: prepared.costPrice, output: output, batchCost: batchCost)
+          : prepared.costPrice;
+      final outRef = AppScope.col('inventoryMovements').doc();
+      batch
+        ..update(AppScope.col('inventoryItems').doc(prepared.id), {
+          'quantity': FieldValue.increment(output),
+          'updatedAt': ts,
+          if (newCost > 0 && (newCost - prepared.costPrice).abs() > 0.005)
+            'costPrice': double.parse(newCost.toStringAsFixed(2)),
+        })
+        ..set(
+            outRef,
+            InventoryMovement(
+              id: outRef.id,
+              itemId: prepared.id,
+              itemName: prepared.name,
+              unit: prepared.unit,
+              type: 'production',
+              delta: output,
+              resultingQty: prepared.quantity + output,
+              reason: 'Приготовили по рецепту',
+              employeeName: employeeName,
+              createdAt: now,
+            ).toMap()
+              ..addAll({if (batchCost > 0) 'unitCost': double.parse(batchCost.toStringAsFixed(4))}));
+      levels[prepared.id] = (prepared.quantity + output, prepared.unit);
+      if (NetStatus.online.value) {
+        await batch.commit();
+      } else {
+        unawaited(batch.commit().catchError((Object _) {}));
+      }
+      try {
+        await syncStopLists(levels);
+      } catch (_) {
+        // Стоп-лист — удобство; движения склада уже записаны.
+      }
+      return;
+    }
+    for (final e in draws.entries) {
       final inv = stock[e.key]!;
       await adjustInventoryQuantity(
         itemId: inv.id,
@@ -1791,7 +1881,6 @@ class FirestoreService {
         reason: label,
       );
     }
-    final cost = preparedCostPrice(prepared, stock);
     await adjustInventoryQuantity(
       itemId: prepared.id,
       itemName: prepared.name,
@@ -3294,11 +3383,16 @@ class FirestoreService {
         'unitCost': double.parse(unitCost.toStringAsFixed(4)),
       if (kSaasMode && expiresAt != null && delta > 0) 'expiresAt': ymdOf(expiresAt),
     };
-    if (!NetStatus.online.value) {
+    Future<void> offlineBatch() async {
       // Без связи: атомарное приращение (сервер сложит сам), остаток для
       // журнала — по памяти устройства.
-      final cached = await itemRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => itemRef.get());
-      after = ((cached.data()?['quantity'] as num?)?.toDouble() ?? 0) + delta;
+      var have = 0.0;
+      try {
+        final cached =
+            await itemRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => itemRef.get());
+        have = (cached.data()?['quantity'] as num?)?.toDouble() ?? 0;
+      } catch (_) {}
+      after = have + delta;
       final batch = _db.batch()
         ..update(itemRef, {'quantity': FieldValue.increment(delta), 'updatedAt': Timestamp.fromDate(DateTime.now())})
         ..set(
@@ -3317,8 +3411,39 @@ class FirestoreService {
             ).toMap()
               ..addAll(costField));
       unawaited(batch.commit().catchError((Object _) {}));
-      return;
     }
+
+    if (!NetStatus.online.value) return offlineBatch();
+    try {
+      await _oneTx(itemRef, moveRef, itemId, itemName, unit, delta, type, employeeName, reason, costField,
+          (v) => after = v);
+    } on FirebaseException catch (e) {
+      // Связь пропала посреди транзакции (SaaS) — записать приращением.
+      if (!kSaasMode || e.code != 'unavailable') rethrow;
+      NetStatus.reportFailure();
+      return offlineBatch();
+    }
+    try {
+      await syncStopList(itemId, after, unit);
+    } catch (_) {
+      // Стоп-лист — удобство; движение склада уже записано.
+    }
+  }
+
+  Future<void> _oneTx(
+    DocumentReference<Map<String, dynamic>> itemRef,
+    DocumentReference<Map<String, dynamic>> moveRef,
+    String itemId,
+    String itemName,
+    InventoryUnit unit,
+    double delta,
+    String type,
+    String employeeName,
+    String reason,
+    Map<String, dynamic> costField,
+    void Function(double) done,
+  ) async {
+    var after = 0.0;
     await _db.runTransaction((tx) async {
       final snap = await tx.get(itemRef);
       final current = (snap.data()?['quantity'] as num?)?.toDouble() ?? 0;
@@ -3345,11 +3470,7 @@ class FirestoreService {
           ..addAll(costField),
       );
     });
-    try {
-      await syncStopList(itemId, after, unit);
-    } catch (_) {
-      // Стоп-лист — удобство; движение склада уже записано.
-    }
+    done(after);
   }
 
   /// Акт разделки (только SaaS): сырьё уходит строкой `processing` с
@@ -3547,32 +3668,61 @@ class FirestoreService {
           employeeName: employeeName,
           createdAt: now,
         );
-    if (!NetStatus.online.value) {
+    Future<void> offlineBatch() async {
       // Без связи: атомарные приращения одной пачкой, остаток для журнала — по памяти.
       final batch = _db.batch();
       for (final m in moves) {
         final itemRef = AppScope.col('inventoryItems').doc(m.item.id);
         final moveRef = AppScope.col('inventoryMovements').doc();
-        final cached =
-            await itemRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => itemRef.get());
-        final after = ((cached.data()?['quantity'] as num?)?.toDouble() ?? 0) + m.delta;
+        var have = m.item.quantity;
+        try {
+          final cached =
+              await itemRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => itemRef.get());
+          have = (cached.data()?['quantity'] as num?)?.toDouble() ?? have;
+        } catch (_) {
+          // Нет в памяти — остаток для журнала по последним данным позиции.
+        }
         batch
           ..update(itemRef, {'quantity': FieldValue.increment(m.delta), 'updatedAt': Timestamp.fromDate(now)})
-          ..set(moveRef, move(m, moveRef.id, after).toMap());
+          ..set(moveRef, move(m, moveRef.id, have + m.delta).toMap());
       }
       unawaited(batch.commit().catchError((Object _) {}));
-      return;
     }
+
+    if (!NetStatus.online.value) return offlineBatch();
     final levels = <String, (double, InventoryUnit)>{};
+    // Связь пропала посреди транзакции (SaaS: своя база копит записи сама) —
+    // не терять продажу, а записать приращениями, как без связи.
+    try {
+      await _manyTx(moves, levels, move, now);
+    } on FirebaseException catch (e) {
+      if (!kSaasMode || e.code != 'unavailable') rethrow;
+      NetStatus.reportFailure();
+      return offlineBatch();
+    }
+    try {
+      await syncStopLists(levels);
+    } catch (_) {
+      // Стоп-лист — удобство; движения склада уже записаны.
+    }
+  }
+
+  Future<void> _manyTx(
+    List<({InventoryItem item, double delta, String reason})> moves,
+    Map<String, (double, InventoryUnit)> levels,
+    InventoryMovement Function(({InventoryItem item, double delta, String reason}), String, double) move,
+    DateTime now,
+  ) async {
     await _db.runTransaction((tx) async {
       levels.clear();
       final current = <String, double>{};
       for (final m in moves) {
         if (current.containsKey(m.item.id)) continue;
         final snap = await tx.get(AppScope.col('inventoryItems').doc(m.item.id));
-        if (!snap.exists)
+        if (!snap.exists) {
           throw FirebaseException(
               plugin: 'cloud_firestore', code: 'not-found', message: 'Нет позиции склада ${m.item.name}');
+        }
         current[m.item.id] = (snap.data()?['quantity'] as num?)?.toDouble() ?? 0;
       }
       for (final m in moves) {
@@ -3587,11 +3737,6 @@ class FirestoreService {
             AppScope.col('inventoryItems').doc(e.key), {'quantity': e.value, 'updatedAt': Timestamp.fromDate(now)});
       }
     });
-    try {
-      await syncStopLists(levels);
-    } catch (_) {
-      // Стоп-лист — удобство; движения склада уже записаны.
-    }
   }
 
   /// Автостоп-лист: продукта на складе меньше, чем на одну порцию, —
@@ -3605,18 +3750,41 @@ class FirestoreService {
   Future<void> syncStopLists(Map<String, (double, InventoryUnit)> levels) async {
     if (levels.isEmpty) return;
     final menu = await AppScope.col('menuItems').get();
+    // Заготовки «под заказ» (SaaS): блюдо с соусом зависит от продуктов
+    // соуса, а не от остатка самого соуса (его не держат на складе).
+    var mto = const <String, InventoryItem>{};
+    if (kSaasMode) {
+      try {
+        final snap = await AppScope.col('inventoryItems').where('madeToOrder', isEqualTo: true).get();
+        final found = {for (final d in snap.docs) d.id: InventoryItem.fromDoc(d)}
+          ..removeWhere((_, v) => !v.expandsOnSale);
+        if (found.isNotEmpty) mto = await withNestedStock(found, _stockByIds);
+      } catch (_) {
+        // Без заготовок — по прямым продуктам блюда, как раньше.
+      }
+    }
     final batch = _db.batch();
     var changed = false;
     for (final doc in menu.docs) {
       final item = MenuItem.fromDoc(doc);
-      // На порцию — с отходом и делением на число порций рецепта.
+      // На порцию — с отходом, делением на число порций рецепта и
+      // раскрытыми заготовками «под заказ».
+      final needs = <String, double>{};
+      for (final c in item.perPortion) {
+        final made = mto[c.inventoryItemId];
+        if (made != null && made.expandsOnSale) {
+          flattenStock(made.id, c.weightUnit.convertTo(c.weight, made.unit), mto).forEach((id, q) {
+            needs[id] = (needs[id] ?? 0) + q;
+          });
+        } else {
+          final unit = levels[c.inventoryItemId]?.$2 ?? c.weightUnit;
+          needs[c.inventoryItemId] = (needs[c.inventoryItemId] ?? 0) + c.weightUnit.convertTo(c.weight, unit);
+        }
+      }
       String? short;
       var uses = false;
       for (final e in levels.entries) {
-        double? need;
-        for (final c in item.perPortion) {
-          if (c.inventoryItemId == e.key) need = (need ?? 0) + c.weightUnit.convertTo(c.weight, e.value.$2);
-        }
+        final need = needs[e.key];
         if (need == null) continue;
         uses = true;
         if (e.value.$1 < need) {
@@ -3626,13 +3794,16 @@ class FirestoreService {
       }
       if (!uses) continue;
       final stoppedBy = (doc.data()['autoStoppedBy'] ?? '').toString();
+      // Раньше блюдо снимали по остатку самой заготовки «под заказ» —
+      // теперь решают её продукты.
+      final ours = levels.containsKey(stoppedBy) || (mto[stoppedBy]?.expandsOnSale ?? false);
       if (short != null && item.available) {
         batch.update(doc.reference, {'available': false, 'autoStoppedBy': short});
         changed = true;
-      } else if (short != null && !item.available && levels.containsKey(stoppedBy) && stoppedBy != short) {
+      } else if (short != null && !item.available && ours && stoppedBy != short) {
         batch.update(doc.reference, {'autoStoppedBy': short}); // теперь не хватает другого продукта
         changed = true;
-      } else if (short == null && !item.available && levels.containsKey(stoppedBy)) {
+      } else if (short == null && !item.available && ours) {
         batch.update(doc.reference, {'available': true, 'autoStoppedBy': FieldValue.delete()});
         changed = true;
       }
