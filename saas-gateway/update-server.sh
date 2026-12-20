@@ -172,6 +172,9 @@ cp "$REPO/saas/firestore.rules" /opt/saas-gateway/kb/firestore.rules 2>/dev/null
 cp "$REPO/saas/console/console.js" /opt/saas-gateway/kb/console.js 2>/dev/null || true
 # Выгрузка для бухгалтера и 1С — та же книга, что в кабинете (accounting-mail.js).
 cp "$REPO/saas/console/accounting-export.js" /opt/saas-gateway/kb/accounting-export.mjs 2>/dev/null || true
+# Посты блога и шрифты — для поста VC.ru раз в месяц (vc-digest.js).
+rm -rf /opt/saas-gateway/kb/blog-posts && cp -r "$REPO/saas/blog/posts" /opt/saas-gateway/kb/blog-posts 2>/dev/null || true
+mkdir -p /opt/saas-gateway/kb/fonts && cp "$REPO/assets/fonts/Onest-SemiBold.ttf" "$REPO/assets/fonts/CormorantGaramond-SemiBold.ttf" /opt/saas-gateway/kb/fonts/ 2>/dev/null || true
 # Карта кода — что за что отвечает (описания и надписи, без кода и секретов).
 node /opt/saas-gateway/build-code-map.js "$REPO" /opt/saas-gateway/kb/code-map.json || true
 # Что нового — последние изменения программы, бот поддержки рассказывает о них клиентам.

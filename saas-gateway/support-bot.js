@@ -1265,6 +1265,8 @@ function createSupportBot(deps) {
     docData = async () => ({}),
     // Менеджеры партнёрской программы (partners.js): кто это и как ему ответить.
     partnerOf = async () => null, partnerNotify = async () => {},
+    // Пост для VC.ru (vc-digest.js): /vc в личке — подготовить следующий сейчас.
+    vcPostNow = () => null,
   } = deps;
   const doFetch = deps.fetchImpl || fetch;
   const clientIpOf = deps.clientIp || ((req) => String((req.headers && (req.headers["x-real-ip"] || req.headers["x-forwarded-for"])) || (req.socket && req.socket.remoteAddress) || "?").split(",").pop().trim());
@@ -2720,6 +2722,10 @@ function createSupportBot(deps) {
     const staffButton = isTeamId(userId) ? (raw.trim() === STAFF_HEALTH ? ["health"] : Object.entries(STAFF_BTN).find(([, label]) => raw.trim() === label)) : null;
     const action = cmd ? cmd[1].toLowerCase() : button ? `btn_${button[0]}` : staffButton ? `staff_${staffButton[0]}` : "";
     const arg = cmd ? cmd[2].trim() : "";
+    if (action === "vc" && isAdminId(userId)) {
+      try { vcPostNow(); } catch (e) { return send(chatId, "Не получилось подготовить пост для VC: " + h(String(e && e.message || e)), kb); }
+      return;
+    }
     switch (action) {
       case "start":
         if (ruOnly() && isTeamId(userId)) return send(chatId, teamHello(userId), kb);

@@ -10969,7 +10969,17 @@ if (require.main === module) process.on("uncaughtException", (err) => {
   process.exit(1);
 });
 
+// Пост для VC.ru раз в месяц (2-го числа) — администраторам в бот поддержки (vc-digest.js).
+const vcDigest = require("./vc-digest").createVcDigest({
+  postsDir: process.env.VC_POSTS_DIR || (fs.existsSync(path.join(__dirname, "kb", "blog-posts")) ? path.join(__dirname, "kb", "blog-posts") : path.join(__dirname, "..", "saas", "blog", "posts")),
+  fontsDir: process.env.VC_FONTS_DIR || (fs.existsSync(path.join(__dirname, "kb", "fonts")) ? path.join(__dirname, "kb", "fonts") : path.join(__dirname, "..", "assets", "fonts")),
+  stateFile: process.env.VC_STATE_FILE || path.join(__dirname, "state", "vc-digest.json"),
+  publicUrl: (process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, ""),
+  secretKey: tgSecretKey,
+  notifyAdmins: (html) => supportBot.notifyAdmins(html),
+});
 const supportBot = createSupportBot({
+  vcPostNow: () => vcDigest.prepare(),
   db: () => supportRouter,
   // Поддержка менеджеров: карточка в теме и ответ в их Telegram-бот (partners — ниже, зовём по требованию).
   partnerOf: (uid) => partners.partnerInfo(uid),
@@ -12398,6 +12408,9 @@ const server = http.createServer((req, res) => {
   if (req.method === "POST" && urlPath === "/courierPing") return runHandler(telegram.handleCourierPing, req, res);
   if (req.method === "GET" && urlPath === "/staffWho") return runHandler(telegram.handleWho, req, res);
   if (req.method === "GET" && urlPath === "/staffMoment") return runHandler(telegram.handleMoment, req, res);
+  // Пост для VC.ru раз в месяц: страница с кнопками «Скопировать» (подписанная ссылка из бота поддержки).
+  if (req.method === "GET" && urlPath === "/vcPost") return runHandler((rq, rs) => vcDigest.handlePage(rq, rs, new URL(rq.url, "http://x")), req, res);
+  if (req.method === "GET" && urlPath.startsWith("/vcPost/font/")) return runHandler((rq, rs) => vcDigest.handleFont(rq, rs, urlPath.slice("/vcPost/font/".length)), req, res);
   // Документ поддержки по подписанной ссылке из обращения в кабинете.
   if (req.method === "GET" && urlPath === "/supportDoc") return runHandler(supportBot.handleDocDownload, req, res);
   // Вложение обращения в поддержку — по входу, только с доступом к обращению.
@@ -12533,6 +12546,7 @@ scheduleDailyJob("antifraudWatch", 60 * 60 * 1000, () => antifraud.runAll(), 23 
 scheduleDailyJob("mercuryWatch", 60 * 60 * 1000, () => mercury.runAll(), 23 * 60 * 1000);
 scheduleDailyJob("edoWatch", 60 * 60 * 1000, () => edo.runAll(), 27 * 60 * 1000);
 scheduleDailyJob("onecSend", 60 * 60 * 1000, () => onec.runAll(), 33 * 60 * 1000);
+scheduleDailyJob("vcDigest", 60 * 60 * 1000, async () => { vcDigest.tick(); }, 37 * 60 * 1000);
 // Каждый час: кому пора (после 7:00 по времени заведения) — выгрузку бухгалтеру.
 if (require.main === module) {
   setTimeout(() => accountingMail.runAll().catch((e) => console.error("saas-gateway: выгрузка бухгалтеру:", e.message || e)), 9 * 60 * 1000).unref();
