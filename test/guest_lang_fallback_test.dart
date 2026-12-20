@@ -31,4 +31,17 @@ void main() {
     GuestLang.venueFallback = null;
     GuestLang.instance.debugCode = 'ru';
   });
+
+  test('правила заведения в несколько строк — по строке', () async {
+    SharedPreferences.setMockInitialValues({});
+    await GuestLang.instance.set('es');
+    final g = GuestLang.instance;
+    const m = {'Вход строго с 18 лет!': 'Entrada solo mayores de 18.', 'Можно приносить свою еду.': 'Se puede traer comida.'};
+    GuestLang.venueFallback = (t) => m[t];
+    expect(g.tr('Вход строго с 18 лет!\n- Можно приносить свою еду.\nЧто-то без перевода'),
+        'Entrada solo mayores de 18.\n- Se puede traer comida.\nЧто-то без перевода');
+    expect(g.tr('Сменить номер можно только через администратора').contains('администратора'), false);
+    GuestLang.venueFallback = null;
+    GuestLang.instance.debugCode = 'ru';
+  });
 }
