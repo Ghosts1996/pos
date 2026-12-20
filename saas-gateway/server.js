@@ -39,7 +39,7 @@ const net = require("net");
 const zlib = require("zlib");
 const { createLegalPapers } = require("./legal-papers");
 const {
-  authEmailLetter, passwordLetter, superAdminGrantedLetter, superAdminRevokedLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, brandAuthLink,
+  authEmailLetter, passwordLetter, superAdminGrantedLetter, superAdminRevokedLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, paymentReceiptLetter, brandAuthLink,
   createMailer, AUTH_EMAIL_TYPES,
 } = require("./auth-email");
 const { createGuestPay, onlinePaySettings, credsPrint, sellerReady } = require("./guest-pay");
@@ -3036,6 +3036,11 @@ async function applySubscriptionPayment({ eventId, provider, status, tenantId, c
     await syncCapabilities(chainId ? { chainId } : { tenantId })
       .catch((e) => console.error(`saas-gateway: возможности тарифа ${billingId}:`, e.message || e));
     await writeAuditLog({ tenantId, actorId: null, action: "subscriptionPaid", metadata: { paymentId, planId, chainId, ...(test ? { test: true } : {}) } });
+    // Письмо владельцу «Оплата получена» с реквизитами (не кассовый чек — его шлёт платёжный сервис).
+    if (!test && Number(amount) > 0 && ["robokassa", "bank"].includes(provider)) {
+      sendPaymentReceipt({ billingId, isChain: !!chainId, planId, billingPeriod, amount, provider, paymentId })
+        .catch((e) => console.error(`saas-gateway: письмо об оплате ${paymentId}: ${e.message || e}`));
+    }
     // «Приведи коллегу»: первая настоящая оплата приглашённого — бонус пригласившему.
     if (!test && Number(amount) > 0) {
       await venueReferral.reward({ billingId, isChain: !!chainId })
@@ -3045,6 +3050,46 @@ async function applySubscriptionPayment({ eventId, provider, status, tenantId, c
     await writeAuditLog({ tenantId, actorId: null, action: "subscriptionPaymentCanceled", metadata: { paymentId, planId, chainId } });
   }
   await eventRef.update({ applied: true });
+}
+
+const PAY_METHOD = { robokassa: "Банковская карта или СБП (Робокасса)", bank: "Перевод на расчётный счёт по счёту" };
+const PERIOD_LABEL = { monthly: "1 месяц", semiannual: "6 месяцев", yearly: "12 месяцев" };
+let paymentMailer;
+/** Письмо «Оплата получена» владельцу заведения или сети (paymentReceiptLetter). */
+async function sendPaymentReceipt({ billingId, isChain, planId, billingPeriod, amount, provider, paymentId }, deps = {}) {
+  const firestore = db();
+  const to = await (deps.ownerEmail || billingOwnerEmail)(isChain, billingId);
+  if (!to) return false;
+  const [target, plan, sub, legal] = await Promise.all([
+    firestore.collection(isChain ? "chains" : "tenants").doc(billingId).get(),
+    firestore.collection("plans").doc(planId || "-").get(),
+    firestore.collection("subscriptions").doc(billingId).get(),
+    firestore.collection("platformConfig").doc("legal").get().catch(() => null),
+  ]);
+  const fmt = (ms, withTime) => new Date(ms).toLocaleString("ru-RU", {
+    day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Moscow", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
+  });
+  const endMs = sub.data()?.currentPeriodEnd?.toMillis?.() || 0;
+  const l = (legal && legal.data()) || {};
+  const letter = paymentReceiptLetter({
+    venueName: target.data()?.name || "",
+    planName: plan.data()?.name || planId || "ZalPOS",
+    periodLabel: PERIOD_LABEL[billingPeriod] || "",
+    amount,
+    paidAt: `${fmt(Date.now(), true)} (МСК)`,
+    paidUntil: endMs ? fmt(endMs) : "",
+    invoiceNo: String(paymentId || "").replace(/^(robokassa|bank)_/, ""),
+    method: PAY_METHOD[provider] || "",
+    seller: { fullName: l.fullName, inn: l.inn, ogrnip: l.ogrnip, address: l.address, email: l.email, taxRegime: l.taxRegime },
+    siteUrl: CONSOLE_URL,
+  });
+  const send = deps.send || (async (addr, lt) => {
+    if (paymentMailer === undefined) paymentMailer = createMailer();
+    if (!paymentMailer) throw new Error("почта сервера не настроена");
+    await paymentMailer.send({ to: addr, ...lt });
+  });
+  await send(to, letter);
+  return true;
 }
 
 /** Подписку и заведение (или сеть) — в past_due. pastDueSince ставим
