@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/widgets/hall_plan_view.dart';
 
@@ -43,7 +44,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('hall-zoom-in')));
     await tester.pump();
     final bigger = ctrl.value.getMaxScaleOnAxis();
-    expect(bigger, greaterThan(start * 1.2));
+    expect(bigger, greaterThan(start * (kSaasMode ? 1.45 : 1.2)));
     // Середина экрана осталась на том же месте схемы.
     expect((sceneAtCenter() - before).distance, lessThan(2));
 
@@ -51,7 +52,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('hall-zoom-in')));
       await tester.pump();
     }
-    expect(ctrl.value.getMaxScaleOnAxis(), lessThanOrEqualTo(2.5 + 1e-6));
+    final top = ctrl.value.getMaxScaleOnAxis();
+    // SaaS: приближение до 6× (19.12.2026 — «карта не увеличивается как надо»).
+    if (kSaasMode) {
+      expect(top, greaterThanOrEqualTo(6 - 1e-6));
+      expect(top, greaterThan(start * 3.9));
+    } else {
+      expect(top, lessThanOrEqualTo(2.5 + 1e-6));
+    }
 
     for (var i = 0; i < 30; i++) {
       await tester.tap(find.byKey(const ValueKey('hall-zoom-out')));
