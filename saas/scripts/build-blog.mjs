@@ -37,6 +37,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { productFacts, llmsTxt, llmsFullTxt, softwareLd, consoleArray, loadPlans, catalogPlans } from './product-facts.mjs';
 
 const SITE = 'https://zalpos.ru';
@@ -755,6 +756,15 @@ ${cta}
       back: { href: '/', wide: 'На главную', narrow: 'Главная' },
     }), '0.9');
   }
+  // Каталог шаблонов подключений (saas-gateway/connectors-catalog.js) — списком
+  // на /integracii/, чтобы поиск и ИИ видели каждую систему по названию.
+  let connectors = [];
+  try { connectors = createRequire(import.meta.url)(path.join(SAAS, '..', 'saas-gateway', 'connectors-catalog.js')).CATALOG || []; } catch (_) { connectors = []; }
+  const connGroups = new Map();
+  for (const c of connectors) { if (!connGroups.has(c.catName)) connGroups.set(c.catName, []); connGroups.get(c.catName).push(c.name); }
+  const connHtml = connectors.length ? `<h2 id="katalog">Каталог подключений: ${connectors.length} систем</h2>
+<p>Кроме встроенных интеграций выше, в кабинете есть каталог готовых шаблонов подключений: Кабинет · «Настройки» → «Коннекторы». Шаблон уже знает, какие события ${BRAND} отправляет системе (чеки, смены, брони, доставка, итоги дня) и что принимает от неё. Поля API у разных систем отличаются, поэтому при первом подключении их сверяют один раз. Ещё сотни сервисов подключаются через российские платформы интеграций Albato и ApiX-Drive, а также через открытый API и вебхуки. Всё входит в подписку.</p>
+${[...connGroups].map(([cat, names]) => `<h3>${esc(cat)}</h3>\n<p>${names.map(esc).join(', ')}.</p>`).join('\n')}` : '';
   // Интеграции — по странице на каждую, с прямым ответом «Да, есть»: так
   // ИИ-помощники и поиск находят ответ на «есть ли у ZalPOS ЕГАИС».
   const integrations = readIntegrations();
@@ -773,8 +783,9 @@ ${cta}
 <article class="post">
   <h1>Интеграции ${BRAND}</h1>
   <div class="content">
-<p class="lead">С чем работает касса ${BRAND}: ЕГАИС, «Честный знак» и ТС ПИоТ, «Меркурий», онлайн-кассы АТОЛ и OrangeData, банки и СБП, Яндекс Еда и Купер, своя доставка, 1С, Диадок и СБИС, Telegram и MAX, телефония, оборудование, открытый API. Всё входит в подписку, подключает заведение само.</p>
+<p class="lead">${connectors.length ? `Более 150 готовых подключений: встроенные интеграции и каталог из ${connectors.length} шаблонов. ` : ''}С чем работает касса ${BRAND}: ЕГАИС, «Честный знак» и ТС ПИоТ, «Меркурий», онлайн-кассы АТОЛ и OrangeData, банки и СБП, Яндекс Еда и Купер, своя доставка, 1С, Диадок и СБИС, Telegram и MAX, телефония, оборудование, открытый API. Всё входит в подписку, подключает заведение само.</p>
 ${integrations.map((x) => `<h2><a href="/integracii/${x.slug}/">${esc(x.name)}</a></h2>\n<p>${uiText(x.answer)}</p>`).join('\n')}
+${connHtml}
   </div>
 </article>
 <aside class="cta">
