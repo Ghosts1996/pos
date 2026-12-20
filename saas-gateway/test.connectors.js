@@ -73,7 +73,12 @@ const settle = () => new Promise((r) => setTimeout(r, 60));
   const port = srv.address().port;
 
   // ---- чистые функции
-  assert.ok(CATALOG.length >= 55, `шаблонов: ${CATALOG.length}`);
+  assert.ok(CATALOG.length >= 110, `шаблонов: ${CATALOG.length}`);
+  // Число шаблонов на сайте и в фактах для ИИ — то же, что в каталоге.
+  for (const f of ["../saas/scripts/product-facts.mjs", "../saas/blog/landings.js"]) {
+    const txt = require("fs").readFileSync(require("path").join(__dirname, f), "utf8");
+    assert.ok(txt.includes(`${CATALOG.length} готовых`) || txt.includes(`${CATALOG.length} коннекторов`), `${f}: число шаблонов не ${CATALOG.length}`);
+  }
   assert.equal(new Set(CATALOG.map((p) => p.id)).size, CATALOG.length, "id без повторов");
   for (const cat of ["pms", "skud", "budget", "accounting", "platform"]) assert.ok(CATALOG.some((p) => p.cat === cat), cat);
   assert.ok(Object.keys(CATEGORIES).length >= 8);
