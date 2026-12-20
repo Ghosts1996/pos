@@ -375,6 +375,20 @@ function businessDayKeyOf(date, tz) {
 }
 
 /**
+ * Итоги за рабочие сутки key уже отправлены? Ключи — «ГГГГ-ММ-ДД», поэтому
+ * сравниваются строкой: отметка более поздних суток (смену закрыли Z-отчётом
+ * днём следующих суток) тоже закрывает утренние итоги за прошедшие сутки.
+ */
+function summaryDone(last, key) {
+  return !!last && !!key && String(last) >= String(key);
+}
+
+/** Более поздняя из двух отметок итогов (не даём отметке уехать назад). */
+function laterDay(a, b) {
+  return summaryDone(a, b) ? String(a || "") : String(b || "");
+}
+
+/**
  * Подпись итогов закрытой смены кассы: «смены №12 · 20.11, 14:02–02:15».
  * null — смена не закрыта или без времени.
  */
@@ -3235,7 +3249,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
             const text = buildShiftSummary({ venueName: label() && label() !== name ? `${name} · ${label()}` : name, label: sh.label, sessions, audit,
               excludeTobacco: await loyaltyExclude(tid), shift: ch.doc.data() });
             if (!multi(bot)) {
-              const key = businessDayKeyOf(new Date(sh.closed), venue.timezone);
+              const key = laterDay(bot.cfg.lastSummaryDay, businessDayKeyOf(new Date(sh.closed), venue.timezone));
               bot.cfg.lastSummaryDay = key;
               await botsCol().doc(bot.tenantId).update({ lastSummaryDay: key }).catch(() => {});
             }
@@ -3403,7 +3417,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         if (venue.status === "deleted" || venue.status === "disabled") continue;
         const now = new Date();
         const lb = lastBusinessDay(now, venue.timezone);
-        if (localParts(now, venue.timezone).h < SUMMARY_HOUR || bot.cfg.lastSummaryDay === lb.key) continue;
+        if (localParts(now, venue.timezone).h < SUMMARY_HOUR || summaryDone(bot.cfg.lastSummaryDay, lb.key)) continue;
         let text;
         if (multi(bot)) {
           text = buildChainSummary({ chainName: bot.chainName, label: lb.label, points: await chainDay(bot, lb) });
@@ -3464,7 +3478,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
 }
 
 module.exports = {
-  createTelegram, buildSummary, buildShiftSummary, buildChainSummary, alertText, cashCloseAlert, shiftSummaryLabel, businessDayKeyOf, longShiftAlert, lastBusinessDay, businessDayStart, localParts, encrypt, decrypt,
+  createTelegram, buildSummary, buildShiftSummary, buildChainSummary, alertText, cashCloseAlert, shiftSummaryLabel, businessDayKeyOf, summaryDone, laterDay, longShiftAlert, lastBusinessDay, businessDayStart, localParts, encrypt, decrypt,
   deliveryCardText, bookingText, bookingKeyboard, bookingSig, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard, homeKeyboard, reportKeyboard,
   secretKey, fmtTg, stripHtml,
 };
