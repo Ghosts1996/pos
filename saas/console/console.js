@@ -12811,7 +12811,7 @@ const vfState = new Map(); // tenantId → { days, severity, code, unreviewed, d
 
 // ---- Видеообучение персонала: ролик снят на настоящей кассе (демо-данные),
 // лежит на сайте (media/), открывается в окне и отправляется ссылкой.
-const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4?v=5';
+const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4?v=6';
 const STAFF_TRAINING_CHAPTERS = ['Вход по PIN', 'Смена и меню', 'Зал и столы', 'Гости зовут', 'Открыть стол', 'Заказ из меню',
   'Пожелания и курсы', 'Пересадка и раздельный счёт', 'Оплата, бонусы, чаевые', 'С собой и доставка', 'Очередь заказов',
   'Кухня и бар', 'Брони и банкеты', 'Лист ожидания', 'X-отчёт и касса', 'История чеков', 'Склад и инвентаризация',
@@ -12821,7 +12821,7 @@ function staffTrainingCardHtml() {
     <button type="button" class="train-thumb" id="f-train-play" aria-label="Смотреть видеообучение персонала">
       <img src="media/obuchenie-personala.jpg" alt="" loading="lazy" width="320" height="180">
       <span class="train-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z"/></svg></span>
-      <span class="train-len">10:40</span>
+      <span class="train-len">10:29</span>
     </button>
     <div class="train-body">
       <h3 style="margin:0">Видеообучение персонала</h3>
