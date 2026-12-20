@@ -273,6 +273,17 @@ check('для ИИ: llms.txt, llms-full.txt, product.json и /podpiska/ — та
     const m = /Каталог подключений: (\d+) систем/.exec(intHtml);
     assert.ok(m && Number(m[1]) >= 110, '/integracii/: нет каталога подключений');
     assert.ok(intHtml.includes('Albato'), '/integracii/: нет Albato');
+    // Инструкции по группам коннекторов: есть, в карте сайта, не короче 300 слов.
+    const podDir = path.join(out, 'integracii', 'podklyuchenie');
+    const groups = fs.readdirSync(podDir);
+    assert.ok(groups.length >= 10, 'мало инструкций по подключениям');
+    for (const g of groups) {
+      const h = fs.readFileSync(path.join(podDir, g, 'index.html'), 'utf8');
+      const art = h.slice(h.indexOf('<article'), h.indexOf('</article>')).replace(/<[^>]+>/g, ' ');
+      assert.ok(art.split(/\s+/).filter(Boolean).length >= 300, `/integracii/podklyuchenie/${g}/: короче 300 слов`);
+      assert.ok(map2.includes(`/integracii/podklyuchenie/${g}/</loc>`), `нет в карте сайта: ${g}`);
+      assert.ok(!/лучш|№\s?1/i.test(art), `/integracii/podklyuchenie/${g}/: превосходная степень`);
+    }
   }
   const robots = fs.readFileSync(path.join(SAAS, 'console', 'robots.txt'), 'utf8');
   assert.ok(/User-agent: GPTBot[\s\S]*Allow: \//.test(robots) && robots.includes('ClaudeBot'), 'ИИ-боты не пущены в robots.txt');
