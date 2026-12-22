@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:hookah_pos/services/bar/bar_atlas_more.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -201,5 +202,28 @@ void main() {
         expect(t.takeException(), isNull);
       });
     }
+  });
+
+  test('атлас по разделам: все бокалы и инструменты справочника, фото у каждого', () {
+    final glasses = {
+      for (final s in kGlassSections)
+        for (final i in s.items)
+          if (i.glass != null) i.glass!
+    };
+    expect(glasses, BarGlass.values.toSet());
+    final tools = {
+      for (final s in kToolSections)
+        for (final i in s.items)
+          if (i.tool != null) i.tool!
+    };
+    expect(tools, BarTool.values.toSet());
+    final all = [
+      for (final s in [...kGlassSections, ...kToolSections]) ...s.items
+    ];
+    expect(all.length, greaterThan(60));
+    for (final i in all) {
+      expect(File(i.path).existsSync(), isTrue, reason: i.path);
+    }
+    expect(all.map((i) => i.asset).toSet().length, all.length, reason: 'фото не повторяются');
   });
 }
