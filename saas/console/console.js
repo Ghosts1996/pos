@@ -4979,9 +4979,9 @@ function planFeatureRows(p, { priorityRow = p.prioritySupport === true } = {}) {
   const perPoint = p.isChainPlan ? ' на точке' : '';
   const rows = [
     { label: 'Касса, зал, брони, склад', on: true },
+    { label: 'Онлайн-касса (54-ФЗ), «Честный знак»', on: true },
     { label: 'Смены, зарплата, ЕГАИС', on: true },
     { label: `Устройства с кассой${perPoint}`, value: c.maxDevices ? `до ${c.maxDevices}` : 'без ограничений', on: true },
-    { label: 'Сотрудники', value: 'без ограничений', on: true },
     { label: 'Своя доставка, карта, маршруты', on: true },
     { label: `Приложение курьера (Android и веб)${p.isChainPlan ? ', на сеть' : ''}`, value: c.maxCouriers < 0 ? 'без ограничений' : c.maxCouriers ? `до ${c.maxCouriers} ${couriersWord(c.maxCouriers)}` : 'нет', on: c.maxCouriers !== 0 },
     { label: 'Приложение гостя', on: c.guestApp },
@@ -5580,13 +5580,12 @@ function renderLandingFacts(plans, recommendedId, chainPlans) {
   if (chips) {
     const items = [
       'Касса на Android и Windows', 'Карта зала и брони', 'Склад и техкарты',
-      'Чеки через вашу ККТ АТОЛ', 'ЕГАИС через ваш УТМ', '«Меркурий»: гашение ВСД', 'Бонусы, скидочные карты, сертификаты',
+      'Онлайн-касса: чеки по 54-ФЗ через вашу ККТ', '«Честный знак»: маркировка и ТС ПИоТ', 'ЕГАИС через ваш УТМ', '«Меркурий»: гашение ВСД', 'Бонусы, скидочные карты, сертификаты',
       'Смены и зарплата', 'Отчёты и кабинет владельца',
       ...(all((p) => planCaps(p).guestApp)
         ? ['Приложение гостя с вашим логотипом', 'Доставка и самовывоз из приложения', 'Онлайн-оплата гостей через ваш банк']
         : []),
       'Telegram-бот заведения',
-      'Сотрудники без ограничений',
       ...(all((p) => planCaps(p).maxDevices === 0) ? ['Устройства без ограничений'] : []),
       'Обновления без доплаты', 'Без процента с продаж',
     ];

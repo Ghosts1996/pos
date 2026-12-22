@@ -322,7 +322,13 @@ class _ScanReviewState extends State<_ScanReview> {
                     final kind = await _pickKind(context, i.kind);
                     if (kind == null) return;
                     setState(() {
-                      final upd = BarItem(id: BarShelf.idOf(kind, i.name), name: i.name, brand: i.brand, kind: kind, style: i.style, volumeMl: i.volumeMl);
+                      final upd = BarItem(
+                          id: BarShelf.idOf(kind, i.name),
+                          name: i.name,
+                          brand: i.brand,
+                          kind: kind,
+                          style: i.style,
+                          volumeMl: i.volumeMl);
                       _on.remove(i.id);
                       _on.add(upd.id);
                       _items[n] = upd;
@@ -338,7 +344,8 @@ class _ScanReviewState extends State<_ScanReview> {
         ),
         const SizedBox(height: 8),
         FilledButton(
-          onPressed: _on.isEmpty ? null : () => Navigator.pop(context, _items.where((i) => _on.contains(i.id)).toList()),
+          onPressed:
+              _on.isEmpty ? null : () => Navigator.pop(context, _items.where((i) => _on.contains(i.id)).toList()),
           child: Text('Сохранить на полку: ${_on.length}'),
         ),
       ]),
@@ -409,7 +416,8 @@ class _ItemDialogState extends State<_ItemDialog> {
           controller: _name,
           maxLength: 80,
           textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(labelText: _homemade ? 'Название (например, «Кордиал из облепихи»)' : 'Название с этикетки'),
+          decoration: InputDecoration(
+              labelText: _homemade ? 'Название (например, «Кордиал из облепихи»)' : 'Название с этикетки'),
           onChanged: (v) {
             if (_kind.isEmpty) {
               final k = kindOfName(v);
@@ -425,7 +433,10 @@ class _ItemDialogState extends State<_ItemDialog> {
           child: Text(_kind.isEmpty ? 'Выбрать, что это' : barLabel(_kind)),
         ),
         const SizedBox(height: 8),
-        TextField(controller: _style, maxLength: 60, decoration: const InputDecoration(labelText: 'Стиль, сорт, выдержка (необязательно)')),
+        TextField(
+            controller: _style,
+            maxLength: 60,
+            decoration: const InputDecoration(labelText: 'Стиль, сорт, выдержка (необязательно)')),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           value: _homemade,
@@ -433,7 +444,11 @@ class _ItemDialogState extends State<_ItemDialog> {
           title: const Text('Своя заготовка бара'),
           subtitle: const Text('Инфьюз, кордиал, фреш, домашний сироп'),
         ),
-        TextField(controller: _note, maxLength: 200, maxLines: 2, decoration: const InputDecoration(labelText: 'Заметка (рецепт, срок)')),
+        TextField(
+            controller: _note,
+            maxLength: 200,
+            maxLines: 2,
+            decoration: const InputDecoration(labelText: 'Заметка (рецепт, срок)')),
       ]),
       actions: [
         if (item != null)
@@ -485,7 +500,9 @@ class _CocktailsTab extends StatefulWidget {
 class _CocktailsTabState extends State<_CocktailsTab> with AutomaticKeepAliveClientMixin {
   final _wish = TextEditingController();
   final Set<String> _tags = {};
-  bool _oneMissing = false;
+
+  /// 0 — можно сейчас, 1 — не хватает одного, 2 — весь справочник.
+  int _mode = 0;
 
   @override
   bool get wantKeepAlive => true;
@@ -501,8 +518,24 @@ class _CocktailsTabState extends State<_CocktailsTab> with AutomaticKeepAliveCli
     super.build(context);
     final have = CocktailEngine.haveFrom([for (final i in widget.shelf) (kind: i.kind, inStock: i.inStock)]);
     final wish = CocktailEngine.parseWish(_wish.text);
-    final list = CocktailEngine.match(have: have, tags: _tags, wish: wish.isEmpty ? null : wish, maxMissing: _oneMissing ? 1 : 0);
-    final shown = _oneMissing ? list.where((m) => !m.ready).toList() : list;
+    final q = _norm(_wish.text);
+    // По названию — из всего справочника, даже если полка пустая: бармен
+    // ищет рецепт, а не только то, что можно сделать сейчас.
+    final byName = q.length < 2
+        ? const <CocktailMatch>[]
+        : [
+            for (final c in kCocktails)
+              if (_norm(c.name).contains(q) || _norm(c.en).contains(q))
+                CocktailMatch(c, CocktailEngine.missingFor(c, have), 0),
+          ];
+    final named = {for (final m in byName) m.cocktail.id};
+    final list = _mode == 2
+        ? CocktailEngine.match(have: have, tags: _tags, wish: wish.isEmpty ? null : wish, maxMissing: 99)
+        : CocktailEngine.match(have: have, tags: _tags, wish: wish.isEmpty ? null : wish, maxMissing: _mode);
+    final shown = [
+      for (final m in (_mode == 1 ? list.where((m) => !m.ready) : list))
+        if (!named.contains(m.cocktail.id)) m,
+    ];
     return ListView(
       key: const Key('bar-list-cocktails'),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
@@ -541,34 +574,61 @@ class _CocktailsTabState extends State<_CocktailsTab> with AutomaticKeepAliveCli
             ),
         ]),
         const SizedBox(height: 12),
-        SegmentedButton<bool>(
+        SegmentedButton<int>(
+          showSelectedIcon: false,
           segments: const [
-            ButtonSegment(value: false, label: Text('Можно сейчас')),
-            ButtonSegment(value: true, label: Text('Не хватает одного')),
+            ButtonSegment(value: 0, label: Text('Можно сейчас')),
+            ButtonSegment(value: 1, label: Text('Не хватает одного')),
+            ButtonSegment(value: 2, label: Text('Все')),
           ],
-          selected: {_oneMissing},
-          onSelectionChanged: (s) => setState(() => _oneMissing = s.first),
+          selected: {_mode},
+          onSelectionChanged: (s) => setState(() => _mode = s.first),
         ),
         const SizedBox(height: 12),
-        if (shown.isEmpty)
+        if (byName.isNotEmpty) ...[
+          Text('По названию: ${byName.length}', style: AppFonts.overline),
+          const SizedBox(height: 8),
+          for (final m in byName.take(30)) _CocktailCard(match: m, have: have),
+          const SizedBox(height: 8),
+        ] else if (q.length >= 2 && wish.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Коктейля «${_wish.text.trim()}» нет в справочнике (${kCocktails.length} рецептов). '
+              'Попробуйте название по-русски или по-английски.',
+              key: const Key('bar-name-miss'),
+              style: TextStyle(color: AppColors.textMuted),
+            ),
+          ),
+        if (shown.isEmpty && byName.isEmpty && !(q.length >= 2 && wish.isEmpty))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 32),
             child: Text(
               widget.shelf.isEmpty
-                  ? 'Добавьте бутылки на вкладке «Полка» — и здесь появятся коктейли, которые можно приготовить.'
+                  ? 'Добавьте бутылки на вкладке «Полка» — и здесь появятся коктейли, которые можно приготовить. '
+                      'Весь справочник рецептов — кнопка «Все».'
                   : 'Под эту просьбу на полке ничего нет. Уберите фильтр или посмотрите «Не хватает одного».',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.textMuted),
             ),
           )
-        else ...[
-          Text(_oneMissing ? 'Докупите одно — и можно готовить: ${shown.length}' : 'Можно приготовить: ${shown.length}', style: AppFonts.overline),
+        else if (shown.isNotEmpty) ...[
+          Text(
+              switch (_mode) {
+                1 => 'Докупите одно — и можно готовить: ${shown.length}',
+                2 => 'Весь справочник: ${shown.length}',
+                _ => 'Можно приготовить: ${shown.length}',
+              },
+              style: AppFonts.overline),
           const SizedBox(height: 8),
-          for (final m in shown.take(80)) _CocktailCard(match: m, have: have),
+          for (final m in shown.take(_mode == 2 ? 400 : 80)) _CocktailCard(match: m, have: have),
         ],
       ],
     );
   }
+
+  static String _norm(String s) =>
+      s.toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'[^a-zа-я0-9]+'), ' ').trim();
 }
 
 class _CocktailCard extends StatelessWidget {
@@ -579,12 +639,16 @@ class _CocktailCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = match.cocktail;
-    final base = c.ingredients.where((i) => barIngredient(i.key) != null && !kBarStaples.contains(i.key)).map((i) => barLabel(i.key)).take(4);
+    final base = c.ingredients
+        .where((i) => barIngredient(i.key) != null && !kBarStaples.contains(i.key))
+        .map((i) => barLabel(i.key))
+        .take(4);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
         color: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: AppColors.border)),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: AppColors.border)),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: () => showModalBottomSheet<void>(
@@ -606,7 +670,8 @@ class _CocktailCard extends StatelessWidget {
               Text(base.join(' · '), style: const TextStyle(fontSize: 13)),
               if (match.missing.isNotEmpty) ...[
                 const SizedBox(height: 6),
-                Text('Не хватает: ${match.missing.map(barLabel).join(', ')}', style: TextStyle(color: AppColors.danger, fontSize: 12)),
+                Text('Не хватает: ${match.missing.map(barLabel).join(', ')}',
+                    style: TextStyle(color: AppColors.danger, fontSize: 12)),
               ],
             ]),
           ),
@@ -633,7 +698,8 @@ class CocktailSheet extends StatelessWidget {
         Text(c.en, style: TextStyle(color: AppColors.textMuted)),
         const SizedBox(height: 12),
         Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final t in c.tags) if (kCocktailTags[t] != null) _Pill(kCocktailTags[t]!, AppColors.brass),
+          for (final t in c.tags)
+            if (kCocktailTags[t] != null) _Pill(kCocktailTags[t]!, AppColors.brass),
           if (c.iba) _Pill('классика IBA', AppColors.primary),
         ]),
         const SizedBox(height: 16),
@@ -644,12 +710,18 @@ class CocktailSheet extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(children: [
               Icon(
-                CocktailEngine.available(i.key, have) ? Icons.check_circle : (i.optional ? Icons.remove_circle_outline : Icons.cancel),
+                CocktailEngine.available(i.key, have)
+                    ? Icons.check_circle
+                    : (i.optional ? Icons.remove_circle_outline : Icons.cancel),
                 size: 18,
-                color: CocktailEngine.available(i.key, have) ? AppColors.success : (i.optional ? AppColors.textMuted : AppColors.danger),
+                color: CocktailEngine.available(i.key, have)
+                    ? AppColors.success
+                    : (i.optional ? AppColors.textMuted : AppColors.danger),
               ),
               const SizedBox(width: 8),
-              Expanded(child: Text('${barIngredient(i.key) != null ? barLabel(i.key) : i.key}${i.optional ? ' (по желанию)' : ''}')),
+              Expanded(
+                  child: Text(
+                      '${barIngredient(i.key) != null ? barLabel(i.key) : i.key}${i.optional ? ' (по желанию)' : ''}')),
               Text(i.amount, style: const TextStyle(fontWeight: FontWeight.w600, fontFeatures: AppFonts.tabular)),
             ]),
           ),
@@ -714,7 +786,10 @@ class _WineTabState extends State<_WineTab> with AutomaticKeepAliveClientMixin {
         if (check != null) {
           dishes = WinePairing.dishesOf(check.orderItems.map((i) => i.name));
         } else {
-          dishes = [for (final d in kDishKinds) if (d.id == _dishId) d];
+          dishes = [
+            for (final d in kDishKinds)
+              if (d.id == _dishId) d
+          ];
         }
         final table = check == null ? null : WinePairing.forTable(dishes, wines);
         return ListView(
@@ -725,7 +800,8 @@ class _WineTabState extends State<_WineTab> with AutomaticKeepAliveClientMixin {
               _Card(children: [
                 Text('На полке нет вина', style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 4),
-                Text('Добавьте бутылки на вкладке «Полка» — подбор покажет, какие из них подходят. '
+                Text(
+                    'Добавьте бутылки на вкладке «Полка» — подбор покажет, какие из них подходят. '
                     'Пока подскажем, какой стиль вина искать.',
                     style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
               ]),
@@ -733,7 +809,8 @@ class _WineTabState extends State<_WineTab> with AutomaticKeepAliveClientMixin {
             Text('ОТКРЫТЫЙ СТОЛ', style: AppFonts.overline),
             const SizedBox(height: 6),
             if (checks.isEmpty)
-              Text('Открытых столов с заказом нет — выберите блюдо ниже.', style: TextStyle(color: AppColors.textMuted, fontSize: 13))
+              Text('Открытых столов с заказом нет — выберите блюдо ниже.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 13))
             else
               Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final s in checks.take(40))
@@ -769,7 +846,8 @@ class _WineTabState extends State<_WineTab> with AutomaticKeepAliveClientMixin {
                 Text('ОДНО ВИНО НА ВЕСЬ СТОЛ', style: AppFonts.overline),
                 const SizedBox(height: 6),
                 Text(table.bottles.join(', '), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                Text('${table.style.label} · подача: ${table.style.serve}', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                Text('${table.style.label} · подача: ${table.style.serve}',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
               ]),
             for (final d in dishes) _PairingCard(result: WinePairing.pair(d, wines)),
           ],
@@ -802,14 +880,21 @@ class _PairingCard extends StatelessWidget {
                 height: 22,
                 alignment: Alignment.center,
                 margin: const EdgeInsets.only(right: 10, top: 1),
-                decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.brass.withValues(alpha: p.rank == 0 ? .9 : .25)),
-                child: Text('${p.rank + 1}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: p.rank == 0 ? AppColors.onAccent : AppColors.textPrimary)),
+                decoration: BoxDecoration(
+                    shape: BoxShape.circle, color: AppColors.brass.withValues(alpha: p.rank == 0 ? .9 : .25)),
+                child: Text('${p.rank + 1}',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: p.rank == 0 ? AppColors.onAccent : AppColors.textPrimary)),
               ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(p.style.label, style: const TextStyle(fontWeight: FontWeight.w600)),
                   Text(
-                    p.bottles.isEmpty ? 'нет на полке · подача ${p.style.serve}' : '${p.bottles.join(', ')} · подача ${p.style.serve}',
+                    p.bottles.isEmpty
+                        ? 'нет на полке · подача ${p.style.serve}'
+                        : '${p.bottles.join(', ')} · подача ${p.style.serve}',
                     style: TextStyle(color: p.bottles.isEmpty ? AppColors.textMuted : AppColors.success, fontSize: 12),
                   ),
                 ]),

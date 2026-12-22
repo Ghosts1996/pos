@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/bar/bar_atlas_more.dart';
 import '../../services/bar/bar_bible.dart';
 import '../../services/bar/bar_photos.dart';
 import '../../services/bar/bar_shelf.dart';
@@ -189,8 +190,15 @@ class _Glasses extends StatelessWidget {
       children: [
         Text('Какой бокал для чего. Нажмите на коктейль — откроется рецепт.',
             style: TextStyle(color: AppColors.textMuted)),
-        const SizedBox(height: 10),
-        for (final g in kGlassAtlas) _GlassCard(info: g, have: have),
+        const SizedBox(height: 4),
+        for (final sec in kGlassSections) ...[
+          _AtlasHeader(sec.title),
+          for (final it in sec.items)
+            if (it.glass != null)
+              _GlassCard(info: kGlassAtlas.firstWhere((g) => g.glass == it.glass), have: have)
+            else
+              _ItemCard(item: it, tint: AppColors.brass),
+        ],
       ],
     );
   }
@@ -251,6 +259,60 @@ class _GlassCard extends StatelessWidget {
   }
 }
 
+/// Заголовок раздела атласа: «Лёд», «Пиво»…
+class _AtlasHeader extends StatelessWidget {
+  final String title;
+  const _AtlasHeader(this.title);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(2, 14, 2, 8),
+        child: Text(title.toUpperCase(),
+            style: TextStyle(color: AppColors.brass, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.2)),
+      );
+}
+
+/// Карточка атласа без коктейлей: фото, название, размер, для чего.
+class _ItemCard extends StatelessWidget {
+  final AtlasItem item;
+  final Color tint;
+  final Widget? drawing;
+  const _ItemCard({required this.item, required this.tint, this.drawing});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        key: Key('bar-tool-${item.tool?.name ?? item.asset}'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _AtlasTile(
+            photo: BarPhoto(item.path),
+            tint: tint,
+            drawing: drawing ?? Icon(Icons.local_bar_outlined, size: 40, color: tint),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(item.name, style: AppFonts.display(19)),
+              if (item.size.isNotEmpty)
+                Text(item.size, style: TextStyle(color: AppColors.brass, fontWeight: FontWeight.w600, fontSize: 13)),
+              const SizedBox(height: 4),
+              Text(item.use, style: const TextStyle(fontSize: 13, height: 1.35)),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 /// Квадрат атласа: фото (если есть свободный снимок) или рисунок.
 class _AtlasTile extends StatelessWidget {
   final BarPhoto? photo;
@@ -291,7 +353,6 @@ class _AtlasTile extends StatelessWidget {
   }
 }
 
-
 // ═════════════════════════════════════════════════════════════════════
 class _Tools extends StatelessWidget {
   const _Tools();
@@ -304,34 +365,15 @@ class _Tools extends StatelessWidget {
       children: [
         Text('Инструменты барной станции и зачем каждый нужен.', style: TextStyle(color: AppColors.textMuted)),
         const SizedBox(height: 10),
-        for (final t in kToolAtlas)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Container(
-              key: Key('bar-tool-${t.tool.name}'),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _AtlasTile(
-                  photo: kToolPhotos[t.tool],
-                  tint: AppColors.primary,
-                  drawing: ToolPicture(tool: t.tool, size: 76, color: AppColors.primary),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(t.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                    const SizedBox(height: 4),
-                    Text(t.use, style: const TextStyle(fontSize: 13, height: 1.35)),
-                  ]),
-                ),
-              ]),
+        for (final sec in kToolSections) ...[
+          _AtlasHeader(sec.title),
+          for (final it in sec.items)
+            _ItemCard(
+              item: it,
+              tint: AppColors.primary,
+              drawing: it.tool == null ? null : ToolPicture(tool: it.tool!, size: 76, color: AppColors.primary),
             ),
-          ),
+        ],
       ],
     );
   }
