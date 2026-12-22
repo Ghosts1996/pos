@@ -889,8 +889,20 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Отправлено на кухню и бар: $n шт.')));
         return;
       }
-      final fresh = await _fs.sessionStream(session.id).first.catchError((_) => null);
-      if (fresh == null || !mounted) return;
+      // Поток сначала отдаёт прежний снимок счёта, где позиции ещё «ждут
+      // кнопки», — по нему бегунок пустой, и печаталось только со второго
+      // нажатия. Ждём снимок, где позиции уже ушли в работу.
+      final fresh = await _fs
+          .sessionStream(session.id)
+          .firstWhere((s) => s == null || kitchenDraftCount(s) == 0)
+          .timeout(const Duration(seconds: 8))
+          .catchError((_) => null);
+      if (!mounted) return;
+      if (fresh == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Отправлено на кухню и бар: $n шт. Бегунок — нажмите «На кухню» ещё раз.')));
+        return;
+      }
       session = fresh;
     }
     final slips = kitchenSlipsFor(session);
