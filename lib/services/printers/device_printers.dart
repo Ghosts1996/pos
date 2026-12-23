@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../utils/adaptive.dart';
+import '../evotor/evotor.dart';
 import '../printer_service.dart';
 import 'windows_spool_stub.dart' if (dart.library.ffi) 'windows_spool_ffi.dart' as spool;
 
@@ -40,6 +41,9 @@ class DevicePrinterPrefs {
       type = p.getString(_kType) ?? '';
       name = p.getString(_kName) ?? '';
       hub = p.getBool(_kHub) ?? false;
+      // Касса на терминале Эвотор: свой принтер не выбран — печатаем на
+      // встроенном принтере Эвотора (в память не пишем: выбор кассира главнее).
+      if (type.isEmpty && p.getString(_kType) == null && await Evotor.isEvotor()) type = 'evotor';
     } catch (_) {}
   }
 
@@ -59,6 +63,7 @@ class DevicePrinterPrefs {
   /// платформе: RawBT — только Android, принтер Windows — только Windows).
   static ReceiptPrinter? printer() {
     if (type == 'rawbt' && isAndroidApp) return RawBtReceiptPrinter();
+    if (type == 'evotor' && isAndroidApp) return EvotorReceiptPrinter();
     if (type == 'system' && isWindowsApp && name.trim().isNotEmpty) return WindowsSystemPrinter(name.trim());
     return null;
   }

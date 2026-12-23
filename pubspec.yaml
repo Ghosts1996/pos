@@ -48,6 +48,9 @@ dependencies:
   google_mlkit_barcode_scanning: ^0.14.1 # разовый статический анализ фото (без камеры/превью) — фикс NPE в analyzeImage
   google_mlkit_commons: ^0.11.0      # InputImage для analyzeImage: использовался транзитивно, теперь объявлен явно
   permission_handler: ^11.3.1        # запрос разрешения на камеру для сканера
+  # Встроенная касса и принтер смарт-терминала Эвотор (только Android).
+  zal_evotor:
+    path: packages/zal_evotor
   esc_pos_utils_plus: ^2.0.4         # сборка ESC/POS-команд для чекового принтера
   print_bluetooth_thermal: ^1.1.4    # печать на чековом принтере по Bluetooth
   flutter_foreground_task: ^9.2.2      # 9.x: служба закрывается сама по лимиту Android 15 (onTimeout) — без «приложение снова вылетело»
