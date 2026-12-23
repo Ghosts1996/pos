@@ -39,7 +39,6 @@ class _CashDrawerSettingsScreenState extends State<CashDrawerSettingsScreen> {
 
   Future<void> _save() async {
     setState(() => _busy = true);
-    _apply();
     try {
       await AppScope.col('settings').doc('integrations').set({
         'printerDrawerOnCash': _on,
@@ -48,6 +47,8 @@ class _CashDrawerSettingsScreenState extends State<CashDrawerSettingsScreen> {
         'drawerOnRefund': _refund,
         'drawerOnCashOps': _ops,
       }, SetOptions(merge: true));
+      // Только после записи: не сохранилось — касса работает по-старому.
+      _apply();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Денежный ящик сохранён')));
         Navigator.of(context).pop();
