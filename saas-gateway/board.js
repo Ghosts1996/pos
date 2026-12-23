@@ -138,7 +138,7 @@ function createBoard(deps) {
       res.writeHead(body ? 200 : 404, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       return res.end(JSON.stringify(body || { error: "Табло не найдено — возьмите новую ссылку в кабинете" }));
     }
-    const file = FILES[sub];
+    const file = Object.prototype.hasOwnProperty.call(FILES, sub) ? FILES[sub] : null;
     if (!file) { res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("не найдено"); }
     const buf = fs.readFileSync(path.join(dir, file));
     res.writeHead(200, {

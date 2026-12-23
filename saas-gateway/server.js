@@ -12376,8 +12376,11 @@ function isQuotaExhausted(e) {
   return !!e && (e.code === 8 || e.code === "resource-exhausted" || /RESOURCE_EXHAUSTED|Quota exceeded/i.test(String(e.message || "")));
 }
 
+/** Обработчик — обычная функция или async: ошибка и там и там придёт в catch. */
+async function callHandler(handler, req, res) { return handler(req, res); }
+
 function runHandler(handler, req, res) {
-  handler(req, res).catch((e) => {
+  callHandler(handler, req, res).catch((e) => {
     const known = e instanceof HttpError;
     if (res.headersSent) {
       // Ответ уже начат — второй writeHead уронил бы процесс.
@@ -12420,6 +12423,17 @@ const SECURITY_HEADERS = {
 };
 
 const server = http.createServer((req, res) => {
+  // Ошибка разбора одного запроса не должна останавливать сервер для всех.
+  try {
+    routeRequest(req, res);
+  } catch (e) {
+    console.error(`saas-gateway ${(req.url || "").split("?")[0].slice(0, 200)}:`, e && e.stack ? e.stack : e);
+    if (!res.headersSent) sendJson(res, 500, { error: "Внутренняя ошибка сервера — попробуйте ещё раз чуть позже", gateway: true });
+    else res.end();
+  }
+});
+
+function routeRequest(req, res) {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
   const urlPath = (req.url || "").split("?")[0];
   // Предварительный запрос браузера (CORS) — всегда «да»: он ничего не
@@ -12526,7 +12540,8 @@ const server = http.createServer((req, res) => {
     return res.end();
   }
   if (req.method === "POST" && urlPath.startsWith("/courier/api/")) {
-    const h = COURIER_API[urlPath.slice("/courier/api/".length)];
+    const name = urlPath.slice("/courier/api/".length);
+    const h = Object.prototype.hasOwnProperty.call(COURIER_API, name) ? COURIER_API[name] : null;
     if (!h) return sendJson(res, 404, { error: "адрес не найден" });
     return runHandler(h, req, res);
   }
@@ -12563,10 +12578,10 @@ const server = http.createServer((req, res) => {
   }
   if (req.method !== "POST") return sendJson(res, 405, { error: "метод не поддерживается" });
 
-  const handler = ROUTES[urlPath];
+  const handler = Object.prototype.hasOwnProperty.call(ROUTES, urlPath) ? ROUTES[urlPath] : null;
   if (!handler) return sendJson(res, 404, { error: "адрес не найден" });
   runHandler(PAID_ROUTES.has(urlPath) ? paidRouteGate(urlPath, handler) : handler, req, res);
-});
+}
 
 scheduleDemoCleanup();
 scheduleBillingCron();
