@@ -188,9 +188,9 @@ function createFinance(deps) {
     let receipts = 0;
     for (const m of moves) {
       const at = ms(m.createdAt);
-      if (m.type !== "receipt" || at < from || at >= to || !(num(m.delta) > 0)) continue;
-      const unit = (stock[m.itemId] || {}).unit || m.unit;
-      receipts += toPU(num(m.delta), unit) * num(m.unitCost);
+      if (m.type !== "receipt" || at < from || at >= to || !(num(m.delta) > 0) || !fifo.isLive(m)) continue;
+      // Единица строки, а не позиции: её могли сменить с граммов на килограммы.
+      receipts += toPU(num(m.delta), m.unit || (stock[m.itemId] || {}).unit) * num(m.unitCost);
     }
     const expenses = expensesOf(list, ym, days);
     const sum = summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts });

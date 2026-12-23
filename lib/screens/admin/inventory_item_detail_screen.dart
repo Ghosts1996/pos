@@ -9,6 +9,8 @@ import '../../utils/adaptive.dart';
 import '../../utils/recipe_math.dart';
 import '../../utils/money.dart';
 import '../../utils/table_label.dart';
+import '../../utils/human_error.dart';
+import '../../widgets/cost_price.dart';
 import '../../widgets/recipe_editor.dart';
 import '../../widgets/expiry_field.dart';
 import '../../services/scanner_service.dart';
@@ -119,6 +121,10 @@ class InventoryItemDetailScreen extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (kSaasMode) ...[
+                          const SizedBox(height: 10),
+                          _CostCard(item: item, employee: employee),
+                        ],
                         const SizedBox(height: 16),
                         Row(
                           children: [
@@ -151,13 +157,14 @@ class InventoryItemDetailScreen extends StatelessWidget {
                         const SizedBox(height: 8),
                         _PreparedCard(item: item, employee: employee),
                         const SizedBox(height: 24),
-                        Text('История движений',
-                            style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w600)),
+                        if (!kSaasMode)
+                          Text('История движений',
+                              style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w600)),
                       ],
                     ),
                   ),
                 ),
-                StreamBuilder<List<InventoryMovement>>(
+                if (kSaasMode) _MovesList(item: item, employee: employee) else StreamBuilder<List<InventoryMovement>>(
                   stream: fs.inventoryMovementsStream(item.id),
                   builder: (context, moveSnap) {
                     final moves = moveSnap.data ?? [];
@@ -251,6 +258,18 @@ class InventoryItemDetailScreen extends StatelessWidget {
                   ],
                 ),
               if (isReceipt && kSaasMode) ...[
+                ListenableBuilder(
+                  listenable: Listenable.merge([amountCtrl, costCtrl]),
+                  builder: (_, __) {
+                    final text = _receiptPreview(item, parseNumber(amountCtrl.text), parseNumber(costCtrl.text));
+                    return text.isEmpty
+                        ? const SizedBox.shrink()
+                        : Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(text, key: const Key('receipt-preview'), style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                          );
+                  },
+                ),
                 const SizedBox(height: 8),
                 ExpiryField(value: expires, onChanged: (d) => setSt(() => expires = d)),
               ],
@@ -299,10 +318,22 @@ class InventoryItemDetailScreen extends StatelessWidget {
       // Партия для FIFO: цена этого прихода (или прежняя цена закупки).
       unitCost: isReceipt ? (cost != null && cost > 0 ? cost : item.costPrice) : null,
       expiresAt: isReceipt && kSaasMode ? expires : null,
+      averageCost: isReceipt && kSaasMode,
     );
-    if (isReceipt && cost != null && cost > 0 && (cost - item.costPrice).abs() > 0.004) {
+    if (!kSaasMode && isReceipt && cost != null && cost > 0 && (cost - item.costPrice).abs() > 0.004) {
       await fs.updateInventoryItem(item.copyWith(costPrice: cost));
     }
+  }
+
+  /// «Станет 20 л, цена закупки 87,6 ₽/л — средняя с тем, что уже лежит».
+  static String _receiptPreview(InventoryItem item, double? amount, double? cost) {
+    if (amount == null || amount <= 0) return '';
+    final price = cost != null && cost > 0 ? cost : item.costPrice;
+    final after = 'Станет ${item.unit.formatWithLabel(item.quantity + amount)}';
+    if (price <= 0) return after;
+    final avg = averagedCost(have: item.quantity, oldCost: item.costPrice, output: amount, batchCost: price);
+    final mixed = (avg - price).abs() > 0.004;
+    return '$after, цена закупки ${numText(avg)} ₽/${item.unit.priceUnit.label}${mixed ? ' — средняя с тем, что уже лежит' : ''}';
   }
 
   Future<void> _correctionDialog(BuildContext context, FirestoreService fs, InventoryItem item) async {
@@ -367,9 +398,11 @@ class InventoryItemDetailScreen extends StatelessWidget {
         TextEditingController(text: item.minQuantity > 0 ? item.unit.format(item.minQuantity) : '');
     final noteCtrl = TextEditingController(text: item.note);
     final gtinCtrl = TextEditingController(text: item.gtin);
+    final costCtrl = TextEditingController(text: item.costPrice > 0 ? numText(item.costPrice) : '');
+    final costWas = costCtrl.text;
     InventoryUnit unit = item.unit;
 
-    String? nameError, minError;
+    String? nameError, minError, costError;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
@@ -401,6 +434,8 @@ class InventoryItemDetailScreen extends StatelessWidget {
                       if (oldMin != null && oldMin > 0) {
                         minCtrl.text = v.format(unit.convertTo(oldMin, v));
                       }
+                      // Цена за килограмм штуке не подходит — пусть впишут новую.
+                      if (kSaasMode && !v.compatibleWith(unit)) costCtrl.clear();
                       unit = v;
                     });
                   },
@@ -411,6 +446,19 @@ class InventoryItemDetailScreen extends StatelessWidget {
                   decoration: InputDecoration(labelText: 'Порог «мало на складе» (необязательно)', errorText: minError),
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
+                if (kSaasMode && !item.expandsOnSale) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const Key('inv-cost'),
+                    controller: costCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Цена закупки ${perUnitText(unit)}, ₽',
+                      helperText: 'По ней считается себестоимость и фудкост блюд',
+                      errorText: costError,
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Заметка')),
                 if (kSaasMode) ...[
@@ -445,8 +493,9 @@ class InventoryItemDetailScreen extends StatelessWidget {
                   setSt(() {
                     nameError = nameCtrl.text.trim().isEmpty ? 'Укажите название' : null;
                     minError = parsePrice(minCtrl.text) == null ? 'Только число' : null;
+                    costError = kSaasMode && parsePrice(costCtrl.text) == null ? 'Только число' : null;
                   });
-                  if (nameError == null && minError == null) Navigator.pop(ctx, true);
+                  if (nameError == null && minError == null && costError == null) Navigator.pop(ctx, true);
                 },
                 child: const Text('Сохранить')),
           ],
@@ -455,14 +504,20 @@ class InventoryItemDetailScreen extends StatelessWidget {
     );
     if (ok != true || nameCtrl.text.trim().isEmpty) return;
     final minQty = parsePrice(minCtrl.text) ?? 0;
-    await fs.updateInventoryItem(item.copyWith(
-      name: nameCtrl.text.trim(),
-      category: categoryCtrl.text.trim(),
-      unit: unit,
-      minQuantity: minQty,
-      note: noteCtrl.text.trim(),
-      gtin: kSaasMode ? stockCodeOf(gtinCtrl.text) : null,
-    ));
+    final price = parsePrice(costCtrl.text) ?? 0;
+    final priceChanged = kSaasMode && costCtrl.text.trim() != costWas;
+    await fs.updateInventoryItem(
+      item.copyWith(
+        name: nameCtrl.text.trim(),
+        category: categoryCtrl.text.trim(),
+        unit: unit,
+        minQuantity: minQty,
+        note: noteCtrl.text.trim(),
+        gtin: kSaasMode ? stockCodeOf(gtinCtrl.text) : null,
+      ),
+      only: kSaasMode ? const {'name', 'category', 'unit', 'minQuantity', 'note', 'gtin'} : null,
+    );
+    if (priceChanged) await fs.setInventoryCost(item.copyWith(unit: unit), price, employeeName: employee.name);
   }
 
   Future<void> _confirmDelete(BuildContext context, FirestoreService fs, InventoryItem item) async {
@@ -526,9 +581,198 @@ class InventoryItemDetailScreen extends StatelessWidget {
   }
 }
 
+/// Цена закупки продукта (SaaS): видно сразу под остатком, правится одним
+/// нажатием. Заготовка «под заказ» считается по рецепту — её не правят.
+class _CostCard extends StatelessWidget {
+  final InventoryItem item;
+  final Employee employee;
+  const _CostCard({required this.item, required this.employee});
+
+  @override
+  Widget build(BuildContext context) {
+    final byRecipe = item.expandsOnSale;
+    final none = !byRecipe && item.costPrice <= 0;
+    void edit() => showCostPriceDialog(context, item, employeeName: employee.name);
+    final muted = TextStyle(color: AppColors.textMuted, fontSize: 13);
+    return Card(
+      key: const Key('inv-cost-card'),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: byRecipe ? null : edit,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Цена закупки', style: muted),
+                const SizedBox(height: 2),
+                Text(
+                  byRecipe
+                      ? 'по рецепту'
+                      : none
+                          ? 'не указана'
+                          : '${numText(item.costPrice)} ₽ ${perUnitText(item.unit)}',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: none ? AppColors.warning : null),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  byRecipe
+                      ? 'Считается из цен продуктов рецепта'
+                      : none
+                          ? 'Без неё не посчитать себестоимость блюд'
+                          : 'По ней считается себестоимость блюд',
+                  style: muted,
+                ),
+              ]),
+            ),
+            if (!byRecipe) ...[
+              const SizedBox(width: 10),
+              OutlinedButton(key: const Key('inv-cost-edit'), onPressed: edit, child: Text(none ? 'Указать' : 'Изменить')),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// История движений (SaaS): сначала без продаж — приходы и правки не тонут
+/// среди чеков; у прихода можно исправить цену, ошибку — отменить.
+class _MovesList extends StatefulWidget {
+  final InventoryItem item;
+  final Employee employee;
+  const _MovesList({required this.item, required this.employee});
+
+  @override
+  State<_MovesList> createState() => _MovesListState();
+}
+
+class _MovesListState extends State<_MovesList> {
+  final _fs = FirestoreService();
+  bool _all = false;
+  int _limit = 300;
+  late Stream<List<InventoryMovement>> _stream = _fs.inventoryMovementsStream(widget.item.id, limit: _limit);
+
+  Future<void> _cancel(InventoryMovement m) async {
+    final item = widget.item;
+    final after = item.quantity - m.unit.convertTo(m.delta, item.unit);
+    final messenger = ScaffoldMessenger.of(context);
+    final what = switch (m.type) { 'receipt' => 'приход', 'writeoff' => 'списание', _ => 'изменение остатка' };
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text('Отменить $what?'),
+        content: Text('${m.typeLabel} ${_fmtMoveDate(m.createdAt)}: ${m.delta > 0 ? '+' : ''}${m.unit.formatWithLabel(m.delta)}. '
+            'Остаток станет ${item.unit.formatWithLabel(after)}.'
+            '${after < -1e-6 ? ' Часть уже израсходована, поэтому остаток уйдёт в минус.' : ''}\n\n'
+            'Запись останется в истории с пометкой «отменено».'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Оставить')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Отменить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final r = await _fs.cancelInventoryMovement(m, employeeName: widget.employee.name);
+      messenger.showSnackBar(SnackBar(
+          content: Text('Отменено. Остаток: ${item.unit.formatWithLabel(r.after)}'
+              '${r.priceKept ? '. Проверьте цену закупки — она могла остаться от этого прихода' : ''}')));
+    } on StateError catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Не получилось отменить. ${humanError(e)}')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<InventoryMovement>>(
+      stream: _stream,
+      builder: (context, snap) {
+        final loaded = snap.data ?? const <InventoryMovement>[];
+        final moves = _all ? loaded : loaded.where((m) => !m.isSale).toList();
+        final more = loaded.length >= _limit;
+        final lastReceipt = moves.where((m) => m.canFixPrice).firstOrNull;
+        Widget row(int i) {
+          if (i == 0) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('История движений', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w600)),
+                  Wrap(spacing: 8, children: [
+                    ChoiceChip(label: const Text('Без продаж'), selected: !_all, onSelected: (_) => setState(() => _all = false)),
+                    ChoiceChip(label: const Text('Все'), selected: _all, onSelected: (_) => setState(() => _all = true)),
+                  ]),
+                ],
+              ),
+            );
+          }
+          if (i <= moves.length) {
+            final m = moves[i - 1];
+            return _MovementTile(
+              move: m,
+              onFix: m.canFixPrice
+                  ? () => showCostPriceDialog(context, widget.item,
+                      move: m, moveIsLast: identical(m, lastReceipt), employeeName: widget.employee.name)
+                  : null,
+              onCancel: m.canCancel ? () => _cancel(m) : null,
+            );
+          }
+          if (!snap.hasData) {
+            return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
+          }
+          if (moves.isEmpty && !more) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              child: Text(loaded.isEmpty ? 'Движений пока не было' : 'Приходов и списаний пока не было — только продажи',
+                  style: TextStyle(color: AppColors.textMuted)),
+            );
+          }
+          return more
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: OutlinedButton(
+                    onPressed: () => setState(() {
+                      _limit += 700;
+                      _stream = _fs.inventoryMovementsStream(widget.item.id, limit: _limit);
+                    }),
+                    child: const Text('Показать раньше'),
+                  ),
+                )
+              : const SizedBox.shrink();
+        }
+
+        return SliverPadding(
+          padding: const EdgeInsets.only(bottom: 24),
+          sliver: SliverList(delegate: SliverChildBuilderDelegate((_, i) => row(i), childCount: moves.length + 2)),
+        );
+      },
+    );
+  }
+}
+
+String _fmtMoveDate(DateTime d) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final year = d.year == DateTime.now().year ? '' : '.${d.year}';
+  return '${two(d.day)}.${two(d.month)}$year ${two(d.hour)}:${two(d.minute)}';
+}
+
 class _MovementTile extends StatelessWidget {
   final InventoryMovement move;
-  const _MovementTile({required this.move});
+  final VoidCallback? onFix;
+  final VoidCallback? onCancel;
+  const _MovementTile({required this.move, this.onFix, this.onCancel});
 
   @override
   Widget build(BuildContext context) {
@@ -551,22 +795,36 @@ class _MovementTile extends StatelessWidget {
         },
         color: color,
       ),
-      title: Text('${move.typeLabel} · $sign${move.unit.formatWithLabel(move.delta)}'),
+      title: Text('${move.typeLabel} · $sign${move.unit.formatWithLabel(move.delta)}',
+          style: move.cancelled
+              ? TextStyle(decoration: TextDecoration.lineThrough, color: AppColors.textMuted)
+              : null),
       subtitle: Text(
         [
-          _fmtDate(move.createdAt),
-          move.employeeName,
+          if (move.cancelled) 'отменено',
+          _fmtMoveDate(move.createdAt),
+          if (move.unitCost > 0 && move.delta > 0) '${numText(move.unitCost)} ₽/${move.unit.priceUnit.label}',
+          if (move.employeeName.isNotEmpty) move.employeeName,
+          if (move.supplier.isNotEmpty && !move.reason.contains(move.supplier)) move.supplier,
           if (move.reason.isNotEmpty) move.reason,
+          if (move.expiresAt.length == 10)
+            'годен до ${move.expiresAt.substring(8, 10)}.${move.expiresAt.substring(5, 7)}',
         ].join(' · '),
       ),
-      trailing: Text('= ${move.unit.formatWithLabel(move.resultingQty)}',
-          style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text('= ${move.unit.formatWithLabel(move.resultingQty)}',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+        if (onFix != null || onCancel != null)
+          PopupMenuButton<String>(
+            tooltip: 'Исправить или отменить',
+            onSelected: (v) => v == 'fix' ? onFix!() : onCancel!(),
+            itemBuilder: (_) => [
+              if (onFix != null) const PopupMenuItem(value: 'fix', child: Text('Исправить цену прихода')),
+              if (onCancel != null) const PopupMenuItem(value: 'cancel', child: Text('Отменить')),
+            ],
+          ),
+      ]),
     );
-  }
-
-  String _fmtDate(DateTime d) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(d.day)}.${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
   }
 }
 /// Заготовка (полуфабрикат): свой рецепт и кнопка «Приготовить». У обычного

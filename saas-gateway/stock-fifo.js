@@ -34,6 +34,18 @@ const UNITS = new Set(["g", "kg", "ml", "l", "pcs"]);
 const unitOf = (u) => (UNITS.has(u) ? u : "g");
 const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
 const toPriceUnit = (q, u) => (u === "g" || u === "ml" ? q / 1000 : q);
+/** Отменённая строка журнала и её отмена: вместе дают ноль — в учёт не идут. */
+const isLive = (m) => !(m && (m.cancelled === true || m.cancelOf));
+/** Количество строки журнала в единице позиции: после смены «г» на «кг»
+ *  старые строки остаются в граммах. */
+function deltaIn(m, unit) {
+  const d = Number.isFinite(Number(m.delta)) ? Number(m.delta) : 0;
+  const from = UNITS.has(m.unit) ? m.unit : unit;
+  if (from === unit) return d;
+  if ((from === "g" && unit === "kg") || (from === "ml" && unit === "l")) return d / 1000;
+  if ((from === "kg" && unit === "g") || (from === "l" && unit === "ml")) return d * 1000;
+  return d;
+}
 const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
 const round2 = (x) => Math.round(num(x) * 100) / 100;
 const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : t instanceof Date ? t.getTime() : num(t));
@@ -63,7 +75,8 @@ function fifoItem(item, moves, { now = Date.now(), from = now - 30 * DAY, to = n
   const unit = unitOf(item.unit);
   const avg = num(item.costPrice);
   const list = moves
-    .map((m) => ({ ...m, at: ms(m.createdAt), delta: num(m.delta) }))
+    .filter(isLive)
+    .map((m) => ({ ...m, at: ms(m.createdAt), delta: deltaIn(m, unit) }))
     .filter((m) => Math.abs(m.delta) > EPS && m.at > 0)
     .sort((a, b) => a.at - b.at);
   const firstCost = (list.find((m) => m.delta > 0 && num(m.unitCost) > 0) || {}).unitCost;
@@ -193,4 +206,4 @@ function expiringBatches(report, hours = EXPIRY_WARN_HOURS) {
   return out.sort((a, b) => a.expires.localeCompare(b.expires) || b.value - a.value);
 }
 
-module.exports = { fifoItem, fifoReport, outKind, expiringBatches, ymdOf, HISTORY_DAYS, EXPIRY_WARN_HOURS };
+module.exports = { isLive, deltaIn, fifoItem, fifoReport, outKind, expiringBatches, ymdOf, HISTORY_DAYS, EXPIRY_WARN_HOURS };

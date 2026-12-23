@@ -345,6 +345,18 @@ class InventoryMovement {
   final String employeeId;
   final DateTime createdAt;
 
+  /// Цена этой партии, ₽ за кг/л/шт (SaaS): по ней считается прибыль. 0 — нет.
+  final double unitCost;
+
+  /// Поставщик и «годен до» («ГГГГ-ММ-ДД») прихода — для истории.
+  final String supplier;
+  final String expiresAt;
+
+  /// Движение отменили; [cancelOf] — эта строка сама отменяет другую.
+  /// Вместе они дают ноль и в партии, прибыль и закупки не идут.
+  final bool cancelled;
+  final String cancelOf;
+
   InventoryMovement({
     required this.id,
     required this.itemId,
@@ -357,9 +369,29 @@ class InventoryMovement {
     required String employeeName,
     this.employeeId = '',
     required this.createdAt,
+    this.unitCost = 0,
+    this.supplier = '',
+    this.expiresAt = '',
+    this.cancelled = false,
+    this.cancelOf = '',
   }) : _employeeName = employeeName;
 
+  /// Списание по чеку — в истории его можно скрыть.
+  bool get isSale => type == 'writeoff' && reason.startsWith('Продажа');
+
+  /// Приход, у которого можно исправить цену партии.
+  bool get canFixPrice => type == 'receipt' && delta > 0 && !cancelled && cancelOf.isEmpty;
+
+  /// Провёл человек и ещё не отменил. Продажи, заготовки, разделку и
+  /// перемещения отменяют там, где их сделали.
+  bool get canCancel =>
+      const {'receipt', 'writeoff', 'correction', 'count'}.contains(type) &&
+      !cancelled &&
+      cancelOf.isEmpty &&
+      !RegExp(r'^(Продажа|Возврат|Заготовка:|Отмена позиции)').hasMatch(reason);
+
   String get typeLabel {
+    if (cancelOf.isNotEmpty) return 'Отмена';
     switch (type) {
       case 'receipt':
         return 'Приход';
@@ -395,6 +427,11 @@ class InventoryMovement {
       employeeName: data['employeeName'] ?? '',
       employeeId: (data['employeeId'] ?? '').toString(),
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      unitCost: (data['unitCost'] as num?)?.toDouble() ?? 0,
+      supplier: (data['supplier'] ?? '').toString(),
+      expiresAt: (data['expiresAt'] ?? '').toString(),
+      cancelled: data['cancelled'] == true,
+      cancelOf: (data['cancelOf'] ?? '').toString(),
     );
   }
 

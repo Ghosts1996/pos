@@ -7,6 +7,7 @@ import '../theme/app_colors.dart';
 import '../utils/money.dart';
 import '../utils/table_label.dart';
 import '../build_info.dart';
+import 'cost_price.dart';
 import '../utils/recipe_math.dart';
 import '../utils/parse.dart';
 
@@ -176,6 +177,13 @@ class _RecipeEditorState extends State<_RecipeEditor> {
           children: [
             Text(parts.join(' · ')),
             for (final p in problems) Text(p, style: TextStyle(color: AppColors.danger, fontSize: 12)),
+            if (kSaasMode && inv != null)
+              inv.isPrepared && (inv.expandsOnSale || inv.costPrice <= 0)
+                  ? Text('цена — по рецепту заготовки', style: TextStyle(color: AppColors.textMuted, fontSize: 12))
+                  : Transform.translate(
+                      offset: const Offset(-8, 0),
+                      child: CostPriceButton(item: inv, onTap: () => showCostPriceDialog(context, inv, service: _fs)),
+                    ),
           ],
         ),
         onTap: () => _editLine(all, i),
@@ -190,7 +198,8 @@ class _RecipeEditorState extends State<_RecipeEditor> {
 
   Widget _summary(Map<String, InventoryItem> stock) {
     final rows = <String>[];
-    final noCost = missingCosts(_lines, stock);
+    final noCostItems = kSaasMode ? missingCostItems(_lines, stock) : const <InventoryItem>[];
+    final noCost = kSaasMode ? [for (final i in noCostItems) i.name] : missingCosts(_lines, stock);
     if (_isPrepared) {
       final draft = widget.prepared!.copyWith(recipe: _lines, recipeOutput: _output);
       final cost = preparedCostPrice(draft, stock);
@@ -205,7 +214,11 @@ class _RecipeEditorState extends State<_RecipeEditor> {
       final n = portionsAvailable(dish, stock);
       if (n != null) rows.add(n > 0 ? 'По остаткам склада хватит на $n ${pluralRu(n, 'порцию', 'порции', 'порций')}' : 'По остаткам склада не хватает на порцию');
     }
-    if (noCost.isNotEmpty) rows.add('Нет цены закупки: ${noCost.join(', ')} — себестоимость не посчитать');
+    if (noCostItems.isNotEmpty) {
+      rows.add('Чтобы посчитать себестоимость, укажите цену закупки:');
+    } else if (noCost.isNotEmpty) {
+      rows.add('Нет цены закупки: ${noCost.join(', ')} — себестоимость не посчитать');
+    }
     if (rows.isEmpty) return const SizedBox.shrink();
     return Card(
       color: AppColors.surfaceElevated,
@@ -213,7 +226,19 @@ class _RecipeEditorState extends State<_RecipeEditor> {
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(r))],
+          children: [
+            for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(r)),
+            if (noCostItems.isNotEmpty)
+              Wrap(spacing: 8, children: [
+                for (final i in noCostItems)
+                  ActionChip(
+                    avatar: const Icon(Icons.edit_outlined, size: 16),
+                    label: Text(i.name),
+                    tooltip: 'Указать цену закупки',
+                    onPressed: () => showCostPriceDialog(context, i, service: _fs),
+                  ),
+              ]),
+          ],
         ),
       ),
     );

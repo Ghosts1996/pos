@@ -134,6 +134,17 @@ void main() {
     // Срок годности сахара (завтра) — в плашке «срок кончается».
     final exp = (await fs.expiringStock()).where((e) => e.$1.id == sugar.id).toList();
     expect(exp.single.$2.left, 5);
+    // Провели не ту накладную: отменили строки — остаток и цена как были, срок
+    // больше не мешает, и накладную можно провести заново.
+    final rows = await AppScope.col('inventoryMovements').where('invoiceKey', isEqualTo: doc.key).get();
+    expect(rows.docs.length, 2);
+    for (final d in rows.docs) {
+      await fs.cancelInventoryMovement(InventoryMovement.fromDoc(d), employeeName: 'Анна');
+    }
+    final back = InventoryItem.fromDoc(await AppScope.col('inventoryItems').doc(milkId).get());
+    expect((back.quantity, back.costPrice), (2000, 80));
+    expect((await fs.expiringStock()).where((e) => e.$1.id == sugar.id), isEmpty);
+    expect(await InvoicePhotoService.alreadyPosted(doc), isFalse, reason: 'отменённая накладная — не повтор');
   });
 
   test('накладная вручную: новая позиция без названия — понятная ошибка; с названием — создаётся', () async {

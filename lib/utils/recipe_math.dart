@@ -223,6 +223,26 @@ List<String> missingCosts(List<MenuItemComponent> lines, Map<String, InventoryIt
           stock[c.inventoryItemId]!.name,
     ];
 
+/// То же для SaaS — сами продукты: заготовка без своей цены или «под заказ»
+/// считается по рецепту, поэтому называем продукты внутри неё, а не её саму.
+List<InventoryItem> missingCostItems(Iterable<MenuItemComponent> lines, Map<String, InventoryItem> stock,
+    {int depth = 0, Set<String> path = const {}}) {
+  final out = <String, InventoryItem>{};
+  for (final c in lines) {
+    final inv = stock[c.inventoryItemId];
+    if (inv == null) continue;
+    if (inv.isPrepared && (inv.costPrice <= 0 || inv.expandsOnSale)) {
+      if (depth >= kMaxRecipeDepth || path.contains(inv.id)) continue;
+      for (final i in missingCostItems(inv.recipe, stock, depth: depth + 1, path: {...path, inv.id})) {
+        out[i.id] = i;
+      }
+    } else if (inv.costPrice <= 0) {
+      out[inv.id] = inv;
+    }
+  }
+  return out.values.toList();
+}
+
 /// Сколько продуктов спишет приготовление [output] (в единицах заготовки)
 /// по рецепту заготовки [prepared]: рецепт × output / выход рецепта.
 Map<String, double> productionDraws(

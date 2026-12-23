@@ -170,7 +170,9 @@ void main() {
     await t.tap(find.text('Сохранить'));
     await wait(t);
     expect(find.text('Укажите название'), findsOneWidget);
-    await t.enterText(field('Название'), 'Молоко edt');
+    // Своё название на каждый прогон: сервер данных живёт дольше одного теста.
+    final milk = 'Молоко edt ${DateTime.now().microsecondsSinceEpoch}';
+    await t.enterText(field('Название'), milk);
     await t.enterText(field('Цена закупки'), '120р');
     await t.tap(find.text('Сохранить'));
     await wait(t);
@@ -179,16 +181,17 @@ void main() {
     await t.tap(find.text('Сохранить'));
     await wait(t);
     expect(find.text('Новая позиция склада'), findsNothing);
-    final q = await t.runAsync(() => AppScope.col('inventoryItems').where('name', isEqualTo: 'Молоко edt').get());
+    final q = await t.runAsync(() => AppScope.col('inventoryItems').where('name', isEqualTo: milk).get());
     expect(q!.docs.single.data()['costPrice'], 120.5);
     await close(t);
   });
 
   testWidgets('карта гостя: 7,5 % не округляется, 150 % не принимается', (t) async {
+    final no = 'edt-${DateTime.now().microsecondsSinceEpoch}';
     await t.runAsync(() => FirestoreService().addDiscountCard(
-        DiscountCard(id: '', cardNumber: 'edt-777', guestName: 'Гость', discountPercent: 7.5)));
+        DiscountCard(id: '', cardNumber: no, guestName: 'Гость', discountPercent: 7.5)));
     await show(t, const DiscountCardsScreen(), 1);
-    await t.tap(find.textContaining('edt-777').first);
+    await t.tap(find.textContaining(no).first);
     await wait(t);
     await t.enterText(field('Скидка'), '150');
     await t.tap(find.text('Сохранить'));
@@ -196,11 +199,11 @@ void main() {
     expect(find.text('Число от 0 до 100'), findsOneWidget);
     await t.tap(find.text('Отмена'));
     await wait(t);
-    await t.tap(find.textContaining('edt-777').first);
+    await t.tap(find.textContaining(no).first);
     await wait(t);
     await t.tap(find.text('Сохранить'));
     await wait(t);
-    final q = await t.runAsync(() => AppScope.col('discountCards').where('cardNumber', isEqualTo: 'edt-777').get());
+    final q = await t.runAsync(() => AppScope.col('discountCards').where('cardNumber', isEqualTo: no).get());
     expect(q!.docs.single.data()['discountPercent'], 7.5);
     await close(t);
   });
