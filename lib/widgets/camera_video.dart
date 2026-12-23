@@ -13,6 +13,7 @@ import '../services/camera_onvif.dart';
 import '../services/printers/lan_scan.dart';
 import '../utils/camera_links.dart';
 import 'camera_remote_help.dart';
+import '../utils/camera_human.dart';
 
 /// Видео с камеры (RTSP) прямо в кассе — только SaaS, Android.
 ///
@@ -393,7 +394,7 @@ class _CameraVideoState extends State<CameraVideo> {
           });
       } catch (e) {
         m?.showSnackBar(SnackBar(
-          content: Text(e is String ? e : 'Не удалось соединиться с кассой заведения'),
+          content: Text(e is String ? (kSaasMode ? cameraHumanError(e) : e) : 'Не удалось соединиться с кассой заведения'),
           action: kSaasMode && mounted
               ? SnackBarAction(label: 'Как смотреть из дома', onPressed: () => CameraRemoteHelp.show(context, vendor: widget.vendor))
               : null,
@@ -422,7 +423,9 @@ class _CameraVideoState extends State<CameraVideo> {
     }
     if (_authUrl != null) return _authForm();
     if (_error != null) {
-      return _note(Icons.portable_wifi_off, _error!,
+      final human = kSaasMode ? cameraHumanError(_error!) : _error!;
+      return _note(Icons.portable_wifi_off, human,
+          detail: kSaasMode && human != _error ? _error : null,
           action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -476,7 +479,9 @@ class _CameraVideoState extends State<CameraVideo> {
 
   // Текст листается под шапкой камеры (название, «на весь экран»), а не по
   // ней: верх отдан шапке, листается только своя область.
-  Widget _note(IconData icon, String text, {Widget? action}) => Padding(
+  bool _showDetail = false;
+
+  Widget _note(IconData icon, String text, {Widget? action, String? detail}) => Padding(
         padding: const EdgeInsets.only(top: 44),
         child: ClipRect(
           child: Center(
@@ -489,6 +494,17 @@ class _CameraVideoState extends State<CameraVideo> {
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.35)),
                 if (action != null) ...[const SizedBox(height: 10), action],
+                if (detail != null) ...[
+                  TextButton(
+                    key: const ValueKey('cam-error-detail'),
+                    style: TextButton.styleFrom(foregroundColor: Colors.white54, visualDensity: VisualDensity.compact),
+                    onPressed: () => setState(() => _showDetail = !_showDetail),
+                    child: Text(_showDetail ? 'Скрыть подробности' : 'Подробнее для поддержки'),
+                  ),
+                  if (_showDetail)
+                    SelectableText(detail,
+                        textAlign: TextAlign.center, style: const TextStyle(color: Colors.white54, fontSize: 11.5, height: 1.3)),
+                ],
               ]),
             ),
           ),
