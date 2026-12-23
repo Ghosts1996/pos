@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
+import '../build_info.dart';
 import '../services/cam_relay.dart';
 import '../services/camera_app_launcher.dart';
 import '../services/camera_onvif.dart';
 import '../services/printers/lan_scan.dart';
 import '../utils/camera_links.dart';
+import 'camera_remote_help.dart';
 
 /// Видео с камеры (RTSP) прямо в кассе — только SaaS, Android.
 ///
@@ -390,7 +392,12 @@ class _CameraVideoState extends State<CameraVideo> {
             return au.userInfo.isEmpty ? url : Uri.parse(url).replace(userInfo: au.userInfo).toString();
           });
       } catch (e) {
-        m?.showSnackBar(SnackBar(content: Text(e is String ? e : 'Не удалось соединиться с кассой заведения')));
+        m?.showSnackBar(SnackBar(
+          content: Text(e is String ? e : 'Не удалось соединиться с кассой заведения'),
+          action: kSaasMode && mounted
+              ? SnackBarAction(label: 'Как смотреть из дома', onPressed: () => CameraRemoteHelp.show(context, vendor: widget.vendor))
+              : null,
+        ));
         return;
       }
     }
@@ -434,6 +441,16 @@ class _CameraVideoState extends State<CameraVideo> {
             else
               TextButton(
                   onPressed: _openVlc, child: const Text('Открыть в VLC', style: TextStyle(color: Colors.white70))),
+            // Связи с камерой нет (другая сеть, мобильный интернет) — как
+            // смотреть без сервера ZalPOS.
+            if (kSaasMode)
+              TextButton.icon(
+                key: const ValueKey('cam-remote-help'),
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                onPressed: () => CameraRemoteHelp.show(context, vendor: widget.vendor),
+                icon: const Icon(Icons.help_outline, size: 18),
+                label: const Text('Как смотреть из дома'),
+              ),
           ]));
     }
     if (_playing != null) {
