@@ -1647,6 +1647,31 @@ function adsConsentTexts() {
   };
 }
 
+/** Окно-шторка вместо системных confirm()/alert(): текст переводится на язык
+ *  гостя (i18n.js переводит страницу, системные окна — нет) и выглядит как
+ *  приложение. Первый абзац (до пустой строки) — заголовок. cancel: '' — только «Понятно». */
+function guestAsk(text, { ok = 'Да', cancel = 'Отмена', danger = false } = {}) {
+  return new Promise((done) => {
+    const [title, ...rest] = String(text).split('\n\n');
+    const el = document.createElement('div');
+    el.className = 'sheet-backdrop';
+    el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="sheet-grip"></div>
+      <h2 style="margin:0 0 10px">${esc(title)}</h2>
+      ${rest.map((p) => `<p style="margin:0 0 12px;line-height:1.5">${esc(p)}</p>`).join('')}
+      <button class="btn-primary" data-ok style="margin-top:8px${danger ? ';background:var(--danger, #b42318)' : ''}">${esc(ok)}</button>
+      ${cancel ? `<button class="btn-ghost" data-no style="margin-top:8px">${esc(cancel)}</button>` : ''}
+    </div>`;
+    const close = (v) => { el.remove(); done(v); };
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-ok]')) close(true);
+      else if (e.target === el || e.target.closest('[data-no]')) close(false);
+    });
+    document.body.appendChild(el);
+    el.querySelector('[data-ok]').focus();
+  });
+}
+
 async function showConsentText(kind = 'pd') {
   await loadPlatformLegal();
   const t = kind === 'ads' ? adsConsentTexts() : consentTexts();
@@ -3333,7 +3358,7 @@ function screenOrder(id) {
     const cancel = $('oCancel');
     if (cancel) {
       cancel.onclick = async () => {
-        if (!confirm('Отменить заказ? Заведение его ещё не подтвердило.')) return;
+        if (!(await guestAsk('Отменить заказ?\n\nЗаведение его ещё не подтвердило.', { ok: 'Отменить заказ', cancel: 'Не отменять', danger: true }))) return;
         cancel.disabled = true;
         try {
           await gatewayPost('/guestDeliveryCancel', { sessionId: s.id });
@@ -4110,10 +4135,10 @@ async function sendBooking() {
       // приложение: иначе касса по этому номеру нашла бы чужой профиль,
       // а бонусы уехали бы не туда.
       if (await phoneTakenByOther(phone)) {
-        alert('Номер уже зарегистрирован\n\n'
+        await guestAsk('Номер уже зарегистрирован\n\n'
           + `На этот номер уже есть профиль. Назовите ${staffWord('dat')} номер и `
           + '«ID устройства» из профиля — он объединит их на кассе. '
-          + 'Бронь при этом уже отправлена.');
+          + 'Бронь при этом уже отправлена.', { ok: 'Понятно', cancel: '' });
       } else {
         patch.phone = phone;
         // Режим rf: номер не кладём в Firestore даже ключом указателя.
@@ -4504,13 +4529,13 @@ function screenProfile() {
   });
   if (state.chainId && state.chainPicker) {
     // Забываем выбранную точку и перезагружаем страницу — boot() спросит заново.
-    $('switchVenueBtn').onclick = () => {
+    $('switchVenueBtn').onclick = async () => {
       // Открытый стол останется в прежней точке, и «Мой стол» его не
       // покажет — предупреждаем.
       if ((state.profile || {}).activeSessionId) {
-        const ok = confirm('У вас сейчас открыт стол в этом заведении. После '
+        const ok = await guestAsk('Сменить заведение?\n\nУ вас сейчас открыт стол в этом заведении. После '
           + 'смены заведения приложение перестанет его показывать (сам счёт '
-          + `останется открытым, закрыть его сможет ${staffWord('nom')}). Сменить всё равно?`);
+          + `останется открытым, закрыть его сможет ${staffWord('nom')}). Сменить всё равно?`, { ok: 'Сменить', cancel: 'Остаться' });
         if (!ok) return;
         try { sessionStorage.setItem('zalStayPoint', state.profile.activeSessionId); } catch (_) {}
       }
@@ -4639,11 +4664,11 @@ async function saveProfile() {
         // Про чужой профиль не рассказываем ничего — ни имени, ни
         // баланса: иначе бонусный счёт любого человека мог бы увидеть
         // тот, кто угадал его номер телефона.
-        alert('Номер уже зарегистрирован\n\n'
+        await guestAsk('Номер уже зарегистрирован\n\n'
           + 'На этот номер уже есть профиль. Чтобы его бонусы и история '
           + `появились на этом устройстве, назовите ${staffWord('dat')} номер и `
           + '«ID устройства» ниже — он объединит профили на кассе за пару '
-          + 'секунд.\n\nЕсли вы сохраняли ссылку для входа — просто откройте её.');
+          + 'секунд.\n\nЕсли вы сохраняли ссылку для входа — просто откройте её.', { ok: 'Понятно', cancel: '' });
         return;
       }
     }
@@ -4752,8 +4777,8 @@ function askLogout() {
 /// в РФ (pii-gateway), потом облако (saas-gateway /deleteGuestData). Сервер
 /// удаляет и анонимный аккаунт — выходим, и onAuthStateChanged заводит новый.
 async function deleteMyData() {
-  const ok = confirm('Удалить мои данные?\n\nВаше имя, номер телефона и день рождения сразу удалятся '
-    + 'из профиля, броней и заказов, а бонусы сгорят. Отменить это нельзя.');
+  const ok = await guestAsk('Удалить мои данные?\n\nВаше имя, номер телефона и день рождения сразу удалятся '
+    + 'из профиля, броней и заказов, а бонусы сгорят. Отменить это нельзя.', { ok: 'Удалить', cancel: 'Не удалять', danger: true });
   if (!ok) return;
   const btn = $('deleteDataBtn');
   if (btn) btn.disabled = true;

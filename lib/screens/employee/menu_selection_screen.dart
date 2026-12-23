@@ -213,6 +213,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
       if (kg == null) return false;
       weightKg = kg;
     }
+    if (!mounted) return false;
     var mods = const <String>[];
     if (item.hasModifiers) {
       final picked = await showModifierPicker(context, item);

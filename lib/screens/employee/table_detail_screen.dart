@@ -1016,6 +1016,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final me = _me ?? widget.employee;
     if (delta < 0 &&
         !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.remove, employeeName: me.name)) return;
+    if (!mounted) return;
     if (delta > 0 && !await StaffPerms.ensure(context, employeeId: me.id, key: StaffPerms.add, employeeName: me.name))
       return;
     if (!mounted) return;
@@ -1029,6 +1030,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           afterPrecheck: kSaasMode && session.precheckAt != null);
       if (!ok) return;
     }
+    if (!mounted) return;
     // Удаление нового (ещё не готовят) — SaaS: причина одним нажатием.
     var reason = '';
     if (kSaasMode && delta < 0 && !approved) {

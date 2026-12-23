@@ -255,6 +255,7 @@ class _CameraVideoState extends State<CameraVideo> {
     // VLC играет поток с этой кассы, касса берёт его у кассы в заведении.
     final u = Uri.tryParse(first);
     if (u != null && isLanCameraHost(u.host) && !await CamRelay.canReach(u.host, u.hasPort ? u.port : 554)) {
+      if (!mounted) return;
       final m = ScaffoldMessenger.maybeOf(context);
       m?.showSnackBar(const SnackBar(content: Text('Соединяемся с камерой через кассу заведения…')));
       try {

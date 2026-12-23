@@ -506,6 +506,9 @@ test("бот: кнопки меню, приглашение в два шага, 
   await h.partners._onCallback({ id: "q", data: "plink_yes", message: { chat, message_id: 7 } });
   assert.match(last().text, /Новая ссылка готова/);
   assert.doesNotMatch(last().text, new RegExp(`p=${oldCode}\\b`));
+  // «Отмена» приглашения: раньше падала (необъявленная переменная) — «Отменено» не приходило.
+  await h.partners._onCallback({ id: "q", data: "pinv_no", message: { chat, message_id: 8 } });
+  assert.match(last().text, /Отменено/);
   await h.partners._onCallback({ id: "q", data: "pmenu_income", message: { chat } });
   assert.match(last().text, /Ваш доход/);
   // Приглашения: статус и сколько дней осталось.

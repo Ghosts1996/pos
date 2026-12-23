@@ -33,7 +33,10 @@ unset PAT
 # ней нет: настройки лежат в /etc, а не в репозитории). FETCH_HEAD, а не
 # origin/<ветка>: копия могла быть склонирована с одной веткой, и тогда
 # origin/<ветка> не обновляется.
-git checkout --quiet -B "$BRANCH" FETCH_HEAD
+# -f: сборка сайта (build-blog) перезаписывает в копии сгенерированные
+# страницы — без -f git отказывался обновляться («local changes would be
+# overwritten», 23.12.2026). Неотслеживаемые файлы (state/, данные) -f не трогает.
+git checkout --quiet -f -B "$BRANCH" FETCH_HEAD
 echo "код: $(git rev-parse --short HEAD) ($BRANCH)"
 
 bash "$REPO/saas-gateway/update-server.sh"
