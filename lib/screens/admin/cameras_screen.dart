@@ -1198,7 +1198,7 @@ class _CameraSheetState extends State<_CameraSheet> {
                 [
                   'Подключено: ${i.title.isEmpty ? 'камера' : i.title}',
                   if (i.firmware.isNotEmpty) 'прошивка ${i.firmware}',
-                  i.rtspUrl.isNotEmpty ? 'видео найдено' : 'видео по RTSP не найдено',
+                  i.rtspUrl.isNotEmpty ? 'видео найдено' : 'видео не найдено — посмотрите в приложении камеры',
                   i.snapshotUrl.isNotEmpty ? 'снимок для просмотра в кассе подставлен' : 'снимков камера не отдаёт — смотрите видео в VLC',
                 ].join(' · '),
                 key: const ValueKey('cam-onvif-result'),
