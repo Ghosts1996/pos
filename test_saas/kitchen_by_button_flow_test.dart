@@ -50,6 +50,7 @@ void main() {
   tearDownAll(() {
     kitchenByButton = false;
     kitchenPrinterIp = '';
+    printKitchenTickets = false;
     engine.dispose();
   });
 
@@ -59,6 +60,7 @@ void main() {
   test('позиция ждёт кнопки, «На кухню» отправляет', () async {
     final fs = FirestoreService();
     kitchenByButton = true;
+    printKitchenTickets = true;
     kitchenPrinterIp = '192.168.1.50';
     await AppScope.col('menuCategories').doc('kb-cat').set({'name': 'Горячее', 'kind': 'kitchen', 'order': 3});
     final table = TableModel(id: 'kb1', name: 'Стол КБ', x: 0.4, y: 0.4);
@@ -95,6 +97,7 @@ void main() {
   test('у цеха нет своего принтера — позиция сразу в работе, без кнопки', () async {
     final fs = FirestoreService();
     kitchenByButton = true;
+    printKitchenTickets = true;
     kitchenPrinterIp = '192.168.1.50';
     barPrinterIp = '';
     hookahPrinterIp = '';
@@ -110,6 +113,9 @@ void main() {
     expect(stationHasPrinter('hookah'), isFalse);
     barPrinterIp = '192.168.1.51';
     expect(stationHasPrinter('hookah'), isTrue, reason: 'кальяны печатают на барный');
+    printKitchenTickets = false;
+    expect(stationHasPrinter('hookah'), isFalse, reason: 'бегунки выключены — адрес принтера не в счёт');
     barPrinterIp = '';
+    printKitchenTickets = true;
   });
 }

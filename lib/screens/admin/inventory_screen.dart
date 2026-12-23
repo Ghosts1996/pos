@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/list_search_field.dart';
 import '../../widgets/empty_state_card.dart';
 import '../../build_info.dart';
 import 'package:flutter/services.dart';
@@ -153,6 +154,7 @@ class _StockTabState extends State<_StockTab> {
   final _fs = FirestoreService();
   late final Stream<List<InventoryItem>> _stock = _fs.inventoryItemsStream();
   bool _showInactive = false;
+  String _q = '';
 
   @override
   Widget build(BuildContext context) {
@@ -190,20 +192,26 @@ class _StockTabState extends State<_StockTab> {
             }
 
             final inactiveCount = all.where((i) => !i.active).length;
-            final visible = all.where((i) => i.active || _showInactive).toList();
+            // Поиск (SaaS): по названию и категории, отключённые — тоже.
+            final searching = kSaasMode && _q.trim().isNotEmpty;
+            final visible = all
+                .where((i) => searching ? searchMatches(_q, [i.name, i.category]) : (i.active || _showInactive))
+                .toList();
             final categories = visible.map((i) => i.category).toSet().toList()
               ..sort((a, b) => a.compareTo(b));
 
-            return ListView(
+            final list = ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.only(bottom: 96),
               children: [
-                if (kSaasMode)
+                if (searching && visible.isEmpty) SearchNothingFound(query: _q),
+                if (kSaasMode && !searching)
                   ExpiringStockBanner(
                     onOpen: (item) => Navigator.of(context).push(MaterialPageRoute(
                       builder: (_) => InventoryItemDetailScreen(itemId: item.id, employee: widget.employee),
                     )),
                   ),
-                if (inactiveCount > 0)
+                if (inactiveCount > 0 && !searching)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                     child: InkWell(
@@ -248,6 +256,11 @@ class _StockTabState extends State<_StockTab> {
                 ],
               ],
             );
+            if (!kSaasMode) return list;
+            return Column(children: [
+              ListSearchField(hint: 'Найти продукт на складе', onChanged: (v) => setState(() => _q = v)),
+              Expanded(child: list),
+            ]);
           },
         ),
       ),
