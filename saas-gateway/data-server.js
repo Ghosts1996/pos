@@ -99,17 +99,31 @@ function tooDeep(v, max = MAX_DEPTH) {
   return false;
 }
 
+/** «1e999» в JSON — это бесконечность: в цене или остатке она портит все
+ *  суммы, а на диск ложится пустотой. */
+function finite(n) {
+  if (!Number.isFinite(n)) throw new DataError("invalid-argument", "Недопустимое число", 400);
+  return n;
+}
+
 function fromWire(v, admin) {
+  if (typeof v === "number") return finite(v);
   if (v === null || typeof v !== "object") return v;
   if (Array.isArray(v)) return v.map((x) => fromWire(x, admin));
   const keys = Object.keys(v);
-  if (keys.length === 1 && keys[0] === "__ts" && typeof v.__ts === "number") return admin.firestore.Timestamp.fromMillis(v.__ts);
+  if (keys.length === 1 && keys[0] === "__ts" && typeof v.__ts === "number") {
+    try {
+      return admin.firestore.Timestamp.fromMillis(finite(v.__ts));
+    } catch (_) {
+      throw new DataError("invalid-argument", "Недопустимая дата", 400);
+    }
+  }
   if (typeof v.__op === "string") {
     switch (v.__op) {
       case "serverTimestamp": return { __serverTs: true };
-      case "increment": return { __inc: Number(v.value) || 0 };
-      case "arrayUnion": return { __union: (v.value || []).map((x) => fromWire(x, admin)) };
-      case "arrayRemove": return { __remove: (v.value || []).map((x) => fromWire(x, admin)) };
+      case "increment": return { __inc: finite(Number(v.value) || 0) };
+      case "arrayUnion": return { __union: (Array.isArray(v.value) ? v.value : []).map((x) => fromWire(x, admin)) };
+      case "arrayRemove": return { __remove: (Array.isArray(v.value) ? v.value : []).map((x) => fromWire(x, admin)) };
       case "delete": return { __del: true };
       default: throw new DataError("invalid-argument", `Неизвестная операция ${v.__op}`, 400);
     }
@@ -140,9 +154,27 @@ const okPath = (p) => typeof p === "string" && p.length <= 1500 && PATH_RE.test(
 const isDocPath = (p) => okPath(p) && p.split("/").length % 2 === 0;
 const isColPath = (p) => okPath(p) && p.split("/").length % 2 === 1;
 const MAX_DOC_BYTES = 1048576; // предел документа Firestore — 1 МиБ
+// Документ после дозаписи (merge, update, списки): растёт понемногу, поэтому
+// предел — на итог, а не только на присланный кусок.
+const MAX_GROWN_BYTES = 2 * MAX_DOC_BYTES;
+
+/** Поля, нужные только для проверки правилами: в базу не пишутся. Секрет
+ *  стола с наклейки гость предъявляет, а запись о занятом счёте потом
+ *  читают другие гости. */
+const CHECK_ONLY = [[/^tenants\/[^/]+\/sessionClaims\/[^/]+$/, ["key"]]];
+function withoutCheckOnly(p, data) {
+  const hit = data && CHECK_ONLY.find(([re]) => re.test(p));
+  if (!hit) return data;
+  const out = { ...data };
+  for (const f of hit[1]) delete out[f];
+  return out;
+}
 const MAX_SUBS_PER_SESSION = 500;
 const MAX_SESSIONS = 20000;
 const COMMIT_KEY_TTL_MS = 7 * 24 * 3600 * 1000; // ключи пачек кассы — неделю
+
+/** Условия запроса, которые понимает хранилище (как в Firestore). */
+const OPS = new Set(["==", "!=", "<", "<=", ">", ">=", "in", "not-in", "array-contains", "array-contains-any"]);
 
 class DataError extends Error {
   constructor(code, message, status) {
@@ -173,7 +205,10 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
     if (!isDocPath(p)) throw new DataError("invalid-argument", "Неверный путь документа", 400);
     const data = store.raw(p);
     if (!canRead(auth, "get", p, data)) throw denied(p);
-    return { path: p, exists: data !== undefined, data: data === undefined ? null : toWire(data), ver: store.versionOf(p) };
+    // «Документа нет» — на такой-то момент: иначе касса, у которой он ещё в
+    // памяти, сочла бы ответ старым и показывала удалённое.
+    if (data === undefined) return { path: p, exists: false, data: null, ver: store.clock() };
+    return { path: p, exists: true, data: toWire(data), ver: store.versionOf(p) };
   }
 
   /** Описание запроса из сети → описание хранилища. */
@@ -181,8 +216,16 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
     if (!q || typeof q !== "object") throw new DataError("invalid-argument", "Нет запроса", 400);
     const group = q.group === true;
     if (group ? !/^[^/]+$/.test(q.col || "") : !isColPath(q.col)) throw new DataError("invalid-argument", "Неверная коллекция", 400);
-    const filters = (Array.isArray(q.where) ? q.where : []).slice(0, 30).map(([f, op, v]) => [String(f), String(op), fromWire(v, admin)]);
-    const orders = (Array.isArray(q.orderBy) ? q.orderBy : []).slice(0, 10).map(([f, d]) => [String(f), d === "desc" ? "desc" : "asc"]);
+    const list = (x, what) => {
+      const a = Array.isArray(x) ? x : [];
+      if (a.some((y) => !Array.isArray(y))) throw new DataError("invalid-argument", `Неверное условие запроса: ${what}`, 400);
+      return a;
+    };
+    const filters = list(q.where, "where").slice(0, 30).map(([f, op, v]) => {
+      if (!OPS.has(String(op))) throw new DataError("invalid-argument", "Неизвестное условие запроса", 400);
+      return [String(f), String(op), fromWire(v === undefined ? null : v, admin)];
+    });
+    const orders = list(q.orderBy, "orderBy").slice(0, 10).map(([f, d]) => [String(f), d === "desc" ? "desc" : "asc"]);
     const cur = (c) => (c && Array.isArray(c.values) ? { values: c.values.map((v) => fromWire(v, admin)), inclusive: !!c.inclusive } : undefined);
     const limit = Number.isFinite(Number(q.limit)) && Number(q.limit) > 0 ? Math.min(Number(q.limit), 10000) : undefined;
     return { col: q.col, group, filters, orders, limit, limitToLast: q.limitToLast === true, offset: Number(q.offset) || 0, start: cur(q.start), end: cur(q.end) };
@@ -195,8 +238,16 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
     return paths.map((p) => ({ path: p, exists: true, data: toWire(store.raw(p)), ver: store.versionOf(p) }));
   }
 
+  /** Запрос по всем заведениям сразу («группа») приложениям не нужен — только
+   *  супер-админу платформы: перебор всей базы дорогой даже для отказа. */
+  function specFor(auth, q) {
+    const spec = specFrom(q);
+    if (spec.group && !(auth && auth.uid && store.raw(`superAdmins/${auth.uid}`))) throw denied(spec.col);
+    return spec;
+  }
+
   function query(auth, q) {
-    return queryDocs(auth, specFrom(q));
+    return queryDocs(auth, specFor(auth, q));
   }
 
   /**
@@ -212,7 +263,7 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
     return `_commitKeys/${crypto.createHash("sha256").update(`${uid}:${key}`).digest("hex").slice(0, 40)}`;
   };
 
-  function commit(auth, writes, { key } = {}) {
+  function commit(auth, writes, { key, maxDoc = MAX_GROWN_BYTES } = {}) {
     if (!Array.isArray(writes) || !writes.length) throw new DataError("invalid-argument", "Нет записей", 400);
     if (writes.length > 500) throw new DataError("invalid-argument", "Не больше 500 записей за раз", 400);
     const kp = keyPath(auth, key);
@@ -258,6 +309,9 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
         }
         after = resolveServerTs(store.computeNext(before, data, { merge: w.op === "set" && !!w.merge, update: w.op === "update" }), t, admin);
         method = before === undefined ? "create" : "update";
+        if (before !== undefined && (w.merge || w.op === "update") && JSON.stringify(after).length > maxDoc) {
+          throw new DataError("invalid-argument", "Документ стал слишком большим", 400);
+        }
       } else throw new DataError("invalid-argument", `Неизвестная запись ${w.op}`, 400);
       plan.push({ w, p, before, after, method, data: w.op === "delete" ? null : fromWire(w.data, admin) });
       overlay.set(p, after);
@@ -275,7 +329,7 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
     // Все разрешены — применяем подряд (синхронно: никто не вклинится).
     for (const x of plan) {
       if (x.method === "delete") store.remove(x.p);
-      else store.write(x.p, x.data, { merge: x.w.op === "set" && !!x.w.merge, update: x.w.op === "update" });
+      else store.write(x.p, withoutCheckOnly(x.p, x.data), { merge: x.w.op === "set" && !!x.w.merge, update: x.w.op === "update" });
     }
     const results = plan.map((x) => ({ path: x.p, ver: store.versionOf(x.p) }));
     // В том же синхронном шаге, что и сами записи: повтор их уже не применит.
@@ -283,7 +337,7 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
     return results;
   }
 
-  return { get, query, queryDocs, specFrom, commit, canRead, rules };
+  return { get, query, queryDocs, specFrom, specFor, commit, canRead, rules };
 }
 
 /** serverTimestamp в вычисленном «после» — сейчас (для проверки правил). */
@@ -301,14 +355,21 @@ function resolveServerTs(v, t, admin) {
 
 // Щит сервера (shield.js): учёт прочитанного и лимит новых подключений с
 // адреса. По умолчанию — ничего не ограничивает.
-const NO_GUARD = { onRead: () => false, readThrottled: () => false, newSession: () => false };
+const NO_GUARD = {
+  onRead: () => false, readThrottled: () => false, newSession: () => false,
+  costly: () => false, onCost: () => {}, // процессор: учёт и потолок (usage-limits.js)
+  maxDoc: () => undefined, maxSubs: () => MAX_SUBS_PER_SESSION, maxSessions: () => 0, // 0 — без предела на человека
+};
+// Клиент открыл поток и не читает его — изменения копятся в памяти сервера.
+// Больше этого — поток закрываем: живой клиент подключится заново.
+const MAX_STREAM_BACKLOG = 16 * 1048576;
 
 function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, HttpError, now = () => Date.now(), guard = NO_GUARD }) {
   const sessions = new Map(); // sid → { auth, subs: Map(id → sub), res, expiresAt, queue }
   const g = { ...NO_GUARD, ...guard };
   const uidOfAuth = (a) => (a ? a.uid : "");
-  const throttled = (res, auth) => {
-    if (!g.readThrottled(uidOfAuth(auth))) return false;
+  const throttled = (res, auth, req) => {
+    if (!g.readThrottled(uidOfAuth(auth)) && !g.costly(req, uidOfAuth(auth))) return false;
     sendJson(res, 429, { error: "Слишком много данных подряд — подождите несколько минут", code: "resource-exhausted" });
     return true;
   };
@@ -321,6 +382,11 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
   }
 
   const uidOf = (a) => (a ? a.uid : "");
+  /** Сколько процессора занял запрос — в счёт того, кто спросил. */
+  const timed = (req, auth) => {
+    const t0 = performance.now();
+    return () => g.onCost(req, uidOfAuth(auth), performance.now() - t0);
+  };
 
   const fail = (res, e) => {
     if (e instanceof DataError) return sendJson(res, e.status, { error: e.message, code: e.code });
@@ -331,23 +397,25 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     const auth = await authOf(req);
     const body = await parseJsonBody(req);
     const paths = Array.isArray(body.paths) ? body.paths.slice(0, 500) : [];
-    if (throttled(res, auth)) return;
+    if (throttled(res, auth, req)) return;
+    const done = timed(req, auth);
     try {
       const docs = paths.map((p) => secure.get(auth, p));
       g.onRead(uidOfAuth(auth), docs.filter((d) => d.exists).length);
       sendJson(res, 200, { docs });
-    } catch (e) { fail(res, e); }
+    } catch (e) { fail(res, e); } finally { done(); }
   }
 
   async function handleQuery(req, res) {
     const auth = await authOf(req);
     const body = await parseJsonBody(req);
-    if (throttled(res, auth)) return;
+    if (throttled(res, auth, req)) return;
+    const done = timed(req, auth);
     try {
       const docs = secure.query(auth, body.query);
       g.onRead(uidOfAuth(auth), docs.length);
       sendJson(res, 200, { docs });
-    } catch (e) { fail(res, e); }
+    } catch (e) { fail(res, e); } finally { done(); }
   }
 
   async function handleCommit(req, res) {
@@ -358,22 +426,45 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     // Заведение не оплачено или устройство сверх тарифа — записи не
     // принимаются (касса показывает это и сама, но старую версию или
     // изменённый клиент держит только сервер).
-    const deny = g.canWrite ? await g.canWrite(auth, body.writes) : null;
+    const deny = g.canWrite ? await g.canWrite(auth, body.writes, req) : null;
     if (deny) return sendJson(res, deny.status || 402, { error: deny.error, code: deny.code || "subscription-blocked" });
     try {
-      sendJson(res, 200, { results: secure.commit(auth, body.writes, { key: body.key }) });
+      const results = secure.commit(auth, body.writes, { key: body.key, maxDoc: g.maxDoc(auth, body.writes) });
+      // Касса по этому ответу убирает чек из своей очереди — поэтому сначала
+      // на диск. Диск не принял (кончилось место) — касса повторит с тем же
+      // ключом пачки, второй раз записи не применятся.
+      if (store.persistent) {
+        try { store.flushSync(); } catch (e) {
+          console.error(`data-server: запись на диск: ${e.message || e}`);
+          return sendJson(res, 503, { error: "Сервер не смог записать данные на диск — касса повторит сама", code: "unavailable" });
+        }
+      }
+      sendJson(res, 200, { results });
     } catch (e) {
       // Касса такую пачку больше не повторит (кроме конфликта транзакции —
       // её она переделает сама): сохраняем, чтобы не потерять чеки.
       const code = e && e.code;
       if (g.onRejected && code !== "aborted" && code !== "unauthenticated") {
-        try { g.onRejected(auth, body.writes, e); } catch (_) { /* карантин — не повод ронять ответ */ }
+        try { g.onRejected(auth, body.writes, e, body.key); } catch (_) { /* карантин — не повод ронять ответ */ }
       }
       fail(res, e);
     }
   }
 
   // ---- подписки: POST /db/session — сессия; GET /db/listen?sid= — поток; POST /db/listen — добавить/убрать.
+
+  /** Сеансов у одного гостя не больше отведённого: лишний — самый старый
+   *  (сначала без потока) — закрывается, новый открывается. */
+  function makeRoom(auth) {
+    const max = auth ? Number(g.maxSessions(auth)) || 0 : 0;
+    if (!max) return;
+    const mine = [...sessions.values()].filter((x) => uidOf(x.auth) === auth.uid)
+      .sort((a, b) => (a.res ? 1 : 0) - (b.res ? 1 : 0) || a.lastSeen - b.lastSeen);
+    for (const old of mine.slice(0, Math.max(0, mine.length - max + 1))) {
+      sessions.delete(old.sid);
+      if (old.res) { try { old.res.end(); } catch (_) { /* уже закрыт */ } }
+    }
+  }
 
   async function handleSession(req, res) {
     const auth = await authOf(req);
@@ -382,8 +473,9 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     let s = sid && sessions.get(sid);
     if (s && uidOf(s.auth) !== uidOf(auth)) s = null;
     if (!s) {
-      if (sessions.size >= MAX_SESSIONS) throw new DataError("resource-exhausted", "Сервер перегружен — попробуйте через минуту", 503);
+      if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: "Сервер перегружен — попробуйте через минуту", code: "resource-exhausted" });
       if (g.newSession(req)) return sendJson(res, 429, { error: "Слишком много подключений с этого адреса — подождите несколько минут", code: "resource-exhausted" });
+      makeRoom(auth);
       sid = crypto.randomBytes(18).toString("hex");
       s = { sid, auth, subs: new Map(), res: null, lastSeen: now() };
       sessions.set(sid, s);
@@ -400,6 +492,7 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     }
     try {
       s.res.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (s.res.backlog() > MAX_STREAM_BACKLOG) { const slow = s.res; s.res = null; slow.end(); slow.kill(); }
     } catch (_) { s.res = null; }
   }
 
@@ -479,21 +572,24 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     const s = sessions.get(String(body.sid || ""));
     if (!s || uidOf(s.auth) !== uidOf(auth)) return sendJson(res, 404, { error: "Сессия не найдена", code: "not-found" });
     s.auth = auth;
+    if (throttled(res, auth, req)) return;
+    const done = timed(req, auth);
     for (const id of Array.isArray(body.remove) ? body.remove : []) s.subs.delete(String(id));
     const errors = [];
     // inline — первая выдача подписок сразу в ответе, а не через поток:
     // страница не ждёт, пока откроется поток (через VPN это лишний путь
     // туда-обратно), и данные доходят, даже если поток кто-то придерживает.
     const inline = body.inline === true;
+    const maxSubs = Number(g.maxSubs(auth)) || MAX_SUBS_PER_SESSION;
     const events = [];
-    for (const a of (Array.isArray(body.add) ? body.add : []).slice(0, 200)) {
+    for (const a of (Array.isArray(body.add) ? body.add : []).filter((x) => x && typeof x === "object").slice(0, 200)) {
       try {
-        if (s.subs.size >= MAX_SUBS_PER_SESSION && !s.subs.has(String(a.id))) throw new DataError("resource-exhausted", "Слишком много подписок", 429);
+        if (s.subs.size >= maxSubs && !s.subs.has(String(a.id))) throw new DataError("resource-exhausted", "Слишком много подписок", 429);
         const sub = { id: String(a.id), seen: new Map(), order: null, exists: undefined };
         if (a.doc) {
           if (!isDocPath(a.doc)) throw new DataError("invalid-argument", "Неверный путь документа", 400);
           sub.doc = a.doc;
-        } else sub.spec = secure.specFrom(a.query);
+        } else sub.spec = secure.specFor(auth, a.query);
         s.subs.set(sub.id, sub);
         // Выдано в ответе, пока потока нет, — при подключении потока не повторять.
         if (inline) sub.inline = !s.res;
@@ -503,6 +599,7 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
         errors.push({ id: a.id, error: e.message, code: e.code });
       }
     }
+    done();
     sendJson(res, 200, inline ? { ok: true, errors, events } : { ok: true, errors });
   }
 
@@ -527,7 +624,12 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
       ...(gz ? { "Content-Encoding": "gzip", Vary: "Accept-Encoding" } : {}),
     });
     if (gz) { gz.on("error", () => {}); gz.pipe(res); }
-    const out = gz ? { write: (t) => { gz.write(t); gz.flush(zlib.constants.Z_SYNC_FLUSH); }, end: () => gz.end() } : res;
+    const out = {
+      write: gz ? (t) => { gz.write(t); gz.flush(zlib.constants.Z_SYNC_FLUSH); } : (t) => res.write(t),
+      end: () => (gz || res).end(),
+      backlog: () => (gz ? gz.writableLength + gz.readableLength : 0) + res.writableLength,
+      kill: () => { try { res.destroy(); } catch (_) { /* уже закрыт */ } },
+    };
     out.write(`: ok\n\n`);
     s.res = out;
     s.lastSeen = now();
@@ -553,9 +655,11 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     const cols = new Set(paths.map((p) => p.slice(0, p.lastIndexOf("/"))));
     const groups = new Set([...cols].map((c) => c.slice(c.lastIndexOf("/") + 1)));
     const pathSet = new Set(paths);
-    // Права зависят от других документов (участники, смены) — их правка
-    // пересчитывает и подписки, где они могли что-то открыть или закрыть.
-    const rulesDoc = paths.some((p) => /^(tenantMembers|chainMembers|superAdmins)\//.test(p));
+    // Права человека зависят от его записи участника (<заведение>_<вход>) —
+    // её правка пересчитывает все его подписки: могли что-то открыть или
+    // закрыть. Чужие записи участников правил для него не меняют.
+    const members = paths.filter((p) => /^(tenantMembers|chainMembers|superAdmins)\//.test(p));
+    const rulesFor = (uid) => !!uid && members.some((p) => p.endsWith(`_${uid}`) || p.endsWith(`/${uid}`));
     // Подходит ли изменённый документ запросу — один раз на запрос, а не на каждую кассу.
     const fits = new Map();
     const touches = (sub) => {
@@ -566,8 +670,9 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     };
     for (const s of sessions.values()) {
       if (!s.res) continue;
+      const mine = members.length > 0 && rulesFor(uidOf(s.auth));
       for (const sub of [...s.subs.values()]) {
-        if (rulesDoc) { pump(s, sub); continue; }
+        if (mine) { pump(s, sub); continue; }
         if (sub.doc) { if (pathSet.has(sub.doc)) pump(s, sub); continue; }
         const colHit = sub.spec.group ? groups.has(sub.spec.col) : cols.has(sub.spec.col);
         if (!colHit) continue;

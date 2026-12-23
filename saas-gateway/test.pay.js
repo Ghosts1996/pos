@@ -61,13 +61,97 @@ test("Робокасса: подпись Пароль №1 с Shp_t, тесто�
   const u = new URL(r.url);
   assert.equal(u.origin + u.pathname, "https://auth.robokassa.ru/Merchant/Index.aspx");
   const inv = u.searchParams.get("InvId");
-  assert.equal(inv, "700000001");
+  assert.equal(inv, "1000000001");
   assert.equal(u.searchParams.get("OutSum"), "500.00");
   assert.equal(u.searchParams.get("IsTest"), "1");
   assert.equal(u.searchParams.get("Shp_t"), "t1");
   const expected = crypto.createHash("md5").update(`shop:500.00:${inv}:p1:Shp_t=t1`).digest("hex");
   assert.equal(u.searchParams.get("SignatureValue"), expected);
-  assert.equal(store.get("tenants/t1/meta/onlinePayCounter").robokassaInvId, 700000001);
+  assert.equal(store.get("meta/guestPayCounter").robokassaInvId, 1000000001);
+  // Точки сети часто работают с одним магазином Робокассы: номера счетов у
+  // разных заведений не повторяются — чужая оплата не закроет наш счёт.
+  const other = await pay.createPayment(c, { tenantId: "t2", amount: 700, orderId: "g4", description: "Счёт" });
+  assert.equal(new URL(other.url).searchParams.get("InvId"), "1000000002");
+});
+
+test("Робокасса: чужая сумма или чужое заведение по тому же номеру — не наша оплата", async () => {
+  const paidXml = (extra) => `<r><Result><Code>0</Code></Result><State><Code>100</Code></State>${extra}</r>`;
+  const c = { provider: "robokassa", login: "shop", password: "p1", password2: "p2", hash: "md5" };
+  const cases = [
+    ["", "paid"],
+    ["<Info><IncSum>500.00</IncSum><OutSum>485.00</OutSum></Info>", "paid"],
+    ["<Info><IncSum>1.00</IncSum><OutSum>1.00</OutSum></Info>", "pending"],
+    ["<Info><OutSum>500,00</OutSum></Info><UserField><Field><Name>Shp_t</Name><Value>t1</Value></Field></UserField>", "paid"],
+    ["<Info><OutSum>500.00</OutSum></Info><UserField><Field><Name>Shp_t</Name><Value>t2</Value></Field></UserField>", "pending"],
+  ];
+  const warn = console.warn; console.warn = () => {};
+  for (const [extra, want] of cases) {
+    const { pay } = makePay(() => ({ status: 200, text: paidXml(extra) }));
+    assert.equal(await pay.bankStatus(c, "1000000009", { amount: 500, tenantId: "t1" }), want, extra);
+  }
+  console.warn = warn;
+});
+
+test("отказ банка — не конец: другая карта на той же странице, оплата после срока", async () => {
+  let bank = { orderStatus: 6 };
+  const { pay, store } = makePay((url) => ({ status: 200, text: JSON.stringify(/register\.do/.test(url) ? { orderId: "o-1", formUrl: "https://pay.example/o-1" } : bank) }));
+  const integ = { onlinePayProvider: "alfa", onlinePayLogin: "shop-api", onlinePayPassword: "pw" };
+  store.set("tenants/t1/settings/integrations", { ...integ, onlinePayVerified: gp.credsPrint(gp.onlinePaySettings(integ)) });
+  store.set("tenants/t1/sessions/s1", { status: "active", orderItems: [] });
+  const put = (min) => {
+    const createdAt = admin.firestore.Timestamp.fromMillis(Date.now() - min * 60000);
+    store.set("tenants/t1/guestPayments/p1", { provider: "alfa", providerId: "o-1", sessionId: "s1", clientUid: "guest1", amount: 100, status: "pending", createdAt });
+    store.set("pendingGuestPayments/t1__p1", { tenantId: "t1", paymentId: "p1", createdAt });
+  };
+  put(2);
+  const res = {};
+  await pay.handleStatus({ body: { tenantId: "t1", paymentId: "p1" } }, res);
+  assert.equal(res.body.status, "failed", "гостю — отказ сразу");
+  assert.ok(store.has("pendingGuestPayments/t1__p1"), "но банк спрашиваем дальше");
+  bank = { orderStatus: 2 };
+  await pay.sweep();
+  assert.equal(store.get("tenants/t1/guestPayments/p1").status, "paid");
+  assert.equal(store.get("tenants/t1/sessions/s1").guestPaidTotal, 100);
+  assert.ok(!store.has("pendingGuestPayments/t1__p1"));
+  await pay.markPaid("t1", "p1");
+  assert.equal(store.get("tenants/t1/sessions/s1").guestPaidTotal, 100, "второй раз не зачли");
+  // Отказ и срок вышел — больше не спрашиваем.
+  bank = { orderStatus: 6 };
+  put(41);
+  await pay.sweep();
+  assert.ok(!store.has("pendingGuestPayments/t1__p1"));
+  assert.equal(store.get("tenants/t1/guestPayments/p1").status, "failed");
+  // Деньги пришли по истёкшей ссылке (уведомление банка) — в счёт, а не в никуда.
+  store.set("tenants/t1/guestPayments/p1", { ...store.get("tenants/t1/guestPayments/p1"), status: "expired" });
+  await pay.markPaid("t1", "p1");
+  assert.equal(store.get("tenants/t1/sessions/s1").guestPaidTotal, 200);
+});
+
+test("гость дозаказал: прежняя ссылка гаснет, а оплаченная — засчитывается", async () => {
+  let bank = { orderStatus: 0 };
+  let k = 0;
+  const { pay, store, calls } = makePay((url) => ({ status: 200, text: JSON.stringify(/register\.do/.test(url) ? { orderId: `o-${++k}`, formUrl: `https://pay.example/o-${k}` } : bank) }));
+  const integ = { onlinePayProvider: "sber", onlinePayLogin: "shop-api", onlinePayPassword: "pw" };
+  store.set("tenants/t1/settings/integrations", { ...integ, onlinePayVerified: gp.credsPrint(gp.onlinePaySettings(integ)) });
+  store.set("tenants/t1/meta/venueProfile", { guestSbpPay: true, sellerName: "ООО «Тест»", sellerInn: "7707083893", sellerOgrn: "1027700132195", sellerAddress: "Москва, ул. Тестовая, 1" });
+  store.set("tenants/t1/sessionClaims/s1", { uid: "guest1" });
+  const bill = (n) => store.set("tenants/t1/sessions/s1", { ...(store.get("tenants/t1/sessions/s1") || {}), status: "active", orderItems: [{ name: "Чай", price: 100, qty: n }] });
+  const start = async () => { const res = {}; await pay.handleStart({ body: { tenantId: "t1", sessionId: "s1" } }, res); return res.body; };
+  bill(3);
+  const a = await start();
+  assert.equal(a.amount, 300);
+  assert.equal((await start()).paymentId, a.paymentId, "та же сумма — та же ссылка");
+  bill(5);
+  const b = await start();
+  assert.equal(b.amount, 500);
+  assert.ok(calls.some((x) => /decline\.do$/.test(x.url)), "прежнюю ссылку погасили в банке");
+  assert.equal(store.get(`tenants/t1/guestPayments/${a.paymentId}`).status, "replaced");
+  // Вторая ссылка успела оплатиться, гость снова дозаказал — платит только разницу.
+  bank = { orderStatus: 2 };
+  bill(6);
+  const c = await start();
+  assert.equal(c.amount, 100);
+  assert.equal(store.get("tenants/t1/sessions/s1").guestPaidTotal, 500);
 });
 
 test("Сбер и Альфа: register.do в копейках, боевой и тестовый контуры", async () => {

@@ -36,6 +36,6 @@ assert.equal(fs.readFileSync(out, "utf8"), "code=AB12cd34\n");
 const bad = require("child_process").spawnSync(process.execPath, [path.join(__dirname, "..", ".github/scripts/invite-decode.js")],
   { env: { ...process.env, INVITE_IN: "a b;rm", INVITE_KEY: secret }, encoding: "utf8" });
 assert.equal(bad.status, 1, "мусор вместо кода — сборка останавливается");
-fs.rmSync(dir, { recursive: true, force: true });
+require("./tools/rm-tmp")(dir);
 console.log("build-invite: ok");
 process.exit(0);

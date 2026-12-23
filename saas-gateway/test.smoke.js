@@ -481,7 +481,7 @@ async function main() {
     fs.writeFileSync(process.env.SHIELD_STATUS_FILE, JSON.stringify({ fail2ban: "off", autoUpdates: "off", sshPassword: "on", exposed: ["6379"] }));
     lines = server.securityDigestLines().join("\n");
     check("защита: сводка предупреждает", ["fail2ban не работает", "не включены", "SSH включён", "открыты порты баз: 6379"].every((x) => lines.includes(x)));
-    fs.rmSync(dir, { recursive: true, force: true });
+    require("./tools/rm-tmp")(dir);
   }
 
   // «Проверить Робокассу»: подставная Робокасса — ответы на подпись.

@@ -60,8 +60,10 @@ async function piiPost(body) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
-  if (!resp.ok) throw new Error('pii ' + resp.status);
-  return resp.json().catch(() => ({}));
+  const j = await resp.json().catch(() => ({}));
+  // text — понятная причина от сервера (долг, открытый счёт, «слишком часто»).
+  if (!resp.ok) throw Object.assign(new Error('pii ' + resp.status), { text: resp.status < 500 && j.error ? String(j.error) : '' });
+  return j;
 }
 
 // ---------- ВХОД ГОСТЯ НЕ ТЕРЯЕТСЯ ----------
@@ -4812,8 +4814,8 @@ async function deleteMyData() {
     state.restoreTried = true;
     await signOut(state.auth);
     toast('Ваши данные удалены');
-  } catch (_) {
-    toast('Не удалось удалить данные: проверьте интернет и попробуйте снова');
+  } catch (e) {
+    toast((e && e.text) || 'Не удалось удалить данные: проверьте интернет и попробуйте снова');
     if (btn) btn.disabled = false;
   }
 }

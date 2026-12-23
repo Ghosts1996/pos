@@ -236,7 +236,7 @@ async function main() {
   fs.rmSync(path.join(__dirname, "branding-uploads", "tenA"), { recursive: true, force: true });
 
   console.log(`idor: ${passed} passed, ${failed} failed`);
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
   process.exit(failed ? 1 : 0);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

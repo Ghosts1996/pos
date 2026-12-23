@@ -126,7 +126,7 @@ check("maskEmail", maskEmail("owner@mail.ru") === "ow***@mail.ru" && maskEmail("
   check("подбор почты: замок кончается сам", s.emailLocked("owner@mail.ru") === 0);
   s.stop();
   s2.stop();
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
 }
 
 // ---- выкачка данных
@@ -157,6 +157,37 @@ check("maskEmail", maskEmail("owner@mail.ru") === "ow***@mail.ru" && maskEmail("
   for (let i = 0; i < 4; i++) s.ban(`198.51.100.${150 + i}`, "scan");
   check("всплеск: тревога «сервер отбивает атаку» — одна", alerts.filter((a) => a.includes("отбивает атаку")).length === 1);
   s.sweep();
+  s.stop();
+}
+
+// ---- свой вход с закрытого или перегруженного адреса (касса на Wi-Fi зала)
+{
+  const people = { till: { uid: "till", staff: true }, guest: { uid: "guest", staff: false } };
+  const s = make({
+    limits: { perMinute: 5, floodPerMinute: 50, perStaffMinute: 8, perGuestMinute: 3, refreshPerMinute: 4 },
+    trusted: (r) => people[r.who] || null,
+  });
+  const ip = "198.51.100.200";
+  const as = (who, url = "/db/query") => s.gate({ ...req(ip, url), who }, url);
+  for (let i = 0; i < 6; i++) as("", "/plans");
+  check("перегруженный адрес: без входа — 429", as("").status === 429);
+  check("перегруженный адрес: касса работает", as("till") === null);
+  check("перегруженный адрес: гость со входом тоже", as("guest") === null);
+  as("guest"); as("guest");
+  check("один гость — свой потолок", as("guest").status === 429);
+  check("касса из-за гостя не страдает", as("till") === null);
+  s.ban(ip, "scan");
+  check("закрытый адрес: запись кассы проходит", as("till", "/db/commit") === null);
+  const late = as("", "/db/commit");
+  check("закрытый адрес: запись без входа — «временно недоступно», а не отказ навсегда", late.status === 503 && late.code === "unavailable");
+  check("закрытый адрес: остальное — 429 с пояснением", as("", "/db/query").status === 429);
+  check("закрытый адрес: продление входа — можно, но не без счёта",
+    [1, 2, 3, 4].every(() => as("", "/auth/refresh") === null) && as("", "/auth/refresh").status === 429);
+  check("закрытый адрес: вход по паролю — нельзя", as("", "/auth/login").status === 429);
+  for (let i = 0; i < 10; i++) as("till");
+  check("касса шлёт слишком много — притормаживается", as("till", "/db/commit").status === 503);
+  t += 61 * 1000;
+  check("новая минута — касса снова работает", as("till", "/db/commit") === null);
   s.stop();
 }
 

@@ -52,6 +52,21 @@ test("бонус: пробный +30 дней, оплаченный +30 бесп
   assert.deepEqual(p, { referralCreditDays: 60 });
 });
 
+test("одна оплата — один срок: уведомление пришло дважды разом и ещё раз после перезапуска", async () => {
+  await set("tenants/D", { status: "active", ownerUserId: "uD", name: "Кафе Д" });
+  await set("subscriptions/D", { tenantId: "D", status: "active", planId: "start", currentPeriodEnd: T(now + 5 * DAY) });
+  await Promise.all([1, 2, 3].map(() => pay("D", { eventId: "same-pay" })));
+  const end = ms((await get("subscriptions/D")).currentPeriodEnd);
+  assert.ok(end > now + 30 * DAY && end < now + 40 * DAY, `срок продлён не один раз: ${(end - now) / DAY} дней`);
+  // Сервер упал, не дойдя до отметки «обработано».
+  await doc("billingEvents/same-pay").set({ applied: false }, { merge: true });
+  await pay("D", { eventId: "same-pay" });
+  assert.equal(ms((await get("subscriptions/D")).currentPeriodEnd), end);
+  assert.equal((await get("billingEvents/same-pay")).applied, true);
+  await pay("D");
+  assert.ok(ms((await get("subscriptions/D")).currentPeriodEnd) > end + 25 * DAY, "новая оплата — новый срок");
+});
+
 test("приглашение → первая оплата → +30 дней пригласившему; повторная оплата — ничего", async () => {
   await set("tenants/A", { status: "active", ownerUserId: "uA", name: "Кафе А" });
   await set("tenantMembers/A_uA", { tenantId: "A", userId: "uA", role: "owner", status: "active" });

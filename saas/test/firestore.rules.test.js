@@ -2050,6 +2050,117 @@ describe("Отзыв гостя: оценка 1–5 и без подложенн
   });
 });
 
+describe("Гость: служебные указатели, отметки и брони — без перебора и подделки", () => {
+  const T = "tenants/tenantA";
+  const at = (h) => Timestamp.fromMillis(Date.now() + h * 3600 * 1000);
+
+  it("указатели — по одному документу; списком их видит только персонал", async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `${T}/phoneIndex/79990000001`), { uid: "guestA" });
+      await setDoc(doc(db, `${T}/referralCodes/KLB-AAAA`), { uid: "guestA" });
+      await setDoc(doc(db, `${T}/sessionClaims/sess1`), { uid: "guestA", tableId: "table1" });
+    });
+    const g = ctxFor("guestA");
+    const staff = ctxFor("ownerA");
+    for (const [col, id] of [["phoneIndex", "79990000001"], ["referralCodes", "KLB-AAAA"], ["sessionClaims", "sess1"]]) {
+      await assertSucceeds(getDoc(doc(g, `${T}/${col}/${id}`)));
+      await assertFails(getDocs(collection(g, `${T}/${col}`)));
+      await assertFails(getDocs(query(collection(g, `${T}/${col}`), where("uid", "==", "guestA"))));
+      await assertSucceeds(getDocs(collection(staff, `${T}/${col}`)));
+    }
+  });
+
+  it("то же у сети", async () => {
+    await seedChain();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "chains/chainX/phoneIndex/79990000001"), { uid: "chainGuest" });
+      await setDoc(doc(ctx.firestore(), "chains/chainX/referralCodes/KLB-AAAA"), { uid: "chainGuest" });
+    });
+    for (const [col, id] of [["phoneIndex", "79990000001"], ["referralCodes", "KLB-AAAA"]]) {
+      await assertSucceeds(getDoc(doc(ctxFor("chainGuest"), `chains/chainX/${col}/${id}`)));
+      await assertFails(getDocs(collection(ctxFor("chainGuest"), `chains/chainX/${col}`)));
+      await assertSucceeds(getDocs(collection(ctxFor("empX1"), `chains/chainX/${col}`)));
+    }
+  });
+
+  it("подпись чека гостем — короткий текст", async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `${T}/sessionClaims/sess1`), { uid: "guestA", tableId: "table1" });
+      await updateDoc(doc(ctx.firestore(), `${T}/clients/guestA`), { activeSessionId: "sess1" });
+    });
+    const ref = doc(ctxFor("guestA"), `${T}/sessions/sess1`);
+    await assertSucceeds(updateDoc(ref, { guestTag: "Анна, у окна" }));
+    await assertSucceeds(updateDoc(ref, { guestTag: "" }));
+    for (const v of ["я".repeat(81), 5, { a: 1 }, ["x"]]) await assertFails(updateDoc(ref, { guestTag: v }));
+  });
+
+  it("отметки «подарок уже выдан» и чужое приглашение гость себе не ставит", async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await updateDoc(doc(db, `${T}/clients/guestA`), { referralRewarded: true, referredBy: "friend1", birthdayGreetedYear: 2026, visits: 3, bonusAccruedFor: "s1" });
+      await setDoc(doc(db, `${T}/clients/guestNew`), { name: "", visits: 0 });
+      await setDoc(doc(db, `${T}/clients/guestOld`), { name: "", visits: 2 });
+    });
+    const a = doc(ctxFor("guestA"), `${T}/clients/guestA`);
+    await assertFails(updateDoc(a, { referralRewarded: false }));
+    await assertFails(updateDoc(a, { birthdayGreetedYear: 2020 }));
+    await assertFails(updateDoc(a, { bonusAccruedFor: "" }));
+    await assertFails(updateDoc(a, { referredBy: "friend2" }));
+    await assertFails(updateDoc(a, { referralsCount: 50 }));
+    await assertSucceeds(updateDoc(a, { birthdayDay: 5, birthdayMonth: 6, referralCode: "KLB-GUES" }));
+    // Новый гость вводит код друга один раз и до первого визита; сам себя не приглашает.
+    const n = doc(ctxFor("guestNew"), `${T}/clients/guestNew`);
+    await assertFails(updateDoc(n, { referredBy: "guestNew" }));
+    await assertSucceeds(setDoc(n, { referredBy: "friend1", referralCodeUsed: "KLB-FRIE" }, { merge: true }));
+    await assertFails(updateDoc(n, { referredBy: "friend2" }));
+    await assertFails(updateDoc(doc(ctxFor("guestOld"), `${T}/clients/guestOld`), { referredBy: "friend1" }));
+    await assertFails(setDoc(doc(ctxFor("guestZ"), `${T}/clients/guestZ`), { name: "", referralRewarded: true }));
+    await assertFails(setDoc(doc(ctxFor("guestZ"), `${T}/clients/guestZ`), { name: "", referredBy: "friend1" }));
+    await assertSucceeds(setDoc(doc(ctxFor("guestZ"), `${T}/clients/guestZ`), { name: "", bonusBalance: 0, visits: 0, totalSpent: 0 }));
+  });
+
+  it("бронь: дата, длительность, число гостей и тексты — в разумных рамках", async () => {
+    await seedTwoTenants();
+    const g = ctxFor("guestA");
+    const r = (over = {}) => ({
+      clientUid: "guestA", status: "new", tableId: "table1", tableName: "Стол A1", sessionId: "", preOrder: [], phone: "79991234567",
+      startTime: at(5), durationMinutes: 120, guestsCount: 4, comment: "У окна", ...over,
+    });
+    let n = 0;
+    const put = (over) => setDoc(doc(g, `${T}/reservations/b${++n}`), r(over));
+    await assertSucceeds(put());
+    await assertSucceeds(put({ startTime: at(24 * 90), durationMinutes: 720, guestsCount: 60 }));
+    for (const bad of [
+      { startTime: at(-48) }, { startTime: at(24 * 800) }, { startTime: "завтра" },
+      { durationMinutes: 9e15 }, { durationMinutes: 0 }, { durationMinutes: "час" },
+      { guestsCount: -1 }, { guestsCount: 100000 }, { comment: "я".repeat(2001) }, { tableName: { a: 1 } },
+      { handledBy: "staff:1" }, { confirmedAt: at(0) },
+    ]) await assertFails(put(bad));
+  });
+
+  it("занятое время стола — только к своей брони и не дольше суток", async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `${T}/reservations/mine`), { clientUid: "guestA", status: "new", tableId: "table1" });
+      await setDoc(doc(ctx.firestore(), `${T}/reservations/alien`), { clientUid: "other", status: "new", tableId: "table1" });
+    });
+    const g = ctxFor("guestA");
+    const slot = (over = {}) => ({ clientUid: "guestA", tableId: "table1", startTime: at(5), endTime: at(7), active: true, ...over });
+    await assertFails(setDoc(doc(g, `${T}/reservationSlots/nothing`), slot()));
+    await assertFails(setDoc(doc(g, `${T}/reservationSlots/alien`), slot()));
+    await assertFails(setDoc(doc(g, `${T}/reservationSlots/mine`), slot({ endTime: at(400) })));
+    await assertFails(setDoc(doc(g, `${T}/reservationSlots/mine`), slot({ endTime: at(1) })));
+    await assertSucceeds(setDoc(doc(g, `${T}/reservationSlots/mine`), slot()));
+    await assertSucceeds(setDoc(doc(g, `${T}/reservationSlots/mine`), { active: false }, { merge: true }));
+    await assertFails(updateDoc(doc(g, `${T}/reservationSlots/mine`), { endTime: at(400) }));
+    await assertSucceeds(setDoc(doc(ctxFor("ownerA"), `${T}/reservationSlots/pos1`), slot({ clientUid: "" })));
+  });
+});
+
 describe("Секрет стола в QR: чужой чек удалённо не занять", () => {
   beforeEach(async () => {
     await seedTwoTenants();

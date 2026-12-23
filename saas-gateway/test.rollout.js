@@ -60,6 +60,6 @@ const T = (ms) => admin.firestore.Timestamp.fromMillis(ms);
   n++;
 
   console.log(`rollout: ${n} из 3 проверок`);
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

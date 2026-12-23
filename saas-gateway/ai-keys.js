@@ -113,17 +113,48 @@ function upstreamAgent() {
 
 /** fetch к провайдеру ИИ: напрямую или через прокси платформы. Переадресации
  *  не выполняются (адрес провайдера проверен заранее — защита от SSRF). */
+// Ответ провайдера читаем не больше этого: свой адрес ИИ задаёт заведение, и
+// бесконечный ответ не должен съесть память сервера.
+const MAX_ANSWER_BYTES = 12 * 1024 * 1024;
+const tooLong = () => new Error("ответ провайдера слишком большой");
+
+/** Тело ответа fetch текстом, не больше max байт. */
+async function textCapped(res, max = MAX_ANSWER_BYTES) {
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const t = await res.text();
+    if (Buffer.byteLength(t) > max) throw tooLong();
+    return t;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) { reader.cancel().catch(() => {}); throw tooLong(); }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function aiFetch(url, { method = "GET", headers = {}, body, timeoutMs = 60000, fetchImpl } = {}) {
   const agent = fetchImpl ? null : upstreamAgent();
   if (!agent) {
     const res = await (fetchImpl || fetch)(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
-    const text = await res.text();
+    const text = await textCapped(res);
     return { status: res.status, ok: res.ok, text, contentType: res.headers.get("content-type") || "" };
   }
   return new Promise((resolve, reject) => {
     const req = https.request(url, { method, headers, agent, timeout: timeoutMs }, (res) => {
       const chunks = [];
-      res.on("data", (c) => chunks.push(c));
+      let size = 0;
+      res.on("data", (c) => {
+        size += c.length;
+        if (size > MAX_ANSWER_BYTES) { req.destroy(tooLong()); return; }
+        chunks.push(c);
+      });
+      res.on("error", reject);
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString("utf8");
         resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, text, contentType: res.headers["content-type"] || "" });
@@ -237,4 +268,4 @@ async function probeKey({ apiKey, baseUrl = "" }, opts = {}) {
   return { ok: true, ...base };
 }
 
-module.exports = { KNOWN, candidatesFor, pickModels, replacementModel, aiFetch, listModels, probeKey, humanReason, NOT_CHAT };
+module.exports = { textCapped, KNOWN, candidatesFor, pickModels, replacementModel, aiFetch, listModels, probeKey, humanReason, NOT_CHAT };

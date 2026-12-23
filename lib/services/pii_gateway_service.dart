@@ -166,6 +166,8 @@ extension PiiGuestDeletion on PiiGatewayService {
         final err = (jsonDecode(resp.body) as Map<String, dynamic>)['error'];
         if (err is String) detail = ': $err';
       } catch (_) {}
+      // Отказ по делу (долг, депозит, открытый счёт) — словами сервера.
+      if (resp.statusCode == 409 && detail.length > 2) throw PiiGatewayException(detail.substring(2));
       throw PiiGatewayException('Сервер не удалил данные (${resp.statusCode}$detail) — попробуйте ещё раз.');
     }
   }

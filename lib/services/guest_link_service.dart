@@ -22,6 +22,7 @@ import 'people_directory.dart';
 import 'signals/signal_hub.dart';
 import '../data/app_db.dart';
 import '../build_info.dart';
+import '../utils/parse.dart';
 
 /// Мост между кассой и приложением гостя:
 /// профиль гостя, привязка к живому чеку, вызовы персонала, заказы из-за
@@ -561,7 +562,7 @@ class GuestLinkService {
       if (name.isNotEmpty) {
         final sessionRef = AppScope.col('sessions').doc(sessionId);
         final s = await sessionRef.get();
-        if (((s.data()?['guestTag'] as String?) ?? '').isEmpty) {
+        if (asText(s.data()?['guestTag']).isEmpty) {
           await sessionRef.update({'guestTag': name});
         }
       }

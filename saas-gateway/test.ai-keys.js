@@ -99,6 +99,17 @@ test("выбор моделей: новее, без даты, живой псе�
   assert.strictEqual(keys.replacementModel("gemini-1.5-pro", ["gemini-2.5-flash", "gemini-2.5-pro"], "heavy"), "gemini-2.5-pro");
 });
 
+test("бесконечный ответ «провайдера» не съедает память: читаем до предела и бросаем", async () => {
+  let sent = 0;
+  const endless = async () => new Response(new ReadableStream({
+    pull(c) { sent += 1048576; c.enqueue(new Uint8Array(1048576)); },
+  }), { status: 200 });
+  await assert.rejects(keys.aiFetch("https://ai.example/v1/models", { fetchImpl: endless }), /слишком большой/);
+  assert.ok(sent < 20 * 1048576, `прочитано ${sent}`);
+  const ok = await keys.aiFetch("https://ai.example/v1/models", { fetchImpl: async () => new Response('{"a":"я"}', { status: 200, headers: { "content-type": "application/json" } }) });
+  assert.deepStrictEqual([ok.status, ok.text], [200, '{"a":"я"}']);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try {
