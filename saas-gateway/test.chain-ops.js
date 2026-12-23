@@ -56,6 +56,10 @@ const T = (t) => store.collection("tenants").doc(t);
   // Перемещение: минус у отправителя, плюс у получателя, средняя цена.
   const bad = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: -3 }] });
   assert.equal(bad.code, 400);
+  for (const q of ["Infinity", "1e400", "NaN"]) {
+    const r = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: q }] });
+    assert.equal(r.code, 400, `количество ${q} не принимается`);
+  }
   assert.equal((await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "x", lines: [{ itemId: "milk", qty: 1 }] })).code, 403);
   const tr = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: 5 }], note: "на выходные" });
   assert.equal(tr.code, 200, JSON.stringify(tr.body));

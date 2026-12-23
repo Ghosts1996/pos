@@ -591,7 +591,7 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
     const settings = (await tenantRef(body.tenantId).collection("settings").doc("delivery").get()).data() || {};
     const s = pricing.normalizeSettings(settings);
     const way = s.byKm.on ? await distanceTo(settings, geo) : null;
-    const q = pricing.quote(settings, Math.max(0, Number(body.itemsTotal) || 0), String(body.zoneId || ""), { distM: way ? way.m : null, point: geo });
+    const q = pricing.quote(settings, Math.min(1e7, Math.max(0, Number.isFinite(Number(body.itemsTotal)) ? Number(body.itemsTotal) : 0)), String(body.zoneId || ""), { distM: way ? way.m : null, point: geo });
     sendJson(res, 200, {
       ok: q.ok, fee: q.fee ?? null, km: q.km ?? null, byKm: !!way, exact: !!(way && way.exact),
       etaMin: q.etaMin ?? null, toFree: q.toFree || 0, short: q.short || 0, tooFar: q.tooFar === true,
