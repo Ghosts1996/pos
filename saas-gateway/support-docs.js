@@ -66,10 +66,13 @@ const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").rep
 const FONT = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:eastAsia="Times New Roman"/>';
 
 function run(text, { b = false, size = 24 } = {}) {
-  return String(text).split("\n").map((line, i) => `<w:r><w:rPr>${FONT}${b ? "<w:b/>" : ""}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr>${i ? "<w:br/>" : ""}<w:t xml:space="preserve">${xmlEsc(line)}</w:t></w:r>`).join("");
+  return String(text).split("\n").map((line, i) => `<w:r><w:rPr>${FONT}${b ? "<w:b/>" : ""}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:lang w:val="ru-RU"/></w:rPr>${i ? "<w:br/>" : ""}<w:t xml:space="preserve">${xmlEsc(line)}</w:t></w:r>`).join("");
 }
 function para(text, { align = "both", b = false, size = 24, after = 120, indent = true, keepNext = false, pageBreak = false } = {}) {
-  return `<w:p><w:pPr>${keepNext ? "<w:keepNext/>" : ""}${pageBreak ? "<w:pageBreakBefore/>" : ""}<w:widowControl/><w:jc w:val="${align}"/><w:spacing w:after="${after}" w:line="276" w:lineRule="auto"/>${indent && align === "both" ? '<w:ind w:firstLine="567"/>' : ""}</w:pPr>${run(text, { b, size })}</w:p>`;
+  // Короткий абзац не рвётся между страницами (keepLines), длинный — без
+  // «висячих» строк (widowControl).
+  const keepLines = String(text).length <= 700;
+  return `<w:p><w:pPr>${keepNext ? "<w:keepNext/>" : ""}${keepLines ? "<w:keepLines/>" : ""}${pageBreak ? "<w:pageBreakBefore/>" : ""}<w:widowControl/><w:jc w:val="${align}"/><w:spacing w:after="${after}" w:line="276" w:lineRule="auto"/>${indent && align === "both" ? '<w:ind w:firstLine="567"/>' : ""}</w:pPr>${run(text, { b, size })}</w:p>`;
 }
 /** Строка «слева … справа» (город и дата) без пробелов-распорок: таблица без
  *  рамок на всю ширину — на любом экране и в любом редакторе не разъезжается. */
@@ -82,7 +85,9 @@ function table(rows, widths) {
   const total = widths.reduce((a, b) => a + b, 0);
   const border = ["top", "left", "bottom", "right", "insideH", "insideV"].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="000000"/>`).join("");
   const grid = widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("");
-  const tr = rows.map((r, ri) => `<w:tr>${r.map((cell, ci) => `<w:tc><w:tcPr><w:tcW w:w="${widths[ci]}" w:type="dxa"/></w:tcPr>${para(cell || " ", { align: ri === 0 ? "center" : "left", b: ri === 0, size: 22, after: 60, indent: false })}</w:tc>`).join("")}</w:tr>`).join("");
+  // Строка таблицы (реквизиты, подписи) не разрывается между страницами,
+  // а таблица реквизитов не отрывается от своего заголовка.
+  const tr = rows.map((r, ri) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((cell, ci) => `<w:tc><w:tcPr><w:tcW w:w="${widths[ci]}" w:type="dxa"/></w:tcPr>${para(cell || " ", { align: ri === 0 ? "center" : "left", b: ri === 0, size: 22, after: 60, indent: false, keepNext: ri < rows.length - 1 })}</w:tc>`).join("")}</w:tr>`).join("");
   return `<w:tbl><w:tblPr><w:tblW w:w="${total}" w:type="dxa"/><w:tblBorders>${border}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${grid}</w:tblGrid>${tr}</w:tbl>`;
 }
 
@@ -104,9 +109,12 @@ function docx(blocks) {
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="850" w:bottom="1134" w:left="1701" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>`;
   return zip([
-    { name: "[Content_Types].xml", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
+    { name: "[Content_Types].xml", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>' },
     { name: "_rels/.rels", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>' },
     { name: "word/document.xml", data: document },
+    { name: "word/_rels/document.xml.rels", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>' },
+    // Автоперенос слов: по ширине без растянутых пробелов между словами.
+    { name: "word/settings.xml", data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:autoHyphenation/><w:consecutiveHyphenLimit w:val="2"/><w:hyphenationZone w:val="357"/><w:defaultTabStop w:val="708"/><w:characterSpacingControl w:val="doNotCompress"/><w:themeFontLang w:val="ru-RU"/></w:settings>' },
   ]);
 }
 

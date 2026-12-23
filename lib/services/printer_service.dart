@@ -52,6 +52,14 @@ class ReceiptData {
   final String paymentMethod; // "Наличные" / "Карта"
   final String footerNote;
 
+  /// Реквизиты продавца (SaaS): «ООО «Ромашка»», «ИНН …», «Место расчётов:
+  /// адрес» — ст. 9 закона «О защите прав потребителей».
+  final List<String> sellerLines;
+
+  /// Данные чека, пробитого онлайн-кассой (SaaS): ФН, ФД, ФП — печатаются
+  /// с QR-кодом для проверки чека в приложении ФНС. null — чек не пробит.
+  final ReceiptFiscal? fiscal;
+
   const ReceiptData({
     required this.venueName,
     this.title = '',
@@ -62,7 +70,26 @@ class ReceiptData {
     required this.total,
     required this.paymentMethod,
     this.footerNote = 'Спасибо, ждём снова!',
+    this.sellerLines = const [],
+    this.fiscal,
   });
+}
+
+/// Фискальные данные чека для печатной копии.
+class ReceiptFiscal {
+  final String fn;
+  final String fd;
+  final String fp;
+  const ReceiptFiscal({required this.fn, required this.fd, required this.fp});
+
+  bool get complete => fn.isNotEmpty && fd.isNotEmpty && fp.isNotEmpty;
+
+  /// Строка QR-кода чека по формату ФНС: t=ГГГГММДДTЧЧММ&s=сумма&fn&i&fp&n=1 (приход).
+  String qr(DateTime at, double total) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    final t = '${at.year}${two(at.month)}${two(at.day)}T${two(at.hour)}${two(at.minute)}';
+    return 't=$t&s=${total.toStringAsFixed(2)}&fn=$fn&i=$fd&fp=$fp&n=1';
+  }
 }
 
 abstract class ReceiptPrinter {
@@ -115,7 +142,8 @@ Future<List<int>> buildReportBytes(ReportPrint r, {PaperSize? paper}) async {
   final (g, codeTable) = escPosGenerator(profile, paper: paper);
   final bytes = <int>[...codeTable];
   bytes.addAll(g.text(r.title,
-      styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
+      styles:
+          const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
   for (final line in r.subtitle) {
     bytes.addAll(g.text(line, styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
   }
@@ -192,14 +220,16 @@ Future<List<int>> buildPrecheckBytes(PrecheckData d, {PaperSize? paper}) async {
   String two(int v) => v.toString().padLeft(2, '0');
   if (d.venueName.isNotEmpty) {
     bytes.addAll(g.text(d.venueName,
-        styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
+        styles:
+            const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
   }
   bytes.addAll(g.text('ПРЕДВАРИТЕЛЬНЫЙ СЧЁТ', styles: const PosStyles(align: PosAlign.center, bold: true)));
   bytes.addAll(g.feed(1));
   bytes.addAll(g.text([d.tableName, if (d.guestTag.isNotEmpty) d.guestTag].join(' · '),
       styles: const PosStyles(align: PosAlign.center)));
   if (d.waiter.isNotEmpty) {
-    bytes.addAll(g.text('Вас обслуживает: ${d.waiter}', styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
+    bytes.addAll(g.text('Вас обслуживает: ${d.waiter}',
+        styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
   }
   bytes.addAll(g.text('${two(d.at.day)}.${two(d.at.month)}.${d.at.year} ${two(d.at.hour)}:${two(d.at.minute)}',
       styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
@@ -219,7 +249,8 @@ Future<List<int>> buildPrecheckBytes(PrecheckData d, {PaperSize? paper}) async {
     ]));
     bytes.addAll(g.row([
       PosColumn(text: 'Скидка ${d.discountPercent.toStringAsFixed(0)}%', width: 7),
-      PosColumn(text: '-${precheckMoney(d.subtotal - d.total)}', width: 5, styles: const PosStyles(align: PosAlign.right)),
+      PosColumn(
+          text: '-${precheckMoney(d.subtotal - d.total)}', width: 5, styles: const PosStyles(align: PosAlign.right)),
     ]));
   }
   bytes.addAll(g.row([
@@ -230,8 +261,10 @@ Future<List<int>> buildPrecheckBytes(PrecheckData d, {PaperSize? paper}) async {
         styles: const PosStyles(align: PosAlign.right, bold: true, height: PosTextSize.size2)),
   ]));
   bytes.addAll(g.hr());
-  bytes.addAll(g.text('Не является кассовым чеком.', styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
-  bytes.addAll(g.text('Кассовый чек выдаётся после оплаты.', styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
+  bytes.addAll(g.text('Не является кассовым чеком.',
+      styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
+  bytes.addAll(g.text('Кассовый чек выдаётся после оплаты.',
+      styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
   bytes.addAll(g.feed(1));
   bytes.addAll(g.text('Спасибо, что пришли к нам!', styles: const PosStyles(align: PosAlign.center)));
   bytes.addAll(g.feed(2));
@@ -258,13 +291,18 @@ Future<List<int>> _buildPrecheckSaas(PrecheckData d, {PaperSize? paper}) async {
   bytes.addAll(g.hr());
   bytes.addAll(g.text([d.tableName, if (d.guestTag.isNotEmpty) d.guestTag].join(' · '), styles: big));
   if (d.waiter.isNotEmpty) bytes.addAll(g.text('Вас обслуживает: ${d.waiter}', styles: center));
-  bytes.addAll(g.text('${two(d.at.day)}.${two(d.at.month)}.${d.at.year} ${two(d.at.hour)}:${two(d.at.minute)}', styles: center));
+  bytes.addAll(
+      g.text('${two(d.at.day)}.${two(d.at.month)}.${d.at.year} ${two(d.at.hour)}:${two(d.at.minute)}', styles: center));
   bytes.addAll(g.hr());
   for (final l in d.lines) {
     bytes.addAll(g.text(l.name, styles: tall));
     bytes.addAll(g.row([
-      PosColumn(text: '  ${l.qty} x ${precheckMoney(l.price)}', width: 7, styles: const PosStyles(height: PosTextSize.size2)),
-      PosColumn(text: precheckMoney(l.total), width: 5, styles: const PosStyles(align: PosAlign.right, bold: true, height: PosTextSize.size2)),
+      PosColumn(
+          text: '  ${l.qty} x ${precheckMoney(l.price)}', width: 7, styles: const PosStyles(height: PosTextSize.size2)),
+      PosColumn(
+          text: precheckMoney(l.total),
+          width: 5,
+          styles: const PosStyles(align: PosAlign.right, bold: true, height: PosTextSize.size2)),
     ]));
     bytes.addAll(g.feed(1));
   }
@@ -272,10 +310,16 @@ Future<List<int>> _buildPrecheckSaas(PrecheckData d, {PaperSize? paper}) async {
   if (d.discountPercent > 0 && d.subtotal > d.total) {
     bytes.addAll(g.row([
       PosColumn(text: 'Сумма', width: 7, styles: const PosStyles(height: PosTextSize.size2)),
-      PosColumn(text: precheckMoney(d.subtotal), width: 5, styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size2)),
+      PosColumn(
+          text: precheckMoney(d.subtotal),
+          width: 5,
+          styles: const PosStyles(align: PosAlign.right, height: PosTextSize.size2)),
     ]));
     bytes.addAll(g.row([
-      PosColumn(text: 'Скидка ${d.discountPercent.toStringAsFixed(0)}%', width: 7, styles: const PosStyles(height: PosTextSize.size2)),
+      PosColumn(
+          text: 'Скидка ${d.discountPercent.toStringAsFixed(0)}%',
+          width: 7,
+          styles: const PosStyles(height: PosTextSize.size2)),
       PosColumn(
           text: '-${precheckMoney(d.subtotal - d.total)}',
           width: 5,
@@ -309,12 +353,15 @@ Future<List<int>> buildKitchenSlipsBytes(List<KitchenSlip> slips, {PaperSize? pa
   String two(int v) => v.toString().padLeft(2, '0');
   for (final slip in slips) {
     bytes.addAll(g.text(slip.title,
-        styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
+        styles:
+            const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
     bytes.addAll(g.text(slip.tableName,
-        styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
+        styles:
+            const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2)));
     final who = [if (slip.guestTag.isNotEmpty) slip.guestTag, if (slip.waiter.isNotEmpty) 'официант ${slip.waiter}'];
     if (who.isNotEmpty) {
-      bytes.addAll(g.text(who.join(', '), styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
+      bytes
+          .addAll(g.text(who.join(', '), styles: const PosStyles(align: PosAlign.center, fontType: PosFontType.fontB)));
     }
     bytes.addAll(g.text('${two(slip.at.hour)}:${two(slip.at.minute)}  ${two(slip.at.day)}.${two(slip.at.month)}',
         styles: const PosStyles(align: PosAlign.center)));
@@ -326,7 +373,8 @@ Future<List<int>> buildKitchenSlipsBytes(List<KitchenSlip> slips, {PaperSize? pa
       if (l.note.isNotEmpty) bytes.addAll(g.text(slip.cancel ? '   Причина: ${l.note}' : '   ! ${l.note}'));
     }
     bytes.addAll(g.hr());
-    bytes.addAll(g.text('Всего: ${slip.pieces} шт.', styles: const PosStyles(align: PosAlign.right, fontType: PosFontType.fontB)));
+    bytes.addAll(g.text('Всего: ${slip.pieces} шт.',
+        styles: const PosStyles(align: PosAlign.right, fontType: PosFontType.fontB)));
     bytes.addAll(g.feed(2));
     bytes.addAll(g.cut());
   }
@@ -346,7 +394,9 @@ List<int> printerBeepBytes(String mode, int times) {
     case PrinterBeep.builtIn:
       return [0x1B, 0x42, n, 4];
     case PrinterBeep.drawer:
-      return [for (var i = 0; i < n; i++) ...[0x1B, 0x70, 0x00, 0x64, 0xC8]];
+      return [
+        for (var i = 0; i < n; i++) ...[0x1B, 0x70, 0x00, 0x64, 0xC8]
+      ];
     default:
       return const [];
   }
@@ -465,12 +515,17 @@ Future<List<int>> _buildReceiptSaas(ReceiptData d, {PaperSize? paper}) async {
   }
 
   if (d.venueName.isNotEmpty) line(d.venueName, big);
+  for (final s in d.sellerLines) {
+    if (s.trim().isNotEmpty) line(s.trim(), center);
+  }
   if (d.title.isNotEmpty) line(d.title, tallC);
-  line('ЧЕК', center);
+  final fiscal = d.fiscal != null && d.fiscal!.complete ? d.fiscal : null;
+  line(fiscal != null ? 'КАССОВЫЙ ЧЕК · ПРИХОД' : 'ЧЕК', center);
   bytes.addAll(g.hr());
   line('Стол: ${d.tableName}', tallC);
   if (d.employeeName.trim().isNotEmpty) line('Официант: ${d.employeeName.trim()}', center);
-  pad('${two(d.closedAt.day)}.${two(d.closedAt.month)}.${d.closedAt.year}', '${two(d.closedAt.hour)}:${two(d.closedAt.minute)}');
+  pad('${two(d.closedAt.day)}.${two(d.closedAt.month)}.${d.closedAt.year}',
+      '${two(d.closedAt.hour)}:${two(d.closedAt.minute)}');
   bytes.addAll(g.hr());
   var pieces = 0;
   for (final l in d.items) {
@@ -496,7 +551,17 @@ Future<List<int>> _buildReceiptSaas(ReceiptData d, {PaperSize? paper}) async {
   line(d.title.isNotEmpty ? 'Оплата всего счёта:' : 'Оплата:', center);
   line(d.paymentMethod, center);
   bytes.addAll(g.hr());
-  line('Не является кассовым чеком', center);
+  if (fiscal != null) {
+    pad('ФН', fiscal.fn);
+    pad('ФД', fiscal.fd);
+    pad('ФП', fiscal.fp);
+    bytes.addAll(g.feed(1));
+    bytes.addAll(g.qrcode(fiscal.qr(d.closedAt, d.total), size: QRSize.size5));
+    line('Проверить чек: приложение', center);
+    line('«Проверка чеков» ФНС', center);
+  } else {
+    line('Не является кассовым чеком', center);
+  }
   bytes.addAll(g.feed(1));
   if (d.footerNote.isNotEmpty) line(d.footerNote, tallC);
   // Запас бумаги до ножа: последние строки не уходят под отрезку.
@@ -542,7 +607,10 @@ class PrintEncodingOption {
       };
 
   /// Команды в начале документа.
-  List<int> get prefix => [if (kanjiOff) ...const [0x1C, 0x2E], if (table != null) ...[0x1B, 0x74, table!]];
+  List<int> get prefix => [
+        if (kanjiOff) ...const [0x1C, 0x2E],
+        if (table != null) ...[0x1B, 0x74, table!]
+      ];
 }
 
 /// Управляющие символы (кроме перевода строки) — пробелом: в тексте чека
@@ -672,17 +740,28 @@ class Cp1251Codec extends Encoding {
     if (c < 0x80) return c;
     if (c >= 0x0410 && c <= 0x044F) return c - 0x0410 + 0xC0; // А..я
     switch (c) {
-      case 0x0401: return 0xA8; // Ё
-      case 0x0451: return 0xB8; // ё
-      case 0x00AB: return 0xAB; // «
-      case 0x00BB: return 0xBB; // »
-      case 0x2014: return 0x97; // —
-      case 0x2013: return 0x96; // –
-      case 0x2116: return 0xB9; // №
-      case 0x00B0: return 0xB0; // °
-      case 0x00B7: return 0xB7; // ·
-      case 0x2026: return 0x85; // …
-      case 0x00A0: return 0xA0;
+      case 0x0401:
+        return 0xA8; // Ё
+      case 0x0451:
+        return 0xB8; // ё
+      case 0x00AB:
+        return 0xAB; // «
+      case 0x00BB:
+        return 0xBB; // »
+      case 0x2014:
+        return 0x97; // —
+      case 0x2013:
+        return 0x96; // –
+      case 0x2116:
+        return 0xB9; // №
+      case 0x00B0:
+        return 0xB0; // °
+      case 0x00B7:
+        return 0xB7; // ·
+      case 0x2026:
+        return 0x85; // …
+      case 0x00A0:
+        return 0xA0;
     }
     return null;
   }
@@ -727,8 +806,20 @@ class Cp866Codec extends Encoding {
   Converter<String, List<int>> get encoder => const _Cp866Encoder();
 
   static const _replacements = {
-    '₽': 'р.', '«': '"', '»': '"', '„': '"', '“': '"', '”': '"', '—': '-', '–': '-',
-    '…': '...', '×': 'x', '‘': "'", '’': "'", '•': '*', '\u00A0': ' ',
+    '₽': 'р.',
+    '«': '"',
+    '»': '"',
+    '„': '"',
+    '“': '"',
+    '”': '"',
+    '—': '-',
+    '–': '-',
+    '…': '...',
+    '×': 'x',
+    '‘': "'",
+    '’': "'",
+    '•': '*',
+    '\u00A0': ' ',
   };
 
   static int? _byte(int c) {
@@ -739,11 +830,16 @@ class Cp866Codec extends Encoding {
     if (c >= 0x0410 && c <= 0x043F) return c - 0x0410 + 0x80; // А..п
     if (c >= 0x0440 && c <= 0x044F) return c - 0x0440 + 0xE0; // р..я
     switch (c) {
-      case 0x0401: return 0xF0; // Ё
-      case 0x0451: return 0xF1; // ё
-      case 0x00B0: return 0xF8; // °
-      case 0x00B7: return 0xFA; // ·
-      case 0x2116: return 0xFC; // №
+      case 0x0401:
+        return 0xF0; // Ё
+      case 0x0451:
+        return 0xF1; // ё
+      case 0x00B0:
+        return 0xF8; // °
+      case 0x00B7:
+        return 0xFA; // ·
+      case 0x2116:
+        return 0xFC; // №
     }
     return null;
   }
@@ -909,7 +1005,10 @@ String networkPrinterError(String ip, int port, Object e) {
   final b = StringBuffer('Принтер $ip не отвечает');
   if (raw.contains('refused')) {
     b.write(' — по этому адресу есть устройство, но это не принтер (порт $port закрыт)');
-  } else if (raw.contains('timed out') || raw.contains('timeout') || raw.contains('unreachable') || raw.contains('no route')) {
+  } else if (raw.contains('timed out') ||
+      raw.contains('timeout') ||
+      raw.contains('unreachable') ||
+      raw.contains('no route')) {
     b.write(' — по этому адресу никого нет');
   }
   b.write('. ');
@@ -962,7 +1061,8 @@ String hookahPrinterIp = '';
     'kitchen' => kitchenPrinterIp,
     'hookah' => hookah.isNotEmpty ? hookah : barPrinterIp,
     _ => barPrinterIp,
-  }).trim();
+  })
+      .trim();
   if (ip.isNotEmpty) return (NetworkReceiptPrinter(ip: ip), 'ip:$ip');
   final main = activeReceiptPrinter;
   return main == null ? null : (main, 'main');
