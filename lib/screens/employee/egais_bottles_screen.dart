@@ -127,7 +127,7 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
     if (_busy) return const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator());
     if (_done != null) {
       return Card(
-        color: AppColors.success.withValues(alpha: 0.12),
+        color: AppColors.wash(AppColors.success, 0.12),
         child: ListTile(
             leading: Icon(Icons.check_circle, color: AppColors.success), title: Text(_done!, key: const ValueKey('egais-done'))),
       );

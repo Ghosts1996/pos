@@ -14,6 +14,9 @@
 // Владелец, не освободивший стенд за 10 минут, теряет его сам.
 // POST /__gate {"code": "subscription-blocked"} — сервер отказывает в записи,
 // как боевой при неоплате/отключённой кассе (402/403 с этим кодом); {} — снять.
+// POST /__seed {"path": "tenants/tenantA/waiterCalls/c1", "data": {…}, "times":
+// {"createdAt": <мс>}} — положить документ мимо правил: то, что в жизни пишет
+// гость (вызов официанта), а тесту нужно только показать на кассе.
 
 const http = require("http");
 const fs = require("fs");
@@ -105,6 +108,13 @@ const server = http.createServer(async (req, res) => {
       const code = (await parseJsonBody(req)).code;
       gate = typeof code === "string" && code ? code : null;
       return sendJson(res, 200, { gate });
+    }
+    if (url === "/__seed") {
+      const b = await parseJsonBody(req);
+      const data = { ...b.data };
+      for (const [k, ms] of Object.entries(b.times || {})) data[k] = admin.firestore.Timestamp.fromMillis(ms);
+      await store.doc(String(b.path)).set(data);
+      return sendJson(res, 200, { ok: true });
     }
     if (url === "/__dropReply") {
       dropReplies = Number((await parseJsonBody(req)).count) || 0;

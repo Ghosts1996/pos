@@ -460,7 +460,7 @@ class _LoginScreenState extends State<LoginScreen> with PinLockCountdown<LoginSc
               padding: const EdgeInsets.only(top: 2),
               child: Text(_pointsLoadError!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: BrandPalette.error, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  style: TextStyle(color: BrandPalette.error, fontSize: 12.5, fontWeight: FontWeight.w600)),
             ),
         ],
         SizedBox(height: gap),
@@ -643,7 +643,7 @@ class _LoginScreenState extends State<LoginScreen> with PinLockCountdown<LoginSc
                         padding: const EdgeInsets.only(top: 6),
                         child: Text(_pointError!,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(color: BrandPalette.error, fontSize: 13, fontWeight: FontWeight.w600)),
+                            style: TextStyle(color: BrandPalette.error, fontSize: 13, fontWeight: FontWeight.w600)),
                       ),
                     if (AppScope.isDemo)
                       Padding(
@@ -684,10 +684,10 @@ class _PointCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final suspended = point.status == 'suspended';
     return Material(
-      color: current ? AppColors.primary.withValues(alpha: 0.12) : Colors.transparent,
+      color: current ? AppColors.wash(AppColors.accent, 0.12) : Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: current ? AppColors.primary.withValues(alpha: 0.6) : BrandPalette.hairline),
+        side: BorderSide(color: current ? AppColors.accent.withValues(alpha: 0.6) : BrandPalette.hairline),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -700,10 +700,10 @@ class _PointCard extends StatelessWidget {
               height: 44,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: current ? BrandPalette.copper : null,
+                color: current ? AppColors.primary : null,
                 border: current ? null : Border.all(color: BrandPalette.hairline),
               ),
-              child: Icon(Icons.storefront_outlined, color: current ? BrandPalette.ivory : BrandPalette.brass, size: 21),
+              child: Icon(Icons.storefront_outlined, color: current ? AppColors.onAccent : BrandPalette.brass, size: 21),
             ),
             const SizedBox(width: 14),
             Expanded(

@@ -139,7 +139,7 @@ class _CheckCard extends StatelessWidget {
       color: current ? AppColors.selection : AppColors.surfaceElevated,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: current ? AppColors.primary : AppColors.border, width: current ? 1.5 : 1),
+        side: BorderSide(color: current ? AppColors.accent : AppColors.border, width: current ? 1.5 : 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -153,7 +153,7 @@ class _CheckCard extends StatelessWidget {
                 height: 42,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: current ? 1 : 0.18),
+                  color: AppColors.accent.withValues(alpha: current ? 1 : 0.18),
                   shape: BoxShape.circle,
                 ),
                 child: Text('$number',

@@ -1422,7 +1422,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.warning.withValues(alpha: 0.15),
+                    color: AppColors.wash(AppColors.warning, 0.15),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: AppColors.warning),
                   ),
@@ -1511,7 +1511,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             shape: const StadiumBorder(),
-                            side: BorderSide(color: AppColors.textMuted),
+                            backgroundColor: AppColors.isLight ? AppColors.surface : null,
+                            side: BorderSide(color: AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.textMuted),
                           ),
                           onPressed: () => _applyQuick(v),
                           child: Text(_fmt(v)),
@@ -1748,7 +1749,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 tooltip: _qrTerminal ? 'Показать QR для оплаты' : 'Оплатить с терминала',
                 icon: Icon(_qrTerminal ? Icons.qr_code_2 : Icons.point_of_sale_outlined),
                 style: IconButton.styleFrom(
-                  backgroundColor: AppColors.surfaceElevated,
+                  backgroundColor: AppColors.isLight ? AppColors.surface : AppColors.surfaceElevated,
+                  side: AppColors.isLight ? BorderSide(color: AppColors.palette.fieldEdge) : null,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                 ),
               ),
@@ -1945,11 +1947,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
         fillColor: enabled ? AppColors.surface : AppColors.surfaceElevated,
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: AppColors.textMuted),
+          borderSide: BorderSide(color: AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.textMuted),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide(color: AppColors.primary, width: 1.6),
+          borderSide: BorderSide(color: AppColors.accent, width: 1.6),
         ),
         disabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(6),
@@ -2010,11 +2012,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 fillColor: AppColors.surface,
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(6),
-                  borderSide: BorderSide(color: AppColors.textMuted),
+                  borderSide: BorderSide(color: AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.textMuted),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(6),
-                  borderSide: BorderSide(color: AppColors.primary, width: 1.6),
+                  borderSide: BorderSide(color: AppColors.accent, width: 1.6),
                 ),
               ),
             ),

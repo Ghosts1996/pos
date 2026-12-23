@@ -279,8 +279,8 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
             IconButton(tooltip: 'Новинки вкусов', icon: const Icon(Icons.new_releases_outlined), onPressed: _fresh),
           ],
           bottom: TabBar(
-            labelColor: AppColors.primary,
-            indicatorColor: AppColors.primary,
+            labelColor: AppColors.accent,
+            indicatorColor: AppColors.accent,
             tabs: const [
               Tab(key: Key('mix-tab-shelf'), text: 'Полка и подбор'),
               Tab(key: Key('mix-tab-training'), text: 'Обучение'),
@@ -312,7 +312,7 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
             children: [
               _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Icon(Icons.auto_awesome, color: AppColors.primary, size: 20),
+                  Icon(Icons.auto_awesome, color: AppColors.accent, size: 20),
                   const SizedBox(width: 8),
                   const Expanded(
                       child: Text('Подобрать микс', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
@@ -411,7 +411,7 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
                     background: Container(
                       alignment: Alignment.centerRight,
                       padding: const EdgeInsets.only(right: 16),
-                      color: AppColors.danger.withValues(alpha: 0.15),
+                      color: AppColors.wash(AppColors.danger, 0.15),
                       child: Icon(Icons.delete_outline, color: AppColors.danger),
                     ),
                     onDismissed: (_) => TobaccoShelf.remove(c.id),

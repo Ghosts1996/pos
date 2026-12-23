@@ -81,7 +81,7 @@ class SetupRequiredScreen extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.danger.withValues(alpha: 0.12),
+                    color: AppColors.wash(AppColors.danger, 0.12),
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: AppColors.danger.withValues(alpha: 0.4)),
                   ),
@@ -146,7 +146,7 @@ class SetupRequiredScreen extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.danger.withValues(alpha: 0.12),
+                    color: AppColors.wash(AppColors.danger, 0.12),
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: AppColors.danger.withValues(alpha: 0.4)),
                   ),

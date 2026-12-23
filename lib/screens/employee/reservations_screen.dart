@@ -185,7 +185,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
                   heroTag: 'banquet',
                   onPressed: () => _openBanquet(),
                   backgroundColor: AppColors.surface,
-                  foregroundColor: AppColors.primary,
+                  foregroundColor: AppColors.accent,
                   icon: const Icon(Icons.celebration_outlined),
                   label: const Text('Банкет'),
                 ),
@@ -209,7 +209,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
           children: [
             if (_hoursMissing)
               Material(
-                color: AppColors.danger.withValues(alpha: 0.12),
+                color: AppColors.wash(AppColors.danger, 0.12),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                   child: Row(
@@ -229,13 +229,13 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
               ),
             if (!_shiftIsMine && _onShift.isNotEmpty)
               Material(
-                color: AppColors.primary.withValues(alpha: 0.12),
+                color: AppColors.wash(AppColors.accent, 0.12),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                   child: Row(
                     children: [
                       Icon(Icons.badge_outlined,
-                          color: AppColors.primary, size: 20),
+                          color: AppColors.accent, size: 20),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -250,7 +250,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
               ),
             if (!_notificationsOn)
               Material(
-                color: AppColors.warning.withValues(alpha: 0.15),
+                color: AppColors.wash(AppColors.warning, 0.15),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                   child: Row(
@@ -334,7 +334,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 6, left: 2),
                     child: Text(_dayLabel(r.startTime),
-                        style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600)),
+                        style: TextStyle(color: AppColors.accent, fontWeight: FontWeight.w600)),
                   ),
                 ),
                 _tile(r),
@@ -363,7 +363,8 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
   Widget _tile(ReservationModel r) {
     final color = switch (r.status) {
       ReservationStatus.newRequest => AppColors.warning,
-      ReservationStatus.confirmed => AppColors.primary,
+      // Светлая тема: сирень — тот же цвет, что у стола с бронью в зале.
+      ReservationStatus.confirmed => AppColors.isLight ? AppColors.palette.tableReserved : AppColors.accent,
       ReservationStatus.seated => AppColors.success,
       _ => AppColors.disabled,
     };
@@ -383,7 +384,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.18),
+                  color: AppColors.wash(color, 0.18),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(_fmtTime(r.startTime),
@@ -444,11 +445,11 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.auto_awesome, size: 14, color: AppColors.primary),
+                Icon(Icons.auto_awesome, size: 14, color: AppColors.accent),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(r.aiNote,
-                      style: TextStyle(color: AppColors.primary, fontSize: 12)),
+                      style: TextStyle(color: AppColors.accent, fontSize: 12)),
                 ),
               ],
             ),
@@ -526,10 +527,10 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.14),
+              color: AppColors.wash(AppColors.accent, 0.14),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text('Банкет', style: TextStyle(color: AppColors.primary, fontSize: 12, fontWeight: FontWeight.w700)),
+            child: Text('Банкет', style: TextStyle(color: AppColors.accent, fontSize: 12, fontWeight: FontWeight.w700)),
           ),
           for (final l in lines)
             Padding(

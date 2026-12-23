@@ -205,11 +205,11 @@ class _ReviewsScreenState extends State<ReviewsScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.call, size: 15, color: AppColors.primary),
+                        Icon(Icons.call, size: 15, color: AppColors.accent),
                         const SizedBox(width: 6),
                         Text(formatPhone(phone),
                             style: TextStyle(
-                                color: AppColors.primary, fontSize: 13)),
+                                color: AppColors.accent, fontSize: 13)),
                       ],
                     ),
                   ),
@@ -223,7 +223,7 @@ class _ReviewsScreenState extends State<ReviewsScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.auto_awesome, size: 14, color: AppColors.primary),
+                    Icon(Icons.auto_awesome, size: 14, color: AppColors.accent),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(r.aiSummary,

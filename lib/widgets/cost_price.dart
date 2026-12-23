@@ -177,7 +177,7 @@ class CostPriceButton extends StatelessWidget {
           minimumSize: const Size(48, 40),
           padding: const EdgeInsets.symmetric(horizontal: 8),
           visualDensity: VisualDensity.compact,
-          foregroundColor: none ? AppColors.warning : AppColors.primary,
+          foregroundColor: none ? AppColors.warning : AppColors.accent,
         ),
         onPressed: onTap,
         icon: const Icon(Icons.edit_outlined, size: 16),

@@ -159,7 +159,7 @@ class _PackCard extends StatelessWidget {
           aspectRatio: 1.35,
           child: CustomPaint(
             painter: PackPainter(style,
-                line: AppColors.textMuted, a: AppColors.brass, b: AppColors.primary, c: AppColors.success),
+                line: AppColors.textMuted, a: AppColors.brass, b: AppColors.copper, c: AppColors.success),
           ),
         ),
         const SizedBox(height: 6),

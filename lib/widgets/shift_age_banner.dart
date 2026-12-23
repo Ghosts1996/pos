@@ -71,7 +71,7 @@ class _ShiftAgeBannerState extends State<ShiftAgeBanner> {
           key: const ValueKey('shift-age-banner'),
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          color: color.withValues(alpha: 0.15),
+          color: AppColors.wash(color, 0.15),
           child: Row(children: [
             Icon(level == ShiftAge.expired ? Icons.error_outline : Icons.schedule, color: color),
             const SizedBox(width: 10),

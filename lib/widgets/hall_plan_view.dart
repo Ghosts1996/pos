@@ -46,7 +46,7 @@ class HallPlanView extends StatefulWidget {
   /// Цвет контура стен.
   final Color wallColor;
 
-  /// Выбранная в редакторе стена или подпись — цветом [AppColors.primary].
+  /// Выбранная в редакторе стена или подпись — цветом [AppColors.accent].
   final String? highlightedWallId;
 
   /// Схему двигают одним пальцем. В редакторе при рисовании стен палец
@@ -79,6 +79,9 @@ class HallPlanView extends StatefulWidget {
   /// кнопками масштаб меняется на любом экране (видео 19.12.2026).
   final bool zoomButtons;
 
+  /// Кнопки масштаба — вверху справа (в редакторе внизу свои кнопки).
+  final bool zoomOnTop;
+
   /// Кнопка-замок «Закрепить схему» (см. [HallLock]) — имя закреплённого
   /// вида этой зоны; null — без замка (редактор, выбор стола, гость).
   final String? lockId;
@@ -102,9 +105,10 @@ class HallPlanView extends StatefulWidget {
     this.frameKey,
     this.fitWidth = false,
     this.zoomButtons = true,
+    this.zoomOnTop = false,
     this.lockId,
   })  : wallColor = wallColor ?? HallPlanView.kHallWallColor,
-        floorColor = floorColor ?? AppColors.surface,
+        floorColor = floorColor ?? AppColors.palette.hallFloor,
         lineColor = lineColor ?? AppColors.border;
 
   /// Самый мелкий масштаб схемы «по столам»: плитка ~52 px — название и
@@ -132,7 +136,7 @@ class HallPlanView extends StatefulWidget {
 
   /// Цвет стен на кассе: тёплый светлый камень на тёмном полу, тёплый
   /// графит — на светлом.
-  static Color get kHallWallColor => AppColors.isLight ? const Color(0xFF6E6154) : const Color(0xFFD8CFC2);
+  static Color get kHallWallColor => AppColors.isLight ? const Color(0xFF7C7266) : const Color(0xFFD8CFC2);
 
   @override
   State<HallPlanView> createState() => _HallPlanViewState();
@@ -210,7 +214,7 @@ class _HallPlanViewState extends State<HallPlanView> {
             line: widget.wallColor,
             floor: widget.floorColor,
             highlighted: {if (widget.highlightedWallId != null) widget.highlightedWallId!},
-            highlightColor: AppColors.primary,
+            highlightColor: AppColors.accent,
           ),
           // Таймеры на плитках тикают каждую секунду — без границы
           // перерисовки вместе с ними перерисовывались бы и «пол» с сеткой,
@@ -461,13 +465,21 @@ class _HallPlanViewState extends State<HallPlanView> {
     Widget btn(String key, IconData icon, String tip, VoidCallback onTap, {bool on = false}) => Tooltip(
           message: tip,
           child: Material(
-            color: on ? AppColors.primary : AppColors.surfaceElevated.withValues(alpha: 0.92),
+            // Закреплённая схема — кнопка цвета основного действия: в
+            // светлой теме графит (медно-красная читалась как тревога).
+            color: on
+                ? AppColors.primary
+                : AppColors.isLight
+                    ? AppColors.surface
+                    : AppColors.surfaceElevated.withValues(alpha: 0.92),
+            elevation: AppColors.isLight ? 2 : 0,
+            shadowColor: const Color(0x66282420),
             shape: CircleBorder(side: BorderSide(color: on ? AppColors.primary : AppColors.border)),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               key: ValueKey(key),
               onTap: onTap,
-              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: on ? Colors.white : AppColors.textPrimary)),
+              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: on ? AppColors.onAccent : AppColors.textPrimary)),
             ),
           ),
         );
@@ -484,7 +496,8 @@ class _HallPlanViewState extends State<HallPlanView> {
         ),
       Positioned(
         right: 10,
-        bottom: 10,
+        top: widget.zoomOnTop ? 10 : null,
+        bottom: widget.zoomOnTop ? null : 10,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           // Закреплена — масштаб не меняется, на экране остаётся только замок.
           if (!_locked) ...[
@@ -598,11 +611,12 @@ class _HallPlanViewState extends State<HallPlanView> {
           Positioned.fill(child: viewer),
           if (widget.showHint)
             Positioned(
-              left: 0,
-              right: 0,
+              left: widget.zoomOnTop ? 12 : 0,
+              right: widget.zoomOnTop ? 132 : 0,
               bottom: 12,
               child: IgnorePointer(
-                child: Center(
+                child: Align(
+                  alignment: widget.zoomOnTop ? Alignment.centerLeft : Alignment.center,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: AppColors.surfaceElevated.withValues(alpha: 0.85),
@@ -614,7 +628,7 @@ class _HallPlanViewState extends State<HallPlanView> {
                         Icon(Icons.pinch_outlined, size: 16, color: AppColors.textMuted),
                         const SizedBox(width: 6),
                         Flexible(
-                          child: Text('Схему можно двигать и приближать',
+                          child: Text(widget.zoomOnTop ? 'Можно двигать и приближать' : 'Схему можно двигать и приближать',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 12, color: AppColors.textMuted)),

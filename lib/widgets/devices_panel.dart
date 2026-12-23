@@ -83,7 +83,7 @@ class DevicesPanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: mine ? AppColors.primary : AppColors.border),
+        border: Border.all(color: mine ? AppColors.accent : AppColors.border),
       ),
       child: Row(children: [
         Icon(_icon(d), color: works ? AppColors.textPrimary : AppColors.textMuted),

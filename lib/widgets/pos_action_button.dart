@@ -81,7 +81,7 @@ class PosMenuTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderColor = selected
-        ? AppColors.primary
+        ? AppColors.accent
         : disabled
             ? AppColors.border.withValues(alpha: 0.5)
             : AppColors.border;
@@ -93,8 +93,8 @@ class PosMenuTile extends StatelessWidget {
         onTap: disabled ? null : onTap,
         borderRadius: BorderRadius.circular(AppRadius.md),
         // Заметный tap-фидбек пальцем на глянцевом экране.
-        splashColor: AppColors.primary.withValues(alpha: 0.18),
-        highlightColor: AppColors.primary.withValues(alpha: 0.10),
+        splashColor: AppColors.accent.withValues(alpha: 0.18),
+        highlightColor: AppColors.accent.withValues(alpha: 0.10),
         child: Container(
           constraints: const BoxConstraints(minHeight: AppSpacing.minTouchTarget + 20),
           padding: const EdgeInsets.all(14),

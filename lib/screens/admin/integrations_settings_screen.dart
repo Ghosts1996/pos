@@ -573,7 +573,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       decoration: BoxDecoration(
         color: a.enabled ? AppColors.selection : AppColors.surfaceElevated,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: a.enabled ? AppColors.primary : AppColors.border, width: a.enabled ? 1.5 : 1),
+        border: Border.all(color: a.enabled ? AppColors.accent : AppColors.border, width: a.enabled ? 1.5 : 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1389,20 +1389,22 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         ),
       );
 
-  /// Весы этого устройства (SaaS) — для товара на вес.
+  /// Денежный ящик (SaaS): подключить и проверить.
   Widget _drawerTile() => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
           color: AppColors.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             side: BorderSide(color: AppColors.border),
           ),
           child: ListTile(
             key: const ValueKey('drawer-tile'),
-            leading: const Icon(Icons.point_of_sale),
-            title: const Text('Денежный ящик', style: TextStyle(fontWeight: FontWeight.w700)),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            horizontalTitleGap: 12,
+            leading: const _SectionIcon(Icons.point_of_sale),
+            title: const Text('Денежный ящик', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             subtitle: Text(drawerOnCash ? 'Подключён · открывается при оплате наличными' : 'Не подключён · подключить и проверить'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () async {
@@ -1414,18 +1416,21 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         ),
       );
 
+  /// Весы этого устройства (SaaS) — для товара на вес.
   Widget _scaleTile() => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
           color: AppColors.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             side: BorderSide(color: AppColors.border),
           ),
           child: ListTile(
-            leading: const Icon(Icons.scale_outlined),
-            title: const Text('Весы', style: TextStyle(fontWeight: FontWeight.w700)),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            horizontalTitleGap: 12,
+            leading: const _SectionIcon(Icons.scale_outlined),
+            title: const Text('Весы', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             subtitle: Text(switch (ScalePrefs.type) {
               'massak' => '«Масса-К» · ${ScalePrefs.host}',
               'tcp' => 'Весы по сети · ${ScalePrefs.host}:${ScalePrefs.port}',
@@ -2259,6 +2264,20 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   }
 }
 
+/// Значок раздела — латунь на мягкой подложке, один вид у всех строк.
+class _SectionIcon extends StatelessWidget {
+  final IconData icon;
+  const _SectionIcon(this.icon);
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(color: AppColors.selection, borderRadius: BorderRadius.circular(12)),
+        child: Icon(icon, color: AppColors.brass, size: 22),
+      );
+}
+
 /// Раздел экрана: карточка с иконкой, названием и строкой состояния.
 /// Свёрнута, пока её не открыли, — экран читается как список подключений,
 /// а не как простыня из полей.
@@ -2292,7 +2311,7 @@ class _SectionState extends State<_Section> {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _open ? AppColors.primary.withValues(alpha: 0.5) : AppColors.border),
+        border: Border.all(color: _open ? AppColors.accent.withValues(alpha: 0.5) : AppColors.border),
       ),
       // SaaS: прозрачный Material под переключателями — их нажатие видно
       // на фоне карточки (иначе ListTile рисует отклик под ней).
@@ -2305,12 +2324,7 @@ class _SectionState extends State<_Section> {
               padding: const EdgeInsets.all(14),
               child: Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(color: AppColors.selection, borderRadius: BorderRadius.circular(12)),
-                    child: Icon(widget.icon, color: AppColors.brass, size: 22),
-                  ),
+                  _SectionIcon(widget.icon),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -2419,7 +2433,7 @@ class _Choice<T> extends StatelessWidget {
   BoxDecoration _box(bool on, double radius) => BoxDecoration(
         color: on ? AppColors.selection : AppColors.surfaceElevated,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: on ? AppColors.primary : AppColors.border, width: on ? 1.5 : 1),
+        border: Border.all(color: on ? AppColors.accent : AppColors.border, width: on ? 1.5 : 1),
       );
 
   Widget _tile(_Opt<T> o) {
@@ -2437,7 +2451,7 @@ class _Choice<T> extends StatelessWidget {
           child: Row(
             children: [
               Icon(on ? Icons.radio_button_checked : Icons.radio_button_off,
-                  size: 20, color: on ? AppColors.primary : AppColors.textMuted),
+                  size: 20, color: on ? AppColors.accent : AppColors.textMuted),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

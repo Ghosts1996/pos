@@ -188,7 +188,7 @@ class _ServiceChargeSettingsScreenState extends State<ServiceChargeSettingsScree
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AppColors.warning.withValues(alpha: 0.10),
+                        color: AppColors.wash(AppColors.warning, 0.10),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
                       ),

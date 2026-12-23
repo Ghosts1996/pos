@@ -370,8 +370,8 @@ class _Tools extends StatelessWidget {
           for (final it in sec.items)
             _ItemCard(
               item: it,
-              tint: AppColors.primary,
-              drawing: it.tool == null ? null : ToolPicture(tool: it.tool!, size: 76, color: AppColors.primary),
+              tint: AppColors.accent,
+              drawing: it.tool == null ? null : ToolPicture(tool: it.tool!, size: 76, color: AppColors.accent),
             ),
         ],
       ],

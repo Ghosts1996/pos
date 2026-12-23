@@ -173,7 +173,7 @@ class _TablePickerMapState extends State<TablePickerMap> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(table.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              Text(seatsLabel(table.seats), style: const TextStyle(color: Colors.grey)),
+              Text(seatsLabel(table.seats), style: TextStyle(color: AppColors.textMuted)),
               const SizedBox(height: 14),
               if (todays.isEmpty)
                 const Text('На этот день стол свободен')

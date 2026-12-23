@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../models/hall_label.dart';
 import '../models/hall_wall.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_theme.dart';
 import '../utils/hall_layout.dart';
 
 /// Стены зала «как на чертеже»: мягкая тень под стеной, светлый контур и
@@ -46,6 +47,9 @@ class HallWallsPainter extends CustomPainter {
         text: TextSpan(
           text: text.toUpperCase(),
           style: TextStyle(
+            // Подпись рисуется прямо на холсте и шрифт темы не наследует —
+            // без имени она была бы системным шрифтом, не как вся касса.
+            fontFamily: AppFonts.sans,
             color: color,
             fontSize: kHallLabelFontSize,
             fontWeight: FontWeight.w800,
@@ -64,7 +68,7 @@ class HallWallsPainter extends CustomPainter {
   }
 
   /// Цвет подписи: приглушённый цвет стен.
-  static Color labelColorFor(Color line) => line.withValues(alpha: 0.55);
+  static Color labelColorFor(Color line) => line.withValues(alpha: AppColors.isLight ? 0.85 : 0.55);
 
   static Path pathOf(HallWall w) {
     final p = Path()..moveTo(w.points.first.dx, w.points.first.dy);
@@ -155,7 +159,9 @@ class HallWallsPainter extends CustomPainter {
           ..shader = LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color.lerp(floor, edge, 0.34)!, Color.lerp(floor, edge, 0.18)!],
+            colors: AppColors.isLight
+                ? [Color.lerp(floor, edge, 0.30)!, Color.lerp(floor, edge, 0.20)!]
+                : [Color.lerp(floor, edge, 0.34)!, Color.lerp(floor, edge, 0.18)!],
           ).createShader(bounds),
       );
     }

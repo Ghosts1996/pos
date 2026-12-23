@@ -120,7 +120,7 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
                 if (s.byAi)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: Icon(Icons.auto_awesome, size: 16, color: AppColors.primary),
+                    child: Icon(Icons.auto_awesome, size: 16, color: AppColors.accent),
                   ),
                 IconButton(
                   tooltip: 'Выше в ленте',
@@ -168,7 +168,7 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
                             ? Icons.restaurant_menu
                             : Icons.link_off,
                     size: 15,
-                    color: AppColors.primary,
+                    color: AppColors.accent,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -177,7 +177,7 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
                       '${s.action == 'booking' ? 'ведёт на бронь' : s.action == 'menu' ? 'ведёт в меню' : 'без перехода'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: AppColors.primary, fontSize: 13),
+                      style: TextStyle(color: AppColors.accent, fontSize: 13),
                     ),
                   ),
                 ],

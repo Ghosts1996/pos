@@ -169,7 +169,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   _formatRange(range),
-                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),
             ),
@@ -387,7 +387,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   Text(label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 ],
               ),
             ),

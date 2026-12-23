@@ -854,7 +854,7 @@ class _PreparedCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Icon(Icons.soup_kitchen_outlined, color: AppColors.primary),
+              Icon(Icons.soup_kitchen_outlined, color: AppColors.accent),
               const SizedBox(width: 10),
               const Expanded(child: Text('Заготовка', style: TextStyle(fontWeight: FontWeight.w700))),
             ]),

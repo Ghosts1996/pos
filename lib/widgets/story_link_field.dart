@@ -18,10 +18,10 @@ class StoryTextController extends TextEditingController {
     final spans = <InlineSpan>[];
     var at = 0;
     final linkStyle = (style ?? const TextStyle()).copyWith(
-      color: AppColors.primary,
+      color: AppColors.accent,
       fontWeight: FontWeight.w600,
       decoration: TextDecoration.underline,
-      decorationColor: AppColors.primary,
+      decorationColor: AppColors.accent,
     );
     final urlStyle = (style ?? const TextStyle()).copyWith(color: AppColors.textMuted, fontSize: 12);
     for (final m in storyLinkPattern.allMatches(t)) {

@@ -359,7 +359,7 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppColors.danger.withValues(alpha: 0.12),
+                  color: AppColors.wash(AppColors.danger, 0.12),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AppColors.danger.withValues(alpha: 0.5)),
                 ),
@@ -549,7 +549,7 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
         padding: const EdgeInsets.all(12),
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
-          color: AppColors.warning.withValues(alpha: 0.12),
+          color: AppColors.wash(AppColors.warning, 0.12),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Text('$locked. Сейчас: ${_emp?.payTerms.summary() ?? ''}.',
@@ -635,17 +635,22 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
           borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.border),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              Icon(icon, size: 20, color: AppColors.textMuted),
-              const SizedBox(width: 8),
-              Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ]),
-            const SizedBox(height: 14),
-            ...children,
-          ],
+        // Прозрачный Material: отклик нажатия строк-переключателей виден на
+        // карточке, а не под ней.
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Icon(icon, size: 20, color: AppColors.textMuted),
+                const SizedBox(width: 8),
+                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              ]),
+              const SizedBox(height: 14),
+              ...children,
+            ],
+          ),
         ),
       );
 

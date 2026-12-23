@@ -20,12 +20,14 @@ class StaffNavSection extends StatelessWidget {
       );
 }
 
-/// Значок в скруглённой подложке цвета [tint].
+/// Значок в круглой подложке цвета [tint]. В светлой теме подложку можно
+/// задать самому ([ground]): в меню — белая на фарфоре.
 class StaffNavIcon extends StatelessWidget {
   final IconData icon;
   final Color tint;
   final double size;
-  const StaffNavIcon(this.icon, {super.key, required this.tint, this.size = 38});
+  final Color? ground;
+  const StaffNavIcon(this.icon, {super.key, required this.tint, this.size = 38, this.ground});
 
   @override
   Widget build(BuildContext context) => Container(
@@ -33,7 +35,7 @@ class StaffNavIcon extends StatelessWidget {
         height: size,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: tint.withValues(alpha: AppColors.isLight ? 0.10 : 0.13),
+          color: ground ?? tint.withValues(alpha: AppColors.isLight ? 0.14 : 0.13),
           shape: BoxShape.circle,
         ),
         child: Icon(icon, size: size * 0.53, color: tint),
@@ -67,6 +69,10 @@ class StaffNavItem extends StatelessWidget {
   final Color? tint;
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// Экран, который сейчас открыт: белая строка и графитовый значок
+  /// (светлая тема).
+  final bool active;
   const StaffNavItem({
     super.key,
     required this.icon,
@@ -75,22 +81,29 @@ class StaffNavItem extends StatelessWidget {
     this.tint,
     this.trailing,
     this.onTap,
+    this.active = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final color = tint ?? AppColors.brass;
+    final light = AppColors.isLight;
+    final here = active && light;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
       child: Material(
-        type: MaterialType.transparency,
+        type: here ? MaterialType.canvas : MaterialType.transparency,
+        color: here ? AppColors.surface : null,
+        borderRadius: here ? BorderRadius.circular(14) : null,
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             child: Row(children: [
-              StaffNavIcon(icon, tint: color),
+              StaffNavIcon(icon,
+                  tint: here ? AppColors.onAccent : color,
+                  ground: here ? AppColors.primary : (light ? AppColors.surface : null)),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -145,7 +158,7 @@ class StaffStatusCard extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
         child: Material(
-          color: Color.alphaBlend(color.withValues(alpha: AppColors.isLight ? 0.07 : 0.10), AppColors.surface),
+          color: AppColors.isLight && color == AppColors.textMuted ? AppColors.surface : AppColors.tint(color, 0.10),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
             side: BorderSide(color: color.withValues(alpha: 0.35)),
@@ -211,7 +224,7 @@ class StaffAccentCard extends StatelessWidget {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              Color.alphaBlend(b.withValues(alpha: AppColors.isLight ? 0.14 : 0.20), AppColors.surface),
+              AppColors.isLight ? AppColors.selectionStrong : Color.alphaBlend(b.withValues(alpha: 0.20), AppColors.surface),
               AppColors.surface,
             ],
           ),

@@ -13,6 +13,7 @@ import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart
 import 'package:google_mlkit_commons/google_mlkit_commons.dart' as mlkit_commons;
 
 import '../build_info.dart';
+import '../theme/app_colors.dart';
 import 'app_lock.dart';
 import 'hid_keys.dart';
 
@@ -676,19 +677,19 @@ class _CompactCameraScannerDialogState extends State<_CompactCameraScannerDialog
 ),
             const SizedBox(height: 10),
             if (_errorText == null && !_autoRetryPending && !_photoScanInProgress)
-              const Text(
+              Text(
                 'Наведите камеру на код',
-                style: TextStyle(color: Colors.grey, fontSize: 13),
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13),
               ),
             if (_autoRetryPending)
-              const Text(
+              Text(
                 'Повторный запуск камеры…',
-                style: TextStyle(color: Colors.grey, fontSize: 13),
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13),
               ),
             if (_photoScanInProgress)
-              const Text(
+              Text(
                 'Обработка фото…',
-                style: TextStyle(color: Colors.grey, fontSize: 13),
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13),
               ),
             // Ссылка на ручной ввод доступна всегда, а не только после
             // сбоя камеры — на устройствах, где живое превью в принципе не

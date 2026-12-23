@@ -103,7 +103,7 @@ class _TableQrScreenState extends State<TableQrScreen> {
             margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AppColors.warning.withValues(alpha: 0.15),
+              color: AppColors.wash(AppColors.warning, 0.15),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppColors.warning.withValues(alpha: 0.6)),
             ),

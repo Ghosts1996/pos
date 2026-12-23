@@ -44,7 +44,10 @@ class GuestRequestsBanner extends StatelessWidget {
                   margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceElevated,
+                    // Светлая тема: полоса янтарная, ждут давно — красная;
+                    // бледная рамка на белом не бросалась в глаза.
+                    color: (urgent ? AppColors.palette.toneOverdue : AppColors.palette.toneEnding)?.fill ??
+                        AppColors.surfaceElevated,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: urgent ? AppColors.danger : AppColors.warning,
@@ -68,8 +71,8 @@ class GuestRequestsBanner extends StatelessWidget {
                         ),
                       ),
                       Text('Показать',
-                          style: TextStyle(color: AppColors.primary, fontSize: 13)),
-                      Icon(Icons.chevron_right, size: 18, color: AppColors.primary),
+                          style: TextStyle(color: AppColors.accent, fontSize: 13)),
+                      Icon(Icons.chevron_right, size: 18, color: AppColors.accent),
                     ],
                   ),
                 ),

@@ -497,11 +497,16 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   }
 
   /// Кнопка поверх карты: открыть или спрятать список столов.
-  Widget _listButton(int count, {required bool open}) => Material(
-        color: AppColors.surfaceElevated,
+  ///
+  /// В светлой теме — графитовая «пилюля» с белым текстом: белая кнопка на
+  /// белой схеме терялась.
+  Widget _listButton(int count, {required bool open}) {
+    final light = AppColors.isLight;
+    return Material(
+        color: light ? AppColors.primary : AppColors.surfaceElevated,
         elevation: 6,
-        shadowColor: Colors.black.withValues(alpha: 0.35),
-        shape: StadiumBorder(side: BorderSide(color: AppColors.border)),
+        shadowColor: light ? const Color(0x80282420) : Colors.black.withValues(alpha: 0.35),
+        shape: StadiumBorder(side: BorderSide(color: light ? AppColors.primary : AppColors.border)),
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: () => _setListOpen(!open),
@@ -510,17 +515,20 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(open ? Icons.close_rounded : Icons.view_list_rounded, size: 20, color: AppColors.primary),
+                Icon(open ? Icons.close_rounded : Icons.view_list_rounded,
+                    size: 20, color: light ? AppColors.onAccent : AppColors.primary),
                 const SizedBox(width: 8),
                 Text(
                   open ? 'Скрыть список' : 'Показать список · $count',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                  style: TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w600, color: light ? AppColors.onAccent : AppColors.textPrimary),
                 ),
               ],
             ),
           ),
         ),
       );
+  }
 
   /// Шторка или панель со списком столов: заголовок и сетка карточек.
   Widget _listPanel(int count, Widget list, {required BorderRadius radius, bool handle = false, double bottomInset = 0}) =>
@@ -567,7 +575,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   /// Схема в рамке: скруглённая «площадка» зала.
   Widget _mapFrame(Widget map) => DecoratedBox(
         decoration: BoxDecoration(
-          color: AppColors.surface.withValues(alpha: 0.55),
+          color: AppColors.isLight ? AppColors.palette.hallFloor : AppColors.surface.withValues(alpha: 0.55),
           borderRadius: BorderRadius.circular(22),
           border: Border.all(color: AppColors.border),
         ),
@@ -655,7 +663,13 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
           showCheckmark: false,
           avatar: f == _HallFilter.all
               ? null
-              : Container(width: 9, height: 9, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+              // На графитовом выбранном чипе точка светлее — иначе не видна.
+              : Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                      color: AppColors.isLight && _filter == f ? Color.lerp(color, Colors.white, 0.5) : color,
+                      shape: BoxShape.circle)),
           label: Text('$label  $n'),
           selected: _filter == f,
           onSelected: (_) => setState(() => _filter = _filter == f ? _HallFilter.all : f),
