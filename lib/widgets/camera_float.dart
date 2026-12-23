@@ -223,7 +223,7 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
 
   Widget _video(VenueCamera cam, {required bool compact}) {
     Widget live() => CameraLiveView(
-          key: ValueKey('${cam.liveUrl}|${cam.remoteUrl}'),
+          key: _liveKey,
           camera: cam,
           active: _appActive,
           compact: compact,
@@ -248,6 +248,8 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
   }
 
   final _tapoKey = GlobalKey();
+  // Одно и то же видео в окне и на весь экран: без второго подключения к камере.
+  final _liveKey = GlobalKey();
 
   Widget _header(VenueCamera cam, bool recording, {required bool full}) => SizedBox(
         height: 44,
