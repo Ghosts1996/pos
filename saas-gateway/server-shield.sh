@@ -269,6 +269,69 @@ if [[ $QUICK -eq 0 ]]; then
   [[ -n "$exposed" ]] && say "!! наружу открыты порты баз: $exposed (программы в Docker или правило не встало) — закройте их в настройках этих программ"
 fi
 
+# ---------------------------------------------------------------- службы в песочнице
+# Даже если через уязвимость в коде кто-то выполнит команду от имени службы:
+#   * pii-gateway (персональные данные) не тронет ядро, модули, часы, имя
+#     сервера, /proc/sys, не заглянет в /home и /root и не получит новых прав;
+#   * saas-gateway не увидит программу и ключи pii-gateway.
+# Остальные ограничения saas-gateway давать НЕЛЬЗЯ: у службы с User= systemd
+# при ProtectKernel*, ProtectClock, ProtectHostname, LockPersonality,
+# Restrict*, SystemCallArchitectures сам включает NoNewPrivileges, а он
+# запрещает sudo — новым заведениям перестали бы выпускаться сертификаты.
+# После включения — проверка /health; служба не ответила — ограничения
+# снимаются сами.
+sandboxed=()
+if [[ $QUICK -eq 0 ]] && command -v systemctl >/dev/null; then
+  harden_unit() {
+    local name="$1" port="$2" extra="$3"
+    systemctl cat "$name.service" >/dev/null 2>&1 || return 0
+    local dir="/etc/systemd/system/$name.service.d" file="/etc/systemd/system/$name.service.d/zalpos-sandbox.conf"
+    local want
+    want="# Создано server-shield.sh (ZalPOS): песочница службы.
+[Service]
+ProtectControlGroups=yes
+${extra}"
+    if [[ -f "$file" && "$(cat "$file")" == "$want" ]]; then sandboxed+=("$name"); return 0; fi
+    mkdir -p "$dir"
+    printf '%s\n' "$want" > "$file"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl restart "$name" >/dev/null 2>&1 || true
+    local ok=0 i
+    for i in $(seq 1 20); do
+      sleep 1
+      if curl -fsS -m 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then ok=1; break; fi
+    done
+    if [[ $ok -eq 1 ]]; then
+      sandboxed+=("$name")
+      say "ok: служба $name работает в песочнице"
+    else
+      rm -f "$file"
+      systemctl daemon-reload >/dev/null 2>&1 || true
+      systemctl restart "$name" >/dev/null 2>&1 || true
+      say "!! служба $name не ответила в песочнице — ограничения сняты, работает как раньше"
+    fi
+  }
+  env_port() { local p; p="$(grep -m1 '^PORT=' "$1" 2>/dev/null | cut -d= -f2 | tr -dc '0-9')"; echo "${p:-$2}"; }
+  harden_unit saas-gateway "$(env_port /etc/saas-gateway.env 8081)" "InaccessiblePaths=-/etc/pii-gateway.env -/opt/pii-gateway"
+  harden_unit pii-gateway "$(env_port /etc/pii-gateway.env 8080)" "NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+InaccessiblePaths=-/etc/saas-gateway.env -/opt/saas-gateway"
+else
+  for n in saas-gateway pii-gateway; do
+    [[ -f "/etc/systemd/system/$n.service.d/zalpos-sandbox.conf" ]] && sandboxed+=("$n")
+  done
+fi
+
 # ---------------------------------------------------------------- итог для сводки
 f2b="none"
 banned=0
@@ -290,7 +353,7 @@ reboot=false
 [[ -f /var/run/reboot-required ]] && reboot=true
 json_list() { local s="$1"; [[ -z "$s" ]] && { echo "[]"; return; }; echo "[\"${s//,/\",\"}\"]"; }
 cat > "$STATE/status.json.tmp" <<JSON
-{"at":"$(date -Is)","fail2ban":"$f2b","sshBanned":$banned,"autoUpdates":"$auto","sshPassword":"$pw","closed":$(json_list "$closed"),"exposed":$(json_list "$exposed"),"firewallRules":$fw_rules,"rebootRequired":$reboot}
+{"at":"$(date -Is)","fail2ban":"$f2b","sshBanned":$banned,"autoUpdates":"$auto","sshPassword":"$pw","closed":$(json_list "$closed"),"exposed":$(json_list "$exposed"),"firewallRules":$fw_rules,"sandboxed":$(json_list "$(printf '%s\n' "${sandboxed[@]}" | grep . | paste -sd, -)"),"rebootRequired":$reboot}
 JSON
 mv "$STATE/status.json.tmp" "$STATE/status.json"
 chmod 644 "$STATE/status.json"

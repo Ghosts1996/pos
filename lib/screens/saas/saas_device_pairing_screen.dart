@@ -199,15 +199,15 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
         'владельца, раздел «Устройства».';
     if (_resettingDemo) {
       return 'Демо-заведение прожило 3 дня и сбросилось вместе со всеми данными. '
-          'Откройте новое демо в исходном виде или присоедините планшет '
+          'Откройте новое демо в исходном виде или присоедините устройство '
           'к своему заведению. $where';
     }
     final venue = widget.lostVenueName?.trim() ?? '';
     if (venue.isNotEmpty) {
-      return 'Планшет больше не подключён к заведению «$venue» — его могли '
+      return 'Устройство больше не подключено к заведению «$venue» — его могли '
           'отключить в личном кабинете. Присоедините его заново. $where';
     }
-    return 'Этот планшет ещё не привязан ни к одному заведению платформы. $where';
+    return 'Это устройство ещё не подключено ни к одному заведению платформы. $where';
   }
 
   Widget _problemCard() {
@@ -375,7 +375,7 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
                   const BrandMark(),
                   const SizedBox(height: 26),
                   Text(
-                    'Присоединить планшет к заведению',
+                    'Подключить кассу к заведению',
                     textAlign: TextAlign.center,
                     style: AppFonts.display(30),
                   ),

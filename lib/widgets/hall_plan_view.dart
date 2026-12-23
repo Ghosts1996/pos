@@ -106,6 +106,12 @@ class HallPlanView extends StatefulWidget {
   /// хватило места, видно прокруткой схемы.
   static const double minFitScale = 0.5;
 
+  /// От этой ширины (планшет, моноблок) схема показывает весь зал целиком.
+  static const double wholeFromWidth = 600;
+
+  /// Крупнее не растягиваем: два стола на большом мониторе — не плакат.
+  static const double maxWholeScale = 2.0;
+
   /// Масштаб, в котором область столов [content] помещается в [viewport]
   /// (с полями [pad]): не мельче [minFitScale] и не крупнее 1.25.
   static double fitScale(Rect content, Size viewport, {double pad = 12}) {
@@ -234,11 +240,23 @@ class _HallPlanViewState extends State<HallPlanView> {
   Widget _fitted(BoxConstraints box) {
     const pad = 8.0;
     final viewport = Size(box.maxWidth, box.maxHeight);
-    final content = _content();
-    final start = HallPlanView.fitScale(content, viewport, pad: pad);
+    var content = _content();
     // Отдалить можно до всех столов на экране, если в удобном масштабе
     // они не поместились.
-    final whole = math.min((viewport.width - pad * 2) / content.width, (viewport.height - pad * 2) / content.height);
+    var whole = math.min((viewport.width - pad * 2) / content.width, (viewport.height - pad * 2) / content.height);
+    var start = HallPlanView.fitScale(content, viewport, pad: pad);
+    // SaaS, планшет и моноблок: сразу виден весь зал, во весь экран — листать
+    // не нужно (видео 23.12.2026: верх и низ большого зала были за краем).
+    // Справа — место под кнопки масштаба, чтобы не закрывали столы.
+    if (kSaasMode && viewport.width >= HallPlanView.wholeFromWidth && viewport.height > 0) {
+      final reserve = widget.zoomButtons ? 62.0 : 0.0;
+      final byWidth = (viewport.width - pad * 2 - reserve) / content.width;
+      start = whole = math.max(0.05, math.min(HallPlanView.maxWholeScale, math.min(byWidth, (viewport.height - pad * 2) / content.height)));
+      final slack = (viewport.width - content.width * start) / 2;
+      if (slack < reserve) {
+        content = Rect.fromLTRB(content.left, content.top, content.right + 2 * (reserve - slack) / start, content.bottom);
+      }
+    }
     return _zoomable(
       viewport: viewport,
       area: content,
@@ -405,7 +423,7 @@ class _HallPlanViewState extends State<HallPlanView> {
           btn('hall-zoom-out', Icons.remove, 'Отдалить', () => _zoomBy(kSaasMode ? 1 / 1.5 : 0.8, viewport, minScale, maxScale, clamp)),
           if (_placed != null) ...[
             const SizedBox(height: 8),
-            btn('hall-zoom-fit', Icons.fit_screen_outlined, 'Как было', () {
+            btn('hall-zoom-fit', Icons.fit_screen_outlined, kSaasMode ? 'Весь зал' : 'Как было', () {
               _transform.value = _placed!.clone();
               clamp();
             }),

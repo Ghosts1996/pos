@@ -145,7 +145,7 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
               _snack('Сигнал звучит 8 секунд. Не слышно — прибавьте громкость будильника на планшете');
             },
             icon: const Icon(Icons.volume_up_outlined),
-            label: const Text('Проверить сигнал на этом планшете'),
+            label: const Text('Проверить сигнал на этом устройстве'),
           ),
         ],
       );

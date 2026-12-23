@@ -11,6 +11,7 @@ import 'build_info.dart';
 import 'firebase_options.dart';
 import 'models/employee.dart';
 import 'models/tenant_models.dart';
+import 'services/ui_scale.dart';
 import 'services/window_mode.dart';
 import 'services/ai/tooken_client.dart';
 import 'services/app_bootstrap.dart';
@@ -145,6 +146,8 @@ void main() async {
   AppUpdateService.start(app: 'pos');
   // Windows: на весь экран без рамки (выбор кассира запоминается).
   unawaited(WindowMode.init());
+  // Windows: размер кнопок и текста, выбранный на этом устройстве.
+  await UiScale.load();
 
   // «🎥 Момент» из бота заведения: касса открывает окно камеры на событии.
   if (kSaasMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -318,7 +321,7 @@ class HookahPosApp extends StatelessWidget {
       // открывает вход в новое демо с чистого стека.
       builder: (context, child) => PeopleRefresh(
         child: AdaptiveAppFrame(
-        child: AppUpdateBanner(
+        child: UiScaleFrame(child: AppUpdateBanner(
           child: ValueListenableBuilder<bool>(
             valueListenable: DemoGate.expired,
             builder: (context, demoExpired, _) => ValueListenableBuilder<Employee?>(
@@ -360,7 +363,7 @@ class HookahPosApp extends StatelessWidget {
             ),
           ),
         ),
-      ),
+      )),
       ),
     );
   }

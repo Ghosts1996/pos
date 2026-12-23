@@ -32,6 +32,7 @@ import '../../widgets/load_failed_view.dart';
 import '../../utils/kitchen_slips.dart';
 import '../../utils/sale_kind.dart';
 import '../../theme/app_colors.dart';
+import '../../services/ui_scale.dart';
 import '../../utils/parse.dart';
 
 /// Настройки интеграций: чековый принтер (Bluetooth/сеть) и адрес УТМ
@@ -1274,6 +1275,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             _printerSection(),
             if (kSaasMode) _scaleTile(),
             if (kSaasMode) _drawerTile(),
+            if (UiScale.supported) _uiScaleTile(),
             if (WinTouchKeyboard.supported) _oskTile(),
             _kassaSection(),
             _terminalSection(),
@@ -1307,6 +1309,44 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       ),
     );
   }
+
+  /// Размер кнопок и текста на этом компьютере (SaaS, Windows).
+  Widget _uiScaleTile() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          color: AppColors.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: AppColors.border),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.zoom_in),
+                SizedBox(width: 12),
+                Expanded(child: Text('Размер кнопок и текста', style: TextStyle(fontWeight: FontWeight.w700))),
+              ]),
+              const SizedBox(height: 4),
+              const Text('На этом компьютере. Если на моноблоке всё мелко и трудно попасть пальцем — выберите крупнее.'),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final o in UiScale.options.entries)
+                  ChoiceChip(
+                    key: ValueKey('ui-scale-${o.key}'),
+                    label: Text(o.value),
+                    selected: UiScale.value.value == o.key,
+                    onSelected: (_) async {
+                      await UiScale.set(o.key);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+              ]),
+            ]),
+          ),
+        ),
+      );
 
   /// Экранная клавиатура Windows на этом устройстве (SaaS, Windows).
   Widget _oskTile() => Padding(
