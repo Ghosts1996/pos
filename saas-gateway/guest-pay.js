@@ -313,6 +313,26 @@ function xmlCode(xml, block) {
 }
 
 /**
+ * Оплаченный счёт Робокассы — точно наш? Номер счёта придумывает магазин, и
+ * по тому же номеру могли заплатить другую сумму или другому заведению.
+ * Сравниваем сумму (с запасом 10 % на комиссию) и метку Shp_t, если Робокасса
+ * их вернула. "" — всё сходится.
+ */
+function robokassaMismatch(xml, expect) {
+  if (!expect) return "";
+  const text = String(xml || "");
+  const sums = ["IncSum", "OutSum"].map((tag) => {
+    const m = new RegExp(`<${tag}>\\s*([\\d.,]+)\\s*</${tag}>`, "i").exec(text);
+    return m ? Number(m[1].replace(",", ".")) : NaN;
+  }).filter((v) => Number.isFinite(v) && v > 0);
+  const want = Number(expect.amount);
+  if (sums.length && want > 0 && Math.max(...sums) < want * 0.9) return `пришло ${Math.max(...sums)} ₽ вместо ${want} ₽`;
+  const shp = /<Name>\s*Shp_t\s*<\/Name>\s*<Value>\s*([^<\s]*)\s*<\/Value>/i.exec(text);
+  if (shp && expect.tenantId && shp[1] !== expect.tenantId) return "счёт другого заведения";
+  return "";
+}
+
+/**
  * Сколько предоплаты нужно за бронь. Банкет — своя сумма (banquetPrepay).
  * Иначе по настройкам заведения: за гостя (perGuest × гостей) или за бронь,
  * если гостей не меньше «от скольких». 0 — предоплата не нужна.
@@ -403,12 +423,17 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     return data;
   }
 
-  async function nextRobokassaInvId(tenantId) {
-    const ref = tenantRef(tenantId).collection("meta").doc("onlinePayCounter");
+  /**
+   * Номер счёта Робокассы — один ряд на всю платформу: точки сети часто
+   * работают с одним магазином Робокассы, и одинаковые номера у двух точек
+   * значили бы «чужая оплата закрыла мой счёт». Начинаем с миллиарда — выше
+   * прежних номеров (у каждого заведения был свой ряд от 700 000 001) и
+   * номеров сайта заведения в том же магазине.
+   */
+  async function nextRobokassaInvId() {
+    const ref = db().collection("meta").doc("guestPayCounter");
     return db().runTransaction(async (tx) => {
-      // С большого числа — чтобы не встретиться с номерами счетов сайта
-      // заведения в том же магазине Робокассы.
-      const next = (Number((await tx.get(ref)).data()?.robokassaInvId) || 700000000) + 1;
+      const next = (Number((await tx.get(ref)).data()?.robokassaInvId) || 1000000000) + 1;
       tx.set(ref, { robokassaInvId: next }, { merge: true });
       return next;
     });
@@ -446,7 +471,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         return { docId: null, providerId: String(qr.qrId), url: String(qr.payload) };
       }
       case "robokassa": {
-        const invId = await nextRobokassaInvId(tenantId);
+        const invId = await nextRobokassaInvId();
         const outSum = amount.toFixed(2);
         const shp = `Shp_t=${tenantId}`;
         const params = new URLSearchParams({
@@ -491,16 +516,16 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
    * украденная касса) и подписать «оплачено» сами. Банк не ответил — false:
    * платёж останется ожидающим, его подхватит фоновая проверка (sweep).
    */
-  async function bankSaysPaid(c, providerId) {
+  async function bankSaysPaid(c, providerId, expect) {
     try {
-      return (await bankStatus(c, providerId)) === "paid";
+      return (await bankStatus(c, providerId, expect)) === "paid";
     } catch (e) {
       console.warn(`guest-pay: банк не подтвердил статус ${c.provider}: ${e.message}`);
       return false;
     }
   }
 
-  async function bankStatus(c, providerId) {
+  async function bankStatus(c, providerId, expect = null) {
     switch (c.provider) {
       case "tinkoff":
       case "tinkoff_form": {
@@ -525,7 +550,14 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         const r = await call(`${ROBOKASSA_STATE_URL}?${q.toString()}`, {}, "Робокасса");
         if (xmlCode(r.text, "Result") !== 0) return "pending";
         const state = xmlCode(r.text, "State");
-        if (state === 100) return "paid";
+        if (state === 100) {
+          const why = robokassaMismatch(r.text, expect);
+          if (why) {
+            console.warn(`guest-pay: счёт Робокассы ${providerId} оплачен, но не засчитан: ${why}`);
+            return "pending";
+          }
+          return "paid";
+        }
         if (state === 10 || state === 60) return "failed";
         return "pending";
       }
@@ -594,7 +626,9 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     await db().runTransaction(async (tx) => {
       const pay = await tx.get(payRef);
       const p = pay.data();
-      if (!p || p.status !== "pending") return;
+      // Засчитываем и после «не прошла»/«истекла»: на странице банка гость
+      // пробует другую карту или платит по ссылке позже — деньги уже пришли.
+      if (!p || p.status === "paid") return;
       // Предоплата брони (банкета): деньги — в бронь, касса пробьёт чек
       // «аванс» сама (lib/services/booking_fiscal_service.dart), при посадке
       // предоплата переходит в счёт.
@@ -619,7 +653,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
           clientUid: p.clientUid || "",
           guestName: "",
           type: "paid",
-          comment: `Предоплата ${p.banquet ? "банкета" : "брони"} (${bank}): ${p.amount} ₽${r && r.startTime ? ` — бронь ${p.when || ""}` : ""}. Чек «аванс» касса пробьёт сама, при посадке предоплата будет в счёте`,
+          comment: `Предоплата ${p.banquet ? "банкета" : "брони"} (${bank}): ${p.amount} ₽${r && r.startTime ? ` — бронь ${p.when || ""}` : ""}.${!r || ["cancelled", "noShow", "no_show"].includes(r.status) ? " Бронь уже отменена — верните деньги гостю или свяжитесь с ним." : ""} Чек «аванс» касса пробьёт сама, при посадке предоплата будет в счёте`,
           status: "new",
           createdAt: now,
         };
@@ -658,20 +692,47 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     await pendingCol().doc(`${tenantId}__${paymentId}`).delete().catch(() => {});
   }
 
-  async function markFailed(tenantId, paymentId, reason) {
+  /**
+   * Не оплачен: отказ банка, истёк или заменён новой ссылкой. Пока ссылка
+   * жива (final — уже нет), фоновая проверка продолжает спрашивать банк:
+   * после отказа гость там же пробует другую карту.
+   */
+  async function markFailed(tenantId, paymentId, reason, { final = false } = {}) {
     const ref = tenantRef(tenantId).collection("guestPayments").doc(paymentId);
     await db().runTransaction(async (tx) => {
       const p = (await tx.get(ref)).data();
       if (p && p.status === "pending") tx.update(ref, { status: reason });
     });
-    await pendingCol().doc(`${tenantId}__${paymentId}`).delete().catch(() => {});
+    if (final) await pendingCol().doc(`${tenantId}__${paymentId}`).delete().catch(() => {});
+  }
+
+  const expectOf = (tenantId, p) => ({ amount: Number(p && p.amount) || 0, tenantId });
+
+  /**
+   * Прежние неоплаченные ссылки того же человека на этот же счёт (сумма
+   * изменилась — гость дозаказал): оплаченную засчитываем, остальные гасим в
+   * банке, чтобы не заплатить дважды. → true, если что-то засчитали.
+   */
+  async function closeStale(tenantId, creds, list) {
+    const done = await Promise.all(list.slice(0, 5).map(async (p) => {
+      if (p.provider !== creds.provider || !p.providerId) return false;
+      const st = await bankStatus(creds, p.providerId, expectOf(tenantId, p)).catch(() => "pending");
+      if (st === "paid") {
+        await markPaid(tenantId, p.id);
+        return true;
+      }
+      await cancelPayment(creds, p.providerId);
+      await markFailed(tenantId, p.id, "replaced");
+      return false;
+    }));
+    return done.includes(true);
   }
 
   /** Проверяет платёж в банке и записывает итог. → 'paid' | 'failed' | 'pending'. */
   async function resolvePayment(tenantId, paymentId, p) {
     const { creds } = await venueSettings(tenantId);
     if (!creds || creds.provider !== (p.provider || "tinkoff")) return "pending";
-    const st = await bankStatus(creds, p.providerId || paymentId);
+    const st = await bankStatus(creds, p.providerId || paymentId, expectOf(tenantId, p));
     if (st === "paid") await markPaid(tenantId, paymentId);
     if (st === "failed") await markFailed(tenantId, paymentId, "failed");
     return st;
@@ -716,16 +777,23 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       .filter((x) => x.status === "pending" && x.method !== "link")
       .reduce((a, x) => a + (Number(x.amount) || 0), 0);
     const bill = sessionBill(session, excludeTobacco);
-    const due = amountDue({ bill, tips, paid: Number(session.guestPaidTotal) || 0 });
+    let due = amountDue({ bill, tips, paid: Number(session.guestPaidTotal) || 0 });
     if (due < 1) throw new HttpError(409, "По счёту нечего оплачивать");
 
     // Повторное нажатие — та же ссылка, а не второй платёж на ту же сумму.
     const fresh = Date.now() - 10 * 60 * 1000;
-    const prev = (await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs
+    const open = (await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs
       .map((d) => ({ id: d.id, ...d.data() }))
-      .find((p) => p.status === "pending" && p.clientUid === decoded.uid && Math.abs((p.amount || 0) - due) < 0.005 &&
-        p.provider === creds.provider && p.url && (p.createdAt?.toMillis?.() || 0) > fresh);
+      .filter((p) => p.status === "pending" && p.clientUid === decoded.uid && !p.courierId);
+    const prev = open.find((p) => Math.abs((p.amount || 0) - due) < 0.005 &&
+      p.provider === creds.provider && p.url && (p.createdAt?.toMillis?.() || 0) > fresh);
     if (prev) return sendJson(res, 200, { paymentId: prev.id, payload: prev.url, url: prev.url, amount: due, provider: creds.provider });
+    if (!demo && open.length && await closeStale(tenantId, creds, open)) {
+      // Прежняя ссылка оказалась оплачена — остаток считаем заново.
+      session = (await t.collection("sessions").doc(sessionId).get()).data() || session;
+      due = amountDue({ bill, tips, paid: Number(session.guestPaidTotal) || 0 });
+      if (due < 1) throw new HttpError(409, "Прошлая оплата прошла — счёт оплачен");
+    }
 
     const orderId = `g${Date.now().toString(36)}${crypto.randomBytes(4).toString("hex")}`;
     if (demo) {
@@ -810,11 +878,14 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     if (!seller) throw new HttpError(409, "Заведение не указало реквизиты продавца");
     // Повторное нажатие — та же ссылка.
     const fresh = Date.now() - 10 * 60 * 1000;
-    const prev = (await t.collection("guestPayments").where("reservationId", "==", reservationId).get()).docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .find((p) => p.status === "pending" && p.clientUid === decoded.uid && Math.abs((p.amount || 0) - due) < 0.005 &&
-        p.provider === creds.provider && p.url && (p.createdAt?.toMillis?.() || 0) > fresh);
+    const open = (await t.collection("guestPayments").where("reservationId", "==", reservationId).get()).docs
+      .map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.status === "pending" && p.clientUid === decoded.uid);
+    const prev = open.find((p) => Math.abs((p.amount || 0) - due) < 0.005 &&
+      p.provider === creds.provider && p.url && (p.createdAt?.toMillis?.() || 0) > fresh);
     if (prev) return sendJson(res, 200, { paymentId: prev.id, payload: prev.url, url: prev.url, amount: due, provider: creds.provider });
+    if (!demo && open.length && await closeStale(tenantId, creds, open)) {
+      throw new HttpError(409, "Прошлая оплата прошла — обновите экран брони");
+    }
     const orderId = `b${Date.now().toString(36)}${crypto.randomBytes(4).toString("hex")}`;
     const when = start ? new Date(start + 3 * 3600e3).toISOString().slice(5, 16).replace("T", " ").replace(/^(\d\d)-(\d\d)/, "$2.$1") : "";
     const base = {
@@ -863,15 +934,23 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     if (!seller) throw new HttpError(409, "Заведение не указало реквизиты продавца — примите оплату другим способом");
     const loyalty = (await t.collection("settings").doc("loyalty").get()).data() || {};
     const excludeTobacco = typeof loyalty.excludeTobaccoFromPromo === "boolean" ? loyalty.excludeTobaccoFromPromo : true;
-    const due = amountDue({ bill: sessionBill(session, excludeTobacco), tips: 0, paid: Number(session.guestPaidTotal) || 0 });
+    const dueOf = (x) => amountDue({ bill: sessionBill(x, excludeTobacco), tips: 0, paid: Number(x.guestPaidTotal) || 0 });
+    let due = dueOf(session);
     if (due < 1) throw new HttpError(409, "По заказу нечего оплачивать");
     // Повторное нажатие — тот же QR, а не второй платёж.
     const fresh = Date.now() - 10 * 60 * 1000;
-    const prev = (await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .find((p) => p.status === "pending" && p.courierId === courierId && Math.abs((p.amount || 0) - due) < 0.005 &&
-        p.provider === creds.provider && p.url && (p.createdAt?.toMillis?.() || 0) > fresh);
+    const open = (await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs
+      .map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.status === "pending");
+    const prev = open.find((p) => p.courierId === courierId && Math.abs((p.amount || 0) - due) < 0.005 &&
+      p.provider === creds.provider && p.url && (p.createdAt?.toMillis?.() || 0) > fresh);
     if (prev) return { paymentId: prev.id, url: prev.url, amount: due, status: "pending" };
+    // Гость мог только что оплатить заказ в приложении — у двери второй раз
+    // платить не должен.
+    if (!demo && open.length && await closeStale(tenantId, creds, open)) {
+      session = (await t.collection("sessions").doc(sessionId).get()).data() || session;
+      due = dueOf(session);
+      if (due < 1) throw new HttpError(409, "Гость уже оплатил заказ онлайн — денег у двери брать не нужно");
+    }
     const orderId = `c${Date.now().toString(36)}${crypto.randomBytes(4).toString("hex")}`;
     const base = {
       sessionId, tableId: session.tableId || "", tableName: session.tableName || "", orderType: session.orderType || "",
@@ -977,7 +1056,10 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const kassa = (await tenantRef(tenantId).collection("kassaPayments")
       .where("providerId", "==", invId).limit(5).get()).docs.find((d) => d.data().provider === "robokassa");
     // Подпись паролем №2 — только допуск: «оплачено» подтверждает сама Робокасса.
-    if ((doc || kassa) && await bankSaysPaid(creds, invId)) {
+    const found = doc || kassa;
+    if (found && Number(p.OutSum) < (Number(found.data().amount) || 0) * 0.9) {
+      console.warn(`guest-pay: Робокасса, счёт ${invId}: сумма ${p.OutSum} меньше счёта`);
+    } else if (found && await bankSaysPaid(creds, invId, expectOf(tenantId, found.data()))) {
       if (doc) await markPaid(tenantId, doc.id);
       if (kassa) await kassaSettle(tenantId, kassa.id, "paid");
     }
@@ -1134,9 +1216,9 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     let late = null;
     await db().runTransaction(async (tx) => {
       const p = (await tx.get(ref)).data();
-      if (!p || !["pending", "cancelled"].includes(p.status)) return;
+      if (!p || ["paid", "paid_late"].includes(p.status)) return;
       const now = admin.firestore.Timestamp.now();
-      if (status === "paid" && p.status === "cancelled") {
+      if (status === "paid" && p.status !== "pending") {
         tx.update(ref, { status: "paid_late", paidAt: now });
         late = { amount: p.amount, provider: p.provider, now };
         return;
@@ -1157,7 +1239,9 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         createdAt: late.now,
       });
     }
-    if (status !== "pending") await pendingCol().doc(`${tenantId}__${id}`).delete().catch(() => {});
+    // После отказа банк ещё спрашиваем (sweepKassa): гость мог заплатить с
+    // другой карты на той же странице.
+    if (status === "paid") await pendingCol().doc(`${tenantId}__${id}`).delete().catch(() => {});
   }
 
   async function handleKassaStart(req, res) {
@@ -1201,7 +1285,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
   async function kassaResolve(tenantId, id, p) {
     const c = onlinePaySettings((await tenantRef(tenantId).collection("settings").doc("integrations").get()).data());
     if (!c || c.provider !== p.provider) return "pending";
-    const st = await bankStatus(c, p.providerId);
+    const st = await bankStatus(c, p.providerId, expectOf(tenantId, p));
     if (st !== "pending") await kassaSettle(tenantId, id, st);
     return st;
   }
@@ -1236,12 +1320,12 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     if (p.status !== "pending") return sendJson(res, 200, { status: kassaFinal(p.status) });
     const c = onlinePaySettings((await tenantRef(tenantId).collection("settings").doc("integrations").get()).data());
     if (c && c.provider === p.provider) {
-      if (await bankStatus(c, p.providerId).catch(() => "pending") === "paid") {
+      if (await bankStatus(c, p.providerId, expectOf(tenantId, p)).catch(() => "pending") === "paid") {
         await kassaSettle(tenantId, paymentId, "paid");
         return sendJson(res, 200, { status: "paid" });
       }
       await cancelPayment(c, p.providerId);
-      if (await bankStatus(c, p.providerId).catch(() => "pending") === "paid") {
+      if (await bankStatus(c, p.providerId, expectOf(tenantId, p)).catch(() => "pending") === "paid") {
         await kassaSettle(tenantId, paymentId, "paid");
         return sendJson(res, 200, { status: "paid" });
       }
@@ -1257,7 +1341,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
   /** Фоновая проверка платежа на кассе: брошенное окно, деньги пришли позже. */
   async function sweepKassa(tenantId, paymentId, createdAt) {
     const p = (await kassaRef(tenantId, paymentId).get()).data();
-    if (!p || !["pending", "cancelled"].includes(p.status)) {
+    if (!p || ["paid", "paid_late", "expired"].includes(p.status)) {
       await pendingCol().doc(`${tenantId}__${paymentId}`).delete().catch(() => {});
       return;
     }
@@ -1269,8 +1353,8 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       p.status = "cancelled";
     }
     const st = await kassaResolve(tenantId, paymentId, p);
-    if (st === "pending" && age > PENDING_TTL_MS) {
-      await kassaRef(tenantId, paymentId).update({ status: "expired" });
+    if (st !== "paid" && age > PENDING_TTL_MS) {
+      if (p.status !== "failed") await kassaRef(tenantId, paymentId).update({ status: "expired" });
       await pendingCol().doc(`${tenantId}__${paymentId}`).delete().catch(() => {});
     }
   }
@@ -1307,12 +1391,12 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         }
         const ref = tenantRef(tenantId).collection("guestPayments").doc(paymentId);
         const p = (await ref.get()).data();
-        if (!p || p.status !== "pending") {
+        if (!p || p.status === "paid") {
           await d.ref.delete();
           continue;
         }
         const st = await resolvePayment(tenantId, paymentId, p);
-        if (st === "pending" && age > PENDING_TTL_MS) await markFailed(tenantId, paymentId, "expired");
+        if (st !== "paid" && age > PENDING_TTL_MS) await markFailed(tenantId, paymentId, "expired", { final: true });
       } catch (e) {
         console.error(`guest-pay sweep (${tenantId}/${paymentId}):`, e.message || e);
         // Заведение удалили или сняли ключи банка — запись падала бы
@@ -1336,7 +1420,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
 }
 
 module.exports = {
-  createGuestPay, tbankToken, tokenValid, sessionBill, amountDue, onlinePaySettings, robokassaSig, xmlCode, bookingPrepayDue,
+  createGuestPay, robokassaMismatch, tbankToken, tokenValid, sessionBill, amountDue, onlinePaySettings, robokassaSig, xmlCode, bookingPrepayDue,
   sellerReady, credsPrint, rbsCustomUrl, privateIp, moscowIso,
   PROVIDERS, RBS_URLS, RAIF_URLS, SBP_ONLY, BankUnreachable,
 };

@@ -128,7 +128,7 @@ ok("гостю районы без границ; кривая или огром�
   assert.equal(res.code, 200);
   assert.ok(JSON.parse(res.body.toString()).list.length >= 5);
   m.close();
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
   ok("сервер карты: районы по точке, «собираются», «нет района»");
 }
 

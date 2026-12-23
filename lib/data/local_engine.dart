@@ -405,6 +405,18 @@ class PendingBatch {
   /// без интернета экран не зависает в ожидании сервера.
   final Completer<void> accepted = Completer<void>();
   int serverFailures = 0;
+  DateTime? _failingSince;
+
+  /// Сервер упал на этой пачке: повторяем, пока сбой не продержится долго —
+  /// чеки за полминуты неполадок не теряются. Дольше — запись снимается (на
+  /// сервере она отложена для поддержки), чтобы одна сломанная пачка не
+  /// держала все остальные.
+  static const serverFailureLimit = Duration(minutes: 15);
+  bool keepTrying(DateTime now) {
+    serverFailures++;
+    final since = _failingSince ??= now;
+    return serverFailures < 5 || now.difference(since) < serverFailureLimit;
+  }
 
   void accept() {
     if (!accepted.isCompleted) accepted.complete();
@@ -618,6 +630,11 @@ class LocalEngine {
       }
     } catch (e) {
       debugPrint('local-db: очередь записей не прочитана: $e');
+      // Файл не разобрать, но в нём могут быть чеки: не затираем его новой
+      // очередью, а откладываем рядом — поддержка восстановит.
+      try {
+        await _file('pending.json')?.rename('${storageDir!.path}/pending-broken-$_now.json');
+      } catch (_) {}
     }
   }
 
@@ -883,23 +900,25 @@ class LocalEngine {
       _lastFailure = DateTime.now();
       throw const _Offline();
     }
-    if (resp.statusCode < 500) {
-      _lastSuccess = DateTime.now();
-      ServerClock.syncFromHeader(resp.headers['date']);
-      onServerContact?.call();
-    }
     Map<String, dynamic> j;
     try {
       j = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
     } catch (_) {
       if (resp.statusCode == 413) throw dbError('payload-too-large', 'Слишком большая пачка записей');
-      if (resp.statusCode >= 500 || resp.statusCode == 0) {
-        _lastFailure = DateTime.now();
-        throw const _Offline();
-      }
-      throw dbError('internal', 'Сервер ответил ошибкой ${resp.statusCode}');
+      // Наш сервер всегда отвечает JSON. Страница вместо ответа — это вход в
+      // чужой Wi-Fi, заглушка провайдера или сервер в эту минуту
+      // обновляется: до него не дошли, записи остаются в очереди.
+      _lastFailure = DateTime.now();
+      throw const _Offline();
+    }
+    if (resp.statusCode < 500) {
+      _lastSuccess = DateTime.now();
+      ServerClock.syncFromHeader(resp.headers['date']);
+      onServerContact?.call();
     }
     if (resp.statusCode == 200) return j;
+    // «Слишком часто» — не отказ: чек подождёт в очереди и уйдёт позже.
+    if (resp.statusCode == 429) throw const _Offline();
     final code = (j['code'] ?? '').toString();
     final msg = (j['error'] ?? 'Сервер ответил ошибкой ${resp.statusCode}').toString();
     if (resp.statusCode == 401) throw dbError('unauthenticated', msg);
@@ -1098,9 +1117,12 @@ class LocalEngine {
             }
             continue;
           }
-          if (e.code == 'internal' && ++b.serverFailures < 5) {
-            // Сбой на сервере — ещё попытка позже; после пятой запись снимается,
-            // чтобы одна сломанная пачка не держала все остальные.
+          if (e.code == 'internal' && b.keepTrying(DateTime.now())) {
+            // Сбой на сервере — ещё попытка позже. Касса тем временем работает,
+            // как без связи: записи видны и лежат в очереди на устройстве.
+            for (final p in pending) {
+              p.accept();
+            }
             _retryTimer = Timer(Duration(seconds: _retryDelay), _kickFlush);
             _retryDelay = min(_retryDelay * 2, 15);
             return;

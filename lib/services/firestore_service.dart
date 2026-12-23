@@ -519,7 +519,7 @@ class FirestoreService {
         final started = data['startTime'];
         checks.add({
           'id': doc.id,
-          'label': (data['guestTag'] as String?) ?? '',
+          'label': asText(data['guestTag']),
           'openedAt': started is Timestamp ? started : null,
         });
       }

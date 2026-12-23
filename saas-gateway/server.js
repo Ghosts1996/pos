@@ -94,6 +94,8 @@ const { createAggregators } = require("./aggregators");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
 const { createShield } = require("./shield");
+const { createUsageLimits } = require("./usage-limits");
+const uploadsGuard = require("./uploads-guard");
 const { createPiiInternal } = require("./pii-internal");
 const { createPiiMigrate } = require("./pii-migrate");
 
@@ -417,12 +419,14 @@ function firebaseAuthOrNull() {
   }
 }
 let ownAuthInst = null;
+let authStore = null; // входы людей (auth-store.js)
 function ownAuth() {
   if (!ownAuthInst) {
-    fs.mkdirSync(path.dirname(AUTH_DB_FILE), { recursive: true, mode: 0o700 });
     const { createOwnAuth } = require("./own-auth");
+    const { createAuthStore } = require("./auth-store");
+    authStore = createAuthStore({ admin, file: AUTH_DB_FILE });
     ownAuthInst = createOwnAuth({
-      store: createLocalDb({ admin, file: AUTH_DB_FILE }),
+      store: authStore,
       secretKey: () => tgSecretKey(),
       firebaseAuth: firebaseAuthOrNull,
     });
@@ -430,6 +434,21 @@ function ownAuth() {
   }
   return ownAuthInst;
 }
+/** Уборка входов (own-auth.js sweep). Гостевой вход, по которому есть профиль
+ *  гостя, устройство, членство или запись пользователя, не трогаем. */
+async function sweepAuth() {
+  if (!DATA_LOCAL || !authOwn()) return null;
+  const store = localDataStore();
+  const used = new Set();
+  const last = (p) => p.slice(p.lastIndexOf("/") + 1);
+  for (const col of ["clients", "devices"]) for (const p of store.runSpec({ col, group: true })) used.add(last(p));
+  for (const col of ["users", "guestRecovery", "superAdmins"]) for (const p of store.runSpec({ col })) used.add(last(p));
+  for (const col of ["tenantMembers", "chainMembers"]) for (const p of store.runSpec({ col })) used.add(String((store.raw(p) || {}).userId || ""));
+  const n = await ownAuth().sweep({ used: (uid) => used.has(uid) });
+  if (n.keys || n.codes || n.guests) console.log(`own-auth: уборка — ключей ${n.keys}, кодов ${n.codes}, пустых гостевых входов ${n.guests}`);
+  return n;
+}
+
 /** Отметка «этот uid ещё входит через Firebase» — не чаще раза в час на uid. */
 const firebaseTokenSeen = new Map();
 function noteFirebaseToken(uid) {
@@ -1096,7 +1115,10 @@ async function trialAlreadyUsed(uid) {
   return false;
 }
 
-async function createTenantRecords({ name, slug, chainId = null, uid, email = null, planId = null, venueType = "hookah" }) {
+function createTenantRecords(opts) {
+  return withSlug(opts.slug, () => createTenantRecordsNow(opts));
+}
+async function createTenantRecordsNow({ name, slug, chainId = null, uid, email = null, planId = null, venueType = "hookah" }) {
   const firestore = db();
   await assertSlugFree(firestore, slug, "Этот код заведения уже занят, выберите другой");
 
@@ -1200,6 +1222,48 @@ async function createTenantRecords({ name, slug, chainId = null, uid, email = nu
   return { tenantId, slug, chainId };
 }
 
+/**
+ * Новое заведение или сеть: неоплаченных у одного человека — не больше
+ * UNPAID_VENUES_MAX (каждое — это адрес, сертификат и место на сервере).
+ * Оплаченных — сколько угодно.
+ */
+const UNPAID_VENUES_MAX = 5;
+const TRIAL_CHAIN_POINTS_MAX = 15;
+async function requireVenueRoom(req, decoded) {
+  if (await isSuperAdmin(decoded)) return;
+  authLimit(`venue:${clientIp(req)}`, 20, 24 * 3600 * 1000);
+  const firestore = db();
+  let unpaid = 0;
+  for (const col of ["tenants", "chains"]) {
+    const snap = await firestore.collection(col).where("ownerUserId", "==", decoded.uid).limit(200).get();
+    for (const d of snap.docs) {
+      const v = d.data() || {};
+      if (["deleted", "dissolved"].includes(v.status) || v.demo === true || v.isDemo === true || (col === "tenants" && v.chainId)) continue;
+      const sub = (await firestore.collection("subscriptions").doc(d.id).get()).data() || {};
+      if (sub.status !== "active") unpaid += 1;
+    }
+  }
+  if (unpaid >= UNPAID_VENUES_MAX) {
+    throw new HttpError(409, `У вас уже ${unpaid} неоплаченных заведений — оплатите одно из них или удалите лишние, и можно открыть ещё`);
+  }
+}
+
+// Код (адрес) заведения, который прямо сейчас занимает чей-то запрос: двое
+// одновременно не получат один и тот же.
+const slugsInWork = new Set();
+async function withSlug(slug, fn) {
+  if (slugsInWork.has(slug)) throw new HttpError(409, "Этот код уже занимают — выберите другой или повторите через минуту");
+  slugsInWork.add(slug);
+  try { return await fn(); } finally { slugsInWork.delete(slug); }
+}
+
+/** То же до конца ответа — когда создание идёт прямо в обработчике. */
+function holdSlug(slug, res) {
+  if (slugsInWork.has(slug)) throw new HttpError(409, "Этот код уже занимают — выберите другой или повторите через минуту");
+  slugsInWork.add(slug);
+  res.once("close", () => slugsInWork.delete(slug));
+}
+
 async function handleCreateTenant(req, res) {
   const decoded = await verifyAuth(req);
   if (!decoded.email_verified) {
@@ -1236,6 +1300,7 @@ async function handleCreateTenant(req, res) {
     }
   }
 
+  if (!chainId) await requireVenueRoom(req, decoded);
   const created = await createTenantRecords({
     name: name.trim(), slug, chainId, uid, email: decoded.email || null, planId, venueType,
   });
@@ -1281,6 +1346,8 @@ async function handleCreateChain(req, res) {
   const uid = decoded.uid;
 
   const firestore = db();
+  holdSlug(slug, res);
+  await requireVenueRoom(req, decoded);
   await assertSlugFree(firestore, slug, "Этот код сети уже занят, выберите другой");
 
   const chainRef = firestore.collection("chains").doc();
@@ -1378,6 +1445,7 @@ async function handleConvertTenantToChain(req, res) {
   if (tenant.chainId) throw new HttpError(409, "Заведение уже состоит в сети");
 
   const slug = normalizeSlug(rawSlug || name);
+  holdSlug(slug, res);
   await releaseOwnDissolvedSlug(firestore, slug, uid);
   // Код самого заведения сети тоже не подходит: его поддомен уже занят.
   await assertSlugFree(firestore, slug, "Этот код сети уже занят, выберите другой");
@@ -1516,7 +1584,9 @@ async function handleConvertChainToSingle(req, res) {
   const subRef = firestore.collection("subscriptions");
   const chainSub = (await subRef.doc(chainId).get()).data() || null;
   const now = admin.firestore.FieldValue.serverTimestamp();
-  const status = chainSub && ["trial", "active", "past_due"].includes(chainSub.status) ? chainSub.status : "active";
+  // Подписка сети закрыта или её нет — бессрочно «оплачено» не выдаём.
+  const known = (x) => (["trial", "active", "past_due"].includes(x) ? x : "past_due");
+  const status = known(chainSub ? chainSub.status : chain.status);
   let carriedEnd = (chainSub && chainSub.currentPeriodEnd) || null;
   if (chainSub && chainSub.status === "active") {
     const q = await planSwitchQuote(firestore, { tenantId, planId: planSnap.id });
@@ -1589,6 +1659,12 @@ async function handleInviteTenantMember(req, res) {
     );
   }
 
+  // Почту должен подтвердить её хозяин: иначе доступ к заведению получил бы
+  // тот, кто первым зарегистрировал чужой адрес.
+  if (!invitedUser.emailVerified) {
+    throw new HttpError(409, "Этот человек ещё не подтвердил свою почту. Пусть войдёт в кабинет ZalPOS по ссылке из письма — и пригласите ещё раз");
+  }
+
   const firestore = db();
   const memberRef = firestore.collection("tenantMembers").doc(`${tenantId}_${invitedUser.uid}`);
   const existing = await memberRef.get();
@@ -1646,8 +1722,32 @@ async function migrateCollectionDocs(firestore, srcCol, destCol) {
  * certbot. Нужны скрипт /usr/local/bin/provision-tenant-domain.sh и
  * sudo-правило на него (saas/README.md, «Веб-версия гостя и QR стола»).
  */
-async function provisionTenantDomain(slug) {
-  await new Promise((resolve, reject) => {
+// Certbot не работает в двух экземплярах сразу — запускаем по одному.
+// Let's Encrypt даёт до 50 новых сертификатов в неделю на весь zalpos.ru:
+// оставляем запас, чтобы чужая гора пробных заведений не оставила без адреса
+// настоящего клиента. Не вышло сейчас — раз в сутки выпуск повторяется сам
+// (runCertificateCheck).
+const CERTS_PER_WEEK = 40;
+let certQueue = Promise.resolve();
+function provisionTenantDomain(slug, { manual = false } = {}) {
+  const job = certQueue.then(() => provisionDomainNow(slug, manual));
+  certQueue = job.catch(() => {});
+  return job;
+}
+
+async function provisionDomainNow(slug, manual) {
+  const ref = db().collection("platformStatus").doc("certIssue");
+  const recent = (((await ref.get()).data() || {}).at || []).filter((t) => Date.now() - t < 7 * 86400000);
+  if (!manual && recent.length >= CERTS_PER_WEEK) {
+    shield.alertOnce("cert-budget", 24 * 3600 * 1000, `🌐 <b>Сертификаты заведений: ${recent.length} за неделю</b>\nДо недельного предела Let's Encrypt осталось мало — новым заведениям сертификаты выпустим позже сами. Много пробных заведений разом — проверьте панель.`);
+    throw new Error("недельный запас сертификатов кончился — выпуск повторится сам");
+  }
+  const out = await runProvisionScript(slug);
+  if (!/already provisioned/.test(out)) await ref.set({ at: [...recent, Date.now()] });
+}
+
+function runProvisionScript(slug) {
+  return new Promise((resolve, reject) => {
     execFile(
       "/usr/bin/sudo",
       ["/usr/local/bin/provision-tenant-domain.sh", slug],
@@ -1657,7 +1757,7 @@ async function provisionTenantDomain(slug) {
           reject(new Error(stderr || stdout || error.message));
         } else {
           console.log(`provisionTenantDomain(${slug}): ${stdout.trim()}`);
-          resolve();
+          resolve(String(stdout));
         }
       },
     );
@@ -1690,7 +1790,10 @@ async function chainLocationQuote(chainId) {
   const base = { locationCount, monthlyAdditional, billingPeriod, planName: plan.name || null };
   if (chainSnap.data().demo === true) return { ...base, free: true, reason: "demo", amount: 0 };
   if (locationCount === 0) return { ...base, free: true, reason: "firstLocation", amount: 0 };
-  if (sub.status === "trial") return { ...base, free: true, reason: "trial", amount: 0 };
+  if (sub.status === "trial") {
+    if (locationCount >= TRIAL_CHAIN_POINTS_MAX) throw new HttpError(402, `На пробном периоде — до ${TRIAL_CHAIN_POINTS_MAX} точек. Оплатите подписку сети — и добавляйте дальше`);
+    return { ...base, free: true, reason: "trial", amount: 0 };
+  }
   if (sub.status !== "active") {
     throw new HttpError(402, "Подписка сети не оплачена — сначала продлите её во вкладке «Оплата»");
   }
@@ -1758,7 +1861,8 @@ async function handleChainLocationCheckout(req, res) {
  * уведомление о той же оплате точку второй раз не создаст: событие
  * billingEvents/{eventId} и отметка createdTenantId в счёте.
  */
-async function applyChainLocationPayment({ eventId, provider, chainId, amount, location, requestedBy, test = false, invRef = null }) {
+const applyChainLocationPayment = (opts) => withKeyLock(`payment:${opts.eventId}`, () => applyChainLocationPaymentNow(opts));
+async function applyChainLocationPaymentNow({ eventId, provider, chainId, amount, location, requestedBy, test = false, invRef = null }) {
   const firestore = db();
   const eventRef = firestore.collection("billingEvents").doc(eventId);
   const already = await firestore.runTransaction(async (tx) => {
@@ -2935,13 +3039,28 @@ async function robokassaCharge({ sub, targetId, isChain, price, billingPeriod, d
   return invoice.invId;
 }
 
+/** Действия с одним ключом — строго по очереди (процесс один, замка в памяти хватает). */
+const keyLocks = new Map();
+function withKeyLock(key, fn) {
+  const prev = keyLocks.get(key) || Promise.resolve();
+  const job = prev.catch(() => {}).then(fn);
+  keyLocks.set(key, job);
+  const free = () => { if (keyLocks.get(key) === job) keyLocks.delete(key); };
+  job.then(free, free);
+  return job;
+}
+
+// Банк повторяет уведомление, не дождавшись ответа, а «Оплата пришла»
+// нажимают дважды: одна оплата продлевает срок один раз.
+const applySubscriptionPayment = (opts) => withKeyLock(`payment:${opts.eventId}`, () => applySubscriptionPaymentNow(opts));
+
 /**
  * Зачисление оплаты подписки (handleRobokassaResult). Идемпотентно через
  * billingEvents/{eventId}: повторная доставка того же уведомления не
  * продлевает подписку дважды. [extra] — поля провайдера для автопродления
  * (robokassaParentInvId — родительский платёж Робокассы).
  */
-async function applySubscriptionPayment({ eventId, provider, status, tenantId, chainId, planId, billingPeriod, amount, purpose, test = false, extra = {} }) {
+async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId, chainId, planId, billingPeriod, amount, purpose, test = false, extra = {} }) {
   const billingId = chainId || tenantId;
   const paymentId = eventId;
   const firestore = db();
@@ -2960,7 +3079,7 @@ async function applySubscriptionPayment({ eventId, provider, status, tenantId, c
       test: test === true,
       receivedAt: admin.firestore.FieldValue.serverTimestamp(),
       applied: false,
-    });
+    }, { merge: true });
     return false;
   });
   if (alreadyProcessed) return;
@@ -2989,6 +3108,9 @@ async function applySubscriptionPayment({ eventId, provider, status, tenantId, c
       // съедает оставшиеся дни: новый период — от конца текущего. Пробные
       // дни переходят бесплатными, оплаченные при смене тарифа —
       // пересчитываются по цене нового (periodCarry).
+      // Сервер перезапустился посреди обработки, и уведомление пришло снова:
+      // срок этой оплатой уже продлён — остаётся доделать остальное.
+      if (((await tx.get(eventRef)).data() || {}).periodApplied === true) return;
       const now = Date.now();
       let wasMonthly = 0;
       let nextMonthly = 0;
@@ -3024,6 +3146,7 @@ async function applySubscriptionPayment({ eventId, provider, status, tenantId, c
       // set+merge, а не update: не роняем уведомление 500-й ошибкой
       // (Робокасса будет его повторять), если документа почему-то ещё нет.
       tx.set(subRef, update, { merge: true });
+      tx.set(eventRef, { periodApplied: true }, { merge: true });
     });
     await firestore.collection(chainId ? "chains" : "tenants").doc(billingId).set({
       // Блокировку супер-админа и удалённое заведение оплата не снимает.
@@ -4571,6 +4694,18 @@ function readRawBody(req, maxBytes) {
  * сырые байты картинки с Content-Type image/png|jpeg|webp: на клиенте это
  * XMLHttpRequest с прогрессом, здесь не нужен разбор multipart.
  */
+/** Место на диске под файлы заведения (uploads-guard.js); нет места — понятный отказ. */
+async function reserveUpload(dir, bytes, max) {
+  try {
+    await uploadsGuard.reserve(dir, bytes, max);
+  } catch (e) {
+    if (e.status === 507) shield.alertOnce("uploads-disk", 6 * 3600 * 1000, "💾 <b>На сервере мало места</b>\nФото и вложения временно не принимаются, чтобы кассы могли сохранять чеки. Освободите диск — «🖥 Сервер» → «Место на диске».");
+    throw new HttpError(e.status || 500, e.message);
+  }
+}
+const reserveVenueUpload = (tenantId, bytes) => reserveUpload(path.join(BRANDING_UPLOADS_DIR, tenantId), bytes,
+  uploadsGuard.VENUE_BYTES[DATA_LOCAL ? venueKind(localDataStore(), `tenants/${tenantId}`) : "active"]);
+
 async function handleUploadBrandingLogo(req, res) {
   const decoded = await verifyAuth(req);
   const requestUrl = new URL(req.url, "http://localhost");
@@ -4585,6 +4720,7 @@ async function handleUploadBrandingLogo(req, res) {
   const buffer = await readRawBody(req, BRANDING_MAX_BYTES);
   if (!buffer.length) throw new HttpError(400, "пустой файл");
   if (!imageMatchesType(buffer, ext)) throw new HttpError(400, "файл не похож на картинку PNG, JPEG или WebP");
+  await reserveVenueUpload(tenantId, buffer.length);
 
   const dir = path.join(BRANDING_UPLOADS_DIR, tenantId);
   await fs.promises.mkdir(dir, { recursive: true });
@@ -4623,6 +4759,7 @@ async function handleUploadMenuImage(req, res) {
   const buffer = await readRawBody(req, BRANDING_MAX_BYTES);
   if (!buffer.length) throw new HttpError(400, "пустой файл");
   if (!imageMatchesType(buffer, ext)) throw new HttpError(400, "файл не похож на картинку PNG, JPEG или WebP");
+  await reserveVenueUpload(tenantId, buffer.length);
 
   const dir = path.join(BRANDING_UPLOADS_DIR, tenantId, "menu", folder);
   await fs.promises.mkdir(dir, { recursive: true });
@@ -4684,6 +4821,7 @@ async function handleUploadBrandingIcon(req, res) {
   if (contentType !== "image/png") throw new HttpError(400, "иконка — только PNG");
   const buffer = await readRawBody(req, BRANDING_MAX_BYTES);
   if (!imageMatchesType(buffer, "png")) throw new HttpError(400, "файл не похож на PNG");
+  await reserveVenueUpload(tenantId, buffer.length);
   const dir = path.join(BRANDING_UPLOADS_DIR, tenantId);
   await fs.promises.mkdir(dir, { recursive: true });
   await fs.promises.writeFile(path.join(dir, `icon-${size}.png`), buffer);
@@ -4784,6 +4922,7 @@ async function handleGuestManifest(req, res) {
 
 const supportFiles = require("./support-files");
 const supportUploadLimiter = new Map(); // uid -> { count, resetAt }
+const SUPPORT_VENUE_BYTES = 400 * 1024 * 1024; // вложения обращений одного заведения
 
 /** Обращение, к которому у пользователя есть доступ: владелец или админ
  *  заведения (как в правилах базы) либо супер-админ. */
@@ -4826,10 +4965,11 @@ async function handleSupportUpload(req, res) {
       ? await supportFiles.savePart({ uid: decoded.uid, uploadId: q.get("upload"), part, parts, buffer: raw })
       : raw;
     if (!buffer) return sendJson(res, 200, { ok: true, part });
+    await reserveUpload(path.join(supportFiles.DIR, String(t.tenantId || "_")), buffer.length, SUPPORT_VENUE_BYTES);
     const file = await supportFiles.save({ tenantId: t.tenantId, ticketId, buffer, type: req.headers["content-type"], name: q.get("name") || "" });
     sendJson(res, 200, file);
   } catch (e) {
-    throw new HttpError(400, e.message);
+    throw e instanceof HttpError ? e : new HttpError(400, e.message);
   }
 }
 
@@ -7560,6 +7700,14 @@ async function runCertificateCheck() {
       soonest,
     };
     await firestore.collection("platformStatus").doc("certificates").set(summary);
+    // Заведение осталось без своего сертификата (certbot был занят, сервер
+    // перезапускался, кончился недельный запас) — выпускаем сами.
+    const suffix = `.${GUEST_BASE_DOMAIN}`;
+    const missing = problems.filter((r) => ["сертификат не найден", "сертификат выдан на другой домен"].includes(r.error) && r.host.endsWith(suffix))
+      .map((r) => r.host.slice(0, -suffix.length)).filter((x) => slugs.has(x)).slice(0, 8);
+    for (const slug of missing) {
+      provisionTenantDomain(slug).catch((e) => console.error(`сертификат ${slug}: ${String(e.message || e).slice(0, 300)}`));
+    }
     return { total: results.length, problems: problems.length };
   })();
   try {
@@ -7869,7 +8017,7 @@ async function handleReprovisionDomain(req, res) {
   const suffix = `.${GUEST_BASE_DOMAIN}`;
   if (typeof host !== "string" || !host.endsWith(suffix)) throw new HttpError(400, "Можно только поддомен заведения");
   const slug = normalizeSlug(host.slice(0, -suffix.length));
-  await provisionTenantDomain(slug);
+  await provisionTenantDomain(slug, { manual: true });
   await writeSecurityEvent(req, decoded, "domainReprovisioned", { metadata: { host } });
   const check = await checkCertificate(host);
   sendJson(res, 200, { ok: true, check });
@@ -8589,6 +8737,12 @@ async function handleDeleteGuestData(req, res) {
       throw new HttpError(409, "У вас открыт счёт за столом — удалить данные можно после его закрытия");
     }
   }
+  // Депозит — деньги гостя, долг — деньги заведения: вместе с профилем они бы
+  // пропали. Сначала рассчитаться (договор с гостем ещё исполняется — п. 5
+  // ч. 1 ст. 6 152-ФЗ), потом удалять.
+  const rub = (v) => `${Math.round(v * 100) / 100} ₽`.replace(".", ",");
+  if (Number(c.debtBalance) > 0) throw new HttpError(409, `За вами числится долг заведению ${rub(Number(c.debtBalance))} — погасите его, и данные можно будет удалить`);
+  if (Number(c.depositBalance) > 0) throw new HttpError(409, `У вас на депозите ${rub(Number(c.depositBalance))} — потратьте или попросите вернуть деньги, и данные можно будет удалить`);
   const venueName = String(tenantDoc.data().name || "").trim();
   const { scrubbed, accountDeleted } = await anonymizeGuestData({
     root, scope, rootId, clientUid, c,
@@ -8787,6 +8941,8 @@ async function anonymizeGuestData({ root, scope, rootId, clientUid, c, forgetInV
     totalSpent: Number(c.totalSpent) || 0,
     visits: Number(c.visits) || 0,
     bonusBalance: 0,
+    // Деньги — не персональные данные: депозит и долг остаются в расчётах заведения.
+    ...Object.fromEntries(["depositBalance", "debtBalance", "debtSince"].filter((k) => c[k]).map((k) => [k, c[k]])),
     anonymized: true,
     anonymizedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
@@ -9767,7 +9923,9 @@ async function handleAiKeyProbe(req, res) {
     const v = resolveAiVendor(st.data() || {}, sec.data() || {}, slot);
     if (!v || !v.apiKey) throw new HttpError(400, "Ключ не сохранён");
     key = v.apiKey;
-    url = url || (v.vendorId === "custom" ? v.baseUrl : "");
+    // Сохранённый ключ уходит только на сохранённый адрес: присланный в
+    // запросе мог бы вести куда угодно.
+    url = v.vendorId === "custom" ? v.baseUrl : "";
   }
   if (key.length > 400) throw new HttpError(400, "Ключ слишком длинный — вставьте только сам ключ");
   if (url) await assertPublicAiUrl(url);
@@ -10029,7 +10187,10 @@ async function handleAuth(req, res) {
       return sendJson(res, 200, await ownAuth().signUp(body.email, body.password));
     }
     if (action === "anonymous") {
-      authLimit(`an:${ip}`, 30, 60 * 60 * 1000);
+      // Весь зал сидит с одного адреса (Wi-Fi заведения): в пятницу новых
+      // гостей за час — сотни. Объём записей каждого ограничен отдельно.
+      authLimit(`an:${ip}`, 400, 60 * 60 * 1000);
+      authLimit(`and:${ip}`, 2500, 24 * 60 * 60 * 1000);
       return sendJson(res, 200, await ownAuth().anonymous({ device: deviceOf(req) }));
     }
     if (action === "refresh") return sendJson(res, 200, await ownAuth().refresh(String(body.refreshToken || "")));
@@ -10062,7 +10223,7 @@ async function handleAuth(req, res) {
       if (Math.floor(Date.now() / 1000) - (Number(decoded.auth_time) || 0) > 5 * 60) {
         return sendJson(res, 401, { error: "Для смены пароля войдите заново", code: "auth/requires-recent-login" });
       }
-      await ownAuth().changePassword(decoded.uid, String(body.password || ""));
+      await ownAuth().changePassword(decoded.uid, String(body.password || ""), { authTime: Number(decoded.auth_time) || 0 });
       // Пароль, созданный кабинетом сразу после входа по ссылке, приходит отдельным письмом.
       if (body.notify !== false) notifyByMail(decoded.email, passwordChangedLetter({ siteUrl: CONSOLE_URL }), "пароль изменён");
       return sendJson(res, 200, { ok: true });
@@ -10968,6 +11129,7 @@ function flushAllStores() {
   try { supportDb.flushSync(); } catch (e) { console.error(`support-bot: запись хранилища: ${e.message || e}`); }
   try { partnersDb.flushSync(); } catch (e) { console.error(`partners: запись хранилища: ${e.message || e}`); }
   try { if (dataStore) dataStore.flushSync(); } catch (e) { console.error(`сервер данных: запись: ${e.message || e}`); }
+  try { if (authStore) authStore.exportJson(); } catch (e) { console.error(`входы: запись: ${e.message || e}`); }
   try { shield.flush(); } catch (_) { /* баны — не данные, не страшно */ }
 }
 // Остановка (systemd restart при обновлении): новые подключения не берём,
@@ -11073,10 +11235,47 @@ let dataSecure = null;
 // Щит: флуд, сканеры, программы взлома, подбор паролей, выкачка данных
 // (shield.js). Активные баны — в state/shield.json; в тестах (сервер
 // подключён через require) на диск ничего не пишется.
+/** Кто состоит в заведениях и сетях (кассы, сотрудники, владельцы) — список на минуту. */
+const staffUidsCache = { at: 0, set: new Set(), watching: false };
+function staffUids() {
+  if (DATA_LOCAL && Date.now() - staffUidsCache.at > 60 * 1000) {
+    const set = new Set();
+    const store = localDataStore();
+    // Приняли сотрудника или подключили кассу — сразу, а не через минуту.
+    if (!staffUidsCache.watching) {
+      staffUidsCache.watching = true;
+      store.onChange((paths) => { if (paths.some((p) => /^(tenantMembers|chainMembers)\//.test(p))) staffUidsCache.at = 0; });
+    }
+    for (const col of ["tenantMembers", "chainMembers"]) {
+      for (const p of store.runSpec({ col, filters: [["status", "==", "active"]] })) {
+        const d = store.raw(p);
+        if (d && d.userId) set.add(String(d.userId));
+      }
+    }
+    staffUidsCache.at = Date.now();
+    staffUidsCache.set = set;
+  }
+  return staffUidsCache.set;
+}
+
 const shield = createShield({
   ipOf: clientIp,
   file: process.env.SHIELD_FILE || (require.main === module ? path.join(__dirname, "state", "shield.json") : null),
   alert: (html) => supportBot.notifyAdmins(html),
+  // Действующий вход ZalPOS (касса, сотрудник, гость): из-за чужого баловства
+  // на том же Wi-Fi касса не должна остаться без сервера.
+  trusted: (req, urlPath) => {
+    let uid = "";
+    if (urlPath === "/db/listen" && req.method === "GET") {
+      const sid = new URL(req.url || "/", "http://x").searchParams.get("sid") || "";
+      const s = sid && dataApi ? dataApi.sessions.get(sid) : null;
+      uid = s && s.auth ? String(s.auth.uid || "") : "";
+    } else {
+      const token = String(req.headers["authorization"] || "").replace(/^Bearer\s+/i, "").trim();
+      uid = token ? ownAuth().peekUid(token) : "";
+    }
+    return uid ? { uid, staff: staffUids().has(uid) } : null;
+  },
   // Хозяину почты — письмо, что пароль подбирают (только если такой вход есть:
   // иначе чужими неверными паролями можно было бы слать письма на любые адреса).
   onEmailLocked: (email) => {
@@ -11112,9 +11311,17 @@ const GUEST_DOC_MAX = 32 * 1024;
 const REJECTED_DIR = process.env.REJECTED_DIR || path.join(__dirname, "state", "rejected");
 const REJECTED_MAX_BYTES = 20 * 1024 * 1024;
 const rejectedAlertAt = new Map();
-function quarantineRejected(store, auth, writes, err) {
+const rejectedKeys = new Map(); // ключ пачки → когда отложена
+function quarantineRejected(store, auth, writes, err, key = "") {
   try {
     if (!auth || !auth.uid || !Array.isArray(writes) || !writes.length) return;
+    // При сбое сервера касса повторяет ту же пачку — откладываем её один раз.
+    if (key) {
+      const id = `${auth.uid}:${String(key).slice(0, 100)}`;
+      if (Date.now() - (rejectedKeys.get(id) || 0) < 24 * 3600 * 1000) return;
+      if (rejectedKeys.size > 20000) rejectedKeys.clear();
+      rejectedKeys.set(id, Date.now());
+    }
     const byTenant = new Map();
     for (const w of writes) {
       const m = /^tenants\/([^/]+)\//.exec(String((w && w.path) || ""));
@@ -11130,7 +11337,7 @@ function quarantineRejected(store, auth, writes, err) {
       const file = path.join(REJECTED_DIR, `${tid}.jsonl`);
       let size = 0;
       try { size = fs.statSync(file).size; } catch (_) { /* файла ещё нет */ }
-      const line = JSON.stringify({ at: new Date().toISOString(), uid: auth.uid, code: (err && err.code) || "internal", error: String((err && err.message) || err).slice(0, 300), writes: list }) + "\n";
+      const line = JSON.stringify({ at: new Date().toISOString(), uid: auth.uid, ...(key ? { key: String(key).slice(0, 100) } : {}), code: (err && err.code) || "internal", error: String((err && err.message) || err).slice(0, 300), writes: list }) + "\n";
       if (size + line.length > REJECTED_MAX_BYTES) continue;
       fs.appendFileSync(file, line, { mode: 0o600 });
       const last = rejectedAlertAt.get(tid) || 0;
@@ -11144,8 +11351,50 @@ function quarantineRejected(store, auth, writes, err) {
     console.error(`карантин записей: ${e.message || e}`);
   }
 }
-async function dataWriteGate(store, auth, writes) {
+// Гость и посторонний: потолок на число и объём записей, процессор, подписки;
+// заведение целиком — на объём записей.
+const usageLimits = createUsageLimits({
+  onHit: () => shield.bump("throttled"),
+  onVenueOver: (place, kind) => shield.alertOnce(`venue:${place}`, 6 * 3600 * 1000,
+    `🛡 <b>Необычно много записей</b>\n<code>${place}</code> (${kind === "demo" ? "демо" : kind === "trial" ? "пробный период" : "оплачено"}) шлёт на сервер слишком много данных — записи временно не принимаются, кассы держат их у себя. Проверьте заведение в панели.`),
+});
+
+/** Демо, пробный период или оплачено — по нему потолки на записи и файлы.
+ *  place — «tenants/<id>» или «chains/<id>»; у точки сети — по её сети. */
+function venueKind(store, place) {
+  let v = store.raw(place) || {};
+  if (v.chainId) v = { ...(store.raw(`chains/${v.chainId}`) || v), ...(v.demo === true ? { demo: true } : {}) };
+  return v.demo === true || v.isDemo === true ? "demo" : v.status === "trial" ? "trial" : "active";
+}
+
+/** Работает ли человек в заведении или сети, куда пишет (касса, сотрудник,
+ *  владелец). paths — куда пишет; без них — хоть где-нибудь. */
+function isStaffUid(store, uid, paths = []) {
+  if (!uid) return false;
+  if (store.raw(`superAdmins/${uid}`)) return true;
+  if (!paths.length) return staffUids().has(uid);
+  const places = new Set();
+  for (const p of paths) {
+    const m = /^(tenants|chains)\/([^/]+)\//.exec(String(p || ""));
+    if (m) places.add(m[1] === "tenants" ? `tenantMembers/${m[2]}_${uid}` : `chainMembers/${m[2]}_${uid}`);
+  }
+  if (!places.size) return staffUids().has(uid);
+  return [...places].every((p) => (store.raw(p) || {}).status === "active");
+}
+
+async function dataWriteGate(store, auth, writes, req = null) {
   if (!auth || !auth.uid || !Array.isArray(writes)) return null;
+  if (req) {
+    const paths = writes.map((w) => String((w && w.path) || ""));
+    const place = (/^(?:tenants|chains)\/[^/]+/.exec(paths.find((p) => /^(tenants|chains)\/[^/]+\//.test(p)) || "") || [])[0];
+    let deny = null;
+    if (!isStaffUid(store, auth.uid, paths)) deny = usageLimits.write(auth.uid, shield.keyOf(req), writes, (p) => !store.raw(p));
+    else if (place) {
+      const size = Number(req.headers["content-length"]) || JSON.stringify(writes).length;
+      deny = usageLimits.venueWrite(place, venueKind(store, place), size);
+    }
+    if (deny) return deny;
+  }
   const tenants = new Set();
   for (const w of writes) {
     const m = /^tenants\/([^/]+)\/[^/]+\//.exec(String((w && w.path) || ""));
@@ -11209,8 +11458,15 @@ function dataApiOrNull() {
         // Новые подключения к потоку данных: касса и гость открывают одно на
         // запуск — 300 за 10 минут с адреса хватает и большому залу.
         newSession: (req) => shield.hit("dbSession", req, 300, 10 * 60 * 1000),
-        canWrite: (auth, writes) => dataWriteGate(localDataStore(), auth, writes),
-        onRejected: (auth, writes, err) => quarantineRejected(localDataStore(), auth, writes, err),
+        canWrite: (auth, writes, req) => dataWriteGate(localDataStore(), auth, writes, req),
+        // Документ гостя не растёт дозаписями без конца.
+        maxDoc: (auth, writes) => (auth && isStaffUid(localDataStore(), auth.uid, writes.map((w) => w && w.path)) ? undefined : usageLimits.limits.grownBytes),
+        // Запросы персонала не считаем: отчёт владельца бывает тяжёлым.
+        onCost: (req, uid, ms) => { if (!isStaffUid(localDataStore(), uid)) usageLimits.cost(uid, shield.keyOf(req), ms); },
+        costly: (req, uid) => !isStaffUid(localDataStore(), uid) && usageLimits.costly(uid, shield.keyOf(req)),
+        maxSubs: (auth) => (auth && isStaffUid(localDataStore(), auth.uid) ? 0 : usageLimits.maxSubs(auth && auth.uid)),
+        maxSessions: (auth) => (isStaffUid(localDataStore(), auth.uid) ? 0 : usageLimits.maxSessions(auth.uid)),
+        onRejected: (auth, writes, err, key) => quarantineRejected(localDataStore(), auth, writes, err, key),
       },
     });
   }
@@ -12599,6 +12855,8 @@ scheduleBuildsSweep();
 scheduleRemovedDevicesSweep();
 scheduleAppRollout();
 scheduleMenuPopularity();
+// Просроченные ключи входа, коды писем и гостевые входы, за которыми ничего нет.
+scheduleDailyJob("authSweep", 24 * 3600 * 1000, sweepAuth, 45 * 60 * 1000);
 scheduleDailyJob("deliveryPiiRetention", 24 * 3600 * 1000, runDeliveryPiiRetention, 40 * 60 * 1000);
 // Каждый час: у кого из заведений сейчас день — тем «Вернуть гостя».
 scheduleDailyJob("guestWinback", 60 * 60 * 1000, () => guestMarketing.runAll(), 12 * 60 * 1000);

@@ -36,6 +36,15 @@ const DAY = 24 * HOUR;
 const DEFAULT_LIMITS = {
   perMinute: 2000,
   floodPerMinute: 6000,
+  // Свой вход с закрытого или перегруженного адреса — по человеку, и всем
+  // вместе с этого адреса: персонал (кассы) и гости раздельно.
+  perStaffMinute: 1500,
+  perGuestMinute: 240,
+  staffPerIpMinute: 6000,
+  guestsPerIpMinute: 2000,
+  // Продление входа с закрытого адреса: подобрать ключ (256 бит) нельзя,
+  // а касса без него через час осталась бы без сервера.
+  refreshPerMinute: 120,
   scanStrikes: 3,
   authFailsToBan: 25,
   emailFailsToLock: 20,
@@ -105,6 +114,8 @@ function createShield({
   file = null,
   alert = () => {},
   onEmailLocked = () => {},
+  // (req, путь) → { uid, staff } действующего входа ZalPOS или null (подпись и срок токена).
+  trusted = () => null,
   limits = {},
   now = () => Date.now(),
   log = (line) => console.warn(line),
@@ -221,12 +232,38 @@ function createShield({
     return 0;
   }
 
-  const blockedAnswer = (left) => ({
+  // Запись в базу — «временно недоступно»: касса держит её в очереди и
+  // отправит позже, а не считает отклонённой навсегда.
+  const later = (p, answer) => (p === "/db/commit" ? { ...answer, status: 503, code: "unavailable" } : answer);
+  const blockedAnswer = (left, p = "") => later(p, {
     status: 429,
     code: "too-many-requests",
     retryAfter: Math.ceil(left / 1000),
     error: `С вашего адреса было слишком много подозрительных запросов — доступ временно закрыт. Попробуйте через ${minutesText(left)}.`,
   });
+
+  /**
+   * Запрос с действующим входом ZalPOS с закрытого или перегруженного
+   * адреса: null — пропустить, ответ — этот человек сам шлёт слишком много,
+   * undefined — входа нет, решает адрес.
+   */
+  function ownRequest(req, p, key, t) {
+    const w = Math.floor(t / MIN);
+    const count = (k, max) => {
+      let r = rate.get(k);
+      if (!r || r.w !== w) { r = { w, n: 0 }; rate.set(k, r); }
+      r.n += 1;
+      if (r.n <= max) return null;
+      bump("throttled");
+      return later(p, { status: 429, code: "too-many-requests", retryAfter: Math.ceil(((w + 1) * MIN - t) / 1000), error: "Слишком много запросов подряд — подождите минуту" });
+    };
+    if (p === "/auth/refresh") return count(`refresh|${key}`, L.refreshPerMinute);
+    let who = null;
+    try { who = trusted(req, p); } catch (_) { who = null; }
+    if (!who || !who.uid) return undefined;
+    return count(`u|${who.uid}`, who.staff ? L.perStaffMinute : L.perGuestMinute)
+      || count(`own|${who.staff ? "s" : "g"}|${key}`, who.staff ? L.staffPerIpMinute : L.guestsPerIpMinute);
+  }
 
   /**
    * Проверка каждого запроса до разбора адреса. null — пропустить, иначе
@@ -240,7 +277,12 @@ function createShield({
     const t = now();
 
     const left = bannedFor(key);
-    if (left) { bump("blocked"); return blockedAnswer(left); }
+    if (left) {
+      const own = ownRequest(req, p, key, t);
+      if (own !== undefined) return own;
+      bump("blocked");
+      return blockedAnswer(left, p);
+    }
 
     if (TOOL_UA_RE.test(String(req.headers["user-agent"] || ""))) {
       bump("tools");
@@ -264,11 +306,15 @@ function createShield({
     let r = rate.get(key);
     if (!r || r.w !== w) { r = { w, n: 0 }; rate.set(key, r); }
     r.n += 1;
-    if (r.n > L.floodPerMinute) { bump("blocked"); return blockedAnswer(ban(key, "flood")); }
+    if (r.n > L.perMinute) {
+      const own = ownRequest(req, p, key, t);
+      if (own !== undefined) { r.n -= 1; return own; }
+    }
+    if (r.n > L.floodPerMinute) { bump("blocked"); return blockedAnswer(ban(key, "flood"), p); }
     if (r.n > L.perMinute) {
       bump("throttled");
       const wait = (w + 1) * MIN - t;
-      return { status: 429, code: "too-many-requests", retryAfter: Math.ceil(wait / 1000), error: "Слишком много запросов подряд — подождите минуту" };
+      return later(p, { status: 429, code: "too-many-requests", retryAfter: Math.ceil(wait / 1000), error: "Слишком много запросов подряд — подождите минуту" });
     }
     return null;
   }
@@ -380,7 +426,7 @@ function createShield({
     return { day: sums(24), hour: sums(1), bannedNow, lockedNow };
   }
 
-  return { gate, hit, authFailed, authOk, emailLocked, noteReads, readThrottled, status, sweep, ban, bannedFor, flush, stop: () => { clearInterval(timer); if (saveTimer) clearTimeout(saveTimer); } };
+  return { gate, keyOf, bump, alertOnce, hit, authFailed, authOk, emailLocked, noteReads, readThrottled, status, sweep, ban, bannedFor, flush, stop: () => { clearInterval(timer); if (saveTimer) clearTimeout(saveTimer); } };
 }
 
 module.exports = { createShield, ipKey, maskEmail, SCAN_RE, TOOL_UA_RE, DEFAULT_LIMITS, minutesText };

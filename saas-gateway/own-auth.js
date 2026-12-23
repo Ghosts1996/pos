@@ -153,7 +153,8 @@ function createOwnAuth({
     }
   }
 
-  async function issue(u, { provider, authTime = sec(), claims = {}, device = "" } = {}) {
+  /** parent — ключ, взамен которого выдан этот; family — все ключи одного входа. */
+  async function issue(u, { provider, authTime = sec(), claims = {}, device = "", parent = "", family = "" } = {}) {
     const iat = sec();
     const payload = {
       iss: "zalpos", aud: "zalpos", sub: u.uid, uid: u.uid, iat, exp: iat + ACCESS_TTL_S, auth_time: authTime,
@@ -165,8 +166,12 @@ function createOwnAuth({
     await refreshCol().doc(sha(refresh)).set({
       uid: u.uid, authTime, provider: payload.firebase.sign_in_provider, claims: { ...(u.claims || {}), ...claims },
       createdAt: now(), expiresAt: now() + REFRESH_TTL_MS, device: String(device || "").slice(0, 120),
+      family: family || b64u(crypto.randomBytes(12)), ...(parent ? { parent } : {}),
     });
     await users().doc(u.uid).set({ lastSignInAt: now() }, { merge: true });
+    // Сначала на диск, потом отдаём: перезапуск сервера в этот миг не
+    // оставит кассу с ключом, которого сервер не знает.
+    if (store.persistent) store.flushSync();
     return { idToken: signJwt(payload), refreshToken: refresh, expiresIn: ACCESS_TTL_S, uid: u.uid };
   }
 
@@ -190,25 +195,87 @@ function createOwnAuth({
     return p;
   }
 
+  /** Чей это токен — по подписи и сроку, без базы: щиту сервера нужно быстро
+   *  отличить свою кассу от чужого запроса. Права проверяются как обычно. */
+  function peekUid(token) {
+    const parts = String(token || "").split(".");
+    if (parts.length !== 3 || token.length > 8000) return "";
+    const want = Buffer.from(b64u(crypto.createHmac("sha256", jwtKey()).update(`${parts[0]}.${parts[1]}`).digest()));
+    const got = Buffer.from(parts[2]);
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return "";
+    try {
+      const p = JSON.parse(fromB64u(parts[1]).toString());
+      return p.iss === "zalpos" && p.exp > sec() ? String(p.uid || "") : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  /**
+   * Продление входа. Ответ может не дойти (обрыв связи) или не успеть
+   * записаться на устройстве (выключили питание), поэтому прежний ключ
+   * живёт, пока новым ни разу не воспользовались: касса просто повторит
+   * запрос и не потеряет подключение. Новым воспользовались — он дошёл,
+   * прежний удаляется.
+   */
   async function refresh(refreshToken) {
-    const ref = refreshCol().doc(sha(refreshToken));
+    const id = sha(refreshToken);
+    const ref = refreshCol().doc(id);
     const r = (await ref.get()).data();
     if (!r || r.expiresAt < now()) throw authError("user-token-expired", "Вход устарел — войдите заново");
     const u = await userDoc(r.uid);
     if (!u) throw authError("user-not-found", "Аккаунт удалён");
     if (u.disabled) throw authError("user-disabled", "Вход отключён");
     if (u.validAfter && r.authTime < u.validAfter) throw authError("user-token-expired", "Сеанс завершён — войдите заново");
-    await ref.delete(); // одноразовый: новый выдаётся взамен
+    if (r.parent) await refreshCol().doc(r.parent).delete();
     // Отметка «был онлайн» — не чаще раза в 6 часов на аккаунт (вход
     // продлевается примерно раз в час, лишние записи не нужны).
     if (!u.lastRefreshAt || now() - u.lastRefreshAt > 6 * 3600000) {
       await users().doc(u.uid).set({ lastRefreshAt: now() }, { merge: true }).catch(() => {});
     }
-    return issue(u, { provider: r.provider, authTime: r.authTime, claims: r.claims || {} });
+    return issue(u, { provider: r.provider, authTime: r.authTime, claims: r.claims || {}, device: r.device || "", parent: id, family: r.family || "" });
   }
 
+  /** Выход: все ключи этого входа (и прежний, если новым ещё не пользовались). */
   async function logout(refreshToken) {
-    if (refreshToken) await refreshCol().doc(sha(refreshToken)).delete();
+    if (!refreshToken) return;
+    const ref = refreshCol().doc(sha(refreshToken));
+    const r = (await ref.get()).data();
+    await ref.delete();
+    if (!r) return;
+    if (r.parent) await refreshCol().doc(r.parent).delete();
+    if (r.family) for (const d of (await refreshCol().where("family", "==", r.family).get()).docs) await d.ref.delete();
+  }
+
+  /**
+   * Уборка: просроченные ключи продления и коды писем; гостевые входы без
+   * ключей (телефон полгода не открывал приложение и войти так уже не может;
+   * по коду или ссылке гость вернётся — вход создастся заново с тем же uid);
+   * входы, за которыми ничего нет — used(uid) говорит, что по нему есть
+   * профиль, устройство или членство. Возвращает, сколько убрано.
+   */
+  async function sweep({ guestTtlMs = 200 * 24 * 3600 * 1000, unusedTtlMs = 7 * 24 * 3600 * 1000, used = null } = {}) {
+    const t = now();
+    let keys = 0;
+    let codesN = 0;
+    let guests = 0;
+    const live = new Map(); // uid → ссылки на его ключи
+    for (const d of (await refreshCol().get()).docs) {
+      const r = d.data();
+      if (r.expiresAt < t) { await d.ref.delete(); keys++; } else live.set(r.uid, [...(live.get(r.uid) || []), d.ref]);
+    }
+    for (const d of (await codes().get()).docs) if (d.data().expiresAt < t) { await d.ref.delete(); codesN++; }
+    for (const d of (await users().get()).docs) {
+      const u = d.data();
+      if (u.email || u.provider !== "anonymous") continue;
+      const idle = t - Math.max(u.lastRefreshAt || 0, u.lastSignInAt || 0, u.createdAt || 0);
+      const unused = used && idle > unusedTtlMs && !used(d.id);
+      if (!unused && (live.has(d.id) || idle <= guestTtlMs)) continue;
+      for (const ref of live.get(d.id) || []) { await ref.delete(); keys++; }
+      await d.ref.delete();
+      guests++;
+    }
+    return { keys, codes: codesN, guests };
   }
 
   // ------------------------------------------------------------ вход
@@ -346,18 +413,25 @@ function createOwnAuth({
         if (fb) { try { fbr = await fb.getUserByEmail(e); } catch (_) { fbr = null; } }
         u = fbr ? await importFirebaseUser(fbr.uid, fbr) : await putUser(randomUid(), { email: e, provider: "password", createdAt: now() });
       }
+      // Почту до сих пор никто не подтверждал: пароль и прежние сеансы мог
+      // завести кто угодно. Хозяин почты — тот, кто открыл письмо.
+      if (!u.emailVerified && (u.pwHash || u.lastSignInAt)) u = await putUser(u.uid, { pwHash: null, validAfter: sec() });
       u = await putUser(u.uid, { emailVerified: true });
       return issue(u, { provider: "emailLink" });
     }
     throw authError("invalid-action-code", "Неизвестная ссылка");
   }
 
-  async function changePassword(uid, password) {
+  /** Новый пароль завершает входы на других устройствах; тот вход, из
+   *  которого меняют (authTime — когда он начат), остаётся. */
+  async function changePassword(uid, password, { authTime = 0 } = {}) {
     const bad = passwordProblem(password);
     if (bad) throw authError("weak-password", bad);
     const u = await userDoc(uid);
     if (!u) throw authError("user-not-found", "Аккаунт не найден");
-    await putUser(uid, { pwHash: hashPassword(password) });
+    await putUser(uid, { pwHash: hashPassword(password), ...(authTime > 0 ? { validAfter: Math.max(authTime, u.validAfter || 0) } : {}) });
+    if (!(authTime > 0)) return;
+    for (const d of (await refreshCol().where("uid", "==", uid).get()).docs) if (d.data().authTime !== authTime) await d.ref.delete();
   }
 
   async function reauth(uid, password) {
@@ -533,7 +607,7 @@ function createOwnAuth({
   }
 
   return {
-    isOwnToken, verifyIdToken, refresh, logout, signUp, signIn, anonymous, exchange, signInWithCustomToken,
+    isOwnToken, peekUid, verifyIdToken, refresh, logout, sweep, signUp, signIn, anonymous, exchange, signInWithCustomToken,
     applyCode, changePassword, reauth, adminAuth, setSiteUrl, importAllFromFirebase, migrationStats, purgeFirebase, noteFirebaseUse,
     _hashPassword: hashPassword, _checkPassword: checkPassword, _userDoc: userDoc,
   };

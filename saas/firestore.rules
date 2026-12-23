@@ -146,7 +146,17 @@ service cloud.firestore {
         !('adsConsent' in d) && !('adsConsentAt' in d) && !('adsConsentEdition' in d) &&
         !('promo' in d) && !('winbackAt' in d) && !('winbackSpent' in d) && !('winbackTries' in d) &&
         !('depositBalance' in d) && !('debtBalance' in d) && !('debtLimit' in d) && !('debtSince' in d) && !('walletAt' in d) &&
+        !('referralRewarded' in d) && !('referralsCount' in d) && !('birthdayGreetedYear' in d) && !('bonusAccruedFor' in d) &&
+        !('anonymized' in d) && !('anonymizedAt' in d) &&
+        d.get('referredBy', '') in ['', null] &&
         guestVisitTimeOk(d);
+    }
+    // Кто пригласил — один раз и только до первого визита, не сам себя.
+    // Что подарки за приглашение и день рождения уже выданы, отмечает касса.
+    function guestReferralOk(d, o) {
+      return d.get('referredBy', '') == o.get('referredBy', '') ||
+        (o.get('referredBy', '') in ['', null] && o.get('visits', 0) == 0 &&
+         d.referredBy is string && d.referredBy.size() <= 128 && d.referredBy != request.auth.uid);
     }
     // «Последний визит» веб-версия гостя ставит при посадке за стол — только
     // «сейчас» (±сутки на сбитые часы телефона). Иначе гость ставил себе дату
@@ -164,7 +174,10 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['bonusBalance', 'tier', 'totalSpent', 'visits', 'discountPercent', 'discountCardId', 'phoneOnFile',
                  'adsConsent', 'adsConsentAt', 'adsConsentEdition', 'promo', 'winbackAt', 'winbackSpent', 'winbackTries',
-                 'depositBalance', 'debtBalance', 'debtLimit', 'debtSince', 'walletAt']) &&
+                 'depositBalance', 'debtBalance', 'debtLimit', 'debtSince', 'walletAt',
+                 'referralRewarded', 'referralsCount', 'birthdayGreetedYear', 'bonusAccruedFor',
+                 'anonymized', 'anonymizedAt']) &&
+        guestReferralOk(request.resource.data, resource.data) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastVisitAt']) ||
          guestVisitTimeOk(request.resource.data));
     }
@@ -422,7 +435,8 @@ service cloud.firestore {
     }
 
     match /chains/{chainId}/phoneIndex/{phone} {
-      allow read: if isChainStaff(chainId) || isChainGuest(chainId);
+      allow get: if isChainStaff(chainId) || isChainGuest(chainId);
+      allow list: if isChainStaff(chainId);
       allow create: if isChainStaff(chainId) ||
         (isChainGuest(chainId) && request.resource.data.uid == request.auth.uid);
       allow update: if isChainStaff(chainId) ||
@@ -433,7 +447,8 @@ service cloud.firestore {
     }
 
     match /chains/{chainId}/referralCodes/{code} {
-      allow read: if isChainStaff(chainId) || isChainGuest(chainId);
+      allow get: if isChainStaff(chainId) || isChainGuest(chainId);
+      allow list: if isChainStaff(chainId);
       allow create: if isChainStaff(chainId) ||
         (isChainGuest(chainId) && request.resource.data.uid == request.auth.uid);
       allow update: if isChainStaff(chainId) ||
@@ -772,7 +787,9 @@ service cloud.firestore {
         (signedIn() &&
          exists(/databases/$(database)/documents/tenants/$(tenantId)/sessionClaims/$(doc)) &&
          get(/databases/$(database)/documents/tenants/$(tenantId)/sessionClaims/$(doc)).data.uid == request.auth.uid &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['guestTag']));
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['guestTag']) &&
+         request.resource.data.get('guestTag', '') is string &&
+         request.resource.data.get('guestTag', '').size() <= 80);
       allow create, delete: if isStaff(tenantId);
     }
 
@@ -816,7 +833,8 @@ service cloud.firestore {
 
     // ---- Указатели «номер/код → uid» (обезличены, без query по clients) ----
     match /tenants/{tenantId}/phoneIndex/{phone} {
-      allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow get: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow list: if isStaff(tenantId);
       allow create: if isStaff(tenantId) ||
         (isTenantGuest(tenantId) && request.resource.data.uid == request.auth.uid);
       allow update: if isStaff(tenantId) ||
@@ -827,7 +845,8 @@ service cloud.firestore {
     }
 
     match /tenants/{tenantId}/referralCodes/{code} {
-      allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow get: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow list: if isStaff(tenantId);
       allow create: if isStaff(tenantId) ||
         (isTenantGuest(tenantId) && request.resource.data.uid == request.auth.uid);
       allow update: if isStaff(tenantId) ||
@@ -837,8 +856,11 @@ service cloud.firestore {
       allow delete: if isStaff(tenantId);
     }
 
+    // Гость спрашивает по одному счёту («занят ли»), список — персоналу.
+    // Поле key (секрет стола) сервер сверяет и в базу не пишет (data-server.js).
     match /tenants/{tenantId}/sessionClaims/{sessionId} {
-      allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow get: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow list: if isStaff(tenantId);
       allow create: if isStaff(tenantId) ||
         (isTenantGuest(tenantId) &&
          request.resource.data.uid == request.auth.uid &&
@@ -853,6 +875,30 @@ service cloud.firestore {
     }
 
     // ---- Брони ----
+    // Бронь гостя: разумные дата, длительность и тексты — их читают экраны
+    // кассы, карта зала и бот.
+    function guestBookingOk(d) {
+      return (!('startTime' in d) ||
+          (d.startTime is timestamp && d.startTime >= request.time - duration.value(24, 'h') &&
+           d.startTime <= request.time + duration.value(9600, 'h'))) &&
+        d.get('durationMinutes', 90) is number && d.get('durationMinutes', 90) > 0 && d.get('durationMinutes', 90) <= 1440 &&
+        d.get('guestsCount', 1) is number && d.get('guestsCount', 1) >= 0 && d.get('guestsCount', 1) <= 1000 &&
+        d.get('comment', '') is string && d.get('comment', '').size() <= 2000 &&
+        d.get('guestName', '') is string && d.get('guestName', '').size() <= 120 &&
+        d.get('tableName', '') is string && d.get('tableName', '').size() <= 120 &&
+        d.get('aiNote', '') is string && d.get('aiNote', '').size() <= 1000 &&
+        d.get('handledBy', '') in ['', null] && d.get('confirmedAt', null) == null;
+    }
+    // Слот — время, на которое стол занят этой бронью: не дольше суток.
+    function guestSlotOk(d) {
+      return (!('startTime' in d) && !('endTime' in d)) ||
+        (d.startTime is timestamp && d.endTime is timestamp && d.endTime > d.startTime &&
+         d.endTime - d.startTime <= duration.value(24, 'h'));
+    }
+    function ownReservation(tenantId, id) {
+      return exists(/databases/$(database)/documents/tenants/$(tenantId)/reservations/$(id)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/reservations/$(id)).data.get('clientUid', '') == request.auth.uid;
+    }
     match /tenants/{tenantId}/reservations/{doc} {
       allow read: if isStaff(tenantId) || (isTenantGuest(tenantId) && resource.data.clientUid == request.auth.uid);
       allow create: if isStaff(tenantId) ||
@@ -863,6 +909,7 @@ service cloud.firestore {
          request.resource.data.get('sessionId', '') == '' &&
          // Предоплату и чек по ней ставит только сервер (guest-pay.js).
          !request.resource.data.keys().hasAny(['prepaidTotal', 'prepayPaymentIds', 'prepaidAt', 'fiscalNeed', 'fiscalAuto', 'banquetPrepay', 'kind']) &&
+         guestBookingOk(request.resource.data) &&
          request.resource.data.get('preOrder', []) is list &&
          request.resource.data.get('preOrder', []).size() <= 50);
       // Гость может только отменить ещё не состоявшуюся бронь (не ту, где
@@ -883,12 +930,16 @@ service cloud.firestore {
 
     match /tenants/{tenantId}/reservationSlots/{doc} {
       allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
+      // Слот — только к своей брони (она создаётся первой, номер тот же):
+      // иначе посторонний занял бы все столы, а персонал не увидел бы кем.
       allow create: if isStaff(tenantId) ||
-        (isTenantGuest(tenantId) && request.resource.data.clientUid == request.auth.uid);
+        (isTenantGuest(tenantId) && request.resource.data.clientUid == request.auth.uid &&
+         ownReservation(tenantId, doc) && guestSlotOk(request.resource.data));
       allow update: if isStaff(tenantId) ||
         (isTenantGuest(tenantId) &&
          resource.data.clientUid == request.auth.uid &&
-         request.resource.data.clientUid == request.auth.uid);
+         request.resource.data.clientUid == request.auth.uid &&
+         guestSlotOk(request.resource.data));
       allow delete: if isStaff(tenantId);
     }
 

@@ -228,7 +228,7 @@ async function main() {
   check("патч построился сам — устройство получает его", ready);
 
   console.log(`apk-delta: ${passed} passed, ${failed} failed`);
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
   process.exit(failed ? 1 : 0);
 }
 

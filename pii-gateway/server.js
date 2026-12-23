@@ -6,6 +6,7 @@ const { Pool } = require("pg");
 const admin = require("firebase-admin");
 const { createVault, VaultError, phoneOk, phoneDigits } = require("./vault");
 const { createPlatform } = require("./platform");
+const { createLimits } = require("./limits");
 
 /**
  * Первичная запись персональных данных в базу в РФ (ч. 5 ст. 18 152-ФЗ):
@@ -37,7 +38,16 @@ function getPool() {
     password: process.env.PGPASSWORD,
     ssl: false, // тот же сервер, трафик не выходит за localhost
     max: 5,
+    // База перезапускается или занята — отвечаем ошибкой, а не копим
+    // ожидающие запросы: касса и приложение повторят сами.
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 15000,
+    query_timeout: 20000,
+    keepAlive: true,
   });
+  // PostgreSQL перезапустили — свободное соединение сообщает об этом
+  // событием; без обработчика упал бы весь процесс.
+  pool.on("error", (e) => console.error(`база в РФ: соединение оборвалось: ${e?.code || ""} ${e?.message || e}`));
   return pool;
 }
 
@@ -117,6 +127,10 @@ function readBody(req) {
   });
 }
 
+// Потолок обращений гостя в час (limits.js); персонал не ограничен.
+const limits = createLimits();
+const TOO_MANY = { error: "Слишком много запросов подряд — попробуйте позже", code: "too-many-requests" };
+
 const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const bearer = (req) => (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "").trim();
 
@@ -187,6 +201,7 @@ async function handleRegisterGuestProfile(req, res, body) {
   if (decoded.uid !== uid) {
     return sendJson(res, 403, { error: "нельзя писать чужой профиль" });
   }
+  if (tenant && limits.over(phone ? "phone" : "write", uid, clientIp(req))) return sendJson(res, 429, TOO_MANY);
 
   // У сети один профиль гостя на все точки. Сеть берём из заведения,
   // а не из запроса.
@@ -416,6 +431,11 @@ async function handleRecordContact(req, res, body) {
   const auth = await verifySaasUser(req, res);
   if (!auth) return;
   const db = platform.firestore();
+  if (limits.over("write", auth.decoded.uid, clientIp(req))) {
+    // Кассы записывают контакты этим же адресом — им потолок не нужен.
+    const staff = await vault.isStaff(tenantId, auth.decoded.uid).catch(() => false);
+    if (!staff) return sendJson(res, 429, TOO_MANY);
+  }
   try {
     const t = await db.doc(`tenants/${tenantId}`).get();
     if (!t.exists) return sendJson(res, 404, { error: "заведение не найдено" });
@@ -488,6 +508,7 @@ async function handleGuestConsent(req, res, body) {
   } catch (_) {
     return sendJson(res, 401, { error: "невалидный токен" });
   }
+  if (tenant && limits.over("write", decoded.uid, clientIp(req))) return sendJson(res, 429, TOO_MANY);
   const db = (fbApp ? platform.firestore() : admin.firestore(getFirebaseApp()));
   let chainId = "";
   if (tenant) {
@@ -594,6 +615,33 @@ async function forgetGuest(fdb, tenantId, uid) {
   return null;
 }
 
+/**
+ * Почему данные пока нельзя стереть: открыт счёт за столом, есть долг
+ * заведению или деньги на депозите (договор ещё исполняется — п. 5 ч. 1
+ * ст. 6 152-ФЗ). То же проверяет saas-gateway (/deleteGuestData), но
+ * приложение стирает сначала здесь. "" — можно.
+ */
+async function guestStillOwes(fdb, tenantId, uid) {
+  try {
+    const t = await fdb.doc(`tenants/${tenantId}`).get();
+    if (!t.exists) return "";
+    const chainId = String(t.data().chainId || "");
+    const c = (await fdb.doc(chainId ? `chains/${chainId}/clients/${uid}` : `tenants/${tenantId}/clients/${uid}`).get()).data() || {};
+    const rub = (v) => `${Math.round(v * 100) / 100} ₽`.replace(".", ",");
+    if (Number(c.debtBalance) > 0) return `За вами числится долг заведению ${rub(Number(c.debtBalance))} — погасите его, и данные можно будет удалить`;
+    if (Number(c.depositBalance) > 0) return `У вас на депозите ${rub(Number(c.depositBalance))} — потратьте или попросите вернуть деньги, и данные можно будет удалить`;
+    const sid = String(c.activeSessionId || "");
+    const point = chainId ? String(c.activeTenantId || tenantId) : tenantId;
+    if (/^[A-Za-z0-9_-]{1,128}$/.test(sid) && /^[A-Za-z0-9_-]{1,64}$/.test(point)) {
+      const ses = await fdb.doc(`tenants/${point}/sessions/${sid}`).get();
+      if (ses.exists && ses.data().status === "active") return "У вас открыт счёт за столом — удалить данные можно после его закрытия";
+    }
+  } catch (_) {
+    return "Не удалось проверить ваш счёт — попробуйте ещё раз через минуту";
+  }
+  return "";
+}
+
 /** «Удалить мои данные» — гость своим токеном. */
 async function handleDeleteGuest(req, res, body) {
   const { tenantId } = body;
@@ -602,6 +650,8 @@ async function handleDeleteGuest(req, res, body) {
   }
   const auth = await verifySaasUser(req, res);
   if (!auth) return;
+  const keep = await guestStillOwes(platform.firestore(), tenantId, auth.decoded.uid);
+  if (keep) return sendJson(res, 409, { error: keep });
   const failed = await forgetGuest(platform.firestore(), tenantId, auth.decoded.uid);
   if (failed) return sendJson(res, failed.status, { error: failed.error });
   return sendJson(res, 200, { ok: true });
@@ -662,10 +712,11 @@ const vault = createVault({
     return platform.verifyIdToken(token);
   },
   internalToken: process.env.PII_INTERNAL_TOKEN || "",
+  guestOver: (op, uid, ip) => limits.over({ pii_phone: "phone", pii_put: "write" }[op] || "read", uid, ip),
 });
 
 async function handleVault(req, res, body) {
-  const out = await vault.handle({ token: bearer(req), internal: String(req.headers["x-pii-internal"] || "") }, body);
+  const out = await vault.handle({ token: bearer(req), internal: String(req.headers["x-pii-internal"] || ""), ip: clientIp(req) }, body);
   sendJson(res, out.status, out.json);
 }
 for (const op of vault.ops) HANDLERS_EXTRA[op] = handleVault;
@@ -698,7 +749,8 @@ const server = http.createServer((req, res) => {
         return sendJson(res, 400, { error: "ожидается JSON-объект" });
       }
       // Один адрес на всё (не трогаем nginx), различаем по kind.
-      const handler = HANDLERS[body.kind] || (body.kind ? handleRecordContact : handleRegisterGuestProfile);
+      const known = typeof body.kind === "string" && Object.prototype.hasOwnProperty.call(HANDLERS, body.kind);
+      const handler = known ? HANDLERS[body.kind] : body.kind ? handleRecordContact : handleRegisterGuestProfile;
       return handler(req, res, body);
     })
     .catch((e) => {

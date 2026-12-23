@@ -281,6 +281,6 @@ function gridOpl(lat0, lon0, n = 6, step = 0.001) {
 
   await map.close();
   srv.close();
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
   console.log(`map: ${n} проверок пройдено`);
 })().catch((e) => { console.error(e); process.exit(1); });

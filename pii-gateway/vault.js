@@ -133,7 +133,7 @@ function safeEqual(a, b) {
  * @param verifyToken (idToken) => Promise<decoded>
  * @param internalToken секрет для saas-gateway; пусто — внутренний вход закрыт
  */
-function createVault({ query, firestore, verifyToken, internalToken = "", cacheMs = 30000 }) {
+function createVault({ query, firestore, verifyToken, internalToken = "", cacheMs = 30000, guestOver = () => false }) {
   const tenantCache = new Map(); // tenantId -> {at, chainId, exists}
   const roleCache = new Map(); // tenantId_uid -> {at, staff}
 
@@ -569,10 +569,11 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
 
   /** → { status, json } */
   async function handle(ctx, body) {
-    const op = OPS[body.kind];
+    const op = Object.prototype.hasOwnProperty.call(OPS, body.kind) ? OPS[body.kind] : null;
     if (!op) return { status: 400, json: { error: "неизвестная операция" } };
     try {
       const a = await access(ctx, body);
+      if (!a.staff && guestOver(body.kind, a.uid, String(ctx.ip || ""))) throw new VaultError(429, "Слишком много запросов подряд — попробуйте позже");
       return { status: 200, json: await op(a, body) };
     } catch (e) {
       if (e instanceof VaultError) return { status: e.status, json: { error: e.message } };
@@ -581,7 +582,7 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     }
   }
 
-  return { handle, ops: Object.keys(OPS) };
+  return { handle, isStaff, ops: Object.keys(OPS) };
 }
 
 module.exports = { createVault, phoneDigits, phoneOk, markPhoneOnFile, CONTACT_KINDS, EXTRA_KEYS, VaultError };

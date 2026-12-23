@@ -104,9 +104,13 @@ async function savePart({ uid, uploadId, part, parts, buffer }) {
   const dir = path.join(TMP, `${uid}_${uploadId}`);
   if (part === 0) {
     await sweepParts();
+    await keepFewOpen(uid);
     await fs.promises.rm(dir, { recursive: true, force: true });
+    await fs.promises.mkdir(dir, { recursive: true });
+  } else if (!fs.existsSync(dir)) {
+    // Без первой части (на ней — счёт файлов и уборка) остальные не копим.
+    throw new Error("файл пришёл не целиком — отправьте ещё раз");
   }
-  await fs.promises.mkdir(dir, { recursive: true });
   await fs.promises.writeFile(path.join(dir, String(part)), buffer);
   if (part < parts - 1) return null;
   const chunks = [];
@@ -126,6 +130,17 @@ async function savePart({ uid, uploadId, part, parts, buffer }) {
   }
   await fs.promises.rm(dir, { recursive: true, force: true });
   return Buffer.concat(chunks);
+}
+
+/** Недогруженных файлов у человека одновременно — не больше восьми: самые старые уступают. */
+const MAX_OPEN = 8;
+async function keepFewOpen(uid) {
+  const mine = (await fs.promises.readdir(TMP).catch(() => [])).filter((n) => n.startsWith(`${uid}_`));
+  if (mine.length < MAX_OPEN) return;
+  const at = await Promise.all(mine.map(async (n) => [n, ((await fs.promises.stat(path.join(TMP, n)).catch(() => null)) || { mtimeMs: 0 }).mtimeMs]));
+  for (const [n] of at.sort((a, b) => a[1] - b[1]).slice(0, mine.length - MAX_OPEN + 1)) {
+    await fs.promises.rm(path.join(TMP, n), { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 /** Брошенные недогруженные файлы старше часа — удалить. */

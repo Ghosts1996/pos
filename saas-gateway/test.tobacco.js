@@ -224,5 +224,5 @@ const ok = async (name, fn) => { await fn(); n++; console.log(`✓ ${name}`); };
   });
 
   console.log(`tobacco: ${n} из 12 проверок`);
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
 })().catch((e) => { console.error(e); process.exit(1); });

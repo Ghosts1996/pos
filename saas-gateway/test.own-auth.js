@@ -71,21 +71,102 @@ test("регистрация и вход: токен как у Firebase, нев�
   assert.ok(dump.includes("scrypt$") && !dump.includes("pass12345"));
 });
 
-test("токены: истекают за час, обновляются по refresh (одноразовому), отзыв всех сеансов", async () => {
+test("токены: истекают за час, обновляются по refresh, отзыв всех сеансов", async () => {
   const h = harness();
   const r = await h.auth.signUp("a@b.ru", "pass12345");
   h.tick(61 * 60 * 1000);
   await assert.rejects(h.auth.verifyIdToken(r.idToken), (e) => e.code === "auth/id-token-expired");
   const r2 = await h.auth.refresh(r.refreshToken);
   assert.ok((await h.auth.verifyIdToken(r2.idToken)).uid === r.uid);
+  // Новым ключом воспользовались — прежний больше не работает.
+  const r3 = await h.auth.refresh(r2.refreshToken);
   await assert.rejects(h.auth.refresh(r.refreshToken), (e) => e.code === "auth/user-token-expired", "старый refresh не работает");
   h.tick(2000);
   await h.auth.adminAuth().revokeRefreshTokens(r.uid);
+  await assert.rejects(h.auth.refresh(r3.refreshToken), "отзыв закрывает и последний ключ");
   await assert.rejects(h.auth.verifyIdToken(r2.idToken), (e) => e.code === "auth/id-token-revoked");
   await assert.rejects(h.auth.refresh(r2.refreshToken));
   // Поддельная подпись.
   const [a, b] = r2.idToken.split(".");
   await assert.rejects(h.auth.verifyIdToken(`${a}.${b}.AAAA`), /подпись/);
+});
+
+test("ответ на продление потерялся — касса повторяет прежним ключом и остаётся в сети", async () => {
+  const h = harness();
+  const r = await h.auth.anonymous({ device: "касса" });
+  const lost = await h.auth.refresh(r.refreshToken); // не дошёл до кассы
+  h.tick(3 * 24 * 3600 * 1000); // три дня без света
+  const again = await h.auth.refresh(r.refreshToken);
+  assert.strictEqual(again.uid, r.uid);
+  const next = await h.auth.refresh(again.refreshToken); // этот дошёл
+  await assert.rejects(h.auth.refresh(r.refreshToken), (e) => e.code === "auth/user-token-expired", "прежний ключ закрыт, как только новый дошёл");
+  // Выход закрывает все ключи этого входа — и те, что не дошли.
+  await h.auth.logout(next.refreshToken);
+  for (const k of [r, lost, again, next]) await assert.rejects(h.auth.refresh(k.refreshToken), (e) => e.code === "auth/user-token-expired");
+  // Выход сразу после продления: прежний ключ, пока новым не пользовались, тоже закрыт.
+  const s = await h.auth.anonymous();
+  const s2 = await h.auth.refresh(s.refreshToken);
+  await h.auth.logout(s2.refreshToken);
+  await assert.rejects(h.auth.refresh(s.refreshToken), (e) => e.code === "auth/user-token-expired");
+});
+
+test("смена пароля: другие устройства выходят, это — остаётся", async () => {
+  const h = harness();
+  await h.auth.signUp("a@b.ru", "pass12345");
+  const phone = await h.auth.signIn("a@b.ru", "pass12345");
+  h.tick(60 * 1000);
+  const pc = await h.auth.signIn("a@b.ru", "pass12345");
+  const at = (await h.auth.verifyIdToken(pc.idToken)).auth_time;
+  h.tick(1000);
+  const late = await h.auth.signIn("a@b.ru", "pass12345");
+  await h.auth.changePassword(pc.uid, "newpass12345", { authTime: at });
+  assert.strictEqual((await h.auth.verifyIdToken(pc.idToken)).uid, pc.uid, "этот вход работает");
+  await h.auth.refresh(pc.refreshToken);
+  await assert.rejects(h.auth.verifyIdToken(phone.idToken), (e) => e.code === "auth/id-token-revoked");
+  for (const k of [phone, late]) await assert.rejects(h.auth.refresh(k.refreshToken), (e) => e.code === "auth/user-token-expired");
+});
+
+test("почту первым занял чужой: хозяин вошёл по ссылке — чужой пароль и сеанс не действуют", async () => {
+  const h = harness();
+  const alien = await h.auth.signUp("boss@cafe.ru", "alien-pass-1");
+  h.tick(5000);
+  const link = await h.auth.adminAuth().generateSignInWithEmailLink("boss@cafe.ru", { url: "https://zalpos.ru/" });
+  const mine = await h.auth.applyCode("signIn", decodeURIComponent(link.match(/code=([^&]+)/)[1]));
+  assert.strictEqual((await h.auth.verifyIdToken(mine.idToken)).email_verified, true);
+  await assert.rejects(h.auth.signIn("boss@cafe.ru", "alien-pass-1"), "чужой пароль не подходит");
+  await assert.rejects(h.auth.verifyIdToken(alien.idToken), (e) => e.code === "auth/id-token-revoked");
+  await assert.rejects(h.auth.refresh(alien.refreshToken));
+  // Подтверждённому входу ссылка пароль не сбрасывает.
+  await h.auth.changePassword(mine.uid, "my-pass-12345", { authTime: (await h.auth.verifyIdToken(mine.idToken)).auth_time });
+  h.tick(5000);
+  const l2 = await h.auth.adminAuth().generateSignInWithEmailLink("boss@cafe.ru", { url: "https://zalpos.ru/" });
+  await h.auth.applyCode("signIn", decodeURIComponent(l2.match(/code=([^&]+)/)[1]));
+  assert.ok((await h.auth.signIn("boss@cafe.ru", "my-pass-12345")).idToken);
+});
+
+test("уборка: просроченные ключи и коды, давно брошенные гостевые входы; живые и с почтой — остаются", async () => {
+  const h = harness();
+  const old = await h.auth.anonymous();
+  const owner = await h.auth.signUp("a@b.ru", "pass12345");
+  await h.auth.adminAuth().generatePasswordResetLink("a@b.ru", { url: "https://zalpos.ru/" });
+  h.tick(401 * 24 * 3600 * 1000);
+  const live = await h.auth.anonymous();
+  const n = await h.auth.sweep();
+  assert.deepStrictEqual(n, { keys: 2, codes: 1, guests: 1 });
+  assert.strictEqual(await h.auth._userDoc(old.uid), null);
+  assert.ok(await h.auth._userDoc(owner.uid));
+  assert.ok((await h.auth.refresh(live.refreshToken)).idToken);
+});
+
+test("чей токен — по подписи и сроку, без базы (для щита)", async () => {
+  const h = harness();
+  const r = await h.auth.anonymous();
+  assert.strictEqual(h.auth.peekUid(r.idToken), r.uid);
+  const [a, b, c] = r.idToken.split(".");
+  assert.strictEqual(h.auth.peekUid(`${a}.${b}x.${c}`), "");
+  for (const x of ["", "a.b.c", null, "x".repeat(9000)]) assert.strictEqual(h.auth.peekUid(x || ""), "");
+  h.tick(61 * 60 * 1000);
+  assert.strictEqual(h.auth.peekUid(r.idToken), "", "просрочен");
 });
 
 test("письма: подтверждение почты, сброс пароля (завершает старые входы), вход по ссылке", async () => {

@@ -161,6 +161,19 @@ test("диск: запись, чтение после перезапуска, к
   assert.ok(!fs.existsSync(`${file}.tmp`));
 });
 
+test("правка удалённого документа пачкой и в транзакции не создаёт обрывок", async () => {
+  const db = createLocalDb({ admin });
+  const warn = console.warn;
+  console.warn = () => {};
+  const gone = db.collection("menuItems").doc("gone");
+  await db.batch().update(gone, { popularRank: 1 }).commit();
+  await db.runTransaction(async (tx) => { tx.update(gone, { price: 5 }); tx.set(db.collection("menuItems").doc("new"), { a: 1 }); tx.update(db.collection("menuItems").doc("new"), { b: 2 }); });
+  console.warn = warn;
+  assert.strictEqual((await gone.get()).exists, false);
+  assert.deepStrictEqual((await db.collection("menuItems").doc("new").get()).data(), { a: 1, b: 2 }, "созданный в той же пачке — правится");
+  await assert.rejects(gone.update({ a: 1 }), (e) => e.code === 5);
+});
+
 test("wire: метки времени для JSON-ответов кабинету", async () => {
   const db = createLocalDb({ admin });
   assert.deepStrictEqual(db.wire({ a: Timestamp.fromMillis(9), b: [new Date(3)], c: { d: 1 } }), { a: { __ts: 9 }, b: [{ __ts: 3 }], c: { d: 1 } });

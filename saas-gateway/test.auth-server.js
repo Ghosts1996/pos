@@ -67,8 +67,10 @@ async function main() {
   check("db/status показывает вход", r.json && r.json.auth === "own");
   r = await request("POST", "/auth/refresh", { body: { refreshToken: s.refreshToken } });
   check("обновление токена", r.status === 200 && r.json.idToken && r.json.refreshToken !== s.refreshToken);
-  const r2 = await request("POST", "/auth/refresh", { body: { refreshToken: s.refreshToken } });
-  check("старый refresh одноразовый", r2.status >= 400);
+  let r2 = await request("POST", "/auth/refresh", { body: { refreshToken: r.json.refreshToken } });
+  check("новый ключ работает", r2.status === 200);
+  r2 = await request("POST", "/auth/refresh", { body: { refreshToken: s.refreshToken } });
+  check("прежний ключ закрыт, как только новым воспользовались", r2.status >= 400);
   r = await request("POST", "/auth/password", { token: s.idToken, body: { password: "newsecret456" } });
   check("смена пароля сразу после входа", r.status === 200);
   r = await request("POST", "/auth/login", { body: { email: "a@test.ru", password: "newsecret456" } });
@@ -143,7 +145,7 @@ async function main() {
   check("щит: обычный посетитель проходит", r.status === 200);
 
   console.log(`auth-server: ${passed} passed, ${failed} failed`);
-  fs.rmSync(dir, { recursive: true, force: true });
+  require("./tools/rm-tmp")(dir);
   process.exit(failed ? 1 : 0);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

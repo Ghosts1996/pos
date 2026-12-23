@@ -367,6 +367,12 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
   function write(docPath, data, { merge = false, update = false }) {
     if (!data || typeof data !== "object") throw new Error("local-db: данные документа — объект");
     const cur = docs.get(docPath);
+    // Правка документа, который за это время удалили (пачкой или в
+    // транзакции): обрывок из двух полей вместо стола или блюда не создаём.
+    if (update && cur === undefined) {
+      console.warn(`local-db: правка пропущена — документа уже нет: ${docPath}`);
+      return;
+    }
     const next = update ? applyUpdate(clone(cur) || {}, data) : merge ? mergeInto(clone(cur) || {}, data, true) : mergeInto({}, data, false);
     docs.set(docPath, next);
     index(docPath);
@@ -380,6 +386,9 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     if (col) col.delete(docPath);
     created.delete(docPath);
     changed(docPath);
+    // Версии удалённых не копим (каждая пачка кассы оставляет ключ на неделю —
+    // за месяцы это сотни мегабайт): «документа нет» датируется часами базы.
+    versions.delete(docPath);
   }
 
   /** Удалить документ и всё, что под ним (как recursiveDelete). */
@@ -522,9 +531,9 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     return out;
   }
 
-  function serialize() {
+  function serialize(keep = null) {
     const out = {};
-    for (const [p, d] of docs) out[p] = wire(d);
+    for (const [p, d] of docs) if (!keep || keep(p)) out[p] = wire(d);
     return JSON.stringify({ format: 1, savedAt: now(), docs: out });
   }
 
@@ -583,7 +592,8 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     if (flushTimer.unref) flushTimer.unref();
   }
 
-  function dayCopy() {
+  function dayCopy(target = file) {
+    const file = target;
     const day = new Date(now()).toISOString().slice(0, 10);
     const dir = path.dirname(file);
     const base = path.basename(file, ".json");
@@ -624,6 +634,15 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     } finally {
       writing = null;
     }
+  }
+
+  /** Все документы — в файл JSON (вид, который читает file-режим), с копией за день. */
+  function exportTo(target, keep = null) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    dayCopy(target);
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(tmp, serialize(keep), { mode: 0o600 });
+    fs.renameSync(tmp, target);
   }
 
   /** При остановке сервиса — синхронно, чтобы последние записи не потерялись. */
@@ -670,6 +689,8 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     batch,
     /** Для сервера данных: версия, запросы по описанию и правка без оберток. */
     versionOf: (p) => versions.get(p) || 0,
+    /** Версия «на сейчас»: не меньше всех прежних и не больше будущих. */
+    clock: () => Math.max(clock, now() * 1000),
     exists: (p) => docs.has(p),
     raw: (p) => docs.get(p),
     runSpec: (spec) => run(spec),
@@ -691,6 +712,11 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     onChange: (fn) => { changeHooks.add(fn); return () => changeHooks.delete(fn); },
     flush,
     flushSync,
+    exportTo,
+    /** Пишет только изменённое (SQLite) — можно сохранять сразу после каждой записи. */
+    persistent: !!persist,
+    /** Сколько было изменений — «поменялось ли что-то с прошлого раза». */
+    changes: () => version,
     loaded,
     store: storeView,
     /** Сколько документов — для статуса и проверок. */
