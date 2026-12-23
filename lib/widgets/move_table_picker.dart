@@ -173,7 +173,7 @@ class _MoveTablePickerState extends State<MoveTablePicker> {
         border: Border.all(color: AppColors.border),
       ),
       child: Row(children: [
-        Icon(Icons.swap_horiz_rounded, color: AppColors.primary),
+        Icon(Icons.swap_horiz_rounded, color: AppColors.accent),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

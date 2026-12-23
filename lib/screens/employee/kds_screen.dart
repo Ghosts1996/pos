@@ -163,7 +163,7 @@ class KdsScreen extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.2),
+                  color: AppColors.wash(color, 0.2),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text('$minutes мин',

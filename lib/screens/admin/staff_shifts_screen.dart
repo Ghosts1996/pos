@@ -196,9 +196,9 @@ class _StaffShiftsScreenState extends State<StaffShiftsScreen> {
                   onChanged: shift != null ? null : (e) => setSt(() => selected = e ?? selected),
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Ручная правка подписывается вашим именем и видна в расчёте зарплаты.',
-                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                  style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                 ),
                 const SizedBox(height: 12),
                 ListTile(
@@ -379,7 +379,7 @@ class _StaffShiftsScreenState extends State<StaffShiftsScreen> {
                 if (open.isEmpty) return const SizedBox.shrink();
                 return Container(
                   width: double.infinity,
-                  color: AppColors.warning.withValues(alpha: 0.12),
+                  color: AppColors.wash(AppColors.warning, 0.12),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -473,11 +473,11 @@ class _StaffShiftsScreenState extends State<StaffShiftsScreen> {
               return ListTile(
                 leading: Icon(
                   s.cancelled ? Icons.block : (s.manual ? Icons.edit_note : Icons.timer_outlined),
-                  color: s.cancelled ? Colors.grey : (s.manual ? AppColors.warning : null),
+                  color: s.cancelled ? AppColors.disabledText : (s.manual ? AppColors.warning : null),
                 ),
                 title: Text(s.employeeName,
                     style: s.cancelled
-                        ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
+                        ? TextStyle(decoration: TextDecoration.lineThrough, color: AppColors.textMuted)
                         : null),
                 subtitle: Text(
                   '${_fmtDateTime(s.startedAt)} — ${s.endedAt != null ? _fmtDateTime(s.endedAt!) : "…"}'

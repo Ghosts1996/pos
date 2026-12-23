@@ -31,13 +31,14 @@ class _Kind {
 
 final _kinds = <_Kind>[
   _Kind('sales', 'Разбор выручки', 'Что выросло и что просело, план на неделю', Icons.trending_up_rounded,
-      () => AppColors.primary, usesPeriod: true),
+      () => AppColors.copper, usesPeriod: true),
   _Kind('restock', 'Заявка на закупку', 'Что заказать на 7 дней по расходу', Icons.local_shipping_outlined,
       () => AppColors.warning),
   _Kind('reviews', 'Отзывы гостей', 'Что хвалят и что чинить первым', Icons.reviews_outlined, () => AppColors.success),
   _Kind('marketing', 'Идеи акций', 'Акции под тихие часы и залежавшееся', Icons.campaign_outlined,
-      () => AppColors.selection),
-  _Kind('hostess', 'Брони на смену', 'Кого ждать и как рассадить', Icons.event_seat_outlined, () => AppColors.primary),
+      () => AppColors.brass),
+  _Kind('hostess', 'Брони на смену', 'Кого ждать и как рассадить', Icons.event_seat_outlined,
+      () => AppColors.palette.tableOccupied),
   // SaaS: события видеоконтроля и «матрицу сговора» собирает сервер (vision.js).
   if (kSaasMode)
     _Kind('vision', 'Видеоконтроль и касса', 'Риски, сговор, что посмотреть на записи', Icons.videocam_outlined, () => AppColors.danger),
@@ -233,7 +234,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.warning.withValues(alpha: 0.12),
+                  color: AppColors.wash(AppColors.warning, 0.12),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Text('ИИ не подключён — откройте «Настройки ИИ» и вставьте ключ.',
@@ -274,7 +275,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: selected ? color.withValues(alpha: 0.10) : AppColors.surface,
+        color: selected ? AppColors.wash(color, 0.10) : AppColors.surface,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
@@ -296,7 +297,9 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
                 Container(
                   width: 40,
                   height: 40,
-                  decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+                  decoration: BoxDecoration(
+                      color: selected && AppColors.isLight ? AppColors.surface : AppColors.wash(color, 0.14),
+                      borderRadius: BorderRadius.circular(12)),
                   child: Icon(k.icon, color: color, size: 22),
                 ),
                 const SizedBox(width: 12),

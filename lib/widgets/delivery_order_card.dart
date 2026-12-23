@@ -111,11 +111,11 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
     final muted = TextStyle(color: AppColors.textMuted, fontSize: widget.compact ? 12 : 13);
 
     final payment = s.guestPaidTotal > 0
-        ? ('Оплачено онлайн: ${rub(s.guestPaidTotal)}', Colors.green)
+        ? ('Оплачено онлайн: ${rub(s.guestPaidTotal)}', AppColors.success)
         : s.payMethod == 'online'
             ? ('Оплатит онлайн после подтверждения', AppColors.textMuted)
             : s.payMethod == 'aggregator'
-                ? ('Оплачено в агрегаторе', Colors.green)
+                ? ('Оплачено в агрегаторе', AppColors.success)
             : s.payMethod == 'on_receipt'
                 ? ('Оплата при получении', AppColors.textMuted)
                 : null;
@@ -125,7 +125,7 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: awaitingCall ? AppColors.primary : AppColors.border, width: awaitingCall ? 1.5 : 1),
+        border: Border.all(color: awaitingCall ? AppColors.accent : AppColors.border, width: awaitingCall ? 1.5 : 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -133,7 +133,7 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
           Row(
             children: [
               Icon(delivery ? Icons.delivery_dining_rounded : Icons.shopping_bag_outlined,
-                  size: widget.compact ? 24 : 30, color: AppColors.primary),
+                  size: widget.compact ? 24 : 30, color: AppColors.accent),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -180,10 +180,10 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.call, size: 18, color: AppColors.primary),
+                    Icon(Icons.call, size: 18, color: AppColors.accent),
                     const SizedBox(width: 6),
                     Text(formatPhone(s.customerPhone),
-                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.primary)),
+                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.accent)),
                   ],
                 ),
               ),
@@ -249,7 +249,7 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
                 Chip(
                   visualDensity: VisualDensity.compact,
                   avatar: Icon(Icons.delivery_dining,
-                      size: 18, color: s.courierStage == 'failed' ? Colors.red : AppColors.textMuted),
+                      size: 18, color: s.courierStage == 'failed' ? AppColors.danger : AppColors.textMuted),
                   label: Text('Курьер №${s.courierNo} · ${courierStageLabel(s.courierStage)}'),
                 ),
               if (awaitingCall) ...[
@@ -317,7 +317,7 @@ class _CancelDialogState extends State<_CancelDialog> {
               child: Text(
                 'Гость уже оплатил ${rub(widget.paid)} онлайн. После отмены верните деньги в личном кабинете '
                 'банка (возврат платежа) и пробейте чек возврата, если чек прихода уже был.',
-                style: const TextStyle(color: Colors.orange),
+                style: TextStyle(color: AppColors.warning),
               ),
             ),
           RadioGroup<String>(

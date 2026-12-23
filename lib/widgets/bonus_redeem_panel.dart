@@ -154,7 +154,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
       if (isDigit) digitIndex++;
       spans.add(TextSpan(
         text: ch,
-        style: hit ? TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800) : null,
+        style: hit ? TextStyle(color: AppColors.accent, fontWeight: FontWeight.w800) : null,
       ));
     }
     return InkWell(
@@ -165,10 +165,10 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
         child: Row(children: [
           CircleAvatar(
             radius: 15,
-            backgroundColor: AppColors.primary.withValues(alpha: 0.14),
+            backgroundColor: AppColors.accent.withValues(alpha: 0.14),
             child: Text(
               (g.name.trim().isEmpty ? 'Г' : g.name.trim().characters.first).toUpperCase(),
-              style: TextStyle(color: AppColors.primary, fontSize: 13, fontWeight: FontWeight.w700),
+              style: TextStyle(color: AppColors.accent, fontSize: 13, fontWeight: FontWeight.w700),
             ),
           ),
           const SizedBox(width: 10),
@@ -326,7 +326,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
         children: [
           Row(
             children: [
-              Icon(Icons.card_giftcard, color: AppColors.warning, size: 20),
+              Icon(Icons.card_giftcard, color: AppColors.brass, size: 20),
               const SizedBox(width: 8),
               Text('Бонусы гостя',
                   style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),

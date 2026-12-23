@@ -57,7 +57,7 @@ class CameraRecordButton extends StatelessWidget {
             key: const ValueKey('cam-watch'),
             tooltip: 'Смотреть камеру в кассе',
             visualDensity: VisualDensity.compact,
-            icon: Icon(Icons.videocam_outlined, color: AppColors.primary),
+            icon: Icon(Icons.videocam_outlined, color: AppColors.accent),
             onPressed: () async {
               final cam = cams.length == 1 ? cams.first : await _pick(context, cams, watch: true);
               if (cam != null && context.mounted) watch(context, cam, at);

@@ -11,19 +11,12 @@ import '../theme/app_theme.dart';
 class BrandPalette {
   BrandPalette._();
   static Color get ink => AppColors.background;
-  static Color get copper => AppColors.primary;
+  static Color get copper => AppColors.accent;
   static Color get brass => AppColors.brass;
   static Color get muted => AppColors.textMuted;
   static Color get ivory => AppColors.textPrimary;
-  static const Color error = Color(0xFFE0715E);
+  static Color get error => AppColors.isLight ? AppColors.danger : const Color(0xFFE0715E);
   static Color get hairline => AppColors.textPrimary.withValues(alpha: 0.12);
-
-  /// Почти ровная медь — градиент лишь снимает «пластиковость» заливки.
-  static LinearGradient get accent => LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [const Color(0xFFBC6536), copper],
-  );
 }
 
 /// Фон экранов входа и блокировки: ровный графит и тонкая двойная рамка
@@ -55,11 +48,11 @@ class _FramePainter extends CustomPainter {
     final outer = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1
-      ..color = const Color(0x33CFA567);
+      ..color = BrandPalette.brass.withValues(alpha: AppColors.isLight ? 0.38 : 0.2);
     final inner = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1
-      ..color = const Color(0x17CFA567);
+      ..color = BrandPalette.brass.withValues(alpha: AppColors.isLight ? 0.18 : 0.09);
     canvas.drawRect(Rect.fromLTWH(18, 18, size.width - 36, size.height - 36), outer);
     canvas.drawRect(Rect.fromLTWH(24, 24, size.width - 48, size.height - 48), inner);
   }
@@ -91,7 +84,7 @@ class BrandMark extends StatelessWidget {
       if (text.isNotEmpty) ...[
         const SizedBox(height: 10),
         Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 22, height: 1, color: const Color(0x55CFA567)),
+          Container(width: 22, height: 1, color: BrandPalette.brass.withValues(alpha: AppColors.isLight ? 0.6 : 0.33)),
           const SizedBox(width: 10),
           Flexible(
             child: Text(
@@ -103,7 +96,7 @@ class BrandMark extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          Container(width: 22, height: 1, color: const Color(0x55CFA567)),
+          Container(width: 22, height: 1, color: BrandPalette.brass.withValues(alpha: AppColors.isLight ? 0.6 : 0.33)),
         ]),
       ],
     ]);
@@ -206,13 +199,16 @@ class _Key extends StatelessWidget {
       label: label,
       excludeSemantics: true,
       child: Material(
-        color: Colors.transparent,
-        shape: CircleBorder(side: BorderSide(color: back ? Colors.transparent : BrandPalette.hairline)),
+        // Светлая тема: клавиши белые, как карточки, — на фарфоре видны.
+        color: AppColors.isLight && !back ? AppColors.surface : Colors.transparent,
+        shape: CircleBorder(
+            side: BorderSide(
+                color: back ? Colors.transparent : (AppColors.isLight ? AppColors.border : BrandPalette.hairline))),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           customBorder: const CircleBorder(),
-          splashColor: const Color(0x40B35C30),
-          highlightColor: const Color(0x26B35C30),
+          splashColor: BrandPalette.copper.withValues(alpha: 0.25),
+          highlightColor: BrandPalette.copper.withValues(alpha: 0.15),
           onTap: onTap,
           child: Center(
             child: back
@@ -232,7 +228,7 @@ class _Key extends StatelessWidget {
 }
 
 /// Переключатель «Сотрудник / Администратор» — капсула тонкой линией,
-/// выбранный вариант залит медью.
+/// выбранный вариант залит цветом кнопки (медь, в светлой теме графит).
 class RoleSwitch extends StatelessWidget {
   const RoleSwitch({super.key, required this.admin, required this.onChanged, this.enabled = true});
 
@@ -258,12 +254,12 @@ class RoleSwitch extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(999),
-              color: on ? BrandPalette.copper : null,
+              color: on ? AppColors.primary : null,
             ),
             child: Text(text,
                 style: TextStyle(
                     fontFamily: AppFonts.sans,
-                    color: on ? BrandPalette.ivory : BrandPalette.muted,
+                    color: on ? AppColors.onAccent : BrandPalette.muted,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600)),
           ),

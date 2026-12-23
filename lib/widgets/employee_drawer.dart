@@ -127,7 +127,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: AppColors.warning.withValues(alpha: 0.12),
+                      color: AppColors.wash(AppColors.warning, 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
@@ -216,10 +216,12 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
     int badge = 0,
     Color? badgeColor,
     Color? badgeText,
+    bool active = false,
     required VoidCallback onTap,
   }) {
     if (kSaasMode) {
       return StaffNavItem(
+        active: active,
         icon: icon,
         title: title,
         subtitle: subtitle,
@@ -486,6 +488,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         title: 'Зал',
         subtitle: kSaasMode ? 'Столы и счета' : null,
         tint: hallTint,
+        active: true, // меню открывается только с экрана зала
         onTap: () {
           Navigator.pop(context);
           Navigator.of(context).pushAndRemoveUntil(

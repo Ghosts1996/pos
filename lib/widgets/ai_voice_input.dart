@@ -40,7 +40,7 @@ class AiVoiceInput extends StatefulWidget {
     this.onDevice = false,
     this.onError,
     this.tooltip,
-  }) : color = color ?? AppColors.primary;
+  }) : color = color ?? AppColors.accent;
 
   @override
   State<AiVoiceInput> createState() => _AiVoiceInputState();

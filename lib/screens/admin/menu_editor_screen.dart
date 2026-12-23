@@ -587,12 +587,10 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  const Text('Склад (автосписание)',
-                      style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  Text('Склад (автосписание)', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
                   const SizedBox(height: 4),
                   if (_inventoryItems.isEmpty)
-                    const Text('Нет позиций склада',
-                        style: TextStyle(fontSize: 13, color: Colors.grey))
+                    Text('Нет позиций склада', style: TextStyle(fontSize: 13, color: AppColors.textMuted))
                   else
                     DropdownButton<String?>(
                       value: linkedInventoryId,
@@ -615,7 +613,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         'При продаже спишется: граммовка × количество',
-                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                        style: TextStyle(fontSize: 11, color: AppColors.textMuted),
                       ),
                     ),
                   if (kSaasMode && linkedInventoryId != null)
@@ -699,7 +697,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                 const Text('Модификаторы', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 Text('Молоко, сиропы, прожарка, соус — официант выбирает при добавлении. '
                     'Комбо и бизнес-ланч: группы «Первое», «Второе», «Напиток» с вариантами-блюдами из меню',
-                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                    style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
                 ...groups.asMap().entries.map((e) => ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
@@ -862,7 +860,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                     decoration: const InputDecoration(labelText: 'Не больше (пусто — без ограничения)'),
                   ),
                 const SizedBox(height: 10),
-                const Text('Варианты', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                Text('Варианты', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
                 ...options.asMap().entries.map((e) => ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
@@ -965,10 +963,10 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                     }),
                   ),
                 if (dishId != null)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: Text('Со склада спишется техкарта этого блюда',
-                        style: TextStyle(fontSize: 12, color: Colors.grey)),
+                        style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
                   ),
                 if (_inventoryItems.isNotEmpty && dishId == null)
                   DropdownButton<String?>(
@@ -1163,7 +1161,7 @@ class _EditableThumb extends StatelessWidget {
                 height: 44,
                 child: imageUrl.isEmpty
                     ? Container(
-                        color: AppColors.surfaceElevated,
+                        color: AppColors.isLight ? AppColors.surface : AppColors.surfaceElevated,
                         child: Icon(icon, size: 20, color: AppColors.textMuted),
                       )
                     : CachedNetworkImage(

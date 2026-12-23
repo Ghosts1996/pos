@@ -59,8 +59,8 @@ class _BarShelfScreenState extends State<BarShelfScreen> {
           bottom: TabBar(
             isScrollable: true,
             tabAlignment: TabAlignment.start,
-            labelColor: AppColors.primary,
-            indicatorColor: AppColors.primary,
+            labelColor: AppColors.accent,
+            indicatorColor: AppColors.accent,
             tabs: const [
               Tab(key: Key('bar-tab-shelf'), text: 'Полка'),
               Tab(key: Key('bar-tab-cocktails'), text: 'Коктейли'),
@@ -336,7 +336,7 @@ class _ScanReviewState extends State<_ScanReview> {
                   },
                   child: Text(
                     '${i.kind.isEmpty ? 'Вид не узнан — нажмите, чтобы выбрать' : i.kindLabel}${i.style.isEmpty ? '' : ' · ${i.style}'}',
-                    style: TextStyle(color: i.kind.isEmpty ? AppColors.warning : AppColors.primary, fontSize: 12),
+                    style: TextStyle(color: i.kind.isEmpty ? AppColors.warning : AppColors.accent, fontSize: 12),
                   ),
                 ),
               ),
@@ -700,7 +700,7 @@ class CocktailSheet extends StatelessWidget {
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final t in c.tags)
             if (kCocktailTags[t] != null) _Pill(kCocktailTags[t]!, AppColors.brass),
-          if (c.iba) _Pill('классика IBA', AppColors.primary),
+          if (c.iba) _Pill('классика IBA', AppColors.accent),
         ]),
         const SizedBox(height: 16),
         Text('СОСТАВ', style: AppFonts.overline),

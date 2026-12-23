@@ -283,7 +283,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
                 margin: const EdgeInsets.only(top: 6),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.08),
+                  color: AppColors.wash(AppColors.accent, 0.08),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(children: [

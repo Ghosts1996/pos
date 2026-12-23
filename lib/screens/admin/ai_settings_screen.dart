@@ -330,7 +330,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: AppColors.warning.withValues(alpha: 0.08),
+                  color: AppColors.wash(AppColors.warning, 0.08),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
                 ),
@@ -516,7 +516,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                 title: Text(a.title),
                 subtitle: Text(a.description, style: const TextStyle(fontSize: 12)),
                 secondary: Icon(a.heavy ? Icons.query_stats : Icons.bolt,
-                    color: a.heavy ? AppColors.warning : AppColors.primary),
+                    color: a.heavy ? AppColors.warning : AppColors.accent),
               ),
             ),
             const Divider(height: 32),

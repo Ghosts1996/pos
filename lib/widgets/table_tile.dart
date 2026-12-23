@@ -37,6 +37,26 @@ class TableStateColors {
         return overdue;
     }
   }
+
+  static TableTone? _tone(TableState s) {
+    final p = AppColors.palette;
+    return switch (s) {
+      TableState.free => p.toneFree,
+      TableState.reserved => p.toneReserved,
+      TableState.occupied => p.toneOccupied,
+      TableState.ending => p.toneEnding,
+      TableState.overdue => p.toneOverdue,
+    };
+  }
+
+  /// Заливка плитки на схеме. Светлая тема — свой чистый тон у каждого
+  /// состояния (свободный — мятный), тёмная — отсвет только у занятых.
+  static Color fill(TableState s) =>
+      _tone(s)?.fill ?? (s.isBusy ? Color.alphaBlend(of(s).withValues(alpha: 0.16), AppColors.surface) : AppColors.surface);
+
+  /// Рамка плитки на схеме.
+  static Color edge(TableState s, {bool strong = false}) =>
+      _tone(s)?.edge ?? of(s).withValues(alpha: s.isBusy || strong ? 0.95 : 0.6);
 }
 
 /// Плитка стола на схеме зала. Все плитки одного тёмного тона, состояние —
@@ -170,13 +190,26 @@ class TableTile extends StatelessWidget {
     final tile = TableShapeBox(
       table: table,
       size: hallTileSize(table),
-      fill: busy ? Color.alphaBlend(color.withValues(alpha: 0.16), AppColors.surface) : AppColors.surface,
-      borderColor: isDraggablePreview ? Colors.white : color.withValues(alpha: busy || loud ? 0.95 : 0.6),
+      // В редакторе столы — просто форма и имя: состояние там ни при чём.
+      fill: editorMode ? AppColors.surface : TableStateColors.fill(state),
+      borderColor: isDraggablePreview
+          ? (AppColors.isLight ? AppColors.accent : Colors.white)
+          : editorMode
+              ? color.withValues(alpha: AppColors.isLight ? 0.75 : 0.6)
+              // Гость зовёт — рамка красная, какой бы стол ни был (светлая
+              // тема; в тёмной зовущий стол выделяет свечение).
+              : hasCall && AppColors.isLight
+                  ? TableStateColors.edge(TableState.overdue)
+                  : TableStateColors.edge(state, strong: loud),
       borderWidth: loud ? 2.5 : 1.6,
       shadows: [
         BoxShadow(
-          color: loud ? color.withValues(alpha: 0.45) : Colors.black.withValues(alpha: AppColors.isLight ? 0.08 : 0.35),
-          blurRadius: loud ? 14 : 6,
+          color: loud
+              ? (hasCall && AppColors.isLight ? AppColors.danger : color).withValues(alpha: AppColors.isLight ? 0.28 : 0.45)
+              : AppColors.isLight
+                  ? const Color(0x1A282420)
+                  : Colors.black.withValues(alpha: 0.35),
+          blurRadius: loud ? 14 : (AppColors.isLight ? 8 : 6),
           offset: const Offset(0, 2),
         ),
       ],
@@ -210,7 +243,8 @@ class TableTile extends StatelessWidget {
                 Positioned(
                   left: -6,
                   top: -6,
-                  child: _Badge(text: '$checkCount', color: AppColors.surfaceElevated),
+                  // Светлая тема: цифра белая — и кружок тёмный, цвета стола.
+                  child: _Badge(text: '$checkCount', color: AppColors.isLight ? color : AppColors.surfaceElevated),
                 ),
               if (onRotate != null && tableShapeRotates(table.shape))
                 Positioned.fill(
@@ -259,7 +293,7 @@ class _Badge extends StatelessWidget {
         decoration: BoxDecoration(
           color: color,
           borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: AppColors.background, width: 2),
+          border: Border.all(color: AppColors.isLight ? AppColors.palette.hallFloor : AppColors.background, width: 2),
         ),
         child: icon != null
             ? Icon(icon, size: 14, color: Colors.white)
@@ -503,11 +537,26 @@ extension _TableCardSaas on TableCard {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: AppColors.textMuted, fontSize: 12.5));
     } else {
-      main = Row(children: [
-        Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-        const SizedBox(width: 8),
-        Text('Свободен', style: TextStyle(color: AppColors.textPrimary.withValues(alpha: 0.85), fontSize: 15, fontWeight: FontWeight.w600)),
-      ]);
+      main = AppColors.isLight
+          // Светлая тема: «Свободен» — мятной плашкой, как стол на схеме.
+          ? Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(9, 3, 11, 3),
+                decoration: BoxDecoration(color: TableStateColors.fill(state), borderRadius: BorderRadius.circular(999)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                  const SizedBox(width: 7),
+                  Text('Свободен', style: TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.w700)),
+                ]),
+              ),
+            )
+          : Row(children: [
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+              const SizedBox(width: 8),
+              Text('Свободен',
+                  style: TextStyle(color: AppColors.textPrimary.withValues(alpha: 0.85), fontSize: 15, fontWeight: FontWeight.w600)),
+            ]);
       caption = table.zone.isEmpty
           ? null
           : Text(table.zone, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5));
@@ -516,11 +565,19 @@ extension _TableCardSaas on TableCard {
     final borderColor = hasCall
         ? AppColors.danger
         : busy || state == TableState.reserved
-            ? color.withValues(alpha: loud ? 1 : 0.5)
+            ? (AppColors.isLight
+                ? TableStateColors.edge(state).withValues(alpha: loud ? 1 : 0.7)
+                : color.withValues(alpha: loud ? 1 : 0.5))
             : AppColors.border;
-    final fill = busy
-        ? Color.alphaBlend(color.withValues(alpha: AppColors.isLight ? 0.07 : 0.10), AppColors.surface)
-        : AppColors.surface;
+    // Занятые и бронь — своим тоном (в светлой теме чуть светлее, чем на
+    // схеме: на карточке больше текста), свободные — спокойные.
+    final fill = AppColors.isLight
+        ? (busy || state == TableState.reserved
+            ? Color.lerp(AppColors.surface, TableStateColors.fill(state), 0.62)!
+            : AppColors.surface)
+        : busy
+            ? Color.alphaBlend(color.withValues(alpha: 0.10), AppColors.surface)
+            : AppColors.surface;
 
     return Semantics(
       button: true,

@@ -200,7 +200,7 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
   Widget _badge(String text, Color c) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: c.withValues(alpha: 0.12),
+          color: AppColors.wash(c, 0.12),
           borderRadius: BorderRadius.circular(999),
           border: Border.all(color: c.withValues(alpha: 0.45)),
         ),

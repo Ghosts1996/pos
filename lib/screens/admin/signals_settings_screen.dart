@@ -500,7 +500,7 @@ class _HintState extends State<_Hint> {
           TextSpan(text: _open ? text : text.substring(0, cut + 1)),
           TextSpan(
             text: _open ? '  Свернуть ↑' : '  Подробнее ↓',
-            style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
+            style: TextStyle(color: AppColors.accent, fontWeight: FontWeight.w600),
           ),
         ]),
       ),
@@ -722,7 +722,7 @@ class _BackgroundCheckState extends State<_BackgroundCheck> with WidgetsBindingO
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
+        color: AppColors.wash(color, 0.10),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
@@ -811,7 +811,7 @@ class _VibrationCheckState extends State<_VibrationCheck> with WidgetsBindingObs
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
+        color: AppColors.wash(color, 0.10),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),

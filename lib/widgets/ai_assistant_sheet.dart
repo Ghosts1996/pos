@@ -316,7 +316,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
 
   Widget _notConfigured() => Container(
         width: double.infinity,
-        color: AppColors.warning.withValues(alpha: 0.15),
+        color: AppColors.wash(AppColors.warning, 0.15),
         padding: const EdgeInsets.all(12),
         child: Text(
           _brain

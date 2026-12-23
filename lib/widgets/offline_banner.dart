@@ -52,7 +52,7 @@ class OfflineBanner extends StatelessWidget {
                 : Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    color: AppColors.warning.withValues(alpha: 0.16),
+                    color: AppColors.wash(AppColors.warning, 0.16),
                     child: Row(
                       children: [
                         Icon(online ? Icons.receipt_long_rounded : Icons.wifi_off_rounded,
@@ -75,7 +75,7 @@ class _RejectedBar extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
-        color: AppColors.danger.withValues(alpha: 0.14),
+        color: AppColors.wash(AppColors.danger, 0.14),
         child: Row(
           children: [
             Icon(Icons.error_outline_rounded, size: 18, color: AppColors.danger),

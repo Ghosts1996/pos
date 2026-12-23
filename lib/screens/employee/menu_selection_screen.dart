@@ -791,12 +791,15 @@ class _MenuImage extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [AppColors.primary.withValues(alpha: 0.22), AppColors.primary.withValues(alpha: 0.07)],
+            // Светлая тема — шампань на белом, а не серый отсвет бронзы.
+            colors: AppColors.isLight
+                ? [AppColors.selectionStrong, AppColors.selection]
+                : [AppColors.accent.withValues(alpha: 0.22), AppColors.accent.withValues(alpha: 0.07)],
           ),
         ),
         child: Center(
           child: letter.isEmpty
-              ? Icon(icon, color: AppColors.primary.withValues(alpha: 0.75), size: 22)
+              ? Icon(icon, color: AppColors.accent.withValues(alpha: 0.75), size: 22)
               : LayoutBuilder(builder: (context, c) {
                   final side = c.biggest.shortestSide.isFinite ? c.biggest.shortestSide : 44.0;
                   return Text(
@@ -804,7 +807,7 @@ class _MenuImage extends StatelessWidget {
                     style: TextStyle(
                       fontSize: (side * 0.42).clamp(16.0, 40.0),
                       fontWeight: FontWeight.w600,
-                      color: AppColors.primary.withValues(alpha: 0.85),
+                      color: AppColors.accent.withValues(alpha: 0.85),
                       height: 1,
                     ),
                   );

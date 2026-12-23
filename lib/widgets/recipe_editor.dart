@@ -327,7 +327,7 @@ class _ProductPickerState extends State<_ProductPicker> {
                 ),
               ),
               ListTile(
-                leading: Icon(Icons.add_circle_outline, color: AppColors.primary),
+                leading: Icon(Icons.add_circle_outline, color: AppColors.accent),
                 title: const Text('Новый продукт на склад'),
                 subtitle: const Text('Если продукта ещё нет — заведите его здесь'),
                 onTap: () async {

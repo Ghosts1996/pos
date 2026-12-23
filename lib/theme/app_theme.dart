@@ -50,10 +50,10 @@ class AppRadius {
 class AppShadows {
   AppShadows._();
 
-  // В светлой теме тени мягче: на бумажном фоне чёрная тень «грязнит».
+  // В светлой теме тени мягче и тёплые: чёрная тень на фарфоре «грязнит».
   static List<BoxShadow> get primaryButton => [
         BoxShadow(
-          color: AppColors.isLight ? const Color(0x2E7A3A16) : const Color(0x40000000),
+          color: AppColors.isLight ? const Color(0x2B282420) : const Color(0x40000000),
           blurRadius: 10,
           offset: const Offset(0, 3),
         ),
@@ -61,7 +61,7 @@ class AppShadows {
 
   static List<BoxShadow> get card => [
         BoxShadow(
-          color: AppColors.isLight ? const Color(0x1F301E0E) : const Color(0x66000000),
+          color: AppColors.isLight ? const Color(0x17282420) : const Color(0x66000000),
           blurRadius: 12,
           offset: const Offset(0, 4),
         ),
@@ -81,6 +81,10 @@ class AppSpacing {
 
 class AppTheme {
   AppTheme._();
+
+  /// Шампань — золото на графите (галочка выбранного чипа, кнопка в
+  /// сообщении внизу экрана) в светлой теме.
+  static const Color _champagne = Color(0xFFE6C88F);
 
   /// Тема по текущей палитре (AppColors.palette): тёмная или светлая.
   static ThemeData get current {
@@ -113,7 +117,8 @@ class AppTheme {
         outline: AppColors.border,
         outlineVariant: AppColors.border,
         surfaceContainerHighest: AppColors.surfaceElevated,
-        surfaceContainerHigh: AppColors.surfaceElevated,
+        // Календарь и часы (выбор даты и времени) рисуются на этом тоне.
+        surfaceContainerHigh: light ? AppColors.palette.dialog : AppColors.surfaceElevated,
         surfaceContainer: AppColors.surface,
         surfaceContainerLow: AppColors.surface,
         surfaceContainerLowest: AppColors.background,
@@ -121,6 +126,8 @@ class AppTheme {
         onError: AppColors.onAccent,
         inverseSurface: AppColors.textPrimary,
         onInverseSurface: AppColors.background,
+        // Без него кнопка в сообщении внизу экрана бралась из тёмной схемы.
+        inversePrimary: light ? _champagne : AppColors.brass,
         shadow: Colors.black,
       ).copyWith(brightness: AppColors.palette.brightness),
       fontFamily: AppFonts.sans,
@@ -208,7 +215,7 @@ class AppTheme {
       ),
 
       dividerTheme: DividerThemeData(
-        color: AppColors.border,
+        color: AppColors.palette.divider,
         thickness: 1,
         space: 1,
       ),
@@ -296,16 +303,28 @@ class AppTheme {
         hintStyle: TextStyle(color: AppColors.textMuted),
         border: BoxedInputBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
-          borderSide: BorderSide(color: AppColors.border),
+          borderSide: BorderSide(color: AppColors.palette.fieldEdge),
         ),
         enabledBorder: BoxedInputBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
-          borderSide: BorderSide(color: AppColors.border),
+          borderSide: BorderSide(color: AppColors.palette.fieldEdge),
         ),
         focusedBorder: BoxedInputBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
-          borderSide: BorderSide(color: AppColors.primary, width: 1.6),
+          borderSide: BorderSide(color: AppColors.accent, width: 1.6),
         ),
+        // Подпись поля в фокусе и значки — бронзой, а не чёрным графитом.
+        floatingLabelStyle: WidgetStateTextStyle.resolveWith((s) => TextStyle(
+            color: s.contains(WidgetState.error)
+                ? AppColors.danger
+                : s.contains(WidgetState.focused)
+                    ? AppColors.accent
+                    : AppColors.textMuted)),
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: AppColors.accent,
+        selectionHandleColor: AppColors.accent,
+        selectionColor: AppColors.accent.withValues(alpha: light ? 0.28 : 0.4),
       ),
 
       floatingActionButtonTheme: FloatingActionButtonThemeData(
@@ -320,17 +339,27 @@ class AppTheme {
 
       chipTheme: ChipThemeData(
         backgroundColor: AppColors.surface,
-        selectedColor: AppColors.selectionStrong,
-        side: BorderSide(color: AppColors.border),
-        labelStyle: TextStyle(fontFamily: AppFonts.sans, color: AppColors.textPrimary, fontSize: 13.5),
-        checkmarkColor: AppColors.brass,
+        selectedColor: AppColors.palette.chipSelected,
+        // Выбранный чип в светлой теме — графитовый: рамка в цвет заливки.
+        side: WidgetStateBorderSide.resolveWith((s) => BorderSide(
+            color: light && s.contains(WidgetState.selected) ? AppColors.palette.chipSelected : AppColors.border)),
+        labelStyle: TextStyle(
+          fontFamily: AppFonts.sans,
+          color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.disabled)
+              ? AppColors.disabledText
+              : s.contains(WidgetState.selected)
+                  ? AppColors.palette.onChipSelected
+                  : AppColors.textPrimary),
+          fontSize: 13.5,
+        ),
+        checkmarkColor: light ? _champagne : AppColors.brass,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
       ),
 
       tabBarTheme: TabBarThemeData(
         labelColor: AppColors.textPrimary,
         unselectedLabelColor: AppColors.textMuted,
-        indicatorColor: AppColors.primary,
+        indicatorColor: AppColors.accent,
         dividerColor: AppColors.border,
         indicatorSize: TabBarIndicatorSize.label,
         labelStyle: const TextStyle(fontFamily: AppFonts.sans, fontWeight: FontWeight.w600, fontSize: 14),
@@ -341,14 +370,14 @@ class AppTheme {
         thumbColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected) ? AppColors.onAccent : AppColors.textMuted),
         trackColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? AppColors.primary : AppColors.surfaceElevated),
+            (s) => s.contains(WidgetState.selected) ? AppColors.palette.controlOn : AppColors.surfaceElevated),
         trackOutlineColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? AppColors.primary : AppColors.border),
+            (s) => s.contains(WidgetState.selected) ? AppColors.palette.controlOn : (light ? AppColors.disabledText : AppColors.border)),
       ),
 
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? AppColors.primary : Colors.transparent),
+            (s) => s.contains(WidgetState.selected) ? AppColors.palette.controlOn : Colors.transparent),
         checkColor: const WidgetStatePropertyAll(AppColors.onAccent),
         side: BorderSide(color: AppColors.textMuted, width: 1.4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
@@ -356,7 +385,32 @@ class AppTheme {
 
       radioTheme: RadioThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? AppColors.primary : AppColors.textMuted),
+            (s) => s.contains(WidgetState.selected) ? AppColors.palette.controlOn : AppColors.textMuted),
+      ),
+
+      sliderTheme: light
+          ? SliderThemeData(
+              activeTrackColor: AppColors.palette.controlOn,
+              thumbColor: AppColors.palette.controlOn,
+              inactiveTrackColor: AppColors.border,
+            )
+          : null,
+
+      // Переключатель из двух-трёх частей: выбранная часть — как чип.
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+              (s) => s.contains(WidgetState.selected) ? AppColors.palette.chipSelected : (light ? AppColors.surface : null)),
+          foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled)
+              ? AppColors.disabledText
+              : s.contains(WidgetState.selected)
+                  ? AppColors.palette.onChipSelected
+                  : AppColors.textPrimary),
+          iconColor: light
+              ? WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? _champagne : null)
+              : null,
+          side: WidgetStatePropertyAll(BorderSide(color: AppColors.border)),
+        ),
       ),
 
       progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -367,13 +421,15 @@ class AppTheme {
 
       listTileTheme: ListTileThemeData(
         iconColor: AppColors.textMuted,
-        textColor: AppColors.textPrimary,
+        // Общий цвет текста перекрашивал и подписи под названием — в светлой
+        // теме строка читалась сплошным чёрным. Цвета — в стилях ниже.
+        textColor: light ? null : AppColors.textPrimary,
         titleTextStyle: TextStyle(fontFamily: AppFonts.sans, fontSize: 15, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
         subtitleTextStyle: TextStyle(fontFamily: AppFonts.sans, fontSize: 12.5, color: AppColors.textMuted),
       ),
 
       popupMenuTheme: PopupMenuThemeData(
-        color: AppColors.surfaceElevated,
+        color: AppColors.palette.dialog,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
@@ -396,9 +452,13 @@ class AppTheme {
         textStyle: TextStyle(fontFamily: AppFonts.sans, color: AppColors.background, fontSize: 12),
       ),
 
+      // Сообщение внизу экрана. В светлой теме — графит с белым текстом:
+      // белая плашка на белых карточках терялась.
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: AppColors.surfaceElevated,
-        contentTextStyle: TextStyle(color: AppColors.textPrimary),
+        backgroundColor: AppColors.palette.snack,
+        contentTextStyle: TextStyle(fontFamily: AppFonts.sans, color: AppColors.palette.onSnack, fontSize: 14),
+        actionTextColor: light ? _champagne : AppColors.brass,
+        closeIconColor: AppColors.palette.onSnack,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
         ),
@@ -406,7 +466,7 @@ class AppTheme {
       ),
 
       dialogTheme: DialogThemeData(
-        backgroundColor: AppColors.surfaceElevated,
+        backgroundColor: AppColors.palette.dialog,
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(fontFamily: AppFonts.sans, fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: -0.2, color: AppColors.textPrimary),
         shape: RoundedRectangleBorder(

@@ -55,7 +55,7 @@ class _Option extends StatelessWidget {
       color: selected ? AppColors.selection : AppColors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: selected ? AppColors.primary : AppColors.border, width: selected ? 1.6 : 1),
+        side: BorderSide(color: selected ? AppColors.accent : AppColors.border, width: selected ? 1.6 : 1),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -79,7 +79,7 @@ class _Option extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Icon(selected ? Icons.check_circle_rounded : Icons.circle_outlined,
-                  color: selected ? AppColors.primary : AppColors.border),
+                  color: selected ? AppColors.accent : (AppColors.isLight ? AppColors.disabledText : AppColors.border)),
             ],
           ),
         ),
@@ -88,7 +88,7 @@ class _Option extends StatelessWidget {
   }
 }
 
-/// Образец палитры: фон, карточка, медная кнопка и строка текста.
+/// Образец палитры: фон, карточка, кнопка и строка текста.
 class _Swatch extends StatelessWidget {
   final AppThemeMode mode;
   const _Swatch({required this.mode});

@@ -29,7 +29,7 @@ TextStyle walletAmountStyle(double size, {Color? color}) => TextStyle(
     );
 
 /// Цвет долга — тёплая медь (не тревожный красный: долг — договорённость).
-Color get walletDebtColor => AppColors.primary;
+Color get walletDebtColor => AppColors.copper;
 
 /// Цвет депозита — латунь.
 Color get walletDepositColor => AppColors.brass;

@@ -484,7 +484,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
       width: fit ? null : 250,
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
-        color: AppColors.success.withValues(alpha: 0.10),
+        color: AppColors.wash(AppColors.success, 0.10),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.success.withValues(alpha: 0.55)),
       ),
@@ -519,7 +519,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
     final color = min >= danger ? AppColors.danger : (min >= warn ? AppColors.warning : AppColors.textMuted);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: AppColors.wash(color, 0.14), borderRadius: BorderRadius.circular(10)),
       child: Text('$min мин', style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 13)),
     );
   }
@@ -773,7 +773,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
 
   Widget _stateChip(String text, Color color) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(color: AppColors.wash(color, 0.14), borderRadius: BorderRadius.circular(10)),
         child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12.5)),
       );
 

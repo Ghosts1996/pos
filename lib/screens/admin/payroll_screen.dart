@@ -276,7 +276,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                 if (open.isEmpty) return const SizedBox.shrink();
                 return Container(
                   width: double.infinity,
-                  color: AppColors.warning.withValues(alpha: 0.12),
+                  color: AppColors.wash(AppColors.warning, 0.12),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   child: Text(
                     'Не закрыто смен: ${open.length} (${open.map((s) => s.employeeName).toSet().join(", ")}) — '
@@ -330,7 +330,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                                 padding: const EdgeInsets.all(16),
                                 child: Text(
                                   'Без настроенной зарплаты: ${_unconfigured.map((e) => e.name).join(", ")}',
-                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                  style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                                 ),
                               ),
                           ],
@@ -451,7 +451,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
                 Text(
                     '${r.shiftsCount} ${pluralRu(r.shiftsCount, 'смена', 'смены', 'смен')} · '
                     '${_hours(r.totalHours)} ч',
-                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
               ],
             ),
             const SizedBox(height: 6),
@@ -535,7 +535,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
         width: double.infinity,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: AppColors.warning.withValues(alpha: 0.12),
+          color: AppColors.wash(AppColors.warning, 0.12),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Column(

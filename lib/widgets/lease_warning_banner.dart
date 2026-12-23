@@ -15,7 +15,7 @@ class LeaseWarningBanner extends StatelessWidget {
         builder: (context, text, _) => text == null
             ? const SizedBox.shrink()
             : Material(
-                color: AppColors.warning.withValues(alpha: 0.14),
+                color: AppColors.wash(AppColors.warning, 0.14),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                   child: Row(children: [

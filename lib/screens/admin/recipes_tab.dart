@@ -158,7 +158,7 @@ class _RecipesTabState extends State<RecipesTab> {
             : m.hasAnyInventoryLink
                 ? Icons.receipt_long_outlined
                 : Icons.remove_circle_outline,
-        color: problems.isNotEmpty ? AppColors.danger : (m.hasAnyInventoryLink ? AppColors.primary : AppColors.textMuted),
+        color: problems.isNotEmpty ? AppColors.danger : (m.hasAnyInventoryLink ? AppColors.accent : AppColors.textMuted),
       ),
       title: Text(m.name),
       subtitle: Column(

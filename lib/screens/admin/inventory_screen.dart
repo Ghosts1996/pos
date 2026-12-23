@@ -498,7 +498,7 @@ class _CountTab extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.fact_check_outlined, color: AppColors.primary),
+                          Icon(Icons.fact_check_outlined, color: AppColors.accent),
                           const SizedBox(width: 12),
                           const Expanded(
                             child: Text('Инвентаризация в процессе',

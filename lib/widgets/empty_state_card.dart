@@ -44,7 +44,7 @@ class EmptyStateCard extends StatelessWidget {
                     height: 56,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: AppColors.primary.withValues(alpha: 0.10),
+                      color: AppColors.wash(AppColors.accent, 0.10),
                     ),
                     child: Icon(icon, size: 26, color: AppColors.textMuted),
                   ),

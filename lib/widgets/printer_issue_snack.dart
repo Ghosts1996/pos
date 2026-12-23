@@ -39,7 +39,7 @@ Future<void> showPrinterHelp(BuildContext context) {
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
             width: 22,
-            child: Text(n, style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.primary)),
+            child: Text(n, style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.accent)),
           ),
           Expanded(child: Text(t, style: const TextStyle(height: 1.35))),
         ]),

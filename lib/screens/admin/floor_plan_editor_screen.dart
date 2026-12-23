@@ -563,7 +563,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                   Wrap(spacing: 6, runSpacing: 6, children: [
                     for (final s in kTableShapes)
                       ChoiceChip(
-                        avatar: Icon(_shapeIcon(s), size: 18),
+                        avatar: Icon(_shapeIcon(s), size: 18, color: _onChip(shape == s)),
                         label: Text(tableShapeLabel(s)),
                         selected: shape == s,
                         onSelected: (_) => setSt(() => shape = s),
@@ -835,7 +835,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
             Rect.fromLTWH(hallTileOffset(selected).left, hallTileOffset(selected).top, hallTileSize(selected).width,
                     hallTileSize(selected).height)
                 .inflate(6),
-            AppColors.primary,
+            AppColors.accent,
             fillAlpha: 0,
           ),
         if (dragging != null && drop != null) ...[
@@ -1244,7 +1244,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
               draft: _draft,
               preview: _preview,
               guides: [for (final w in _zoneWalls) ...w.points, ..._draft],
-              color: AppColors.primary,
+              color: AppColors.accent,
               floor: AppColors.surface,
             ),
           ),
@@ -1279,7 +1279,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Icon(Icons.architecture, color: AppColors.primary, size: 20),
+                child: Icon(Icons.architecture, color: AppColors.accent, size: 20),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -1305,7 +1305,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
               ),
               if (!labelTool)
                 FilterChip(
-                  avatar: const Icon(Icons.straighten, size: 16),
+                  avatar: Icon(Icons.straighten, size: 16, color: _onChip(_straight)),
                   label: const Text('Ровные углы'),
                   tooltip: 'Стены строго по горизонтали, вертикали или под 45°',
                   selected: _straight,
@@ -1474,7 +1474,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
                           showCheckmark: false,
-                          avatar: _zone == z ? const Icon(Icons.edit_outlined, size: 16) : null,
+                          avatar: _zone == z ? Icon(Icons.edit_outlined, size: 16, color: _onChip(true)) : null,
                           tooltip: _zone == z ? 'Переименовать зону' : null,
                           label: Text('${zoneLabel(z)} · ${_tables.where((t) => t.zone == z).length}'),
                           selected: _zone == z,
@@ -1534,6 +1534,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                       transformationController: _transform,
                       frameKey: _zone,
                       fitWidth: true,
+                      // Внизу справа — кнопки «Стены» и «Стол»: они закрывали
+                      // «+» и «−», и на телефоне масштаб было не нажать.
+                      zoomOnTop: true,
                       overlay: _wallMode ? _wallOverlay() : _overlay(),
                       tileBuilder: (t) {
                         // Рисуют стены — столы приглушены и не мешают пальцу.
@@ -1591,6 +1594,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     );
   }
 }
+
+/// Значок на чипе: выбранный чип в светлой теме графитовый — значок светлый.
+Color? _onChip(bool selected) => selected ? AppColors.palette.onChipSelected : null;
 
 IconData _shapeIcon(String shape) {
   switch (shape) {

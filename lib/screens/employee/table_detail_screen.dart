@@ -714,7 +714,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
         decoration: BoxDecoration(
-          color: AppColors.warning.withValues(alpha: 0.10),
+          color: AppColors.wash(AppColors.warning, 0.10),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
         ),
@@ -757,7 +757,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
         decoration: BoxDecoration(
-          color: AppColors.warning.withValues(alpha: 0.10),
+          color: AppColors.wash(AppColors.warning, 0.10),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
         ),
@@ -838,7 +838,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
         decoration: BoxDecoration(
-          color: AppColors.brass.withValues(alpha: 0.10),
+          color: AppColors.wash(AppColors.brass, 0.10),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.brass.withValues(alpha: 0.35)),
         ),
@@ -2081,13 +2081,19 @@ class _ActionGrid extends StatelessWidget {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(a.icon, size: compact ? 22 : 26, color: AppColors.textPrimary),
+                        // Заметная плитка залита цветом кнопки — и надпись на
+                        // ней светлая в обеих темах (в светлой чёрный текст
+                        // на тёмной плитке не читался).
+                        Icon(a.icon, size: compact ? 22 : 26, color: a.accent ? AppColors.onAccent : AppColors.textPrimary),
                         SizedBox(height: compact ? 4 : 6),
                         Text(a.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: a.accent ? AppColors.onAccent : AppColors.textPrimary)),
                         if (a.hint != null && !compact)
                           Text(a.hint!,
                               maxLines: 1,
@@ -2095,8 +2101,7 @@ class _ActionGrid extends StatelessWidget {
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 11,
-                                  color:
-                                      a.accent ? AppColors.textPrimary.withValues(alpha: 0.8) : AppColors.textMuted)),
+                                  color: a.accent ? AppColors.onAccent.withValues(alpha: 0.8) : AppColors.textMuted)),
                       ],
                     ),
                   ),
@@ -2173,8 +2178,11 @@ class _TotalBar extends StatelessWidget {
     final discounted = session.discountPercent > 0;
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
+        color: AppColors.isLight ? AppColors.surface : AppColors.surfaceElevated,
         border: Border(top: BorderSide(color: AppColors.border)),
+        boxShadow: AppColors.isLight
+            ? const [BoxShadow(color: Color(0x14282420), blurRadius: 14, offset: Offset(0, -3))]
+            : null,
       ),
       padding: EdgeInsets.fromLTRB(side, 12, side, 12 + MediaQuery.of(context).padding.bottom),
       child: Row(

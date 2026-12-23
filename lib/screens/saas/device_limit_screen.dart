@@ -64,7 +64,7 @@ class DeviceLimitScreen extends StatelessWidget {
                       height: 72,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.warning.withValues(alpha: 0.14),
+                        color: AppColors.wash(AppColors.warning, 0.14),
                         border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
                       ),
                       child: Icon(Icons.devices_other_outlined, color: AppColors.warning, size: 34),

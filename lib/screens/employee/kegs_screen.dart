@@ -77,7 +77,7 @@ class KegCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.sports_bar_outlined, color: AppColors.primary),
+                Icon(Icons.sports_bar_outlined, color: AppColors.accent),
                 const SizedBox(width: 10),
                 Expanded(child: Text(keg.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
                 Text('${_l(keg.leftL)} из ${_l(keg.volumeL)}', style: TextStyle(color: color, fontWeight: FontWeight.w700)),

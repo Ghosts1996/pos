@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../models/terminal_bank.dart';
+import '../theme/app_colors.dart';
 import '../utils/bank_http.dart';
 import '../utils/money.dart';
 import 'gateway_api.dart';
@@ -806,7 +807,7 @@ class _QrDialogState extends State<_QrDialog> {
           Text(i.bank, style: TextStyle(color: muted)),
           if (i.test) ...[
             const SizedBox(height: 4),
-            const Text('Тестовый контур — деньги не списываются', style: TextStyle(color: Colors.orange)),
+            Text('Тестовый контур — деньги не списываются', style: TextStyle(color: AppColors.warning)),
           ],
           const SizedBox(height: 16),
           Container(

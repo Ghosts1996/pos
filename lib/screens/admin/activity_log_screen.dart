@@ -159,7 +159,7 @@ class _NotesTabState extends State<_NotesTab> {
                   Row(
                     children: [
                       Icon(warning ? Icons.warning_amber : Icons.auto_awesome,
-                          size: 18, color: warning ? AppColors.warning : AppColors.primary),
+                          size: 18, color: warning ? AppColors.warning : AppColors.accent),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(d['title']?.toString() ?? 'Сводка',
@@ -227,7 +227,7 @@ class _AiActionsTab extends StatelessWidget {
             final ts = d['createdAt'];
             final date = ts is Timestamp ? ts.toDate() : DateTime.now();
             return ListTile(
-              leading: Icon(Icons.smart_toy, color: AppColors.primary),
+              leading: Icon(Icons.smart_toy, color: AppColors.accent),
               title: Text(_toolLabel('${d['tool'] ?? ''}'),
                   style: TextStyle(color: AppColors.textPrimary)),
               subtitle: Text(

@@ -74,7 +74,7 @@ class _SaasSubscriptionBlockedScreenState extends State<SaasSubscriptionBlockedS
                       height: 72,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.danger.withValues(alpha: 0.14),
+                        color: AppColors.wash(AppColors.danger, 0.14),
                         border: Border.all(color: AppColors.danger.withValues(alpha: 0.45)),
                       ),
                       child: Icon(lease != null ? Icons.wifi_off_rounded : Icons.credit_card_off_outlined,

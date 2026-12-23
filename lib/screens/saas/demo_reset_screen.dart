@@ -65,7 +65,7 @@ class _DemoResetScreenState extends State<DemoResetScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.auto_awesome, color: AppColors.primary, size: 52),
+                Icon(Icons.auto_awesome, color: AppColors.accent, size: 52),
                 const SizedBox(height: 14),
                 Text(
                   'Демо обновляется',

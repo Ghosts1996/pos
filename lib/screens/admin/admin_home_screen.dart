@@ -324,7 +324,9 @@ class _AdminGroupCard extends StatelessWidget {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: (locked ? AppColors.textMuted : AppColors.brass).withValues(alpha: AppColors.isLight ? 0.10 : 0.13),
+                color: AppColors.isLight
+                    ? (locked ? AppColors.surfaceElevated : AppColors.selection)
+                    : (locked ? AppColors.textMuted : AppColors.brass).withValues(alpha: 0.13),
               ),
               child: Icon(t.icon, size: 19, color: locked ? AppColors.textMuted : AppColors.brass),
             ),
