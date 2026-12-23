@@ -122,9 +122,11 @@ class ChestnyZnakService {
     return snap.docs
         .map((d) => AttachedMarkingCode(
               code: MarkingCode(
-                raw: d['raw'] as String,
-                gtin: d['gtin'] as String,
-                serial: d['serial'] as String,
+                // Без жёстких приведений: запись без поля не должна ронять
+                // отправку чека в ККТ (вся фискализация падала бы с ошибкой).
+                raw: (d.data()['raw'] as String?) ?? '',
+                gtin: (d.data()['gtin'] as String?) ?? '',
+                serial: (d.data()['serial'] as String?) ?? '',
               ),
               menuItemId: (d.data()['menuItemId'] as String?) ?? '',
               itemName: (d.data()['itemName'] as String?) ?? '',

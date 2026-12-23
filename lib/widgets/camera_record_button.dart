@@ -25,7 +25,16 @@ class CameraRecordButton extends StatelessWidget {
   static List<VenueCamera>? _last;
   static StreamSubscription<dynamic>? _sub;
 
+  static String? _subTenant;
+
   static Stream<List<VenueCamera>> _stream() {
+    // Точка сети сменилась на кассе — камеры другой точки, подписка заново.
+    if (_sub != null && _subTenant != AppScope.tenantId) {
+      _sub!.cancel();
+      _sub = null;
+      _last = null;
+    }
+    _subTenant = AppScope.tenantId;
     _sub ??= AppScope.col('meta').doc('cameras').snapshots().listen(
           (s) => _cameras.add(_last = VenueCamera.fromDoc(s.data())),
           onError: (Object _) => _cameras.add(_last = const []),
