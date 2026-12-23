@@ -6871,8 +6871,10 @@ let LEGACY_GOOGLE = true;
 function applyLegalMode(status) {
   DATA_IN_RF = status?.backend === 'local';
   LEGACY_GOOGLE = status?.legacyGoogle !== false;
-  const since = status?.auth === 'own' && status.authSince ? new Date(status.authSince) : null;
-  AUTH_IN_RF = !!since && !Number.isNaN(since.getTime());
+  // Свой вход без даты включения (новый сервер) — тоже текущая редакция.
+  const raw = status?.auth === 'own' ? new Date(status.authSince || 0) : null;
+  const since = raw && !Number.isNaN(raw.getTime()) ? raw : status?.auth === 'own' ? new Date(0) : null;
+  AUTH_IN_RF = !!since;
   AUTH_OWN = status?.auth === 'own';
   if (AUTH_IN_RF) {
     // № 4 (9 ноября 2026 г.) — отдельное согласие гостей на подарки и
