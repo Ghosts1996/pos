@@ -786,6 +786,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
   Future<void> _addHappyHour() async {
     final title = TextEditingController(text: 'Счастливые часы');
     final percent = TextEditingController(text: '20');
+    String? percentError;
     var from = const TimeOfDay(hour: 14, minute: 0);
     var to = const TimeOfDay(hour: 18, minute: 0);
     final weekdays = <int>{1, 2, 3, 4};
@@ -804,7 +805,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 TextField(
                   controller: percent,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Скидка, %'),
+                  decoration: InputDecoration(labelText: 'Скидка, %', errorText: percentError),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -846,7 +847,12 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Создать')),
+            FilledButton(
+                onPressed: () {
+                  setLocal(() => percentError = parsePercent(percent.text) == null ? 'Число больше 0 и до 100' : null);
+                  if (percentError == null) Navigator.pop(ctx, true);
+                },
+                child: const Text('Создать')),
           ],
         ),
       ),
@@ -859,7 +865,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       weekdays: weekdays.toList()..sort(),
       fromMinutes: from.hour * 60 + from.minute,
       toMinutes: to.hour * 60 + to.minute,
-      discountPercent: parseNumber(percent.text.replaceAll(',', '.')) ?? 0,
+      discountPercent: parsePercent(percent.text) ?? 0,
     ));
   }
 }

@@ -291,6 +291,7 @@ class _StockTabState extends State<_StockTab> {
     // обращаться к его context после этого нельзя.
     if (!context.mounted) return;
 
+    String? nameError, minError, costError;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
@@ -304,7 +305,7 @@ class _StockTabState extends State<_StockTab> {
                 TextField(
                   controller: nameCtrl,
                   autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Название'),
+                  decoration: InputDecoration(labelText: 'Название', errorText: nameError),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -351,9 +352,10 @@ class _StockTabState extends State<_StockTab> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: minCtrl,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Порог «мало на складе» (необязательно)',
                     hintText: 'Например, 200',
+                    errorText: minError,
                   ),
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
@@ -363,6 +365,7 @@ class _StockTabState extends State<_StockTab> {
                   decoration: InputDecoration(
                     labelText: 'Цена закупки, ₽ за ${unit.priceUnit.label} (необязательно)',
                     helperText: 'По ней считается себестоимость и фудкост блюд',
+                    errorText: costError,
                   ),
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
@@ -376,15 +379,26 @@ class _StockTabState extends State<_StockTab> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
+            FilledButton(
+                onPressed: () {
+                  // Опечатка в цене («120р») раньше молча становилась нулём —
+                  // себестоимость блюд ехала; без названия правки пропадали.
+                  setSt(() {
+                    nameError = nameCtrl.text.trim().isEmpty ? 'Укажите название' : null;
+                    minError = parsePrice(minCtrl.text) == null ? 'Только число' : null;
+                    costError = parsePrice(costCtrl.text) == null ? 'Только число, например 120 или 99,50' : null;
+                  });
+                  if (nameError == null && minError == null && costError == null) Navigator.pop(ctx, true);
+                },
+                child: const Text('Сохранить')),
           ],
         );
       }),
     );
     if (ok != true || nameCtrl.text.trim().isEmpty) return;
 
-    final minQty = parseNumber(minCtrl.text.trim().replaceAll(',', '.')) ?? 0;
-    final cost = parseNumber(costCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final minQty = parsePrice(minCtrl.text) ?? 0;
+    final cost = parsePrice(costCtrl.text) ?? 0;
 
     if (item == null) {
       final newItem = InventoryItem(

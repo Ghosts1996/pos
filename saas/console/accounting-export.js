@@ -28,6 +28,9 @@ export function fmtDateTime(v, tz = 'Europe/Moscow') {
     .format(d).replace(',', '');
 }
 
+/** Скидка чека, 0…100 % — рамки как в кассе (clampPercent). */
+const discountOf = (s) => Math.min(100, Math.max(0, num(s.discountPercent)));
+
 /** Сумма чека — как на кассе и в «Обзоре» (sessionBill): позиции минус скидка, кальяны без скидки. */
 export function checkTotal(s, excludeTobacco = true, tobaccoRe = BILL_TOBACCO_RE) {
   let total = 0;
@@ -37,7 +40,7 @@ export function checkTotal(s, excludeTobacco = true, tobaccoRe = BILL_TOBACCO_RE
     total += sum;
     if (!(i.menuItemId === 'zalpos_service' || (excludeTobacco && (i.noPromo === true || tobaccoRe.test(String(i.name || '')))))) promoBase += sum;
   }
-  return r2(total - (promoBase * num(s.discountPercent)) / 100);
+  return r2(total - (promoBase * discountOf(s)) / 100);
 }
 
 /** Чек пробит на кассе (54-ФЗ): при оплате ушёл на ККТ или в её очередь,
@@ -194,7 +197,7 @@ export function build1cSheets(sessions, menu, { tz = 'Europe/Moscow', excludeTob
     if (!day) continue;
     if (!days.has(day)) days.set(day, { lines: new Map(), total: 0, pay: { cash: 0, card: 0, agg: 0, comp: 0 } });
     const d = days.get(day);
-    const disc = num(s.discountPercent);
+    const disc = discountOf(s);
     d.total += checkTotal(s, excludeTobacco, tobaccoRe);
     d.pay.cash += num(s.paymentCash);
     d.pay.card += num(s.paymentCard) + num(s.paymentTerminal);

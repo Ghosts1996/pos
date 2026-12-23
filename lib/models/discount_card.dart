@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/people_directory.dart';
+import '../utils/parse.dart';
 
 class DiscountCard {
   final String id;
@@ -31,7 +32,7 @@ class DiscountCard {
       id: doc.id,
       cardNumber: data['cardNumber'] ?? '',
       guestName: data['guestName'] ?? '',
-      discountPercent: (data['discountPercent'] ?? 0).toDouble(),
+      discountPercent: clampPercent(data['discountPercent']),
       notes: data['notes'] ?? '',
       active: data['active'] ?? true,
     );

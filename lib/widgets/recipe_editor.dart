@@ -457,6 +457,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   final _category = TextEditingController(text: 'Продукты');
   final _cost = TextEditingController();
   var _unit = InventoryUnit.kg;
+  String? _nameError, _costError;
 
   @override
   void dispose() {
@@ -474,7 +475,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(controller: _name, autofocus: true, decoration: const InputDecoration(labelText: 'Название', hintText: 'Картофель')),
+          TextField(controller: _name, autofocus: true, decoration: InputDecoration(labelText: 'Название', hintText: 'Картофель', errorText: _nameError)),
           const SizedBox(height: 12),
           TextField(controller: _category, decoration: const InputDecoration(labelText: 'Категория')),
           const SizedBox(height: 12),
@@ -491,6 +492,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
             decoration: InputDecoration(
               labelText: 'Цена закупки, ₽ за ${_unit.priceUnit.label} (необязательно)',
               helperText: 'Нужна для себестоимости и фудкоста',
+              errorText: _costError,
             ),
           ),
           const SizedBox(height: 8),
@@ -502,8 +504,12 @@ class _NewProductDialogState extends State<_NewProductDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
         FilledButton(
           onPressed: () {
-            if (_name.text.trim().isEmpty) return;
-            final cost = parseNumber(_cost.text.trim().replaceAll(',', '.')) ?? 0;
+            final cost = parsePrice(_cost.text);
+            setState(() {
+              _nameError = _name.text.trim().isEmpty ? 'Укажите название' : null;
+              _costError = cost == null ? 'Только число, например 120 или 99,50' : null;
+            });
+            if (_nameError != null || cost == null) return;
             Navigator.pop(
                 context,
                 InventoryItem(
@@ -511,7 +517,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
                   name: _name.text.trim(),
                   category: _category.text.trim(),
                   unit: _unit,
-                  costPrice: cost < 0 ? 0 : cost,
+                  costPrice: cost,
                 ));
           },
           child: const Text('Создать'),
