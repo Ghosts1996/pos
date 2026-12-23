@@ -21,6 +21,8 @@ import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/inventory_models.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/screens/admin/inventory_item_detail_screen.dart';
+import 'package:hookah_pos/screens/admin/inventory_screen.dart';
+import 'package:hookah_pos/widgets/list_search_field.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
@@ -229,4 +231,27 @@ void main() {
       });
     }
   }
+
+  testWidgets('поиск на складе: «Остатки» и «Рецепты» — набрать слово, а не листать', (t) async {
+    expect(searchMatches('мук пшен', ['Мука пшеничная', 'Бакалея']), isTrue);
+    expect(searchMatches('ёж', ['Ежевика']), isTrue);
+    expect(searchMatches('мука соль', ['Мука пшеничная']), isFalse);
+    t.view.physicalSize = const Size(720, 1280);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(theme: AppTheme.current, home: InventoryScreen(employee: emp)));
+    await settle(t);
+    await t.enterText(find.byType(TextField).first, 'мука');
+    await settle(t);
+    expect(find.text('Мука пшеничная'), findsWidgets);
+    expect(find.text('Продукт 3'), findsNothing);
+    await t.enterText(find.byType(TextField).first, 'ничегоподобного');
+    await settle(t);
+    expect(find.textContaining('ничего не нашлось'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    for (var i = 0; i < 3; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await t.pump(const Duration(hours: 2));
+    }
+  });
 }

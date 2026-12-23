@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../build_info.dart';
 import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
 import '../../services/firestore_service.dart';
@@ -8,6 +9,7 @@ import '../../utils/money.dart';
 import '../../utils/recipe_math.dart';
 import '../../utils/table_label.dart';
 import '../../widgets/recipe_editor.dart';
+import '../../widgets/list_search_field.dart';
 
 /// Склад → «Рецепты»: каждое блюдо меню и что оно списывает со склада при
 /// продаже. Видно себестоимость и фудкост, сколько порций хватит по
@@ -28,6 +30,7 @@ class _RecipesTabState extends State<RecipesTab> {
   late final Stream<List<MenuItem>> _menu = _fs.menuItemsStream();
   late final Stream<List<InventoryItem>> _stock = _fs.inventoryItemsStream();
   var _filter = _Filter.all;
+  String _q = '';
 
   @override
   Widget build(BuildContext context) {
@@ -53,16 +56,31 @@ class _RecipesTabState extends State<RecipesTab> {
             }
             final withRecipe = items.where((m) => m.hasAnyInventoryLink).length;
             final broken = items.where((m) => recipeProblems(m.perPortion, stock).isNotEmpty).length;
-            bool show(MenuItem m) => switch (_filter) {
+            final catName = {for (final c in cats) c.id: c.name};
+            // Поиск (SaaS): блюдо, раздел или продукт из рецепта («молоко» —
+            // все блюда с молоком).
+            final searching = kSaasMode && _q.trim().isNotEmpty;
+            bool found(MenuItem m) =>
+                !searching ||
+                searchMatches(_q, [
+                  m.name,
+                  catName[m.categoryId] ?? '',
+                  for (final l in m.isComposite ? m.components : m.perPortion) stock[l.inventoryItemId]?.name ?? '',
+                  if (m.hasInventoryLink) stock[m.inventoryItemId]?.name ?? '',
+                ]);
+            bool show(MenuItem m) =>
+                found(m) &&
+                switch (_filter) {
                   _Filter.all => true,
                   _Filter.missing => !m.hasAnyInventoryLink,
                   _Filter.problems => recipeProblems(m.perPortion, stock).isNotEmpty,
                 };
-            final catName = {for (final c in cats) c.id: c.name};
             final order = [for (final c in cats) c.id, ...items.map((m) => m.categoryId).where((id) => !catName.containsKey(id)).toSet()];
-            return ListView(
+            final list = ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.only(bottom: 32),
               children: [
+                if (searching && !items.any(show)) SearchNothingFound(query: _q),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: Text(
@@ -106,6 +124,11 @@ class _RecipesTabState extends State<RecipesTab> {
                   ],
               ],
             );
+            if (!kSaasMode) return list;
+            return Column(children: [
+              ListSearchField(hint: 'Найти блюдо или продукт', onChanged: (v) => setState(() => _q = v)),
+              Expanded(child: list),
+            ]);
           },
         ),
       ),

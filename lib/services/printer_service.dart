@@ -1101,8 +1101,11 @@ String hookahPrinterIp = '';
 /// Своих принтеров цехов нет вовсе, но бегунки включены и есть чековый —
 /// он печатает за все цеха, как раньше.
 bool stationHasPrinter(String station) {
+  // Бегунки выключены — адреса принтеров цехов остаются в настройках, но
+  // печатать некому: позиции сразу в работу.
+  if (!printKitchenTickets) return false;
   final k = kitchenPrinterIp.trim(), b = barPrinterIp.trim(), h = hookahPrinterIp.trim();
-  if (k.isEmpty && b.isEmpty && h.isEmpty) return printKitchenTickets && activeReceiptPrinter != null;
+  if (k.isEmpty && b.isEmpty && h.isEmpty) return activeReceiptPrinter != null;
   return switch (station) {
     'kitchen' => k.isNotEmpty,
     'hookah' => h.isNotEmpty || b.isNotEmpty,
