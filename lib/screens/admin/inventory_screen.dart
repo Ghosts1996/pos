@@ -171,11 +171,17 @@ class _StockTabState extends State<_StockTab> {
             if (!snap.hasData) return const Center(child: CircularProgressIndicator());
             final all = snap.data!;
             if (all.isEmpty && kSaasMode) {
-              return const EmptyStateCard(
-                icon: Icons.inventory_2_outlined,
-                title: 'На складе пока пусто',
-                text: 'Нажмите «+», чтобы добавить первую позицию, или проведите приход по накладной в кабинете.',
-              );
+              // Поиск виден и на пустом складе — чтобы было понятно, где он.
+              return Column(children: [
+                ListSearchField(hint: 'Найти продукт на складе', onChanged: (v) => setState(() => _q = v)),
+                const Expanded(
+                  child: EmptyStateCard(
+                    icon: Icons.inventory_2_outlined,
+                    title: 'На складе пока пусто',
+                    text: 'Нажмите «+», чтобы добавить первую позицию, или проведите приход по накладной в кабинете.',
+                  ),
+                ),
+              ]);
             }
             if (all.isEmpty) {
               return Center(
