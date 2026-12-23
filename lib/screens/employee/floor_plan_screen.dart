@@ -21,6 +21,7 @@ import '../../widgets/ai_assistant_sheet.dart';
 import '../../widgets/plan_upsell.dart';
 import '../../widgets/employee_drawer.dart';
 import '../../build_info.dart';
+import '../../services/app_scope.dart';
 import '../../widgets/guest_requests_banner.dart';
 import '../../widgets/lease_warning_banner.dart';
 import '../../widgets/shift_age_banner.dart';
@@ -589,6 +590,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
         // Зона — «сцена» схемы: другая зона подгоняется заново, а обновление
         // столов той же зоны не сбрасывает то, как схему подвинули (SaaS).
         frameKey: kSaasMode ? 'zone:$zone' : null,
+        lockId: kSaasMode ? '${AppScope.tenantId ?? ''}/$zone' : null,
         tileBuilder: (t) => _tile(t, states, calls, reservations),
       ),
     );
