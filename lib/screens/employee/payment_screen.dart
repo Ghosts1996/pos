@@ -924,16 +924,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       // принтеру). До печати чека, а не параллельно: Bluetooth-принтер не
       // принимает два задания разом.
       if (kSaasMode && drawerOnCash && !_training && !_closeWithoutPayment && _cashNet > 0.004) {
-        final err = await openCashDrawer().timeout(const Duration(seconds: 8), onTimeout: () => 'принтер не ответил');
         // Ящик открыт наличной продажей — видеоконтроль сверяет с движением у ящика.
-        if (err == null) {
-          AuditLogService.instance
-              .drawerOpened(
-                  employeeName: AppLock.instance.employee?.name ?? widget.session.employeeName,
-                  reason: 'cash_sale',
-                  sessionId: widget.session.id)
-              .ignore();
-        }
+        final err = await kickDrawerFor(
+            reason: 'cash_sale',
+            employeeName: AppLock.instance.employee?.name ?? widget.session.employeeName,
+            employeeId: AppLock.instance.employee?.id ?? '',
+            sessionId: widget.session.id);
         if (err != null && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Денежный ящик не открылся: $err')));
         }

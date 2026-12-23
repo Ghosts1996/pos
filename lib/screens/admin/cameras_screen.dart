@@ -375,6 +375,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text('Найдено ещё камер: ${_pending.length}'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('Логин и пароль камеры (у Tapo — «Учётная запись камеры» в приложении Tapo, не почта). '

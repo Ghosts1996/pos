@@ -411,6 +411,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Войти по коду'),
         content: TextField(
           controller: ctrl,

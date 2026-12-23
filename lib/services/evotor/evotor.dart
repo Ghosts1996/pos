@@ -225,6 +225,10 @@ class EvotorReceiptPrinter extends ReceiptPrinter {
   @override
   bool get isConnected => true;
 
+  /// Ящик Эвотора открывает сама касса Эвотора при оплате наличными.
+  @override
+  bool get drawerByDevice => true;
+
   @override
   Future<bool> connect() async => Evotor.isEvotor();
 

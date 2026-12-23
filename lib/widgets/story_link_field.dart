@@ -60,6 +60,7 @@ Future<void> addStoryLink(BuildContext context, TextEditingController body) asyn
         }
 
         return AlertDialog(
+          scrollable: true,
           title: const Text('Ссылка'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

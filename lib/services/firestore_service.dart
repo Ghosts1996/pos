@@ -39,6 +39,7 @@ import '../utils/promo_policy.dart';
 import '../utils/sale_kind.dart';
 import '../utils/hourly.dart';
 import '../utils/kitchen_mode.dart';
+import 'printer_service.dart' show stationHasPrinter;
 import 'audit_log_service.dart';
 import 'net_status.dart';
 import '../utils/guest_items.dart';
@@ -839,7 +840,8 @@ class FirestoreService {
     final service = kSaasMode && (hourly || kind == SaleKind.service);
     // «На кухню — только по кнопке»: новые штуки ждут, пока официант не
     // отправит заказ (услуги на кухню не идут вовсе).
-    final draft = kSaasMode && kitchenByButton && !service;
+    // Нет принтера у цеха — позиция сразу уходит в работу, без напоминания.
+    final draft = kSaasMode && kitchenByButton && !service && stationHasPrinter(kind);
     await _editCheckItems(sessionId, (items) {
       final idx = items.indexWhere((i) => i.lineId == lineId);
       if (hourly && idx >= 0) {
@@ -3415,8 +3417,8 @@ class FirestoreService {
 
     if (!NetStatus.online.value) return offlineBatch();
     try {
-      await _oneTx(itemRef, moveRef, itemId, itemName, unit, delta, type, employeeName, reason, costField,
-          (v) => after = v);
+      await _oneTx(
+          itemRef, moveRef, itemId, itemName, unit, delta, type, employeeName, reason, costField, (v) => after = v);
     } on FirebaseException catch (e) {
       // Связь пропала посреди транзакции (SaaS) — записать приращением.
       if (!kSaasMode || e.code != 'unavailable') rethrow;

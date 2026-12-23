@@ -19,7 +19,7 @@ class ScaleReading {
 class ScalePrefs {
   ScalePrefs._();
   static const _k = 'zal_scale_';
-  static String type = ''; // '' | massak | com
+  static String type = ''; // '' | massak | tcp | com
   static String host = '';
   static int port = 5001;
   static String com = 'COM3';
@@ -51,7 +51,7 @@ class ScalePrefs {
   }
 
   static bool get configured =>
-      (type == 'massak' && host.isNotEmpty) || (type == 'com' && Platform.isWindows && com.isNotEmpty);
+      ((type == 'massak' || type == 'tcp') && host.isNotEmpty) || (type == 'com' && Platform.isWindows && com.isNotEmpty);
 }
 
 /// Прочитать вес с настроенных весов. Ошибка — исключение с понятным текстом.
@@ -59,6 +59,8 @@ Future<ScaleReading> readScale() async {
   switch (ScalePrefs.type) {
     case 'massak':
       return readMassaK(ScalePrefs.host, ScalePrefs.port);
+    case 'tcp':
+      return readTcpScale(ScalePrefs.host, ScalePrefs.port, request: _requestBytes(ScalePrefs.request));
     case 'com':
       if (!Platform.isWindows) throw StateError('Весы через COM-порт — только на кассе с Windows');
       final bytes = await readComPort(ScalePrefs.com, ScalePrefs.baud, request: _requestBytes(ScalePrefs.request));
@@ -171,4 +173,48 @@ ScaleReading? parseScaleText(String text) {
     return ScaleReading(m.group(1) == '-' ? -kg : kg, stable);
   }
   return null;
+}
+
+// ---------- Весы по сети, вес строкой (CAS, Штрих, переходник RS-232 → LAN) ----------
+
+/// Весы с сетевым модулем или переходником «COM → Ethernet» (USR, Moxa…):
+/// соединяемся по TCP, при нужде шлём запрос (ENQ / «W»), ждём строку веса.
+Future<ScaleReading> readTcpScale(String host, int port,
+    {List<int> request = const [], Duration timeout = const Duration(seconds: 3)}) async {
+  final Socket s;
+  try {
+    s = await Socket.connect(host, port, timeout: timeout);
+  } catch (_) {
+    throw StateError('Весы $host:$port не отвечают — проверьте адрес, порт и что весы в сети');
+  }
+  final buf = <int>[];
+  final done = Completer<ScaleReading>();
+  final sub = s.listen((d) {
+    buf.addAll(d);
+    // Ждём конец строки — иначе можно поймать половину числа.
+    final text = String.fromCharCodes(buf);
+    if (!RegExp(r'[\r\n\x03]').hasMatch(text)) return;
+    final r = parseScaleText(text);
+    if (r != null && !done.isCompleted) done.complete(r);
+  }, onError: (Object e) {
+    if (!done.isCompleted) done.completeError(StateError('Связь с весами оборвалась'));
+  }, onDone: () {
+    final r = parseScaleText(String.fromCharCodes(buf));
+    if (!done.isCompleted) {
+      r != null ? done.complete(r) : done.completeError(StateError('Весы закрыли связь, не прислав вес'));
+    }
+  });
+  try {
+    if (request.isNotEmpty) {
+      s.add(request);
+      await s.flush();
+    }
+    return await done.future.timeout(timeout,
+        onTimeout: () => throw StateError(request.isEmpty
+            ? 'Весы не прислали вес — попробуйте режим «По запросу ENQ» или «W»'
+            : 'Весы не ответили на запрос — попробуйте другой режим передачи'));
+  } finally {
+    await sub.cancel();
+    s.destroy();
+  }
 }
