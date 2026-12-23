@@ -576,6 +576,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
+          scrollable: true,
           title: const Text('Предоплата банкета'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

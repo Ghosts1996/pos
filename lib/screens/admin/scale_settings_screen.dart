@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../services/printers/lan_scan.dart' show scanLanPrinters;
 import '../../services/scales/scale.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/weighed.dart';
@@ -55,10 +56,38 @@ class _ScaleSettingsScreenState extends State<ScaleSettingsScreen> {
   void _apply() {
     ScalePrefs.type = _type;
     ScalePrefs.host = _host.text.trim();
-    ScalePrefs.port = int.tryParse(_port.text.trim()) ?? 5001;
+    ScalePrefs.port = int.tryParse(_port.text.trim()) ?? (_type == 'tcp' ? 4001 : 5001);
     ScalePrefs.com = _com.text.trim().toUpperCase();
     ScalePrefs.baud = _baud;
     ScalePrefs.request = _request;
+  }
+
+  bool _scanning = false;
+
+  /// Поиск весов в сети заведения по порту ([_port]): свои подсети /24.
+  Future<void> _find() async {
+    final port = int.tryParse(_port.text.trim()) ?? (_type == 'massak' ? 5001 : 4001);
+    setState(() {
+      _scanning = true;
+      _result = 'Ищу весы в сети (порт $port)…';
+    });
+    List<String> found = const [];
+    try {
+      found = await scanLanPrinters(port: port, timeout: const Duration(milliseconds: 700));
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _scanning = false;
+      if (found.isEmpty) {
+        _result = 'В сети не нашлось устройств на порту $port. Проверьте, что весы включены и в той же сети Wi-Fi, '
+            'или впишите адрес вручную (его показывают весы или программа переходника).';
+      } else {
+        _host.text = found.first;
+        _result = found.length == 1
+            ? 'Нашлись весы: ${found.first}. Нажмите «Проверить».'
+            : 'Нашлось устройств: ${found.length} (${found.take(5).join(', ')}). Подставлен первый — нажмите «Проверить».';
+      }
+    });
   }
 
   Future<void> _test() async {
@@ -112,21 +141,55 @@ class _ScaleSettingsScreenState extends State<ScaleSettingsScreen> {
                 _label('Какие весы'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   ChoiceChip(label: const Text('Нет — вручную'), selected: _type == '', onSelected: (_) => setState(() => _type = '')),
-                  ChoiceChip(label: const Text('«Масса-К» по сети'), selected: _type == 'massak', onSelected: (_) => setState(() => _type = 'massak')),
+                  ChoiceChip(label: const Text('«Масса-К» по сети'), selected: _type == 'massak', onSelected: (_) => setState(() {
+                        if (_type != 'massak') _port.text = '5001';
+                        _type = 'massak';
+                      })),
+                  ChoiceChip(
+                      key: const ValueKey('scale-tcp'),
+                      label: const Text('Другие весы по сети'),
+                      selected: _type == 'tcp',
+                      onSelected: (_) => setState(() {
+                        if (_type != 'tcp') _port.text = '4001';
+                        _type = 'tcp';
+                      })),
                   if (Platform.isWindows)
                     ChoiceChip(label: const Text('COM-порт (Windows)'), selected: _type == 'com', onSelected: (_) => setState(() => _type = 'com')),
                 ]),
-                if (_type == 'massak') ...[
+                if (_type == 'massak' || _type == 'tcp') ...[
                   TextField(
                     controller: _host,
                     keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(labelText: 'IP-адрес весов', hintText: '192.168.1.60'),
+                    decoration: InputDecoration(
+                      labelText: 'IP-адрес весов',
+                      hintText: '192.168.1.60',
+                      suffixIcon: IconButton(
+                        key: const ValueKey('scale-find'),
+                        tooltip: 'Найти в сети',
+                        icon: _scanning
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.wifi_find_outlined),
+                        onPressed: _scanning ? null : _find,
+                      ),
+                    ),
                   ),
                   TextField(
                     controller: _port,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Порт', helperText: 'Обычно 5001 (протокол 100)'),
+                    decoration: InputDecoration(
+                        labelText: 'Порт',
+                        helperText: _type == 'massak'
+                            ? 'Обычно 5001 (протокол 100)'
+                            : 'CAS, Штрих, переходник «COM → сеть»: порт из настроек весов (часто 4001, 23 или 8899)'),
                   ),
+                  if (_type == 'tcp') ...[
+                    _label('Как весы отдают вес'),
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      ChoiceChip(label: const Text('Сами, постоянно'), selected: _request == '', onSelected: (_) => setState(() => _request = '')),
+                      ChoiceChip(label: const Text('По запросу ENQ'), selected: _request == 'enq', onSelected: (_) => setState(() => _request = 'enq')),
+                      ChoiceChip(label: const Text('По запросу «W»'), selected: _request == 'w', onSelected: (_) => setState(() => _request = 'w')),
+                    ]),
+                  ],
                 ],
                 if (_type == 'com') ...[
                   TextField(

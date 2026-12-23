@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/data/app_db.dart';
 import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
+import 'package:hookah_pos/screens/admin/cash_drawer_settings_screen.dart';
 import 'package:hookah_pos/screens/admin/integrations_settings_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/printer_service.dart';
@@ -72,12 +73,10 @@ void main() {
 
     await tester.ensureVisible(find.text('80 мм'));
     await tester.tap(find.text('80 мм'));
-    await tester.ensureVisible(find.text('Открывать денежный ящик при оплате наличными'));
-    await tester.tap(find.text('Открывать денежный ящик при оплате наличными'));
     await tester.ensureVisible(find.text('Облачная печать'));
     await tester.tap(find.text('Облачная печать'));
     await tester.pumpAndSettle();
-    expect(find.text('Открыть ящик (проверка)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('drawer-tile')), findsOneWidget, reason: 'денежный ящик — отдельный пункт');
     expect(find.text('Это устройство печатает за всех'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
@@ -92,10 +91,24 @@ void main() {
     expect(data['printerPaper'], '80');
     // По умолчанию в ZalPOS — картинкой: русский текст на любом принтере.
     expect(data['printerEncoding'], 'image');
-    expect(data['printerDrawerOnCash'], isTrue);
     expect(data['printHub'], isTrue);
-    expect(drawerOnCash, isTrue);
     expect(activeReceiptPrinter, isA<NetworkReceiptPrinter>(), reason: 'свой сетевой принтер главнее облачной печати');
+
+    // «Денежный ящик» — свой экран: включить, контакт 2, сохранить.
+    await tester.pumpWidget(MaterialApp(home: const CashDrawerSettingsScreen()));
+    await tester.tap(find.byKey(const ValueKey('drawer-on')));
+    await tester.tap(find.text('Контакт 2'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('drawer-save')));
+    for (var i = 0; i < 30; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    final d2 = (await tester.runAsync(() => AppScope.col('settings').doc('integrations').get(const GetOptions(source: Source.server))))!.data()!;
+    expect(d2['printerDrawerOnCash'], isTrue);
+    expect(d2['drawerPin'], '2');
+    expect(d2['printerPaper'], '80', reason: 'остальные настройки принтера не тронуты');
+    expect(drawerOnCash, isTrue);
     // Снекбар «Сохранено» держит таймер — дожидаемся его.
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 5));

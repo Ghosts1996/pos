@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../build_info.dart';
+import '../services/printer_service.dart' show kickDrawerFor, drawerOnCash;
 import '../services/staff_perms.dart';
 import 'package:flutter/services.dart';
 
@@ -118,6 +120,16 @@ class CashDrawerCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(child: _opButton(context, CashOpType.payout, Icons.payments_outlined, expected)),
             ]),
+            // Денежный ящик подключён (SaaS) — открыть без продажи (размен).
+            if (kSaasMode && drawerOnCash) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                key: const ValueKey('cash-open-drawer'),
+                onPressed: () => _openDrawer(context),
+                icon: const Icon(Icons.point_of_sale, size: 18),
+                label: const Text('Открыть денежный ящик'),
+              ),
+            ],
           ],
           if (ops.isNotEmpty) ...[
             const Divider(height: 24),
@@ -184,6 +196,17 @@ class CashDrawerCard extends StatelessWidget {
     );
   }
 
+  /// «Открыть ящик» без продажи (размен, проверка): право «Касса и смена»,
+  /// запись в журнал — видеоконтроль видит открытие без продажи.
+  Future<void> _openDrawer(BuildContext context) async {
+    if (!await StaffPerms.ensure(context, employeeId: employee.id, key: StaffPerms.cash, employeeName: employee.name)) return;
+    final err = await kickDrawerFor(reason: 'manual', employeeName: employee.name, employeeId: employee.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err == null ? 'Ящик открыт — записано в журнал' : 'Ящик не открылся: $err')));
+    }
+  }
+
   Future<void> _addOp(BuildContext context, CashOpType type, double expected) async {
     if (!await StaffPerms.ensure(context, employeeId: employee.id, key: StaffPerms.cash, employeeName: employee.name)) return;
     if (!context.mounted) return;
@@ -203,9 +226,12 @@ class CashDrawerCard extends StatelessWidget {
         employeeId: employee.id,
         createdAt: DateTime.now(),
       ));
+      // Деньги кладут или забирают — ящик открывается сам (если включён).
+      final err = await kickDrawerFor(reason: 'cash_op', employeeName: employee.name, employeeId: employee.id);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('${type.label}: ${rub(result.amount)} — записано'),
+          content: Text('${type.label}: ${rub(result.amount)} — записано'
+              '${err == null ? '' : '. Денежный ящик не открылся: $err'}'),
         ));
       }
     } catch (e) {

@@ -190,7 +190,7 @@ void main() {
     final p = _Capture();
     activeReceiptPrinter = p;
     expect(await openCashDrawer(), isNull);
-    expect(p.sent.single, [0x1B, 0x70, 0x00, 0x19, 0xFA]);
+    expect(p.sent.single, drawerKick(), reason: 'контакты 2 и 5, импульс 100 мс');
   });
 
   test('RawBT: чек уходит ссылкой rawbt:base64, без приложения — подсказка', () async {

@@ -14,6 +14,7 @@ import 'printers/raster_text.dart';
 import 'signals/signal_settings.dart';
 import '../models/aggregator.dart';
 import '../build_info.dart';
+import 'audit_log_service.dart';
 import 'print_hub.dart';
 import 'printers/device_printers.dart';
 
@@ -100,6 +101,10 @@ abstract class ReceiptPrinter {
 
   /// Отправить готовые ESC/POS-байты — для отчётов (см. [ReportPrint]).
   Future<void> printBytes(List<int> bytes);
+
+  /// Ящик открывает само устройство (Эвотор — при наличной оплате), команду
+  /// ESC p ему не шлём.
+  bool get drawerByDevice => false;
 
   /// Напечатать отчёт (X-отчёт смены и т. п.).
   Future<void> printReport(ReportPrint report) async => printBytes(await buildReportBytes(report));
@@ -702,21 +707,56 @@ Future<List<int>> buildEncodingTestBytes({PaperSize? paper}) async {
 /// printerDrawerOnCash). Ящик подключают к разъёму RJ-11 чекового принтера.
 bool drawerOnCash = false;
 
-/// ESC p 0 25 250: импульс 50 мс на контакт 2 разъёма ящика — так
-/// открываются ящики почти всех чековых принтеров.
-const List<int> drawerKickBytes = [0x1B, 0x70, 0x00, 0x19, 0xFA];
+/// Настройки ящика (SaaS, settings/integrations): контакт разъёма
+/// ('both' — оба, '2', '5'), длинный импульс (тугой замок), когда открывать
+/// кроме наличной продажи — возврат наличными, внесение/выплата/инкассация.
+String drawerPin = 'both';
+bool drawerLongPulse = false;
+bool drawerOnRefund = true;
+bool drawerOnCashOps = true;
+
+/// ESC p m t1 t2: импульс на контакт 2 (m=0) и/или 5 (m=1) разъёма ящика.
+/// Обычный — 100 мс, длинный — 200 мс. Ящики разных марок подключены к
+/// разным контактам, а короткий импульс (50 мс) часть замков не отпускает.
+List<int> drawerKick({String pin = 'both', bool long = false}) {
+  final on = long ? 0x64 : 0x32; // ×2 мс
+  return [
+    if (pin != '5') ...[0x1B, 0x70, 0x00, on, 0xFA],
+    if (pin != '2') ...[0x1B, 0x70, 0x01, on, 0xFA],
+  ];
+}
+
+List<int> get drawerKickBytes => drawerKick(pin: drawerPin, long: drawerLongPulse);
 
 /// Открыть денежный ящик через чековый принтер кассы. null — открыт,
-/// иначе текст ошибки.
-Future<String?> openCashDrawer() async {
+/// иначе текст ошибки. [manual] — нажали кнопку (не продажа).
+Future<String?> openCashDrawer({bool manual = false}) async {
   final printer = activeReceiptPrinter;
   if (printer == null) return 'чековый принтер не подключён';
+  if (printer.drawerByDevice) {
+    return manual ? 'на этом терминале ящик открывает сама касса при оплате наличными' : null;
+  }
   try {
     await printer.printBytes(drawerKickBytes);
     return null;
   } catch (e) {
     return '$e';
   }
+}
+
+/// SaaS: открыть ящик, если он включён в «Интеграциях», и записать это в
+/// журнал (видеоконтроль сверяет открытия с продажами). Ошибку — текстом.
+Future<String?> kickDrawerFor({required String reason, String employeeName = '', String employeeId = '', String sessionId = ''}) async {
+  if (!kSaasMode || !drawerOnCash) return null;
+  if (reason == 'refund' && !drawerOnRefund) return null;
+  if (reason == 'cash_op' && !drawerOnCashOps) return null;
+  final err = await openCashDrawer(manual: reason == 'manual').timeout(const Duration(seconds: 8), onTimeout: () => 'принтер не ответил');
+  if (err == null) {
+    AuditLogService.instance
+        .drawerOpened(employeeName: employeeName, employeeId: employeeId, reason: reason, sessionId: sessionId)
+        .ignore();
+  }
+  return err;
 }
 
 /// Кодировка Windows-1251 для ESC/POS-принтеров. Символы, которых в ней
@@ -1055,6 +1095,22 @@ String hookahPrinterIp = '';
 
 /// Принтер для бегунка цеха [station] и ключ, по которому бегунки одного
 /// принтера печатаются одним заходом. null — принтера нет совсем.
+/// SaaS: у цеха есть свой принтер бегунков (23.12.2026, владелец: «если
+/// подключён принтер кухни, бара или кальянов — показывать „отправить“, если
+/// нет — не показывать»). Кальяны без своего принтера печатают на барный.
+/// Своих принтеров цехов нет вовсе, но бегунки включены и есть чековый —
+/// он печатает за все цеха, как раньше.
+bool stationHasPrinter(String station) {
+  final k = kitchenPrinterIp.trim(), b = barPrinterIp.trim(), h = hookahPrinterIp.trim();
+  if (k.isEmpty && b.isEmpty && h.isEmpty) return printKitchenTickets && activeReceiptPrinter != null;
+  return switch (station) {
+    'kitchen' => k.isNotEmpty,
+    'hookah' => h.isNotEmpty || b.isNotEmpty,
+    'bar' => b.isNotEmpty,
+    _ => false,
+  };
+}
+
 (ReceiptPrinter, String)? printerForStation(String station) {
   final hookah = hookahPrinterIp.trim();
   final ip = (switch (station) {
@@ -1083,6 +1139,10 @@ void _applyPrintFlags(Map<String, dynamic> data) {
     final enc = '${data['printerEncoding'] ?? ''}';
     printEncoding = printEncodings.containsKey(enc) ? enc : defaultPrintEncoding;
     drawerOnCash = data['printerDrawerOnCash'] as bool? ?? false;
+    drawerPin = const {'2', '5'}.contains(data['drawerPin']) ? data['drawerPin'] as String : 'both';
+    drawerLongPulse = data['drawerLongPulse'] as bool? ?? false;
+    drawerOnRefund = data['drawerOnRefund'] as bool? ?? true;
+    drawerOnCashOps = data['drawerOnCashOps'] as bool? ?? true;
     printHubOn = data['printHub'] as bool? ?? false;
   }
   // Сигналы (реле, зуммер, локальная сеть) — в том же документе.

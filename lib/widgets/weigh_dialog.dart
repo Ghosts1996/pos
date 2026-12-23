@@ -83,6 +83,7 @@ class _WeighDialogState extends State<WeighDialog> {
     final kg = _kg;
     final r = _reading;
     return AlertDialog(
+      scrollable: true,
       title: Text(widget.name),
       content: Column(
         mainAxisSize: MainAxisSize.min,

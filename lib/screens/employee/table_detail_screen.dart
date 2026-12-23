@@ -802,9 +802,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (fresh != null && mounted) await _sendToKitchen(fresh, auto: true);
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(fired >= 2
-              ? '${courseLabel(fired)} подан — ушёл на кухню и бар'
-              : 'Подано — позиции ушли на кухню и бар')));
+          content: Text(fired >= 2 ? '${courseLabel(fired)} подан — ушёл в цеха' : 'Подано — позиции ушли в цеха')));
     }
   }
 
@@ -822,8 +820,15 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// включены бегунки и есть позиции, которые ещё не печатали.
   Widget _kitchenStrip(SessionModel session) {
     final drafts = kitchenDraftCount(session);
-    final n = drafts + (printKitchenTickets ? kitchenUnsentCount(session) : 0);
+    // SaaS: напоминание «бегунок не печатали» — только по цехам со своим
+    // принтером; нет принтера — плашки нет.
+    final only = kSaasMode ? stationHasPrinter : null;
+    final n = drafts + (printKitchenTickets ? kitchenUnsentCount(session, only: only) : 0);
     if (n == 0) return const SizedBox.shrink();
+    // SaaS: кнопка и подпись называют цех — кальян не «на кухню».
+    final st = kSaasMode ? kitchenPendingStations(session, unsent: printKitchenTickets, only: only) : <String>{};
+    final who = kSaasMode ? stationsWho(st) : 'кухня и бар';
+    final verb = who.contains(' и ') || who.contains(',') ? 'не видят' : 'не видит';
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Container(
@@ -842,7 +847,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Новое в заказе: $n шт.', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  Text(drafts > 0 ? 'кухня и бар ещё не видят — проверьте и отправьте' : 'бегунок ещё не печатали',
+                  Text(drafts > 0 ? '$who ещё $verb — проверьте и отправьте' : 'бегунок ещё не печатали',
                       style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
                 ],
               ),
@@ -854,7 +859,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               icon: _sending
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.print_outlined, size: 18),
-              label: const Text('На кухню'),
+              label: Text(kSaasMode ? sendButtonLabel(st) : 'На кухню'),
             ),
           ],
         ),
@@ -871,6 +876,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     if (_sending) return;
     // «Только по кнопке»: сначала отдаём ждущие позиции кухне и бару, потом
     // печатаем на них бегунок (если бегунки включены).
+    final where = kSaasMode ? stationsWhere(kitchenPendingStations(session)) : 'на кухню и в бар';
     if (kitchenDraftCount(session) > 0) {
       setState(() => _sending = true);
       var n = 0;
@@ -879,14 +885,14 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       } catch (e) {
         if (mounted) {
           setState(() => _sending = false);
-          _showError('Не удалось отправить на кухню: ${humanError(e, lower: true)}');
+          _showError('Не удалось отправить $where: ${humanError(e, lower: true)}');
         }
         return;
       }
       if (!mounted) return;
       setState(() => _sending = false);
       if (!printKitchenTickets) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Отправлено на кухню и бар: $n шт.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Отправлено $where: $n шт.')));
         return;
       }
       // Поток сначала отдаёт прежний снимок счёта, где позиции ещё «ждут
@@ -900,12 +906,16 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (!mounted) return;
       if (fresh == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Отправлено на кухню и бар: $n шт. Бегунок — нажмите «На кухню» ещё раз.')));
+            SnackBar(content: Text('Отправлено $where: $n шт. Бегунок — нажмите кнопку отправки ещё раз.')));
         return;
       }
       session = fresh;
     }
-    final slips = kitchenSlipsFor(session);
+    // SaaS: бегунок — только цехам со своим принтером.
+    final slips = [
+      for (final x in kitchenSlipsFor(session))
+        if (!kSaasMode || stationHasPrinter(x.station)) x
+    ];
     if (slips.isEmpty) return;
     final groups = <String, (ReceiptPrinter, List<KitchenSlip>)>{};
     final missing = <String>[];
@@ -920,7 +930,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     if (groups.isEmpty) {
       if (!auto) {
         if (kSaasMode) {
-          showPrinterIssue(context, 'Принтер кухни не подключён', detail: 'Админ → «Интеграции» → принтеры цехов');
+          showPrinterIssue(context, 'Принтер цеха не подключён',
+              detail: 'Админ → «Интеграции» → принтеры цехов (кухня, бар, кальяны)');
         } else {
           _showError('Принтер не подключён. Подключите его в «Интеграциях» — Bluetooth или Wi‑Fi.');
         }
@@ -950,9 +961,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       final ok = printed.map((s) => s.title.toLowerCase()).join(', ');
       final text = failed.isEmpty
           ? 'Бегунок напечатан: $ok'
-          : '${ok.isEmpty ? '' : 'Напечатано: $ok. '}Не напечаталось: ${failed.join(', ')} — нажмите «На кухню» ещё раз.';
+          : '${ok.isEmpty ? '' : 'Напечатано: $ok. '}Не напечаталось: ${failed.join(', ')} — нажмите кнопку отправки ещё раз.';
       if (kSaasMode && failed.isNotEmpty) {
-        showPrinterIssue(context, 'Не напечаталось: ${failed.join(', ')}', detail: 'Нажмите «На кухню» ещё раз');
+        showPrinterIssue(context, 'Не напечаталось: ${failed.join(', ')}', detail: 'Нажмите кнопку отправки ещё раз');
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
       }
@@ -1094,15 +1105,19 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (mounted) Navigator.of(context).pop();
       return;
     }
+    final st = kSaasMode ? kitchenPendingStations(s!) : <String>{};
+    final label = kSaasMode ? sendButtonLabel(st) : 'На кухню';
+    final who = kSaasMode ? stationsWho(st) : 'кухня и бар';
+    final verb = who.contains(' и ') || who.contains(',') ? 'не видят' : 'не видит';
     final go = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Заказ не отправлен на кухню'),
-        content: Text('В счёте $n шт. ждут кнопки «На кухню» — кухня и бар их ещё не видят.'),
+        title: Text(kSaasMode ? 'Заказ не отправлен' : 'Заказ не отправлен на кухню'),
+        content: Text('В счёте $n шт. ждут кнопки «$label» — $who их ещё $verb.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, 'stay'), child: const Text('Остаться')),
           TextButton(onPressed: () => Navigator.pop(ctx, 'leave'), child: const Text('Выйти без отправки')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, 'send'), child: const Text('На кухню')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'send'), child: Text(label)),
         ],
       ),
     );
@@ -1427,7 +1442,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     // «Отправлять сразу»: вернулись из меню — новое уходит на кухню и бар.
     if (!mounted || !printKitchenTickets || !printKitchenAuto || kitchenByButton) return;
     final fresh = await _fs.sessionStream(session.id).first.catchError((_) => null);
-    if (fresh != null && mounted && kitchenUnsentCount(fresh) > 0) await _sendToKitchen(fresh, auto: true);
+    if (fresh != null && mounted && kitchenUnsentCount(fresh, only: kSaasMode ? stationHasPrinter : null) > 0) {
+      await _sendToKitchen(fresh, auto: true);
+    }
   }
 
   Widget _orderHeader(SessionModel session) {

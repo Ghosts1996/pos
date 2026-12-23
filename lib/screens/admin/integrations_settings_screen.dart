@@ -13,6 +13,7 @@ import '../../services/egais_service.dart';
 import '../employee/egais_bottles_screen.dart';
 import 'egais_waybills_screen.dart';
 import 'second_legal_entity_screen.dart';
+import 'cash_drawer_settings_screen.dart';
 import 'scale_settings_screen.dart';
 import '../../services/scales/scale.dart';
 import '../../services/kassa_service.dart';
@@ -60,7 +61,6 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   // Только SaaS: лента, кодировка, ящик, облачная печать, принтер устройства.
   String _paper = '58';
   String _encoding = defaultPrintEncoding;
-  bool _drawerOnCash = false;
   bool _printHub = false;
   String _devType = '';
   final _devNameCtrl = TextEditingController();
@@ -174,7 +174,6 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       _paper = '${data['printerPaper'] ?? ''}' == '80' ? '80' : '58';
       final enc = '${data['printerEncoding'] ?? ''}';
       _encoding = printEncodings.containsKey(enc) ? enc : defaultPrintEncoding;
-      _drawerOnCash = data['printerDrawerOnCash'] as bool? ?? false;
       _printHub = data['printHub'] as bool? ?? false;
       await DevicePrinterPrefs.load();
       await ScalePrefs.load();
@@ -283,7 +282,6 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       sharedReceiptPrinter = activeReceiptPrinter;
       printPaper = _paper == '80' ? PaperSize.mm80 : PaperSize.mm58;
       printEncoding = _encoding;
-      drawerOnCash = _drawerOnCash;
       printHubOn = _printHub;
       DevicePrinterPrefs.type = _devType;
       DevicePrinterPrefs.name = _devNameCtrl.text.trim();
@@ -315,7 +313,6 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       if (kSaasMode) ...{
         'printerPaper': _paper,
         'printerEncoding': _encoding,
-        'printerDrawerOnCash': _drawerOnCash,
         'printHub': _printHub,
       },
       'utmHost': _utmHostCtrl.text.trim(),
@@ -839,25 +836,6 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     if (chosen != null && mounted) setState(() => _devNameCtrl.text = chosen);
   }
 
-  Future<void> _testDrawer() async {
-    setState(() {
-      _testing = true;
-      _printerResult = null;
-    });
-    _applyActivePrinter();
-    final err = await openCashDrawer().timeout(const Duration(seconds: 30), onTimeout: () => 'принтер не ответил');
-    // Ящик открыт без продажи — видеоконтроль видит это (CASH_DRAWER_OPENED_NO_SALE).
-    if (kSaasMode && err == null) {
-      AuditLogService.instance.drawerOpened(employeeName: 'Админ: проверка ящика', reason: 'manual').ignore();
-    }
-    if (mounted) {
-      setState(() {
-        _testing = false;
-        _printerResult = err == null ? 'Команда отправлена — ящик должен открыться' : 'Ящик не открылся: $err';
-      });
-    }
-  }
-
   List<Widget> _saasPrinterExtras() {
     final devOptions = <_Opt<String>>[
       const _Opt('', 'Как у заведения', 'Принтер выше или облачная печать'),
@@ -928,22 +906,6 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           ),
         ],
       ],
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: _drawerOnCash,
-        onChanged: (v) => setState(() => _drawerOnCash = v),
-        title: const Text('Открывать денежный ящик при оплате наличными'),
-        subtitle: const Text('Ящик подключают кабелем RJ-11 к разъёму «DK» чекового принтера.'),
-      ),
-      if (_drawerOnCash)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-            onPressed: _testing ? null : _testDrawer,
-            icon: const Icon(Icons.point_of_sale, size: 18),
-            label: const Text('Открыть ящик (проверка)'),
-          ),
-        ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         value: _printHub,
@@ -1311,6 +1273,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
             _printerSection(),
             if (kSaasMode) _scaleTile(),
+            if (kSaasMode) _drawerTile(),
             if (WinTouchKeyboard.supported) _oskTile(),
             _kassaSection(),
             _terminalSection(),
@@ -1387,6 +1350,30 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       );
 
   /// Весы этого устройства (SaaS) — для товара на вес.
+  Widget _drawerTile() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          color: AppColors.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: AppColors.border),
+          ),
+          child: ListTile(
+            key: const ValueKey('drawer-tile'),
+            leading: const Icon(Icons.point_of_sale),
+            title: const Text('Денежный ящик', style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(drawerOnCash ? 'Подключён · открывается при оплате наличными' : 'Не подключён · подключить и проверить'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              _applyActivePrinter();
+              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CashDrawerSettingsScreen()));
+              if (mounted) setState(() {});
+            },
+          ),
+        ),
+      );
+
   Widget _scaleTile() => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
@@ -1401,6 +1388,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             title: const Text('Весы', style: TextStyle(fontWeight: FontWeight.w700)),
             subtitle: Text(switch (ScalePrefs.type) {
               'massak' => '«Масса-К» · ${ScalePrefs.host}',
+              'tcp' => 'Весы по сети · ${ScalePrefs.host}:${ScalePrefs.port}',
               'com' => 'COM-порт · ${ScalePrefs.com}',
               _ => 'Для товара на вес · на этом устройстве',
             }),
@@ -1478,9 +1466,10 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             contentPadding: EdgeInsets.zero,
             value: _kitchenByButton,
             onChanged: (v) => setState(() => _kitchenByButton = v),
-            title: const Text('На кухню — только по кнопке официанта'),
-            subtitle: const Text('Официант набирает заказ, проверяет и нажимает «На кухню»: только тогда позиции видят '
-                'экран «Кухня и бар» и принтеры цехов печатают бон. До этого позицию можно убрать без отмены.'),
+            title: const Text('В цеха — только по кнопке официанта'),
+            subtitle: const Text('Официант набирает заказ, проверяет и нажимает кнопку отправки («На кухню», «В бар», '
+                '«Кальянщику»): только тогда позиции видит нужный цех и его принтер печатает бон. До этого позицию '
+                'можно убрать без отмены.'),
           ),
         if (_kitchenTickets) ...[
           if (!(kSaasMode && _kitchenByButton))

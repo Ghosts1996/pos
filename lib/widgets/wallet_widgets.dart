@@ -382,6 +382,7 @@ Future<String?> confirmAdminForDebt(BuildContext context) async {
         }
 
         return AlertDialog(
+          scrollable: true,
           title: const Text('В долг — только с администратором'),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Попросите администратора или управляющего ввести свой PIN.',

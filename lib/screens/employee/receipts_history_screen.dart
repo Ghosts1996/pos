@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../services/audit_log_service.dart';
+import '../../services/printer_service.dart' show kickDrawerFor;
 import '../../theme/app_colors.dart';
 import 'package:flutter/material.dart';
 import '../../services/staff_perms.dart';
@@ -158,6 +159,14 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
         unawaited(AuditLogService.instance.refunded(
             employeeName: widget.employee.name, employeeId: widget.employee.id,
             sessionId: s.id, tableName: s.tableName, sum: s.totalWithDiscount));
+      }
+      // Возврат наличными — открыть ящик (если он включён).
+      if (done && kSaasMode && s.paymentCash > 0.004) {
+        final err = await kickDrawerFor(
+            reason: 'refund', employeeName: widget.employee.name, employeeId: widget.employee.id, sessionId: s.id);
+        if (err != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Денежный ящик не открылся: $err')));
+        }
       }
       if (done && restock) {
         await _fs.restockRefundedSession(s.id, employeeName: widget.employee.name).catchError((Object _) => 0);

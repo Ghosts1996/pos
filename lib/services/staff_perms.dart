@@ -190,6 +190,7 @@ class _AdminPinDialogState extends State<_AdminPinDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
         title: const Text('Нужно разрешение'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('У вас нет права: «${widget.what}». Попросите администратора ввести PIN.'),

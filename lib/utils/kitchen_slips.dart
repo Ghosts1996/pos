@@ -70,7 +70,51 @@ class KitchenSlip {
 /// Штук, которые ждут кнопки «На кухню» (режим «только по кнопке»).
 int kitchenDraftCount(SessionModel s) => s.orderItems.fold(0, (a, i) => a + (i.menuItemId.isEmpty ? 0 : i.draft));
 
-int kitchenUnsentCount(SessionModel s) => s.orderItems.fold(0, (a, i) => a + (i.menuItemId.isEmpty ? 0 : i.unsent));
+int kitchenUnsentCount(SessionModel s, {bool Function(String station)? only}) => s.orderItems
+    .fold(0, (a, i) => a + (i.menuItemId.isEmpty || (only != null && !only(i.effectiveKind)) ? 0 : i.unsent));
+
+/// Цеха, куда уйдут новые штуки счёта: ждут кнопки ([unsent] — и ещё без
+/// бегунка). Для подписей «На кухню» / «В бар» / «Кальянщику».
+Set<String> kitchenPendingStations(SessionModel s, {bool unsent = false, bool Function(String station)? only}) => {
+      for (final i in s.orderItems)
+        if (i.menuItemId.isNotEmpty &&
+            (i.draft > 0 || (unsent && i.unsent > 0 && (only == null || only(i.effectiveKind)))) &&
+            SaleKind.all.contains(i.effectiveKind))
+          i.effectiveKind,
+    };
+
+/// Кнопка отправки: один цех — его название, несколько — «Отправить в цеха».
+String sendButtonLabel(Set<String> stations) {
+  if (stations.length != 1) return stations.isEmpty ? 'На кухню' : 'Отправить в цеха';
+  return switch (stations.first) {
+    SaleKind.bar => 'В бар',
+    SaleKind.hookah => 'Кальянщику',
+    _ => 'На кухню',
+  };
+}
+
+/// «кухня», «бар и кальянщик»… — кто ещё не видит позиции.
+String stationsWho(Set<String> stations) {
+  final names = [
+    for (final k in SaleKind.all)
+      if (stations.contains(k)) switch (k) { SaleKind.bar => 'бар', SaleKind.hookah => 'кальянщик', _ => 'кухня' },
+  ];
+  if (names.isEmpty) return 'кухня и бар';
+  if (names.length == 1) return names.first;
+  return '${names.sublist(0, names.length - 1).join(', ')} и ${names.last}';
+}
+
+/// «на кухню», «в бар», «кальянщику», «на кухню и в бар».
+String stationsWhere(Set<String> stations) {
+  final names = [
+    for (final k in SaleKind.all)
+      if (stations.contains(k))
+        switch (k) { SaleKind.bar => 'в бар', SaleKind.hookah => 'кальянщику', _ => 'на кухню' },
+  ];
+  if (names.isEmpty) return 'на кухню и в бар';
+  if (names.length == 1) return names.first;
+  return '${names.sublist(0, names.length - 1).join(', ')} и ${names.last}';
+}
 
 /// Бегунки по счёту [s]: новые штуки, по листку на цех — кухня, бар,
 /// кальяны. Пусто — отправлять нечего.

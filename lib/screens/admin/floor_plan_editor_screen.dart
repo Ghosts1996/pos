@@ -345,6 +345,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         }
 
         return AlertDialog(
+          scrollable: true,
           title: Text(isNew ? 'Новая зона' : 'Зона «${zone.isEmpty ? kNoZoneLabel : zone}»'),
           content: SizedBox(
             width: 380,
@@ -1132,6 +1133,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         }
 
         return AlertDialog(
+          scrollable: true,
           title: Text(existing == null ? 'Подпись на схеме' : 'Подпись «${existing.text}»'),
           content: SizedBox(
             width: 380,
