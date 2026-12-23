@@ -96,7 +96,7 @@ class _StaffDeviceSetupScreenState extends State<StaffDeviceSetupScreen> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Этот планшет ещё не отмечен как касса заведения, поэтому база '
+                    'Это устройство ещё не отмечено как касса заведения, поэтому база '
                     'не отдаёт ему рабочие данные. Введите ключ заведения — он '
                     'вводится один раз на устройство.',
                     textAlign: TextAlign.center,

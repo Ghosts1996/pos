@@ -10815,6 +10815,7 @@ function securityDigestLines() {
   if (h.sshPassword === "off") parts.push("вход по паролю SSH выключен");
   else if (h.sshPassword === "on") parts.push("⚠️ вход по паролю SSH включён");
   parts.push(Array.isArray(h.exposed) && h.exposed.length ? `⚠️ наружу открыты порты баз: ${h.exposed.join(", ")}` : "базы данных наружу закрыты");
+  if (Array.isArray(h.sandboxed)) parts.push(h.sandboxed.length ? `службы в песочнице: ${h.sandboxed.length} из 2` : "⚠️ службы без песочницы");
   lines.push(`Сервер: ${parts.join(" · ")}`);
   if (h.rebootRequired) lines.push("ℹ️ Обновления ждут перезагрузки — сервер перезагрузится сам ближайшим вт–чт в 05:40 МСК (около минуты, касса работает без связи)");
   return lines;
@@ -12438,11 +12439,14 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && urlPath === "/publicShowcase") return runHandler(showcase.handlePublic, req, res);
   if (req.method === "POST" && urlPath === "/clientError") return handleClientError(req, res);
   if (req.method === "GET" && urlPath === "/downloadBuild") return runHandler(handleDownloadBuild, req, res);
+  // Файлы приложений. HEAD — тоже: менеджеры загрузок, антивирусы и мессенджеры
+  // сначала спрашивают размер, а на «405» считают ссылку битой.
+  const isGet = req.method === "GET" || req.method === "HEAD";
   // Гостевой APK по QR стола — без входа.
-  if (req.method === "GET" && urlPath === "/publicGuestApk") return runHandler(handlePublicGuestApk, req, res);
-  if (req.method === "GET" && urlPath === "/guestDemoApk") return runHandler(handleGuestDemoApk, req, res);
-  if (req.method === "GET" && (urlPath === "/courierApk" || urlPath === "/zcApk")) return runHandler(handleCourierApk, req, res);
-  if (req.method === "GET" && urlPath === "/windowsDemo") return runHandler(handleWindowsDemo, req, res);
+  if (isGet && urlPath === "/publicGuestApk") return runHandler(handlePublicGuestApk, req, res);
+  if (isGet && urlPath === "/guestDemoApk") return runHandler(handleGuestDemoApk, req, res);
+  if (isGet && (urlPath === "/courierApk" || urlPath === "/zcApk")) return runHandler(handleCourierApk, req, res);
+  if (isGet && urlPath === "/windowsDemo") return runHandler(handleWindowsDemo, req, res);
   if (req.method === "GET" && urlPath === "/brandingLogoFile") return runHandler(handleBrandingLogoFile, req, res);
   if (req.method === "GET" && urlPath === "/guestManifest") return runHandler(handleGuestManifest, req, res);
   // Адрес доставки для курьера — по подписанной ссылке из карточки в Telegram.

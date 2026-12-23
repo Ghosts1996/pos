@@ -297,6 +297,29 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
               ],
             ),
           ),
+        // Моноблок, большой планшет (SaaS): фильтры, «Свободно …» и список
+        // столов — одной строкой, вся остальная высота — схеме зала.
+        if (plan && _listButtonInRow(context))
+          SizedBox(
+            height: 56,
+            child: Row(children: [
+              Expanded(
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  children: chips,
+                ),
+              ),
+              Text(
+                free == 0 ? 'Свободных столов нет' : 'Свободно $free из ${inZone.length}',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+              ),
+              const SizedBox(width: 12),
+              _listButton(inZone.length, open: _listOpen),
+              const SizedBox(width: 12),
+            ]),
+          )
+        else ...[
         SizedBox(
           height: 52,
           child: ListView(
@@ -315,6 +338,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
             ),
           ),
         ),
+        ],
         // «Схема»: карта на весь экран, список тех же столов — по кнопке
         // (шторка снизу на телефоне, панель справа на широком экране):
         // видно расстановку, и до стола дотянуться одним касанием.
@@ -371,6 +395,10 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
         mainAxisSpacing: 10,
       );
 
+  /// Кнопка списка — в строке фильтров (SaaS, планшет и моноблок), а не
+  /// поверх схемы.
+  static bool _listButtonInRow(BuildContext context) => kSaasMode && MediaQuery.sizeOf(context).width >= 720;
+
   /// Карта и список столов к ней. Ширина от 1000 — панель справа, иначе —
   /// шторка снизу поверх карты. Обе живые: столы обновляются, пока открыты.
   Widget _planWithList(List<TableModel> tables, String zone, Map<String, TableState> states, Set<String> calls,
@@ -386,7 +414,8 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
             Expanded(
               child: Stack(children: [
                 Positioned.fill(child: map),
-                Positioned(
+                // SaaS: кнопка — в строке фильтров, поверх схемы она закрывала столы.
+                if (!_listButtonInRow(context)) Positioned(
                   left: 0,
                   right: 0,
                   bottom: 18 + bottomInset,
@@ -448,7 +477,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
                   radius: const BorderRadius.vertical(top: Radius.circular(24)), handle: true, bottomInset: bottomInset),
             ),
           ),
-          Positioned(
+          if (!_listButtonInRow(context)) Positioned(
             left: 0,
             right: 0,
             bottom: 16 + bottomInset,

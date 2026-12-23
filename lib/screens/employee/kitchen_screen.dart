@@ -653,7 +653,8 @@ class _KitchenScreenState extends State<KitchenScreen> {
                   style: FilledButton.styleFrom(backgroundColor: AppColors.success, minimumSize: const Size(0, 44)),
                   onPressed: () => _ready(s, allIds),
                   icon: const Icon(Icons.done_all, size: 18),
-                  label: Text(t.lines.length == 1 ? 'Готово' : 'Всё готово', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  // Узкая карточка (моноблок 1024, планшет) — чуть мельче, а не «Всё гото…».
+                  label: FittedBox(fit: BoxFit.scaleDown, child: Text(t.lines.length == 1 ? 'Готово' : 'Всё готово', maxLines: 1)),
                 ),
               ),
             ],
