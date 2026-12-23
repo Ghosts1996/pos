@@ -1034,6 +1034,25 @@ class FirestoreService {
         return changed;
       });
 
+  /// «Подано» прямо в счёте (SaaS): строки уже у гостя, даже если на кухне не
+  /// нажимали «Готово». [onlyReady] — отметить только готовое.
+  Future<void> markItemsGiven(String sessionId, Set<String> lineIds, {bool onlyReady = false}) =>
+      _editCheckItems(sessionId, (items) {
+        var changed = false;
+        for (var k = 0; k < items.length; k++) {
+          if (!lineIds.contains(items[k].lineId)) continue;
+          final next = onlyReady ? items[k].markServed() : items[k].markGiven();
+          if (identical(next, items[k])) continue;
+          items[k] = next;
+          changed = true;
+        }
+        return changed;
+      });
+
+  /// Отметку «подано» сняли — нажали не ту строку.
+  Future<void> unmarkItemGiven(String sessionId, String lineId) =>
+      _editLine(sessionId, lineId, (i) => i.unmarkGiven());
+
   /// Бегунок напечатан: [sentQty] — сколько штук каждой строки (lineId →
   /// количество) было в строке на момент печати. Добавленное за это время
   /// останется неотправленным и уйдёт следующим бегунком.

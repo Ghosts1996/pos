@@ -78,6 +78,14 @@ class OrderItem {
   /// их давно вынесли, на раздаче они не висят.
   final DateTime? readyAt;
 
+  /// Когда последний раз отдали гостю — «подано в 21:15» у строки счёта.
+  final DateTime? servedAt;
+
+  /// «Подано» отметили прямо в счёте, не дожидаясь «Готово» с кухни: сколько
+  /// штук было готово до отметки. Отметку сняли — строка возвращается к этому
+  /// числу. Пусто — готовность отмечала сама кухня.
+  final int? kitchenReady;
+
   /// Почасовая услуга (SaaS): количество — начатые часы с [since], касса
   /// сама добавляет час, когда начинается следующий (HourlyLines).
   final bool hourly;
@@ -105,9 +113,12 @@ class OrderItem {
     int accepted = 0,
     int served = 0,
     this.readyAt,
+    this.servedAt,
+    int? kitchenReady,
     this.hourly = false,
     int draft = 0,
   })  : ready = _clampQty(ready, qty),
+        kitchenReady = kitchenReady == null ? null : _clampQty(kitchenReady, _clampQty(ready, qty)),
         draft = _clampQty(draft, qty - _clampQty(ready, qty)),
         sent = _clampQty(sent, qty),
         accepted = _clampQty(accepted, qty),
@@ -129,6 +140,15 @@ class OrderItem {
 
   /// Готовы и ждут, пока их отдадут гостю.
   int get toServe => readyAt == null || ready <= served ? 0 : ready - served;
+
+  /// Штук, которые официант может отметить «подано» прямо в счёте: всё, что
+  /// ушло в работу и ещё не у гостя. Ждущие кнопки «На кухню» и команды
+  /// «Подать курс» — нет: их ещё не готовили.
+  int get toGive => hold || live <= served ? 0 : live - served;
+
+  /// Кухня (бар) работала с этой строкой на своём экране: приняла или
+  /// отметила «Готово». Отметка официанта в счёте — не в счёт.
+  bool get seenByKitchen => accepted > 0 || (kitchenReady ?? (readyAt == null ? 0 : ready)) > 0;
 
   /// Ключ строки в счёте: позиция меню + её модификаторы.
   String get lineId => lineIdOf(menuItemId, mods);
@@ -174,6 +194,8 @@ class OrderItem {
       accepted: m['accepted'] is num ? (m['accepted'] as num).toInt() : 0,
       served: m['served'] is num ? (m['served'] as num).toInt() : 0,
       readyAt: m['readyAt'] is num ? DateTime.fromMillisecondsSinceEpoch((m['readyAt'] as num).toInt()) : null,
+      servedAt: m['servedAt'] is num ? DateTime.fromMillisecondsSinceEpoch((m['servedAt'] as num).toInt()) : null,
+      kitchenReady: m['kitchenReady'] is num ? (m['kitchenReady'] as num).toInt() : null,
       hourly: m['hourly'] == true,
       draft: m['draft'] is num ? (m['draft'] as num).toInt() : 0,
       mods: m['mods'] is List
@@ -203,6 +225,8 @@ class OrderItem {
         if (accepted > 0) 'accepted': accepted,
         if (served > 0) 'served': served,
         if (readyAt != null) 'readyAt': readyAt!.millisecondsSinceEpoch,
+        if (servedAt != null) 'servedAt': servedAt!.millisecondsSinceEpoch,
+        if (kitchenReady != null) 'kitchenReady': kitchenReady,
         if (hourly) 'hourly': true,
         if (draft > 0) 'draft': draft,
       };
@@ -235,6 +259,8 @@ class OrderItem {
           accepted: accepted,
           served: served,
           readyAt: readyAt,
+          servedAt: servedAt,
+          kitchenReady: kitchenReady,
           hourly: hourly);
 
   /// Ещё [n] штук ждут кнопки «На кухню».
@@ -258,11 +284,54 @@ class OrderItem {
           accepted: accepted,
           served: served,
           readyAt: readyAt,
+          servedAt: servedAt,
+          kitchenReady: kitchenReady,
           hourly: hourly,
           draft: n);
 
   /// Все готовые штуки отдали гостю.
-  OrderItem markServed() => toServe <= 0 ? this : _with(served: ready);
+  OrderItem markServed() => toServe <= 0 ? this : _with(served: ready, servedAt: DateTime.now());
+
+  /// Официант отметил в счёте «подано»: всё, что ушло в работу, уже у гостя —
+  /// даже если на кухне не нажимали «Готово».
+  OrderItem markGiven() {
+    if (toGive <= 0) return this;
+    final now = DateTime.now();
+    final early = ready < live;
+    return _with(
+      ready: live,
+      served: live,
+      readyAt: early ? now : (readyAt ?? now),
+      servedAt: now,
+      kitchenReady: early ? (kitchenReady ?? ready) : kitchenReady,
+    );
+  }
+
+  /// Отметку «подано» сняли: гостю ещё не отдали. Сколько было готово на
+  /// кухне, столько и остаётся.
+  OrderItem unmarkGiven() {
+    if (served <= 0) return this;
+    final r = kitchenReady ?? ready;
+    return OrderItem(
+        menuItemId: menuItemId,
+        name: name,
+        price: price,
+        qty: qty,
+        noPromo: noPromo,
+        kind: kind,
+        by: by,
+        note: note,
+        ready: r,
+        since: since,
+        sent: sent,
+        mods: mods,
+        hold: hold,
+        course: course,
+        accepted: accepted,
+        readyAt: r > 0 ? readyAt : null,
+        hourly: hourly,
+        draft: draft);
+  }
 
   /// Бегунок напечатан: на кухню ушло [count] штук (сколько было в строке
   /// на момент печати — добавленное за это время уйдёт следующим).
@@ -295,6 +364,8 @@ class OrderItem {
         accepted: accepted,
         served: served,
         readyAt: readyAt,
+        servedAt: servedAt,
+        kitchenReady: kitchenReady,
         hourly: hourly,
         draft: draft);
     final started = sent > 0 || accepted > 0 || ready > 0;
@@ -323,10 +394,12 @@ class OrderItem {
           accepted: accepted,
           served: served,
           readyAt: readyAt,
+          servedAt: servedAt,
+          kitchenReady: kitchenReady,
           hourly: hourly,
           draft: draft);
 
-  OrderItem _with({String? note, int? ready, int? sent, int? accepted, int? served, DateTime? readyAt}) => OrderItem(
+  OrderItem _with({String? note, int? ready, int? sent, int? accepted, int? served, DateTime? readyAt, DateTime? servedAt, int? kitchenReady}) => OrderItem(
       menuItemId: menuItemId,
       name: name,
       price: price,
@@ -344,6 +417,8 @@ class OrderItem {
       accepted: accepted ?? this.accepted,
       served: served ?? this.served,
       readyAt: readyAt ?? this.readyAt,
+      servedAt: servedAt ?? this.servedAt,
+      kitchenReady: kitchenReady ?? this.kitchenReady,
       hourly: hourly,
       draft: draft);
 
@@ -369,6 +444,8 @@ class OrderItem {
       accepted: accepted,
       served: served,
       readyAt: readyAt,
+      servedAt: servedAt,
+      kitchenReady: kitchenReady,
       hourly: hourly,
       draft: q < this.qty ? (draft - (this.qty - q) > 0 ? draft - (this.qty - q) : 0) : draft,
     );
@@ -396,6 +473,8 @@ class OrderItem {
       accepted: accepted,
       served: served,
       readyAt: readyAt,
+      servedAt: servedAt,
+      kitchenReady: kitchenReady,
       hourly: hourly,
       draft: draft,
     );
@@ -435,6 +514,8 @@ class OrderItem {
       accepted: accepted,
       served: served,
       readyAt: readyAt,
+      servedAt: servedAt,
+      kitchenReady: kitchenReady,
       hourly: hourly,
       // Убираем сначала то, что ещё не ушло на кухню.
       draft: draft - n > 0 ? draft - n : 0,
@@ -489,6 +570,8 @@ class OrderItem {
         accepted: a,
         served: sv,
         readyAt: readyAt,
+        servedAt: servedAt,
+        kitchenReady: kitchenReady,
         hourly: hourly,
         draft: d);
     return (

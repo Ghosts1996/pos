@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../services/staff_perms.dart';
 import '../../utils/hourly.dart';
+import '../../utils/serve_marks.dart';
 import '../../build_info.dart';
 import '../../widgets/hold_to_remove.dart';
 import 'package:flutter/services.dart';
@@ -36,6 +37,7 @@ import '../../services/venue_service.dart';
 import '../../utils/human_error.dart';
 import '../../utils/service_charge.dart';
 import '../../widgets/table_ai_tips_bar.dart';
+import '../../widgets/serve_mark.dart';
 import '../../widgets/table_tips_card.dart';
 import '../../utils/money.dart';
 import '../../utils/kitchen_slips.dart';
@@ -677,7 +679,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   /// SaaS: курс подачи строки — «курс» / «Курс 2 · ждёт». Нажатие: сразу →
   /// 2 → 3 → 4 → сразу. Строки курса 2+ кухня видит в «Дальше», но не готовит.
-  Widget _courseLink(String sessionId, OrderItem i) {
+  Widget _courseLink(String sessionId, OrderItem i, {bool short = false}) {
     final c = i.course >= 2 ? i.course : (i.hold ? 2 : 0);
     final waiting = i.hold;
     final color = waiting ? AppColors.warning : AppColors.textMuted;
@@ -695,7 +697,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(waiting ? Icons.pause_circle_filled : Icons.layers_outlined, size: 16, color: color),
           const SizedBox(width: 4),
-          Text(c >= 2 ? (waiting ? '${courseLabel(c)} · ждёт' : courseLabel(c)) : 'курс подачи',
+          Text(c >= 2 ? (waiting ? '${courseLabel(c)} · ждёт' : courseLabel(c)) : (short ? 'курс' : 'курс подачи'),
               style: TextStyle(fontSize: 13, color: color, fontWeight: waiting ? FontWeight.w600 : FontWeight.normal)),
         ]),
       ),
@@ -1436,6 +1438,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                         const SizedBox(height: 10),
                         _heldStrip(session),
                         _kitchenStrip(session),
+                        if (_serveMarks(session)) _serveStrip(session),
                         if (session.orderItems.isEmpty) _emptyOrder(session) else _orderList(session),
                         // Допродажи без ИИ: что чаще берут вместе (только SaaS).
                         if (kSaasMode && session.orderItems.isNotEmpty) TableAiTipsBar(session: session),
@@ -1476,10 +1479,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     return Row(
       children: [
         const Text('Заказ', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
-        if (count > 0)
-          Text('  ·  $count ${pluralRu(count, 'позиция', 'позиции', 'позиций')}',
-              style: TextStyle(color: AppColors.textMuted)),
-        const Spacer(),
+        // При крупном шрифте на узком экране счётчик ужимается, а не кнопка.
+        Expanded(
+          child: Text(count > 0 ? '  ·  $count ${pluralRu(count, 'позиция', 'позиции', 'позиций')}' : '',
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted)),
+        ),
+        const SizedBox(width: 8),
         FilledButton.icon(
           style: FilledButton.styleFrom(
             minimumSize: const Size(0, 44),
@@ -1521,7 +1526,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// Где позиция: ждёт кухню → готовится → готово, заберите → подано.
   /// [kds] — по чеку уже работали на экране «Кухня и бар»; без него «ждёт
   /// кухню» не пишем: в заведении без экрана кухни это было бы неправдой.
-  Widget _kitchenState(OrderItem i, {required bool kds}) {
+  Widget _kitchenState(OrderItem i, {required bool kds, bool marks = false}) {
     Widget tag(IconData icon, String text, Color color) => Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1535,6 +1540,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             ),
           ],
         );
+    if (marks && i.served >= i.qty) return tag(Icons.done_all, ServeMarks.label(i), AppColors.success);
     if (i.draft > 0) {
       return tag(Icons.outbox_outlined, i.draft < i.qty ? 'ещё ${i.draft} не отправлено' : 'не отправлено на кухню',
           AppColors.brass);
@@ -1543,6 +1549,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       return tag(Icons.check_circle,
           i.toServe < i.qty ? 'готово ${i.toServe} из ${i.qty} — заберите' : 'готово — заберите', AppColors.success);
     }
+    if (marks && i.served > 0) return tag(Icons.done, ServeMarks.label(i), AppColors.success);
     if (i.cooking > 0) return tag(Icons.local_fire_department, 'готовится', AppColors.warning);
     if (kds && i.pending > 0 && i.since != null && !i.hold)
       return tag(Icons.schedule, 'ждёт кухню', AppColors.textMuted);
@@ -1550,6 +1557,81 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     if (i.ready > 0)
       return tag(Icons.check_circle, i.pending > 0 ? 'готово ${i.ready} из ${i.qty}' : 'готово', AppColors.success);
     return const SizedBox.shrink();
+  }
+
+  /// Кружки «подано» у строк счёта (SaaS): выключаются в «Профиле заведения».
+  /// Заказ с собой и доставка живут по своим шагам — там их нет.
+  bool _serveMarks(SessionModel session) =>
+      kSaasMode && !session.isTakeaway && VenueService.instance.cached.showServeMarks;
+
+  /// Нажатие видно сразу, а запись на сервер идёт следом: строка → «подано»
+  /// (true) или «ещё не отдали» (false).
+  final Map<String, bool> _given = {};
+
+  OrderItem _shownLine(OrderItem i) {
+    final want = _given[i.lineId];
+    if (want == null) return i;
+    return want ? i.markGiven() : i.unmarkGiven();
+  }
+
+  Future<void> _writeGiven(Set<String> ids, bool given, Future<void> Function() write) async {
+    if (ids.isEmpty || ids.any(_given.containsKey)) return; // прежнее нажатие ещё пишется
+    setState(() => _given.addAll({for (final id in ids) id: given}));
+    try {
+      await write();
+      // Счёт приходит обновлённым чуть позже записи — без паузы кружок мигнул бы.
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+    } catch (e) {
+      _showError('Не удалось отметить: ${humanError(e, lower: true)}');
+    }
+    if (mounted) setState(() => ids.forEach(_given.remove));
+  }
+
+  Future<void> _toggleGiven(SessionModel session, OrderItem i) async {
+    if (i.served >= i.qty) {
+      return _writeGiven({i.lineId}, false, () => _fs.unmarkItemGiven(session.id, i.lineId));
+    }
+    if (i.toGive <= 0) return;
+    if (ServeMarks.early(i, ServeMarks.kitchenScreens(session.orderItems))) {
+      if (await askServeEarly(context, [i]) != true || !mounted) return;
+    }
+    await _writeGiven({i.lineId}, true, () => _fs.markItemsGiven(session.id, {i.lineId}));
+  }
+
+  Future<void> _giveAll(SessionModel session) async {
+    var lines = ServeMarks.pending(session.orderItems);
+    final screens = ServeMarks.kitchenScreens(session.orderItems);
+    final early = [for (final i in lines) if (ServeMarks.early(i, screens)) i];
+    if (early.isNotEmpty) {
+      final rest = [for (final i in lines) if (!early.contains(i)) i];
+      final partly = {for (final i in early) if (i.toServe > 0) i.lineId};
+      final all = await askServeEarly(context, early, ready: rest.length + partly.length);
+      if (all == null || !mounted) return;
+      if (!all) {
+        // «Только готовое»: из строк, где готова часть, — эту часть.
+        lines = rest;
+        if (partly.isNotEmpty) {
+          try {
+            await _fs.markItemsGiven(session.id, partly, onlyReady: true);
+          } catch (e) {
+            _showError('Не удалось отметить: ${humanError(e, lower: true)}');
+          }
+        }
+      }
+    }
+    if (!mounted) return;
+    final ids = {for (final i in lines) i.lineId};
+    await _writeGiven(ids, true, () => _fs.markItemsGiven(session.id, ids));
+  }
+
+  /// «Подано 2 из 5 · Подать всё» — когда в счёте больше одной строки.
+  Widget _serveStrip(SessionModel session) {
+    final items = [for (final i in session.orderItems) _shownLine(i)];
+    if (items.where(ServeMarks.isLine).length < 2) return const SizedBox.shrink();
+    return ServeProgress(
+      items: items,
+      onAll: ServeMarks.pending(items).isEmpty ? null : () => _giveAll(session),
+    );
   }
 
   Future<void> _markServed(SessionModel session, OrderItem i) async {
@@ -1560,11 +1642,132 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
   }
 
+  /// Строка счёта: отметка «подано», название и подробности, количество, сумма.
+  Widget _orderLine(
+    SessionModel session,
+    OrderItem i, {
+    required bool svc,
+    required bool hr,
+    required bool kds,
+    required bool stacked,
+    ServeMark? mark,
+  }) {
+    final about = Text(
+        svc
+            ? 'от суммы счёта · нажмите, если гость отказался'
+            : hr
+                ? 'с ${_hhmmOr(i.since)} · ${_money(i.price)} × ${i.qty} ч · идёт, нажмите, чтобы остановить'
+                : '${_money(i.price)} × ${i.qty}',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: AppColors.textMuted, fontSize: 13));
+    final state = svc ? null : _kitchenState(i, kds: kds, marks: mark != null);
+    final stepper = i.menuItemId.isEmpty || svc
+        ? null
+        : _QtyStepper(
+            qty: i.qty,
+            onMinus: () => _changeQty(session, i, -1),
+            onPlus: () => _changeQty(session, i, 1),
+          );
+    final total = Text(_money(i.total),
+        textAlign: TextAlign.right, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600));
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(i.name,
+            maxLines: stacked ? 3 : 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        if (i.mods.isNotEmpty)
+          Text(i.mods.join(' · '),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: AppColors.brass)),
+        const SizedBox(height: 2),
+        if (stacked)
+          Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [about, if (state != null) state],
+          )
+        else
+          Row(
+            children: [
+              Flexible(child: about),
+              if (state != null) ...[
+                const SizedBox(width: 8),
+                Flexible(child: state),
+              ],
+            ],
+          ),
+        // Готово на раздаче — официант забрал и отдал гостю. Где есть кружок
+        // «подано», отдельная кнопка не нужна.
+        if (i.toServe > 0 && mark == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.success,
+                side: BorderSide(color: AppColors.success.withValues(alpha: 0.6)),
+                visualDensity: VisualDensity.compact,
+                minimumSize: const Size(0, 34),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: () => _markServed(session, i),
+              icon: const Icon(Icons.room_service_outlined, size: 16),
+              label: Text(i.toServe > 1 ? 'Подано ×${i.toServe}' : 'Подано'),
+            ),
+          ),
+        if (i.menuItemId.isNotEmpty && !svc)
+          Wrap(
+            spacing: 14,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _noteLink(session.id, i),
+              // Следующий курс: не уходит на кухню до «Подать».
+              if (kSaasMode)
+                (i.hold || (i.sent == 0 && i.accepted == 0 && i.ready == 0)
+                    ? _courseLink(session.id, i, short: stacked)
+                    : const SizedBox.shrink())
+              else if (i.hold || i.unsent > 0)
+                _holdLink(session.id, i),
+            ],
+          ),
+      ],
+    );
+    return Row(
+      children: [
+        if (mark != null) ...[mark, SizedBox(width: stacked ? 2 : 6)],
+        Expanded(child: details),
+        if (stacked) ...[
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              total,
+              if (stepper != null) ...[const SizedBox(height: 8), stepper],
+            ],
+          ),
+        ] else ...[
+          if (stepper != null) stepper,
+          SizedBox(width: 76, child: total),
+        ],
+      ],
+    );
+  }
+
   Widget _orderList(SessionModel session) {
-    final kds = session.orderItems.any((x) => x.accepted > 0 || x.readyAt != null);
+    final marks = _serveMarks(session);
+    // «Ждёт кухню» пишем, только если этот цех в счёте уже работал на экране.
+    final screens = marks ? ServeMarks.kitchenScreens(session.orderItems) : const <String>{};
+    final kds = !marks && session.orderItems.any((x) => x.accepted > 0 || x.readyAt != null);
+    final narrow = MediaQuery.sizeOf(context).width < 420;
     final rows = <Widget>[];
     for (var k = 0; k < session.orderItems.length; k++) {
-      final i = session.orderItems[k];
+      final i = marks ? _shownLine(session.orderItems[k]) : session.orderItems[k];
+      final mark = marks && ServeMarks.isLine(i);
+      final given = mark && i.served >= i.qty;
       // Процент за обслуживание (SaaS): без «+/−», нажатие — «Гость отказался».
       final svc = ServiceCharge.isLine(i);
       // Почасовая услуга (SaaS): нажатие — «Остановить время».
@@ -1572,91 +1775,30 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (k > 0) rows.add(Divider(height: 1, color: AppColors.border));
       rows.add(InkWell(
         onTap: svc ? () => _serviceLineTap(session) : (hr ? () => _hourlyTap(session, i) : null),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(i.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                    if (i.mods.isNotEmpty)
-                      Text(i.mods.join(' · '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13, color: AppColors.brass)),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                              svc
-                                  ? 'от суммы счёта · нажмите, если гость отказался'
-                                  : hr
-                                      ? 'с ${_hhmmOr(i.since)} · ${_money(i.price)} × ${i.qty} ч · идёт, нажмите, чтобы остановить'
-                                      : '${_money(i.price)} × ${i.qty}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                        ),
-                        if (!svc) ...[
-                          const SizedBox(width: 8),
-                          Flexible(child: _kitchenState(i, kds: kds)),
-                        ],
-                      ],
-                    ),
-                    // Готово на раздаче — официант забрал и отдал гостю.
-                    if (i.toServe > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.success,
-                            side: BorderSide(color: AppColors.success.withValues(alpha: 0.6)),
-                            visualDensity: VisualDensity.compact,
-                            minimumSize: const Size(0, 34),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          onPressed: () => _markServed(session, i),
-                          icon: const Icon(Icons.room_service_outlined, size: 16),
-                          label: Text(i.toServe > 1 ? 'Подано ×${i.toServe}' : 'Подано'),
-                        ),
-                      ),
-                    if (i.menuItemId.isNotEmpty && !svc)
-                      Wrap(
-                        spacing: 14,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _noteLink(session.id, i),
-                          // Следующий курс: не уходит на кухню до «Подать».
-                          if (kSaasMode)
-                            (i.hold || (i.sent == 0 && i.accepted == 0 && i.ready == 0)
-                                ? _courseLink(session.id, i)
-                                : const SizedBox.shrink())
-                          else if (i.hold || i.unsent > 0)
-                            _holdLink(session.id, i),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-              if (i.menuItemId.isNotEmpty && !svc)
-                _QtyStepper(
-                  qty: i.qty,
-                  onMinus: () => _changeQty(session, i, -1),
-                  onPlus: () => _changeQty(session, i, 1),
-                ),
-              SizedBox(
-                width: 76,
-                child: Text(_money(i.total),
-                    textAlign: TextAlign.right, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              ),
-            ],
-          ),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          // Подано — строка зелёная, готово и ждёт на раздаче — латунная.
+          color: given
+              ? AppColors.success.withValues(alpha: AppColors.isLight ? 0.10 : 0.13)
+              : mark && i.toServe > 0
+                  ? AppColors.brass.withValues(alpha: 0.10)
+                  : AppColors.surface.withValues(alpha: 0),
+          padding: EdgeInsets.fromLTRB(mark ? (narrow ? 4 : 6) : 14, 10, narrow && marks ? 10 : 14, 10),
+          child: _orderLine(session, i,
+              svc: svc,
+              hr: hr,
+              kds: kds || screens.contains(i.effectiveKind),
+              // На телефоне количество и сумма — справа друг под другом, а
+              // названию и отметкам — вся остальная ширина.
+              stacked: kSaasMode && narrow,
+              mark: !mark
+                  ? null
+                  : ServeMark(
+                      key: ValueKey('serve-${i.lineId}'),
+                      item: i,
+                      width: narrow ? 40 : 48,
+                      onTap: given || i.toGive > 0 ? () => _toggleGiven(session, i) : null,
+                    )),
         ),
       ));
     }
@@ -1694,6 +1836,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       ));
     }
     return Container(
+      // Цвет поданной строки не выходит за скруглённые углы карточки.
+      clipBehavior: marks ? Clip.antiAlias : Clip.none,
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),

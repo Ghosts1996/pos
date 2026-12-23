@@ -1789,6 +1789,15 @@ Z.kitchenButton = () => X.scr('Стол 7', `${X.card(`<b style="font-size:13.5p
   ${X.line('Лимонад облепиховый × 2', '640 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px"><span class="gx-show" data-mark="send">не отправлено на кухню</span><span class="gx-alt" data-mark="send">готовится</span></div>`,
   { bottom: btn('На кухню', { tap: 'send', style: 'width:100%' }) });
 
+// Касса: отметка «подано гостю» прямо в счёте стола.
+const serveDot = (m) => `<span data-tap="${m}" style="flex:none;width:26px;height:26px;display:block">
+  <span class="gx-show" data-mark="${m}"><svg viewBox="0 0 26 26" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" opacity=".55"><circle cx="13" cy="13" r="11"/></svg></span>
+  <span class="gx-alt" data-mark="${m}"><svg viewBox="0 0 26 26" width="26" height="26" fill="none"><circle cx="13" cy="13" r="12" fill="#4F9E6B"/><path d="M7.5 13.5l4 4 7.5-8.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></span>`;
+const serveLine = (m, name, sum, time) => `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--bd)">${serveDot(m)}
+  <div style="flex:1;min-width:0"><b style="font-size:14px;font-weight:600">${name}</b><div style="font-size:11.5px"><span class="gx-show gx-mu" data-mark="${m}">ещё не подано</span><span class="gx-alt" data-mark="${m}">${N.ok(`подано в ${time}`)}</span></div></div><b style="font-size:13.5px">${sum}</b></div>`;
+Z.serveMark = () => X.scr('Бар 4', `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:13.5px"><span class="gx-show" data-mark="s1">Подано 0 из 3</span><span class="gx-alt" data-mark="s1"><span class="gx-show" data-mark="all">Подано 1 из 3</span><span class="gx-alt" data-mark="all">Всё подано</span></span></b>${btn('Подать всё', { kind: 'sm', tap: 'all' })}</div>
+  ${serveLine('s1', 'Картофель фри', '230 ₽', '21:15')}${serveLine('all', 'Стейк рибай', '2 890 ₽', '21:22')}${serveLine('all', 'Лимонад облепиховый', '690 ₽', '21:22')}`, {});
+
 // Кабинет: партии и FIFO.
 Z.fifo = () => web('Склад', `<h3>Партии и FIFO</h3><div class="gx-cols wide2">${[['Остаток по FIFO', '214 380 ₽'], ['По средней цене', '209 950 ₽'], ['Себестоимость продаж · 30 дн.', '386 120 ₽'], ['Срок годности ≤ 48 ч', '2 партии']].map(([t, v]) =>
   `<div class="gx-web-card" style="padding:10px 12px;margin:0"><div class="gx-mu" style="font-size:12px">${t}</div><b style="font-size:20px">${v}</b></div>`).join('')}</div>
@@ -1846,6 +1855,12 @@ export const SCENES = {
     label: 'Бон на кухню по кнопке',
     frames: [
       { screen: Z.kitchenButton(), cap: 'Позиции добавлены, но кухня их ещё не видит. Официант проверяет заказ и нажимает «На кухню» — бегунки печатаются.', acts: [{ wait: 1100 }, { tap: 'send', mark: 'send' }, { wait: 1500 }] },
+    ],
+  },
+  'serve-mark': {
+    label: 'Отметка «Подано» в счёте',
+    frames: [
+      { screen: Z.serveMark(), cap: 'Отдали блюдо гостю — нажмите кружок слева: строка позеленеет, появится время. Принесли всё сразу — «Подать всё».', acts: [{ wait: 1000 }, { tap: 's1', mark: 's1' }, { wait: 1500 }, { tap: 'all', mark: 'all' }, { wait: 1700 }] },
     ],
   },
   courses: {
