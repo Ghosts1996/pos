@@ -57,6 +57,9 @@ class CameraVideo extends StatefulWidget {
   /// бросает исключение — «камера не ответила».
   static Widget Function(String url)? debugPlayer;
 
+  /// Тесты: проверять камеру ([rtspCheck]) и при подменённом плеере.
+  static bool debugProbe = false;
+
   @override
   State<CameraVideo> createState() => _CameraVideoState();
 }
@@ -68,6 +71,13 @@ class _CameraVideoState extends State<CameraVideo> {
   String? _status;
   bool _busy = false;
   int _run = 0;
+
+  /// Камера просит логин и пароль, а на этом устройстве их нет (или не те).
+  String? _authUrl;
+  bool _authBad = false;
+  bool _authShow = false;
+  final _authUser = TextEditingController();
+  final _authPass = TextEditingController();
 
   @override
   void initState() {
@@ -103,6 +113,7 @@ class _CameraVideoState extends State<CameraVideo> {
     setState(() {
       _busy = true;
       _error = null;
+      _authUrl = null;
     });
     List<String> own;
     try {
@@ -114,17 +125,50 @@ class _CameraVideoState extends State<CameraVideo> {
     Object? last;
     for (final url in order) {
       if (!mounted || run != _run) return;
+      // Камера в сети заведения: сначала спрашиваем её сами — отвечает ли
+      // отсюда и пускает ли с логином этого устройства. Без этого плеер
+      // на любую причину писал «Камера не отвечает» (23.12.2026: телефон в
+      // Wi-Fi заведения без пароля камеры — пароль был только на кассе).
+      final uu = Uri.tryParse(url);
+      final lanRtsp = uu != null && uu.scheme == 'rtsp' && isLanCameraHost(uu.host);
+      if (lanRtsp && (CameraVideo.debugPlayer == null || CameraVideo.debugProbe)) {
+        final c = await CameraSecrets.of(url);
+        if (!mounted || run != _run) return;
+        if (mounted) setState(() => _status = 'Проверяем камеру ${uu.host}…');
+        final r = await rtspCheck(url, c?['user'] ?? '', c?['password'] ?? '');
+        if (!mounted || run != _run) return;
+        if (r.result == RtspCheck.unreachable) {
+          last = 'Камера ${uu.host}:${uu.hasPort ? uu.port : 554} не отвечает с этого устройства';
+          continue;
+        }
+        if (r.result == RtspCheck.needAuth || r.result == RtspCheck.badAuth) {
+          setState(() {
+            _busy = false;
+            _status = null;
+            _authUrl = url;
+            _authBad = r.result == RtspCheck.badAuth;
+            _authUser.text = c?['user'] ?? (_authUser.text.isEmpty ? 'admin' : _authUser.text);
+            _authPass.text = '';
+          });
+          widget.onPlaying?.call(false);
+          return;
+        }
+        if (r.result == RtspCheck.failed && r.status.isNotEmpty) last = 'Камера ответила: ${r.status}';
+      }
       try {
         if (CameraVideo.debugPlayer != null) {
           CameraVideo.debugPlayer!(url);
           _set(url, null);
           return;
         }
+        if (mounted) setState(() => _status = 'Запускаем видео…');
         final full = await CameraSecrets.authorize(url);
         final c = VideoPlayerController.networkUrl(Uri.parse(full),
             videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: false, mixWithOthers: true));
         try {
-          await c.initialize().timeout(const Duration(seconds: 12));
+          // Плеер сначала ждёт видео по UDP (~8 с), потом переходит на TCP —
+          // 12 с не хватало, и камера в той же сети «не отвечала».
+          await c.initialize().timeout(Duration(seconds: lanRtsp ? 30 : 20));
         } catch (e) {
           await c.dispose();
           rethrow;
@@ -181,6 +225,21 @@ class _CameraVideoState extends State<CameraVideo> {
           _status = null;
           if (e is String) {
             last = e;
+          } else if (linked && (CamRelay.instance.noteFor(lan.first) ?? '').contains(' 401')) {
+            // Касса заведения дошла до камеры, но камера просит пароль, а
+            // его нет ни там, ни здесь — спросим здесь (по каналу он уйдёт
+            // кассе заведения только в память, на сервер — нет).
+            final c = await CameraSecrets.of(lan.first);
+            if (!mounted || run != _run) return;
+            setState(() {
+              _busy = false;
+              _authUrl = lan.first;
+              _authBad = (c?['user'] ?? '').isNotEmpty;
+              _authUser.text = c?['user'] ?? 'admin';
+              _authPass.text = '';
+            });
+            widget.onPlaying?.call(false);
+            return;
           } else if (linked) {
             final note = CamRelay.instance.noteFor(lan.first);
             last = 'Касса заведения на связи, но видео с камеры не пошло${note == null ? '' : ' ($note)'}. '
@@ -244,7 +303,72 @@ class _CameraVideoState extends State<CameraVideo> {
   @override
   void dispose() {
     _stop();
+    _authUser.dispose();
+    _authPass.dispose();
     super.dispose();
+  }
+
+  Future<void> _saveAuth() async {
+    final url = _authUrl;
+    final user = _authUser.text.trim();
+    if (url == null || user.isEmpty) return;
+    await CameraSecrets.save(url, user: user, password: _authPass.text, rtsp: url);
+    if (mounted) _start();
+  }
+
+  Widget _authForm() {
+    final host = Uri.tryParse(_authUrl ?? '')?.host ?? '';
+    InputDecoration deco(String label) => InputDecoration(
+          labelText: label,
+          isDense: true,
+          labelStyle: const TextStyle(color: Colors.white70),
+          enabledBorder: const OutlineInputBorder(borderSide: BorderSide(color: Colors.white38)),
+          focusedBorder: const OutlineInputBorder(borderSide: BorderSide(color: Colors.white)),
+        );
+    const style = TextStyle(color: Colors.white);
+    return _note(
+      Icons.lock_outline,
+      _authBad
+          ? 'Камера $host не приняла логин или пароль. Впишите логин и пароль самой камеры '
+              '(у Tapo — «Учётная запись камеры» в приложении Tapo).'
+          : 'Камера $host отвечает, но просит логин и пароль. На этом устройстве их ещё нет — '
+              'их вписывали на другой кассе. Впишите один раз: они останутся только на этом устройстве.',
+      action: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+              key: const ValueKey('cam-auth-user'),
+              controller: _authUser,
+              style: style,
+              decoration: deco('Логин камеры'),
+              autocorrect: false),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('cam-auth-pass'),
+            controller: _authPass,
+            style: style,
+            obscureText: !_authShow,
+            autocorrect: false,
+            onSubmitted: (_) => _saveAuth(),
+            decoration: deco('Пароль камеры').copyWith(
+              suffixIcon: IconButton(
+                tooltip: _authShow ? 'Скрыть пароль' : 'Показать пароль',
+                icon: Icon(_authShow ? Icons.visibility_off : Icons.visibility, color: Colors.white70),
+                onPressed: () => setState(() => _authShow = !_authShow),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            key: const ValueKey('cam-auth-save'),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+            onPressed: _saveAuth,
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('Сохранить и смотреть'),
+          ),
+        ]),
+      ),
+    );
   }
 
   Future<void> _openVlc() async {
@@ -289,6 +413,7 @@ class _CameraVideoState extends State<CameraVideo> {
               OutlinedButton(onPressed: () => openCameraApp(app), child: Text('Приложение ${app.name}')),
           ]));
     }
+    if (_authUrl != null) return _authForm();
     if (_error != null) {
       return _note(Icons.portable_wifi_off, _error!,
           action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
