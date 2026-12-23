@@ -39,3 +39,16 @@ DateTime? asDate(Object? v) {
     return null;
   }
 }
+
+/// Число из поля ввода: «1 250,5», «350 ₽», «-3». Пробелы и знак рубля
+/// убираются, запятая — точка. «NaN», «Infinity», «1e999» и числа больше
+/// миллиарда — null: иначе одно такое значение портит остаток склада,
+/// сумму смены или цену позиции навсегда.
+double? parseNumber(String? s) {
+  if (s == null) return null;
+  final t = s.replaceAll(RegExp(r'[\s\u00A0\u202F₽]'), '').replaceAll(',', '.');
+  if (t.isEmpty || !RegExp(r'^[+-]?(\d+\.?\d*|\.\d+)$').hasMatch(t)) return null;
+  final v = double.tryParse(t);
+  if (v == null || !v.isFinite || v.abs() > 1e9) return null;
+  return v;
+}

@@ -1,5 +1,4 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../services/audit_log_service.dart';
 import '../../services/app_scope.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -33,6 +32,7 @@ import '../../widgets/load_failed_view.dart';
 import '../../utils/kitchen_slips.dart';
 import '../../utils/sale_kind.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/parse.dart';
 
 /// Настройки интеграций: чековый принтер (Bluetooth/сеть) и адрес УТМ
 /// ЕГАИС. Значения хранятся в Firestore (settings/integrations), чтобы не
@@ -532,7 +532,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   static double? _parsePercent(String text) {
     final t = text.trim().replaceAll(',', '.').replaceAll('%', '').trim();
     if (t.isEmpty) return 0;
-    final v = double.tryParse(t);
+    final v = parseNumber(t);
     return v == null || v < 0 || v > 100 ? null : v;
   }
 

@@ -6,6 +6,8 @@
 /// «?» после вида — по желанию (подбор его не требует).
 library;
 
+import '../../utils/parse.dart';
+
 enum BarMethod { shake, stir, build, blend, muddle, throwing }
 
 extension BarMethodInfo on BarMethod {
@@ -104,7 +106,7 @@ List<CocktailIng> parseSpec(String spec) {
     if (optional) key = key.substring(0, key.length - 1);
     double? ml;
     String amount;
-    final num = double.tryParse(rest.replaceAll(',', '.'));
+    final num = parseNumber(rest.replaceAll(',', '.'));
     if (num != null) {
       ml = num;
       amount = '${_fmt(num)} мл';

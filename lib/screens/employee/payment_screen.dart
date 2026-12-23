@@ -43,6 +43,7 @@ import '../../services/tips_service.dart';
 import '../../utils/human_error.dart';
 import '../../utils/checkout_checks.dart';
 import '../../utils/terminal_charge.dart';
+import '../../utils/parse.dart';
 
 /// Экран оплаты гостя — открывается по кнопке "Закрыть стол". Позволяет
 /// разбить сумму на наличные / карту / терминал / агрегатор доставки / за
@@ -85,7 +86,7 @@ class _PaymentMethod {
         focusNode = FocusNode();
 
   double parse() =>
-      double.tryParse(
+      parseNumber(
         controller.text.replaceAll(',', '.').replaceAll(' ', ''),
       ) ??
       0;
@@ -2080,7 +2081,7 @@ class _AddTipDialogState extends State<_AddTipDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final amount = double.tryParse(_amount.text.replaceAll(',', '.').trim()) ?? 0;
+    final amount = parseNumber(_amount.text.replaceAll(',', '.').trim()) ?? 0;
     return AlertDialog(
       scrollable: true,
       title: const Text('Чаевые к счёту'),

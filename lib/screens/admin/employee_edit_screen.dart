@@ -12,6 +12,7 @@ import '../../services/venue_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/bill_split.dart';
 import '../../utils/constants.dart';
+import '../../utils/parse.dart';
 
 /// Как платим за время: не платим, почасовая ставка или оклад за смену.
 enum _TimePay { none, hourly, shift }
@@ -119,7 +120,7 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
   static String _numOrEmpty(double v) => v == 0 ? '' : _num(v);
   static String _num(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString().replaceAll('.', ',');
   static double _parse(TextEditingController c, [double fallback = 0]) =>
-      double.tryParse(c.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? fallback;
+      parseNumber(c.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? fallback;
   static String _rub(double v) => formatKopecks((v * 100).round());
 
   int get _pinLength => AppConstants.pinLengthForRole(_role);
@@ -738,8 +739,8 @@ class _StepState {
   }
 
   RevenueStep? toStep() {
-    final t = double.tryParse(threshold.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? 0;
-    final v = double.tryParse(value.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? 0;
+    final t = parseNumber(threshold.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? 0;
+    final v = parseNumber(value.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? 0;
     if (t <= 0 || v <= 0) return null;
     return RevenueStep(threshold: t, isFixed: isFixed, value: v);
   }

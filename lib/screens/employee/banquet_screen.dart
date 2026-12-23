@@ -11,6 +11,7 @@ import '../../services/reservation_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
+import '../../utils/parse.dart';
 
 /// Выбор стола: (начало, длительность) → стол или null.
 typedef BanquetTablePicker = Future<TableModel?> Function(DateTime start, int durationMinutes);
@@ -87,7 +88,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
 
   int get _guestCount => (int.tryParse(_guests.text.trim()) ?? 0).clamp(0, 1000);
   double get _menuTotal => _menu.fold(0.0, (s, i) => s + i.total);
-  double get _prepaySum => double.tryParse(_prepay.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+  double get _prepaySum => parseNumber(_prepay.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
   DateTime get _start => DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
 
   void _setQty(int i, int qty) => setState(() {

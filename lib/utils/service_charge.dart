@@ -6,6 +6,7 @@ import '../build_info.dart';
 import '../models/delivery_status.dart';
 import '../models/session_model.dart';
 import '../services/app_scope.dart';
+import 'parse.dart';
 
 /// Процент за обслуживание (только SaaS): заведение само включает его и
 /// задаёт процент в Касса · Админ → «Обслуживание» (документ
@@ -68,7 +69,7 @@ class ServiceCharge {
 
   /// Процент из настройки или поля ввода: «10», «7,5»; вне 0…30 — 0.
   static double cleanPercent(Object? v) {
-    final n = v is num ? v.toDouble() : double.tryParse('$v'.replaceAll(',', '.').replaceAll('%', '').trim()) ?? 0;
+    final n = v is num ? v.toDouble() : parseNumber('$v'.replaceAll(',', '.').replaceAll('%', '').trim()) ?? 0;
     if (!n.isFinite || n <= 0 || n > maxPercent) return 0;
     return (n * 10).roundToDouble() / 10;
   }

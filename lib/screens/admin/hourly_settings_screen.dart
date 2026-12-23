@@ -10,6 +10,7 @@ import '../../utils/human_error.dart';
 import '../../utils/hourly.dart';
 import '../../utils/money.dart';
 import '../../utils/sale_kind.dart';
+import '../../utils/parse.dart';
 
 /// Почасовая оплата (SaaS): кабинки, караоке, бильярд, переговорная.
 /// Цена часа — у каждой позиции; запас минут — на всё заведение. Позиции
@@ -352,7 +353,7 @@ class _ItemDialogState extends State<_ItemDialog> {
 
   void _ok() {
     final name = _name.text.trim();
-    final price = double.tryParse(_price.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+    final price = parseNumber(_price.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
     if (name.isEmpty) return setState(() => _error = 'Впишите название');
     if (price <= 0 || price > 1000000) return setState(() => _error = 'Цена часа — больше нуля');
     Navigator.pop(context, (name: name, price: double.parse(price.toStringAsFixed(2))));
@@ -414,7 +415,7 @@ class _CabinDialogState extends State<_CabinDialog> {
 
   void _ok() {
     if (!_cabin) return Navigator.pop(context, 0.0);
-    final p = double.tryParse(_price.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+    final p = parseNumber(_price.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
     if (p <= 0 || p > 1000000) return setState(() => _error = 'Впишите цену часа');
     Navigator.pop(context, double.parse(p.toStringAsFixed(2)));
   }

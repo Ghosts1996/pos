@@ -4,6 +4,7 @@ import '../../models/employee.dart';
 import '../../services/app_scope.dart';
 import '../../services/gateway_api.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/parse.dart';
 
 /// Перемещение продуктов со склада этой точки на склад другой точки сети
 /// (только SaaS). Считает и пишет сервер (`/chainOps`): у отправителя минус,
@@ -169,7 +170,7 @@ class _ChainTransferScreenState extends State<ChainTransferScreen> {
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 decoration: InputDecoration(isDense: true, hintText: '0', suffixText: _units[x.unit] ?? ''),
                                 onChanged: (v) {
-                                  final q = double.tryParse(v.replaceAll(',', '.').trim()) ?? 0;
+                                  final q = parseNumber(v.replaceAll(',', '.').trim()) ?? 0;
                                   setState(() => q > 0 ? _qty[x.id] = q : _qty.remove(x.id));
                                 },
                               ),

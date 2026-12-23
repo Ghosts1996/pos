@@ -6,6 +6,7 @@ import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/stock_processing.dart';
+import '../../utils/parse.dart';
 
 /// Разделка и переработка (только SaaS): одно сырьё → несколько выходов.
 /// Касса · Админ · Склад → значок ножниц. Тот же акт, что в кабинете:
@@ -35,7 +36,7 @@ class _Row {
   }
 }
 
-double? _num(String s) => double.tryParse(s.trim().replaceAll(' ', '').replaceAll(',', '.'));
+double? _num(String s) => parseNumber(s.trim().replaceAll(' ', '').replaceAll(',', '.'));
 String _fmt(double v) {
   final s = ((v * 1000).roundToDouble() / 1000).toString();
   return (s.endsWith('.0') ? s.substring(0, s.length - 2) : s).replaceAll('.', ',');

@@ -39,6 +39,7 @@ import '../../widgets/table_tips_card.dart';
 import '../../utils/money.dart';
 import '../../utils/kitchen_slips.dart';
 import '../../utils/time_cafe.dart';
+import '../../utils/parse.dart';
 
 class TableDetailScreen extends StatefulWidget {
   final TableModel table;
@@ -301,7 +302,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     return showDialog<(int, double?)>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
-        final per = double.tryParse(sumCtrl.text.replaceAll(',', '.').trim());
+        final per = parseNumber(sumCtrl.text.replaceAll(',', '.').trim());
         return AlertDialog(
           scrollable: true,
           title: const Text('Время в счёт'),

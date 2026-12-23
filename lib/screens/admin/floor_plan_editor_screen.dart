@@ -20,6 +20,7 @@ import '../../widgets/hall_walls_painter.dart';
 import '../../widgets/table_shape.dart';
 import '../../widgets/table_tile.dart';
 import '../../utils/human_error.dart';
+import '../../utils/parse.dart';
 
 /// Редактор карты зала: зоны, расстановка столов перетаскиванием,
 /// добавление, переименование и удаление, стены помещения.
@@ -640,7 +641,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                 }
                 var hourly = 0.0;
                 if (kSaasMode && cabin) {
-                  hourly = double.tryParse(hourCtrl.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+                  hourly = parseNumber(hourCtrl.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
                   if (hourly <= 0 || hourly > 1000000) {
                     setSt(() => hourError = 'Впишите цену часа');
                     return;

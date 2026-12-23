@@ -8,6 +8,7 @@ import '../../services/app_scope.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
+import '../../utils/parse.dart';
 
 /// Настройка порогов и процента кешбека программы лояльности гостя —
 /// те же 5 уровней (Бронза/Серебро/Золото/Платина/Алмаз), что показаны
@@ -139,12 +140,12 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
     setState(() => _error = null);
     final parsed = <({String name, double from, double cashback})>[];
     for (final r in _rows) {
-      final from = double.tryParse(r.from.text.replaceAll(',', '.').trim());
+      final from = parseNumber(r.from.text.replaceAll(',', '.').trim());
       if (from == null || from < 0) {
         setState(() => _error = 'Порог уровня «${r.name}» должен быть числом от 0');
         return;
       }
-      final cashback = double.tryParse(r.cashback.text.replaceAll(',', '.').trim());
+      final cashback = parseNumber(r.cashback.text.replaceAll(',', '.').trim());
       if (cashback == null || cashback < 0 || cashback > 100) {
         setState(() => _error = 'Кешбэк уровня «${r.name}» должен быть от 0 до 100%');
         return;

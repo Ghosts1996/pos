@@ -284,7 +284,7 @@ class VenueProfile {
 
   /// Бонус «Пригласить друга»: число 0…100000, иначе — по умолчанию.
   static double _bonusOr(Object? v, double fallback) {
-    final n = v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+    final n = v is num ? v.toDouble() : parseNumber('${v ?? ''}');
     if (n == null || n.isNaN || n < 0 || n > 100000) return fallback;
     return n.roundToDouble();
   }

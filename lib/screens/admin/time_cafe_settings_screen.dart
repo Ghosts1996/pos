@@ -4,6 +4,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../utils/time_cafe.dart';
+import '../../utils/parse.dart';
 
 /// Админ → «Тайм-кафе»: оплата за время за столом (документ
 /// settings/timeCafe, см. [TimeCafe]). Таймер стола — отдельно, в
@@ -31,7 +32,7 @@ class _TimeCafeSettingsScreenState extends State<TimeCafeSettingsScreen> {
 
   static String _str(double v) => v <= 0 ? '' : (v == v.roundToDouble() ? v.toInt().toString() : v.toString().replaceAll('.', ','));
   static double _val(TextEditingController c) =>
-      double.tryParse(c.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? 0;
+      parseNumber(c.text.replaceAll(',', '.').replaceAll(' ', '').trim()) ?? 0;
 
   @override
   void initState() {

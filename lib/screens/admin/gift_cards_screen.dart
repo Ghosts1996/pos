@@ -7,6 +7,7 @@ import '../../services/venue_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
+import '../../utils/parse.dart';
 
 /// Подарочные сертификаты — коды на бонусы.
 ///
@@ -206,7 +207,7 @@ class _GiftCardsScreenState extends State<GiftCardsScreen> {
     );
     if (ok != true) return;
 
-    final value = double.tryParse(amount.text.replaceAll(',', '.')) ?? 0;
+    final value = parseNumber(amount.text.replaceAll(',', '.')) ?? 0;
     if (value <= 0) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
