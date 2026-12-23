@@ -8,6 +8,7 @@ import '../build_info.dart';
 import '../models/hall_label.dart';
 import '../models/hall_wall.dart';
 import '../models/table_model.dart';
+import '../services/hall_lock.dart';
 import '../theme/app_colors.dart';
 import '../utils/hall_layout.dart';
 import 'hall_walls_painter.dart';
@@ -78,6 +79,10 @@ class HallPlanView extends StatefulWidget {
   /// кнопками масштаб меняется на любом экране (видео 19.12.2026).
   final bool zoomButtons;
 
+  /// Кнопка-замок «Закрепить схему» (см. [HallLock]) — имя закреплённого
+  /// вида этой зоны; null — без замка (редактор, выбор стола, гость).
+  final String? lockId;
+
   HallPlanView({
     super.key,
     required this.tables,
@@ -97,6 +102,7 @@ class HallPlanView extends StatefulWidget {
     this.frameKey,
     this.fitWidth = false,
     this.zoomButtons = true,
+    this.lockId,
   })  : wallColor = wallColor ?? HallPlanView.kHallWallColor,
         floorColor = floorColor ?? AppColors.surface,
         lineColor = lineColor ?? AppColors.border;
@@ -152,6 +158,8 @@ class _HallPlanViewState extends State<HallPlanView> {
   /// Поле «заморожено» после смены размера экрана — до новой подгонки
   /// (другая расстановка столов или сотрудник ещё не трогал схему).
   bool _keptField = false;
+
+  bool get _locked => widget.lockId != null && HallLock.locked;
 
   /// Пальцев на экране. Windows превращает щипок по сенсорному экрану ещё
   /// и в «колесо с Ctrl» — схема масштабировалась дважды и скакала между
@@ -306,7 +314,7 @@ class _HallPlanViewState extends State<HallPlanView> {
     // столов (обновился стол, пришли стены) — не подгоняем заново: поле
     // пересчитываем, а холст оставляем на месте экрана (видео 05.12:
     // тянут к «Столу 6» — схема отпрыгивала в начало).
-    if (kSaasMode && _sameSceneMoved(fitKey, viewport)) {
+    if (kSaasMode && !_locked && _sameSceneMoved(fitKey, viewport)) {
       final s0 = _transform.value.storage[0];
       final t0 = _transform.value.getTranslation();
       final f0 = _field!;
@@ -317,7 +325,7 @@ class _HallPlanViewState extends State<HallPlanView> {
       _keptField = false;
       _clampInto(viewport, w, h);
     }
-    final keepView = kSaasMode && (_keptField || _keepOnResize(fitKey, viewport)) && _field != null;
+    final keepView = kSaasMode && !_locked && (_keptField || _keepOnResize(fitKey, viewport)) && _field != null;
     if (keepView) {
       _keptField = true;
       _fittedFor = fitKey;
@@ -352,18 +360,21 @@ class _HallPlanViewState extends State<HallPlanView> {
     // от натурального): на моноблоке 2,5× почти не увеличивали столы.
     final high = kSaasMode ? math.max(6.0, start * 4) : math.max(2.5, start * 2);
     final fw = w, fh = h;
+    if (_locked) _applyLocked(viewport, Rect.fromLTWH(ox, oy, w, h), low, high);
     return _withZoomButtons(
         viewport: viewport,
         minScale: low,
         maxScale: high,
         clamp: () => _clampInto(viewport, fw, fh),
+        fieldOrigin: Offset(ox, oy),
         viewer: _touchAware(InteractiveViewer(
           transformationController: _transform,
           constrained: false,
           minScale: low,
           maxScale: high,
           scaleFactor: _wheelScale,
-          panEnabled: widget.panEnabled,
+          panEnabled: widget.panEnabled && !_locked,
+          scaleEnabled: !_locked,
           boundaryMargin: EdgeInsets.zero,
           child: SizedBox(
             width: w,
@@ -373,6 +384,53 @@ class _HallPlanViewState extends State<HallPlanView> {
             ]),
           ),
         )));
+  }
+
+  /// Закреплённая схема: сохранённый вид зоны, а если его нет (закрепили в
+  /// другой зоне) — весь зал. Точка хранится в координатах холста, поэтому
+  /// новый стол или другой размер окна вид не сдвигают.
+  void _applyLocked(Size viewport, Rect field, double low, double high) {
+    final v = HallLock.views[widget.lockId];
+    final double s, x, y;
+    if (v == null) {
+      s = low;
+      x = (viewport.width - field.width * s) / 2;
+      y = (viewport.height - field.height * s) / 2;
+    } else {
+      s = (v.scale * math.min(viewport.width / v.width, viewport.height / v.height)).clamp(0.05, high).toDouble();
+      x = viewport.width / 2 - (v.cx + field.left) * s;
+      y = viewport.height / 2 - (v.cy + field.top) * s;
+    }
+    final m = _transform.value, t = m.getTranslation();
+    if ((m.storage[0] - s).abs() < 1e-6 && (t.x - x).abs() < 0.01 && (t.y - y).abs() < 0.01) return;
+    _transform.value = Matrix4.identity()
+      ..translateByDouble(x, y, 0, 1)
+      ..scaleByDouble(s, s, 1, 1);
+  }
+
+  void _toggleLock(Size viewport, Offset origin, double minScale, VoidCallback clamp) {
+    if (_locked) {
+      HallLock.unlock().ignore();
+      // Окно за это время могло стать другим — вернуть вид в рамки поля.
+      if (_transform.value.storage[0] < minScale - 1e-6) _transform.value = _placed!.clone();
+      clamp();
+    } else {
+      final m = _transform.value, t = m.getTranslation(), s = m.storage[0];
+      if (!(s > 0)) return;
+      HallLock.lock(
+          widget.lockId!,
+          HallLockedView((viewport.width / 2 - t.x) / s - origin.dx, (viewport.height / 2 - t.y) / s - origin.dy, s,
+              viewport.width, viewport.height)).ignore();
+    }
+    setState(() {});
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 3),
+        content: Text(_locked
+            ? 'Схема закреплена: не двигается, столы открываются как обычно'
+            : 'Схема откреплена: её снова можно двигать и приближать'),
+      ));
   }
 
   /// Приблизить/отдалить в [factor] раз вокруг середины экрана.
@@ -397,28 +455,40 @@ class _HallPlanViewState extends State<HallPlanView> {
     required double minScale,
     required double maxScale,
     required VoidCallback clamp,
+    Offset? fieldOrigin,
   }) {
     if (!widget.zoomButtons) return viewer;
-    Widget btn(String key, IconData icon, String tip, VoidCallback onTap) => Tooltip(
+    Widget btn(String key, IconData icon, String tip, VoidCallback onTap, {bool on = false}) => Tooltip(
           message: tip,
           child: Material(
-            color: AppColors.surfaceElevated.withValues(alpha: 0.92),
-            shape: CircleBorder(side: BorderSide(color: AppColors.border)),
+            color: on ? AppColors.primary : AppColors.surfaceElevated.withValues(alpha: 0.92),
+            shape: CircleBorder(side: BorderSide(color: on ? AppColors.primary : AppColors.border)),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               key: ValueKey(key),
               onTap: onTap,
-              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: AppColors.textPrimary)),
+              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: on ? Colors.white : AppColors.textPrimary)),
             ),
           ),
         );
     return Stack(children: [
       Positioned.fill(child: viewer),
+      // Замок — вверху: всегда на одном месте, подсказка снизу его не закрывает.
+      if (widget.lockId != null && fieldOrigin != null)
+        Positioned(
+          right: 10,
+          top: 10,
+          child: btn('hall-lock', _locked ? Icons.lock_outline : Icons.lock_open_outlined,
+              _locked ? 'Открепить схему' : 'Закрепить схему', () => _toggleLock(viewport, fieldOrigin, minScale, clamp),
+              on: _locked),
+        ),
       Positioned(
         right: 10,
         bottom: 10,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          btn('hall-zoom-in', Icons.add, 'Приблизить', () => _zoomBy(kSaasMode ? 1.5 : 1.25, viewport, minScale, maxScale, clamp)),
+          // Закреплена — масштаб не меняется, на экране остаётся только замок.
+          if (!_locked) ...[
+            btn('hall-zoom-in', Icons.add, 'Приблизить', () => _zoomBy(kSaasMode ? 1.5 : 1.25, viewport, minScale, maxScale, clamp)),
           const SizedBox(height: 8),
           btn('hall-zoom-out', Icons.remove, 'Отдалить', () => _zoomBy(kSaasMode ? 1 / 1.5 : 0.8, viewport, minScale, maxScale, clamp)),
           if (_placed != null) ...[
@@ -427,6 +497,7 @@ class _HallPlanViewState extends State<HallPlanView> {
               _transform.value = _placed!.clone();
               clamp();
             }),
+          ],
           ],
         ]),
       ),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../services/staff_perms.dart';
 import '../../utils/hourly.dart';
 import '../../build_info.dart';
+import '../../widgets/hold_to_remove.dart';
 import 'package:flutter/services.dart';
 import '../../models/employee.dart';
 import '../../models/table_model.dart';
@@ -1138,8 +1139,25 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     );
   }
 
+  final _barKey = GlobalKey();
+  double _barHeight = 72;
+
+  /// Высота нижней панели вместе с отступом системной полосы (её меняют
+  /// шрифт, чаевые, скидка).
+  void _measureBar() {
+    final box = _barKey.currentContext?.findRenderObject();
+    if (!mounted || box is! RenderBox || !box.hasSize) return;
+    final h = box.size.height;
+    if ((h - _barHeight).abs() > 0.5) setState(() => _barHeight = h);
+  }
+
   Widget _scaffold(BuildContext context) {
-    return Scaffold(
+    final theme = Theme.of(context);
+    // Любое сообщение снизу — над панелью «Итого / Закрыть стол», а не на ней.
+    return Theme(
+      data: theme.copyWith(
+          snackBarTheme: theme.snackBarTheme.copyWith(insetPadding: EdgeInsets.fromLTRB(15, 5, 15, 8 + _barHeight))),
+      child: Scaffold(
       appBar: AppBar(title: Text(tableLabel(widget.table.name))),
       // Подписка только на этот стол — изменения других столов экран не
       // перестраивают.
@@ -1220,6 +1238,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             },
           );
         },
+      ),
       ),
     );
   }
@@ -1424,13 +1443,17 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                       ],
                     ),
                   ),
-                  _TotalBar(
+                  Builder(builder: (_) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) => _measureBar());
+                    return _TotalBar(
+                    key: _barKey,
                     session: session,
                     side: side,
                     tips: tipsOnBill(tips),
                     onPay: () => _openPayment(session, takeaway: t.isTakeaway),
                     onPrecheck: session.orderItems.isEmpty ? null : () => _printPrecheck(session),
-                  ),
+                    );
+                  }),
                 ],
               ));
     });
@@ -1967,21 +1990,7 @@ class _QtyStepper extends StatelessWidget {
     final minus = SizedBox(
       width: 36,
       height: 36,
-      child: Tooltip(
-        message: 'Удерживайте, чтобы убрать',
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: () => ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-                const SnackBar(content: Text('Чтобы убрать позицию, удерживайте «−»'), duration: Duration(seconds: 2))),
-          onLongPress: () {
-            HapticFeedback.mediumImpact();
-            onMinus();
-          },
-          child: const Icon(Icons.remove, size: 18),
-        ),
-      ),
+      child: HoldToRemove(onRemove: onMinus, child: const Icon(Icons.remove, size: 18)),
     );
     return Container(
       margin: const EdgeInsets.only(left: 8),
@@ -2013,7 +2022,7 @@ class _TotalBar extends StatelessWidget {
 
   /// Чаевые гостя «к счёту» — подпись под итогом.
   final double tips;
-  const _TotalBar({required this.session, required this.side, required this.onPay, this.onPrecheck, this.tips = 0});
+  const _TotalBar({super.key, required this.session, required this.side, required this.onPay, this.onPrecheck, this.tips = 0});
 
   @override
   Widget build(BuildContext context) {

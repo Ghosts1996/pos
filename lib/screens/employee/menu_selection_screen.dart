@@ -22,6 +22,7 @@ import '../../utils/money.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/voice_order.dart';
 import '../../build_info.dart';
+import '../../widgets/hold_to_remove.dart';
 import '../../widgets/weigh_dialog.dart';
 import '../../widgets/ai_voice_input.dart';
 import '../../widgets/voice_order_sheet.dart';
@@ -222,7 +223,11 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     }
     try {
       await _fs.addOrderItem(widget.session.id, item, employeeId: widget.employeeId, mods: mods, weightKg: weightKg);
-      if (mounted) {
+      // SaaS: без плашки «Добавлено» — количество видно на карточке, а плашки
+      // копились одна за другой и мешали выбирать дальше.
+      if (kSaasMode) {
+        unawaited(HapticFeedback.lightImpact());
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text('Добавлено: ${item.name}'), duration: const Duration(seconds: 1)));
       }
@@ -663,23 +668,11 @@ class _MenuItemCard extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         // Убрать — только долгим нажатием, как в счёте.
-                        Tooltip(
-                          message: 'Удерживайте, чтобы убрать',
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () => ScaffoldMessenger.of(context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(const SnackBar(
-                                  content: Text('Чтобы убрать позицию, удерживайте «−»'),
-                                  duration: Duration(seconds: 2))),
-                            onLongPress: () {
-                              HapticFeedback.mediumImpact();
-                              onRemoveOne();
-                            },
-                            child: const Padding(
-                              padding: EdgeInsets.all(8),
-                              child: Icon(Icons.remove_circle_outline),
-                            ),
+                        HoldToRemove(
+                          onRemove: onRemoveOne,
+                          child: const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Icon(Icons.remove_circle_outline),
                           ),
                         ),
                         Text('$qty', style: const TextStyle(fontWeight: FontWeight.bold)),

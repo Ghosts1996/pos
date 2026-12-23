@@ -11,6 +11,7 @@ import 'build_info.dart';
 import 'firebase_options.dart';
 import 'models/employee.dart';
 import 'models/tenant_models.dart';
+import 'services/hall_lock.dart';
 import 'services/ui_scale.dart';
 import 'services/window_mode.dart';
 import 'services/ai/tooken_client.dart';
@@ -148,6 +149,8 @@ void main() async {
   unawaited(WindowMode.init());
   // Windows: размер кнопок и текста, выбранный на этом устройстве.
   await UiScale.load();
+  // Карту зала закрепили «замком» на этом устройстве — так и открываем.
+  if (kSaasMode) await HallLock.load();
 
   // «🎥 Момент» из бота заведения: касса открывает окно камеры на событии.
   if (kSaasMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
