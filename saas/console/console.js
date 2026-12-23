@@ -11264,13 +11264,13 @@ function watchDashboardData(tenantId) {
     if (renameBtn) renameBtn.onclick = async () => {
       const next = ((await uiPrompt('Новое название заведения', tenant.name || '')) || '').trim();
       if (!next || next === tenant.name) return;
-      if (next.length > 80) { alert('Слишком длинное название — не больше 80 символов'); return; }
+      if (next.length > 80) { await uiDialog({ title: 'Слишком длинное название', text: 'Не больше 80 символов.', cancel: '' }); return; }
       try {
         await updateDoc(doc(state.db, 'tenants', tenantId), { name: next, updatedAt: Timestamp.now() });
         tenant.name = next;
         draw();
       } catch (e) {
-        alert('Не удалось переименовать: ' + (e?.message || e));
+        await uiDialog({ title: 'Не удалось переименовать', text: String(e?.message || e), cancel: '' });
       }
     };
     document.querySelectorAll('.f-chain-location-switch').forEach((el) => {

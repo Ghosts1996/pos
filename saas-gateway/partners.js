@@ -1801,7 +1801,6 @@ function createPartners(deps) {
     }
     if (q.data === "pinv_no") {
       awaiting.delete(chatId);
-      askingEmail.delete(chatId);
       await dropButtons();
       return say(chatId, "Отменено.", { reply_markup: MENU });
     }

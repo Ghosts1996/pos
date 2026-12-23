@@ -11039,6 +11039,78 @@
 "Todo",
 "Барлығы",
 "Hammasi"
+],
+[
+"Заведение его ещё не подтвердило.",
+"The venue has not confirmed it yet.",
+"商家尚未确认。",
+"İşletme henüz onaylamadı.",
+"Das Lokal hat sie noch nicht bestätigt.",
+"لم يؤكده المكان بعد.",
+"Ресторан ма йæ нæ бафидар кодта.",
+"El local aún no lo ha confirmado.",
+"Мекеме оны әлі растаған жоқ.",
+"Muassasa hali tasdiqlamadi."
+],
+[
+"Не отменять",
+"Keep it",
+"不取消",
+"İptal etme",
+"Nicht stornieren",
+"لا تلغِ",
+"Ма йæ ныууадз",
+"No cancelar",
+"Болдырмау керек емес",
+"Bekor qilmaslik"
+],
+[
+"Сменить заведение?",
+"Switch venue?",
+"更换商家？",
+"Mekân değiştirilsin mi?",
+"Lokal wechseln?",
+"تغيير المكان؟",
+"Ресторан баивын?",
+"¿Cambiar de local?",
+"Мекемені ауыстыру керек пе?",
+"Muassasani almashtirasizmi?"
+],
+[
+"Сменить",
+"Switch",
+"更换",
+"Değiştir",
+"Wechseln",
+"تغيير",
+"Баивын",
+"Cambiar",
+"Ауыстыру",
+"Almashtirish"
+],
+[
+"Удалить",
+"Delete",
+"删除",
+"Sil",
+"Löschen",
+"حذف",
+"Аппарын",
+"Eliminar",
+"Жою",
+"O‘chirish"
+],
+[
+"Не удалять",
+"Keep",
+"不删除",
+"Silme",
+"Nicht löschen",
+"لا تحذف",
+"Ма йæ аппар",
+"No eliminar",
+"Жоймау",
+"O‘chirmaslik"
 ]
 ]
 }
