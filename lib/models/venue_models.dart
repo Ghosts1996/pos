@@ -428,7 +428,7 @@ class HappyHour {
       weekdays: asList(d['weekdays']).map((e) => (e as num).toInt()).toList(),
       fromMinutes: asNum(d['fromMinutes'])?.toInt() ?? 0,
       toMinutes: asNum(d['toMinutes'])?.toInt() ?? 0,
-      discountPercent: (d['discountPercent'] ?? 0).toDouble(),
+      discountPercent: clampPercent(d['discountPercent']),
       categoryIds: asList(d['categoryIds']).map((e) => e.toString()).toList(),
       active: d['active'] ?? true,
     );

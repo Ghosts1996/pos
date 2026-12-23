@@ -198,7 +198,8 @@ function sessionBill(session, excludeTobacco = true) {
     const restricted = i.menuItemId === "zalpos_service" || (excludeTobacco && (i.noPromo === true || TOBACCO.test(String(i.name || ""))));
     if (!restricted) promoBase += sum;
   }
-  const discount = Number(session.discountPercent) || 0;
+  // Старая карта «150 %» не уводит счёт в минус — рамки как в кассе (clampPercent).
+  const discount = Math.min(100, Math.max(0, Number(session.discountPercent) || 0));
   return round2(total - (promoBase * discount) / 100);
 }
 

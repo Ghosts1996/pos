@@ -369,6 +369,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
     final gtinCtrl = TextEditingController(text: item.gtin);
     InventoryUnit unit = item.unit;
 
+    String? nameError, minError;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
@@ -378,7 +379,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Название')),
+                TextField(controller: nameCtrl, decoration: InputDecoration(labelText: 'Название', errorText: nameError)),
                 const SizedBox(height: 12),
                 TextField(controller: categoryCtrl, decoration: const InputDecoration(labelText: 'Категория')),
                 const SizedBox(height: 12),
@@ -407,7 +408,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 TextField(
                   controller: minCtrl,
-                  decoration: const InputDecoration(labelText: 'Порог «мало на складе» (необязательно)'),
+                  decoration: InputDecoration(labelText: 'Порог «мало на складе» (необязательно)', errorText: minError),
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
                 const SizedBox(height: 12),
@@ -439,13 +440,21 @@ class InventoryItemDetailScreen extends StatelessWidget {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
+            FilledButton(
+                onPressed: () {
+                  setSt(() {
+                    nameError = nameCtrl.text.trim().isEmpty ? 'Укажите название' : null;
+                    minError = parsePrice(minCtrl.text) == null ? 'Только число' : null;
+                  });
+                  if (nameError == null && minError == null) Navigator.pop(ctx, true);
+                },
+                child: const Text('Сохранить')),
           ],
         );
       }),
     );
     if (ok != true || nameCtrl.text.trim().isEmpty) return;
-    final minQty = parseNumber(minCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final minQty = parsePrice(minCtrl.text) ?? 0;
     await fs.updateInventoryItem(item.copyWith(
       name: nameCtrl.text.trim(),
       category: categoryCtrl.text.trim(),

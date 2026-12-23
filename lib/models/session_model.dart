@@ -806,7 +806,7 @@ class SessionModel {
           .map((e) => RefillEvent.fromMap(Map<String, dynamic>.from(e)))
           .toList(),
       discountCardId: data['discountCardId'],
-      discountPercent: (data['discountPercent'] ?? 0).toDouble(),
+      discountPercent: clampPercent(data['discountPercent']),
       orderItems: asList(data['orderItems'])
           .whereType<Map>()
           .map((e) => OrderItem.fromMap(Map<String, dynamic>.from(e)))

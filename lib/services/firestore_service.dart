@@ -2994,7 +2994,12 @@ class FirestoreService {
 
   Future<void> updateMenuItem(MenuItem item) {
     // Ручная правка снимает отметку автостоп-листа: решение за админом.
-    return AppScope.col('menuItems').doc(item.id).update({...item.toMap(), 'autoStoppedBy': FieldValue.delete()});
+    return AppScope.col('menuItems').doc(item.id).update({
+      ...item.toMap(),
+      // toMap пишет только «да»: снятую галочку «Почасовая оплата» надо стереть.
+      if (!item.hourly) 'hourly': FieldValue.delete(),
+      'autoStoppedBy': FieldValue.delete(),
+    });
   }
 
   /// Сохраняет фото конкретного блюда/позиции меню.

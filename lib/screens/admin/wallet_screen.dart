@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/client_models.dart';
+import '../../utils/parse.dart';
 import '../../models/table_model.dart';
 import '../../services/app_scope.dart';
 import '../../services/wallet_service.dart';
@@ -298,7 +299,7 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
   bool _showGuest = WalletSettings.debtShowGuest;
   bool _repayOnPay = WalletSettings.debtRepayOnPay;
   int _remind = WalletSettings.remindDays;
-  late final _limit = TextEditingController(text: WalletSettings.debtLimit.toStringAsFixed(0));
+  late final _limit = TextEditingController(text: numText(WalletSettings.debtLimit));
 
   @override
   void initState() {
@@ -325,7 +326,7 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
         _showGuest = WalletSettings.debtShowGuest;
         _repayOnPay = WalletSettings.debtRepayOnPay;
         _remind = WalletSettings.remindDays;
-        _limit.text = WalletSettings.debtLimit.toStringAsFixed(0);
+        _limit.text = numText(WalletSettings.debtLimit);
       });
     } catch (e) {
       _error = 'Не удалось загрузить: ${humanError(e, lower: true)}';

@@ -2451,7 +2451,7 @@ function tableEmpty() {
 function drawTable(s) {
   const { items, time } = billWithTime(s);
   const total = items.reduce((sum, i) => sum + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
-  const discount = Number(s.discountPercent) || 0;
+  const discount = Math.min(100, Math.max(0, Number(s.discountPercent) || 0));
   // Скидка — только на то, что можно удешевлять: кальяны и табак без
   // скидок (как PromoPolicy на кассе).
   const promoBase = items.filter((i) => !i.noPromo).reduce((sum, i) => sum + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
@@ -4953,8 +4953,10 @@ function tipFromPercent(bill, p) {
 
 function sessionBill(s) {
   const items = (s && s.orderItems) || [];
-  const total = items.reduce((sum, i) => sum + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
-  return total * (1 - (Number((s || {}).discountPercent) || 0) / 100);
+  const sum = (list) => list.reduce((n, i) => n + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+  // Как в счёте выше: на позиции без скидок (noPromo) процент не действует.
+  const discount = Math.min(100, Math.max(0, Number((s || {}).discountPercent) || 0));
+  return sum(items) - sum(items.filter((i) => !i.noPromo)) * discount / 100;
 }
 
 /// Кто на смене. Отмеченные больше 18 часов назад — забытые смены,

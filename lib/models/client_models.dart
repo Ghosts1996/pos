@@ -197,7 +197,7 @@ class ClientProfile {
       totalSpent: (data['totalSpent'] ?? 0).toDouble(),
       visits: asNum(data['visits'])?.toInt() ?? 0,
       discountCardId: asText(data['discountCardId']),
-      discountPercent: (data['discountPercent'] ?? 0).toDouble(),
+      discountPercent: clampPercent(data['discountPercent']),
       activeSessionId: asText(data['activeSessionId']),
       lastVisitId: asText(data['lastVisitId']),
       ratedVisitId: asText(data['ratedVisitId']),

@@ -52,6 +52,12 @@ assert.equal(checks, fx.expected.checks, "кабинет: чеков");
 for (const s of fx.sessions) {
   for (const ex of [true, false]) assert.equal(consoleBill(s, ex), gatewayBill(s, ex), `${s.id}, excludeTobacco=${ex}`);
 }
+// 3а. Старая карта со скидкой вне 0…100 % не уводит счёт в минус и не поднимает его.
+const broken = (p) => ({ discountPercent: p, orderItems: [{ name: "Кофе", price: 200, qty: 2 }] });
+for (const [p, want] of [[150, 0], [-20, 400], ["x", 400], [15, 340]]) {
+  assert.equal(gatewayBill(broken(p), true), want, `шлюз: скидка ${p}`);
+  assert.equal(consoleBill(broken(p), true), want, `кабинет: скидка ${p}`);
+}
 // 4. Выгрузка «Для бухгалтера» (accounting-export.js) — та же сумма каждого чека
 // и те же итоги за период, что у кабинета и бота.
 (async () => {
@@ -59,6 +65,7 @@ for (const s of fx.sessions) {
   for (const s of fx.sessions) {
     for (const ex of [true, false]) assert.equal(acc.checkTotal(s, ex), consoleBill(s, ex), `выгрузка: ${s.id}, excludeTobacco=${ex}`);
   }
+  for (const p of [150, -20, 15]) assert.equal(acc.checkTotal(broken(p), true), gatewayBill(broken(p), true), `выгрузка: скидка ${p}`);
   const sheets = acc.buildAccountingSheets({
     sessions: fx.sessions.filter((s) => s.status === "closed" && inP(s.closedAt)),
     refunds: fx.sessions.filter((s) => s.refunded === true && inP(s.refundedAt)),

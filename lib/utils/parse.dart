@@ -52,3 +52,27 @@ double? parseNumber(String? s) {
   if (v == null || !v.isFinite || v.abs() > 1e9) return null;
   return v;
 }
+
+/// Число для поля правки — без потери копеек: 350 → «350», 99.5 → «99,5».
+/// Округление до целого (toStringAsFixed(0)) при сохранении меняло цену.
+String numText(num v) {
+  if (!v.isFinite) return '';
+  final s = v.toStringAsFixed(2);
+  return s.replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',');
+}
+
+/// Цена из поля: пусто — 0. null — не число или отрицательная.
+double? parsePrice(String s) {
+  if (s.trim().isEmpty) return 0;
+  final v = parseNumber(s);
+  return v == null || v < 0 ? null : v;
+}
+
+/// Скидка из поля, больше 0 и до 100 %. null — вне рамок или не число.
+double? parsePercent(String s) {
+  final v = parseNumber(s.replaceAll('%', ''));
+  return v == null || v <= 0 || v > 100 ? null : v;
+}
+
+/// Скидка из базы: старая карта «150 %» не уводит счёт в минус.
+double clampPercent(Object? v) => v is num && v.isFinite ? v.clamp(0, 100).toDouble() : 0;

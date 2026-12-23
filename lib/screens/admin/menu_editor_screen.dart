@@ -394,7 +394,9 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
 
   Future<void> _editItem(BuildContext context, MenuItem? item, {String? categoryId}) async {
     final nameCtrl = TextEditingController(text: item?.name ?? '');
-    final priceCtrl = TextEditingController(text: item?.price.toStringAsFixed(0) ?? '');
+    final priceCtrl = TextEditingController(text: item == null ? '' : numText(item.price));
+    String? nameError, priceError, weightError;
+    final scroll = ScrollController();
     final descCtrl = TextEditingController(text: item?.description ?? '');
     final weightCtrl = TextEditingController(
         text: (item != null && item.weight > 0) ? item.weightUnit.format(item.weight) : '');
@@ -415,7 +417,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
     var hourly = item?.hourly ?? false;
     final groups = List<ModifierGroup>.from(item?.modifierGroups ?? const []);
     final bonusCtrl = TextEditingController(
-        text: item != null && item.staffBonus > 0 ? item.staffBonus.toStringAsFixed(0) : '');
+        text: item != null && item.staffBonus > 0 ? numText(item.staffBonus) : '');
 
     final result = await showDialog<_ItemDialogResult>(
       context: context,
@@ -423,17 +425,19 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(item == null ? 'Новая позиция' : 'Редактировать'),
           content: SingleChildScrollView(
+            controller: scroll,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextField(
                     controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Название')),
+                    decoration: InputDecoration(labelText: 'Название', errorText: nameError)),
                 const SizedBox(height: 12),
                 TextField(
                   controller: priceCtrl,
                   decoration: InputDecoration(
+                      errorText: priceError,
                       labelText: byWeight ? 'Цена за 1 кг, ₽' : (hourly ? 'Цена за 1 час, ₽' : 'Цена, ₽')),
                   keyboardType: TextInputType.number,
                 ),
@@ -560,7 +564,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                         child: TextField(
                           controller: weightCtrl,
                           decoration:
-                              const InputDecoration(labelText: 'Граммовка (необязательно)'),
+                              InputDecoration(labelText: 'Граммовка (необязательно)', errorText: weightError),
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         ),
                       ),
@@ -711,14 +715,30 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
             FilledButton(
-              onPressed: () => Navigator.pop(
+              onPressed: () {
+                // Опечатка в цене («350р», «-350») раньше молча сохраняла 0 ₽
+                // или минус, а без названия правки просто пропадали.
+                final price = parsePrice(priceCtrl.text);
+                final weight = isComposite ? 0.0 : parsePrice(weightCtrl.text);
+                setDialogState(() {
+                  nameError = nameCtrl.text.trim().isEmpty ? 'Укажите название' : null;
+                  priceError = price == null ? 'Только число, например 350 или 99,50' : null;
+                  weightError = weight == null ? 'Только число' : null;
+                });
+                if (weight == null && nameError == null && price != null) return;
+                if (nameError != null || price == null || weight == null) {
+                  // Поля — вверху длинного окна: показать, что не так.
+                  if (scroll.hasClients) scroll.jumpTo(0);
+                  return;
+                }
+                Navigator.pop(
                   ctx,
                   _ItemDialogResult(
                     name: nameCtrl.text.trim(),
-                    price: parseNumber(priceCtrl.text.replaceAll(',', '.')) ?? 0,
-                    weight: isComposite
-                        ? 0
-                        : (parseNumber(weightCtrl.text.replaceAll(',', '.')) ?? 0),
+                    price: price,
+                    // У блюда с техкартой поля «Граммовка» нет, но выход
+                    // порции («180 г», из переноса меню) видит гость — не теряем.
+                    weight: isComposite ? (item != null && item.isComposite ? item.weight : 0) : weight,
                     weightUnit: weightUnit,
                     inventoryItemId: isComposite ? '' : (linkedInventoryId ?? ''),
                     components: isComposite ? List.from(components) : [],
@@ -731,7 +751,8 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                     staffBonus: (parseNumber(bonusCtrl.text.replaceAll(',', '.')) ?? 0).clamp(0, 100000).toDouble(),
                     byWeight: byWeight,
                     hourly: hourly,
-                  )),
+                  ));
+              },
               child: const Text('Сохранить'),
             ),
           ],
@@ -881,11 +902,12 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
     if (dishId != null && !dishes.any((d) => d.id == dishId)) dishId = null;
     if (!ctx.mounted) return null;
     final nameCtrl = TextEditingController(text: option?.name ?? '');
-    final priceCtrl = TextEditingController(text: (option != null && option.price > 0) ? option.price.toStringAsFixed(0) : '');
+    final priceCtrl = TextEditingController(text: (option != null && option.price > 0) ? numText(option.price) : '');
     final weightCtrl =
         TextEditingController(text: (option != null && option.weight > 0) ? option.weightUnit.format(option.weight) : '');
     String? invId = (option?.inventoryItemId.isNotEmpty == true) ? option!.inventoryItemId : null;
     var unit = option?.weightUnit ?? InventoryUnit.g;
+    String? priceError, weightError;
     return showDialog<ModifierOption>(
       context: ctx,
       builder: (ctx2) => StatefulBuilder(
@@ -903,7 +925,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                 TextField(
                   controller: priceCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Доплата, ₽ (пусто — бесплатно)'),
+                  decoration: InputDecoration(labelText: 'Доплата, ₽ (пусто — бесплатно)', errorText: priceError),
                 ),
                 const SizedBox(height: 8),
                 if (dishes.isNotEmpty)
@@ -951,7 +973,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                         child: TextField(
                           controller: weightCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(labelText: 'Сколько списать'),
+                          decoration: InputDecoration(labelText: 'Сколько списать', errorText: weightError),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -973,13 +995,21 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
               onPressed: () {
                 final name = nameCtrl.text.trim();
                 if (name.isEmpty) return;
-                final price = parseNumber(priceCtrl.text.replaceAll(',', '.')) ?? 0;
-                final w = parseNumber(weightCtrl.text.replaceAll(',', '.')) ?? 0;
+                final price = parsePrice(priceCtrl.text);
+                // Поле «Сколько списать» видно только у варианта с продуктом склада.
+                final w = dishId == null && invId != null ? parsePrice(weightCtrl.text) : 0.0;
+                if (price == null || w == null) {
+                  setSt(() {
+                    priceError = price == null ? 'Только число' : null;
+                    weightError = w == null ? 'Только число' : null;
+                  });
+                  return;
+                }
                 Navigator.pop(
                     ctx2,
                     ModifierOption(
                       name: name,
-                      price: price < 0 ? 0 : price,
+                      price: price,
                       inventoryItemId: dishId == null && invId != null && w > 0 ? invId! : '',
                       weight: dishId == null && invId != null && w > 0 ? w : 0,
                       weightUnit: unit,

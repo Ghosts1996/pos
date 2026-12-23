@@ -82,18 +82,20 @@ class DiscountCardsScreen extends StatelessWidget {
   Future<void> _editCard(BuildContext context, FirestoreService fs, DiscountCard? card) async {
     final numberCtrl = TextEditingController(text: card?.cardNumber ?? '');
     final nameCtrl = TextEditingController(text: card?.guestName ?? '');
-    final percentCtrl = TextEditingController(text: card?.discountPercent.toStringAsFixed(0) ?? '');
+    final percentCtrl = TextEditingController(text: card == null ? '' : numText(card.discountPercent));
     final notesCtrl = TextEditingController(text: card?.notes ?? '');
+    String? numberError, percentError;
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setLocal) => AlertDialog(
         scrollable: true,
         title: Text(card == null ? 'Новая карта' : 'Редактировать карту'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: numberCtrl, decoration: const InputDecoration(labelText: 'Номер карты')),
+            TextField(
+                controller: numberCtrl, decoration: InputDecoration(labelText: 'Номер карты', errorText: numberError)),
             const SizedBox(height: 12),
             // Только имя: карта хранится в облачной базе, и полное ФИО или
             // телефон здесь были бы лишними персональными данными (152-ФЗ).
@@ -105,7 +107,7 @@ class DiscountCardsScreen extends StatelessWidget {
             const SizedBox(height: 12),
             TextField(
               controller: percentCtrl,
-              decoration: const InputDecoration(labelText: 'Скидка, %'),
+              decoration: InputDecoration(labelText: 'Скидка, %', errorText: percentError),
               keyboardType: TextInputType.number,
             ),
             const SizedBox(height: 12),
@@ -117,16 +119,27 @@ class DiscountCardsScreen extends StatelessWidget {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Сохранить')),
+          FilledButton(
+              onPressed: () {
+                setLocal(() {
+                  numberError = numberCtrl.text.trim().isEmpty ? 'Укажите номер карты' : null;
+                  // 0 % — карта без скидки (для заметки о госте), её тоже можно хранить.
+                  percentError = parsePercent(percentCtrl.text) == null && parseNumber(percentCtrl.text) != 0
+                      ? 'Число от 0 до 100'
+                      : null;
+                });
+                if (numberError == null && percentError == null) Navigator.pop(ctx, true);
+              },
+              child: const Text('Сохранить')),
         ],
-      ),
+      )),
     );
     if (ok != true || numberCtrl.text.trim().isEmpty) return;
     final newCard = DiscountCard(
       id: card?.id ?? '',
       cardNumber: numberCtrl.text.trim(),
       guestName: nameCtrl.text.trim(),
-      discountPercent: parseNumber(percentCtrl.text.replaceAll(',', '.')) ?? 0,
+      discountPercent: parsePercent(percentCtrl.text) ?? 0,
       notes: notesCtrl.text.trim(),
       active: card?.active ?? true,
     );
