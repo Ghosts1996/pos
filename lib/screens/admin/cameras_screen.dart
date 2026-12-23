@@ -218,6 +218,11 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
   bool _saving = false;
   bool _legal = false; // галочка 152-ФЗ уже стоит у заведения
   bool _foreground = true;
+
+  /// Открыта камера на весь экран: маленькие окна отключаются совсем
+  /// (не пауза) — иначе к камере идут два подключения сразу, и через
+  /// устройство заведения второе видео камера уже не отдаёт.
+  bool _fullOpen = false;
   bool _legalOpen = false;
   int _tab = 0; // номер камеры с просмотром; -1 — «Все 2×2»
   bool _checkOpen = true;
@@ -564,15 +569,17 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
     }
   }
 
-  void _fullscreen(_Cam c) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
+  Future<void> _fullscreen(_Cam c) async {
+    setState(() => _fullOpen = true);
+    await Navigator.of(context).push(MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (ctx) => Scaffold(
         backgroundColor: Colors.black,
         appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(c.name)),
-        body: SafeArea(child: Padding(padding: const EdgeInsets.all(8), child: CameraLiveView(camera: c.view))),
+        body: SafeArea(child: Padding(padding: const EdgeInsets.all(8), child: _AfterRelease(camera: c.view))),
       ),
     ));
+    if (mounted) setState(() => _fullOpen = false);
   }
 
   /// Плашка открытого чека этой кассы или стола поверх видео.
@@ -617,6 +624,9 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
   Widget _player(BuildContext context) {
     final live = _liveCams;
     if (live.isEmpty) return const SizedBox.shrink();
+    if (_fullOpen) {
+      return const AspectRatio(aspectRatio: 16 / 9, child: ColoredBox(color: Colors.black));
+    }
     final active = _foreground && (TickerMode.valuesOf(context).enabled);
     final pills = <Widget>[
       for (var i = 0; i < live.length; i++)
@@ -1677,4 +1687,38 @@ class _CameraSheetState extends State<_CameraSheet> {
       ),
     );
   }
+}
+
+/// Полноэкранное видео запускается через секунду: маленькое окно успевает
+/// закрыть своё подключение к камере.
+class _AfterRelease extends StatefulWidget {
+  final VenueCamera camera;
+  const _AfterRelease({required this.camera});
+
+  @override
+  State<_AfterRelease> createState() => _AfterReleaseState();
+}
+
+class _AfterReleaseState extends State<_AfterRelease> {
+  bool _go = false;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _go = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _go
+      ? CameraLiveView(camera: widget.camera)
+      : const Center(child: CircularProgressIndicator(color: Colors.white54));
 }

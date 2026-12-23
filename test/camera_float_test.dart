@@ -108,9 +108,12 @@ void main() {
       expect(find.byKey(const ValueKey('cam-float-mini')), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('cam-float-mini')));
       await t.pumpAndSettle();
+      final player = t.state(find.byType(CameraVideo));
       await t.tap(find.byKey(const ValueKey('cam-float-full')));
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
+      expect(identical(t.state(find.byType(CameraVideo)), player), isTrue,
+          reason: 'на весь экран — то же видео, без второго подключения к камере');
       expect(t.takeException(), isNull);
       await t.tap(find.byKey(const ValueKey('cam-float-close')));
       await t.pumpAndSettle();
