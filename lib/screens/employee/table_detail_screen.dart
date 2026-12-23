@@ -2059,12 +2059,20 @@ class _TotalBar extends StatelessWidget {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                   onPressed: onPrecheck,
-                  child: const Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.receipt_long_outlined, size: 20),
-                      Text('Предчек', style: TextStyle(fontSize: 10.5)),
-                    ],
+                  // Крупный шрифт (×1,3) на кассовых терминалах: подпись
+                  // не вылезает из кнопки 56×56, а чуть уменьшается.
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: EdgeInsets.all(2),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.receipt_long_outlined, size: 20),
+                          Text('Предчек', style: TextStyle(fontSize: 10.5)),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
