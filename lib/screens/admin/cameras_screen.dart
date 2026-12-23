@@ -338,7 +338,11 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
         final v = info.vendorId;
         added.add(_Cam(
           name: info.title.isNotEmpty ? '${info.title} ($n)' : 'Камера $n',
-          vendor: v.isNotEmpty && kCameraVendors.any((x) => x.id == v) ? v : (f.vendor ?? 'onvif'),
+          // Марка — по ответу самой камеры. Порт 2020 открыт не только у Tapo:
+          // настоящая Tapo называет себя «TP-Link», остальное — просто ONVIF.
+          vendor: v.isNotEmpty && kCameraVendors.any((x) => x.id == v)
+              ? v
+              : (f.vendor == null || f.vendor == 'tapo' ? 'onvif' : f.vendor!),
           host: f.host.split(':').first,
           liveUrl: info.rtspUrl,
         ));

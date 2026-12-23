@@ -16,7 +16,14 @@ import '../utils/camera_links.dart';
 
 /// Камера Tapo без регистратора? Узнаём по марке или по ссылке эфира
 /// `rtsp://…:554/stream1|stream2` (так её подставляет ONVIF Tapo).
-bool isTapoCamera(VenueCamera c) => c.vendor == 'tapo' || RegExp(r':554/stream[12](\b|$)').hasMatch(c.liveUrl);
+/// Камера Tapo — по марке камеры. Ссылка «:554/stream1» бывает у многих
+/// марок (23.12.2026: другие камеры заведения просили пароль и приложение
+/// Tapo), поэтому по ссылке узнаём только камеру без марки.
+bool isTapoCamera(VenueCamera c) {
+  final v = c.vendor.trim().toLowerCase();
+  if (v.isNotEmpty) return v == 'tapo';
+  return RegExp(r':554/stream[12](\b|$)').hasMatch(c.liveUrl);
+}
 
 /// Адрес Tapo в сети заведения (для скачивания записи) или ''.
 String tapoHostOf(VenueCamera c) {
