@@ -915,3 +915,83 @@ String? rtspAuthorization(String challenge, String method, String uri, String us
       '${auth ? ', qop=auth, nc=$ncs, cnonce="$cn"' : ''}'
       '${p['opaque'] != null ? ', opaque="${p['opaque']}"' : ''}';
 }
+
+/// Что ответила камера на прямой запрос RTSP с этого устройства.
+enum RtspCheck { unreachable, needAuth, badAuth, ok, failed }
+
+/// Проверка камеры перед показом: отвечает ли она отсюда и пускает ли
+/// с логином и паролем этого устройства (DESCRIBE, как плеер).
+/// Тесты подменяют.
+Future<({RtspCheck result, String status})> Function(String url, String user, String password) rtspCheck =
+    _rtspCheck;
+
+Future<({RtspCheck result, String status})> _rtspCheck(String url, String user, String password) async {
+  final u = Uri.tryParse(url);
+  if (u == null || u.host.isEmpty) return (result: RtspCheck.failed, status: '');
+  final port = u.hasPort ? u.port : 554;
+  final bare = withoutUserInfo(url);
+  Socket? s;
+  try {
+    // Камера на Wi-Fi 2,4 ГГц иногда отвечает не сразу — вторая попытка дольше.
+    for (final ms in const [1500, 3500]) {
+      try {
+        s = await Socket.connect(u.host, port, timeout: Duration(milliseconds: ms));
+        break;
+      } catch (_) {}
+    }
+    if (s == null) return (result: RtspCheck.unreachable, status: '');
+    final buf = BytesBuilder(copy: false);
+    final lines = StreamController<String>();
+    final sub = s.listen((d) {
+      buf.add(d);
+      final text = latin1.decode(buf.toBytes(), allowInvalid: true);
+      final end = text.indexOf('\r\n\r\n');
+      if (end >= 0) {
+        lines.add(text.substring(0, end));
+        buf.clear();
+      }
+    }, onError: (Object _) {}, onDone: () => lines.close(), cancelOnError: true);
+    final it = StreamIterator(lines.stream);
+    Future<String?> ask(int cseq, String auth) async {
+      s!.add(latin1.encode('DESCRIBE $bare RTSP/1.0\r\nCSeq: $cseq\r\nAccept: application/sdp\r\n'
+          'User-Agent: ZalPOS\r\n${auth.isEmpty ? '' : 'Authorization: $auth\r\n'}\r\n'));
+      final ok = await it.moveNext().timeout(const Duration(seconds: 6), onTimeout: () => false);
+      return ok ? it.current : null;
+    }
+
+    var head = await ask(1, '');
+    if (head == null) {
+      await sub.cancel();
+      return (result: RtspCheck.failed, status: 'камера не ответила на запрос видео');
+    }
+    var status = head.split('\r\n').first.trim();
+    if (status.contains(' 401')) {
+      if (user.isEmpty) {
+        await sub.cancel();
+        return (result: RtspCheck.needAuth, status: status);
+      }
+      final challenge = RegExp(r'^WWW-Authenticate:\s*(.+)$', multiLine: true, caseSensitive: false)
+          .allMatches(head)
+          .map((m) => m[1]!.trim())
+          .firstWhere((c) => c.toLowerCase().startsWith('digest'),
+              orElse: () => RegExp(r'^WWW-Authenticate:\s*(.+)$', multiLine: true, caseSensitive: false)
+                      .firstMatch(head!)?[1]
+                      ?.trim() ??
+                  '');
+      final auth = rtspAuthorization(challenge, 'DESCRIBE', bare, user, password, 1) ?? '';
+      head = auth.isEmpty ? null : await ask(2, auth);
+      await sub.cancel();
+      if (head == null) return (result: RtspCheck.badAuth, status: status);
+      status = head.split('\r\n').first.trim();
+      if (status.contains(' 401') || status.contains(' 403')) return (result: RtspCheck.badAuth, status: status);
+    } else {
+      await sub.cancel();
+    }
+    if (status.contains(' 200')) return (result: RtspCheck.ok, status: status);
+    return (result: RtspCheck.failed, status: status);
+  } catch (e) {
+    return (result: RtspCheck.failed, status: '$e'.split('\n').first);
+  } finally {
+    s?.destroy();
+  }
+}
