@@ -8,6 +8,7 @@ import '../utils/money.dart';
 import '../utils/table_label.dart';
 import '../build_info.dart';
 import '../utils/recipe_math.dart';
+import '../utils/parse.dart';
 
 /// Что вернул редактор рецепта: строки и на сколько порций (для блюда) или
 /// сколько выходит (для заготовки, в её единицах).
@@ -58,7 +59,7 @@ class _RecipeEditorState extends State<_RecipeEditor> {
   bool get _isPrepared => widget.prepared != null;
 
   int get _portions => _isPrepared ? 1 : (int.tryParse(_yieldCtrl.text.trim()) ?? 1).clamp(1, 10000);
-  double get _output => double.tryParse(_yieldCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+  double get _output => parseNumber(_yieldCtrl.text.trim().replaceAll(',', '.')) ?? 0;
 
   @override
   void dispose() {
@@ -376,8 +377,8 @@ class _LineDialogState extends State<_LineDialog> {
   }
 
   void _ok() {
-    final w = double.tryParse(_amount.text.trim().replaceAll(',', '.')) ?? 0;
-    final loss = double.tryParse(_loss.text.trim().replaceAll(',', '.')) ?? 0;
+    final w = parseNumber(_amount.text.trim().replaceAll(',', '.')) ?? 0;
+    final loss = parseNumber(_loss.text.trim().replaceAll(',', '.')) ?? 0;
     if (w <= 0) return setState(() => _error = 'Укажите количество больше нуля');
     if (loss < 0 || loss > 95) return setState(() => _error = 'Отход — от 0 до 95 %');
     Navigator.of(context).pop(MenuItemComponent(inventoryItemId: widget.item.id, weight: w, weightUnit: _unit, lossPercent: loss));
@@ -385,8 +386,8 @@ class _LineDialogState extends State<_LineDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final w = double.tryParse(_amount.text.trim().replaceAll(',', '.')) ?? 0;
-    final loss = double.tryParse(_loss.text.trim().replaceAll(',', '.')) ?? 0;
+    final w = parseNumber(_amount.text.trim().replaceAll(',', '.')) ?? 0;
+    final loss = parseNumber(_loss.text.trim().replaceAll(',', '.')) ?? 0;
     final gross = MenuItemComponent(inventoryItemId: '', weight: w, weightUnit: _unit, lossPercent: loss).grossWeight;
     return AlertDialog(
       scrollable: true,
@@ -502,7 +503,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
         FilledButton(
           onPressed: () {
             if (_name.text.trim().isEmpty) return;
-            final cost = double.tryParse(_cost.text.trim().replaceAll(',', '.')) ?? 0;
+            final cost = parseNumber(_cost.text.trim().replaceAll(',', '.')) ?? 0;
             Navigator.pop(
                 context,
                 InventoryItem(

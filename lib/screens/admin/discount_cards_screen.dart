@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/discount_card.dart';
 import '../../services/firestore_service.dart';
 import '../../utils/adaptive.dart';
+import '../../utils/parse.dart';
 
 class DiscountCardsScreen extends StatelessWidget {
   const DiscountCardsScreen({super.key});
@@ -125,7 +126,7 @@ class DiscountCardsScreen extends StatelessWidget {
       id: card?.id ?? '',
       cardNumber: numberCtrl.text.trim(),
       guestName: nameCtrl.text.trim(),
-      discountPercent: double.tryParse(percentCtrl.text.replaceAll(',', '.')) ?? 0,
+      discountPercent: parseNumber(percentCtrl.text.replaceAll(',', '.')) ?? 0,
       notes: notesCtrl.text.trim(),
       active: card?.active ?? true,
     );

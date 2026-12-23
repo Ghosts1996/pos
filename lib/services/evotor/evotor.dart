@@ -267,6 +267,9 @@ class EvotorReceiptPrinter extends ReceiptPrinter {
       throw PrinterException('Встроенный принтер Эвотора есть только на терминале Эвотор');
     }
     final png = await compute(escPosRasterToPng, bytes);
+    // Короткие команды без картинки (зуммер, ящик) встроенный принтер
+    // Эвотора не выполняет — это не ошибка печати.
+    if (png == null && bytes.length < 64) return;
     if (png == null) {
       throw PrinterException('Нечего печатать: включите печать «Картинкой» в настройках принтера');
     }

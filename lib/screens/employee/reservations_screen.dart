@@ -23,6 +23,7 @@ import '../../utils/money.dart';
 import '../../utils/shift_crew.dart';
 import '../../widgets/shift_flow.dart';
 import '../../utils/adaptive.dart';
+import '../../utils/parse.dart';
 
 /// Экран хостес: брони на выбранный день в реальном времени.
 /// Сюда мгновенно прилетают брони из клиентского приложения
@@ -609,7 +610,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
         ),
       ),
     );
-    final amount = double.tryParse(ctrl.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+    final amount = parseNumber(ctrl.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
     ctrl.dispose();
     if (ok != true) return;
     await _guard(() async {

@@ -11,6 +11,7 @@ import '../services/kassa_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/human_error.dart';
 import '../utils/money.dart';
+import '../utils/parse.dart';
 
 /// Закрытие кассовой смены с пересчётом наличных — одно и то же из
 /// X-отчёта и из бокового меню.
@@ -141,7 +142,7 @@ class _CloseShiftDialogState extends State<_CloseShiftDialog> {
     super.dispose();
   }
 
-  static double? _parse(String s) => double.tryParse(s.replaceAll(' ', '').replaceAll(',', '.'));
+  static double? _parse(String s) => parseNumber(s.replaceAll(' ', '').replaceAll(',', '.'));
   static String _plain(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2).replaceAll('.', ',');
 
   @override

@@ -8,6 +8,7 @@ import '../../utils/phone_utils.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
 import '../../widgets/wallet_widgets.dart';
+import '../../utils/parse.dart';
 
 /// Справочник гостей приложения для администратора: уровень
 /// лояльности, кешбэк, число визитов, сумма трат и бонусный баланс —
@@ -388,7 +389,7 @@ class _BonusAdjustDialogState extends State<_BonusAdjustDialog> {
   }
 
   void _submit() {
-    final n = double.tryParse(_amount.text.trim().replaceAll(',', '.').replaceAll(' ', ''));
+    final n = parseNumber(_amount.text.trim().replaceAll(',', '.').replaceAll(' ', ''));
     if (n == null || n <= 0 || n != n.roundToDouble()) {
       setState(() => _error = 'Укажите целое число бонусов больше нуля');
       return;

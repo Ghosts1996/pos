@@ -11,6 +11,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/invoice_match.dart';
 import '../../widgets/expiry_field.dart';
+import '../../utils/parse.dart';
 
 /// Приход по накладной (касса, только SaaS): Админ → Склад → значок
 /// документа. Снимки → сервер (ИИ заведения, без ИИ — распознавание на
@@ -24,7 +25,7 @@ class InvoicePhotoScreen extends StatefulWidget {
   State<InvoicePhotoScreen> createState() => _InvoicePhotoScreenState();
 }
 
-double? _num(String s) => double.tryParse(s.trim().replaceAll(' ', '').replaceAll(',', '.'));
+double? _num(String s) => parseNumber(s.trim().replaceAll(' ', '').replaceAll(',', '.'));
 String _fmt(double v) {
   final s = ((v * 1000).roundToDouble() / 1000).toString();
   return (s.endsWith('.0') ? s.substring(0, s.length - 2) : s).replaceAll('.', ',');

@@ -12,6 +12,7 @@ import '../theme/app_colors.dart';
 import '../utils/constants.dart';
 import '../utils/human_error.dart';
 import '../utils/money.dart';
+import '../utils/parse.dart';
 
 /// «Наличные в кассе» на экране «Касса»: сколько должно лежать в ящике и из чего
 /// это складывается, кнопки «Инкассация / Внесение / Выплата» и история
@@ -289,7 +290,7 @@ class CashDrawerCard extends StatelessWidget {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, double.tryParse(ctrl.text.replaceAll(',', '.').replaceAll(' ', ''))),
+            onPressed: () => Navigator.pop(ctx, parseNumber(ctrl.text.replaceAll(',', '.').replaceAll(' ', ''))),
             child: const Text('Сохранить'),
           ),
         ],
@@ -353,7 +354,7 @@ class _CashOpDialogState extends State<_CashOpDialog> {
       });
 
   void _submit() {
-    final v = double.tryParse(_amount.text.replaceAll(' ', '').replaceAll(',', '.'));
+    final v = parseNumber(_amount.text.replaceAll(' ', '').replaceAll(',', '.'));
     if (v == null || v <= 0) {
       setState(() => _error = 'Введите сумму больше нуля');
       return;

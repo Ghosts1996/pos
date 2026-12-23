@@ -139,4 +139,12 @@ void main() {
   test('ESC/POS без картинки — понятная ошибка, а не пустая лента', () {
     expect(escPosRasterToPng([0x1B, 0x40, 0x41, 0x42, 0x0A]), isNull);
   });
+
+  test('зуммер на Эвоторе — не ошибка, а длинный текст без картинки — понятная ошибка', () async {
+    reply = (m, a) => true;
+    await EvotorReceiptPrinter().printBytes(printerBeepBytes('beep', 3));
+    expect(calls.where((c) => c.$1 == 'printImage'), isEmpty);
+    await expectLater(
+        EvotorReceiptPrinter().printBytes(List<int>.filled(200, 0x41)), throwsA(isA<PrinterException>()));
+  });
 }

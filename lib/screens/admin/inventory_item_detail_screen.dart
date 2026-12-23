@@ -13,6 +13,7 @@ import '../../widgets/recipe_editor.dart';
 import '../../widgets/expiry_field.dart';
 import '../../services/scanner_service.dart';
 import 'stock_scan.dart';
+import '../../utils/parse.dart';
 
 /// Карточка одной позиции склада: текущий остаток, быстрые действия
 /// (приход / списание / ручная корректировка на точное значение),
@@ -278,7 +279,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
       ),
     );
     if (ok != true) return;
-    final amount = double.tryParse(amountCtrl.text.trim().replaceAll(',', '.'));
+    final amount = parseNumber(amountCtrl.text.trim().replaceAll(',', '.'));
     if (amount == null || amount <= 0) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -286,7 +287,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
       }
       return;
     }
-    final cost = double.tryParse(costCtrl.text.trim().replaceAll(',', '.'));
+    final cost = parseNumber(costCtrl.text.trim().replaceAll(',', '.'));
     await fs.adjustInventoryQuantity(
       itemId: item.id,
       itemName: item.name,
@@ -338,7 +339,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
       ),
     );
     if (ok != true) return;
-    final newValue = double.tryParse(valueCtrl.text.trim().replaceAll(',', '.'));
+    final newValue = parseNumber(valueCtrl.text.trim().replaceAll(',', '.'));
     if (newValue == null || newValue < 0) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -394,7 +395,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
                     // означать другую величину (например, порог "200" (г)
                     // превратился бы в порог "200" (кг)). Сам остаток
                     // пересчитывает FirestoreService.updateInventoryItem.
-                    final oldMin = double.tryParse(minCtrl.text.trim().replaceAll(',', '.'));
+                    final oldMin = parseNumber(minCtrl.text.trim().replaceAll(',', '.'));
                     setSt(() {
                       if (oldMin != null && oldMin > 0) {
                         minCtrl.text = v.format(unit.convertTo(oldMin, v));
@@ -444,7 +445,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
       }),
     );
     if (ok != true || nameCtrl.text.trim().isEmpty) return;
-    final minQty = double.tryParse(minCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final minQty = parseNumber(minCtrl.text.trim().replaceAll(',', '.')) ?? 0;
     await fs.updateInventoryItem(item.copyWith(
       name: nameCtrl.text.trim(),
       category: categoryCtrl.text.trim(),
@@ -701,7 +702,7 @@ class _PreparedCard extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-        final out = double.tryParse(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
+        final out = parseNumber(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
         final draws = productionDraws(item, out, stock);
         final missing = missingRecipeLines(item, stock);
         final unitCost = preparedCostPrice(item, stock);
@@ -754,7 +755,7 @@ class _PreparedCard extends StatelessWidget {
         );
       }),
     );
-    final out = double.tryParse(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final out = parseNumber(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
     if (ok != true || out <= 0) return;
     try {
       await fs.producePrepared(item, out, employeeName: employee.name);

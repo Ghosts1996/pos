@@ -18,6 +18,7 @@ import '../../utils/promo_policy.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/recipe_math.dart';
 import '../../widgets/recipe_editor.dart';
+import '../../utils/parse.dart';
 
 /// Админ-редактор меню: категории, позиции и загрузка фото для них.
 /// Фото загружается через системный выбор (галерея/камера) и хранится в
@@ -620,7 +621,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                       id: '',
                       categoryId: '',
                       name: '',
-                      price: double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0,
+                      price: parseNumber(priceCtrl.text.replaceAll(',', '.')) ?? 0,
                       components: components,
                       recipePortions: recipePortions,
                     );
@@ -653,7 +654,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                               title: nameCtrl.text.trim().isEmpty ? 'Рецепт' : 'Рецепт: ${nameCtrl.text.trim()}',
                               lines: components,
                               portions: recipePortions,
-                              price: double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0,
+                              price: parseNumber(priceCtrl.text.replaceAll(',', '.')) ?? 0,
                             );
                             await _reloadInventory();
                             if (r == null) return;
@@ -714,10 +715,10 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                   ctx,
                   _ItemDialogResult(
                     name: nameCtrl.text.trim(),
-                    price: double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0,
+                    price: parseNumber(priceCtrl.text.replaceAll(',', '.')) ?? 0,
                     weight: isComposite
                         ? 0
-                        : (double.tryParse(weightCtrl.text.replaceAll(',', '.')) ?? 0),
+                        : (parseNumber(weightCtrl.text.replaceAll(',', '.')) ?? 0),
                     weightUnit: weightUnit,
                     inventoryItemId: isComposite ? '' : (linkedInventoryId ?? ''),
                     components: isComposite ? List.from(components) : [],
@@ -727,7 +728,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                     description: descCtrl.text.trim(),
                     tobacco: tobacco,
                     modifierGroups: List.from(groups),
-                    staffBonus: (double.tryParse(bonusCtrl.text.replaceAll(',', '.')) ?? 0).clamp(0, 100000).toDouble(),
+                    staffBonus: (parseNumber(bonusCtrl.text.replaceAll(',', '.')) ?? 0).clamp(0, 100000).toDouble(),
                     byWeight: byWeight,
                     hourly: hourly,
                   )),
@@ -972,8 +973,8 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
               onPressed: () {
                 final name = nameCtrl.text.trim();
                 if (name.isEmpty) return;
-                final price = double.tryParse(priceCtrl.text.replaceAll(',', '.')) ?? 0;
-                final w = double.tryParse(weightCtrl.text.replaceAll(',', '.')) ?? 0;
+                final price = parseNumber(priceCtrl.text.replaceAll(',', '.')) ?? 0;
+                final w = parseNumber(weightCtrl.text.replaceAll(',', '.')) ?? 0;
                 Navigator.pop(
                     ctx2,
                     ModifierOption(

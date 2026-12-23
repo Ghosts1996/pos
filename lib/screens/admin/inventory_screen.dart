@@ -18,6 +18,7 @@ import '../../widgets/expiring_stock_banner.dart';
 import '../../utils/adaptive.dart';
 import '../../services/scanner_service.dart';
 import 'stock_scan.dart';
+import '../../utils/parse.dart';
 
 /// Склад — отдельный от меню раздел админки. Позиции полностью
 /// произвольные (заводит и убирает сам админ) и покрывают что угодно:
@@ -338,7 +339,7 @@ class _StockTabState extends State<_StockTab> {
                     // пересчитываем и его, иначе то же число молча стало бы
                     // означать другую величину (например, порог "200" (г)
                     // превратился бы в порог "200" (кг)).
-                    final oldMin = double.tryParse(minCtrl.text.trim().replaceAll(',', '.'));
+                    final oldMin = parseNumber(minCtrl.text.trim().replaceAll(',', '.'));
                     setSt(() {
                       if (oldMin != null && oldMin > 0) {
                         minCtrl.text = v.format(unit.convertTo(oldMin, v));
@@ -382,8 +383,8 @@ class _StockTabState extends State<_StockTab> {
     );
     if (ok != true || nameCtrl.text.trim().isEmpty) return;
 
-    final minQty = double.tryParse(minCtrl.text.trim().replaceAll(',', '.')) ?? 0;
-    final cost = double.tryParse(costCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final minQty = parseNumber(minCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final cost = parseNumber(costCtrl.text.trim().replaceAll(',', '.')) ?? 0;
 
     if (item == null) {
       final newItem = InventoryItem(

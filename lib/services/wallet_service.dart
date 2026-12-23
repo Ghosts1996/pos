@@ -10,6 +10,7 @@ import '../models/fiscal_receipt.dart';
 import 'app_scope.dart';
 import 'fiscal_queue.dart';
 import 'kassa_service.dart';
+import '../utils/parse.dart';
 
 /// Депозиты и долги гостей (только SaaS). Настройки — Касса · Админ →
 /// «Депозиты и долги» (документ settings/wallet), живьём на всех кассах.
@@ -92,7 +93,7 @@ class WalletSettings {
 
   /// Сумма из поля ввода: «5 000», «2500,50»; мусор или минус — [fallback].
   static double cleanMoney(Object? v, {double fallback = 0}) {
-    final n = v is num ? v.toDouble() : double.tryParse('$v'.replaceAll(RegExp(r'[\s ₽]'), '').replaceAll(',', '.'));
+    final n = v is num ? v.toDouble() : parseNumber('$v'.replaceAll(RegExp(r'[\s ₽]'), '').replaceAll(',', '.'));
     if (n == null || !n.isFinite || n < 0 || n > 10000000) return fallback;
     return (n * 100).roundToDouble() / 100;
   }

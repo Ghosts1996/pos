@@ -16,6 +16,7 @@ import '../../utils/human_error.dart';
 import '../../utils/payroll_guard.dart';
 import '../../utils/adaptive.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/parse.dart';
 
 /// Расчёт зарплаты сотрудников за выбранный период: часы и смены (ставка
 /// за час или оклад за смену + переработка) — из «Смены сотрудников»,
@@ -620,7 +621,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
         ),
       ),
     );
-    final amount = double.tryParse(amountCtrl.text.replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
+    final amount = parseNumber(amountCtrl.text.replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
     if (ok != true || amount <= 0) return;
     // Запись — внутри выбранного периода: иначе она не попала бы в отчёт.
     final now = DateTime.now();

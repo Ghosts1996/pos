@@ -4,6 +4,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/constants.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
+import '../../utils/parse.dart';
 
 /// Длительность сеанса кальяна — у каждого заведения своя (час, два, без
 /// таймера). См. AppConstants.sessionMinutes/loadSessionDurationSettings.
@@ -48,7 +49,7 @@ class _SessionSettingsScreenState extends State<SessionSettingsScreen> {
       v == v.roundToDouble() ? v.toInt().toString() : v.toString().replaceAll('.', ',');
 
   int? get _currentMinutes {
-    final h = double.tryParse(_hoursCtrl.text.replaceAll(',', '.').trim());
+    final h = parseNumber(_hoursCtrl.text.replaceAll(',', '.').trim());
     return h == null ? null : (h * 60).round();
   }
 
@@ -79,7 +80,7 @@ class _SessionSettingsScreenState extends State<SessionSettingsScreen> {
     if (_unlimited) {
       minutes = AppConstants.unlimitedSessionMinutes;
     } else {
-      final hours = double.tryParse(_hoursCtrl.text.replaceAll(',', '.').trim());
+      final hours = parseNumber(_hoursCtrl.text.replaceAll(',', '.').trim());
       if (hours == null || hours <= 0) {
         setState(() => _error = 'Укажите длительность больше нуля часов');
         return;

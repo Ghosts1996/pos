@@ -7,6 +7,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../build_info.dart';
+import '../../utils/parse.dart';
 
 /// Экран одного прохода инвентаризации: список позиций, зафиксированных на
 /// момент старта, с полем для фактически посчитанного количества по
@@ -90,7 +91,7 @@ class _InventoryCountScreenState extends State<InventoryCountScreen> {
 
   void _saveValue(String itemId) {
     final text = _controllers[itemId]!.text.trim().replaceAll(',', '.');
-    final value = text.isEmpty ? null : double.tryParse(text);
+    final value = text.isEmpty ? null : parseNumber(text);
     if (text.isNotEmpty && value == null) return; // не сохраняем мусор при вводе
     unawaited(_fs.setInventoryCountValue(widget.countId, itemId, value).catchError((Object _) {}));
   }
@@ -106,7 +107,7 @@ class _InventoryCountScreenState extends State<InventoryCountScreen> {
   double? _localCounted(InventoryCountEntry e) {
     final text = _controllers[e.itemId]?.text.trim().replaceAll(',', '.') ?? '';
     if (text.isEmpty) return null;
-    return double.tryParse(text);
+    return parseNumber(text);
   }
 
   @override

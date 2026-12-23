@@ -11,6 +11,7 @@ import '../theme/kolibri_theme.dart';
 import '../../utils/money.dart';
 import '../i18n/tr_text.dart';
 import '../i18n/guest_lang.dart';
+import '../../utils/parse.dart';
 
 /// Чаевые из приложения гостя.
 ///
@@ -222,7 +223,7 @@ class _KolibriTipsPanelState extends State<KolibriTipsPanel> {
   }
 
   double _amount(double bill, int preset) {
-    if (preset == -1) return double.tryParse(_custom.text.trim()) ?? 0;
+    if (preset == -1) return parseNumber(_custom.text.trim()) ?? 0;
     if (preset > 1000) return (preset - 1000).toDouble();
     return tipFromPercent(bill, preset);
   }

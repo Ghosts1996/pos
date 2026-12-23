@@ -5,6 +5,7 @@ import '../models/session_model.dart';
 import '../services/app_scope.dart';
 import '../build_info.dart';
 import '../data/server_clock.dart';
+import 'parse.dart';
 
 /// Тайм-кафе: гость платит за время за столом, а не только за заказ.
 ///
@@ -97,7 +98,7 @@ class TimeCafe {
       };
 
   static double _num(Object? v) {
-    final n = v is num ? v.toDouble() : double.tryParse('$v'.replaceAll(',', '.')) ?? 0;
+    final n = v is num ? v.toDouble() : parseNumber('$v'.replaceAll(',', '.')) ?? 0;
     return n.isFinite && n > 0 ? n : 0;
   }
 

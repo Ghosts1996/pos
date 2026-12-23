@@ -10,6 +10,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/ru_requisites.dart';
 import '../../widgets/load_failed_view.dart';
+import '../../utils/parse.dart';
 
 /// Профиль заведения: часы, адрес, правила, FAQ и «счастливые часы».
 ///
@@ -185,8 +186,8 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       phone: _phone.text.trim(),
       about: _about.text.trim(),
       rules: _rules.text.trim(),
-      lat: double.tryParse(_lat.text.trim().replaceAll(',', '.')) ?? 0,
-      lon: double.tryParse(_lon.text.trim().replaceAll(',', '.')) ?? 0,
+      lat: parseNumber(_lat.text.trim().replaceAll(',', '.')) ?? 0,
+      lon: parseNumber(_lon.text.trim().replaceAll(',', '.')) ?? 0,
       cloudFunctionsEnabled: _cloudFunctions,
       venueType: _venueType,
       hookahEnabled: _hookah,
@@ -858,7 +859,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       weekdays: weekdays.toList()..sort(),
       fromMinutes: from.hour * 60 + from.minute,
       toMinutes: to.hour * 60 + to.minute,
-      discountPercent: double.tryParse(percent.text.replaceAll(',', '.')) ?? 0,
+      discountPercent: parseNumber(percent.text.replaceAll(',', '.')) ?? 0,
     ));
   }
 }
