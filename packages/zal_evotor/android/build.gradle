@@ -1,0 +1,47 @@
+group = 'ru.zalpos.evotor'
+version = '1.0'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+    }
+}
+
+// Библиотека Эвотора лежит на jitpack (так советует сам Эвотор). Репозиторий
+// нужен и приложению: оно собирает зависимости модуля у себя.
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url 'https://jitpack.io' }
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace = 'ru.zalpos.evotor'
+    compileSdk = flutter.compileSdkVersion
+
+    defaultConfig {
+        minSdk = 23
+        consumerProguardFiles 'proguard-rules.pro'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        disable 'InvalidPackage'
+    }
+}
+
+dependencies {
+    implementation 'com.github.evotor:integration-library:v0.6.44'
+}

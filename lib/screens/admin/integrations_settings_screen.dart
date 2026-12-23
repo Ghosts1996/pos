@@ -190,7 +190,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _kassaType = [
       'atol_local', 'atol_cloud', 'orange_data',
       // SaaS: kkmserver (ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор), CloudKassir, облако Дримкас.
-      if (kSaasMode) ...['kkmserver', 'cloudkassir', 'dreamkas'],
+      if (kSaasMode) ...['kkmserver', 'cloudkassir', 'dreamkas', 'evotor'],
     ].contains(kassaType)
         ? kassaType
         : 'none';
@@ -862,6 +862,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     final devOptions = <_Opt<String>>[
       const _Opt('', 'Как у заведения', 'Принтер выше или облачная печать'),
       if (isAndroidApp) const _Opt('rawbt', 'USB-принтер (OTG)', 'Через бесплатное приложение RawBT'),
+      if (isAndroidApp) const _Opt('evotor', 'Встроенный принтер Эвотора', 'Касса стоит на смарт-терминале Эвотор'),
       if (isWindowsApp) const _Opt('system', 'Принтер Windows', 'USB или общий принтер из «Принтеры и сканеры»'),
     ];
     final devType = devOptions.any((o) => o.value == _devType) ? _devType : '';
@@ -905,6 +906,10 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         const _Label('Принтер этого устройства'),
         const _Hint('Только для этого телефона или компьютера: остальные устройства заведения не меняются.'),
         _Choice<String>(value: devType, options: devOptions, onChanged: (v) => setState(() => _devType = v)),
+        if (devType == 'evotor')
+          const _Hint('Чеки, предчеки, бегунки и отчёты печатаются на встроенном принтере Эвотора картинкой — '
+              'русский текст без настройки кодировки. Фискальный чек пробивает сама касса Эвотора: '
+              '«Онлайн-касса» → «Эвотор — встроенная касса».'),
         if (devType == 'rawbt')
           const _Hint('Установите «RawBT» из магазина приложений, подключите принтер кабелем OTG, в RawBT выберите '
               'принтер (USB) и разрешите доступ. Касса будет отдавать чеки в RawBT, он печатает.'),
@@ -1550,6 +1555,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     'kkmserver': 'В заведении · kkmserver',
     'cloudkassir': 'Облачная · CloudKassir',
     'dreamkas': 'Дримкас · через кабинет',
+    'evotor': 'Эвотор · встроенная касса',
   };
 
   Widget _kassaSection() => _Section(
@@ -1575,6 +1581,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                 _Opt('cloudkassir', 'Облачная касса — CloudKassir', 'Касса в облаке CloudPayments, ФФД 1.2'),
                 _Opt('dreamkas', 'Касса Дримкас через Кабинет Дримкас',
                     'Чек уходит в облако Дримкас, касса печатает его сама'),
+                _Opt('evotor', 'Эвотор — встроенная касса',
+                    'Касса ZalPOS стоит на самом смарт-терминале Эвотор; чек пробивает его ККТ, работает без интернета'),
               ],
             ],
             onChanged: (v) => setState(() => _kassaType = v),
@@ -1609,6 +1617,10 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
               keyboardType: TextInputType.number,
             ),
           ],
+          if (_kassaType == 'evotor')
+            const _Hint('Касса ZalPOS должна стоять на самом терминале Эвотор (из Эвотор.Маркета). Чек продажи и '
+                'возврата пробивает встроенная касса Эвотора, Z-отчёт закрывает её смену. На Эвоторе должен быть '
+                'вход сотрудника, смена открыта не дольше 24 часов. Нажмите «Проверить связь с регистратором».'),
           if (_kassaType == 'kkmserver') ...[
             const _Hint('Поставьте kkmserver (kkmserver.ru) на компьютер в зале и подключите в нём регистратор: '
                 'ШТРИХ-М, РР-Электро, Дримкас-Ф, Эвотор, Меркурий и другие. Касса шлёт чеки на этот компьютер по Wi-Fi '
@@ -1820,7 +1832,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           OutlinedButton.icon(
             onPressed: _testing ? null : _testKassa,
             icon: const Icon(Icons.receipt_long),
-            label: Text(const ['atol_local', 'kkmserver'].contains(_kassaType)
+            label: Text(const ['atol_local', 'kkmserver', 'evotor'].contains(_kassaType)
                 ? 'Проверить связь с регистратором'
                 : const ['cloudkassir', 'dreamkas'].contains(_kassaType)
                     ? 'Проверить подключение'

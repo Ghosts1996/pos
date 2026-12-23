@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:basic_utils/basic_utils.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'app_scope.dart';
+import 'evotor/evotor.dart';
 import 'package:http/http.dart' as http;
 import 'package:pointycastle/export.dart';
 import '../models/fiscal_receipt.dart';
@@ -826,6 +827,9 @@ KassaService kassaProviderFrom(Map<String, dynamic> data) {
         taxSystem: sno,
         cashierName: s('kassaCashier'),
       );
+    // Смарт-терминал Эвотор: его встроенная ККТ (packages/zal_evotor).
+    case 'evotor':
+      return EvotorKassaService();
     case 'dreamkas':
       return DreamkasCloudKassaService(
         baseUrl: s('kassaBaseUrl'),

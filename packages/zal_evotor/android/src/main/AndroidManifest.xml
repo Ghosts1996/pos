@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Z-отчёт встроенной кассы Эвотора из кассы ZalPOS. -->
+    <uses-permission android:name="ru.evotor.permission.PRINT_Z_REPORT" />
+</manifest>
