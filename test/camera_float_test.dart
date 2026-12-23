@@ -172,6 +172,11 @@ void main() {
       expect(isTapoCamera(tapo), isTrue);
       expect(isTapoCamera(const VenueCamera('A', '', liveUrl: 'rtsp://10.0.0.7:554/stream2')), isTrue);
       expect(isTapoCamera(const VenueCamera('A', '', liveUrl: 'rtsp://10.0.0.7/Streaming/Channels/101')), isFalse);
+      // Другая марка с той же ссылкой «/stream1» — не Tapo: не просить пароль
+      // и приложение Tapo (23.12.2026).
+      for (final v in ['onvif', 'xiaomi', 'imou-cloud', 'reolink', 'hikvision']) {
+        expect(isTapoCamera(VenueCamera('B', '', liveUrl: 'rtsp://10.0.0.8:554/stream1', vendor: v)), isFalse, reason: v);
+      }
       expect(tapoHostOf(tapo), '192.168.0.154');
       expect(tapoHostOf(const VenueCamera('A', '', liveUrl: 'rtsp://kafe.keenetic.pro:5554/stream1')), '');
     });
