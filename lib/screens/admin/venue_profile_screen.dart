@@ -39,6 +39,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
   bool _kegs = false;
   bool _tobaccoShelf = true;
   bool _barShelf = true;
+  bool _serveMarks = true;
   // Депозиты и долги гостей (settings/wallet) — отдельные выключатели.
   bool _deposits = false;
   bool _debts = false;
@@ -114,6 +115,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
     _kegs = p.showKegs;
     _tobaccoShelf = p.tobaccoShelfEnabled ?? true;
     _barShelf = p.showBarShelf;
+    _serveMarks = p.showServeMarks;
     _refInviter.text = p.referralInviterBonus.toStringAsFixed(0);
     _refInvitee.text = p.referralInviteeBonus.toStringAsFixed(0);
     _guestSbpPay = p.guestSbpPay;
@@ -197,6 +199,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       kegsEnabled: kSaasMode ? _kegs : null,
       tobaccoShelfEnabled: kSaasMode ? _tobaccoShelf : null,
       barShelfEnabled: kSaasMode ? _barShelf : null,
+      serveMarksEnabled: kSaasMode ? _serveMarks : null,
       referralInviterBonus: _bonusField(_refInviter, _profile.referralInviterBonus),
       referralInviteeBonus: _bonusField(_refInvitee, _profile.referralInviteeBonus),
       guestSbpPay: _guestSbpPay,
@@ -303,6 +306,19 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 subtitle: Text(
                   'Раздел в меню персонала: банки на полке по фото и подбор миксов из того, что есть. '
                   'Выключите — раздела не будет в меню кассы.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+            if (kSaasMode)
+              SwitchListTile(
+                key: const Key('serve-marks'),
+                contentPadding: EdgeInsets.zero,
+                value: _serveMarks,
+                onChanged: (v) => setState(() => _serveMarks = v),
+                title: const Text('Отметка «Подано» в счёте'),
+                subtitle: Text(
+                  'Кружок слева у каждого блюда: отдали гостю — нажали, строка позеленела. '
+                  'Видно, что ещё не принесли, без экрана кухни.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),
