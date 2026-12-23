@@ -22,7 +22,7 @@ const MAX_TRANSFER_LINES = 80;
 const MAX_TARGETS = 50;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const r3 = (n) => Math.round(n * 1000) / 1000;
 const r2 = (n) => Math.round(n * 100) / 100;
 const key = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();

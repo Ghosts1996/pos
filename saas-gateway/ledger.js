@@ -21,7 +21,7 @@
 // только сервер). Только суммы и счета, без персональных данных.
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const YM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const YMD_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MAX_SPAN = 24; // месяцев от начала учёта до конца отчёта

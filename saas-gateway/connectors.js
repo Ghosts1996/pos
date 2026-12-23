@@ -618,6 +618,6 @@ function createConnectors(deps) {
   return { handle, handleInbound, start, stop, tick, cleanupAccess, onEvent, extraTenants, deliver, emitOwn, _conns: conns };
 }
 
-const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
 module.exports = { createConnectors, renderTemplate, parseSkud, parsePms, roomOf, EXTRA_EVENTS, KINDS, SAMPLE_EVENT };
