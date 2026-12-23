@@ -136,11 +136,12 @@ class InvoicePhotoService {
   }
 
   /// Эта накладная уже проводилась (тот же поставщик, номер и дата)?
+  /// Приход отменили в истории продукта — её можно провести заново.
   static Future<bool> alreadyPosted(InvoiceDoc doc) async {
     if (doc.key.isEmpty) return false;
     try {
-      final snap = await AppScope.col('inventoryMovements').where('invoiceKey', isEqualTo: doc.key).limit(1).get();
-      return snap.docs.isNotEmpty;
+      final snap = await AppScope.col('inventoryMovements').where('invoiceKey', isEqualTo: doc.key).limit(300).get();
+      return snap.docs.any((d) => d.data()['cancelled'] != true);
     } catch (_) {
       return false;
     }
@@ -196,7 +197,8 @@ class InvoicePhotoService {
       batch.update(AppScope.col('inventoryItems').doc(it.id), {'quantity': FieldValue.increment(delta), 'costPrice': avg, 'updatedAt': ts});
       batch.set(AppScope.col('inventoryMovements').doc(), {
         'itemId': it.id, 'itemName': it.name, 'unit': it.unit.name, 'type': 'receipt', 'delta': delta,
-        'resultingQty': after, 'reason': reason, if (cost > 0) 'unitCost': cost, 'employeeName': employeeName, 'createdAt': ts, ...extra,
+        'resultingQty': after, 'reason': reason, if (cost > 0) 'unitCost': cost, 'prevCost': it.costPrice,
+        'employeeName': employeeName, 'createdAt': ts, ...extra,
       });
       added++;
     }

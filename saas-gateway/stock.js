@@ -1,0 +1,605 @@
+"use strict";
+// Склад в кабинете: всё, что умеет склад кассы, — с компьютера и телефона.
+//
+// POST /stock {tenantId, action}:
+//   card     {itemId, view, before} — карточка продукта: цена, история
+//              движений (по 40 строк, before — не позже этого времени, мс;
+//              view: "main" — без продаж), в каких блюдах и заготовках он есть
+//              и сколько в них стоит;
+//   create   {name, unit, category, minQuantity, costPrice, gtin, note, qty,
+//              supplier, expiresAt} — новый продукт (остаток — приходом);
+//   edit     {itemId, patch}    — название, категория, единица, порог,
+//              штрихкод, заметка, включён или нет;
+//   receipt  {itemId, qty, unit, price | sum, supplier, reason, expiresAt};
+//   writeoff {itemId, qty, unit, reason, force};
+//   count    {lines: [{itemId, qty, was}], reason, single} — фактический
+//              остаток. was — остаток по учёту в момент, когда считали:
+//              продажи, прошедшие после этого, не теряются;
+//   price    {itemId, price, moveId} — цена закупки; moveId — исправить её и
+//              в этом приходе (прибыль считается по партиям);
+//   move     {moveId, price, supplier, expiresAt, setPrice} — исправить приход;
+//   cancel   {moveId, force}    — отменить приход, списание или корректировку;
+//   remove   {itemId}           — удалить (если продукт есть в техкартах — нет);
+//   sync     {itemIds}          — стоп-лист по остаткам после прихода накладной.
+//
+// Меняют владелец и администратор, управляющий смотрит. Каждое изменение
+// остатка — одной записью с журналом движений; повтор того же запроса
+// (opId) второй раз не проводится. Остаток меняется в транзакции: продажи
+// касс в эту же секунду не теряются. Данных гостей и сотрудников здесь нет.
+
+const { perPortion, portionCost, convert } = require("./foodcost");
+const { ymdOf } = require("./stock-fifo");
+
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const PAGE = 40;
+const MAIN_SCAN = 5000; // сколько последних строк просмотреть, чтобы найти приходы среди продаж
+const MAX_LINES = 400;
+const TX_LINES = 50;
+const EPS = 1e-6;
+const UNITS = new Set(["g", "kg", "ml", "l", "pcs"]);
+const UNIT_LABEL = { g: "г", kg: "кг", ml: "мл", l: "л", pcs: "шт" };
+const unitOf = (u) => (UNITS.has(u) ? u : "g");
+const familyOf = (u) => (u === "g" || u === "kg" ? "w" : u === "ml" || u === "l" ? "v" : "p");
+const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
+
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const r2 = (n) => Math.round(n * 100) / 100;
+const r6 = (n) => Math.round(n * 1e6) / 1e6;
+const clip = (v, n) => (typeof v === "string" ? v : "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : num(t));
+const qtyText = (q, u) => `${String(Math.round(q * 1000) / 1000).replace(".", ",")} ${UNIT_LABEL[u] || ""}`.trim();
+
+/** Число из запроса: 1.5, «1,5», «1 250». null — не число, NaN, бесконечность. */
+function numberOf(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v !== "string") return null;
+  const s = v.replace(/[\s\u00a0\u202f₽]/g, "").replace(",", ".");
+  return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null;
+}
+
+/** Штрихкод упаковки: 8–14 цифр; из кода «Честного знака» — его GTIN. */
+function gtinOf(v) {
+  const s = String(v || "").replace(/\s/g, "");
+  if (!s) return "";
+  const mark = s.match(/^(?:\]d2)?\(?01\)?(\d{14})/);
+  if (mark && s.length > 16) return mark[1];
+  return /^\d{8,14}$/.test(s) ? s : null;
+}
+
+/** Средняя цена закупки после прихода — как в приходе по накладной. */
+function averageCost(item, addQty, addCost) {
+  const unit = unitOf(item.unit);
+  const old = num(item.costPrice);
+  const have = Math.max(0, convert(num(item.quantity), unit, priceUnit(unit)));
+  const add = convert(addQty, unit, priceUnit(unit));
+  if (!(addCost > 0)) return old;
+  if (!(have > 0) || !(old > 0)) return r2(addCost);
+  return r2((have * old + add * addCost) / (have + add));
+}
+
+const isPrepared = (it) => Array.isArray(it?.recipe) && it.recipe.length > 0 && num(it.recipeOutput) > 0;
+const expandsOnSale = (it) => !!it && it.madeToOrder === true && isPrepared(it);
+
+/** Сколько каждого продукта склада нужно на порцию (в единицах склада);
+ *  заготовки «под заказ» раскрываются до продуктов — как в кассе. */
+function needsOf(m, stock) {
+  const needs = {};
+  const add = (id, amount, unit, depth, path) => {
+    const it = stock[id];
+    if (!it) return;
+    if (expandsOnSale(it) && depth < 8 && !path.has(id)) {
+      const k = convert(amount, unit, unitOf(it.unit)) / num(it.recipeOutput);
+      const next = new Set(path).add(id);
+      for (const c of it.recipe) {
+        if (!c || !c.inventoryItemId || !(num(c.weight) > 0)) continue;
+        const loss = Math.max(0, Math.min(95, num(c.lossPercent)));
+        add(String(c.inventoryItemId), (num(c.weight) / (1 - loss / 100)) * k, unitOf(c.weightUnit), depth + 1, next);
+      }
+      return;
+    }
+    needs[id] = (needs[id] || 0) + convert(amount, unit, unitOf(it.unit));
+  };
+  for (const l of perPortion(m)) add(l.id, l.weight, l.unit, 0, new Set());
+  return needs;
+}
+
+/**
+ * Стоп-лист после изменения остатков продуктов ids — те же правила, что у
+ * кассы (syncStopLists): не хватает на порцию — блюдо снимается с пометкой
+ * autoStoppedBy; хватает и снимала его касса, а не человек, — возвращается.
+ * Возвращаем блюдо, только когда хватает всех его продуктов.
+ */
+function stopChanges(menu, stock, ids) {
+  const touched = new Set(ids);
+  const out = [];
+  for (const [id, m] of Object.entries(menu)) {
+    if (m.archived === true) continue;
+    const needs = needsOf(m, stock);
+    const keys = Object.keys(needs);
+    if (!keys.some((k) => touched.has(k))) continue;
+    const lacks = (k) => num(stock[k].quantity) < needs[k] - EPS;
+    const short = keys.find((k) => touched.has(k) && lacks(k)) || null;
+    const by = String(m.autoStoppedBy || "");
+    const ours = !!by && (touched.has(by) || expandsOnSale(stock[by]));
+    const available = m.available !== false;
+    if (short && available) out.push({ id, name: String(m.name || ""), off: true, by: short });
+    else if (short && ours && by !== short) out.push({ id, name: String(m.name || ""), by: short });
+    else if (!short && !available && ours) {
+      const other = keys.find(lacks);
+      out.push(other ? { id, name: String(m.name || ""), by: other } : { id, name: String(m.name || ""), on: true });
+    }
+  }
+  return out;
+}
+
+/** Где продукт используется: блюда (с модификаторами) и заготовки. */
+function usageOf(itemId, menu, stock) {
+  const dishes = [];
+  for (const [id, m] of Object.entries(menu)) {
+    if (m.archived === true) continue;
+    const inOptions = (Array.isArray(m.modifierGroups) ? m.modifierGroups : [])
+      .some((g) => g && Array.isArray(g.options) && g.options.some((o) => o && o.inventoryItemId === itemId));
+    if (!inOptions && !perPortion(m).some((l) => l.id === itemId)) continue;
+    const pc = portionCost(m, stock);
+    const price = num(m.price);
+    dishes.push({ id, name: String(m.name || ""), price, cost: pc ? r2(pc.cost) : null, pct: pc && price > 0 ? Math.round((pc.cost / price) * 1000) / 10 : null });
+  }
+  const prepared = [];
+  for (const [id, it] of Object.entries(stock)) {
+    if (id !== itemId && Array.isArray(it.recipe) && it.recipe.some((c) => c && c.inventoryItemId === itemId)) prepared.push({ id, name: String(it.name || "") });
+  }
+  dishes.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  return { dishes, prepared };
+}
+
+// Проводит человек (в отличие от продажи, заготовки, разделки, перемещения).
+const MANUAL = new Set(["receipt", "writeoff", "correction", "count"]);
+const isManual = (m) => MANUAL.has(m.type) && !/^(Продажа|Возврат|Заготовка:|Отмена позиции)/.test(String(m.reason || ""));
+
+const isSale = (m) => m.type === "writeoff" && /^Продажа/.test(String(m.reason || ""));
+
+const publicItem = (id, d) => ({
+  id, name: String(d.name || ""), category: String(d.category || ""), unit: unitOf(d.unit), quantity: num(d.quantity),
+  minQuantity: num(d.minQuantity), active: d.active !== false, note: String(d.note || ""), gtin: String(d.gtin || ""),
+  costPrice: num(d.costPrice), isMarked: d.isMarked === true, prepared: isPrepared(d), madeToOrder: expandsOnSale(d),
+});
+
+const publicMove = (id, m) => ({
+  id, type: String(m.type || ""), delta: num(m.delta), unit: unitOf(m.unit), left: m.resultingQty === undefined ? null : num(m.resultingQty),
+  reason: String(m.reason || ""), supplier: String(m.supplier || ""), unitCost: num(m.unitCost), expiresAt: ymdOf(m.expiresAt), at: ms(m.createdAt),
+  who: String(m.employeeName || ""), byId: String(m.employeeId || ""), cancelled: m.cancelled === true, cancels: !!m.cancelOf,
+  canCancel: isManual(m) && m.cancelled !== true && !m.cancelOf,
+  canFix: m.type === "receipt" && num(m.delta) > 0 && m.cancelled !== true && !m.cancelOf,
+});
+
+function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, onChange = () => {}, now = () => Date.now() }) {
+  const Timestamp = admin.firestore.Timestamp;
+  const FieldValue = admin.firestore.FieldValue;
+  const tenant = (tid) => db().collection("tenants").doc(tid);
+  const itemsCol = (tid) => tenant(tid).collection("inventoryItems");
+  const movesCol = (tid) => tenant(tid).collection("inventoryMovements");
+  const ts = () => Timestamp.fromMillis(now());
+  const bad = (msg) => new HttpError(400, msg);
+
+  const idOf = (v, what = "Продукт") => {
+    if (typeof v !== "string" || !ID_RE.test(v)) throw bad(`${what} не указан`);
+    return v;
+  };
+  const quantity = (v, { zero = false } = {}) => {
+    const n = numberOf(v);
+    if (n === null || n < 0 || (!zero && !(n > 0))) throw bad(zero ? "Остаток — число от нуля" : "Количество — число больше нуля");
+    if (n > 1e7) throw bad("Слишком большое количество — проверьте единицу измерения");
+    return n;
+  };
+  const money = (v) => {
+    const n = numberOf(v);
+    if (n === null || n < 0) throw bad("Цена — число от нуля");
+    if (n > 1e7) throw bad("Слишком большая цена — проверьте, что это цена за кг, литр или штуку");
+    return r2(n);
+  };
+  const expiry = (v) => {
+    if (v === undefined || v === null || v === "") return "";
+    const d = ymdOf(v);
+    if (!d) throw bad("Срок годности — дата");
+    return d;
+  };
+
+  async function loadAll(tid) {
+    const [menuSnap, stockSnap] = await Promise.all([tenant(tid).collection("menuItems").get(), itemsCol(tid).get()]);
+    const menu = {};
+    const stock = {};
+    menuSnap.docs.forEach((d) => { menu[d.id] = d.data() || {}; });
+    stockSnap.docs.forEach((d) => { stock[d.id] = d.data() || {}; });
+    return { menu, stock };
+  }
+
+  /** Стоп-лист по новым остаткам; { on: [названия], off: [названия] }. */
+  async function syncStop(tid, ids) {
+    const list = [...new Set(ids)].filter(Boolean);
+    if (!list.length) return { on: [], off: [] };
+    const { menu, stock } = await loadAll(tid);
+    const changes = stopChanges(menu, stock, list.filter((id) => stock[id]));
+    for (let i = 0; i < changes.length; i += 300) {
+      const batch = db().batch();
+      for (const c of changes.slice(i, i + 300)) {
+        const ref = tenant(tid).collection("menuItems").doc(c.id);
+        if (c.on) batch.update(ref, { available: true, autoStoppedBy: FieldValue.delete() });
+        else batch.update(ref, { ...(c.off ? { available: false } : {}), autoStoppedBy: c.by });
+      }
+      await batch.commit();
+    }
+    return { on: changes.filter((c) => c.on).map((c) => c.name), off: changes.filter((c) => c.off).map((c) => c.name) };
+  }
+  // Склад уже изменён: сбой стоп-листа не должен показать «не проведено».
+  const stopAfter = (tid, ids) => syncStop(tid, ids).catch((e) => {
+    console.warn(`stock: стоп-лист ${tid}: ${e.message}`);
+    return { on: [], off: [] };
+  });
+
+  const audit = (tid, uid, action, details) => tenant(tid).collection("auditLog").add({
+    action, employeeName: "Кабинет", sessionId: "", tableName: "", amount: 0,
+    details: { ...details, byUid: uid }, createdAt: ts(), occurredAt: now(),
+  }).catch((e) => console.warn(`stock: журнал ${tid}: ${e.message}`));
+
+  async function getItem(tx, tid, itemId) {
+    const ref = itemsCol(tid).doc(itemId);
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpError(404, "Продукт не найден — возможно, его уже удалили");
+    return { ref, item: snap.data() || {} };
+  }
+
+  /** Номер операции от кабинета: повтор запроса не проведёт её второй раз. */
+  const opRef = (tid, body, suffix = "") => {
+    const op = typeof body.opId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(body.opId) ? body.opId : "";
+    return op ? movesCol(tid).doc(`w_${op}${suffix}`) : movesCol(tid).doc();
+  };
+
+  const moveDoc = (uid, itemId, item, fields) => ({
+    itemId, itemName: String(item.name || ""), unit: unitOf(item.unit), employeeName: "Кабинет", byUid: uid, createdAt: ts(), ...fields,
+  });
+
+  // ---------------------------------------------------------------- карточка
+  async function card(tid, body) {
+    const itemId = idOf(body.itemId);
+    const snap = await itemsCol(tid).doc(itemId).get();
+    if (!snap.exists) throw new HttpError(404, "Продукт не найден — возможно, его уже удалили");
+    let q = movesCol(tid).where("itemId", "==", itemId);
+    const before = num(body.before);
+    // «Не позже», а не «раньше»: строки одной секунды не теряются на границе
+    // страниц (повторы кабинет отбрасывает по номеру).
+    if (before > 0) q = q.where("createdAt", "<=", Timestamp.fromMillis(before));
+    const main = body.view === "main";
+    const list = await q.orderBy("createdAt", "desc").limit(main ? MAIN_SCAN : PAGE + 1).get();
+    const docs = main ? list.docs.filter((d) => !isSale(d.data() || {})) : list.docs;
+    const moves = docs.slice(0, PAGE).map((d) => publicMove(d.id, d.data() || {}));
+    const out = { item: publicItem(itemId, snap.data() || {}), moves, more: docs.length > PAGE };
+    if (before > 0) return out;
+    const { menu, stock } = await loadAll(tid);
+    const use = usageOf(itemId, menu, stock);
+    return { ...out, dishes: use.dishes.slice(0, 60), dishCount: use.dishes.length, prepared: use.prepared.slice(0, 30) };
+  }
+
+  // ------------------------------------------------------------- изменения
+  function itemFields(src, { partial = false } = {}) {
+    const out = {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(src, k) && src[k] !== undefined;
+    if (has("name") || !partial) {
+      out.name = clip(src.name, 120);
+      if (!out.name) throw bad("Укажите название продукта");
+    }
+    if (has("category") || !partial) out.category = clip(src.category, 60);
+    if (has("note") || !partial) out.note = clip(src.note, 500);
+    if (has("minQuantity") || !partial) out.minQuantity = src.minQuantity === "" || src.minQuantity == null ? 0 : quantity(src.minQuantity, { zero: true });
+    if (has("gtin") || !partial) {
+      const g = gtinOf(src.gtin);
+      if (g === null) throw bad("Штрихкод — от 8 до 14 цифр");
+      out.gtin = g;
+    }
+    if (has("active")) out.active = src.active !== false;
+    return out;
+  }
+
+  async function create(tid, uid, body) {
+    const f = itemFields(body);
+    if (!UNITS.has(body.unit)) throw bad("Выберите единицу измерения");
+    const price = body.costPrice === "" || body.costPrice == null ? 0 : money(body.costPrice);
+    const qty = body.qty === "" || body.qty == null ? 0 : quantity(body.qty, { zero: true });
+    const exp = expiry(body.expiresAt);
+    const move = opRef(tid, body);
+    // Номер операции — и номер продукта: повтор запроса не заведёт второй.
+    const ref = itemsCol(tid).doc(move.id);
+    const res = await db().runTransaction(async (tx) => {
+      const was = await tx.get(ref);
+      if (was.exists) return { already: true };
+      const item = { ...f, unit: body.unit, quantity: qty, active: true, updatedAt: ts(), isMarked: false, costPrice: price, recipe: [], recipeOutput: 0 };
+      tx.set(ref, item);
+      if (qty > 0) {
+        tx.set(move, moveDoc(uid, ref.id, item, {
+          type: "receipt", delta: qty, resultingQty: qty, reason: "Новый продукт", ...(price > 0 ? { unitCost: price } : {}),
+          supplier: clip(body.supplier, 120), ...(exp ? { expiresAt: exp } : {}),
+        }));
+      }
+      return {};
+    });
+    return { ...res, itemId: ref.id };
+  }
+
+  async function edit(tid, body) {
+    const itemId = idOf(body.itemId);
+    const src = body.patch && typeof body.patch === "object" ? body.patch : {};
+    const patch = itemFields(src, { partial: true });
+    const unit = src.unit;
+    if (unit !== undefined && !UNITS.has(unit)) throw bad("Выберите единицу измерения");
+    // Смена вида единицы (кг → шт) сломала бы техкарты с этим продуктом.
+    let used = null;
+    if (unit !== undefined) {
+      const { menu, stock } = await loadAll(tid);
+      used = usageOf(itemId, menu, stock);
+    }
+    await db().runTransaction(async (tx) => {
+      const { ref, item } = await getItem(tx, tid, itemId);
+      const from = unitOf(item.unit);
+      if (unit !== undefined && unit !== from) {
+        if (familyOf(unit) !== familyOf(from)) {
+          if (Math.abs(num(item.quantity)) > EPS || used.dishes.length || used.prepared.length || isPrepared(item)) {
+            throw new HttpError(409, `«${UNIT_LABEL[from]}» нельзя перевести в «${UNIT_LABEL[unit]}»: у продукта есть остаток или он в техкартах. Заведите новый продукт с нужной единицей`);
+          }
+          patch.costPrice = 0;
+        }
+        patch.unit = unit;
+        patch.quantity = r6(convert(num(item.quantity), from, unit));
+        // Порог из формы — уже в новой единице; не прислали — пересчитываем.
+        if (patch.minQuantity === undefined) patch.minQuantity = r6(convert(num(item.minQuantity), from, unit));
+        if (num(item.recipeOutput) > 0) patch.recipeOutput = r6(convert(num(item.recipeOutput), from, unit));
+        if (item.zones && typeof item.zones === "object") {
+          patch.zones = Object.fromEntries(Object.entries(item.zones).map(([k, v]) => [k, r6(convert(num(v), from, unit))]));
+        }
+      }
+      if (Object.keys(patch).length) tx.update(ref, { ...patch, updatedAt: ts() });
+    });
+    return { itemId };
+  }
+
+  /** Количество из формы в единице склада: «500 г» продукта, который в кг. */
+  function inStockUnit(body, item) {
+    const q = quantity(body.qty);
+    const unit = unitOf(item.unit);
+    if (!body.unit || body.unit === unit) return r6(q);
+    if (!UNITS.has(body.unit) || familyOf(body.unit) !== familyOf(unit)) throw bad(`Количество укажите в «${UNIT_LABEL[unit]}»`);
+    return r6(convert(q, body.unit, unit));
+  }
+
+  async function receipt(tid, uid, body) {
+    const itemId = idOf(body.itemId);
+    const exp = expiry(body.expiresAt);
+    const move = opRef(tid, body);
+    const res = await db().runTransaction(async (tx) => {
+      if ((await tx.get(move)).exists) return { already: true };
+      const { ref, item } = await getItem(tx, tid, itemId);
+      const unit = unitOf(item.unit);
+      const qty = inStockUnit(body, item);
+      const old = num(item.costPrice);
+      let price = old;
+      if (body.sum !== undefined && body.sum !== null && body.sum !== "") price = r2(money(body.sum) / convert(qty, unit, priceUnit(unit)));
+      else if (body.price !== undefined && body.price !== null && body.price !== "") price = money(body.price);
+      const cost = averageCost(item, qty, price);
+      const after = r6(num(item.quantity) + qty);
+      tx.update(ref, { quantity: after, ...(cost !== old ? { costPrice: cost } : {}), updatedAt: ts() });
+      tx.set(move, moveDoc(uid, itemId, item, {
+        type: "receipt", delta: qty, resultingQty: after, reason: clip(body.reason, 300), supplier: clip(body.supplier, 120),
+        ...(price > 0 ? { unitCost: price } : {}), prevCost: old, ...(exp ? { expiresAt: exp } : {}),
+      }));
+      return { quantity: after, costPrice: cost };
+    });
+    return { ...res, itemId, stop: res.already ? { on: [], off: [] } : await stopAfter(tid, [itemId]) };
+  }
+
+  async function writeoff(tid, uid, body) {
+    const itemId = idOf(body.itemId);
+    const reason = clip(body.reason, 300);
+    if (!reason) throw bad("Укажите причину списания");
+    const move = opRef(tid, body);
+    const res = await db().runTransaction(async (tx) => {
+      if ((await tx.get(move)).exists) return { already: true };
+      const { ref, item } = await getItem(tx, tid, itemId);
+      const qty = inStockUnit(body, item);
+      const have = num(item.quantity);
+      if (qty > Math.max(0, have) + EPS && body.force !== true) {
+        throw new HttpError(409, `На складе ${qtyText(have, unitOf(item.unit))}, а списываете ${qtyText(qty, unitOf(item.unit))} — остаток уйдёт в минус`);
+      }
+      const after = r6(have - qty);
+      tx.update(ref, { quantity: after, updatedAt: ts() });
+      tx.set(move, moveDoc(uid, itemId, item, { type: "writeoff", delta: -qty, resultingQty: after, reason }));
+      return { quantity: after };
+    });
+    return { ...res, itemId, stop: res.already ? { on: [], off: [] } : await stopAfter(tid, [itemId]) };
+  }
+
+  async function count(tid, uid, body) {
+    const src = Array.isArray(body.lines) ? body.lines : [];
+    if (!src.length) throw bad("Нет ни одной посчитанной позиции");
+    if (src.length > MAX_LINES) throw bad(`За один раз — до ${MAX_LINES} позиций`);
+    const single = body.single === true;
+    const reason = clip(body.reason, 300) || (single ? "" : "Инвентаризация");
+    const seen = new Set();
+    const lines = src.map((l) => {
+      const itemId = idOf(l && l.itemId);
+      if (seen.has(itemId)) throw bad("Одна позиция указана дважды");
+      seen.add(itemId);
+      const was = l.was === undefined || l.was === null ? null : numberOf(l.was);
+      return { itemId, qty: quantity(l.qty, { zero: true }), was };
+    });
+    let changed = 0;
+    let missing = 0;
+    let already = 0;
+    const totals = { plus: 0, minus: 0 };
+    for (let i = 0; i < lines.length; i += TX_LINES) {
+      const part = lines.slice(i, i + TX_LINES);
+      const r = await db().runTransaction(async (tx) => {
+        const rows = [];
+        const sum = { changed: 0, missing: 0, already: 0, plus: 0, minus: 0 };
+        for (let j = 0; j < part.length; j++) {
+          const move = opRef(tid, body, `_${i + j}`);
+          if ((await tx.get(move)).exists) { sum.already++; continue; }
+          rows.push({ line: part[j], move, snap: await tx.get(itemsCol(tid).doc(part[j].itemId)) });
+        }
+        for (const { line, move, snap } of rows) {
+          if (!snap.exists) { sum.missing++; continue; }
+          const item = snap.data() || {};
+          const have = num(item.quantity);
+          const delta = r6(line.qty - (line.was === null ? have : line.was));
+          if (Math.abs(delta) < EPS) continue;
+          const after = r6(have + delta);
+          tx.update(itemsCol(tid).doc(line.itemId), { quantity: after, updatedAt: ts() });
+          tx.set(move, moveDoc(uid, line.itemId, item, { type: single ? "correction" : "count", delta, resultingQty: after, reason }));
+          const unit = unitOf(item.unit);
+          const cost = convert(Math.abs(delta), unit, priceUnit(unit)) * num(item.costPrice);
+          if (delta > 0) sum.plus += cost; else sum.minus += cost;
+          sum.changed++;
+        }
+        return sum;
+      });
+      changed += r.changed;
+      missing += r.missing;
+      already += r.already;
+      totals.plus += r.plus;
+      totals.minus += r.minus;
+    }
+    return {
+      changed, missing, already, same: lines.length - changed - missing - already, plus: r2(totals.plus), minus: r2(totals.minus),
+      stop: changed ? await stopAfter(tid, lines.map((l) => l.itemId)) : { on: [], off: [] },
+    };
+  }
+
+  /** Приход, который правят: свой, не отменённый. */
+  async function receiptOf(tx, tid, moveId, itemId = "") {
+    const ref = movesCol(tid).doc(idOf(moveId, "Приход"));
+    const snap = await tx.get(ref);
+    const m = snap.exists ? snap.data() || {} : null;
+    if (!m || (itemId && m.itemId !== itemId)) throw new HttpError(404, "Приход не найден");
+    if (!publicMove(moveId, m).canFix) throw new HttpError(409, "Эту строку истории исправить нельзя");
+    return { ref, m };
+  }
+
+  async function price(tid, uid, body) {
+    const itemId = idOf(body.itemId);
+    const value = money(body.price);
+    const res = await db().runTransaction(async (tx) => {
+      const { ref, item } = await getItem(tx, tid, itemId);
+      const fix = body.moveId ? await receiptOf(tx, tid, body.moveId, itemId) : null;
+      if (fix && !(value > 0)) throw bad("Цена прихода — больше нуля");
+      tx.update(ref, { costPrice: value, updatedAt: ts() });
+      if (fix) tx.update(fix.ref, { unitCost: value });
+      return { from: num(item.costPrice), name: String(item.name || ""), unit: unitOf(item.unit), lotFrom: fix ? num(fix.m.unitCost) : null };
+    });
+    if (res.from !== value || res.lotFrom !== null) {
+      await audit(tid, uid, "stock_price_changed", {
+        itemId, item: res.name, unit: priceUnit(res.unit), from: res.from, to: value, ...(res.lotFrom !== null ? { receipt: true, receiptFrom: res.lotFrom } : {}),
+      });
+    }
+    return { itemId, costPrice: value };
+  }
+
+  async function fixMove(tid, uid, body) {
+    const patch = {};
+    if (body.price !== undefined && body.price !== null && body.price !== "") {
+      patch.unitCost = money(body.price);
+      if (!(patch.unitCost > 0)) throw bad("Цена прихода — больше нуля");
+    }
+    if (body.supplier !== undefined) patch.supplier = clip(body.supplier, 120);
+    const exp = body.expiresAt === undefined ? null : expiry(body.expiresAt);
+    if (exp !== null) patch.expiresAt = exp || FieldValue.delete();
+    if (!Object.keys(patch).length) throw bad("Нечего исправлять");
+    const res = await db().runTransaction(async (tx) => {
+      const { ref, m } = await receiptOf(tx, tid, body.moveId);
+      const item = await tx.get(itemsCol(tid).doc(String(m.itemId || "")));
+      tx.update(ref, patch);
+      const set = body.setPrice === true && patch.unitCost > 0 && item.exists;
+      if (set) tx.update(itemsCol(tid).doc(String(m.itemId)), { costPrice: patch.unitCost, updatedAt: ts() });
+      return { itemId: String(m.itemId || ""), name: String(m.itemName || ""), unit: unitOf(m.unit), from: num(m.unitCost), set };
+    });
+    if (patch.unitCost !== undefined && patch.unitCost !== res.from) {
+      await audit(tid, uid, "stock_price_changed", {
+        itemId: res.itemId, item: res.name, unit: priceUnit(res.unit), from: res.from, to: patch.unitCost, receipt: true,
+      });
+    }
+    return { itemId: res.itemId };
+  }
+
+  async function cancel(tid, uid, body) {
+    const moveId = idOf(body.moveId, "Движение");
+    const ref = movesCol(tid).doc(moveId);
+    const back = movesCol(tid).doc(`cancel_${moveId}`.slice(0, 128));
+    const res = await db().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new HttpError(404, "Движение не найдено");
+      const m = snap.data() || {};
+      if (m.cancelled === true) return { already: true, itemId: String(m.itemId || "") };
+      if (!publicMove(moveId, m).canCancel) throw new HttpError(409, "Продажи, заготовки и перемещения отсюда не отменяются");
+      const { ref: itemRef, item } = await getItem(tx, tid, String(m.itemId || ""));
+      const unit = unitOf(item.unit);
+      const delta = r6(-convert(num(m.delta), unitOf(m.unit), unit));
+      const have = num(item.quantity);
+      const after = r6(have + delta);
+      if (after < -EPS && delta < 0 && body.force !== true) {
+        throw new HttpError(409, `После отмены остаток уйдёт в минус: ${qtyText(after, unit)} — часть прихода уже израсходована`);
+      }
+      // Цена закупки возвращается, если после этого прихода её не меняли.
+      let costPrice;
+      if (m.type === "receipt" && m.prevCost !== undefined && num(m.prevCost) > 0) {
+        const wasAvg = averageCost({ unit, quantity: num(m.resultingQty) - num(m.delta), costPrice: num(m.prevCost) }, num(m.delta), num(m.unitCost));
+        if (Math.abs(wasAvg - num(item.costPrice)) < 0.006) costPrice = num(m.prevCost);
+      }
+      tx.update(itemRef, { quantity: after, ...(costPrice !== undefined ? { costPrice } : {}), updatedAt: ts() });
+      tx.update(ref, { cancelled: true, cancelledAt: ts() });
+      const what = { receipt: "приход", writeoff: "списание", count: "инвентаризация" }[m.type] || "корректировка";
+      tx.set(back, moveDoc(uid, String(m.itemId), item, { type: "correction", delta, resultingQty: after, reason: `Отмена: ${what}`, cancelOf: moveId }));
+      return { itemId: String(m.itemId), name: String(item.name || ""), type: m.type, delta: num(m.delta), unit, quantity: after, costPrice: costPrice !== undefined ? costPrice : num(item.costPrice), priceKept: m.type === "receipt" && costPrice === undefined };
+    });
+    if (res.already) return res;
+    await audit(tid, uid, "stock_move_cancelled", { itemId: res.itemId, item: res.name, type: res.type, qty: Math.abs(res.delta), unit: res.unit });
+    return { ...res, stop: await stopAfter(tid, [res.itemId]) };
+  }
+
+  async function remove(tid, uid, body) {
+    const itemId = idOf(body.itemId);
+    const { menu, stock } = await loadAll(tid);
+    if (!stock[itemId]) return { itemId, already: true };
+    const use = usageOf(itemId, menu, stock);
+    const names = [...use.dishes, ...use.prepared].map((x) => x.name);
+    if (names.length) {
+      throw new HttpError(409, `«${stock[itemId].name}» есть в техкартах: ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` и ещё ${names.length - 5}` : ""}. Уберите продукт из них или выключите его — история останется`);
+    }
+    await itemsCol(tid).doc(itemId).delete();
+    await audit(tid, uid, "stock_item_deleted", { itemId, item: String(stock[itemId].name || ""), qty: num(stock[itemId].quantity), unit: unitOf(stock[itemId].unit) });
+    return { itemId };
+  }
+
+  async function handle(req, res) {
+    const decoded = await verifyAuth(req);
+    const body = await parseJsonBody(req);
+    const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw bad("Не указано заведение");
+    const action = String(body.action || "card");
+    if (action === "card") {
+      await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager"]);
+      sendJson(res, 200, await card(tid, body));
+      return;
+    }
+    await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
+    const run = {
+      create: () => create(tid, decoded.uid, body), edit: () => edit(tid, body), receipt: () => receipt(tid, decoded.uid, body),
+      writeoff: () => writeoff(tid, decoded.uid, body), count: () => count(tid, decoded.uid, body), price: () => price(tid, decoded.uid, body),
+      move: () => fixMove(tid, decoded.uid, body), cancel: () => cancel(tid, decoded.uid, body), remove: () => remove(tid, decoded.uid, body),
+      sync: async () => ({ stop: await syncStop(tid, (Array.isArray(body.itemIds) ? body.itemIds : []).filter((x) => typeof x === "string" && ID_RE.test(x)).slice(0, 1000)) }),
+    };
+    if (!Object.prototype.hasOwnProperty.call(run, action)) throw bad("Неизвестное действие");
+    const out = await run[action]();
+    try { onChange(tid); } catch (_) { /* кэш отчётов обновится сам */ }
+    sendJson(res, 200, { ok: true, ...out });
+  }
+
+  return { handle, syncStop };
+}
+
+module.exports = { createStock, stopChanges, needsOf, usageOf, averageCost, numberOf, gtinOf };

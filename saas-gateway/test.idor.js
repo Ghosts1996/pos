@@ -112,9 +112,12 @@ async function main() {
   // проходит впустую. Действия берём из кода всех модулей сервера.
   const actions = new Set();
   for (const f of fs.readdirSync(__dirname).filter((n) => n.endsWith(".js") && !n.startsWith("test") && !n.startsWith("e2e"))) {
-    for (const m of fs.readFileSync(path.join(__dirname, f), "utf8").matchAll(/action\s*===\s*"([a-zA-Z]+)"/g)) actions.add(m[1]);
+    const src = fs.readFileSync(path.join(__dirname, f), "utf8");
+    for (const m of src.matchAll(/action\s*===\s*"([a-zA-Z]+)"/g)) actions.add(m[1]);
+    // Действия, собранные в таблицу: «receipt: () => receipt(tid, …)».
+    for (const m of src.matchAll(/\b([a-zA-Z]+): (?:async )?\(\) => (?=[^\n]*\btid\b)/g)) actions.add(m[1]);
   }
-  check("действия найдены", actions.size > 40, String(actions.size));
+  check("действия найдены", actions.size > 40 && ["receipt", "writeoff", "count", "price", "cancel", "remove", "sync"].every((x) => actions.has(x)), [...actions].join(" "));
   const leaks2 = [];
   const kinds = ["yandex", "kuper"];
   for (const r of routes) {

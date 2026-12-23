@@ -3338,9 +3338,12 @@ class FirestoreService {
   /// для этого [adjustInventoryQuantity]. Исключение — смена единицы
   /// измерения: остаток пересчитывается, иначе «500 г» стали бы «500 кг».
   /// Порог «мало на складе» приходит уже пересчитанным из формы.
-  Future<void> updateInventoryItem(InventoryItem item) async {
+  /// [only] (SaaS) — какие поля меняет форма: остальное (рецепт, цена,
+  /// изменённые тем временем на другой кассе) не затирается.
+  Future<void> updateInventoryItem(InventoryItem item, {Set<String>? only}) async {
     final ref = AppScope.col('inventoryItems').doc(item.id);
     final map = item.toMap()..remove('quantity');
+    if (only != null) map.removeWhere((k, _) => k != 'updatedAt' && !only.contains(k));
     final current = await ref.get();
     final currentUnitName = current.data()?['unit'] as String?;
     if (currentUnitName != null) {
@@ -3348,9 +3351,147 @@ class FirestoreService {
       if (currentUnit != item.unit) {
         final currentQty = (current.data()?['quantity'] as num?)?.toDouble() ?? 0;
         map['quantity'] = currentUnit.convertTo(currentQty, item.unit);
+        if (kSaasMode) {
+          // Выход рецепта заготовки и остатки в цехах — в той же единице:
+          // без пересчёта «выход 10 л» стал бы «10 мл».
+          final output = (current.data()?['recipeOutput'] as num?)?.toDouble() ?? 0;
+          if (output > 0) map['recipeOutput'] = currentUnit.convertTo(output, item.unit);
+          final zones = current.data()?['zones'];
+          if (zones is Map && zones.isNotEmpty) {
+            map['zones'] = {
+              for (final e in zones.entries)
+                if (e.value is num) '${e.key}': currentUnit.convertTo((e.value as num).toDouble(), item.unit),
+            };
+          }
+        }
       }
     }
     await ref.update(map);
+  }
+
+  /// Исправить цену закупки продукта (SaaS), ₽ за кг/л/шт: остаток не
+  /// меняется, себестоимость блюд пересчитывается сразу. [receipt] — ошибка
+  /// была в этом приходе: правим и его, прибыль считается по партиям.
+  /// Без связи запись уходит в очередь.
+  Future<void> setInventoryCost(
+    InventoryItem item,
+    double price, {
+    InventoryMovement? receipt,
+    bool setCurrent = true,
+    required String employeeName,
+  }) async {
+    final v = double.parse(price.toStringAsFixed(2));
+    final batch = _db.batch();
+    if (setCurrent) {
+      batch.update(AppScope.col('inventoryItems').doc(item.id),
+          {'costPrice': v, 'updatedAt': Timestamp.fromDate(DateTime.now())});
+    }
+    final lot = receipt != null && receipt.canFixPrice && v > 0 ? receipt : null;
+    if (lot != null) batch.update(AppScope.col('inventoryMovements').doc(lot.id), {'unitCost': v});
+    if (!setCurrent && lot == null) return;
+    final done = batch.commit();
+    if (NetStatus.online.value) {
+      await done.timeout(const Duration(seconds: 12), onTimeout: () {});
+    } else {
+      unawaited(done.catchError((Object _) {}));
+    }
+    unawaited(AuditLogService.instance.log(
+      action: 'stock_price_changed',
+      employeeName: employeeName,
+      details: {
+        'itemId': item.id,
+        'item': item.name,
+        'unit': item.unit.priceUnit.name,
+        'from': setCurrent ? item.costPrice : lot!.unitCost,
+        'to': v,
+        if (lot != null) 'receipt': true,
+        if (lot != null) 'receiptFrom': lot.unitCost,
+      },
+    ));
+  }
+
+  /// Последний приход продукта с ценой — чтобы исправить ошибку и в нём.
+  Future<InventoryMovement?> lastPricedReceipt(String itemId) async {
+    try {
+      final snap = await AppScope.col('inventoryMovements')
+          .where('itemId', isEqualTo: itemId)
+          .where('type', isEqualTo: 'receipt')
+          .orderBy('createdAt', descending: true)
+          .limit(20)
+          .get()
+          .timeout(const Duration(seconds: 6));
+      return snap.docs.map(InventoryMovement.fromDoc).where((m) => m.canFixPrice && m.unitCost > 0).firstOrNull;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Отменить приход, списание или корректировку (SaaS): остаток меняется
+  /// обратно, в журнале — обе строки с пометкой. Два устройства не отменят
+  /// дважды: проверка и запись — одной транзакцией, поэтому нужна связь.
+  /// Цена закупки возвращается, если после этого прихода её не меняли;
+  /// priceKept — осталась как есть, её стоит проверить.
+  Future<({double after, bool priceKept})> cancelInventoryMovement(InventoryMovement m, {required String employeeName}) async {
+    if (!NetStatus.online.value) throw StateError('Нет связи — отменить можно, когда касса снова на связи');
+    final itemRef = AppScope.col('inventoryItems').doc(m.itemId);
+    final moveRef = AppScope.col('inventoryMovements').doc(m.id);
+    final backRef = AppScope.col('inventoryMovements').doc('cancel_${m.id}');
+    var after = 0.0;
+    var kept = false;
+    var unit = m.unit;
+    await _db.runTransaction((tx) async {
+      final moveSnap = await tx.get(moveRef);
+      final itemSnap = await tx.get(itemRef);
+      if (!moveSnap.exists || !itemSnap.exists) throw StateError('Продукт или эта запись уже удалены');
+      final move = InventoryMovement.fromDoc(moveSnap);
+      if (!move.canCancel) throw StateError('Эта запись уже отменена');
+      final item = InventoryItem.fromDoc(itemSnap);
+      unit = item.unit;
+      final delta = -move.unit.convertTo(move.delta, item.unit);
+      after = item.quantity + delta;
+      final prev = (moveSnap.data()?['prevCost'] as num?)?.toDouble() ?? 0;
+      double? cost;
+      if (move.type == 'receipt') {
+        if (prev > 0) {
+          final wasAvg = averagedCost(
+              have: move.resultingQty - move.delta, oldCost: prev, output: move.delta, batchCost: move.unitCost);
+          if (move.unitCost > 0 && (wasAvg - item.costPrice).abs() < 0.006) cost = prev;
+        }
+        kept = cost == null;
+      }
+      final now = Timestamp.fromDate(DateTime.now());
+      tx.update(itemRef, {'quantity': after, 'updatedAt': now, if (cost != null) 'costPrice': cost});
+      tx.update(moveRef, {'cancelled': true, 'cancelledAt': now});
+      tx.set(
+          backRef,
+          InventoryMovement(
+            id: backRef.id,
+            itemId: item.id,
+            itemName: item.name,
+            unit: item.unit,
+            type: 'correction',
+            delta: delta,
+            resultingQty: after,
+            reason: switch (move.type) {
+              'receipt' => 'Отмена: приход',
+              'writeoff' => 'Отмена: списание',
+              'count' => 'Отмена: инвентаризация',
+              _ => 'Отмена: корректировка',
+            },
+            employeeName: employeeName,
+            createdAt: DateTime.now(),
+          ).toMap()
+            ..['cancelOf'] = m.id);
+    });
+    unawaited(AuditLogService.instance.log(
+      action: 'stock_move_cancelled',
+      employeeName: employeeName,
+      details: {'itemId': m.itemId, 'item': m.itemName, 'type': m.type, 'qty': m.delta.abs(), 'unit': m.unit.name},
+    ));
+    try {
+      await syncStopList(m.itemId, after, unit);
+    } catch (_) {}
+    return (after: after, priceKept: kept);
   }
 
   /// Включить/выключить отслеживание позиции — на усмотрение админа.
@@ -3398,10 +3539,27 @@ class FirestoreService {
     String reason = '',
     double? unitCost,
     DateTime? expiresAt,
+    bool averageCost = false,
   }) async {
     final itemRef = AppScope.col('inventoryItems').doc(itemId);
     final moveRef = AppScope.col('inventoryMovements').doc();
     var after = 0.0;
+    // SaaS: приход с ценой сразу меняет и цену закупки — на среднюю с тем,
+    // что уже лежит (как приход по накладной в кабинете и по фото).
+    Map<String, dynamic> newCost(Map<String, dynamic>? data) {
+      if (!kSaasMode || !averageCost || unitCost == null || unitCost <= 0 || delta <= 0) return const {};
+      final avg = averagedCost(
+          have: (data?['quantity'] as num?)?.toDouble() ?? 0,
+          oldCost: (data?['costPrice'] as num?)?.toDouble() ?? 0,
+          output: delta,
+          batchCost: unitCost);
+      return {'costPrice': double.parse(avg.toStringAsFixed(2))};
+    }
+
+    // Цена до прихода — чтобы вернуть её, если приход отменят.
+    Map<String, dynamic> wasCost(Map<String, dynamic>? data) => !kSaasMode || !averageCost || delta <= 0
+        ? const {}
+        : {'prevCost': (data?['costPrice'] as num?)?.toDouble() ?? 0};
     // SaaS: цена прихода в строке журнала — партия для учёта по FIFO;
     // срок годности партии — «ГГГГ-ММ-ДД» (lib/utils/stock_expiry.dart).
     final costField = <String, dynamic>{
@@ -3413,14 +3571,20 @@ class FirestoreService {
       // Без связи: атомарное приращение (сервер сложит сам), остаток для
       // журнала — по памяти устройства.
       var have = 0.0;
+      Map<String, dynamic>? data;
       try {
         final cached =
             await itemRef.get(const GetOptions(source: Source.cache)).catchError((Object _) => itemRef.get());
-        have = (cached.data()?['quantity'] as num?)?.toDouble() ?? 0;
+        data = cached.data();
+        have = (data?['quantity'] as num?)?.toDouble() ?? 0;
       } catch (_) {}
       after = have + delta;
       final batch = _db.batch()
-        ..update(itemRef, {'quantity': FieldValue.increment(delta), 'updatedAt': Timestamp.fromDate(DateTime.now())})
+        ..update(itemRef, {
+          'quantity': FieldValue.increment(delta),
+          'updatedAt': Timestamp.fromDate(DateTime.now()),
+          ...newCost(data),
+        })
         ..set(
             moveRef,
             InventoryMovement(
@@ -3435,14 +3599,15 @@ class FirestoreService {
               employeeName: employeeName,
               createdAt: DateTime.now(),
             ).toMap()
-              ..addAll(costField));
+              ..addAll(costField)
+              ..addAll(wasCost(data)));
       unawaited(batch.commit().catchError((Object _) {}));
     }
 
     if (!NetStatus.online.value) return offlineBatch();
     try {
-      await _oneTx(
-          itemRef, moveRef, itemId, itemName, unit, delta, type, employeeName, reason, costField, (v) => after = v);
+      await _oneTx(itemRef, moveRef, itemId, itemName, unit, delta, type, employeeName, reason, costField,
+          (v) => after = v, newCost, wasCost);
     } on FirebaseException catch (e) {
       // Связь пропала посреди транзакции (SaaS) — записать приращением.
       if (!kSaasMode || e.code != 'unavailable') rethrow;
@@ -3468,6 +3633,8 @@ class FirestoreService {
     String reason,
     Map<String, dynamic> costField,
     void Function(double) done,
+    Map<String, dynamic> Function(Map<String, dynamic>?) newCost,
+    Map<String, dynamic> Function(Map<String, dynamic>?) wasCost,
   ) async {
     var after = 0.0;
     await _db.runTransaction((tx) async {
@@ -3478,6 +3645,7 @@ class FirestoreService {
       tx.update(itemRef, {
         'quantity': result,
         'updatedAt': Timestamp.fromDate(DateTime.now()),
+        ...newCost(snap.data()),
       });
       tx.set(
         moveRef,
@@ -3493,7 +3661,8 @@ class FirestoreService {
           employeeName: employeeName,
           createdAt: DateTime.now(),
         ).toMap()
-          ..addAll(costField),
+          ..addAll(costField)
+          ..addAll(wasCost(snap.data())),
       );
     });
     done(after);
@@ -3660,7 +3829,8 @@ class FirestoreService {
         final m = d.data();
         final delta = ((m['delta'] as num?) ?? 0).toDouble();
         final at = (m['createdAt'] as Timestamp?)?.toDate();
-        if (delta <= 0 || at == null) continue;
+        // Отменённый приход в срок годности не считаем (и его отмену — тоже).
+        if (delta <= 0 || at == null || m['cancelled'] == true || m['cancelOf'] != null) continue;
         moves.add(
             ExpiryMove(itemId: m['itemId'] as String, delta: delta, createdAt: at, expires: parseYmd(m['expiresAt'])));
       }
@@ -3789,6 +3959,35 @@ class FirestoreService {
         // Без заготовок — по прямым продуктам блюда, как раньше.
       }
     }
+    // SaaS: пришёл один продукт, а другого всё ещё нет — блюдо остаётся в
+    // стоп-листе. Остатки остальных продуктов читаем, только когда нужно.
+    Map<String, InventoryItem>? rest;
+    Future<String?> stillShort(MenuItem item) async {
+      if (!kSaasMode) return null;
+      try {
+        rest ??= {for (final d in (await AppScope.col('inventoryItems').get()).docs) d.id: InventoryItem.fromDoc(d)};
+      } catch (_) {
+        return null;
+      }
+      final all = rest!;
+      final needs = <String, double>{};
+      for (final c in item.perPortion) {
+        final it = all[c.inventoryItemId];
+        if (it == null) continue;
+        final qty = c.weightUnit.convertTo(c.weight, it.unit);
+        if (it.expandsOnSale) {
+          flattenStock(it.id, qty, all).forEach((id, q) => needs[id] = (needs[id] ?? 0) + q);
+        } else {
+          needs[it.id] = (needs[it.id] ?? 0) + qty;
+        }
+      }
+      for (final e in needs.entries) {
+        final it = all[e.key];
+        if (it != null && !levels.containsKey(e.key) && it.quantity < e.value - 1e-6) return e.key;
+      }
+      return null;
+    }
+
     final batch = _db.batch();
     var changed = false;
     for (final doc in menu.docs) {
@@ -3830,7 +4029,9 @@ class FirestoreService {
         batch.update(doc.reference, {'autoStoppedBy': short}); // теперь не хватает другого продукта
         changed = true;
       } else if (short == null && !item.available && ours) {
-        batch.update(doc.reference, {'available': true, 'autoStoppedBy': FieldValue.delete()});
+        final other = await stillShort(item);
+        batch.update(doc.reference,
+            other == null ? {'available': true, 'autoStoppedBy': FieldValue.delete()} : {'autoStoppedBy': other});
         changed = true;
       }
     }

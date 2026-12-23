@@ -17,6 +17,7 @@ import '../../utils/money.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/recipe_math.dart';
+import '../../widgets/cost_price.dart';
 import '../../widgets/recipe_editor.dart';
 import '../../utils/parse.dart';
 
@@ -617,6 +618,24 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
                         style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                       ),
                     ),
+                  if (kSaasMode && linkedInventoryId != null)
+                    Builder(builder: (_) {
+                      final inv = _inventoryItems.where((i) => i.id == linkedInventoryId).firstOrNull;
+                      if (inv == null || inv.expandsOnSale) return const SizedBox.shrink();
+                      return Row(children: [
+                        Text('Цена закупки:', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                        Flexible(
+                          child: CostPriceButton(
+                            item: inv,
+                            onTap: () async {
+                              if (!await showCostPriceDialog(ctx, inv)) return;
+                              await _reloadInventory();
+                              if (ctx.mounted) setDialogState(() {});
+                            },
+                          ),
+                        ),
+                      ]);
+                    }),
                 ] else ...[
                   // ---- Рецепт ----
                   Builder(builder: (_) {

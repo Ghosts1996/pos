@@ -9,6 +9,8 @@ import '../../services/audit_log_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
+import '../../utils/parse.dart';
+import '../../models/inventory_models.dart';
 import '../../utils/adaptive.dart';
 import '../../services/people_directory.dart';
 import '../../widgets/ai_rich_text.dart';
@@ -275,6 +277,9 @@ class _AuditTabState extends State<_AuditTab> {
     'pin_bruteforce': 'Подбор PIN-кода: много неверных подряд',
     'cameras_changed': 'Изменён список камер',
     'permission_override': 'Действие разрешил администратор',
+    'stock_price_changed': 'Исправлена цена закупки',
+    'stock_move_cancelled': 'Отменено движение склада',
+    'stock_item_deleted': 'Удалён продукт склада',
   };
 
   static String _title(Object? action) {
@@ -313,6 +318,17 @@ class _AuditTabState extends State<_AuditTab> {
           return range(parts.first, parts.length > 1 ? parts[1] : null);
         }
         return '\n${who.isEmpty ? '' : '$who: '}${fix(details['before'])} → ${fix(details['after'])}';
+      case 'stock_price_changed':
+        final per = InventoryUnitX.fromName('${details['unit'] ?? ''}').priceUnit.label;
+        String rubles(Object? v) => v is num && v > 0 ? '${numText(v)} ₽' : 'не было';
+        return '\n${details['item'] ?? ''}: ${rubles(details['from'])} → ${rubles(details['to'])} за $per'
+            '${details['receipt'] == true ? ', и в приходе' : ''}';
+      case 'stock_move_cancelled':
+      case 'stock_item_deleted':
+        final u = InventoryUnitX.fromName('${details['unit'] ?? ''}');
+        final what = switch (details['type']) { 'receipt' => 'приход ', 'writeoff' => 'списание ', _ => '' };
+        final q = details['qty'];
+        return '\n${details['item'] ?? ''}${q is num ? ': $what${u.formatWithLabel(q.toDouble())}' : ''}';
       case 'pay_terms_changed':
         return '\n${who.isEmpty ? '' : '$who: '}${details['change'] ?? ''}';
       default:

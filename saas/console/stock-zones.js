@@ -11,7 +11,7 @@ export const STOCK_ZONES = [
   { id: 'main', label: 'Основной склад' },
   { id: 'bar', label: 'Бар' },
   { id: 'kitchen', label: 'Кухня' },
-  { id: 'hookah', label: 'Кальянная' },
+  { id: 'hookah', label: 'Лаунж-зона' },
 ];
 export const WORKSHOP_ZONES = ['bar', 'kitchen', 'hookah'];
 

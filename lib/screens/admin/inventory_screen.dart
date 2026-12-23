@@ -453,7 +453,10 @@ class _ItemTile extends StatelessWidget {
         [
           if (item.expandsOnSale) 'заготовка под заказ — списываются продукты рецепта' else if (item.isPrepared) 'заготовка',
           if (item.minQuantity > 0) 'мин. ${item.unit.formatWithLabel(item.minQuantity)}',
-          if (item.costPrice > 0) '${item.costPrice.toStringAsFixed(0)} ₽/${item.unit.priceUnit.label}',
+          if (item.costPrice > 0)
+            '${kSaasMode ? numText(item.costPrice) : item.costPrice.toStringAsFixed(0)} ₽/${item.unit.priceUnit.label}'
+          else if (kSaasMode && !item.isPrepared && !dimmed)
+            'нет цены закупки',
           if (dimmed) 'отключена',
         ].join(' · '),
       ),

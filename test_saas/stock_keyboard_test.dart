@@ -189,6 +189,8 @@ void main() {
           // Заготовка: рецепт, выбор продукта (поиск), новый продукт, «Приготовить».
           await open(sauceId);
           step = "find.text('Приготовить').first";
+          await t.ensureVisible(find.text('Приготовить').first);
+          await settle(t);
           await t.tap(find.text('Приготовить').first);
           await settle(t);
           keyboard(true);
@@ -197,6 +199,8 @@ void main() {
           await closeDialog();
 
           step = "find.text('Рецепт').first";
+          await t.ensureVisible(find.text('Рецепт').first);
+          await settle(t);
           await t.tap(find.text('Рецепт').first);
           await settle(t);
           step = 'find.byType(TextField).first';

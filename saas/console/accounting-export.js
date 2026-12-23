@@ -112,8 +112,8 @@ export function buildAccountingSheets(data, { tz = 'Europe/Moscow', excludeTobac
   ret.push(['Итого', '', r2(sumRefunds), '', '']);
 
   const rec = [['Дата', 'Позиция', 'Количество', 'Ед.', 'Основание (накладная)']];
-  for (const m of (data.movements || []).filter((x) => x && x.type === 'receipt')) {
-    rec.push([fmtDateTime(m.createdAt, tz), String(m.itemName || ''), num(m.delta), String(m.unit || ''), String(m.reason || '')]);
+  for (const m of (data.movements || []).filter((x) => x && x.type === 'receipt' && x.cancelled !== true)) {
+    rec.push([fmtDateTime(m.createdAt, tz), String(m.itemName || ''), num(m.delta), SHOW_UNIT[m.unit] || String(m.unit || ''), String(m.reason || '')]);
   }
 
   const sh = [['Сотрудник', 'Начало', 'Конец', 'Часов', 'Отмечено без интернета']];
@@ -311,17 +311,20 @@ function zipStore(files) {
  *  inventoryMovements; items — позиции склада (для остатков). Цена закупки
  *  (unitCost) — за кг / л / шт, количество в журнале — в г / мл / шт. */
 export const MOVE_LABEL = {
-  receipt: 'Приход', writeoff: 'Списание', production: 'Производство', count: 'Инвентаризация',
+  receipt: 'Приход', writeoff: 'Списание', production: 'Производство', count: 'Инвентаризация', correction: 'Корректировка',
   refund: 'Возврат в склад', transfer: 'Перемещение', processing: 'Разделка', sale: 'Продажа',
 };
-const BASE_UNIT = { g: 'кг', ml: 'л', pcs: 'шт' };
-const SHOW_UNIT = { g: 'г', ml: 'мл', pcs: 'шт' };
+const BASE_UNIT = { g: 'кг', kg: 'кг', ml: 'л', l: 'л', pcs: 'шт' };
+const SHOW_UNIT = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
 const perBase = (unit) => (unit === 'g' || unit === 'ml' ? 1000 : 1);
 
 export function buildStockReportSheets({ movements = [], items = [] }, { tz = 'Europe/Moscow', from, to } = {}) {
   const ms = (v) => { const d = toDate(v); return d ? d.getTime() : 0; };
-  const list = movements.filter((m) => m && Number.isFinite(Number(m.delta)))
+  // Отменённая строка и её отмена вместе дают ноль: в итоги не идут, а в
+  // списке всех движений остаются с пометкой.
+  const every = movements.filter((m) => m && Number.isFinite(Number(m.delta)))
     .sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+  const list = every.filter((m) => m.cancelled !== true && !m.cancelOf);
   const rec = [['Дата', 'Позиция', 'Количество', 'Ед.', 'Цена закупки', 'За', 'Сумма, ₽', 'Поставщик', 'Основание', 'Годен до', 'Кто провёл']];
   let recSum = 0;
   for (const m of list.filter((x) => x.type === 'receipt' && Number(x.delta) > 0)) {
@@ -336,23 +339,29 @@ export function buildStockReportSheets({ movements = [], items = [] }, { tz = 'E
   rec.push(['Итого закупок, ₽', '', '', '', '', '', r2(recSum)]);
 
   const all = [['Дата', 'Операция', 'Позиция', 'Изменение', 'Ед.', 'Остаток после', 'Причина', 'Кто']];
-  for (const m of list) {
-    all.push([fmtDateTime(m.createdAt, tz), MOVE_LABEL[m.type] || String(m.type || ''), String(m.itemName || ''), num(m.delta),
+  for (const m of every) {
+    all.push([fmtDateTime(m.createdAt, tz), `${m.cancelOf ? 'Отмена' : MOVE_LABEL[m.type] || String(m.type || '')}${m.cancelled === true ? ' (отменено)' : ''}`, String(m.itemName || ''), num(m.delta),
       SHOW_UNIT[m.unit] || String(m.unit || ''), m.resultingQty === undefined ? '' : num(m.resultingQty),
       String(m.reason || ''), String(m.employeeName || '')]);
   }
 
+  // Единицу продукта могли сменить (граммы → килограммы): складываем в той,
+  // в которой он учитывается сейчас.
+  const left = new Map((items || []).map((i) => [String(i.id), i]));
   const by = new Map();
   for (const m of list) {
-    const k = String(m.itemId || m.itemName || '');
-    const x = by.get(k) || { name: String(m.itemName || ''), unit: m.unit, inc: 0, out: 0, cost: 0 };
-    const d = Number(m.delta) || 0;
+    const id = String(m.itemId || m.itemName || '');
+    const it = left.get(id);
+    const same = it && BASE_UNIT[it.unit] && BASE_UNIT[it.unit] === BASE_UNIT[m.unit];
+    const unit = same ? it.unit : m.unit;
+    const k = same || !it ? id : `${id}|${unit}`;
+    const x = by.get(k) || { name: String(m.itemName || ''), unit, inc: 0, out: 0, cost: 0 };
+    const d = (Number(m.delta) || 0) * (perBase(x.unit) / perBase(m.unit));
     if (d > 0) x.inc += d; else x.out -= d;
-    if (m.type === 'receipt' && d > 0 && Number(m.unitCost) > 0) x.cost += (d / perBase(m.unit)) * Number(m.unitCost);
+    if (m.type === 'receipt' && d > 0 && Number(m.unitCost) > 0) x.cost += (Number(m.delta) / perBase(m.unit)) * Number(m.unitCost);
     by.set(k, x);
   }
   const sum = [['Позиция', 'Ед.', 'Пришло', 'Ушло', 'Закуплено на, ₽', 'Остаток сейчас']];
-  const left = new Map((items || []).map((i) => [String(i.id), i]));
   for (const [k, x] of [...by.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'ru'))) {
     const it = left.get(k);
     sum.push([x.name, SHOW_UNIT[x.unit] || String(x.unit || ''), num(x.inc), num(x.out), x.cost ? r2(x.cost) : '', it ? num(it.quantity) : '']);

@@ -108,6 +108,24 @@ function portionCost(m, stock) {
   return { cost: sum, parts };
 }
 
+/** Из чего складывается порция: [{id, name, qty, unit, price, cost}] — заготовки
+ *  «под заказ» раскрыты до продуктов; cost null — у продукта нет цены закупки. */
+function portionLines(m, stock) {
+  const by = new Map();
+  for (const l of perPortion(m)) {
+    for (const f of expand(l.id, l.weight, l.unit, stock) || [{ id: l.id, amount: l.weight, unit: l.unit }]) {
+      const inv = stock[f.id];
+      const unit = unitOf(inv ? inv.unit : f.unit);
+      const row = by.get(f.id) || { id: f.id, name: String((inv && inv.name) || "Продукт удалён"), unit, qty: 0, price: num(inv && inv.costPrice), gone: !inv };
+      row.qty += convert(f.amount, f.unit, unit);
+      by.set(f.id, row);
+    }
+  }
+  return [...by.values()].map((r) => ({
+    ...r, qty: Math.round(r.qty * 1e6) / 1e6, cost: r.price > 0 ? round2(costOf(stock[r.id], r.qty, r.unit)) : null,
+  }));
+}
+
 /** Фудкост всех блюд: [{id, name, price, cost, pct, parts}]. */
 function menuCosts(menu, stock) {
   const out = [];
@@ -243,14 +261,14 @@ function createFoodcost(deps) {
     return { menu, stock };
   }
 
-  async function usage(tid) {
+  async function usage(tid, stock = {}) {
     const since = Timestamp.fromMillis(now() - HISTORY_DAYS * DAY);
     const snap = await tenant(tid).collection("inventoryMovements").where("createdAt", ">=", since).get();
     const used = {};
     for (const d of snap.docs) {
       const m = d.data() || {};
-      if (!["writeoff", "production", "processing"].includes(m.type) || !(num(m.delta) < 0) || !m.itemId) continue;
-      used[m.itemId] = (used[m.itemId] || 0) - num(m.delta);
+      if (!["writeoff", "production", "processing"].includes(m.type) || !(num(m.delta) < 0) || !m.itemId || !fifo.isLive(m)) continue;
+      used[m.itemId] = (used[m.itemId] || 0) - fifo.deltaIn(m, unitOf((stock[m.itemId] || m).unit));
     }
     return used;
   }
@@ -318,7 +336,7 @@ function createFoodcost(deps) {
     if (st.orderDay === day) return false;
     await stateRef(tid).set({ orderDay: day }, { merge: true });
     const { stock } = await load(tid);
-    const text = orderText(purchaseList(stock, await usage(tid), cfg), { venue, label, coverDays: cfg.coverDays });
+    const text = orderText(purchaseList(stock, await usage(tid, stock), cfg), { venue, label, coverDays: cfg.coverDays });
     if (text) await ownerAlert(tid, text);
     return !!text;
   }
@@ -378,11 +396,23 @@ function createFoodcost(deps) {
     }
     const cfg = await settingsOf(tid);
     const { menu, stock } = await load(tid);
-    const costs = menuCosts(menu, stock).map(({ parts, ...d }) => { void parts; return d; });
+    const costs = menuCosts(menu, stock).map(({ parts, ...d }, i) => { void parts; return i < 60 ? { ...d, lines: portionLines(menu[d.id], stock).slice(0, 40) } : d; });
     const withRecipe = Object.values(menu).filter((m) => perPortion(m).length).length;
-    const order = purchaseList(stock, await usage(tid), cfg);
+    // Продукты без цены закупки, из-за которых блюда не посчитать.
+    const noPrice = new Map();
+    for (const m of Object.values(menu)) {
+      if (m.archived === true) continue;
+      for (const l of portionLines(m, stock)) {
+        if (l.cost !== null || l.gone) continue;
+        const x = noPrice.get(l.id) || { id: l.id, name: l.name, unit: l.unit, dishes: 0 };
+        x.dishes++;
+        noPrice.set(l.id, x);
+      }
+    }
+    const order = purchaseList(stock, await usage(tid, stock), cfg);
     sendJson(res, 200, {
       settings: cfg, dishes: costs, withRecipe, uncosted: withRecipe - costs.length,
+      noPrice: [...noPrice.values()].sort((a, b) => b.dishes - a.dishes || a.name.localeCompare(b.name, "ru")).slice(0, 60),
       over: costs.filter((d) => d.pct >= cfg.threshold).length, order,
       orderTotal: round2(order.reduce((s, x) => s + (x.cost || 0), 0)),
     });
@@ -392,10 +422,10 @@ function createFoodcost(deps) {
   async function snapshot(tid) {
     const cfg = await settingsOf(tid);
     const { menu, stock } = await load(tid);
-    return { cfg, menu, stock, costs: menuCosts(menu, stock), order: purchaseList(stock, await usage(tid), cfg) };
+    return { cfg, menu, stock, costs: menuCosts(menu, stock), order: purchaseList(stock, await usage(tid, stock), cfg) };
   }
 
   return { handle, checkTenant, dailyOrder, runAll, settingsOf, snapshot, checkExpiry, expiringOf };
 }
 
-module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, menuCosts, costAlerts, alertText, purchaseList, orderText, expiryText, DEFAULTS };
+module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, portionLines, menuCosts, costAlerts, alertText, purchaseList, orderText, expiryText, DEFAULTS };

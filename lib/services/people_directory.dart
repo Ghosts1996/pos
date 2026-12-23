@@ -727,6 +727,10 @@ class Pd {
   static String _actorId = '';
   static String _actorName = '';
 
+  /// Кто сейчас работает за кассой — для подписи действий там, где экран
+  /// сотрудника не знает (например, цена продукта прямо в рецепте).
+  static String get actorName => _actorName;
+
   /// Кто сейчас работает в кассе — его касса подписывает действия.
   static void setActor(String id, String name) {
     _actorId = id;

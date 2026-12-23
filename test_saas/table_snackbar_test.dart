@@ -65,7 +65,7 @@ void main() {
     AppScope.enterTenant('tenantA');
     final fs = FirestoreService();
     await AppScope.col('menuCategories').doc('snk-hot').set({'name': 'Горячие блюда и закуски', 'kind': 'kitchen', 'order': 1});
-    await AppScope.col('menuCategories').doc('snk-bar').set({'name': 'Напитки у бара', 'kind': 'bar', 'order': 2});
+    await AppScope.col('menuCategories').doc('snk-bar').set({'name': 'Напитки и коктейли', 'kind': 'bar', 'order': 2});
     final items = [
       MenuItem(id: 'snk-1', categoryId: 'snk-hot', name: 'Стейк рибай из мраморной говядины с овощами гриль', price: 2890),
       MenuItem(id: 'snk-2', categoryId: 'snk-hot', name: 'Борщ', price: 390),
@@ -124,7 +124,7 @@ void main() {
 
   testWidgets('меню: добавили блюдо — плашки нет, количество на карточке растёт', (t) async {
     await show(t, MenuSelectionScreen(session: session, employeeId: emp.id, employeeName: emp.name), 1);
-    await t.tap(find.text('Напитки у бара'));
+    await t.tap(find.text('Напитки и коктейли'));
     for (var i = 0; i < 12; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
       await t.pump(const Duration(milliseconds: 60));

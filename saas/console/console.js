@@ -2125,6 +2125,25 @@ function bindEdoBox(tenantId, redraw, openDocs) {
 // ---------- Склад → «Фудкост и закупка» (saas-gateway/foodcost.js)
 const foodcostCache = new Map(); // tenantId → данные | { error } | null
 
+const FC_PRICE_UNIT = { g: 'кг', kg: 'кг', ml: 'л', l: 'л', pcs: 'шт' };
+/** Количество на порцию человеческим языком: 0,018 кг → «18 г». */
+function fcQty(l) {
+  const small = l.unit === 'kg' || l.unit === 'l';
+  const v = small && l.qty < 1 ? [l.qty * 1000, l.unit === 'kg' ? 'г' : 'мл'] : [l.qty, { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' }[l.unit] || ''];
+  return `${v[0].toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ${v[1]}`;
+}
+
+/** Пересчитать фудкост в фоне: прежние цифры видны, пока не придут новые. */
+async function reloadFoodcost(tenantId, redraw) {
+  const prev = foodcostCache.get(tenantId);
+  if (!prev || prev.error) return;
+  try {
+    const { data } = await callSaasGateway('foodcost', { tenantId, action: 'summary' });
+    foodcostCache.set(tenantId, { ...data, open: prev.open });
+    redraw();
+  } catch (_) { /* останутся прежние цифры */ }
+}
+
 function foodcostBoxHtml(tenantId, canEdit) {
   const st = foodcostCache.get(tenantId);
   const head = '<h2>Фудкост и закупка</h2>';
@@ -2138,17 +2157,22 @@ function foodcostBoxHtml(tenantId, canEdit) {
   const U = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
   return `${head}
     <div class="card">
-      <p class="small" style="margin-top:0;line-height:1.55">Себестоимость порции по техкарте и ценам последних накладных —
-        как в кассе. Блюдо подорожало и стало дороже порога — владельцу придёт сигнал в бот заведения с причиной:
-        какой продукт подорожал.</p>
+      <p class="small" style="margin-top:0;line-height:1.55">Себестоимость порции по техкарте и ценам закупки — как в кассе.
+        Нажмите на блюдо, чтобы увидеть, из чего она складывается, и исправить цену продукта. Блюдо подорожало и стало
+        дороже порога — владельцу придёт сигнал в бот заведения с причиной.</p>
       ${st.withRecipe ? '' : '<p class="small muted">Пока ни у одного блюда нет техкарты или привязки к складу — заполните их в кассе: Админ → Меню → блюдо → «Состав».</p>'}
-      ${st.uncosted > 0 ? `<p class="small muted">У ${fmtInt(st.uncosted)} блюд с техкартой не посчитать себестоимость: у продуктов нет цены закупки. Цена появится после прихода по накладной.</p>` : ''}
+      ${st.uncosted > 0 ? `<p class="small" style="margin-bottom:4px">У ${fmtInt(st.uncosted)} ${plural(st.uncosted, 'блюда', 'блюд', 'блюд')} с техкартой не посчитать себестоимость: у продуктов нет цены закупки.${(st.noPrice || []).length ? ` ${canEdit ? 'Нажмите и впишите' : 'Нужна цена'}:` : ''}</p>
+        ${(st.noPrice || []).length ? `<div class="fc-noprice">${st.noPrice.slice(0, 30).map((x) => (canEdit ? `<button type="button" data-fc-price="${esc(x.id)}">${esc(x.name)}</button>` : `<span class="chip">${esc(x.name)}</span>`)).join('')}</div>` : ''}` : ''}
       ${st.dishes.length ? `
-        <div class="small" style="margin:6px 0">Выше ${c.threshold}% от цены: <b>${fmtInt(st.over)}</b> из ${fmtInt(st.dishes.length)} блюд</div>
-        <div style="overflow-x:auto"><table class="table"><thead><tr><th>Блюдо</th><th>Цена</th><th>Себестоимость</th><th>Фудкост</th></tr></thead><tbody>
-          ${st.dishes.slice(0, 60).map((d) => `<tr><td>${esc(d.name)}</td><td style="white-space:nowrap">${fmtInt(d.price)} ₽</td>
+        <div class="small" style="margin:6px 0">Выше ${c.threshold}% от цены: <b>${fmtInt(st.over)}</b> из ${fmtInt(st.dishes.length)} ${plural(st.dishes.length, 'блюда', 'блюд', 'блюд')}</div>
+        <div style="overflow-x:auto"><table class="table fc-table"><thead><tr><th>Блюдо</th><th>Цена</th><th>Себестоимость</th><th>Фудкост</th></tr></thead><tbody>
+          ${st.dishes.slice(0, 60).map((d) => `<tr><td>${(d.lines || []).length ? `<button type="button" class="fc-toggle" data-fc-dish="${esc(d.id)}" aria-expanded="${st.open === d.id}">${esc(d.name)}</button>` : esc(d.name)}</td><td style="white-space:nowrap">${fmtInt(d.price)} ₽</td>
             <td style="white-space:nowrap">${d.cost.toLocaleString('ru-RU')} ₽</td>
-            <td style="white-space:nowrap;font-weight:600;color:${d.pct >= c.threshold ? 'var(--danger)' : 'inherit'}">${pct(d.pct)}</td></tr>`).join('')}
+            <td style="white-space:nowrap;font-weight:600;color:${d.pct >= c.threshold ? 'var(--danger)' : 'inherit'}">${pct(d.pct)}</td></tr>
+            ${st.open === d.id ? `<tr><td colspan="4"><div class="fc-lines">${d.lines.map((l) => `<div class="fc-line"><span>${esc(l.name)}</span><span class="num muted">${fcQty(l)}</span>
+              ${canEdit && !l.gone ? `<button type="button" class="stk-price" data-fc-price="${esc(l.id)}" title="Исправить цену закупки">${l.price > 0 ? `${l.price.toLocaleString('ru-RU')} ₽/${FC_PRICE_UNIT[l.unit] || 'шт'}` : 'нет цены'}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>` : `<span class="num">${l.price > 0 ? `${l.price.toLocaleString('ru-RU')} ₽/${FC_PRICE_UNIT[l.unit] || 'шт'}` : 'нет цены'}</span>`}
+              <b class="num">${l.cost === null ? '—' : `${l.cost.toLocaleString('ru-RU')} ₽`}</b></div>`).join('')}
+              <p class="small muted" style="margin:6px 0 0">На одну порцию, с отходом. Количество продуктов — в техкарте: касса → Админ → Склад → Рецепты.</p></div></td></tr>` : ''}`).join('')}
         </tbody></table></div>` : ''}
       <label class="small" style="display:flex;gap:8px;align-items:center;margin:12px 0 6px">
         <input type="checkbox" id="f-fc-alerts" style="width:auto" ${c.alerts ? 'checked' : ''} ${dis}>
@@ -2179,7 +2203,7 @@ function foodcostBoxHtml(tenantId, canEdit) {
     </div>`;
 }
 
-function bindFoodcostBox(tenantId, redraw) {
+function bindFoodcostBox(tenantId, redraw, editPrice = null) {
   const load = async (body = { action: 'summary' }) => {
     try {
       foodcostCache.set(tenantId, (await callSaasGateway('foodcost', { tenantId, ...body })).data);
@@ -2195,6 +2219,8 @@ function bindFoodcostBox(tenantId, redraw) {
   if (!foodcostCache.has(tenantId)) { foodcostCache.set(tenantId, null); load(); return; }
   if ($('f-fc-retry')) $('f-fc-retry').onclick = () => { foodcostCache.set(tenantId, null); redraw(); load(); };
   const st = foodcostCache.get(tenantId);
+  document.querySelectorAll('[data-fc-dish]').forEach((b) => { b.onclick = () => { st.open = st.open === b.dataset.fcDish ? '' : b.dataset.fcDish; redraw(); }; });
+  document.querySelectorAll('[data-fc-price]').forEach((b) => { b.onclick = () => { if (editPrice) editPrice(b.dataset.fcPrice); }; });
   if ($('f-fc-copy') && st && st.order) {
     $('f-fc-copy').onclick = () => {
       const U = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
@@ -8401,7 +8427,32 @@ function watchDashboardData(tenantId) {
   // Склад кабинета: остатки (живые) и приход по накладной УПД.
   let stockItems = null;
   let stockWatching = false;
-  let stockFilter = '';
+  // Остатки, карточка продукта и пересчёт — stock-manager.js, пишет сервер (/stock).
+  let stockMgr = null;
+  let stockMgrError = '';
+  const loadStockMgr = async () => {
+    if (stockMgr) return;
+    const { createStockManager } = await import('./stock-manager.js');
+    stockMgr = stockMgr || createStockManager({
+      esc, toast, confirm: uiConfirm, storeKey: `zalposStockCount_${tenantId}`,
+      call: async (body) => (await callSaasGateway('stock', { tenantId, ...body })).data,
+      redraw: () => { if (activeTab === 'stock') draw(); },
+      onStock: () => { if (fifoCache.get(tenantId)) fifoCache.delete(tenantId); reloadFoodcost(tenantId, () => { if (activeTab === 'stock') draw(); }); },
+      who: (m) => (m.byId ? staffNames.get(m.byId) || empName((employees || []).find((e) => e.id === m.byId)) || m.who || 'сотрудник' : whoName(m.who)),
+      zones: (x) => {
+        if (!hasZones(x)) return '';
+        const b = zoneBalances(x);
+        return STOCK_ZONES.filter((z) => (z.id === 'main' ? b.main !== 0 : b[z.id] > 0)).map((z) => `${esc(z.label.toLowerCase())} ${(Math.round(b[z.id] * 1000) / 1000).toLocaleString('ru-RU')}`).join(', ');
+      },
+    });
+  };
+  /** Приход провели здесь, в браузере: стоп-лист по новым остаткам — на сервере. */
+  const syncStopList = async (itemIds) => {
+    try {
+      const { stop } = (await callSaasGateway('stock', { tenantId, action: 'sync', itemIds: [...new Set(itemIds)].slice(0, 1000) })).data;
+      if (stop.on.length) toast(`Снова в продаже: ${stop.on.slice(0, 5).join(', ')}${stop.on.length > 5 ? ` и ещё ${stop.on.length - 5}` : ''}`);
+    } catch (_) { /* остатки уже проведены, стоп-лист поправит касса */ }
+  };
   // Перемещение между складами: выбранная позиция, откуда/куда, сколько, итог.
   let stockMove = { itemId: '', from: 'main', to: 'bar', qty: '', error: '', done: '' };
   let upd = { step: 'pick' };
@@ -10250,9 +10301,6 @@ function watchDashboardData(tenantId) {
     const stockHtml = () => {
       const canPost = role === 'owner' || role === 'admin';
       const items = (stockItems || []).filter((x) => x.active !== false);
-      const term = (stockFilter || '').trim().toLowerCase();
-      const shown = items.filter((x) => !term || String(x.name || '').toLowerCase().includes(term))
-        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
       const U = updCore;
       const lineRow = (d, di, l, li) => {
         const choice = d.choices[li];
@@ -10336,13 +10384,6 @@ function watchDashboardData(tenantId) {
           ${upd.error ? `<p class="small" style="color:var(--danger);margin-top:8px">${esc(upd.error)}</p>` : ''}
           ${canPost ? `<div id="f-edo-box">${edoBoxHtml(tenantId)}</div>` : ''}
         </div>`;
-      };
-      const zoned = items.some(hasZones);
-      const zonesCell = (x) => {
-        if (!hasZones(x)) return '<span class="muted">основной склад</span>';
-        const b = zoneBalances(x);
-        return STOCK_ZONES.filter((z) => z.id === 'main' ? b.main !== 0 : b[z.id] > 0)
-          .map((z) => `<span style="white-space:nowrap${b[z.id] < 0 ? ';color:var(--danger)' : ''}">${esc(z.label)}: ${fmtQty(b[z.id])}</span>`).join('<br>');
       };
       const moveItem = items.find((x) => x.id === stockMove.itemId);
       const moveCard = () => `
@@ -10428,34 +10469,21 @@ function watchDashboardData(tenantId) {
 
       return `
         <h2>Склад</h2>
-        ${updCard()}
+        ${stockItems && stockItems.length ? `<nav class="set-toc" aria-label="Разделы склада">${[
+          ['f-stk-box', 'Остатки'], ['f-upd-sec', 'Приход по накладной'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
+          ['f-fc-sec', 'Фудкост и закупка'], ['f-fifo-sec', 'Партии и сроки'], ['f-srep-sec', 'Отчёты'],
+          ...(tenant && tenant.chainId && canPost ? [['f-chops-sec', 'Сеть']] : []), ['f-merc-sec', 'Меркурий'],
+        ].map(([id, label]) => `<button type="button" class="set-chip" data-stk-go="${id}">${label}</button>`).join('')}</nav>` : ''}
+        <div id="f-stk-box">${stockMgrError ? `<div class="card"><p class="small" style="color:var(--danger);margin-top:0">${esc(stockMgrError)}</p><button class="btn btn-ghost" id="f-stk-retry" style="width:auto">Повторить</button></div>`
+          : stockItems === null || !stockMgr ? '<div class="card"><div class="spinner"></div></div>' : stockMgr.html(stockItems, { canEdit: canPost })}</div>
+        <div id="f-upd-sec">${updCard()}</div>
         ${items.length ? moveCard() : ''}
-        ${items.length ? procCard() : ''}
-        <div class="card">
-          <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <b>Остатки</b>
-            <input id="f-stock-filter" placeholder="Поиск по названию" value="${esc(stockFilter || '')}" style="max-width:260px">
-          </div>
-          ${stockItems === null ? '<div class="spinner"></div>' : !items.length
-            ? '<p class="small muted">На складе пока пусто. Загрузите накладную выше, перенесите склад из прежней системы («Перенос данных») или заведите продукты в кассе: Админ → Склад.</p>'
-            : `<div style="overflow-x:auto;margin-top:8px"><table class="table">
-                <thead><tr><th>Позиция</th><th>Остаток</th>${zoned ? '<th>Где лежит</th>' : ''}<th>Цена закупки</th></tr></thead>
-                <tbody>${shown.slice(0, 400).map((x) => {
-                  const low = Number(x.minQuantity) > 0 && Number(x.quantity) <= Number(x.minQuantity);
-                  return `<tr><td>${esc(x.name || '')}${x.category ? ` <span class="small muted">· ${esc(x.category)}</span>` : ''}</td>
-                    <td style="white-space:nowrap;${Number(x.quantity) < 0 || low ? 'color:var(--danger)' : ''}">${fmtQty(x.quantity)} ${STOCK_UNIT[x.unit] || ''}${low ? ' · мало' : ''}</td>
-                    ${zoned ? `<td class="small">${zonesCell(x)}</td>` : ''}
-                    <td style="white-space:nowrap">${Number(x.costPrice) > 0 ? `${Number(x.costPrice).toLocaleString('ru-RU')} ${STOCK_PRICE_UNIT[x.unit] || '₽'}` : '<span class="muted">—</span>'}</td></tr>`;
-                }).join('')}</tbody>
-              </table></div>
-              ${shown.length > 400 ? `<p class="small muted">Показаны первые 400 из ${shown.length} — уточните поиск.</p>` : ''}`}
-          <p class="small muted" style="margin-top:8px">Списание по техкартам при продаже, инвентаризация и заготовки — в кассе: Админ → Склад.</p>
-        </div>
+        ${items.length ? `<div id="f-proc-sec">${procCard()}</div>` : ''}
         <div id="f-fc-sec">${foodcostBoxHtml(tenantId, canPost)}</div>
         <div id="f-fifo-sec">${fifoBoxHtml(tenantId)}</div>
-        ${stockReportBoxHtml()}
+        <div id="f-srep-sec">${stockReportBoxHtml()}</div>
         ${tenant && tenant.chainId && (role === 'owner' || role === 'admin') ? `<div id="f-chops-sec">${chainOpsBoxHtml(tenantId, tenant.chainId, state.tenants.filter((t) => t.chainId === tenant.chainId).map((t) => ({ id: t.id, name: t.name || t.id })))}</div>` : ''}
-        ${mercuryBoxHtml(tenantId, role)}`;
+        <div id="f-merc-sec">${mercuryBoxHtml(tenantId, role)}</div>`;
     };
 
     const accountingHtml = () => (role === 'owner' || role === 'admin') ? `
@@ -10559,12 +10587,20 @@ function watchDashboardData(tenantId) {
         }, () => { stockItems = stockItems || []; if (activeTab === 'stock') draw(); }));
       }
       if (!updCore) loadUpdCore().then(() => { if (activeTab === 'stock') draw(); }).catch(() => {});
-      bindFoodcostBox(tenantId, draw);
+      if (!stockMgr && !stockMgrError) {
+        loadStockMgr().then(() => { if (activeTab === 'stock') draw(); })
+          .catch(() => { stockMgrError = 'Склад не загрузился — проверьте интернет.'; if (activeTab === 'stock') draw(); });
+      }
+      document.querySelectorAll('[data-stk-go]').forEach((b) => {
+        b.onclick = () => { const el = $(b.dataset.stkGo); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+      });
+      if ($('f-stk-retry')) $('f-stk-retry').onclick = () => { stockMgrError = ''; draw(); };
+      if (stockMgr && stockItems !== null) stockMgr.bind($('f-stk-box'));
+      bindFoodcostBox(tenantId, draw, stockMgr && (role === 'owner' || role === 'admin') ? (id) => stockMgr.open(id, 'price') : null);
       bindFifoBox(tenantId, draw);
       bindStockReport(tenantId, tenant?.name, generalSettings?.timezone || 'Europe/Moscow');
       if (tenant && tenant.chainId && (role === 'owner' || role === 'admin')) bindChainOps(tenantId, tenant.chainId, draw);
       bindMercuryBox(tenantId, role, draw);
-      if ($('f-stock-filter')) $('f-stock-filter').oninput = (e) => { stockFilter = e.target.value; draw(); };
       const keepMove = () => {
         stockMove.itemId = ($('f-move-item') || {}).value || '';
         stockMove.from = ($('f-move-from') || {}).value || 'main';
@@ -10761,6 +10797,7 @@ function watchDashboardData(tenantId) {
             });
           }
           await batch.commit();
+          syncStopList([raw.id, ...plan.outputs.map((o) => o.key).filter(Boolean)]);
           proc = { open: false, rawId: '', qty: '', rows: [PROC_ROW(), PROC_ROW()], error: '', busy: false, acts: null,
             done: `Акт проведён: ${raw.name} ${fmtQty(take)} ${STOCK_UNIT[raw.unit] || ''} → ${plan.outputs.map((o) => `${o.name} ${fmtQty(o.qty)} ${STOCK_UNIT[o.unit] || ''}`).join(', ')}. Остатки и цены обновлены — касса увидит их сразу.` };
           procLoadActs();
@@ -10799,8 +10836,9 @@ function watchDashboardData(tenantId) {
             // У фото без номера ключ свой — иначе все такие «совпадут» между собой.
             d.key = d.photo && !d.number ? `photo|${Date.now()}` : [d.supplier.inn || d.supplier.name, d.number, d.date].join('|');
             // Та же накладная уже проведена — предупреждаем (приход не задвоится).
-            const seen = await getDocs(query(tcol('inventoryMovements'), where('invoiceKey', '==', d.key), limit(1))).catch(() => null);
-            d.dup = !!(seen && seen.docs && seen.docs.length);
+            // Приход отменили в истории продукта — накладную можно провести заново.
+            const seen = await getDocs(query(tcol('inventoryMovements'), where('invoiceKey', '==', d.key), limit(300))).catch(() => null);
+            d.dup = !!(seen && seen.docs && seen.docs.some((x) => x.data().cancelled !== true));
             d.choices = d.lines.map((l) => { const m = U.matchItem(l, items); return m ? m.id : 'new'; });
             docs.push(d);
           }
@@ -10913,13 +10951,14 @@ function watchDashboardData(tenantId) {
               if (delta === null) throw new Error(`«${l.name}»: в накладной ${l.unitLabel || l.unit}, а на складе ${STOCK_UNIT[it.unit]} — выберите другую позицию или «Новая позиция»`);
               const pu = U.priceUnit(it.unit);
               const was = Math.max(0, Number(it.quantity) || 0);
+              const prevCost = Number(it.costPrice) || 0; // отмена прихода вернёт и цену
               const cost = U.averageCost(U.convertQty(was, it.unit, pu), Number(it.costPrice) || 0, U.convertQty(delta, it.unit, pu), U.costPerPriceUnit(l, it.unit));
               it.quantity = (Number(it.quantity) || 0) + delta;
               it.costPrice = cost;
               ops.push({ type: 'update', ref: doc(tcol('inventoryItems'), it.id), data: { quantity: increment(delta), costPrice: cost, updatedAt: now } });
               ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                 itemId: it.id, itemName: it.name, unit: it.unit, type: 'receipt', delta, resultingQty: it.quantity, reason, invoiceKey: d.key, createdAt: now,
-                unitCost: U.costPerPriceUnit(l, it.unit) || 0, supplier: d.supplier.name || '', ...expiry,
+                unitCost: U.costPerPriceUnit(l, it.unit) || 0, prevCost, supplier: d.supplier.name || '', ...expiry,
               } });
               added++;
             });
@@ -10930,6 +10969,9 @@ function watchDashboardData(tenantId) {
             ops.slice(i, i + 400).forEach((o) => (o.type === 'set' ? batch.set(o.ref, o.data) : batch.update(o.ref, o.data)));
             await batch.commit();
           }
+          syncStopList(ops.filter((o) => o.type === 'update').map((o) => o.ref.id));
+          if (fifoCache.get(tenantId)) fifoCache.delete(tenantId);
+          reloadFoodcost(tenantId, () => { if (activeTab === 'stock') draw(); });
           const edoIds = upd.docs.map((d) => d.edoId).filter(Boolean);
           if (edoIds.length) {
             callSaasGateway('edo', { tenantId, action: 'posted', ids: edoIds }).catch(() => {});

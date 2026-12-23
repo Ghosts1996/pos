@@ -64,6 +64,7 @@ const { createOpenApi } = require("./open-api");
 const { createWebhooks } = require("./webhooks");
 const { createReviews } = require("./reviews");
 const { createFoodcost } = require("./foodcost");
+const { createStock } = require("./stock");
 const { createStaffSchedule } = require("./staff-schedule");
 const { createWallet } = require("./wallet");
 const { createHallImport } = require("./hall-import");
@@ -12062,6 +12063,11 @@ const ledger = createLedger({ db, admin, verifyAuth, parseJsonBody, sendJson, Ht
 // Банковская выписка «1С: клиент-банк» → расчётный счёт в бухгалтерии и налогах (bank.js).
 const bank = createBank({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, onChange: (tid) => { taxes.invalidate(tid); ledger.invalidate(tid); } });
 const taxes = createTaxes({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, finance, ownerAlert: (tid, text) => telegram.ownerAlert(tid, text), onSettings: (tid) => ledger.invalidate(tid) });
+// Склад в кабинете: приход, списание, пересчёт, цена закупки, история (stock.js).
+const stockApi = createStock({
+  db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
+  onChange: (tid) => ledger.invalidate(tid),
+});
 const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole, requireTenantRole });
 // Секрет заведения для хеша PIN — кассам и владельцу/администратору (pin-pepper.js).
 const pinPepper = createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError });
@@ -12320,7 +12326,7 @@ const PAID_ROUTES = new Set([
   "/deliverySettings", "/deliverySettingsSave", "/deliveryVenuePos", "/deliveryMenuSave", "/deliveryServices", "/deliveryServicesSave",
   "/deliveryExtQuote", "/deliveryExtCall", "/deliveryExtApprove",
   "/createBuildJob", "/rolloutApps", "/dataMigrate", "/inviteTenantMember",
-  "/apiKeys", "/webhooks", "/guestReviews", "/guestWallet", "/foodcost", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiReport",
+  "/apiKeys", "/webhooks", "/guestReviews", "/guestWallet", "/foodcost", "/stock", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiReport",
   "/mercury", "/edo", "/onec", "/accountingMail", "/finance", "/taxes", "/bankStatement", "/ledger", "/connectors", "/antifraud", "/vision",
   "/advisor", "/chainOps", "/aggregatorLink", "/boardLink", "/kioskLink", "/telephonyLink", "/guestSegments", "/guestCampaign",
   "/aiProxy", "/guestMenuTranslate", "/menuImportAi", "/invoiceImportAi",
@@ -12515,6 +12521,7 @@ const ROUTES = {
   "/guestReviews": (req, res) => reviews.handle(req, res),
   "/guestWallet": (req, res) => wallet.handle(req, res),
   "/foodcost": (req, res) => foodcost.handle(req, res),
+  "/stock": (req, res) => stockApi.handle(req, res),
   "/hallImport": (req, res) => hallImport.handle(req, res),
   "/tobaccoShelf": (req, res) => tobacco.handle(req, res),
   "/barShelf": (req, res) => barShelf.handle(req, res),

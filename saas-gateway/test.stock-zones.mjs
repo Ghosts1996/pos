@@ -19,7 +19,7 @@ assert.throws(() => planTransfer(milk, 'bar', 'kitchen', 2), /«Бар» тол�
 assert.throws(() => planTransfer(milk, 'bar', 'bar', 1), /одно и то же/);
 assert.throws(() => planTransfer(milk, 'main', 'bar', 0), /больше нуля/);
 assert.throws(() => planTransfer(milk, 'main', 'garage', 1), /откуда и куда/); n++;
-assert.equal(zoneLabel('hookah'), 'Кальянная');
+assert.equal(zoneLabel('hookah'), 'Лаунж-зона');
 assert.deepEqual(STOCK_ZONES.map((z) => z.id), ['main', 'bar', 'kitchen', 'hookah']); n++;
 
 // Те же цеха, что у кассы (lib/utils/stock_zones.dart), и касса не пишет zones обычным сохранением.
