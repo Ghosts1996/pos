@@ -19,7 +19,7 @@ import {
   collection, query, where, orderBy, limit, Timestamp, deleteField, writeBatch, increment,
 } from './zal-db.js';
 import { savingsEstimate } from './savings.js';
-import { buildAccountingSheets, buildXlsx, unfiscalized } from './accounting-export.js';
+import { buildAccountingSheets, buildStockReportSheets, buildXlsx, unfiscalized } from './accounting-export.js';
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
@@ -10451,6 +10451,7 @@ function watchDashboardData(tenantId) {
         </div>
         <div id="f-fc-sec">${foodcostBoxHtml(tenantId, canPost)}</div>
         <div id="f-fifo-sec">${fifoBoxHtml(tenantId)}</div>
+        ${stockReportBoxHtml()}
         ${tenant && tenant.chainId && (role === 'owner' || role === 'admin') ? `<div id="f-chops-sec">${chainOpsBoxHtml(tenantId, tenant.chainId, state.tenants.filter((t) => t.chainId === tenant.chainId).map((t) => ({ id: t.id, name: t.name || t.id })))}</div>` : ''}
         ${mercuryBoxHtml(tenantId, role)}`;
     };
@@ -10558,6 +10559,7 @@ function watchDashboardData(tenantId) {
       if (!updCore) loadUpdCore().then(() => { if (activeTab === 'stock') draw(); }).catch(() => {});
       bindFoodcostBox(tenantId, draw);
       bindFifoBox(tenantId, draw);
+      bindStockReport(tenantId, tenant?.name, generalSettings?.timezone || 'Europe/Moscow');
       if (tenant && tenant.chainId && (role === 'owner' || role === 'admin')) bindChainOps(tenantId, tenant.chainId, draw);
       bindMercuryBox(tenantId, role, draw);
       if ($('f-stock-filter')) $('f-stock-filter').oninput = (e) => { stockFilter = e.target.value; draw(); };
@@ -14084,6 +14086,65 @@ function bindAccMail(tenantId, redraw) {
       finally { const b = $('f-accmail-send'); if (b) { b.disabled = false; b.textContent = 'Отправить сейчас'; } }
     };
   }
+}
+
+// «Склад» → «Отчёты по складу»: поступления, итоги по позициям, все движения
+// и остатки за выбранные даты — одним файлом Excel.
+let stockRepRange = null;
+function stockReportBoxHtml() {
+  const today = new Date();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const r = stockRepRange || { from: iso(new Date(today.getFullYear(), today.getMonth(), 1)), to: iso(today) };
+  return `<div class="card" id="f-srep-sec"><b>Отчёты по складу</b>
+    <p class="small muted" style="margin:4px 0 10px">Поступления по накладным с ценами и поставщиками, итоги по каждой позиции, все движения и остатки — в Excel.</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <label class="small">С <input type="date" id="f-srep-from" value="${esc(r.from)}"></label>
+      <label class="small">По <input type="date" id="f-srep-to" value="${esc(r.to)}"></label>
+      <button class="btn btn-primary" id="f-srep-go" style="width:auto">Скачать отчёт (Excel)</button>
+    </div>
+    <p class="small muted" id="f-srep-status" aria-live="polite" style="margin-top:8px"></p>
+  </div>`;
+}
+
+function bindStockReport(tenantId, venueName, tz) {
+  const btn = $('f-srep-go');
+  if (!btn) return;
+  const status = $('f-srep-status');
+  btn.onclick = async () => {
+    const f = ($('f-srep-from') || {}).value;
+    const t = ($('f-srep-to') || {}).value;
+    stockRepRange = { from: f, to: t };
+    if (!f || !t || f > t) { status.className = 'small error'; status.textContent = 'Выберите даты: «с» не позже «по».'; return; }
+    const from = new Date(`${f}T00:00:00`);
+    const to = new Date(`${t}T00:00:00`); to.setDate(to.getDate() + 1);
+    if ((to - from) / 864e5 > 370) { status.className = 'small error'; status.textContent = 'Не больше года за раз.'; return; }
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+    status.className = 'small muted'; status.textContent = 'Собираю отчёт…';
+    try {
+      const tcol = (name) => collection(state.db, 'tenants', tenantId, name);
+      const [moves, itemsSnap] = await Promise.all([
+        getDocs(query(tcol('inventoryMovements'), where('createdAt', '>=', Timestamp.fromDate(from)))),
+        getDocs(tcol('inventoryItems')),
+      ]);
+      const ms = (v) => (v && typeof v.toDate === 'function' ? v.toDate().getTime() : 0);
+      const movements = moves.docs.map((d) => d.data()).filter((m) => ms(m.createdAt) < to.getTime());
+      const items = itemsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const sheets = buildStockReportSheets({ movements, items }, { tz, from, to });
+      const blob = new Blob([buildXlsx(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${String(venueName || 'Заведение').replace(/[\\/:*?"<>|]/g, ' ').trim()} — склад ${f} — ${t}.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      const recN = movements.filter((m) => m.type === 'receipt' && Number(m.delta) > 0).length;
+      status.className = 'small'; status.textContent = `Готово: поступлений ${recN}, движений ${movements.length}. Файл — в папке «Загрузки».`;
+    } catch (e) {
+      status.className = 'small error'; status.textContent = `Не удалось собрать отчёт: ${e.message || e}`;
+    } finally {
+      btn.disabled = false; btn.removeAttribute('aria-busy');
+    }
+  };
 }
 
 async function exportForAccountant(tenantId, venueName, tz) {

@@ -83,4 +83,40 @@ void main() {
       printEncoding = old;
     }
   });
+
+  test('чек с онлайн-кассой: реквизиты продавца, ФН/ФД/ФП и QR ФНС', () async {
+    if (!kSaasMode) return;
+    const f = ReceiptFiscal(fn: '7380440800123456', fd: '1234', fp: '987654321');
+    expect(f.qr(DateTime(2026, 12, 23, 14, 5), 750), 't=20261223T1405&s=750.00&fn=7380440800123456&i=1234&fp=987654321&n=1');
+    final old = printEncoding;
+    printEncoding = 'cp866c';
+    try {
+      final b = await buildReceiptBytes(ReceiptData(
+        venueName: 'Колибри',
+        tableName: '3',
+        employeeName: 'Анна',
+        closedAt: DateTime(2026, 12, 23, 14, 5),
+        items: [ReceiptLine('Кофе x1', right: precheckMoney(250), name: 'Кофе', qty: 1, price: 250)],
+        total: 250,
+        paymentMethod: 'карта 250₽',
+        sellerLines: const ['ООО «Колибри»', 'ИНН 1234567890', 'Место расчётов: г. Москва, ул. Ленина, 1'],
+        fiscal: f,
+      ));
+      const c = Cp866Codec();
+      expect(_contains(b, c.encode('ИНН 1234567890')), isTrue);
+      expect(_contains(b, c.encode('КАССОВЫЙ ЧЕК · ПРИХОД')), isTrue);
+      expect(_contains(b, c.encode(receiptPadRow('ФД', '1234', 32).single)), isTrue);
+      expect(_contains(b, c.encode('Не является кассовым чеком')), isFalse);
+      expect(_contains(b, f.qr(DateTime(2026, 12, 23, 14, 5), 250).codeUnits), isTrue, reason: 'QR-код чека');
+      // Без данных ФН — обычный чек с пометкой.
+      final plain = await buildReceiptBytes(ReceiptData(
+        venueName: 'Колибри', tableName: '3', employeeName: 'Анна', closedAt: DateTime(2026, 12, 23),
+        items: const [], total: 0, paymentMethod: 'Наличные',
+        fiscal: const ReceiptFiscal(fn: '', fd: '1', fp: ''),
+      ));
+      expect(_contains(plain, c.encode('Не является кассовым чеком')), isTrue);
+    } finally {
+      printEncoding = old;
+    }
+  });
 }

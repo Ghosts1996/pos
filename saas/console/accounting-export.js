@@ -304,6 +304,73 @@ function zipStore(files) {
 }
 
 /** Книга Excel из листов [{ name, rows }] → Uint8Array (.xlsx). */
+/** Отчёт по складу за период — листы Excel. movements — строки журнала
+ *  inventoryMovements; items — позиции склада (для остатков). Цена закупки
+ *  (unitCost) — за кг / л / шт, количество в журнале — в г / мл / шт. */
+export const MOVE_LABEL = {
+  receipt: 'Приход', writeoff: 'Списание', production: 'Производство', count: 'Инвентаризация',
+  refund: 'Возврат в склад', transfer: 'Перемещение', processing: 'Разделка', sale: 'Продажа',
+};
+const BASE_UNIT = { g: 'кг', ml: 'л', pcs: 'шт' };
+const SHOW_UNIT = { g: 'г', ml: 'мл', pcs: 'шт' };
+const perBase = (unit) => (unit === 'g' || unit === 'ml' ? 1000 : 1);
+
+export function buildStockReportSheets({ movements = [], items = [] }, { tz = 'Europe/Moscow', from, to } = {}) {
+  const ms = (v) => { const d = toDate(v); return d ? d.getTime() : 0; };
+  const list = movements.filter((m) => m && Number.isFinite(Number(m.delta)))
+    .sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+  const rec = [['Дата', 'Позиция', 'Количество', 'Ед.', 'Цена закупки', 'За', 'Сумма, ₽', 'Поставщик', 'Основание', 'Годен до', 'Кто провёл']];
+  let recSum = 0;
+  for (const m of list.filter((x) => x.type === 'receipt' && Number(x.delta) > 0)) {
+    const cost = Number(m.unitCost) || 0;
+    const sum = cost ? r2((Number(m.delta) / perBase(m.unit)) * cost) : '';
+    if (sum) recSum += sum;
+    rec.push([fmtDateTime(m.createdAt, tz), String(m.itemName || ''), num(m.delta), SHOW_UNIT[m.unit] || String(m.unit || ''),
+      cost ? r2(cost) : '', cost ? BASE_UNIT[m.unit] || '' : '', sum, String(m.supplier || ''), String(m.reason || ''),
+      String(m.expiresAt || ''), String(m.employeeName || '')]);
+  }
+  rec.push([]);
+  rec.push(['Итого закупок, ₽', '', '', '', '', '', r2(recSum)]);
+
+  const all = [['Дата', 'Операция', 'Позиция', 'Изменение', 'Ед.', 'Остаток после', 'Причина', 'Кто']];
+  for (const m of list) {
+    all.push([fmtDateTime(m.createdAt, tz), MOVE_LABEL[m.type] || String(m.type || ''), String(m.itemName || ''), num(m.delta),
+      SHOW_UNIT[m.unit] || String(m.unit || ''), m.resultingQty === undefined ? '' : num(m.resultingQty),
+      String(m.reason || ''), String(m.employeeName || '')]);
+  }
+
+  const by = new Map();
+  for (const m of list) {
+    const k = String(m.itemId || m.itemName || '');
+    const x = by.get(k) || { name: String(m.itemName || ''), unit: m.unit, inc: 0, out: 0, cost: 0 };
+    const d = Number(m.delta) || 0;
+    if (d > 0) x.inc += d; else x.out -= d;
+    if (m.type === 'receipt' && d > 0 && Number(m.unitCost) > 0) x.cost += (d / perBase(m.unit)) * Number(m.unitCost);
+    by.set(k, x);
+  }
+  const sum = [['Позиция', 'Ед.', 'Пришло', 'Ушло', 'Закуплено на, ₽', 'Остаток сейчас']];
+  const left = new Map((items || []).map((i) => [String(i.id), i]));
+  for (const [k, x] of [...by.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'ru'))) {
+    const it = left.get(k);
+    sum.push([x.name, SHOW_UNIT[x.unit] || String(x.unit || ''), num(x.inc), num(x.out), x.cost ? r2(x.cost) : '', it ? num(it.quantity) : '']);
+  }
+
+  const stock = [['Позиция', 'Категория', 'Остаток', 'Ед.', 'Минимум', 'Цена закупки', 'За', 'Стоимость остатка, ₽']];
+  for (const i of [...(items || [])].filter((x) => x && x.active !== false).sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'))) {
+    const cost = Number(i.costPrice) || 0;
+    stock.push([String(i.name || ''), String(i.category || ''), num(i.quantity), SHOW_UNIT[i.unit] || String(i.unit || ''), num(i.minQuantity || 0),
+      cost ? r2(cost) : '', cost ? BASE_UNIT[i.unit] || '' : '', cost ? r2(((Number(i.quantity) || 0) / perBase(i.unit)) * cost) : '']);
+  }
+  const head = from && to ? `Период: ${fmtDateTime(from, tz).slice(0, 10)} — ${fmtDateTime(new Date(+to - 1), tz).slice(0, 10)}` : '';
+  if (head) { rec.unshift([head]); all.unshift([head]); sum.unshift([head]); }
+  return [
+    { name: 'Поступления', rows: rec },
+    { name: 'Итоги по позициям', rows: sum },
+    { name: 'Все движения', rows: all },
+    { name: 'Остатки сейчас', rows: stock },
+  ];
+}
+
 export function buildXlsx(sheets) {
   const enc = new TextEncoder();
   const safeName = (s, i) => (String(s).replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || `Лист${i + 1}`);

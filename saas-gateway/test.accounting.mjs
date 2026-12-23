@@ -4,7 +4,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { buildAccountingSheets, buildXlsx, checkTotal, isFiscalCheck, applyBasis, unfiscalized } from '../saas/console/accounting-export.js';
+import { buildAccountingSheets, buildStockReportSheets, buildXlsx, checkTotal, isFiscalCheck, applyBasis, unfiscalized } from '../saas/console/accounting-export.js';
 import { readXlsx } from '../saas/console/import-core.js';
 
 let n = 0;
@@ -112,4 +112,26 @@ assert.match(fsum['Учёт'], /пробитые на кассе/); n++;
 assert.match(Object.fromEntries(by['Сводка'].slice(1))['Учёт'], /Все чеки/); n++;
 // Не пробито: s2 (300 ₽); без оплаты и учебные не считаются.
 assert.deepEqual(unfiscalized(data.sessions), { count: 1, sum: 300 }); n++;
+// Отчёт по складу: поступления с суммой (г → кг × цена за кг), итоги, остатки.
+{
+  const at = (d) => new Date(`2026-12-${d}T10:00:00Z`);
+  const rep = buildStockReportSheets({
+    movements: [
+      { itemId: 'm', itemName: 'Молоко', unit: 'ml', type: 'receipt', delta: 2000, unitCost: 90, supplier: 'ООО Ферма', reason: 'УПД 5', createdAt: at('05') },
+      { itemId: 'c', itemName: 'Сыр', unit: 'g', type: 'receipt', delta: 500, unitCost: 800, createdAt: at('06') },
+      { itemId: 'c', itemName: 'Сыр', unit: 'g', type: 'writeoff', delta: -120, reason: 'Продажа', createdAt: at('07') },
+    ],
+    items: [{ id: 'c', name: 'Сыр', unit: 'g', quantity: 380, costPrice: 800 }],
+  }, { tz: 'Europe/Moscow' });
+  const sh = Object.fromEntries(rep.map((x) => [x.name, x.rows]));
+  assert.deepEqual(Object.keys(sh), ['Поступления', 'Итоги по позициям', 'Все движения', 'Остатки сейчас']); n++;
+  assert.equal(sh['Поступления'][1][6], 180); n++; // 2 л × 90 ₽
+  assert.equal(sh['Поступления'][2][6], 400); n++; // 0,5 кг × 800 ₽
+  assert.deepEqual(sh['Поступления'].at(-1).slice(0, 7), ['Итого закупок, ₽', '', '', '', '', '', 580]); n++;
+  const cheese = sh['Итоги по позициям'].find((r) => r[0] === 'Сыр');
+  assert.deepEqual(cheese, ['Сыр', 'г', 500, 120, 400, 380]); n++;
+  assert.equal(sh['Все движения'][3][1], 'Списание'); n++;
+  assert.equal(sh['Остатки сейчас'][1][7], 304); n++; // 0,38 кг × 800
+  assert.ok(buildXlsx(rep).length > 1000); n++;
+}
 console.log(`accounting: ${n} проверок`);
