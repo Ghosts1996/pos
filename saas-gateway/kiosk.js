@@ -186,7 +186,7 @@ function createKiosk(deps) {
         return json(e.status || e.statusCode || 500, { error: e.status || e.statusCode ? e.message : "Не получилось — подойдите на кассу" });
       }
     }
-    const file = FILES[sub];
+    const file = Object.prototype.hasOwnProperty.call(FILES, sub) ? FILES[sub] : null;
     if (!file || !(req.method === "GET" || req.method === "HEAD")) { res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("не найдено"); }
     res.writeHead(200, { "Content-Type": TYPES[path.extname(file)], "Cache-Control": "no-cache", "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" });
     return res.end(req.method === "HEAD" ? undefined : fs.readFileSync(path.join(dir, file)));
