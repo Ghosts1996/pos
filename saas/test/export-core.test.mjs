@@ -29,7 +29,9 @@ const data = {
         { name: 'Сироп', min: 1, max: 3, options: [{ name: 'ваниль', price: 40.5 }, { name: 'мята', price: 40 }] },
       ], components: [{ inventoryItemId: 'coco', weight: 200, weightUnit: 'ml' }] },
     { id: 'm3', categoryId: 'c2', name: 'Вода 0,5', price: 120, inventoryItemId: 'water', weight: 1, weightUnit: 'pcs', vat: 'none', fiscalSubject: 'excise', tobacco: true },
-    { id: 'm4', categoryId: 'c5', name: 'Кабинка', price: 1000, fiscalSubject: 'service' },
+    { id: 'm4', categoryId: 'c5', name: 'Кабинка', price: 1000, fiscalSubject: 'service', hourly: true, staffBonus: 50.5 },
+    { id: 'm6', categoryId: 'c2', name: 'Кола', price: 220, fiscalSubject: 'excise', exciseKind: 'soft', fiscalName: 'Напиток газированный 0,33 л', staffBonusPct: 7.5 },
+    { id: 'm7', categoryId: 'c5', name: 'Плед', price: 500, fiscalSubject: 'deposit' },
     { id: 'm5', categoryId: 'нет такой', name: '=СУММ(A1)', price: 10, byWeight: true, imageUrl: 'https://pii.zalpos.ru/saas/branding/t/menu/items/m5.webp?v=1' },
   ],
   stock: [
@@ -82,7 +84,7 @@ test('меню: разделы, подкатегории, граммовка, Н
   const { items, errors } = rowsOf((await roundTrip())['Меню'], 'menu');
   assert.deepEqual(errors, []);
   const by = Object.fromEntries(items.map((x) => [x.name, x]));
-  assert.deepEqual(items.map((x) => x.name), ['Вода 0,5', 'Капучино 0,3', 'Борщ', 'Кабинка', '=СУММ(A1)'], 'порядок — как в меню');
+  assert.deepEqual(items.map((x) => x.name), ['Вода 0,5', 'Кола', 'Капучино 0,3', 'Борщ', 'Кабинка', 'Плед', '=СУММ(A1)'], 'порядок — как в меню');
   assert.deepEqual(by['Борщ'], {
     name: 'Борщ', price: 390.5, category: 'Супы', description: 'Свёкла; говядина\nсо сметаной', weight: 350, weightUnit: 'g',
     station: 'kitchen', available: false, vat: 'vat10', fiscalSubject: 'commodity',
@@ -95,15 +97,19 @@ test('меню: разделы, подкатегории, граммовка, Н
     { name: 'Сироп', min: 1, max: 3, options: [{ name: 'ваниль', price: 40.5 }, { name: 'мята', price: 40 }] },
   ]);
   assert.deepEqual([by['Вода 0,5'].vat, by['Вода 0,5'].fiscalSubject, by['Вода 0,5'].tobacco], ['none', 'excise', true]);
-  assert.deepEqual([by['Кабинка'].station, by['Кабинка'].fiscalSubject], ['service', 'service']);
-  assert.deepEqual([by['=СУММ(A1)'].byWeight, by['=СУММ(A1)'].imageUrl, by['=СУММ(A1)'].category], [true, data.menu[4].imageUrl, 'Без раздела']);
+  assert.deepEqual([by['Кабинка'].station, by['Кабинка'].fiscalSubject, by['Кабинка'].hourly, by['Кабинка'].bonus], ['service', 'service', true, { rub: 50.5 }]);
+  assert.deepEqual([by['Кола'].fiscalSubject, by['Кола'].exciseKind, by['Кола'].fiscalName, by['Кола'].bonus], ['excise', 'soft', 'Напиток газированный 0,33 л', { pct: 7.5 }]);
+  assert.deepEqual([by['Вода 0,5'].exciseKind, by['Плед'].fiscalSubject, by['Плед'].bonus], [undefined, 'deposit', undefined]);
+  for (const [id, label] of Object.entries(I.SUBJECT)) assert.equal(I.parseSubject(label), id, label);
+  assert.deepEqual(['5%', '0', '', '150 %', '30 руб.', 'много'].map(I.parseBonus), [{ pct: 5 }, null, null, null, { rub: 30 }, null]);
+  assert.deepEqual([by['=СУММ(A1)'].byWeight, by['=СУММ(A1)'].imageUrl, by['=СУММ(A1)'].category], [true, data.menu.find((m) => m.id === 'm5').imageUrl, 'Без раздела']);
   // План: разделы с цехом и две разные подкатегории «Кофе».
   const plan = I.planImport('menu', items, { categories: [], menu: [], stock: [] });
-  assert.equal(plan.create.length, 5);
+  assert.equal(plan.create.length, 7);
   assert.deepEqual(plan.newSubs, [{ name: 'Кофе', parent: 'Напитки' }]);
   assert.deepEqual(plan.stations, { напитки: 'bar', супы: 'kitchen', аренда: 'service' });
   const again = I.planImport('menu', items, { categories: data.categories, menu: data.menu, stock: [] });
-  assert.deepEqual([again.create.length, again.skip.length, again.newCategories, again.newSubs], [0, 5, ['Без раздела'], []], 'то же заведение — всё уже есть');
+  assert.deepEqual([again.create.length, again.skip.length, again.newCategories, again.newSubs], [0, 7, ['Без раздела'], []], 'то же заведение — всё уже есть');
 });
 
 test('склад: копейки за килограмм, штрихкод, заготовка под заказ; остаток в файле — на минуту выгрузки', async () => {
@@ -163,7 +169,7 @@ test('схема зала: столы, стены и подписи — на т�
 test('пустое заведение и выбор частей', async () => {
   const empty = { categories: [], menu: [], stock: [], cards: [], staff: [], hall: hallPlanOf({}) };
   assert.ok(exportParts(empty).every((p) => p.count === 0));
-  assert.deepEqual(exportParts(data).map((p) => [p.id, p.count]), [['menu', 5], ['stock', 5], ['recipes', 4], ['staff', 7], ['cards', 2], ['hall', 3]]);
+  assert.deepEqual(exportParts(data).map((p) => [p.id, p.count]), [['menu', 7], ['stock', 5], ['recipes', 4], ['staff', 7], ['cards', 2], ['hall', 3]]);
   assert.deepEqual(buildExportSheets(data, ['menu', 'hall'], AT).map((s) => s.name), ['Меню', 'Схема зала']);
   assert.equal(stampOf(AT), '24.12.2026 03:10');
   assert.equal(exportFileName('Кафе «У моря»: зал/терраса?', 'xlsx', AT), 'ZalPOS Кафе «У моря» зал терраса 2026-12-24.xlsx');

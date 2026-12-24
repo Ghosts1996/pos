@@ -20,6 +20,7 @@ import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
+import 'package:hookah_pos/screens/admin/menu_item_editor.dart';
 import 'package:hookah_pos/screens/employee/floor_plan_screen.dart';
 import 'package:hookah_pos/screens/employee/kitchen_screen.dart';
 import 'package:hookah_pos/screens/login_screen.dart';
@@ -105,6 +106,11 @@ void main() {
     'кухня': () => KitchenScreen(employee: emp),
     'счёт стола': () => TableDetailScreen(table: table, employee: emp, sessionId: session.id),
     'меню': () => MenuSelectionScreen(session: session, employeeId: emp.id, employeeName: emp.name),
+    'карточка блюда': () => MenuItemEditorScreen(
+          item: MenuItem(
+              id: 'term-5x', categoryId: 'term-bar', name: 'Лимонад домашний облепиха-маракуйя', price: 390, staffBonusPct: 5,
+              description: 'Облепиха, маракуйя, мёд, тимьян', fiscalName: 'Лимонад 1 л'),
+          category: MenuCategory(id: 'term-bar', name: 'Напитки', kind: 'bar')),
     'оплата': () => PaymentScreen(session: session, employeeId: emp.id, employeeName: emp.name),
   };
 

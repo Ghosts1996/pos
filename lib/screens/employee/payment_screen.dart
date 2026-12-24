@@ -1192,7 +1192,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         if (keg != null && line.qty > 0) {
           final liters = keg.portions[line.menuItemId]!;
           items.add(FiscalReceiptItem(
-            name: line.displayName.length > 128 ? line.displayName.substring(0, 128) : line.displayName,
+            name: fiscalNameOf(line, menu[line.menuItemId]),
             price: (priceOf(line) / liters * 100).roundToDouble() / 100,
             quantity: double.parse((liters * line.qty).toStringAsFixed(3)),
             vat: vatOf(line),
@@ -1209,7 +1209,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         final pool = codesByMenuItem[line.menuItemId];
         final codes = pool == null ? const <AttachedMarkingCode>[] : pool.take(line.qty).toList();
         pool?.removeRange(0, codes.length);
-        final fiscalName = line.displayName.length > 128 ? line.displayName.substring(0, 128) : line.displayName;
+        final fiscalName = fiscalNameOf(line, menu[line.menuItemId]);
         // Столько единиц позиции промаркировано отсканированными кодами —
         // на них заводим отдельные строки chek'а с markingCode.
         final markedCount = codes.length.clamp(0, line.qty);

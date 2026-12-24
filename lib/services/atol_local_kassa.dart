@@ -80,6 +80,12 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
         return 'payment';
       case FiscalPaymentObject.excise:
         return marked ? 'exciseWithMarking' : 'excise';
+      case FiscalPaymentObject.job:
+        return 'job';
+      case FiscalPaymentObject.deposit:
+        return 'deposit';
+      case FiscalPaymentObject.other:
+        return 'another';
       case FiscalPaymentObject.commodity:
       case FiscalPaymentObject.markedGood:
         return marked ? 'commodityWithMarking' : 'commodity';

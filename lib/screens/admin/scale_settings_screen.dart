@@ -134,7 +134,7 @@ class _ScaleSettingsScreenState extends State<ScaleSettingsScreen> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
                 Text(
-                  'Для товара «на вес» (в меню — переключатель «Продаётся на вес»). Касса покажет вес с весов, '
+                  'Для товара на вес (в карточке блюда — цена «За кг»). Касса покажет вес с весов, '
                   'кассир нажмёт «Добавить». Без весов вес вводят вручную. Настройка — только для этого устройства.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4),
                 ),

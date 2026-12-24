@@ -1024,15 +1024,36 @@ X.venueProfile = () => X.scr('Профиль заведения', `
 X.catItems = () => X.scr('Миксы', `${[['Классический микс', '1 200 ₽'], ['Микс на молоке', '1 500 ₽'], ['Микс на ананасе', '2 000 ₽'], ['Перезабивка', '700 ₽']].map(([n, p]) =>
   `<div style="display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--bd)"><div class="gx-ico" style="background:var(--el);color:var(--mu)">${ic('hookah', 18)}</div><b style="flex:1;font-size:14.5px">${n}</b><span class="gx-brass" style="font-weight:600">${p}</span><span class="gx-mu">${ic('pen', 17)}</span></div>`).join('')}`,
   { bottom: btn('Добавить позицию', { icon: 'plus', tap: 'add' }) });
+// Карточка блюда (касса, «Меню»): цена, склад, чек, бонус.
+const itemSec = (t) => `<div class="gx-mu" style="font-size:10.5px;font-weight:600;letter-spacing:.1em;margin:10px 2px 5px">${t.toUpperCase()}</div>`;
+const itemSeg = (list, on, o = {}) => `<div class="gx-seg2" style="width:100%;height:36px;border-radius:12px">${list.map((t, i) => `<span class="${i === on ? 'on' : ''}" style="font-size:12px;border-radius:9px"${i === o.at ? tp(o.tap) : ''}>${t}</span>`).join('')}</div>`;
+const itemRow = (l, v, o = {}) => `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;${o.last ? '' : 'border-bottom:1px solid var(--bd)'}"${tp(o.tap)}><div style="flex:1"><div class="gx-mu" style="font-size:11px">${l}</div><b style="font-size:13.5px">${v}</b></div><span class="gx-mu">${ic('chev', 16)}</span></div>`;
 X.itemForm = ({ stock = false, tobacco = false } = {}) => X.scr('Новая позиция', `
-  ${field('Название', { type: 'iname', style: 'height:48px;margin-bottom:8px' })}
-  <div style="display:flex;gap:8px;margin-bottom:8px">${field('Цена, ₽', { type: 'iprice', style: 'height:48px;flex:1' })}${field('Ставка НДС', { val: 'Без НДС', style: 'height:48px;flex:1' })}</div>
-  ${field('Состав / описание', { val: 'Чаша на грейпфруте, микс от мастера', style: 'height:48px;margin-bottom:8px' })}
-  <div class="gx-card" style="padding:10px 12px;margin-bottom:6px${stock ? ';border-color:var(--pr)' : ''}"><b style="font-size:13.5px">Склад (автосписание)</b>
-    <div style="display:flex;gap:8px;margin-top:8px">${field('Продукт', { val: stock ? '<span class="gx-show" data-mark="prod">не выбран</span><span class="gx-alt" data-mark="prod">Смесь для микса</span>' : 'не выбран', tap: stock ? 'prod' : '', style: 'height:44px;flex:1.4' })}${field('Граммовка', { type: stock ? 'gram' : '', ph: 'г', style: 'height:44px;flex:1' })}</div></div>
-  ${switchRow('Составная позиция (микс)', 'Несколько продуктов склада')}
-  ${switchRow('Миксы / никотин', 'Без фото, без скидок и бонусов, только в заведении', { tap: tobacco ? 'tob' : '', mark: tobacco ? 'tob' : '' })}`,
+  <div style="display:flex;gap:10px"><div style="width:52px;height:52px;border-radius:12px;border:1px solid var(--bd);display:grid;place-items:center" class="gx-mu">${ic('image', 20)}</div>${field('Название', { type: 'iname', style: 'height:52px;flex:1' })}</div>
+  ${tobacco || stock ? '' : `<div style="margin-top:8px">${field('Состав и описание для гостя', { val: 'Чаша на грейпфруте, от мастера', style: 'height:48px' })}</div>`}
+  ${itemSec('Цена')}${itemSeg(['За порцию', 'За кг', 'За час'], 0)}
+  <div style="margin-top:8px">${field('Цена', { type: 'iprice', val: stock ? '1 200 ₽' : '', style: 'height:48px' })}</div>
+  ${stock ? '<div class="gx-hide" data-mark="gram" style="font-size:12px;margin:5px 2px 0">Себестоимость 96 ₽ · <b style="color:var(--ok)">фудкост 8 %</b></div>' : ''}
+  ${itemSec('Списание со склада')}
+  ${stock ? `<div class="gx-show" data-mark="prod">${itemSeg(['Не списывать', 'Продукт', 'Рецепт'], 0)}
+    <div class="gx-card" style="display:flex;align-items:center;gap:8px;padding:8px 6px 8px 12px;margin-top:8px;border-color:transparent"><span class="gx-brass">${ic('spark', 16)}</span><span style="flex:1;font-size:12px;line-height:1.3">На складе есть «Смесь для микса» · остаток 2,4 кг</span>${btn('Привязать', { kind: 'text', tap: 'prod' })}</div></div>
+  <div class="gx-alt" data-mark="prod">${itemSeg(['Не списывать', 'Продукт', 'Рецепт'], 1)}<div style="height:4px"></div>${itemRow('остаток 2,4 кг · 4 800 ₽/кг', 'Смесь для микса', { last: true })}
+    ${field('Списывать за порцию, г', { type: 'gram', style: 'height:46px' })}<div class="gx-hide" data-mark="gram" style="font-size:12px;margin:5px 2px 0">Остатка хватит на 120 порций</div></div>` : itemSeg(['Не списывать', 'Продукт', 'Рецепт'], 0)}
+  ${tobacco ? `${itemSec('Ограничения')}${switchRow('Позиция 18+', 'Без скидок и бонусов, гость видит только за столом', { tap: 'tob', mark: 'tob' })}` : ''}`,
   { bottom: btn('Сохранить', { icon: 'check', tap: 'save' }) });
+X.itemMore = ({ pct = false } = {}) => X.scr('Позиция меню', `
+  ${itemSec('Чек и налоги')}<div class="gx-card" style="padding:4px 12px">
+    ${itemRow('В чеке это', pct ? 'Сладкий напиток с акцизом' : 'Блюдо, напиток или товар', { tap: 'rc' })}
+    ${itemRow('Ставка НДС', 'Как у заведения · 5 %')}
+    ${itemRow('Название в чеке', pct ? 'Напиток газированный 0,33 л' : 'Как в меню', { last: true })}</div>
+  ${itemSec('Бонус сотруднику')}<div class="gx-card" style="padding:10px 12px">
+    <div class="gx-show" data-mark="pc">${itemSeg(['Нет', 'В рублях', 'В процентах'], 0, { at: 2, tap: 'pc' })}<div class="gx-mu" style="font-size:12px;line-height:1.4;margin-top:8px">Мотивация продавать десерт или коктейль дня: сумма сама попадёт в зарплату.</div></div>
+    <div class="gx-alt" data-mark="pc">${itemSeg(['Нет', 'В рублях', 'В процентах'], 2)}<div style="height:8px"></div>${field('Процент от продажи', { type: 'bp', style: 'height:46px' })}
+      <div class="gx-hide" data-mark="ex" style="font-size:12px;line-height:1.4;margin-top:6px">С продажи за 220 ₽ — 11 ₽ тому, кто добавил в счёт</div></div></div>`,
+  { bottom: btn('Сохранить', { icon: 'check', tap: 'save' }) });
+X.receiptSheet = sheet(`<b style="display:block;font-size:18px;margin-bottom:6px">В чеке это</b>
+  ${[['Блюдо, напиток или товар', 'Всё, что готовите и подаёте', ''], ['Услуга', 'Аренда, караоке, обслуживание', ''], ['Алкоголь или пиво', 'Подакцизный товар, навынос не продаётся', ''], ['Сладкий напиток с акцизом', 'Кола, энергетик, лимонад в банке', 'soft'], ['Товар с маркой', 'Вода, соки: код марки уйдёт в чек', ''], ['Залог', 'За посуду, плед, ключ', '']].map(([t, h, k]) =>
+    `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--bd)"${tp(k)}><div style="flex:1"><b style="font-size:13.5px">${t}</b><div class="gx-mu" style="font-size:11.5px">${h}</div></div>${k ? `<span class="gx-hide gx-brass" data-mark="${k}">${ic('check', 18, 2.2)}</span>` : ''}</div>`).join('')}`);
 X.guestTobacco = () => `<div class="gx-app">${status()}<div style="padding:8px 16px 0"><b style="font-size:28px">Миксы</b>
   <div class="gx-mu" style="font-size:12px;margin:4px 0 12px">Список доступен только в заведении</div>
   ${[['Классический микс', '1 200 ₽'], ['Микс на молоке', '1 500 ₽'], ['Микс на ананасе', '2 000 ₽']].map(([n, p]) => `<div style="display:flex;justify-content:space-between;padding:12px 2px;border-bottom:1px solid var(--bd);font-size:14.5px"><span>${n}</span><b>${p}</b></div>`).join('')}
@@ -1381,8 +1402,9 @@ N.twoSlips = () => `<div class="gx-scrim"></div><div class="gx-panel gx-slips" s
   ${slip('ИП ПЕТРОВ', [['Классический микс x1', '1200']], '1200', 'Чек №1042-2 · миксы', 400)}</div>`;
 
 // Касса: весы.
-N.weighItem = () => X.scr('Позиция', `${field('Название', { val: 'Сыр «Маасдам»', style: 'height:46px;margin-bottom:8px' })}${field('Цена', { val: '<span class="gx-show" data-mark="kg">420 ₽</span><span class="gx-alt" data-mark="kg">1 200 ₽ / кг</span>', style: 'height:46px' })}
-  ${switchRow('Продаётся на вес', 'Цена — за 1 кг. Вес берётся с весов или вписывается вручную', { tap: 'kg', mark: 'kg' })}`, { bottom: btn('Сохранить', { style: 'width:100%' }) });
+N.weighItem = () => X.scr('Позиция меню', `${field('Название', { val: 'Сыр «Маасдам»', style: 'height:48px' })}${itemSec('Цена')}
+  <div class="gx-show" data-mark="kg">${itemSeg(['За порцию', 'За кг', 'За час'], 0, { at: 1, tap: 'kg' })}<div style="height:8px"></div>${field('Цена', { val: '420 ₽', style: 'height:48px' })}</div>
+  <div class="gx-alt" data-mark="kg">${itemSeg(['За порцию', 'За кг', 'За час'], 1)}<div style="height:8px"></div>${field('Цена', { val: '1 200 ₽ за кг', style: 'height:48px' })}<div class="gx-mu" style="font-size:12px;margin-top:6px">Касса спросит вес, когда позицию добавят в счёт.</div></div>`, { bottom: btn('Сохранить', { style: 'width:100%' }) });
 N.weighDialog = () => dialog('Сыр «Маасдам» · 1 200 ₽/кг', `<div style="text-align:center;padding:6px 0 4px">
   <div style="font-size:34px;font-weight:700;font-variant-numeric:tabular-nums"><span class="gx-show" data-mark="st">0,34<span class="gx-mu">…</span></span><span class="gx-alt" data-mark="st">0,350 кг</span></div>
   <div style="font-size:12.5px;margin-top:4px"><span class="gx-show" data-mark="st" style="color:#D98A5C">Груз качается — подождите</span><span class="gx-alt" data-mark="st" style="color:var(--ok)">Вес стабильный · 420 ₽</span></div></div>
@@ -2323,14 +2345,14 @@ export const SCENES = {
     frames: [
       { screen: menuEditor(), cap: 'Админ → «Меню». Новая категория — значок папки вверху справа. Откройте категорию.', acts: [{ wait: 1200 }] },
       { screen: X.catItems(), enter: 'push', cap: 'В категории нажмите «Добавить позицию».', acts: [{ wait: 400 }, { tap: 'add' }] },
-      { screen: X.itemForm(), enter: 'push', cap: 'Заполните «Название», «Цена, ₽», «Состав / описание», добавьте фото и выберите «Ставка НДС». Для блюда из нескольких продуктов включите «Составная позиция (микс)».', acts: [{ type: 'iname', text: 'Микс на грейпфруте' }, { type: 'iprice', text: '1800' }, { wait: 300 }, { tap: 'save' }] },
+      { screen: X.itemForm(), enter: 'push', cap: 'Впишите название, состав для гостя и цену, добавьте фото. Продаёте на вес или по часам — выберите «За кг» или «За час».', acts: [{ type: 'iname', text: 'Микс на грейпфруте' }, { type: 'iprice', text: '1800' }, { wait: 300 }, { tap: 'save' }] },
       { screen: X.catItems(), enter: 'back', over: { kind: 'toast', html: toast('Сохранено — меню обновилось на кассах и у гостей') }, cap: 'Меню сразу обновится на всех кассах и в приложении гостя.', acts: [{ wait: 1500 }] },
     ],
   },
   tobacco: {
     label: 'Никотинсодержащая продукция и закон 15-ФЗ',
     frames: [
-      { screen: X.itemForm({ tobacco: true }), cap: 'В карточке 18+ позиции включите «18+ / никотин».', acts: [{ wait: 500 }, { tap: 'tob', mark: 'tob' }, { wait: 400 }, { tap: 'save' }] },
+      { screen: X.itemForm({ tobacco: true }), cap: 'В карточке такой позиции внизу, в «Ограничениях», включите переключатель 18+.', acts: [{ wait: 500 }, { tap: 'tob', mark: 'tob' }, { wait: 400 }, { tap: 'save' }] },
       { screen: X.guestTobacco(), enter: 'fade', cap: 'Гость видит миксы строгим списком с ценами — без фото и только когда он уже в заведении. Скидки и бонусы на него не действуют.', acts: [{ wait: 2400 }] },
     ],
   },
@@ -2557,10 +2579,18 @@ export const SCENES = {
       { screen: X.stockItem(), enter: 'push', cap: '«Приход» оформляет поставку, «Списание» порчу или угощение. В «Истории движений» видно каждое изменение и кто его сделал.', acts: [{ tap: 'in', mark: 'in' }, { wait: 1600 }] },
     ],
   },
+  'item-card': {
+    label: 'Карточка блюда: цена, склад, чек, бонус',
+    frames: [
+      { screen: X.itemForm({ stock: true }), cap: 'Касса сама находит на складе похожий продукт. «Привязать», количество на порцию — и видно себестоимость и фудкост.', acts: [{ type: 'iname', text: 'Классический микс' }, { wait: 300 }, { tap: 'prod', mark: 'prod' }, { type: 'gram', text: '20' }, { mark: 'gram' }, { wait: 1200 }] },
+      { screen: X.itemMore(), over: { kind: 'sheet', html: X.receiptSheet }, enter: 'push', cap: '«В чеке это» — простыми словами: касса сама поставит нужный признак в кассовый чек.', acts: [{ wait: 900 }, { tap: 'soft', mark: 'soft' }, { wait: 700 }] },
+      { screen: X.itemMore({ pct: true }), enter: 'none', cap: '«Бонус сотруднику» — в рублях за штуку или в процентах от продажи. Сумма сама попадёт в зарплату тому, кто добавил позицию.', acts: [{ wait: 400 }, { tap: 'pc', mark: 'pc' }, { type: 'bp', text: '5 %' }, { mark: 'ex' }, { wait: 1300 }] },
+    ],
+  },
   'auto-writeoff': {
     label: 'Автосписание при продаже',
     frames: [
-      { screen: X.itemForm({ stock: true }), cap: 'В карточке позиции меню выберите продукт в «Склад (автосписание)» и укажите граммовку.', acts: [{ type: 'iname', text: 'Классический микс' }, { tap: 'prod', mark: 'prod' }, { type: 'gram', text: '20' }, { tap: 'save' }] },
+      { screen: X.itemForm({ stock: true }), cap: 'Касса сама узнаёт продукт по названию — нажмите «Привязать» и впишите, сколько уходит на порцию. Себестоимость посчитается сразу.', acts: [{ type: 'iname', text: 'Классический микс' }, { wait: 300 }, { tap: 'prod', mark: 'prod' }, { type: 'gram', text: '20' }, { mark: 'gram' }, { wait: 900 }, { tap: 'save' }] },
       { screen: X.stockItem(), enter: 'push', cap: 'При продаже касса сама спишет граммовку × количество. Не хватает продукта — предупредит при оплате.', acts: [{ wait: 2400 }] },
     ],
   },
@@ -2634,7 +2664,7 @@ export const SCENES = {
   weighed: {
     label: 'Весовой товар и весы',
     frames: [
-      { screen: N.weighItem(), cap: 'Админ → «Меню» → позиция → «Продаётся на вес». Цена — за 1 кг. Весы подключаются в «Интеграции» → «Весы».', acts: [{ wait: 400 }, { tap: 'kg', mark: 'kg' }, { wait: 800 }] },
+      { screen: N.weighItem(), cap: 'Админ → «Меню» → позиция → цена «За кг». Весы подключаются в «Интеграции» → «Весы».', acts: [{ wait: 400 }, { tap: 'kg', mark: 'kg' }, { wait: 800 }] },
       { screen: N.weighCheck(), over: { kind: 'dialog', html: N.weighDialog() }, cap: 'В заказе нажмите на позицию — касса берёт вес с весов. «Добавить» станет можно, когда груз перестанет качаться.', acts: [{ wait: 900 }, { mark: 'st' }, { wait: 600 }, { tap: 'add' }] },
       { screen: N.weighCheck(), enter: 'fade', cap: 'В счёте — «0,350 кг», цена посчитана. В чек позиция уходит с мерой «килограмм», склад списывается по весу.', acts: [{ wait: 2000 }] },
     ],

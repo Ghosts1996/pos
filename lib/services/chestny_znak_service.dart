@@ -39,7 +39,7 @@ class ChestnyZnakService {
   /// кассе/точке или вовсе поддельный, чего локальный журнал не увидит.
   Future<bool> isAlreadySold(MarkingCode code) async {
     final col = AppScope.col('marking_codes_sold');
-    final docs = await Future.wait([col.doc(_docId(code)).get(), col.doc(_legacyDocId(code)).get()]);
+    final docs = await Future.wait({for (final id in [_docId(code), _hash(code.raw), _legacyDocId(code)]) col.doc(id).get()});
     return docs.any((d) => d.exists);
   }
 
@@ -99,10 +99,13 @@ class ChestnyZnakService {
   // SHA-256 от кода: одинаков на всех платформах. String.hashCode в вебе и
   // в Windows-сборке разный, да ещё и с коллизиями — по нему одну бутылку
   // можно было продать дважды с разных касс.
-  String _docId(MarkingCode code) => sha256.convert(utf8.encode(code.uniqueKey)).toString();
+  String _docId(MarkingCode code) => _hash(code.uniqueKey);
 
-  // Так назывались записи до перехода на SHA-256 — их тоже проверяем.
-  String _legacyDocId(MarkingCode code) => code.uniqueKey.hashCode.toUnsigned(62).toString();
+  static String _hash(String v) => sha256.convert(utf8.encode(v)).toString();
+
+  // Так назывались записи до перехода на SHA-256 — их тоже проверяем (как и
+  // записи по коду целиком, до учёта «товар и номер»).
+  String _legacyDocId(MarkingCode code) => code.raw.hashCode.toUnsigned(62).toString();
 
   /// Коды маркировки, привязанные к чеку [receiptId] (обычно — id сессии
   /// стола) — используются при сборке фискального чека, чтобы подставить

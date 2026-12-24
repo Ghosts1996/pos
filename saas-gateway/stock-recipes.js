@@ -98,7 +98,7 @@ function preparedCost(it, stock) {
   return pc && out > 0 ? pc.cost / out : null;
 }
 
-function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, stopAfter, audit, opRef, moveDoc, ts, FieldValue, idOf, numberOf, averageCost, needsOf }) {
+function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, stopAfter, audit, opRef, moveDoc, ts, FieldValue, idOf, numberOf, averageCost, minNeedsOf }) {
   const bad = (msg) => new HttpError(400, msg);
 
   async function list(tid) {
@@ -159,7 +159,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
       // Блюдо сняла касса, потому что кончился продукт, а в новом рецепте всё
       // есть — вернуть. Снимать с меню правка рецепта не должна.
       const stopped = m.available === false && !!m.autoStoppedBy;
-      const short = stopped ? Object.entries(needsOf({ ...m, ...patch }, stock)).find(([k, need]) => num(stock[k].quantity) < need - EPS) : null;
+      const short = stopped ? Object.entries(minNeedsOf({ ...m, ...patch }, stock)).find(([k, need]) => num(stock[k].quantity) < need - EPS) : null;
       tx.update(ref, { ...patch, ...(!stopped ? {} : short ? { autoStoppedBy: short[0] } : { available: true, autoStoppedBy: FieldValue.delete() }) });
       return { name: String(m.name || ""), before, back: stopped && !short };
     });

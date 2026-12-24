@@ -611,8 +611,14 @@ class LocalEngine {
   File? _file(String name) => storageDir == null ? null : File('${storageDir!.path}/$name');
 
   Future<void> load() async {
+    var settled = const <Object?>[];
     try {
       for (final (path, data, ver, seenAt) in await _store?.load() ?? const <CacheEntry>[]) {
+        if (path == _settledPath) {
+          final keys = data?['keys'];
+          if (keys is List) settled = keys;
+          continue;
+        }
         _putDoc(path, data, ver, seenAt: seenAt, notify: false, save: false);
       }
     } catch (e) {
@@ -625,6 +631,7 @@ class LocalEngine {
         for (final b in j) {
           final writes = [for (final w in (b as Map)['writes'] as List) PendingWrite.fromJson(w as Map)];
           final key = b['key'];
+          if (settled.contains(key)) continue; // сервер на неё уже ответил
           if (writes.isNotEmpty) pending.add(PendingBatch(_nextBatch++, writes, key: key is String && key.isNotEmpty ? key : null));
         }
       }
@@ -646,6 +653,13 @@ class LocalEngine {
   /// очереди.
   final Set<String> _unsavedDocs = {};
   final Set<String> _ackedDocs = {};
+
+  /// Ключи пачек, по которым сервер уже ответил, а файл очереди на диске ещё
+  /// не переписан. Идут в журнал памяти вместе с документами: на медленном
+  /// диске файл очереди отстаёт, и после выключения питания касса без связи
+  /// накладывала бы старую правку поверх новой (закрытый чек — «открыт»).
+  final Set<String> _settledKeys = {};
+  static const _settledPath = '~settled';
   Future<void>? _saving;
 
   void _docChanged(String path) {
@@ -678,11 +692,12 @@ class LocalEngine {
   /// Дописать изменившиеся документы в журнал памяти. Большой объём (открыли
   /// отчёт за месяц — пришли тысячи чеков) — порциями по несколько
   /// миллисекунд, чтобы экран не замирал.
-  Future<void> _saveDocs(Set<String> paths, {bool evict = false}) async {
+  Future<void> _saveDocs(Set<String> paths, {bool evict = false, List<String> settled = const []}) async {
     final store = _store;
     if (store == null) return;
     if (evict) _evict();
-    while (paths.isNotEmpty) {
+    var keys = settled;
+    while (paths.isNotEmpty || keys.isNotEmpty) {
       final sw = Stopwatch()..start();
       final part = <String>[];
       final lines = <String>[];
@@ -694,6 +709,10 @@ class LocalEngine {
       }
       paths.removeAll(part);
       _unsavedDocs.removeAll(part);
+      if (paths.isEmpty && keys.isNotEmpty) {
+        lines.add(CacheStore.line(_settledPath, (_settledPath, {'keys': keys}, 0, 0)));
+        keys = const [];
+      }
       try {
         await store.append(lines);
       } catch (e) {
@@ -707,6 +726,13 @@ class LocalEngine {
     unawaited(store.mergeIfDue());
   }
 
+  /// Сервер ответил на пачку (принял или отказал) — она решена навсегда.
+  void _settle(PendingBatch b) {
+    pending.remove(b);
+    if (_store != null) _settledKeys.add(b.key);
+    _savePending();
+  }
+
   void _savePending() {
     unsent.value = pending.length;
     if (storageDir == null || _pendingSaveQueued) return;
@@ -716,11 +742,13 @@ class LocalEngine {
       // Сервер принял запись: сначала запоминаем итог, потом убираем её из
       // очереди. Иначе выключение питания между ними «открыло» бы без связи
       // уже закрытый чек.
-      if (_ackedDocs.isNotEmpty) await _saveDocs(_ackedDocs);
+      final settled = _settledKeys.toList();
+      if (_ackedDocs.isNotEmpty || settled.isNotEmpty) await _saveDocs(_ackedDocs, settled: settled);
       try {
         await _writeAtomic('pending.json', () => jsonEncode([
               for (final b in pending) {'key': b.key, 'writes': [for (final w in b.writes) w.toWire()]}
             ]));
+        _settledKeys.removeAll(settled); // в файле очереди их больше нет
       } catch (e) {
         debugPrint('local-db: очередь записей не сохранена: $e');
       }
@@ -1066,8 +1094,7 @@ class LocalEngine {
         try {
           final j = await post('/db/commit', {'key': b.key, 'writes': [for (final w in b.writes) w.toWire()]});
           _applyAck(b.writes, j['results'] as List? ?? const []);
-          pending.remove(b);
-          _savePending();
+          _settle(b);
           // Своя запись могла дать доступ (гость занял чек и записал его в
           // профиль — теперь чек ему можно читать): подписки, которым
           // сервер отказал, спрашиваем снова. Раньше отказ оставался, и
@@ -1117,6 +1144,7 @@ class LocalEngine {
             if (retry != null) {
               try {
                 await retry();
+                _settle(b);
                 if (!b.done.isCompleted) b.done.complete();
               } on TxOfflineSignal {
                 pending.insert(0, b);
@@ -1127,6 +1155,7 @@ class LocalEngine {
                 // Блокировка подписки — как нет связи: повтор позже, не терять.
                 final wait = err.code == 'unavailable' || err.code == 'subscription-blocked' || err.code == 'device-limit' || err.code == 'device-disabled';
                 if (!wait) {
+                  _settle(b);
                   debugPrint('local-db: транзакция после конфликта отклонена: $err');
                   if (b.accepted.isCompleted) lastRejected.value = _rejectText(err);
                   if (!b.done.isCompleted) b.done.completeError(err);
@@ -1137,6 +1166,7 @@ class LocalEngine {
                 _retryTimer = Timer(Duration(seconds: _retryDelay), _kickFlush);
                 return;
               } catch (err) {
+                _settle(b);
                 debugPrint('local-db: транзакция после конфликта отклонена: $err');
                 if (b.accepted.isCompleted) lastRejected.value = 'Сервер не принял изменение. Проверьте последний чек.';
                 if (!b.done.isCompleted) b.done.completeError(err);
@@ -1183,8 +1213,7 @@ class LocalEngine {
           debugPrint('local-db: запись отклонена: ${e.code} ${e.message}');
           // Касса уже показала «сохранено» (запись принята без связи) — сообщаем.
           if (b.accepted.isCompleted) lastRejected.value = _rejectText(e);
-          pending.remove(b);
-          _savePending();
+          _settle(b);
           for (final w in b.writes) {
             _changed(w.path);
           }

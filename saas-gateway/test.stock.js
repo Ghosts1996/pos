@@ -140,6 +140,13 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { con
     assert.deepEqual(d, [{ id: "two", name: "Два", by: "b" }], "пришёл один продукт, второго нет — ждём второй");
   });
 
+  await test("весовой товар продаётся, пока лежит хоть немного, а не целый килограмм", () => {
+    const menu = (available, by) => ({ cheese: { name: "Сыр на вес", byWeight: true, available, ...(by ? { autoStoppedBy: by } : {}), inventoryItemId: "ch", weight: 1, weightUnit: "kg" } });
+    assert.deepEqual(stopChanges(menu(true), { ch: { unit: "kg", quantity: 0.9 } }, ["ch"]), []);
+    assert.deepEqual(stopChanges(menu(true), { ch: { unit: "g", quantity: 4 } }, ["ch"]), [{ id: "cheese", name: "Сыр на вес", off: true, by: "ch" }]);
+    assert.deepEqual(stopChanges(menu(false, "ch"), { ch: { unit: "kg", quantity: 0.3 } }, ["ch"]), [{ id: "cheese", name: "Сыр на вес", on: true }]);
+  });
+
   await test("заготовка «под заказ»: блюдо зависит от её продуктов", async () => {
     clock += 60000;
     const r = await ok({ action: "count", single: true, lines: [{ itemId: "milk", qty: 0 }], opId: op() });

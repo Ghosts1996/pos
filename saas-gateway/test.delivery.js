@@ -68,6 +68,8 @@ test("навынос нельзя: табак и кальяны, алкогол�
   assert.equal(gd.remoteSaleBanned({ name: "Пиво светлое" }), true);
   assert.equal(gd.remoteSaleBanned({ name: "Глинтвейн" }), false, "без явного алкоголя — по флагу");
   assert.equal(gd.remoteSaleBanned({ name: "Коктейль", fiscalSubject: "excise" }), true);
+  assert.equal(gd.remoteSaleBanned({ name: "Кола 0,33", fiscalSubject: "excise", exciseKind: "soft" }), false, "сладкий напиток с акцизом доставлять можно");
+  assert.equal(gd.remoteSaleBanned({ name: "Пиво 0,5", fiscalSubject: "excise", exciseKind: "soft" }), true, "пиво — нельзя, что бы ни выбрали");
   assert.equal(gd.remoteSaleBanned({ name: "Пиво безалкогольное" }), false);
   assert.equal(gd.remoteSaleBanned({ name: "Говядина с вином" }, "Горячее"), false, "блюдо с вином — еда, не алкоголь");
   assert.equal(gd.remoteSaleBanned({ name: "Вино красное, бокал" }), true);

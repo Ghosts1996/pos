@@ -267,8 +267,7 @@ List<FiscalReceiptItem> buildDeliveryFiscalItems(SessionModel s, MenuItem? Funct
     final price = PromoPolicy.restricted(line) || line.menuItemId == kDeliveryFeeItemId
         ? line.price
         : double.parse((line.price * discountK).toStringAsFixed(2));
-    final name = line.displayName.length > 128 ? line.displayName.substring(0, 128) : line.displayName;
-    items.add(FiscalReceiptItem(name: name, price: price, quantity: line.qty.toDouble(), vat: vat, paymentObject: subject));
+    items.add(FiscalReceiptItem(name: fiscalNameOf(line, m), price: price, quantity: line.qty.toDouble(), vat: vat, paymentObject: subject));
   }
   return items;
 }

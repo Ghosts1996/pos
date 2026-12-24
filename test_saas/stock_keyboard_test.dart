@@ -219,10 +219,13 @@ void main() {
           step = "find.text('Новый продукт на склад')";
           await t.tap(find.text('Новый продукт на склад'));
           await settle(t);
+          checkFocused(t, size, kb, 'Новый продукт: название', problems);
           step = 'find.byType(TextField).last';
+          await t.ensureVisible(find.byType(TextField).last);
+          await settle(t);
           await t.tap(find.byType(TextField).last);
           await settle(t);
-          checkFocused(t, size, kb, 'Новый продукт', problems);
+          checkFocused(t, size, kb, 'Новый продукт: последнее поле', problems);
         } catch (e, st) {
           failure = 'шаг: $step\nвиджеты: ${find.byWidgetPredicate((w) => true).evaluate().map((e) => e.widget.runtimeType.toString()).where((n) => !n.startsWith('_')).toSet().skip(38).take(60).join(',')}\nна экране: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().take(30).join(' | ')}\n$e\n${st.toString().split('\n').take(6).join('\n')}';
         }

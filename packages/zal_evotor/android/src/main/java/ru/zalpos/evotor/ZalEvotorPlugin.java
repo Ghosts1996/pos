@@ -297,6 +297,9 @@ public class ZalEvotorPlugin implements FlutterPlugin, MethodChannel.MethodCallH
                 b.setSettlementMethod(method(code, money(it.getDouble("sum") * paidShare)));
                 String subject = it.optString("subject");
                 if ("service".equals(subject)) b.toService();
+                else if ("job".equals(subject)) b.toJob();
+                else if ("deposit".equals(subject)) b.toDeposit();
+                else if ("excise".equals(subject)) b.setIsExcisable(true);
                 String mark = it.optString("mark");
                 if (!mark.isEmpty()) b.setMark(mark);
                 positions.add(b.build());

@@ -67,7 +67,7 @@ extension FiscalVatRateX on FiscalVatRate {
 /// Признак предмета расчёта (тег ФФД 1212). Для маркированного товара
 /// провайдеру уходит «с кодом маркировки»: подакцизный (табак, пиво) —
 /// 31, прочий (вода, соки) — 33.
-enum FiscalPaymentObject { commodity, service, excise, markedGood, payment }
+enum FiscalPaymentObject { commodity, service, excise, markedGood, payment, job, deposit, other }
 
 extension FiscalPaymentObjectX on FiscalPaymentObject {
   String get id => name;
@@ -77,13 +77,19 @@ extension FiscalPaymentObjectX on FiscalPaymentObject {
       case FiscalPaymentObject.commodity:
         return 'Товар';
       case FiscalPaymentObject.service:
-        return 'Услуга (кальян, аренда)';
+        return 'Услуга';
       case FiscalPaymentObject.excise:
-        return 'Подакцизный товар (табак, пиво, алкоголь)';
+        return 'Подакцизный товар';
       case FiscalPaymentObject.markedGood:
         return 'Маркированный товар';
       case FiscalPaymentObject.payment:
         return 'Платёж (аванс)';
+      case FiscalPaymentObject.job:
+        return 'Работа';
+      case FiscalPaymentObject.deposit:
+        return 'Залог';
+      case FiscalPaymentObject.other:
+        return 'Другое';
     }
   }
 
@@ -96,6 +102,12 @@ extension FiscalPaymentObjectX on FiscalPaymentObject {
         return 10;
       case FiscalPaymentObject.excise:
         return marked ? 31 : 2;
+      case FiscalPaymentObject.job:
+        return 3;
+      case FiscalPaymentObject.deposit:
+        return 19;
+      case FiscalPaymentObject.other:
+        return 13;
       case FiscalPaymentObject.commodity:
       case FiscalPaymentObject.markedGood:
         return marked ? 33 : 1;

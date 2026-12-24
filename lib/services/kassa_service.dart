@@ -14,6 +14,7 @@ import 'kassa_more.dart';
 import '../utils/z_report.dart';
 import '../build_info.dart';
 import '../models/delivery_status.dart';
+import '../models/menu_models.dart';
 import '../models/session_model.dart';
 import '../utils/service_charge.dart';
 
@@ -179,6 +180,12 @@ String atolPaymentObjectCode(FiscalPaymentObject o) {
       return 'payment';
     case FiscalPaymentObject.excise:
       return 'excise';
+    case FiscalPaymentObject.job:
+      return 'job';
+    case FiscalPaymentObject.deposit:
+      return 'deposit';
+    case FiscalPaymentObject.other:
+      return 'another';
     case FiscalPaymentObject.commodity:
     case FiscalPaymentObject.markedGood:
       return 'commodity';
@@ -841,6 +848,18 @@ KassaService kassaProviderFrom(Map<String, dynamic> data) {
     default:
       return NoKassaService();
   }
+}
+
+/// Название строки в кассовом чеке (тег 1030, до 128 знаков): своё из
+/// карточки позиции или как в меню; выбранные добавки — в скобках.
+String fiscalNameOf(OrderItem line, MenuItem? m) {
+  final own = m?.fiscalName.trim() ?? '';
+  final name = own.isEmpty
+      ? line.displayName
+      : line.mods.isEmpty
+          ? own
+          : '$own (${line.mods.join(', ')})';
+  return name.length > 128 ? name.substring(0, 128) : name;
 }
 
 /// Юрлицо строки счёта: '2' — позиция цеха второго юрлица (Админ →

@@ -63,6 +63,15 @@ class PayrollSalesResult {
 class PayrollSales {
   PayrollSales._();
 
+  /// Какая доля счёта оплачена деньгами (0…1): с бонусов, «за счёт
+  /// заведения» и закрытия без оплаты процента нет.
+  static double moneyShare(SessionModel s) {
+    final money = s.paymentCash + s.paymentCard + s.paymentTerminal + s.paymentAggregator;
+    final total = s.totalWithDiscount;
+    if (money <= 0 || total <= 0) return 0;
+    return money >= total ? 1 : money / total;
+  }
+
   static PayrollSalesResult attribute({
     required List<SessionModel> sessions,
     required List<Employee> employees,
@@ -82,10 +91,8 @@ class PayrollSales {
     for (final s in sessions) {
       final at = s.closedAt;
       if (at == null || s.status != 'closed' || s.refunded || s.closedWithoutPayment) continue;
-      final money = s.paymentCash + s.paymentCard + s.paymentTerminal + s.paymentAggregator;
-      final total = s.totalWithDiscount;
-      if (money <= 0 || total <= 0) continue;
-      final factor = money >= total ? 1.0 : money / total;
+      final factor = moneyShare(s);
+      if (factor <= 0) continue;
 
       var all = 0.0;
       var hookah = 0.0;

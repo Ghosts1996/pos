@@ -179,6 +179,23 @@ Map<String, double>? portionNeeds(MenuItem item, Map<String, InventoryItem> stoc
   return needs;
 }
 
+/// Меньше какой доли рецепта продать уже нельзя: у блюда — порция целиком,
+/// у весового товара (рецепт — на 1 кг) — 10 г, а не килограмм.
+double minSaleShare(MenuItem item) => item.byWeight ? 0.01 : 1;
+
+/// Какого продукта не хватает даже на самую маленькую продажу блюда; null —
+/// всего хватает или блюдо склад не списывает.
+String? shortProduct(MenuItem item, Map<String, InventoryItem> stock) {
+  final needs = portionNeeds(item, stock);
+  if (needs == null) return null;
+  final share = minSaleShare(item);
+  for (final e in needs.entries) {
+    final inv = stock[e.key];
+    if (inv != null && inv.quantity < e.value * share - 1e-6) return e.key;
+  }
+  return null;
+}
+
 /// Сколько порций блюда можно продать из текущих остатков. null — блюдо
 /// не списывает склад. Отрицательный остаток считается нулём.
 int? portionsAvailable(MenuItem item, Map<String, InventoryItem> stock) {

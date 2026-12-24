@@ -40,22 +40,10 @@ int fiscalMethodCode(FiscalReceipt r) => r.creditPayment
 bool _markHere(FiscalReceipt r, FiscalReceiptItem i) =>
     !r.fullPrepayment && !r.advance && !r.creditPayment && (i.markingCode ?? '').isNotEmpty;
 
-/// Предмет расчёта (тег 1212) числом: 1 товар, 2 подакцизный, 4 услуга,
-/// 10 платёж; маркированные по ФФД 1.2 — 31 (подакцизный) и 33 (товар).
-int fiscalObjectCode(FiscalReceipt r, FiscalReceiptItem i) {
-  final marked = _markHere(r, i);
-  switch (i.paymentObject) {
-    case FiscalPaymentObject.service:
-      return 4;
-    case FiscalPaymentObject.payment:
-      return 10;
-    case FiscalPaymentObject.excise:
-      return marked ? 31 : 2;
-    case FiscalPaymentObject.commodity:
-    case FiscalPaymentObject.markedGood:
-      return marked ? 33 : 1;
-  }
-}
+/// Предмет расчёта (тег 1212) числом: 1 товар, 2 подакцизный, 3 работа,
+/// 4 услуга, 10 платёж, 13 иное, 19 залог; маркированные по ФФД 1.2 — 31
+/// (подакцизный) и 33 (товар).
+int fiscalObjectCode(FiscalReceipt r, FiscalReceiptItem i) => i.paymentObject.ffd12Code(marked: _markHere(r, i));
 
 /// Мера количества (тег 2108): 0 штуки, 11 килограммы, 41 литры.
 int fiscalUnitCode(FiscalReceiptItem i) => i.byKg ? 11 : i.byLiter ? 41 : 0;
@@ -601,7 +589,13 @@ class DreamkasCloudKassaService implements KassaService, KassaStatusCheck {
         for (final i in r.items)
           {
             'name': i.name,
-            'type': i.paymentObject == FiscalPaymentObject.service || i.paymentObject == FiscalPaymentObject.payment
+            'type': const {
+              FiscalPaymentObject.service,
+              FiscalPaymentObject.payment,
+              FiscalPaymentObject.job,
+              FiscalPaymentObject.deposit,
+              FiscalPaymentObject.other,
+            }.contains(i.paymentObject)
                 ? 'SERVICE'
                 : i.measured
                     ? 'SCALABLE'

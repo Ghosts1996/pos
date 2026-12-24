@@ -7,7 +7,7 @@
  * Чистые функции, без обращений к базе. Тест — saas/test/export-core.test.mjs:
  * выгрузили → загрузили → получили то же самое.
  */
-import { STATION, VAT, SUBJECT, modsText, nameKey, parseNumber } from './import-core.js';
+import { STATION, VAT, SUBJECT, SOFT_EXCISE, modsText, nameKey, parseNumber } from './import-core.js';
 
 const UNIT = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
 const SHAPE = { rect: 'Квадратный', circle: 'Круглый', long: 'Длинный', oval: 'Овальный', corner: 'Угловой', bar: 'Барная стойка' };
@@ -43,6 +43,10 @@ function categoryPlaces(categories) {
   };
 }
 
+const subjectOf = (m) => (m.fiscalSubject === 'excise' && m.exciseKind === 'soft' ? SOFT_EXCISE : SUBJECT[m.fiscalSubject] || '');
+/** Бонус сотруднику за продажу: «5 %» или «50 ₽». */
+const bonusOf = (m) => (num(m.staffBonusPct) > 0 ? `${numRu(m.staffBonusPct)} %` : num(m.staffBonus) > 0 ? `${numRu(m.staffBonus)} ₽` : '');
+
 function menuSheet({ categories, menu, stock }) {
   const place = categoryPlaces(categories);
   const names = { stock: mapOf(stock), menu: mapOf(menu) };
@@ -52,12 +56,12 @@ function menuSheet({ categories, menu, stock }) {
   return {
     name: 'Меню',
     rows: [
-      ['Категория', 'Подкатегория', 'Название', 'Цена', 'Описание', 'Выход', 'Цех', 'В продаже', 'Цена на доставку', 'НДС', 'Предмет расчёта', 'На вес', 'Позиция 18+', 'Добавки', 'Фото'],
+      ['Категория', 'Подкатегория', 'Название', 'Цена', 'Описание', 'Выход', 'Цех', 'В продаже', 'Цена на доставку', 'НДС', 'Предмет расчёта', 'Название в чеке', 'На вес', 'По часам', 'Позиция 18+', 'Бонус сотруднику', 'Добавки', 'Фото'],
       ...rows.map(({ m, p }) => [
         p.top, p.sub, text(m.name), round(m.price, 100), text(m.description),
         num(m.weight) > 0 && !m.inventoryItemId ? `${numRu(m.weight)} ${UNIT[m.weightUnit] || 'г'}` : '',
         p.station, m.available === false ? 'нет' : 'да', num(m.deliveryPrice) > 0 ? round(m.deliveryPrice, 100) : '',
-        VAT[m.vat] || '', SUBJECT[m.fiscalSubject] || '', yes(m.byWeight === true), yes(m.tobacco === true),
+        VAT[m.vat] || '', subjectOf(m), text(m.fiscalName), yes(m.byWeight === true), yes(m.hourly === true), yes(m.tobacco === true), bonusOf(m),
         modsText(m.modifierGroups, look), text(m.imageUrl),
       ]),
     ],

@@ -2883,7 +2883,7 @@ function remoteSaleBanned(item, category = '') {
   // Категория кальянного цеха — кальяны, как бы ни назывались позиции.
   if (cat.kind === 'hookah' || item.kind === 'hookah') return true;
   if (item.tobacco === true || REMOTE_TOBACCO_RE.test(name) || REMOTE_TOBACCO_RE.test(catName)) return true;
-  if (item.fiscalSubject === 'excise' || item.alcohol === true) return true;
+  if ((item.fiscalSubject === 'excise' && item.exciseKind !== 'soft') || item.alcohol === true) return true;
   if (/безалк/i.test(name)) return false;
   return ALCOHOL_RE.test(name) || ALCOHOL_RE.test(catName);
 }
