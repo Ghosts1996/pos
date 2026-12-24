@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../services/app_auth.dart';
+import 'cache_store.dart';
 import 'server_clock.dart';
 
 // Движок собственного сервера данных: кэш документов на устройстве, очередь
@@ -443,8 +444,12 @@ class PendingBatch {
 class CachedDoc {
   final Map<String, Object?>? data; // null — документа нет (известно)
   final int ver;
-  int seenAt;
-  CachedDoc(this.data, this.ver, this.seenAt);
+  final int seenAt;
+
+  /// Данные прислал сервер. false — посчитали сами по подтверждённой записи:
+  /// той же версии сервер ещё пришлёт точные.
+  final bool exact;
+  CachedDoc(this.data, this.ver, this.seenAt, {this.exact = true});
 }
 
 /// Вид документа с учётом своих неподтверждённых записей.
@@ -516,10 +521,12 @@ void Function()? onServerContact;
 
 class LocalEngine {
   LocalEngine({required this.baseUrl, required this.storageDir, http.Client? client, this.auth = const FirebaseEngineAuth()})
-      : _http = client ?? http.Client();
+      : _http = client ?? http.Client(),
+        _store = storageDir == null ? null : CacheStore(storageDir);
 
   final String baseUrl;
   final Directory? storageDir;
+  final CacheStore? _store;
   final http.Client _http;
   final EngineAuth auth;
 
@@ -605,15 +612,8 @@ class LocalEngine {
 
   Future<void> load() async {
     try {
-      final f = _file('cache.json');
-      if (f != null && await f.exists()) {
-        final raw = await f.readAsString();
-        final j = await compute(_decodeJson, raw);
-        final m = (j as Map)['docs'] as Map? ?? const {};
-        m.forEach((p, v) {
-          final l = v as List;
-          _putDoc(p as String, (l[0] as Map?)?.cast<String, Object?>(), (l[1] as num).toInt(), seenAt: (l[2] as num?)?.toInt() ?? 0, notify: false);
-        });
+      for (final (path, data, ver, seenAt) in await _store?.load() ?? const <CacheEntry>[]) {
+        _putDoc(path, data, ver, seenAt: seenAt, notify: false, save: false);
       }
     } catch (e) {
       debugPrint('local-db: кэш не прочитан: $e');
@@ -638,13 +638,19 @@ class LocalEngine {
     }
   }
 
-  static Object? _decodeJson(String s) => jsonDecode(s);
-
   Timer? _cacheSaveTimer;
   bool _pendingSaveQueued = false;
 
-  void _scheduleCacheSave() {
-    if (storageDir == null) return;
+  /// Документы, изменившиеся после последней записи в журнал памяти; из них
+  /// подтверждённые сервером свои записи — их пишем до того, как убрать из
+  /// очереди.
+  final Set<String> _unsavedDocs = {};
+  final Set<String> _ackedDocs = {};
+  Future<void>? _saving;
+
+  void _docChanged(String path) {
+    if (_store == null) return;
+    _unsavedDocs.add(path);
     _cacheSaveTimer ??= Timer(const Duration(seconds: 3), () {
       _cacheSaveTimer = null;
       unawaited(_saveCache());
@@ -667,17 +673,38 @@ class LocalEngine {
     return next;
   }
 
-  Future<void> _saveCache() async {
-    try {
-      _evict();
-      await _writeAtomic('cache.json', () {
-        final out = <String, Object?>{};
-        docs.forEach((p, d) => out[p] = [d.data, d.ver, d.seenAt]);
-        return jsonEncode({'v': 1, 'docs': out});
-      });
-    } catch (e) {
-      debugPrint('local-db: кэш не сохранён: $e');
+  Future<void> _saveCache() => _saving ??= _saveDocs(_unsavedDocs, evict: true).whenComplete(() => _saving = null);
+
+  /// Дописать изменившиеся документы в журнал памяти. Большой объём (открыли
+  /// отчёт за месяц — пришли тысячи чеков) — порциями по несколько
+  /// миллисекунд, чтобы экран не замирал.
+  Future<void> _saveDocs(Set<String> paths, {bool evict = false}) async {
+    final store = _store;
+    if (store == null) return;
+    if (evict) _evict();
+    while (paths.isNotEmpty) {
+      final sw = Stopwatch()..start();
+      final part = <String>[];
+      final lines = <String>[];
+      for (final p in paths) {
+        final d = docs[p];
+        part.add(p);
+        lines.add(CacheStore.line(p, d == null ? null : (p, d.data, d.ver, d.seenAt)));
+        if (sw.elapsedMilliseconds >= 4) break;
+      }
+      paths.removeAll(part);
+      _unsavedDocs.removeAll(part);
+      try {
+        await store.append(lines);
+      } catch (e) {
+        // Диск занят или полон: допишем вместе со следующим изменением.
+        debugPrint('local-db: память не сохранена: $e');
+        _unsavedDocs.addAll(part);
+        return;
+      }
+      if (paths.isNotEmpty) await Future<void>.delayed(Duration.zero);
     }
+    unawaited(store.mergeIfDue());
   }
 
   void _savePending() {
@@ -686,6 +713,10 @@ class LocalEngine {
     _pendingSaveQueued = true;
     scheduleMicrotask(() async {
       _pendingSaveQueued = false;
+      // Сервер принял запись: сначала запоминаем итог, потом убираем её из
+      // очереди. Иначе выключение питания между ними «открыло» бы без связи
+      // уже закрытый чек.
+      if (_ackedDocs.isNotEmpty) await _saveDocs(_ackedDocs);
       try {
         await _writeAtomic('pending.json', () => jsonEncode([
               for (final b in pending) {'key': b.key, 'writes': [for (final w in b.writes) w.toWire()]}
@@ -696,10 +727,14 @@ class LocalEngine {
     });
   }
 
+  @visibleForTesting
+  void debugTouch(Iterable<String> paths) => paths.forEach(_docChanged);
+
   /// Сохранить всё сразу (приложение уходит в фон или закрывается).
   Future<void> flushToDisk() async {
     _cacheSaveTimer?.cancel();
     _cacheSaveTimer = null;
+    await _saving;
     await _saveCache();
   }
 
@@ -719,14 +754,17 @@ class LocalEngine {
 
   // ---------------------------------------------------------- кэш
 
-  void _putDoc(String path, Map<String, Object?>? data, int ver, {int? seenAt, bool notify = true, bool force = false}) {
+  void _putDoc(String path, Map<String, Object?>? data, int ver, {int? seenAt, bool notify = true, bool force = false, bool save = true}) {
     final cur = docs[path];
     if (cur != null && !force && cur.ver > ver) return;
-    docs[path] = CachedDoc(data, ver, seenAt ?? _now ~/ 1000);
+    // При каждом подключении сервер присылает и то, что не менялось, —
+    // той же версии на диск не пишем.
+    final same = cur != null && !force && cur.exact && cur.ver == ver;
+    docs[path] = CachedDoc(data, ver, seenAt ?? _now ~/ 1000, exact: !force);
     _viewCache.remove(path);
     (_byCol[parentOf(path)] ??= <String>{}).add(path);
     if (notify) _changed(path);
-    _scheduleCacheSave();
+    if (save && !same) _docChanged(path);
   }
 
   void _dropDoc(String path, {bool notify = true}) {
@@ -734,7 +772,7 @@ class LocalEngine {
     _viewCache.remove(path);
     _byCol[parentOf(path)]?.remove(path);
     if (notify) _changed(path);
-    _scheduleCacheSave();
+    _docChanged(path);
   }
 
   bool _hasPending(String path) => _pendingByPath.containsKey(path);
@@ -1179,6 +1217,7 @@ class LocalEngine {
       final ver = vers[w.path] ?? 0;
       final cur = docs[w.path];
       if (cur != null && cur.ver >= ver && ver != 0) continue;
+      if (_store != null) _ackedDocs.add(w.path);
       if (w.op == 'delete') {
         _putDoc(w.path, null, ver, notify: false, force: true);
       } else if (w.op == 'set' && !w.merge) {

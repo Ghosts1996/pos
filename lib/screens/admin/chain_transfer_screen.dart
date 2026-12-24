@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../models/employee.dart';
@@ -33,6 +35,11 @@ class _ChainTransferScreenState extends State<ChainTransferScreen> {
   List<Map<String, String>> _points = [];
   List<_Item> _items = [];
   final _qty = <String, double>{};
+
+  /// Вписанное — строкой: поле пересоздаётся при поиске и прокрутке длинного
+  /// списка, и без этого количество было бы учтено, но не видно.
+  final _typed = <String, String>{};
+  int _round = 0; // новое перемещение — чистые поля
   String? _to;
   String? _error;
   String? _done;
@@ -40,6 +47,20 @@ class _ChainTransferScreenState extends State<ChainTransferScreen> {
   bool _busy = false;
   String _filter = '';
   final _note = TextEditingController();
+
+  /// Номер перемещения и то, что в нём отправляли: ответ сервера потерялся и
+  /// кассир нажал «Отправить» ещё раз — сервер узнаёт номер и не спишет дважды.
+  String _opId = '';
+  String _opFor = '';
+
+  String _opIdFor(String content) {
+    if (_opId.isEmpty || _opFor != content) {
+      final r = Random.secure();
+      _opId = [for (var i = 0; i < 20; i++) r.nextInt(36).toRadixString(36)].join();
+      _opFor = content;
+    }
+    return _opId;
+  }
 
   @override
   void initState() {
@@ -99,10 +120,14 @@ class _ChainTransferScreenState extends State<ChainTransferScreen> {
         'to': _to,
         'lines': lines,
         'note': _note.text.trim(),
+        'opId': _opIdFor('$_to|$lines|${_note.text.trim()}'),
       });
+      _opId = '';
       final name = _points.firstWhere((p) => p['id'] == _to, orElse: () => {'name': ''})['name'];
       _done = 'Перемещено ${lines.length} поз. в «$name» на ${(r['total'] as num? ?? 0).toStringAsFixed(2)} ₽';
       _qty.clear();
+      _typed.clear();
+      _round++;
       _note.clear();
       await _load();
     } catch (e) {
@@ -152,6 +177,7 @@ class _ChainTransferScreenState extends State<ChainTransferScreen> {
                     if (_error != null) Text(_error!, style: TextStyle(color: AppColors.danger)),
                     for (final x in shown.take(300))
                       Card(
+                        key: ValueKey('$_round-${x.id}'),
                         margin: const EdgeInsets.only(bottom: 6),
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
@@ -165,11 +191,13 @@ class _ChainTransferScreenState extends State<ChainTransferScreen> {
                             ),
                             SizedBox(
                               width: 110,
-                              child: TextField(
+                              child: TextFormField(
                                 key: ValueKey('ct-q-${x.id}'),
+                                initialValue: _typed[x.id] ?? '',
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 decoration: InputDecoration(isDense: true, hintText: '0', suffixText: _units[x.unit] ?? ''),
                                 onChanged: (v) {
+                                  _typed[x.id] = v;
                                   final q = parseNumber(v.replaceAll(',', '.').trim()) ?? 0;
                                   setState(() => q > 0 ? _qty[x.id] = q : _qty.remove(x.id));
                                 },
@@ -196,5 +224,5 @@ class _ChainTransferScreenState extends State<ChainTransferScreen> {
     );
   }
 
-  static String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '');
+  static String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',');
 }

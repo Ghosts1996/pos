@@ -613,8 +613,14 @@ extension _TableCardSaas on TableCard {
                         child: Text(table.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.textPrimary, letterSpacing: -0.2)),
+                            // «Барная стойка» — чуть мельче, зато целиком.
+                            style: TextStyle(
+                                fontSize: table.name.trim().length > 11 ? 15 : 17,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                                letterSpacing: -0.2)),
                       ),
+                      const SizedBox(width: 8),
                       if (hasCall)
                         Container(
                           margin: const EdgeInsets.only(right: 8),

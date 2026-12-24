@@ -176,6 +176,33 @@ void main() {
     expect((await check.doc('tenants/tenantA/tables/later').get()).data()!['name'], 'После перезапуска');
   });
 
+  test('сервер принял запись и тут же выключили питание: без связи она на месте', () async {
+    final dir = Directory('${tmp.path}/power')..createSync();
+    final a = open('ownerA', dir: dir);
+    final ref = a.doc('tenants/tenantA/tables/power');
+    await ref.set({'name': 'До', 'status': 'free'}).timeout(const Duration(seconds: 20));
+    await a.engine.flushToDisk();
+    await ref.update({'name': 'После'}).timeout(const Duration(seconds: 20));
+    // «Выключение»: снимок папки сразу после ответа сервера. Память раньше
+    // сохранялась на три секунды позже, и касса без связи показывала прежнее —
+    // например, уже закрытый чек открытым.
+    final off = Directory('${tmp.path}/power2')..createSync();
+    final log = File('${dir.path}/cache.log');
+    final sw = Stopwatch()..start();
+    while (!log.readAsStringSync().contains('После') && sw.elapsedMilliseconds < 2000) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(sw.elapsedMilliseconds, lessThan(2000), reason: 'итог записи на диске сразу, а не через три секунды');
+    for (final f in dir.listSync().whereType<File>()) {
+      f.copySync('${off.path}/${f.uri.pathSegments.last}');
+    }
+    final again = LocalEngine(baseUrl: 'http://127.0.0.1:9', storageDir: off, auth: _TestAuth('ownerA'));
+    engines.add(again);
+    await again.load();
+    final d = await LocalFirestore(again).doc(ref.path).get(const GetOptions(source: Source.cache));
+    expect(d.data()!['name'], 'После');
+  });
+
   test('ответ потерялся после записи: повтор пачки не удваивает увеличение', () async {
     final a = open('ownerA');
     final ref = a.doc('tenants/tenantA/tables/t1');
