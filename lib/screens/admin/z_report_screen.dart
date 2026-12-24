@@ -87,7 +87,7 @@ class _ZReportScreenState extends State<ZReportScreen> {
                                 ? 'Новая смена откроется, когда сотрудник начнёт работу. Отчёты закрытых смен — ниже.'
                                 : 'С ${ZReport.formatDate(shift.openedAt)} · ${shift.openedBy}. Z-отчёт подводит итог '
                                     'смены и закрывает её: пересчёт кассы, инкассация'
-                                    '${kassaService is LocalKkt ? ', закрытие смены на ККТ' : ''}.',
+                                    '${hasLocalKkt ? ', закрытие смены на ККТ' : ''}.',
                             style: TextStyle(fontSize: 13, color: AppColors.textMuted),
                           ),
                           if (shift != null) ...[
@@ -170,10 +170,10 @@ class _ZReportDetailScreenState extends State<ZReportDetailScreen> {
   bool _busy = false;
 
   Future<void> _retryKkt() async {
-    final kkt = kassaService;
-    if (kkt is! LocalKkt) return;
+    if (!hasLocalKkt) return;
     setState(() => _busy = true);
-    final f = await kkt.closeShift(uuid: 'z-${widget.shift.id}-${DateTime.now().millisecondsSinceEpoch}');
+    final f = await closeLocalKkts('z-${widget.shift.id}-${DateTime.now().millisecondsSinceEpoch}', was: _fiscal);
+    if (f == null) return;
     await _fs.saveZFiscal(widget.shift.id, f).catchError((Object _) {});
     if (!mounted) return;
     setState(() {
@@ -279,7 +279,7 @@ class _ZReportDetailScreenState extends State<ZReportDetailScreen> {
                             : 'Смена на ККТ не закрыта: ${f.error}',
                         style: const TextStyle(fontSize: 13.5),
                       ),
-                      if (!f.ok && kassaService is LocalKkt)
+                      if (!f.ok && hasLocalKkt)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: OutlinedButton.icon(

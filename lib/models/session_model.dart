@@ -263,6 +263,10 @@ class OrderItem {
           kitchenReady: kitchenReady,
           hourly: hourly);
 
+  /// Строка появилась в счёте в [at]: с этого времени её ждёт цех (предзаказ
+  /// по брони приходит без времени — и бегунок на него не печатался).
+  OrderItem startedAt(DateTime at) => since != null ? this : _with(since: at);
+
   /// Ещё [n] штук ждут кнопки «На кухню».
   OrderItem withDraft(int n) => n == draft
       ? this
@@ -399,7 +403,7 @@ class OrderItem {
           hourly: hourly,
           draft: draft);
 
-  OrderItem _with({String? note, int? ready, int? sent, int? accepted, int? served, DateTime? readyAt, DateTime? servedAt, int? kitchenReady}) => OrderItem(
+  OrderItem _with({String? note, int? ready, int? sent, int? accepted, int? served, DateTime? readyAt, DateTime? servedAt, int? kitchenReady, DateTime? since}) => OrderItem(
       menuItemId: menuItemId,
       name: name,
       price: price,
@@ -409,7 +413,7 @@ class OrderItem {
       by: by,
       note: note ?? this.note,
       ready: ready ?? this.ready,
-      since: since,
+      since: since ?? this.since,
       sent: sent ?? this.sent,
       mods: mods,
       hold: hold,

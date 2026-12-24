@@ -83,11 +83,19 @@ class FiscalQueue {
     _flushing = true;
     try {
       var q = await _load();
-      while (q.isNotEmpty) {
-        final entry = q.first;
+      // Кассы, которые в этот раз не ответили: у двух юрлиц они свои, и
+      // молчащая касса одного не должна держать чеки другого.
+      final silent = <String>{};
+      String entityOf(Map<String, dynamic> e) => ((e['receipt'] as Map?)?['entity'] ?? '').toString();
+      while (true) {
+        final entry = q.where((e) => !silent.contains(entityOf(e))).firstOrNull;
+        if (entry == null) break;
         final receipt = FiscalReceipt.fromJson(Map<String, dynamic>.from(entry['receipt'] as Map));
         final result = await kassaFor(receipt).sendReceipt(receipt);
-        if (result.unreachable) break;
+        if (result.unreachable) {
+          silent.add(entityOf(entry));
+          continue;
+        }
         q = await _load();
         q.removeWhere((e) => (e['receipt'] as Map?)?['receiptId'] == receipt.receiptId);
         await _save(q);

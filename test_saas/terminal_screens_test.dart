@@ -33,6 +33,7 @@ import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 
 class _TestAuth implements EngineAuth {
@@ -136,8 +137,7 @@ void main() {
           }
           // Пусто — экран не дорисовался бы: проверяем, что что-то есть.
           expect(find.byType(Scaffold), findsWidgets);
-          await t.pumpWidget(const SizedBox());
-          await t.pump(const Duration(hours: 2)); // таймеры служб (до часа) — дождаться
+          await closeScreen(t); // таймеры служб (до часа) — дождаться
           FlutterError.onError = old;
           expect(problems, isEmpty, reason: '$label, ${e.key}, ×$scale');
         });

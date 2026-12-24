@@ -1072,7 +1072,9 @@ class FirestoreService {
         final idx = items.indexWhere((i) => i.lineId == lineId);
         if (idx < 0) return false;
         // «+1» к уже заказанному — тоже новый заказ для цеха.
-        if (delta > 0 && items[idx].menuItemId.isNotEmpty) {
+        final waits = kSaasMode &&
+            (HourlyLines.isService(items[idx]) || (kitchenByButton && stationHasPrinter(items[idx].effectiveKind)));
+        if (delta > 0 && items[idx].menuItemId.isNotEmpty && !waits) {
           SignalHub.instance.itemAdded(sessionId,
               station: items[idx].effectiveKind, lineId: lineId, name: items[idx].displayName, qty: delta);
         }
@@ -1080,9 +1082,20 @@ class FirestoreService {
         if (newQty <= 0) {
           items.removeAt(idx);
         } else {
-          items[idx] = delta > 0
-              ? items[idx].plus(delta, employeeId: employeeId)
-              : items[idx].minus(-delta, employeeId: employeeId);
+          final was = items[idx];
+          var next = delta > 0
+              ? was.plus(delta, employeeId: employeeId)
+              : was.minus(-delta, employeeId: employeeId);
+          if (kSaasMode && delta > 0) {
+            if (HourlyLines.isService(was)) {
+              // Услугу не готовят: и вторая сразу «отдана», на кухне не висит.
+              next = HourlyLines.served(next);
+            } else if (kitchenByButton && stationHasPrinter(was.effectiveKind)) {
+              // «На кухню — только по кнопке»: «+1» ждёт её так же, как новое.
+              next = next.withDraft(was.draft + delta);
+            }
+          }
+          items[idx] = next;
         }
         return true;
       });
@@ -4557,6 +4570,10 @@ class FirestoreService {
     debugPrint('table ${data['name'] ?? ''}: убраны закрытые чеки ${ids.where((i) => !live.contains(i)).join(',')}');
     return {...data, 'activeSessionIds': live, if (live.isEmpty) 'status': 'free'};
   }
+
+  /// То же для посадки по брони (ReservationService.seat).
+  Future<Map<String, dynamic>> withoutStaleChecks(Transaction tx, Map<String, dynamic> table) =>
+      _withoutStaleChecks(tx, table);
 
   /// Какие из [ids] — действительно открытые чеки (вне транзакции).
   Future<List<String>> _liveSessionIds(List<String> ids) async {

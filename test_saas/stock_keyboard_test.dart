@@ -29,6 +29,7 @@ import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 
 class _TestAuth implements EngineAuth {
@@ -232,8 +233,7 @@ void main() {
           failure = 'шаг: $step\nвиджеты: ${find.byWidgetPredicate((w) => true).evaluate().map((e) => e.widget.runtimeType.toString()).where((n) => !n.startsWith('_')).toSet().skip(38).take(60).join(',')}\nна экране: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().take(30).join(' | ')}\n$e\n${st.toString().split('\n').take(6).join('\n')}';
         }
         keyboard(false);
-        await t.pumpWidget(const SizedBox());
-        await t.pump(const Duration(hours: 2));
+        await closeScreen(t);
         FlutterError.onError = old;
         expect(failure, isNull);
         expect(problems, isEmpty, reason: '$label ×$scale');

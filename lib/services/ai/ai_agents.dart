@@ -44,9 +44,15 @@ class AiAgent {
   bool get enabled => AiSettingsStore.instance.current.agentEnabled(id);
 
   /// Системный промпт с текущими уровнями лояльности заведения.
-  String get prompt => systemPrompt.contains(_tiersPlaceholder)
-      ? systemPrompt.replaceAll(_tiersPlaceholder, loyaltyTiersText())
-      : systemPrompt;
+  String get prompt {
+    var p = systemPrompt.contains(_tiersPlaceholder)
+        ? systemPrompt.replaceAll(_tiersPlaceholder, loyaltyTiersText())
+        : systemPrompt;
+    // Миксы гостю подбирает касса по полке заведения (MixEngine), до ИИ такие
+    // вопросы не доходят — страница про вкусы в каждом сообщении лишняя.
+    if (kSaasMode && id == 'concierge') p = p.replaceAll(_hookahKnowledge, '');
+    return p;
+  }
 }
 
 /// Карточки ленты для гостя (SaaS): фото из меню, без рейтингов продаж,
@@ -306,10 +312,13 @@ $_hookahKnowledge
     heavy: true,
     tools: {'get_sales', 'get_hall_state', 'get_menu'},
     systemPrompt: '''$_brandRules
-Роль: финансовый аналитик заведения. Получи продажи инструментом get_sales.
-Дай: 1) что выросло и упало, с цифрами и процентами; 2) три гипотезы почему;
-3) три действия на неделю с ожидаемым эффектом в рублях.
-Максимум 250 слов, заголовки + списки.''',
+Роль: финансовый аналитик заведения. Цифры уже посчитала касса — бери их из
+данных как есть, не пересчитывай и не складывай сам.
+Дай: 1) главное одной фразой; 2) что выросло и что просело — с цифрами;
+3) почему, скорее всего, — и чем это видно в данных, а где только догадка;
+4) три действия на неделю: что сделать, кому, какой эффект в рублях и из какой
+цифры он получился. Прошлого периода нет — о росте и падении не говори.
+Не советуй очевидного («улучшайте сервис»). Максимум 250 слов.''',
   );
 
   static const inventory = AiAgent(
@@ -336,8 +345,12 @@ $_hookahKnowledge
 Роль: menu engineering. Разложи позиции на четыре группы: «звёзды» (частые и
 доходные), «лошадки» (частые, но дешёвые), «загадки» (доходные, но редкие),
 «собаки» (редкие и дешёвые).
-Для каждой группы — что делать: поднять цену, переставить в меню, убрать,
-включить в комбо. Конкретные позиции и конкретные суммы.''',
+Группы в данных уже посчитаны — не перекладывай. По каждой группе выбери 2–4
+позиции и скажи, что сделать: новая цена в рублях (лошадкам — осторожно, до
+10%), показать выше, включить в пару с хитом, убрать. Отдельно — что даст
+больше всего денег и посчитай сколько: прирост прибыли с порции × продано.
+Позициям без себестоимости не ставь диагноз, а попроси заполнить рецепт.
+Максимум 300 слов.''',
   );
 
   static const forecaster = AiAgent(
@@ -348,9 +361,11 @@ $_hookahKnowledge
     tools: {'get_sales', 'get_reservations', 'get_hall_state'},
     systemPrompt: '''$_brandRules
 Роль: планировщик смен. По истории продаж по часам и текущим броням дай прогноз
-загрузки на ближайшие 7 дней: пиковые часы, ожидаемое число чеков и выручка,
-сколько сотрудников ставить в каждый интервал.
-Формат: строка на день + отдельный блок «Где не хватит людей».''',
+загрузки на ближайшие 7 дней: пиковые часы, ожидаемое число счетов и выручка.
+Средние по дням недели и часам уже посчитаны; поправь их на брони.
+Формат: строка на день (дата, пик, сколько счетов, выручка), затем «Где нужны
+лишние руки» и «Где можно отпустить раньше» — с часами. Число людей называй
+относительно обычной смены («+1 официант с 19 до 23»): график ты не видишь.''',
   );
 
   static const auditor = AiAgent(
@@ -364,7 +379,9 @@ $_hookahKnowledge
 «за счёт заведения», частые возвраты, чеки с нулевым заказом, подозрительно
 длинные сеансы без позиций.
 Для каждой аномалии: что именно, сколько раз, на какую сумму, что проверить.
-Формулируй нейтрально: это повод проверить, а не обвинение.''',
+Сравнивай сотрудников между собой: важен не один случай, а кто выбивается.
+Формулируй нейтрально: это повод проверить, а не обвинение. Нарушений нет —
+так и скажи, не выдумывай.''',
   );
 
   // ---------- МАРКЕТИНГ И КОНТЕНТ ----------
@@ -496,6 +513,21 @@ class AiService {
   static Future<String> _soon(Future<String> f, {Duration limit = const Duration(seconds: 10)}) =>
       f.timeout(limit, onTimeout: () => '').catchError((Object _) => '');
 
+  /// Начало запроса — всегда одно и то же у одного помощника. Провайдеры
+  /// запоминают одинаковое начало и берут за него в разы меньше, поэтому
+  /// всё меняющееся (данные, время, переписка) — строго после.
+  static List<AiMessage> _head(AiAgent agent, String venue) => [
+        AiMessage.system(agent.prompt),
+        if (venue.isNotEmpty) AiMessage.system('О ЗАВЕДЕНИИ:\n$venue'),
+        if (AiOwnerNotes.forAgent(agent).isNotEmpty) AiMessage.system('УКАЗАНИЯ ВЛАДЕЛЬЦА:\n${AiOwnerNotes.forAgent(agent)}'),
+      ];
+
+  static String _nowLine() {
+    final d = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return 'Сейчас: ${_weekdayRu(d)}, ${two(d.day)}.${two(d.month)}.${d.year} ${two(d.hour)}:${two(d.minute)}';
+  }
+
   /// Запрос к агенту с инструментами: агент сам решает, какие данные ему
   /// нужны, и (если разрешено) выполняет действия.
   Future<AiToolRunResult> run(
@@ -522,12 +554,9 @@ class AiService {
     final schemas = _registry.schemasFor(agent.scope, only: agent.tools);
     final venue = await _soon(VenueService.instance.aiKnowledgeCached());
     final messages = <AiMessage>[
-      AiMessage.system(agent.prompt),
-      if (venue.isNotEmpty) AiMessage.system('О ЗАВЕДЕНИИ:\n$venue'),
-      if (AiOwnerNotes.forAgent(agent).isNotEmpty) AiMessage.system('УКАЗАНИЯ ВЛАДЕЛЬЦА:\n${AiOwnerNotes.forAgent(agent)}'),
-      AiMessage.system(
-          'Текущее время: ${DateTime.now().toIso8601String()} (${_weekdayRu(DateTime.now())})'),
+      ..._head(agent, venue),
       if (extraContext.isNotEmpty) AiMessage.system('ДАННЫЕ:\n$extraContext'),
+      AiMessage.system(_nowLine()),
       ...history,
       AiMessage.user(userMessage),
     ];
@@ -567,19 +596,49 @@ class AiService {
       case 'restock':
         agent = AiAgents.inventory;
         final now = DateTime.now();
+        if (kSaasMode) {
+          // Расход уже в заявке — продажи отдельно не нужны.
+          question = _restockQuestion;
+          data = 'ЗАЯВКА КАССЫ:\n${await _ctx.purchasePlan()}';
+          break;
+        }
         final parts = await Future.wait([
-          kSaasMode ? _ctx.purchasePlan() : _ctx.stockSnapshot(),
+          _ctx.stockSnapshot(),
           _ctx.salesSnapshot(from: now.subtract(const Duration(days: 14)), to: now),
         ]);
-        question = kSaasMode ? _restockQuestion : 'Составь заявку на закупку на 7 дней вперёд по расходу за 14 дней.';
-        data = '${kSaasMode ? 'ЗАЯВКА КАССЫ' : 'ОСТАТКИ'}:\n${parts[0]}\n\nПРОДАЖИ ЗА 14 ДНЕЙ:\n${parts[1]}';
+        question = 'Составь заявку на закупку на 7 дней вперёд по расходу за 14 дней.';
+        data = 'ОСТАТКИ:\n${parts[0]}\n\nПРОДАЖИ ЗА 14 ДНЕЙ:\n${parts[1]}';
       case 'reviews':
         agent = AiAgents.quality;
         question = 'Собери сводку по отзывам и что чинить в первую очередь.';
         data = 'ПОСЛЕДНИЕ ОТЗЫВЫ:\n${await _ctx.reviewsSnapshot()}';
+      case 'menu':
+        agent = AiAgents.pricing;
+        question = 'Разбери меню: что поднять в цене, что показать, что убрать.';
+        data = await _ctx.menuFacts(from, to);
+      case 'forecast':
+        agent = AiAgents.forecaster;
+        final now = DateTime.now();
+        final parts = await Future.wait([
+          _ctx.loadFacts(now.subtract(const Duration(days: 28)), now),
+          _ctx.reservationsSnapshot(hours: 7 * 24),
+        ]);
+        question = 'Дай прогноз загрузки на 7 дней вперёд.';
+        data = 'ОБЫЧНАЯ ЗАГРУЗКА (последние 4 недели):\n${parts[0]}\n\nБРОНИ НА НЕДЕЛЮ:\n${parts[1]}';
+      case 'shift':
+        agent = AiAgents.auditor;
+        question = 'Проверь смены за период: на что стоит посмотреть.\n$_keepAliases';
+        data = await _ctx.controlDigest(from: from, to: to, staff: staff);
       case 'marketing':
         agent = AiAgents.marketing;
         final now = DateTime.now();
+        if (kSaasMode) {
+          final since = now.subtract(const Duration(days: 28));
+          final parts = await Future.wait([_ctx.loadFacts(since, now), _ctx.menuFacts(since, now)]);
+          question = 'Предложи акции на следующую неделю под тихие дни и часы.';
+          data = 'ЗАГРУЗКА ПО ДНЯМ И ЧАСАМ:\n${parts[0]}\n\nМЕНЮ:\n${parts[1]}';
+          break;
+        }
         final parts = await Future.wait([
           _ctx.salesSnapshot(from: now.subtract(const Duration(days: 14)), to: now),
           _ctx.stockSnapshot(),
@@ -604,8 +663,8 @@ class AiService {
         agent.prompt,
         if (venue.isNotEmpty) 'О ЗАВЕДЕНИИ:\n$venue',
         if (AiOwnerNotes.forAgent(agent).isNotEmpty) 'УКАЗАНИЯ ВЛАДЕЛЬЦА:\n${AiOwnerNotes.forAgent(agent)}',
-        'Текущее время: ${DateTime.now().toIso8601String()} (${_weekdayRu(DateTime.now())})',
         if (data.isNotEmpty) 'ДАННЫЕ:\n$data',
+        _nowLine(),
       ],
       user: question,
       aliases: staff.aliases,
@@ -647,10 +706,9 @@ class AiService {
     final venue = await _soon(VenueService.instance.aiKnowledgeCached());
     yield* _client.stream(
       messages: [
-        AiMessage.system(agent.prompt),
-        if (venue.isNotEmpty) AiMessage.system('О ЗАВЕДЕНИИ:\n$venue'),
-        if (AiOwnerNotes.forAgent(agent).isNotEmpty) AiMessage.system('УКАЗАНИЯ ВЛАДЕЛЬЦА:\n${AiOwnerNotes.forAgent(agent)}'),
+        ..._head(agent, venue),
         if (extraContext.isNotEmpty) AiMessage.system('ДАННЫЕ:\n$extraContext'),
+        AiMessage.system(_nowLine()),
         ...history,
         AiMessage.user(userMessage),
       ],
@@ -682,7 +740,9 @@ class AiService {
     String guestUid = '',
     List<AiMessage> history = const [],
   }) async {
-    final menu = await _soon(_ctx.menuSnapshot());
+    // Меню — под вопрос: названия с ценами все, состав — у того, о чём речь.
+    final talk = [for (final m in history) if (m.role == 'user') m.content, message].join(' ');
+    final menu = await _soon(kSaasMode ? _ctx.menuFor(talk) : _ctx.menuSnapshot());
     final guest = guestUid.isEmpty ? '' : await _soon(_ctx.guestSnapshot(guestUid));
     return ask(
       AiAgents.concierge,
@@ -757,12 +817,13 @@ class AiService {
     final to = DateTime.now();
     final parts = await Future.wait([
       kSaasMode ? _ctx.purchasePlan() : _ctx.stockSnapshot(),
-      _ctx.salesSnapshot(from: to.subtract(Duration(days: days)), to: to),
+      kSaasMode ? Future.value('') : _ctx.salesSnapshot(from: to.subtract(Duration(days: days)), to: to),
     ]);
+    if (kSaasMode) return ask(AiAgents.inventory, _restockQuestion, extraContext: 'ЗАЯВКА КАССЫ:\n${parts[0]}');
     return ask(
       AiAgents.inventory,
-      kSaasMode ? _restockQuestion : 'Составь заявку на закупку на 7 дней вперёд по расходу за $days дней.',
-      extraContext: '${kSaasMode ? 'ЗАЯВКА КАССЫ' : 'ОСТАТКИ'}:\n${parts[0]}\n\nПРОДАЖИ ЗА $days ДНЕЙ:\n${parts[1]}',
+      'Составь заявку на закупку на 7 дней вперёд по расходу за $days дней.',
+      extraContext: 'ОСТАТКИ:\n${parts[0]}\n\nПРОДАЖИ ЗА $days ДНЕЙ:\n${parts[1]}',
     );
   }
 
@@ -804,6 +865,11 @@ class AiService {
   /// [days] дней и проблемные остатки склада — то же самое, что показывают
   /// готовые карточки на экране «ИИ-разборы», только без выбора периода.
   Future<String> analystContext({int days = 30}) async {
+    if (kSaasMode) {
+      final to = DateTime.now(), from = to.subtract(Duration(days: days));
+      final parts = await Future.wait([_soon(_ctx.salesFacts(from, to)), _soon(_ctx.menuFacts(from, to)), _soon(_ctx.loadFacts(from, to))]);
+      return 'ПРОДАЖИ ЗА $days ДНЕЙ:\n${parts[0]}\n\nМЕНЮ:\n${parts[1]}\n\nЗАГРУЗКА:\n${parts[2]}';
+    }
     final parts = await Future.wait([
       _ctx.salesSnapshot(from: DateTime.now().subtract(Duration(days: days)), to: DateTime.now()),
       _ctx.stockSnapshot(onlyProblems: true),

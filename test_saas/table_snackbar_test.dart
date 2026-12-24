@@ -26,6 +26,7 @@ import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 
 class _TestAuth implements EngineAuth {
@@ -102,8 +103,7 @@ void main() {
   }
 
   Future<void> close(WidgetTester t) async {
-    await t.pumpWidget(const SizedBox());
-    await t.pump(const Duration(hours: 2)); // таймеры служб — дождаться
+    await closeScreen(t); // таймеры служб — дождаться
   }
 
   for (final scale in [1.0, 1.3]) {

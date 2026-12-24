@@ -63,10 +63,9 @@ Future<bool> closeShiftWithCashCount(BuildContext context,
     // Регистратор в заведении — закрываем смену и на нём (Z-отчёт ККТ):
     // иначе через 24 часа он перестанет пробивать чеки. Облачную кассу
     // закрывает провайдер сам.
-    final kkt = kassaService;
     String fiscalNote = '';
-    if (kkt is LocalKkt && kkt.isAvailable) {
-      final f = await kkt.closeShift(uuid: 'z-${shift.id}');
+    final f = await closeLocalKkts('z-${shift.id}');
+    if (f != null) {
       await fs.saveZFiscal(shift.id, f).catchError((Object _) {});
       fiscalNote = f.ok ? ' · смена на ККТ закрыта' : ' · ККТ: ${f.error}. Повторите в Админ → Z-отчёт';
     }

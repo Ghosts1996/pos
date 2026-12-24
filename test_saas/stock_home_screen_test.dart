@@ -31,6 +31,7 @@ import 'package:hookah_pos/theme/app_colors.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/scan_code.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 
 class _TestAuth implements EngineAuth {
@@ -121,8 +122,7 @@ void main() {
   /// Экран закрыт: подписки отпускают базу через несколько секунд.
   Future<void> close(WidgetTester t) async {
     expect(t.takeException(), isNull);
-    await t.pumpWidget(const SizedBox());
-    await t.pump(const Duration(hours: 2));
+    await closeScreen(t);
   }
 
   Future<void> shot(WidgetTester t, String name) async {

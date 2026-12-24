@@ -6,13 +6,18 @@ import 'package:crypto/crypto.dart';
 
 import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
+import '../../models/reservation_model.dart';
 import '../../models/session_model.dart';
+import '../../models/table_model.dart';
 import '../../utils/promo_policy.dart';
+import '../../utils/hall_layout.dart' show compareTables;
 import '../../utils/sale_kind.dart';
+import '../../utils/table_label.dart';
 import '../../utils/service_charge.dart';
 import '../app_scope.dart';
 import '../../data/app_db.dart';
 import '../firestore_service.dart';
+import '../purchase_service.dart';
 import '../hookah/brand_profiles.dart';
 import '../hookah/mix_engine.dart';
 import '../hookah/tobacco_shelf.dart';
@@ -163,6 +168,8 @@ class StaffBrain {
       }
     }
     if (item != null && _infoRe.hasMatch(q)) return itemAnswer(item, items);
+    final live = await _liveAnswer(q);
+    if (live != null) return live;
     if (_stockRe.hasMatch(q) && !q.contains('стол')) {
       final text = await AiContextService().stockSnapshot(onlyProblems: true);
       return text == 'Склад в норме.'
@@ -181,6 +188,82 @@ class StaffBrain {
       } catch (_) {}
     }
     return null;
+  }
+
+  static final _freeRe = RegExp(r'свободн\S* (стол|мест)|(стол|мест)\S* свобод|куда (по|рас)садить|где посадить');
+  static final _booksRe = RegExp(r'^(какие |есть |покажи |список )?(у нас )?(сегодня )?(ближайш\S* )?брон\S*( (есть|сегодня|на сегодня|на вечер))?$|кто (сегодня )?(придет|забронировал)');
+  static final _stopRe = RegExp(r'стоп.?лист|в стопе|что (в )?стоп');
+  static final _buyRe = RegExp(r'что (нужно |надо )?(заказать|докупить|купить|закупить)|чего не хватает|(список|заявк)\S* (на )?(закупк|покупк)');
+
+  /// Про зал, брони, стоп и закупку касса знает сама — ИИ не нужен.
+  static Future<String?> _liveAnswer(String q) async {
+    const wait = Duration(seconds: 8);
+    if (_freeRe.hasMatch(q) && !RegExp(r'завтра|вечер|к \d|в \d|на \d+ час').hasMatch(q)) {
+      final tables = (await AppScope.col('tables').get().timeout(wait)).docs.map(TableModel.fromDoc).where((t) => !t.isTakeaway).toList();
+      if (tables.isEmpty) return null;
+      final m = RegExp(r'(\d+)').firstMatch(q);
+      final people = int.tryParse(m?[1] ?? '') ?? _people(q);
+      final free = tables.where((t) => t.activeSessionIds.isEmpty && t.status != 'occupied').toList()
+        ..sort((a, b) => people > 0 && a.seats != b.seats ? a.seats.compareTo(b.seats) : compareTables(a, b));
+      final fit = people > 0 ? free.where((t) => t.seats >= people).toList() : free;
+      if (free.isEmpty) return 'Свободных столов нет: заняты все ${tables.length}.';
+      if (fit.isEmpty) return 'Свободных столов на $people нет. Свободны: ${free.map((t) => '${tableLabel(t.name)} (${seatsLabel(t.seats)})').join(', ')} — можно сдвинуть.';
+      final now = DateTime.now();
+      final books = <String, DateTime>{};
+      try {
+        final snap = await AppScope.col('reservations')
+            .where('startTime', isGreaterThanOrEqualTo: Timestamp.fromDate(now))
+            .where('startTime', isLessThan: Timestamp.fromDate(now.add(const Duration(hours: 4))))
+            .orderBy('startTime')
+            .get()
+            .timeout(wait);
+        for (final r in snap.docs.map(ReservationModel.fromDoc)) {
+          if (r.status == ReservationStatus.cancelled || r.status == ReservationStatus.noShow || r.status == ReservationStatus.seated) continue;
+          books.putIfAbsent(r.tableId, () => r.startTime);
+        }
+      } catch (_) {}
+      // Стол без близкой брони — первым.
+      fit.sort((a, b) => (books[a.id] == null ? 0 : 1) - (books[b.id] == null ? 0 : 1));
+      String two(int v) => v.toString().padLeft(2, '0');
+      return '${people > 0 ? 'На $people подойдут' : 'Свободны ${free.length} из ${tables.length}'}:\n${fit.take(12).map((t) {
+        final b = books[t.id];
+        return '— ${tableLabel(t.name)}, ${seatsLabel(t.seats)}${b == null ? '' : ' · бронь в ${two(b.hour)}:${two(b.minute)}'}';
+      }).join('\n')}';
+    }
+    if (_booksRe.hasMatch(q)) {
+      final now = DateTime.now();
+      final snap = await AppScope.col('reservations')
+          .where('startTime', isGreaterThanOrEqualTo: Timestamp.fromDate(now.subtract(const Duration(minutes: 30))))
+          .where('startTime', isLessThan: Timestamp.fromDate(now.add(const Duration(hours: 16))))
+          .orderBy('startTime')
+          .get()
+          .timeout(wait);
+      final list = snap.docs
+          .map(ReservationModel.fromDoc)
+          .where((r) => r.status == ReservationStatus.newRequest || r.status == ReservationStatus.confirmed)
+          .toList();
+      if (list.isEmpty) return 'Ближайших броней нет.';
+      String two(int v) => v.toString().padLeft(2, '0');
+      return 'Ближайшие брони:\n${list.take(20).map((r) => '— ${two(r.startTime.hour)}:${two(r.startTime.minute)}, '
+          '${r.tableName.isEmpty ? 'стол не выбран' : tableLabel(r.tableName)}, ${r.guestsCount} чел.'
+          '${r.status == ReservationStatus.newRequest ? ' · не подтверждена' : ''}').join('\n')}';
+    }
+    if (_stopRe.hasMatch(q)) return (await AiContextService().stopList().timeout(wait)).replaceAll('\n- ', '\n— ').trim();
+    if (_buyRe.hasMatch(q)) {
+      final p = (await PurchaseData.load()).plan(3);
+      if (p.lines.isEmpty) return 'Докупать нечего: продуктов хватает.';
+      return 'Докупить на 3 дня:\n${p.lines.take(25).map((l) => '— ${l.item.name}: ${l.amountText}${l.dishes.isEmpty ? '' : ' (не хватает на: ${l.dishes.take(2).join(', ')})'}').join('\n')}'
+          '${p.lines.length > 25 ? '\nи ещё ${p.lines.length - 25}' : ''}\nОтправить поставщику: Админ → «Склад» → «Что заказать».';
+    }
+    return null;
+  }
+
+  static int _people(String q) {
+    const words = {'двоих': 2, 'двое': 2, 'пару': 2, 'троих': 3, 'трое': 3, 'четверых': 4, 'четверо': 4, 'пятерых': 5, 'пятеро': 5, 'шестерых': 6, 'шестеро': 6, 'семерых': 7, 'восьмерых': 8, 'десятерых': 10};
+    for (final w in q.split(' ')) {
+      if (words[w] != null) return words[w]!;
+    }
+    return 0;
   }
 
   String _qaId(String normQuestion) => 'qa_${sha1.convert(utf8.encode(normQuestion)).toString().substring(0, 20)}';

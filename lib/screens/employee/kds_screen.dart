@@ -7,6 +7,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
+import '../../widgets/accept_guest_order.dart';
 
 /// Экран кальянной/бара (KDS): очередь заказов гостей и вызовов из зала
 /// крупными карточками — чтобы видеть с расстояния и работать в одно касание.
@@ -110,12 +111,9 @@ class KdsScreen extends StatelessWidget {
       minutes: waiting,
       actionLabel: preparing ? 'Готово' : 'Принять в чек',
       onAction: () async {
+        if (!preparing) return acceptOrderAndPrint(context, o, employee);
         try {
-          if (preparing) {
-            await service.markOrderReady(o, employee.name);
-          } else {
-            await service.acceptGuestOrder(o, employee.name, employeeId: employee.id);
-          }
+          await service.markOrderReady(o, employee.name);
         } catch (e) {
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));

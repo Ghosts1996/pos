@@ -33,6 +33,7 @@ import '../../utils/promo_policy.dart';
 import '../../utils/constants.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/referral_service.dart';
+import '../../widgets/shift_for_payment.dart';
 import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/bonus_redeem_panel.dart';
 import '../../models/client_models.dart';
@@ -763,6 +764,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       _debtApprovedBy = admin;
     }
     setState(() => _busy = true);
+    if (!_training &&
+        !await ShiftForPayment.ensure(context, employeeId: widget.employeeId, employeeName: widget.employeeName)) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (!mounted) return;
     if (!await _confirmStock()) {
       if (mounted) setState(() => _busy = false);
       return;

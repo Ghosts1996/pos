@@ -1,11 +1,15 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../build_info.dart';
 import 'app_scope.dart';
+import '../utils/hourly.dart';
+import '../utils/kitchen_mode.dart';
+import '../utils/service_charge.dart';
 import '../utils/shared_stream.dart';
 import '../models/reservation_model.dart';
 import '../models/venue_models.dart';
 import 'venue_service.dart';
 import 'firestore_service.dart';
+import 'printer_service.dart';
 import '../models/session_model.dart';
 import '../models/table_model.dart';
 import 'pii_gateway_service.dart';
@@ -673,8 +677,10 @@ class ReservationService {
       }
 
       final freshTable = await tx.get(tableRef);
-      final data = freshTable.data();
+      var data = freshTable.data();
       if (data == null) throw StateError('Стол брони удалён из карты зала.');
+      // Стол «помнит» закрытый чек — гостей это задерживать не должно.
+      if (kSaasMode) data = await FirestoreService().withoutStaleChecks(tx, data);
 
       final ids = ((data['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList();
       final maxOpen = (data['maxOpenSessions'] as num?)?.toInt() ?? 2;
@@ -694,13 +700,35 @@ class ReservationService {
         startTime: now,
         plannedEnd: now.add(Duration(minutes: reservation.durationMinutes)),
         orderItems: preOrder,
+        // Сколько пришло — известно из брони: от этого зависят процент за
+        // обслуживание и выручка на гостя.
+        guests: kSaasMode ? reservation.guestsCount.clamp(0, 99) : 0,
       );
+      final sessionMap = session.toMap();
+      if (kSaasMode) {
+        // Предзаказ — такой же новый заказ для цеха: со временем добавления
+        // (без него бегунок не печатался) и с ожиданием кнопки «На кухню».
+        final items = [
+          for (final i in preOrder)
+            if (HourlyLines.isService(i))
+              HourlyLines.served(i.startedAt(HourlyLines.now()))
+            else
+              i.startedAt(now).withDraft(kitchenByButton && stationHasPrinter(i.effectiveKind) ? i.qty : 0)
+        ];
+        // Кабинка: время платное и у тех, кто пришёл по брони.
+        final price = (data['hourlyPrice'] as num?)?.toDouble() ?? 0;
+        if (HourlyLines.cabinApplies(hourlyPrice: price)) {
+          items.insert(0, HourlyLines.cabinLine('${data['name'] ?? reservation.tableName}', price));
+        }
+        ServiceCharge.syncItems(items, sessionMap);
+        sessionMap['orderItems'] = items.map((i) => i.toMap()).toList();
+      }
       // Предоплата брони (SaaS) — уже оплачена онлайн: в счёт как оплата
       // гостя; то, по чему касса пробила «аванс», при закрытии — зачётом аванса.
       final prepaid = (resData['prepaidTotal'] as num?)?.toDouble() ?? 0;
       final advance = ((((resData['fiscalAuto'] as Map?)?['advance'] as Map?)?['amount']) as num?)?.toDouble() ?? 0;
       tx.set(sessionRef, {
-        ...session.toMap(),
+        ...sessionMap,
         if (kSaasMode && prepaid > 0) ...{
           'guestPaidTotal': prepaid,
           'guestPaymentIds': (resData['prepayPaymentIds'] as List?) ?? const [],

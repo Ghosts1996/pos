@@ -40,8 +40,9 @@ const rep = createAiReports({
 const flush = () => new Promise((r) => setTimeout(r, 20));
 let n = 0;
 const ok = async (name, fn) => { await fn(); n++; console.log(`✓ ${name}`); };
+let uniq = 0; // каждый раз новые данные: одинаковые сервер второй раз не считает
 const body = (extra = {}) => ({ tenantId: "t1", action: "start", kind: "sales", title: "Разбор выручки", period: { from: "2026-11-20", to: "2026-11-27" },
-  system: ["Ты аналитик", "ДАННЫЕ: выручка 100"], user: "Разбери", heavy: true, aliases: { "Сотрудник №1": "Анна", "evil": "x" }, ...extra });
+  system: ["Ты аналитик", "ДАННЫЕ: выручка 100", `Чеков: ${++uniq}`], user: "Разбери", heavy: true, aliases: { "Сотрудник №1": "Анна", "evil": "x" }, ...extra });
 
 (async () => {
   await ok("задание принято сразу, разбор готов без кассы", async () => {
@@ -69,6 +70,25 @@ const body = (extra = {}) => ({ tenantId: "t1", action: "start", kind: "sales", 
     const d = docs.get(`tenants/t1/aiReports/${res.body.id}`);
     assert.equal(d.status, "failed");
     assert.match(d.error, /503/);
+  });
+
+  await ok("данные не изменились — отдаём готовый разбор, ИИ второй раз не спрашиваем", async () => {
+    let asked = 0;
+    answer = async () => { asked++; return "Готово"; };
+    const send = async (over) => { const res = {}; await rep.handle({ uid: "u1", body: body({ system: ["Роль", "ДАННЫЕ: 5", "Сейчас: чт 10:00"], ...over }) }, res); await flush(); return res.body; };
+    const a = await send();
+    const b = await send({ system: ["Роль", "ДАННЫЕ: 5", "Сейчас: чт 11:30"] });
+    assert.deepEqual([b.id, b.same, asked], [a.id, true, 1]);
+    assert.notEqual((await send({ system: ["Роль", "ДАННЫЕ: 6"] })).id, a.id, "данные другие — считаем");
+    assert.notEqual((await send({ aliases: { "Сотрудник №1": "Олег" } })).id, a.id, "за номером другой человек");
+    t += 7 * 3600 * 1000;
+    assert.notEqual((await send()).id, a.id, "прошло больше 6 часов");
+    assert.equal(asked, 4);
+    // Прошлый не удался — готового нет, пробуем снова.
+    answer = async () => { throw new Error("503"); };
+    const f = await send({ user: "Другое" });
+    answer = async () => "Вышло";
+    assert.notEqual((await send({ user: "Другое" })).id, f.id);
   });
 
   await ok("без ИИ, без прав, без данных, чужой вид — отказ", async () => {
@@ -106,5 +126,5 @@ const body = (extra = {}) => ({ tenantId: "t1", action: "start", kind: "sales", 
     assert.equal(d.refs.E1.video_deep_links[0].preroll_sec, 7);
     assert.equal(d.aliases["Сотрудник №1"], "staff:e1");
   });
-  console.log(`ai-reports: ${n} из 6 проверок`);
+  console.log(`ai-reports: ${n} из 7 проверок`);
 })().catch((e) => { console.error(e); process.exit(1); });

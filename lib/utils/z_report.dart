@@ -460,6 +460,9 @@ class ZFiscal {
   final String documentNumber;
   final String fiscalSign;
   final String fnNumber;
+
+  /// Два юрлица — две кассы: итог каждой (основная, вторая). Пусто — касса одна.
+  final List<ZFiscal> parts;
   const ZFiscal({
     required this.ok,
     this.error = '',
@@ -467,10 +470,30 @@ class ZFiscal {
     this.documentNumber = '',
     this.fiscalSign = '',
     this.fnNumber = '',
+    this.parts = const [],
   });
+
+  /// Общий итог двух касс: закрыто, только если закрыты обе; в тексте —
+  /// какая именно не закрылась.
+  factory ZFiscal.both(ZFiscal main, ZFiscal second, {String secondName = ''}) {
+    final name = secondName.isEmpty ? 'второе юрлицо' : secondName;
+    return ZFiscal(
+      ok: main.ok && second.ok,
+      error: [
+        if (main.error.isNotEmpty && (!main.ok || second.ok)) 'основная касса — ${main.error}',
+        if (second.error.isNotEmpty && (!second.ok || main.ok)) '$name — ${second.error}',
+      ].join('; '),
+      shiftNumber: main.shiftNumber,
+      documentNumber: main.documentNumber,
+      fiscalSign: main.fiscalSign,
+      fnNumber: main.fnNumber,
+      parts: [main, second],
+    );
+  }
 
   Map<String, dynamic> toMap() => {
         'ok': ok,
+        if (parts.isNotEmpty) 'parts': [for (final p in parts) p.toMap()],
         if (error.isNotEmpty) 'error': error,
         if (shiftNumber > 0) 'shiftNumber': shiftNumber,
         if (documentNumber.isNotEmpty) 'documentNumber': documentNumber,
@@ -485,6 +508,10 @@ class ZFiscal {
         documentNumber: '${m['documentNumber'] ?? ''}',
         fiscalSign: '${m['fiscalSign'] ?? ''}',
         fnNumber: '${m['fnNumber'] ?? ''}',
+        parts: [
+          for (final p in (m['parts'] is List ? m['parts'] as List : const []))
+            if (p is Map) ZFiscal.fromMap(Map<String, dynamic>.from(p)),
+        ],
       );
 }
 

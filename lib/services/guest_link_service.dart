@@ -10,7 +10,9 @@ import '../models/client_models.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
 import '../models/table_model.dart';
+import '../utils/hourly.dart';
 import '../utils/phone_utils.dart';
+import '../utils/service_charge.dart';
 import 'pii_gateway_service.dart';
 import 'push_service.dart';
 import 'venue_service.dart';
@@ -927,10 +929,14 @@ class GuestLinkService {
 
       for (final incoming in priced) {
         final idx = current.indexWhere((i) => i.lineId == incoming.lineId);
+        // Услугу не готовят, почасовая идёт сама — как из меню кассы.
+        final service = kSaasMode && HourlyLines.isService(incoming);
         if (idx >= 0) {
-          current[idx] = current[idx].plus(incoming.qty, employeeId: employeeId);
+          if (incoming.hourly) continue;
+          final next = current[idx].plus(incoming.qty, employeeId: employeeId);
+          current[idx] = service ? HourlyLines.served(next) : next;
         } else {
-          current.add(OrderItem(
+          final line = OrderItem(
             menuItemId: incoming.menuItemId,
             name: incoming.name,
             price: incoming.price,
@@ -939,10 +945,14 @@ class GuestLinkService {
             noPromo: incoming.noPromo,
             kind: incoming.kind,
             by: employeeId.isEmpty ? const {} : {employeeId: incoming.qty},
-            since: DateTime.now(),
-          ));
+            hourly: incoming.hourly,
+            since: incoming.hourly ? HourlyLines.now() : DateTime.now(),
+          );
+          current.add(service ? HourlyLines.served(line) : line);
         }
       }
+      // Процент за обслуживание виден в счёте сразу, а не перед предчеком.
+      ServiceCharge.syncItems(current, data);
 
       tx.update(sessionRef, {
         'orderItems': current.map((e) => e.toMap()).toList(),
@@ -963,6 +973,7 @@ class GuestLinkService {
     if (problem != null) throw StateError(problem);
     // Принятый заказ гостя — такой же новый заказ для цеха.
     for (final i in priced) {
+      if (kSaasMode && HourlyLines.isService(i)) continue;
       SignalHub.instance.itemAdded(order.sessionId, station: i.effectiveKind, lineId: i.lineId, name: i.displayName, qty: i.qty);
     }
   }

@@ -772,6 +772,39 @@ void applySecondEntity(Object? raw) {
   kassaService2 = kassaProviderFrom(m);
 }
 
+/// Регистраторы в зале, на которых смену закрываем мы: основной и второго
+/// юрлица (null — кассы нет или она облачная, там смену закрывает провайдер).
+(LocalKkt?, LocalKkt?) get _localKkts {
+  LocalKkt? of(KassaService k) => k is LocalKkt && k.isAvailable ? k : null;
+  return (of(kassaService), kassa2Active ? of(kassaService2) : null);
+}
+
+bool get hasLocalKkt => _localKkts.$1 != null || _localKkts.$2 != null;
+
+/// Закрыть смену (Z-отчёт) на всех кассах в зале. Раньше закрывалась только
+/// основная: касса второго юрлица через 24 часа переставала пробивать чеки.
+/// [was] — прошлая попытка: закрытую тогда кассу второй раз не трогаем.
+/// null — касс в зале нет.
+Future<ZFiscal?> closeLocalKkts(String uuid, {ZFiscal? was}) async {
+  final (main, second) = _localKkts;
+  Future<ZFiscal> run(LocalKkt k, String id, ZFiscal? before) async {
+    if (before != null && before.ok) return before;
+    try {
+      return await k.closeShift(uuid: id);
+    } catch (e) {
+      return ZFiscal(ok: false, error: '$e');
+    }
+  }
+
+  if (main == null && second == null) return null;
+  if (second == null) return run(main!, uuid, null);
+  if (main == null) return run(second, uuid, null);
+  final parts = was != null && was.parts.length == 2 ? was.parts : null;
+  final a = await run(main, uuid, parts?[0]);
+  final b = await run(second, '$uuid-2', parts?[1]);
+  return ZFiscal.both(a, b, secondName: kassa2Name);
+}
+
 /// Касса для чека: второе юрлицо — его касса, иначе основная.
 KassaService kassaFor(FiscalReceipt r) => r.entity == '2' ? kassaService2 : kassaService;
 

@@ -16,9 +16,12 @@
  * от телефонов и почт (venueAiComplete → pii-scrub).
  */
 
-const KINDS = new Set(["sales", "restock", "reviews", "marketing", "hostess", "menu", "shift", "vision"]);
+const crypto = require("crypto");
+
+const KINDS = new Set(["sales", "restock", "reviews", "marketing", "hostess", "menu", "shift", "forecast", "vision"]);
 const MAX_SYSTEM = 120000; // символов данных на один разбор
 const PER_HOUR = 30; // разборов в час на заведение
+const SAME_MS = 6 * 60 * 60 * 1000; // те же данные — тот же разбор, токены не тратим
 const STALE_MS = 15 * 60 * 1000; // «готовится» дольше — сервер перезапускался
 
 function createAiReports(deps) {
@@ -59,6 +62,12 @@ function createAiReports(deps) {
     const user = clean(body.user, 4000);
     if (!user || !system.length) throw new HttpError(400, "Нет данных для разбора");
     if (system.join("\n").length > MAX_SYSTEM) throw new HttpError(413, "Слишком много данных — выберите период короче");
+    // Данные с прошлого раза не изменились — отдаём готовый разбор. Строка
+    // «Сейчас: …» в подсказке в счёт не идёт.
+    const hash = crypto.createHash("sha256").update(JSON.stringify([kind, system.filter((x) => !x.startsWith("Сейчас: ")), user, body.aliases || {}])).digest("hex");
+    const same = (await col(tenantId).where("hash", "==", hash).get().catch(() => null))?.docs
+      .find((d) => ["done", "running"].includes(d.data().status) && now() - (d.data().createdAt?.toMillis?.() || 0) < SAME_MS);
+    if (same) return { id: same.id, same: true };
     if (limited(tenantId)) throw new HttpError(429, "Слишком много разборов за час — попробуйте позже");
     const vendor = await aiVendor(tenantId);
     if (!vendor) throw new HttpError(412, "ИИ не подключён — откройте «Настройки ИИ» и вставьте ключ");
@@ -77,6 +86,7 @@ function createAiReports(deps) {
       title: clean(body.title, 80) || kind,
       period,
       status: "running",
+      hash,
       createdAt: ts(now()),
       by: uid,
       aliases,

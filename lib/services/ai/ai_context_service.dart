@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../build_info.dart';
 import '../app_scope.dart';
 import '../purchase_service.dart';
+import 'venue_facts.dart';
 import '../../models/client_models.dart';
 import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
@@ -40,6 +41,78 @@ class AiContextService {
   static String scrubContacts(String text) => text
       .replaceAll(_emailLike, '[почта скрыта]')
       .replaceAll(_phoneLike, '[телефон скрыт]');
+
+  // ---------- ФАКТЫ ДЛЯ ИИ (SaaS, см. VenueFacts) ----------
+
+  Future<List<SessionModel>> _checks(DateTime from, DateTime to) async => (await AppScope.col('sessions')
+          .where('closedAt', isGreaterThanOrEqualTo: Timestamp.fromDate(from))
+          .where('closedAt', isLessThan: Timestamp.fromDate(to))
+          .get())
+      .docs
+      .map(SessionModel.fromDoc)
+      .toList();
+
+  /// Продажи и такой же прошлый отрезок: рост и падение считает касса.
+  Future<String> salesFacts(DateTime from, DateTime to, {AiPseudonyms? staff}) async {
+    final both = await Future.wait([_checks(from, to), _checks(from.subtract(to.difference(from)), from)]);
+    return VenueFacts.sales(now: both[0], before: both[1], from: from, to: to, alias: staff?.of);
+  }
+
+  Future<String> menuFacts(DateTime from, DateTime to) async {
+    final parts = await Future.wait([_checks(from, to), AppScope.col('menuItems').get(), _stockMap()]);
+    return VenueFacts.menu(
+      now: parts[0] as List<SessionModel>,
+      menu: (parts[1] as QuerySnapshot<Map<String, dynamic>>).docs.map(MenuItem.fromDoc).toList(),
+      stock: parts[2] as Map<String, InventoryItem>,
+      days: (to.difference(from).inHours / 24).round().clamp(1, 400),
+    );
+  }
+
+  Future<String> loadFacts(DateTime from, DateTime to) async =>
+      VenueFacts.load(list: await _checks(from, to), from: from, to: to);
+
+  Future<String> controlFacts(DateTime from, DateTime to, AiPseudonyms staff) async =>
+      VenueFacts.control(await _checks(from, to), staff.of);
+
+  /// Меню под вопрос — см. [VenueFacts.menuFor].
+  Future<String> menuFor(String talk, {bool forGuest = true}) async {
+    final both = await Future.wait([AppScope.col('menuCategories').orderBy('order').get(), AppScope.col('menuItems').get()]);
+    final cats = {for (final d in both[0].docs) d.id: '${d.data()['name'] ?? ''}'};
+    final order = cats.keys.toList();
+    final items = both[1].docs.map(MenuItem.fromDoc).toList()
+      ..sort((a, b) => order.indexOf(a.categoryId).compareTo(order.indexOf(b.categoryId)));
+    return VenueFacts.menuFor(talk, [for (final i in items) (i, cats[i.categoryId] ?? '')], forGuest: forGuest);
+  }
+
+  static final _hallRe = RegExp(r'стол|зал|свобод|занят|посад|пересад|рассад|счет|чек|гост|сид|ждет|ждут|кто |время|загру|смен');
+  static final _bookRe = RegExp(r'брон|резерв|придут|посад|рассад|свобод|вечер|приш');
+  static final _stockRe2 = RegExp(r'склад|остат|законч|заканч|мало|хват|заказат|докуп|закуп|стоп|приход|продукт');
+  static final _menuRe = RegExp(
+      r'меню|блюд|напит|коктейл|вин|пив|кофе|чай|десерт|закуск|салат|суп|горяч|предлож|посовет|порекоменд|подать|соче|аллерг|состав|веган|постн|остр|безалкогол|алкогол|цен|стоит|рубл|перекус|сладк|хит|популярн|дет|завтрак');
+
+  /// Что ассистенту зала нужно для этого вопроса: про бронь — брони, про
+  /// блюда — меню, про склад — чего не хватает. Раньше уходило одно и то же
+  /// на любой вопрос, а меню ассистент не видел вовсе.
+  Future<String> staffContext(String question, {String before = ''}) async {
+    final q = question.toLowerCase().replaceAll('ё', 'е');
+    // Короткое продолжение («а завтра?») — по смыслу прошлого вопроса.
+    final talk = q.split(' ').length <= 4 ? '${before.toLowerCase().replaceAll('ё', 'е')} $q' : q;
+    final menu = _menuRe.hasMatch(talk), stock = _stockRe2.hasMatch(talk), book = _bookRe.hasMatch(talk);
+    final hall = _hallRe.hasMatch(talk) || !(menu || stock || book);
+    Future<String> part(bool on, String title, Future<String> Function() f) async {
+      if (!on) return '';
+      final t = await f().timeout(const Duration(seconds: 10), onTimeout: () => '').catchError((Object _) => '');
+      return t.isEmpty ? '' : '$title:\n$t';
+    }
+
+    final parts = await Future.wait([
+      part(menu, 'МЕНЮ', () => menuFor(talk, forGuest: false)),
+      part(hall, 'ЗАЛ СЕЙЧАС', hallSnapshot),
+      part(book, 'БРОНИ', reservationsSnapshot),
+      part(stock, 'СКЛАД И ЗАКУПКА', () => purchasePlan(days: 3)),
+    ]);
+    return parts.where((p) => p.isNotEmpty).join('\n\n');
+  }
 
   // ---------- МЕНЮ ----------
 
@@ -541,16 +614,35 @@ extension AiVenueDigest on AiContextService {
   Future<String> venueDigest({required DateTime from, required DateTime to, required AiPseudonyms staff}) async {
     final parts = <String>[
       'Период: ${_d(from)} — ${_d(to)}',
-      await _safe('ПРОДАЖИ', () => _salesDigest(from, to, staff)),
+      await _safe('ПРОДАЖИ', () => kSaasMode ? salesFacts(from, to, staff: staff) : _salesDigest(from, to, staff)),
       await _safe('СМЕНЫ ПЕРСОНАЛА', () => _shiftsDigest(from, to, staff)),
       await _safe('ЖУРНАЛ КАССЫ', () => _auditDigest(from, to, staff)),
       await _safe('БРОНИ', () => _reservationsDigest(from, to)),
       await _safe('ОТЗЫВЫ', () => _reviewsDigest(from, to)),
       await _safe('БОНУСЫ', () => _bonusDigest(from, to)),
-      await _safe('СКЛАД (проблемы)', () => stockSnapshot(onlyProblems: true)),
+      if (!kSaasMode) await _safe('СКЛАД (проблемы)', () => stockSnapshot(onlyProblems: true)),
+      // Коротко: закупкой занимается «Закупщик», здесь важно, что теряем.
+      if (kSaasMode)
+        await _safe('СКЛАД', () async {
+          final p = (await PurchaseData.load()).plan(3);
+          if (p.lines.isEmpty) return '';
+          return [
+            if (p.stopped.isNotEmpty) 'Не продать, нет продуктов (${p.stopped.length}): ${p.stopped.take(12).join(', ')}',
+            'Докупить: ${p.lines.take(12).map((l) => l.item.name).join(', ')}',
+          ].join('\n');
+        }),
     ];
     return parts.where((p) => p.isNotEmpty).join('\n\n');
   }
+
+  /// Для «Контролёра смен»: подозрительные чеки и журнал кассы.
+  Future<String> controlDigest({required DateTime from, required DateTime to, required AiPseudonyms staff}) async => [
+        'Период: ${_d(from)} — ${_d(to)}',
+        await _safe('ЧЕКИ', () => controlFacts(from, to, staff)),
+        await _safe('ЖУРНАЛ КАССЫ', () => _auditDigest(from, to, staff)),
+        await _safe('СМЕНЫ', () => _shiftsDigest(from, to, staff)),
+        await _safe('ПРОДАЖИ', () => salesFacts(from, to, staff: staff)),
+      ].where((p) => p.isNotEmpty).join('\n\n');
 
   static String _d(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:00';

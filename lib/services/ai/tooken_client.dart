@@ -606,6 +606,13 @@ class TookenClient {
     int maxRounds = 4,
     int? maxTokens,
   }) async {
+    // Модель без инструментов: не тратим запрос, который заведомо не пройдёт.
+    final key = '${_settings.vendor}|${model ?? _settings.model}';
+    final off = _noTools[key];
+    if (off != null && DateTime.now().difference(off) < const Duration(hours: 6)) {
+      final res = await complete(messages: messages, model: model, agentId: agentId, maxTokens: maxTokens);
+      return AiToolRunResult(res.text, totalTokens: res.totalTokens);
+    }
     try {
       return await _completeWithToolsRaw(
         messages: messages,
@@ -626,9 +633,14 @@ class TookenClient {
         agentId: agentId,
         maxTokens: maxTokens,
       );
+      // С инструментами — отказ, без них — ответ: дело в модели, запоминаем.
+      if (e is AiException && !_transient(e)) _noTools[key] = DateTime.now();
       return AiToolRunResult(res.text, totalTokens: res.totalTokens);
     }
   }
+
+  static final _noTools = <String, DateTime>{};
+  static bool _transient(AiException e) => RegExp(r'429|50\d|не ответил|нет связи|лимит|баланс', caseSensitive: false).hasMatch(e.message);
 
   Future<AiToolRunResult> _completeWithToolsRaw({
     required List<AiMessage> messages,

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 import 'package:hookah_pos/data/app_db.dart';
 import 'package:hookah_pos/data/local_engine.dart';
@@ -35,6 +36,8 @@ class _TestAuth implements EngineAuth {
 final _url = Platform.environment['LOCAL_DB_URL'] ?? '';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
   requireSaasHarness(url: _url);
   useHarnessExclusively(_url);
   late LocalEngine engine;
@@ -117,8 +120,7 @@ void main() {
         await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
         await t.pump(const Duration(milliseconds: 40));
       }
-      await t.pumpWidget(const SizedBox());
-      await t.pump(const Duration(hours: 2));
+      await closeScreen(t);
     });
   }
 }

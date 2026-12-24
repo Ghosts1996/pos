@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' hide Text;
 import '../../services/ai/ai_agents.dart';
 import '../../services/ai/ai_settings.dart';
+import '../../services/ai/guest_brain.dart';
 import '../../services/ai/tooken_client.dart';
 import '../../services/guest_link_service.dart';
 import '../theme/kolibri_theme.dart';
@@ -161,6 +162,27 @@ class _KolibriAiChatState extends State<KolibriAiChat> {
       return;
     }
     _lastWasMix = false;
+
+    // Адрес, часы, бонусы, «Вопросы и ответы» заведения — сразу, без ИИ и
+    // без лимита. Продолжение разговора («а завтра?») — по-прежнему к ИИ.
+    if (kSaasMode) {
+      String? ready;
+      try {
+        ready = await GuestBrain.answer(text,
+            venue: VenueService.instance.cached, profile: () => _link.profileOnce(widget.guestUid)).timeout(const Duration(seconds: 6));
+      } catch (_) {}
+      if (ready != null) {
+        if (!mounted) return;
+        setState(() {
+          _msgs.add(_Msg(false, ready!));
+          _busy = false;
+        });
+        _history
+          ..add(AiMessage.user(text))
+          ..add(AiMessage.assistant(ready));
+        return;
+      }
+    }
 
     // Каждый вопрос стоит денег на шлюзе ИИ, поэтому доступ ограничен:
     // нужен указанный телефон, реальное присутствие за столом (QR) и не

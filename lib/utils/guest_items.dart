@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../build_info.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
+import 'hourly.dart';
 import 'promo_policy.dart';
 import 'sale_kind.dart';
 
@@ -36,13 +37,16 @@ List<OrderItem> priceGuestItems(
     final m = menu[item.menuItemId];
     if (m == null || item.qty <= 0) continue;
     if ((skipWeighed && m.byWeight) || (skipUnavailable && !m.available)) continue;
-    final qty = math.min(item.qty, kMaxGuestQty);
+    // Почасовая (SaaS): один час сразу, дальше часы прибавляет касса.
+    final hourly = kSaasMode && HourlySettings.enabled && m.hourly;
+    final qty = hourly ? 1 : math.min(item.qty, kMaxGuestQty);
     // Модификаторы — только те, что есть у позиции в меню; цена — по меню.
     final known = m.optionsNamed(item.mods).map((o) => o.name).toSet();
     final mods = [for (final n in item.mods) if (known.contains(n)) n];
     final lineId = OrderItem.lineIdOf(m.id, mods);
     final idx = out.indexWhere((o) => o.lineId == lineId);
     if (idx >= 0) {
+      if (hourly) continue;
       out[idx] = out[idx].copyWith(qty: math.min(out[idx].qty + qty, kMaxGuestQty));
       continue;
     }
@@ -54,6 +58,7 @@ List<OrderItem> priceGuestItems(
       qty: qty,
       mods: mods,
       noPromo: noPromo,
+      hourly: hourly,
       kind: noPromo
           ? SaleKind.hookah
           : SaleKind.forMenuItem(

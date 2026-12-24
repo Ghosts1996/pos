@@ -30,6 +30,7 @@ import 'package:hookah_pos/utils/egais_invoice.dart';
 import 'package:hookah_pos/utils/scan_code.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 
 class _TestAuth implements EngineAuth {
@@ -131,8 +132,7 @@ void main() {
 
   /// Закрыть экран и дождаться таймеров (сообщение, черновик, запись).
   Future<void> close(WidgetTester t) async {
-    await t.pumpWidget(const SizedBox());
-    await t.pump(const Duration(hours: 2)); // и часовой таймер входа
+    await closeScreen(t); // и часовой таймер входа
   }
 
   Future<void> shot(WidgetTester t, String name) async {

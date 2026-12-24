@@ -13,6 +13,7 @@ import '../../models/shift_model.dart';
 import '../../utils/reopen_check.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
+import '../../utils/refund_money.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
 import '../../widgets/camera_record_button.dart';
@@ -122,11 +123,28 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Оформить возврат чека на ${rub(s.totalWithDiscount)} '
-                  '(${s.tableName})?\nЧек больше не будет учитываться в выручке отчётов.'
-                  '${s.paymentCash > 0 ? '\nНаличные ${rub(s.paymentCash)} будут списаны из кассы как возврат гостю.' : ''}'
-                  '\nЕсли гость копит бонусы, кешбэк за этот чек спишется, а бонусы, '
-                  'которыми он платил, вернутся на его счёт.'),
+              if (kSaasMode) ...[
+                Text('${s.tableName} · ${rub(s.totalWithDiscount)}', style: TextStyle(color: AppColors.textMuted)),
+                for (final line in refundMoneyHints(s))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, right: 8),
+                        child: Icon(Icons.payments_outlined, size: 16, color: AppColors.accent),
+                      ),
+                      Expanded(child: Text(line, style: const TextStyle(fontWeight: FontWeight.w600))),
+                    ]),
+                  ),
+                const SizedBox(height: 12),
+                Text('Чек уйдёт из выручки. Кешбэк за него спишется, потраченные бонусы вернутся гостю.',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+              ] else
+                Text('Оформить возврат чека на ${rub(s.totalWithDiscount)} '
+                    '(${s.tableName})?\nЧек больше не будет учитываться в выручке отчётов.'
+                    '${s.paymentCash > 0 ? '\nНаличные ${rub(s.paymentCash)} будут списаны из кассы как возврат гостю.' : ''}'
+                    '\nЕсли гость копит бонусы, кешбэк за этот чек спишется, а бонусы, '
+                    'которыми он платил, вернутся на его счёт.'),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: restock,
@@ -152,6 +170,7 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
     if (confirm != true || !mounted) return;
     if (!await StaffPerms.ensure(context, employeeId: widget.employee.id, key: StaffPerms.refund, employeeName: widget.employee.name)) return;
     if (!mounted) return;
+    var stockFailed = false;
     try {
       final done = await _fs.refundSession(s.id, employeeName: widget.employee.name, employeeId: widget.employee.id);
       // Журнал кассы: возврат — для антифрода и видеоконтроля (серия отмен).
@@ -169,7 +188,11 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
         }
       }
       if (done && restock) {
-        await _fs.restockRefundedSession(s.id, employeeName: widget.employee.name).catchError((Object _) => 0);
+        try {
+          await _fs.restockRefundedSession(s.id, employeeName: widget.employee.name);
+        } catch (_) {
+          stockFailed = true;
+        }
       }
       _load();
       final fiscalError = done && s.fiscalReceiptPrinted ? await sendFiscalRefund(s, fs: _fs) : null;
@@ -186,7 +209,11 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(done && s.fiscalReceiptPrinted ? 'Возврат оформлен, чек возврата отправлен в кассу' : 'Возврат оформлен')));
+            content: Text(stockFailed
+                ? 'Возврат оформлен, но продукты на склад не вернулись — сделайте приход вручную'
+                : done && s.fiscalReceiptPrinted
+                    ? 'Возврат оформлен, чек возврата отправлен в кассу'
+                    : 'Возврат оформлен')));
       }
     } catch (e) {
       if (mounted) {

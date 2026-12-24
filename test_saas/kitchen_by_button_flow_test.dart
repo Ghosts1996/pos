@@ -6,20 +6,28 @@
 @Timeout(Duration(minutes: 5))
 library;
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 
 import 'support/harness_lock.dart';
 import 'package:hookah_pos/data/app_db.dart';
 import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
+import 'package:hookah_pos/models/client_models.dart';
 import 'package:hookah_pos/models/menu_models.dart';
+import 'package:hookah_pos/models/reservation_model.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
+import 'package:hookah_pos/services/guest_link_service.dart';
+import 'package:hookah_pos/services/kitchen_print.dart';
 import 'package:hookah_pos/services/printer_service.dart';
+import 'package:hookah_pos/services/reservation_service.dart';
 import 'package:hookah_pos/utils/kitchen_mode.dart';
 
 class _TestAuth implements EngineAuth {
@@ -35,6 +43,8 @@ class _TestAuth implements EngineAuth {
 final _url = Platform.environment['LOCAL_DB_URL'] ?? '';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
   requireSaasHarness(url: _url);
   useHarnessExclusively(_url);
   late LocalEngine engine;
@@ -91,7 +101,28 @@ void main() {
     expect(i.draft, 1);
     expect(i.pending, 1);
     expect(await fs.releaseDrafts(id), 1);
+
+    // «+» в счёте — тоже новый заказ: кнопку не обходит.
+    await fs.changeOrderItemQty(id, 'kb-soup', 1);
+    s = await waitFor(fs, id, (s) => s.orderItems.firstWhere((i) => i.menuItemId == 'kb-soup').qty == 3);
+    i = s.orderItems.firstWhere((i) => i.menuItemId == 'kb-soup');
+    expect([i.draft, i.pending], [1, 2]);
+    expect(await fs.releaseDrafts(id), 1);
     expect(await fs.releaseDrafts(id), 0);
+  });
+
+  test('услуга: «+» не вешает её на кухню', () async {
+    final fs = FirestoreService();
+    await AppScope.col('menuCategories').doc('kb-svc').set({'name': 'Разное', 'kind': 'service', 'order': 9});
+    final table = TableModel(id: 'kb9', name: 'Стол КБ9', x: 0.6, y: 0.6);
+    await fs.addTable(table);
+    final id = await fs.openSession(table: table, employeeName: 'Тест Кассир');
+    await fs.addOrderItem(id, MenuItem(id: 'kb-cork', categoryId: 'kb-svc', name: 'Пробковый сбор', price: 500));
+    await waitFor(fs, id, (s) => s.orderItems.any((i) => i.menuItemId == 'kb-cork'));
+    await fs.changeOrderItemQty(id, 'kb-cork', 1);
+    final s = await waitFor(fs, id, (s) => s.orderItems.any((i) => i.menuItemId == 'kb-cork' && i.qty == 2));
+    final i = s.orderItems.firstWhere((i) => i.menuItemId == 'kb-cork');
+    expect([i.pending, i.unsent, i.served], [0, 0, 2]);
   });
 
   test('у цеха нет своего принтера — позиция сразу в работе, без кнопки', () async {
@@ -117,5 +148,71 @@ void main() {
     expect(stationHasPrinter('hookah'), isFalse, reason: 'бегунки выключены — адрес принтера не в счёт');
     barPrinterIp = '';
     printKitchenTickets = true;
+  });
+
+  test('заказ гостя приняли в чек — бегунок печатается сам, стол открывать не нужно', () async {
+    final fs = FirestoreService();
+    final got = BytesBuilder();
+    final printer = await ServerSocket.bind('127.0.0.1', 9100);
+    printer.listen((c) => c.listen(got.add, onDone: c.destroy));
+    addTearDown(printer.close);
+    kitchenByButton = true;
+    printKitchenTickets = true;
+    kitchenPrinterIp = '127.0.0.1';
+    await AppScope.col('menuCategories').doc('kb-cat').set({'name': 'Горячее', 'kind': 'kitchen', 'order': 3});
+    await AppScope.col('menuCategories').doc('kb-svc').set({'name': 'Разное', 'kind': 'service', 'order': 9});
+    await AppScope.col('menuItems').doc('kb-g1').set(MenuItem(id: 'kb-g1', categoryId: 'kb-cat', name: 'Солянка', price: 420).toMap());
+    await AppScope.col('menuItems').doc('kb-g2').set(MenuItem(id: 'kb-g2', categoryId: 'kb-svc', name: 'Плед', price: 100).toMap());
+    final table = TableModel(id: 'kb5', name: 'Стол КБ5', x: 0.7, y: 0.7);
+    await fs.addTable(table);
+    final id = await fs.openSession(table: table, employeeName: 'Тест Кассир');
+    // В счёте уже ждёт кнопки другая позиция — чужой заказ её не отправляет.
+    await fs.addOrderItem(id, MenuItem(id: 'kb-soup', categoryId: 'kb-cat', name: 'Борщ', price: 390));
+    final order = AppScope.col('guestOrders').doc('kb-order');
+    // Заказ создаёт гость — от его имени кладём прямо в базу.
+    await http.post(Uri.parse('$_url/__seed'), body: jsonEncode({
+      'path': order.path,
+      'data': {
+        'sessionId': id, 'tableId': table.id, 'tableName': table.name, 'clientUid': '', 'status': 'new',
+        'items': [
+          {'menuItemId': 'kb-g1', 'name': 'x', 'price': 1, 'qty': 2},
+          {'menuItemId': 'kb-g2', 'name': 'x', 'price': 1, 'qty': 1},
+        ],
+      },
+      'times': {'createdAt': DateTime.now().millisecondsSinceEpoch},
+    }));
+    await GuestLinkService().acceptGuestOrder(GuestOrder.fromDoc(await order.get()), 'Тест Кассир');
+    expect(await printAcceptedOrder(id), isNull);
+    final s = await waitFor(fs, id, (s) => s.orderItems.any((i) => i.menuItemId == 'kb-g1' && i.sent == 2));
+    final by = {for (final i in s.orderItems) i.menuItemId: i};
+    expect(got.length, greaterThan(100), reason: 'бегунок вышел');
+    expect([by['kb-soup']!.draft, by['kb-soup']!.sent], [1, 0]);
+    expect([by['kb-g2']!.pending, by['kb-g2']!.served], [0, 1], reason: 'услугу не готовят');
+    // Принтер выключили: заказ в счёте остаётся, кассиру — что не вышло.
+    await printer.close();
+    await fs.addOrderItem(id, MenuItem(id: 'kb-g1', categoryId: 'kb-cat', name: 'Солянка', price: 420));
+    await fs.releaseDrafts(id);
+    expect(await printAcceptedOrder(id), 'кухня');
+  });
+
+  test('предзаказ по брони: ждёт кнопки и печатается', () async {
+    kitchenByButton = true;
+    printKitchenTickets = true;
+    kitchenPrinterIp = '192.168.1.50';
+    final fs = FirestoreService();
+    await AppScope.col('menuItems').doc('kb-g1').set(MenuItem(id: 'kb-g1', categoryId: 'kb-cat', name: 'Солянка', price: 420).toMap());
+    final table = TableModel(id: 'kb6', name: 'Стол КБ6', x: 0.8, y: 0.8);
+    await fs.addTable(table);
+    final now = DateTime.now();
+    final r = ReservationModel(id: 'kb-r', tableId: 'kb6', tableName: 'Стол КБ6', guestName: 'Гость', phone: '',
+        guestsCount: 2, startTime: now, createdAt: now,
+        preOrder: [OrderItem(menuItemId: 'kb-g1', name: 'x', price: 1, qty: 2)]);
+    await AppScope.col('reservations').doc(r.id).set(r.toMap());
+    final id = await ReservationService().seat(reservation: r, employeeName: 'Тест Кассир');
+    var s = await waitFor(fs, id, (s) => s.orderItems.isNotEmpty);
+    expect([s.orderItems.first.draft, s.orderItems.first.pending], [2, 0]);
+    await fs.releaseDrafts(id);
+    s = await waitFor(fs, id, (s) => s.orderItems.first.draft == 0);
+    expect(s.orderItems.first.unsent, 2, reason: 'раньше бегунок на предзаказ не печатался');
   });
 }

@@ -2,6 +2,7 @@ import '../services/ai/staff_ai_quota.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/ai/ai_agents.dart';
+import '../services/ai/ai_context_service.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/ai/tooken_client.dart';
 import '../theme/app_colors.dart';
@@ -186,7 +187,10 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       return;
     }
     try {
-      var ctx = await _buildContext();
+      final asked = [for (final m in _history) if (m.role == 'user') m.content];
+      var ctx = _brain
+          ? await AiContextService().staffContext(question, before: asked.isEmpty ? '' : asked.last)
+          : await _buildContext();
       if (_brain) {
         final cards = await StaffBrain.instance
             .cardsContext(question)

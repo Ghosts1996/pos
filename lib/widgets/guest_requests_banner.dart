@@ -6,6 +6,7 @@ import '../services/guest_link_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/human_error.dart';
 import '../utils/money.dart';
+import 'accept_guest_order.dart';
 
 /// Полоса обращений гостей над картой зала: «Гости зовут: 2» и «Показать».
 /// Подробности — в нижней панели, у каждого обращения кнопка «Готово».
@@ -265,12 +266,9 @@ class GuestRequestsBanner extends StatelessWidget {
             icon: Icon(preparing ? Icons.check_circle : Icons.playlist_add,
                 size: 26, color: AppColors.success),
             onPressed: () async {
+              if (!preparing) return acceptOrderAndPrint(context, o, employee);
               try {
-                if (preparing) {
-                  await service.markOrderReady(o, employee.name);
-                } else {
-                  await service.acceptGuestOrder(o, employee.name, employeeId: employee.id);
-                }
+                await service.markOrderReady(o, employee.name);
               } catch (e) {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));

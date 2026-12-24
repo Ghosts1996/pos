@@ -8,10 +8,12 @@ import '../models/delivery_status.dart';
 import '../models/employee.dart';
 import '../models/session_model.dart';
 import '../services/firestore_service.dart';
+import '../services/kitchen_print.dart';
 import '../theme/app_colors.dart';
 import '../utils/human_error.dart';
 import '../utils/money.dart';
 import '../utils/phone_utils.dart';
+import 'printer_issue_snack.dart';
 
 /// SaaS: откуда пришёл заказ гостя (ссылка ?from= из кабинета).
 String orderChannelLabel(String channel) => switch (channel) {
@@ -59,10 +61,20 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
     }
   }
 
-  Future<void> _accept() => _run(
-        () => FirestoreService().acceptAppOrder(s, employeeName: widget.employee.name, employeeId: widget.employee.id),
-        done: 'Заказ подтверждён — позиции в чеке, кухня видит заказ',
-      );
+  Future<void> _accept() async {
+    var ok = false;
+    await _run(() async {
+      await FirestoreService()
+          .acceptAppOrder(s, employeeName: widget.employee.name, employeeId: widget.employee.id);
+      ok = true;
+    }, done: 'Заказ подтверждён — позиции в чеке, кухня видит заказ');
+    if (!ok) return;
+    final problem = await printAcceptedOrder(s.id);
+    if (problem != null && mounted) {
+      showPrinterIssue(context, 'Не напечаталось: $problem',
+          detail: 'Заказ уже в чеке. Откройте его и нажмите кнопку отправки ещё раз');
+    }
+  }
 
   Future<void> _cancel() async {
     final reason = await showDialog<String>(context: context, builder: (_) => _CancelDialog(paid: s.guestPaidTotal));

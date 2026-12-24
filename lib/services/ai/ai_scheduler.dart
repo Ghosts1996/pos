@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart';
+import '../../build_info.dart';
 import '../app_scope.dart';
+import '../purchase_service.dart';
 import 'ai_agents.dart';
 import 'ai_context_service.dart';
 import 'ai_settings.dart';
@@ -50,9 +54,15 @@ class AiScheduler {
       final now = DateTime.now();
 
       await _runIfDue('hostess_briefing', const Duration(hours: 12),
-          window: now.hour >= 12 && now.hour <= 20, () => AiService.instance.hostessBriefing());
+          window: now.hour >= 12 && now.hour <= 20, () async {
+        // Броней нет — разбирать нечего, токены не тратим.
+        if (kSaasMode && (await AiContextService().reservationsSnapshot()).startsWith('Броней на')) return null;
+        return AiService.instance.hostessBriefing();
+      });
 
       await _runIfDue('stock_watch', const Duration(hours: 8), () async {
+        // Заявку считает касса — ИИ здесь не нужен (SaaS).
+        if (kSaasMode) return _purchaseNote();
         final low = await AiContextService().stockSnapshot(onlyProblems: true);
         if (low == 'Склад в норме.') return null; // нечего докупать — не тратим токены
         return AiService.instance.restockPlan(days: 7);
@@ -70,7 +80,10 @@ class AiScheduler {
 
       // Под закрытие заведения.
       await _runIfDue('shift_summary', const Duration(hours: 20),
-          window: now.hour >= 2 && now.hour <= 6, () => AiService.instance.shiftSummary());
+          window: now.hour >= 2 && now.hour <= 6, () async {
+        if (kSaasMode && !await _hadChecks(now.subtract(const Duration(hours: 18)))) return null;
+        return AiService.instance.shiftSummary();
+      });
 
       // Разбор суток — к утру владельца; недели — в понедельник.
       await _runIfDue('venue_digest', const Duration(hours: 20),
@@ -83,6 +96,33 @@ class AiScheduler {
     } finally {
       _running = false;
     }
+  }
+
+  static Future<bool> _hadChecks(DateTime since) async => (await AppScope.col('sessions')
+          .where('closedAt', isGreaterThanOrEqualTo: Timestamp.fromDate(since))
+          .limit(1)
+          .get())
+      .docs
+      .isNotEmpty;
+
+  /// Чего не хватает — без ИИ. Повторять один и тот же список трижды в день
+  /// незачем: заметка только когда он изменился.
+  static Future<String?> _purchaseNote() async {
+    final plan = (await PurchaseData.load()).plan(3);
+    if (plan.lines.isEmpty) return null;
+    final text = [
+      if (plan.stopped.isNotEmpty) 'Не продать, нет продуктов: ${plan.stopped.take(15).join(', ')}.',
+      'Докупить:',
+      for (final l in plan.lines.take(30)) '— ${l.item.name}: ${l.amountText}',
+      if (plan.lines.length > 30) 'и ещё ${plan.lines.length - 30}',
+      'Весь список и отправка поставщику: Админ → «Склад» → «Что заказать».',
+    ].join('\n');
+    final ref = AppScope.col('aiJobs').doc('stock_watch');
+    final mark = (plan.lines.map((l) => l.item.id).toList()..sort()).join(',');
+    final hash = sha1.convert(utf8.encode(mark)).toString();
+    if ((await ref.get()).data()?['hash'] == hash) return null;
+    await ref.set({'hash': hash}, SetOptions(merge: true));
+    return text;
   }
 
   /// Мягкий замок: держится 20 минут, продлевается «дежурным» устройством.

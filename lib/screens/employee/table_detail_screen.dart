@@ -15,6 +15,7 @@ import '../../models/session_model.dart';
 import '../../services/audit_log_service.dart';
 import '../../services/firestore_service.dart';
 import '../../services/kitchen_cancel_print.dart';
+import '../../services/kitchen_print.dart';
 import '../../services/printer_service.dart';
 import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/delivery_order_card.dart';
@@ -920,23 +921,14 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       }
       session = fresh;
     }
-    // SaaS: бегунок — только цехам со своим принтером.
-    final slips = [
-      for (final x in kitchenSlipsFor(session))
-        if (!kSaasMode || stationHasPrinter(x.station)) x
-    ];
+    final slips = printableSlips(session);
     if (slips.isEmpty) return;
-    final groups = <String, (ReceiptPrinter, List<KitchenSlip>)>{};
-    final missing = <String>[];
-    for (final slip in slips) {
-      final target = printerForStation(slip.station);
-      if (target == null) {
-        missing.add(slip.title.toLowerCase());
-        continue;
-      }
-      groups.putIfAbsent(target.$2, () => (target.$1, <KitchenSlip>[])).$2.add(slip);
-    }
-    if (groups.isEmpty) {
+    setState(() => _sending = true);
+    final r = await printSlips(_fs, session.id, slips);
+    final printed = r.printed, failed = r.failed;
+    if (r.noPrinter) {
+      if (!mounted) return;
+      setState(() => _sending = false);
       if (!auto) {
         if (kSaasMode) {
           showPrinterIssue(context, 'Принтер цеха не подключён',
@@ -946,24 +938,6 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         }
       }
       return;
-    }
-    setState(() => _sending = true);
-    final printed = <KitchenSlip>[];
-    final failed = <String>[...missing];
-    for (final g in groups.values) {
-      try {
-        // Принтер молчит — не держим кнопку «На кухню» дольше 20 с (SaaS).
-        final job = g.$1.printKitchenSlips(g.$2);
-        await (kSaasMode ? job.timeout(const Duration(seconds: 20)) : job);
-        printed.addAll(g.$2);
-      } catch (_) {
-        failed.addAll(g.$2.map((s) => s.title.toLowerCase()));
-      }
-    }
-    try {
-      if (printed.isNotEmpty) await _fs.markItemsSent(session.id, kitchenSlipsSentQty(printed));
-    } catch (e) {
-      failed.add('отметка в базе: ${humanError(e, lower: true)}');
     }
     if (mounted) {
       setState(() => _sending = false);

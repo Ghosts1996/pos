@@ -35,6 +35,12 @@ final _kinds = <_Kind>[
       () => AppColors.copper, usesPeriod: true),
   _Kind('restock', 'Заявка на закупку', 'Что заказать на 7 дней по расходу', Icons.local_shipping_outlined,
       () => AppColors.warning),
+  if (kSaasMode) ...[
+    _Kind('menu', 'Разбор меню', 'Звёзды и балласт, где поднять цену', Icons.restaurant_menu_rounded, () => AppColors.brass, usesPeriod: true),
+    _Kind('forecast', 'Прогноз на неделю', 'Пики по дням и часам с учётом броней', Icons.insights_rounded,
+        () => AppColors.palette.tableOccupied),
+    _Kind('shift', 'Контроль смен', 'Возвраты, скидки, закрытия без оплаты', Icons.fact_check_outlined, () => AppColors.danger, usesPeriod: true),
+  ],
   _Kind('reviews', 'Отзывы гостей', 'Что хвалят и что чинить первым', Icons.reviews_outlined, () => AppColors.success),
   _Kind('marketing', 'Идеи акций', 'Акции под тихие часы и залежавшееся', Icons.campaign_outlined,
       () => AppColors.brass),
@@ -183,7 +189,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
         throw StateError('Помощник «${p.agentTitle}» выключен');
       }
       if (_server) {
-        await GatewayApi.post('aiReport', {
+        final res = await GatewayApi.post('aiReport', {
           'action': 'start',
           'kind': kind.id,
           'title': kind.title,
@@ -193,6 +199,10 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
           'heavy': p.heavy,
           'aliases': p.aliases,
         });
+        if (res['same'] == true && mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('Данные с прошлого раза не изменились — разбор тот же')));
+        }
       } else {
         setState(() => _localBusy = true);
         final text = await _runLocal(kind.id);

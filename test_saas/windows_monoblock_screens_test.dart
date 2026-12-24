@@ -42,6 +42,7 @@ import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 
 class _TestAuth implements EngineAuth {
@@ -167,8 +168,7 @@ void main() {
           // TERM_SHOTS=<папка> и --update-goldens — снимки, чтобы посмотреть глазами.
           final shots = Platform.environment['TERM_SHOTS'];
           if (shots != null) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$shots/${size.width.toInt()}x${size.height.toInt()} ${e.key}.png'));
-          await t.pumpWidget(const SizedBox());
-          await t.pump(const Duration(hours: 2)); // таймеры служб (до часа) — дождаться
+          await closeScreen(t); // таймеры служб (до часа) — дождаться
           FlutterError.onError = old;
           debugDefaultTargetPlatformOverride = null;
           expect(problems, isEmpty, reason: '$label, ${e.key}, ×$scale');

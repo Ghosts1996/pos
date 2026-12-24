@@ -15,10 +15,12 @@ import 'package:hookah_pos/data/app_db.dart';
 import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/models/menu_models.dart';
+import 'package:hookah_pos/models/reservation_model.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
+import 'package:hookah_pos/services/reservation_service.dart';
 import 'package:hookah_pos/services/wallet_service.dart';
 import 'package:hookah_pos/utils/hourly.dart';
 import 'package:hookah_pos/utils/service_charge.dart';
@@ -202,6 +204,25 @@ void main() {
     final s = await check(id);
     expect([s.totalWithDiscount, s.guests, s.orderItems.length], [350, 4, 2]);
     expect((await raw('tables/${t.id}'))['activeSessionIds'], [id]);
+  });
+
+  test('посадка по брони: гости, процент за обслуживание и время кабинки — как у обычного счёта', () async {
+    HourlySettings.apply({'enabled': true, 'graceMin': 5});
+    ServiceCharge.apply({'enabled': true, 'percent': 10, 'minGuests': 6});
+    final t = await table(hourly: 500);
+    await AppScope.col('tables').doc(t.id).update({'activeSessionIds': ['давно-закрыт', 'и-этот']});
+    await AppScope.col('menuItems').doc('book-dish').set(dish('book-dish', 1000).toMap());
+    final now = DateTime.now();
+    final r = ReservationModel(
+        id: 'book-1', tableId: t.id, tableName: t.name, guestName: 'Гость', phone: '', guestsCount: 8,
+        startTime: now, durationMinutes: 120, createdAt: now,
+        preOrder: [OrderItem(menuItemId: 'book-dish', name: 'Блюдо', price: 1, qty: 1)]);
+    await AppScope.col('reservations').doc(r.id).set(r.toMap());
+    final s = await check(await ReservationService().seat(reservation: r, employeeName: who));
+    expect(s.guests, 8);
+    expect({for (final i in s.orderItems) i.name: i.total},
+        {'Время · ${t.name}': 500, 'Блюдо book-dish': 1000, s.orderItems.last.name: 150});
+    expect(ServiceCharge.isLine(s.orderItems.last), isTrue);
   });
 
   test('разные скидки и внесённые деньги — объединить не даёт', () async {
