@@ -534,6 +534,8 @@ h2.mh { margin: 26px 0 12px; }
 .mname { font-weight: 600; font-size: 14px; line-height: 1.3; }
 .mdesc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mfoot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 8px; gap: 6px; }
+.mprice .was, .upsell-foot .was { font: 500 13px/1 var(--sans, inherit); color: var(--muted); margin-right: 2px; }
+.happy-note { margin: -4px 0 12px; padding: 10px 14px; border-radius: 12px; font-weight: 600; background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .mprice { color: var(--text); font: 600 19px/1 var(--serif); font-variant-numeric: lining-nums; white-space: nowrap; }
 .mcard .qty { gap: 6px; }
 .mcard .qty button { width: 30px; height: 30px; }

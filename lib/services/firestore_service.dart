@@ -41,6 +41,7 @@ import '../utils/shift_time.dart';
 import '../utils/promo_policy.dart';
 import '../utils/sale_kind.dart';
 import '../utils/hourly.dart';
+import '../utils/happy_price.dart';
 import '../utils/kitchen_mode.dart';
 import 'printer_service.dart' show stationHasPrinter;
 import 'audit_log_service.dart';
@@ -933,6 +934,10 @@ class FirestoreService {
     // Весовой товар (SaaS): вес — в строке, цена строки = за кг × вес.
     final weighed = weightKg > 0;
     if (weighed) chosen.add(weightLabel(weightKg));
+    // «Счастливые часы»: цена строки — на момент заказа.
+    final happy = HappyPrices.ruleFor(menuItem);
+    if (happy != null) chosen.add(HappyPrices.markOf(happy));
+    double priced(double p) => happy == null ? p : HappyPrices.cut(p, happy.discountPercent);
     final lineId = OrderItem.lineIdOf(menuItem.id, chosen);
     // Кальян/табак — по флагу позиции, её названию или категории («Кальяны»):
     // на такие позиции не действуют скидки и бонусы (PromoPolicy).
@@ -971,7 +976,7 @@ class FirestoreService {
         final line = OrderItem(
           menuItemId: menuItem.id,
           name: menuItem.name,
-          price: weighed ? weighedPrice(menuItem.priceWith(chosen), weightKg) : menuItem.priceWith(chosen),
+          price: weighed ? weighedPrice(priced(menuItem.priceWith(chosen)), weightKg) : priced(menuItem.priceWith(chosen)),
           mods: chosen,
           qty: hourly ? 1 : qty,
           noPromo: noPromo,
@@ -1045,7 +1050,7 @@ class FirestoreService {
 
   /// Позиции от гостя по текущему меню — см. [priceGuestItems].
   Future<List<OrderItem>> menuPricedItems(List<OrderItem> items,
-      {bool skipWeighed = kSaasMode, bool skipUnavailable = kSaasMode}) async {
+      {bool skipWeighed = kSaasMode, bool skipUnavailable = kSaasMode, DateTime? happyAt}) async {
     final ids = items.map((i) => i.menuItemId).where((id) => id.isNotEmpty).toSet();
     if (ids.isEmpty) return const [];
     final docs = await Future.wait(ids.map((id) => AppScope.col('menuItems').doc(id).get()));
@@ -1061,13 +1066,41 @@ class FirestoreService {
         categoryNames: categoryNames,
         categoryKinds: categoryKinds,
         skipWeighed: skipWeighed,
-        skipUnavailable: skipUnavailable);
+        skipUnavailable: skipUnavailable,
+        happyAt: happyAt);
   }
 
   /// Изменить количество позиции в заказе на delta (может быть отрицательным).
   /// Если количество опускается до 0 или ниже — позиция удаляется из счёта.
   /// [lineId] — ключ строки (OrderItem.lineId).
-  Future<void> changeOrderItemQty(String sessionId, String lineId, int delta, {String employeeId = ''}) =>
+  Future<void> changeOrderItemQty(String sessionId, String lineId, int delta, {String employeeId = ''}) async {
+    if (delta > 0 && await _addAtNewPrice(sessionId, lineId, delta, employeeId)) return;
+    await _changeQty(sessionId, lineId, delta, employeeId);
+  }
+
+  /// «+» у строки, когда «Счастливые часы» начались или кончились: ещё одна
+  /// штука — по цене на сейчас, отдельной строкой. true — добавили так.
+  Future<bool> _addAtNewPrice(String sessionId, String lineId, int qty, String employeeId) async {
+    if (!kSaasMode) return false;
+    final parts = lineId.split('|');
+    final mods = parts.skip(1).toList();
+    final marks = mods.where(HappyPrices.isMark).toList();
+    if (marks.isEmpty && HappyPrices.active().isEmpty) return false;
+    if (parts.first.isEmpty || parts.first.startsWith('zalpos_') || weightKgOf(mods) > 0) return false;
+    try {
+      final d = await AppScope.col('menuItems').doc(parts.first).get().timeout(const Duration(seconds: 5));
+      if (!d.exists) return false;
+      final item = MenuItem.fromDoc(d);
+      final rule = HappyPrices.ruleFor(item);
+      if ((rule == null ? '' : HappyPrices.markOf(rule)) == (marks.isEmpty ? '' : marks.first)) return false;
+      await addOrderItem(sessionId, item, qty: qty, employeeId: employeeId, mods: HappyPrices.withoutMark(mods));
+      return true;
+    } on TimeoutException {
+      return false;
+    }
+  }
+
+  Future<void> _changeQty(String sessionId, String lineId, int delta, String employeeId) =>
       _editCheckItems(sessionId, (items) {
         final idx = items.indexWhere((i) => i.lineId == lineId);
         if (idx < 0) return false;

@@ -1844,6 +1844,13 @@ const serveLine = (m, name, sum, time) => `<div style="display:flex;align-items:
 Z.serveMark = () => X.scr('Бар 4', `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:13.5px"><span class="gx-show" data-mark="s1">Подано 0 из 3</span><span class="gx-alt" data-mark="s1"><span class="gx-show" data-mark="all">Подано 1 из 3</span><span class="gx-alt" data-mark="all">Всё подано</span></span></b>${btn('Подать всё', { kind: 'sm', tap: 'all' })}</div>
   ${serveLine('s1', 'Картофель фри', '230 ₽', '21:15')}${serveLine('all', 'Стейк рибай', '2 890 ₽', '21:22')}${serveLine('all', 'Лимонад облепиховый', '690 ₽', '21:22')}`, {});
 
+// Касса: «Счастливые часы» — настройка и меню.
+Z.happySet = () => X.scr('Счастливые часы', `${X.card(`<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b style="font-size:14px">Счастливые часы · −20 %</b><div style="font-size:12.5px">14:00–17:00, Пн–Пт</div><div class="gx-mu" style="font-size:12px">Кофе и чай, Десерты</div></div>
+  <span class="gx-show" data-mark="on">${btn('Включить', { kind: 'sm', tap: 'on' })}</span><b class="gx-alt" data-mark="on" style="color:#4F9E6E;font-size:13px">✓ Работает</b></div>`)}`, {});
+const hhLine = (n, was, now) => `<div style="display:flex;gap:8px;padding:9px 0;border-top:1px solid var(--bd)"><b style="flex:1;font-size:14px;font-weight:600">${n}</b><span><s class="gx-mu" style="font-size:12px">${was}</s> <b style="color:#4F9E6E">${now}</b></span></div>`;
+Z.happyMenu = () => X.scr('Меню', `${X.card(`<b style="font-size:13px">Счастливые часы до 17:00: −20 %</b>`)}
+  ${hhLine('Латте', '230 ₽', '184 ₽')}${hhLine('Чизкейк', '350 ₽', '280 ₽')}${hhLine('Чай облепиховый', '390 ₽', '312 ₽')}`, {});
+
 // Касса: журналы смены; кабинет: бланк за месяц.
 const jrPick = (tap, name) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)"><b style="flex:1;font-size:13.5px">${name}</b><span class="gx-show" data-mark="${tap}">${btn('Допущен', { kind: 'sm', tap })}</span><span class="gx-alt" data-mark="${tap}" style="color:#4F9E6E;font-weight:700;font-size:13px">✓ Допущен · 10:05</span></div>`;
 Z.journals = () => X.scr('Журналы и чек-листы', `<div style="font-size:18px;font-weight:700">24 декабря</div>
@@ -2663,6 +2670,13 @@ export const SCENES = {
     frames: [
       { screen: X.aggr(), cap: 'Админ → «Интеграции» → «Агрегаторы доставки». Включите своих и впишите комиссию по договору.', acts: [{ tap: 'ya', mark: 'ya' }, { type: 'com', text: '25' }, { wait: 500 }] },
       { screen: X.payAggr(), enter: 'push', cap: 'Заказ пришёл — заведите его как обычно, а при оплате нажмите на поле агрегатора: туда встанет вся сумма. В наличные он не попадёт.', acts: [{ wait: 500 }, { tap: 'ya', mark: 'ya' }, { wait: 500 }, { tap: 'pay' }] },
+    ],
+  },
+  'happy-hours': {
+    label: 'Счастливые часы',
+    frames: [
+      { screen: Z.happySet(), cap: 'Админ → «Счастливые часы»: время, дни, разделы и скидка. Включили — дальше касса сама.', acts: [{ wait: 1100 }, { tap: 'on', mark: 'on' }, { wait: 1200 }] },
+      { screen: Z.happyMenu(), enter: 'push', cap: 'В 14:00 цены в меню стали ниже, в 17:00 вернутся. Заказанное раньше не дешевеет.', acts: [{ wait: 2400 }] },
     ],
   },
   journals: {

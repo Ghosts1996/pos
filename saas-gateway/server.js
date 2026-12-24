@@ -6130,7 +6130,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
     toMinutes: 17 * 60,
     discountPercent: 20,
     categoryIds: ["Горячее", "Пицца и хачапури", "Бургеры и сэндвичи", "Закуски", "Десерты"].map((c) => categoryIds[c]),
-    active: true,
+    active: true, confirmed: true,
   });
 
   // Касса: размен на смену, выплата поставщику, инкассация — X-отчёт

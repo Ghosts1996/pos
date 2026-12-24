@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../build_info.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
+import 'happy_price.dart';
 import 'hourly.dart';
 import 'promo_policy.dart';
 import 'sale_kind.dart';
@@ -24,6 +25,8 @@ const int kMaxGuestQty = 99;
 /// (веб-версию можно подправить) заказывал «штукой», и в счёт вставала цена
 /// килограмма за порцию без взвешивания. [skipUnavailable] (SaaS, заказ за
 /// столом): позиции из стоп-листа — кухня их всё равно не приготовит.
+/// [happyAt] — когда гость заказал: по этому времени действуют «Счастливые
+/// часы»; null — без них (доставка, предоплаченный банкет).
 List<OrderItem> priceGuestItems(
   Iterable<OrderItem> items,
   Map<String, MenuItem> menu, {
@@ -31,6 +34,7 @@ List<OrderItem> priceGuestItems(
   Map<String, String> categoryKinds = const {},
   bool skipWeighed = kSaasMode,
   bool skipUnavailable = kSaasMode,
+  DateTime? happyAt,
 }) {
   final out = <OrderItem>[];
   for (final item in items) {
@@ -42,7 +46,8 @@ List<OrderItem> priceGuestItems(
     final qty = hourly ? 1 : math.min(item.qty, kMaxGuestQty);
     // Модификаторы — только те, что есть у позиции в меню; цена — по меню.
     final known = m.optionsNamed(item.mods).map((o) => o.name).toSet();
-    final mods = [for (final n in item.mods) if (known.contains(n)) n];
+    final happy = happyAt == null ? null : HappyPrices.ruleFor(m, at: happyAt);
+    final mods = [for (final n in item.mods) if (known.contains(n)) n, if (happy != null) HappyPrices.markOf(happy)];
     final lineId = OrderItem.lineIdOf(m.id, mods);
     final idx = out.indexWhere((o) => o.lineId == lineId);
     if (idx >= 0) {
@@ -54,7 +59,7 @@ List<OrderItem> priceGuestItems(
     out.add(OrderItem(
       menuItemId: m.id,
       name: m.name,
-      price: m.priceWith(mods),
+      price: happy == null ? m.priceWith(mods) : HappyPrices.cut(m.priceWith(mods), happy.discountPercent),
       qty: qty,
       mods: mods,
       noPromo: noPromo,

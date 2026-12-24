@@ -10,6 +10,7 @@ import '../models/client_models.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
 import '../models/table_model.dart';
+import '../utils/happy_price.dart';
 import '../utils/hourly.dart';
 import '../utils/phone_utils.dart';
 import '../utils/service_charge.dart';
@@ -891,7 +892,12 @@ class GuestLinkService {
     final orderRef = _orders.doc(order.id);
     // Цены, названия и признак табака — из меню, а не из заказа: его пишет
     // приложение гостя, и цену в нём можно подменить.
-    final priced = await FirestoreService().menuPricedItems(order.items);
+    // «Счастливые часы» — по времени, когда гость нажал «Заказать», а не когда
+    // приняли. Время ставит телефон гостя: старше получаса — не верим.
+    final now = HappyPrices.clock();
+    final asked = (now.difference(order.createdAt)).abs() <= const Duration(minutes: 30) ? order.createdAt : now;
+    final hall = order.orderType.isEmpty && order.tableId != TableModel.takeawayId;
+    final priced = await FirestoreService().menuPricedItems(order.items, happyAt: hall ? asked : null);
 
     // Ошибки бросаем после транзакции: в вебе исключение изнутри неё
     // теряет свой текст.

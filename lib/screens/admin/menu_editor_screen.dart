@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
+import 'category_order_screen.dart';
 import '../../utils/sale_kind.dart';
 import '../../utils/menu_tree.dart';
 import '../../services/firestore_service.dart';
@@ -62,6 +63,12 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         title: const Text('Меню'),
         actions: [
           IconButton(
+            key: const Key('menu-order'),
+            icon: const Icon(Icons.swap_vert),
+            tooltip: 'Порядок разделов',
+            onPressed: () => _order(),
+          ),
+          IconButton(
             icon: const Icon(Icons.create_new_folder_outlined),
             tooltip: 'Новая категория',
             onPressed: () async {
@@ -100,6 +107,13 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         ),
       ),
     );
+  }
+
+  /// Поменять разделы (или подкатегории [parent]) местами.
+  Future<void> _order([MenuCategory? parent]) async {
+    final all = await _fs.categoriesStream().first;
+    if (!mounted) return;
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => CategoryOrderScreen(categories: all, parent: parent)));
   }
 
   /// Раздел меню или его подкатегория: позиции, подкатегории (у раздела),
@@ -152,10 +166,11 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
             key: Key('menu-cat-more-${cat.id}'),
             tooltip: 'Ещё',
             icon: const Icon(Icons.more_vert, size: 20),
-            onSelected: (a) => _categoryAction(context, a, cat, tree, total),
+            onSelected: (a) => a == 'order' ? _order(cat) : _categoryAction(context, a, cat, tree, total),
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'rename', child: Text('Переименовать')),
               if (!sub) const PopupMenuItem(value: 'addSub', child: Text('Добавить подкатегорию')),
+              if (kids.length > 1) const PopupMenuItem(value: 'order', child: Text('Порядок подкатегорий')),
               if (kids.isEmpty) PopupMenuItem(value: 'move', child: Text(sub ? 'Перенести в другой раздел' : 'Вложить в раздел')),
               if (sub) const PopupMenuItem(value: 'top', child: Text('Сделать отдельным разделом')),
               PopupMenuItem(

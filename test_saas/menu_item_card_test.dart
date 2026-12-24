@@ -18,6 +18,7 @@ import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/models/inventory_models.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/screens/admin/menu_item_editor.dart';
+import 'package:hookah_pos/services/ai/ai_agents.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/theme/app_colors.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
@@ -382,5 +383,38 @@ void main() {
     await open(t, MenuItemEditorScreen(item: await item(t, 'crd-1'), category: cats[_snacks]!), size: const Size(390, 1900));
     await shot(t, 'card-dark');
     await close(t);
+  });
+
+  testWidgets('описание от ИИ: состав из рецепта, выбор варианта, сбой не портит карточку', (t) async {
+    addTearDown(() => MenuItemEditorScreen.describeWith = null);
+    final steak = MenuItem.fromDoc((await t.runAsync(() => AppScope.col('menuItems').doc('crd-2').get()))!);
+    (String, List<String>)? asked;
+    MenuItemEditorScreen.describeWith = (n, i) async {
+      asked = (n, i);
+      return ['Говядина на гриле с корочкой', 'Сочный стейк средней прожарки'];
+    };
+    await open(t, MenuItemEditorScreen(item: steak, category: cats[_snacks]!), scale: 1.6);
+    final b = find.byKey(const Key('item-describe'));
+    await t.ensureVisible(b);
+    await t.tap(b);
+    await wait(t);
+    expect(asked!.$1, 'Стейк');
+    expect(asked!.$2, ['Говядина'], reason: 'состав — из рецепта, а не выдуманный');
+    await t.tap(find.text('Сочный стейк средней прожарки').last);
+    await wait(t);
+    expect(find.widgetWithText(TextField, 'Сочный стейк средней прожарки'), findsOneWidget);
+
+    MenuItemEditorScreen.describeWith = (_, __) async => throw StateError('нет связи');
+    await t.ensureVisible(b);
+    await t.tap(b);
+    await wait(t);
+    expect(find.textContaining('Описание не получилось'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Сочный стейк средней прожарки'), findsOneWidget);
+    await close(t);
+  });
+
+  test('варианты из ответа ИИ: без номеров, кавычек и повторов', () {
+    expect(AiService.variantsOf({'variants': ['1. «Нежный суп»', 'Нежный суп', '', 5, 'Суп с гренками']}), ['Нежный суп', 'Суп с гренками']);
+    expect(AiService.variantsOf(const {}), isEmpty);
   });
 }

@@ -18,6 +18,8 @@ import '../../widgets/plan_upsell.dart';
 import '../../widgets/table_picker_map.dart';
 import 'banquet_screen.dart';
 import 'table_detail_screen.dart';
+import 'reservation_edit_screen.dart';
+import '../../utils/table_label.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/shift_crew.dart';
@@ -464,6 +466,12 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
                   onPressed: () => _guard(() => _service.confirm(r.id, widget.employee.name)),
                   child: const Text('Подтвердить'),
                 ),
+              if (r.status.blocksTable && !r.isBanquet)
+                OutlinedButton(
+                  key: Key('res-edit-${r.id}'),
+                  onPressed: () => _change(r),
+                  child: const Text('Изменить'),
+                ),
               if (r.status.blocksTable)
                 OutlinedButton(
                   onPressed: () => _assignTable(r),
@@ -710,6 +718,21 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _change(ReservationModel r) async {
+    final saved = await Navigator.of(context).push<ReservationModel>(MaterialPageRoute(
+      builder: (_) => ReservationEditScreen(
+        reservation: r,
+        pickTable: (start, minutes, guests) => _pickTableOnMap(start: start, durationMinutes: minutes, guestsCount: guests),
+      ),
+    ));
+    if (saved == null || !mounted) return;
+    final t = saved.startTime;
+    String two(int v) => v.toString().padLeft(2, '0');
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Сохранено: ${two(t.day)}.${two(t.month)} в ${two(t.hour)}:${two(t.minute)}, ${saved.guestsCount} чел., ${tableLabel(saved.tableName)}'),
+    ));
   }
 
   Future<void> _assignTable(ReservationModel r) async {

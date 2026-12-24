@@ -20,6 +20,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/constants.dart';
 import '../../utils/human_error.dart';
+import '../../utils/happy_price.dart';
 import '../../utils/sale_kind.dart';
 import '../../widgets/clock_ticker.dart';
 import '../../utils/courses.dart';
@@ -161,7 +162,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
       if (!open.contains(c.sessionId)) _alarm.accept(c.sessionId);
     }
     for (final e in fresh.values) {
-      _alarm.raise(e.$1.id, e.$1.tableName, e.$2.map((i) => i.pending > 1 ? '${i.displayName} ×${i.pending}' : i.displayName).join(', '));
+      _alarm.raise(e.$1.id, e.$1.tableName, e.$2.map((i) => i.pending > 1 ? '${i.kitchenName} ×${i.pending}' : i.kitchenName).join(', '));
     }
   }
 
@@ -607,8 +608,8 @@ class _KitchenScreenState extends State<KitchenScreen> {
                                         text: '  ${courseLabel(i.course)}',
                                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.warning)),
                                 ])),
-                                if (i.mods.isNotEmpty)
-                                  Text(i.mods.join(' · '),
+                                if (HappyPrices.withoutMark(i.mods).isNotEmpty)
+                                  Text(HappyPrices.withoutMark(i.mods).join(' · '),
                                       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                                 if (i.note.isNotEmpty)
                                   Text(i.note,

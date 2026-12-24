@@ -20,10 +20,12 @@ import '../../services/piot_service.dart';
 import '../../services/chestny_znak_api_service.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
+import '../../utils/happy_price.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/voice_order.dart';
 import '../../build_info.dart';
 import '../../widgets/hold_to_remove.dart';
+import '../../widgets/happy_price_text.dart';
 import '../../widgets/weigh_dialog.dart';
 import '../../widgets/ai_voice_input.dart';
 import '../../widgets/voice_order_sheet.dart';
@@ -255,7 +257,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     if (!mounted) return false;
     // Весовой товар (SaaS): вес с весов или вручную — своя строка счёта.
     if (kSaasMode && item.byWeight && weightKg <= 0) {
-      final kg = await showWeighDialog(context, name: item.name, perKg: item.price);
+      final kg = await showWeighDialog(context, name: item.name, perKg: HappyPrices.priceOf(item));
       if (kg == null) return false;
       weightKg = kg;
     }
@@ -348,7 +350,9 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
           ),
         ),
       ),
-      body: StreamBuilder<List<MenuCategory>>(
+      body: Column(children: [
+        const HappyBanner(),
+        Expanded(child: StreamBuilder<List<MenuCategory>>(
         stream: _categories,
         builder: (context, catSnap) {
           if (!catSnap.hasData) return const Center(child: CircularProgressIndicator());
@@ -407,7 +411,8 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
             },
           );
         },
-      ),
+      )),
+      ]),
       bottomNavigationBar: _CheckoutBar(updates: _sessionUpdates),
       ),
     );
@@ -697,11 +702,15 @@ class _MenuItemCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(10, 0, 6, 8),
               child: Row(
                 children: [
-                  Text(
-                    kSaasMode && item.byWeight ? '${rub(item.price)}/кг' : rub(item.price),
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: HappyPriceText(item,
+                          stacked: true,
+                          suffix: kSaasMode && item.byWeight ? '/кг' : '', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                    ),
                   ),
-                  const Spacer(),
                   if (qty == 0)
                     IconButton(
                       visualDensity: VisualDensity.compact,
@@ -768,7 +777,7 @@ class _SearchResultsList extends StatelessWidget {
               ),
             ),
             title: Text(item.name),
-            subtitle: Text(kSaasMode && item.byWeight ? '${rub(item.price)} за кг' : rub(item.price)),
+            subtitle: HappyPriceText(item, suffix: kSaasMode && item.byWeight ? ' за кг' : '', style: const TextStyle()),
             trailing: const Icon(Icons.add_circle_outline),
             onTap: () => onAdd(item),
           ),

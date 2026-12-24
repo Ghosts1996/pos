@@ -1015,10 +1015,35 @@ class AiService {
         .toList();
   }
 
-  Future<String> describeMenuItem(String name, {String hint = ''}) => ask(
-        AiAgents.menuWriter,
-        'Позиция: $name.${hint.isNotEmpty ? ' Уточнение: $hint.' : ''} Дай 3 варианта описания.',
-      );
+  /// «Редактор меню» включён и ключ подключён.
+  bool get canDescribe => AiAgents.menuWriter.enabled && _settings.isReady;
+
+  /// Три описания блюда на выбор. Состав — из рецепта: ИИ его только пишет
+  /// красиво, а не придумывает (гость с аллергией верит меню).
+  Future<List<String>> describeMenuItem(String name, {String section = '', List<String> ingredients = const [], String current = ''}) async {
+    final json = await _client.completeJson(
+      messages: [
+        const AiMessage.system('Ты пишешь описания блюд для меню. Три разных варианта, каждый — одно предложение до 15 слов, '
+            'по-русски, честно и вкусно. Только продукты из состава, новых не добавлять; состава нет — о вкусе и подаче, без продуктов. '
+            'Без превосходных степеней («лучший», «неповторимый»), без пользы для здоровья, без цены и веса. '
+            'Ответ: {"variants":["…","…","…"]}'),
+        AiMessage.user('Название: $name${section.isEmpty ? '' : '\nРаздел: $section'}'
+            '${ingredients.isEmpty ? '' : '\nСостав: ${ingredients.take(20).join(', ')}'}${current.isEmpty ? '' : '\nСейчас написано: $current'}'),
+      ],
+      model: _settings.model,
+      agentId: AiAgents.menuWriter.id,
+      maxTokens: 400,
+    );
+    return variantsOf(json);
+  }
+
+  /// Варианты из ответа модели: без нумерации, кавычек и повторов.
+  static List<String> variantsOf(Map<String, dynamic> json) => ((json['variants'] as List?) ?? const [])
+      .map((v) => cleanAiText('$v').replaceFirst(RegExp(r'^\s*\d+[.)]\s*'), '').replaceAll(RegExp(r'^["«]|["»]$'), '').trim())
+      .where((v) => v.length > 5 && v.length <= 300)
+      .toSet()
+      .take(3)
+      .toList();
 
   Future<String> reviewDigest() async => ask(
         AiAgents.quality,

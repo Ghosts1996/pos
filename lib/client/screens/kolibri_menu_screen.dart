@@ -17,6 +17,8 @@ import '../../utils/promo_policy.dart';
 import '../../models/venue_models.dart';
 import '../../utils/remote_sale.dart';
 import '../../utils/menu_tree.dart';
+import '../../utils/happy_price.dart';
+import '../../widgets/happy_price_text.dart';
 import 'kolibri_checkout_screen.dart';
 import '../../build_info.dart';
 import '../../services/app_scope.dart';
@@ -113,6 +115,9 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
   Map<String, String> _catKinds = const {};
   static const _otherKey = '__other';
 
+  /// «Счастливые часы» — для гостя за столом; навынос цена обычная.
+  bool _cheaper(MenuItem i) => _atTable && HappyPrices.ruleFor(i) != null;
+
   static int _byName(MenuItem a, MenuItem b) => _alphaKey(a.name).compareTo(_alphaKey(b.name));
 
   Widget _menuBody({required bool atTable}) {
@@ -206,6 +211,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
               child: Column(
                 children: [
                   _searchBar(),
+                  if (atTable) _happyNote(),
                   Expanded(child: body),
                   if (_cart.isNotEmpty) _cartBar(),
                 ],
@@ -216,6 +222,22 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
       },
     );
   }
+
+  /// «Счастливые часы до 17:00: −20 %» — гостю за столом, пока идёт акция.
+  Widget _happyNote() => ValueListenableBuilder<int>(
+        valueListenable: HappyPrices.changes,
+        builder: (_, __, ___) => Column(children: [
+          for (final h in HappyPrices.active())
+            Container(
+              key: const Key('guest-happy'),
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(color: KolibriColors.primary.withValues(alpha: .14), borderRadius: BorderRadius.circular(12)),
+              child: Text('${h.title} до ${h.until}: −${percentLabel(h.discountPercent)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+        ]),
+      );
 
   /// Главный экран меню: «Популярное» лентой и плитки категорий с фото.
   Widget _categoryGrid(List<_MenuSection> sections, List<MenuItem> regular,
@@ -490,9 +512,11 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
-                      child: Text(rub(item.price),
-                          maxLines: 1,
-                          style: TextStyle(color: KolibriColors.primary, fontSize: 15, fontWeight: FontWeight.w700)),
+                      child: HappyPriceText(item,
+                          on: _atTable,
+                          stacked: true,
+                          accent: KolibriColors.primary,
+                          style: TextStyle(color: _cheaper(item) ? KolibriColors.textMuted : KolibriColors.primary, fontSize: 15, fontWeight: FontWeight.w700)),
                     ),
                   ),
                   _qtyControls(item, inCart, compact: true),
@@ -620,10 +644,12 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          '${rub(item.price)}'
-                          '${item.weight > 0 ? ' · ${item.weightUnit.formatWithLabel(item.weight)}' : ''}',
-                          style: TextStyle(color: KolibriColors.primary, fontSize: 18, fontWeight: FontWeight.w700),
+                        child: HappyPriceText(
+                          item,
+                          on: _atTable,
+                          accent: KolibriColors.primary,
+                          suffix: item.weight > 0 ? ' · ${item.weightUnit.formatWithLabel(item.weight)}' : '',
+                          style: TextStyle(color: _cheaper(item) ? KolibriColors.textMuted : KolibriColors.primary, fontSize: 18, fontWeight: FontWeight.w700),
                         ),
                       ),
                       if (inCart == 0)
@@ -887,9 +913,11 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                       style: TextStyle(color: KolibriColors.textMuted, fontSize: 12.5, height: 1.3)),
                 ],
                 const SizedBox(height: 4),
-                Text(
-                  '${rub(item.price)}'
-                  '${item.weight > 0 ? ' · ${item.weightUnit.formatWithLabel(item.weight)}' : ''}',
+                HappyPriceText(
+                  item,
+                  on: _atTable,
+                  accent: KolibriColors.primary,
+                  suffix: item.weight > 0 ? ' · ${item.weightUnit.formatWithLabel(item.weight)}' : '',
                   style: TextStyle(color: KolibriColors.textMuted, fontSize: 13),
                 ),
               ],
@@ -940,7 +968,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
       _cart[key] = OrderItem(
         menuItemId: item.id,
         name: item.name,
-        price: item.priceWith(mods),
+        price: _atTable ? HappyPrices.priceWith(item, mods) : item.priceWith(mods),
         qty: (existing?.qty ?? 0) + 1,
         mods: mods,
         // Кальян/табак: по этому признаку заказ уйдёт кальянщику.

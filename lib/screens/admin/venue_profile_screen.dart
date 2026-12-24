@@ -727,6 +727,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                     ),
                   )),
 
+            if (!kSaasMode) ...[
             const Divider(height: 32),
             Row(
               children: [
@@ -773,6 +774,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 );
               },
             ),
+            ],
             const SizedBox(height: 32),
           ],
         ),

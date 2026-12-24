@@ -76,6 +76,9 @@ http.createServer((req, res) => {
   });
   await set("tenants/tx/stories/s2", { title: "Без фото", text: "Подпишитесь на [наш канал](https://t.me/k_l) и [зло](javascript:alert(1)) [x\"onmouseover=\"window.__pwn='md'](https://a.ru/\"onmouseover=\"window.__pwn='md2')\nИтоги — 5 декабря.", imageUrl: "javascript:alert(1)", action: "booking", actionLabel: "Бронь", published: true, order: 1, createdAt: T(now) });
   await set("tenants/tx/tables/t1", { name: X("table"), zone: X("zone"), seats: 4, status: "free", x: 100, y: 100, maxOpenSessions: 2 });
+  const ALL = [1, 2, 3, 4, 5, 6, 7];
+  await set("tenants/tx/happyHours/h1", { title: X("happy"), weekdays: ALL, fromMinutes: 0, toMinutes: 1440, discountPercent: 20, categoryIds: ["c1"], active: true, confirmed: true });
+  await set("tenants/tx/happyHours/h2", { title: "Старая", weekdays: ALL, fromMinutes: 0, toMinutes: 1440, discountPercent: 70, categoryIds: [], active: true });
   await set("tenants/tx/settings/serviceCharge", { enabled: true, percent: 10, title: X("svc") });
 
   const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP *.localhost 127.0.0.1"] });
@@ -110,14 +113,29 @@ http.createServer((req, res) => {
   await page.waitForTimeout(800);
   if (!/#\/booking/.test(page.url())) errors.push("АФИША: кнопка не ведёт на бронь " + page.url());
 
+  // Счастливые часы: гостю не за столом — обычная цена, за столом — со скидкой,
+  // акция прежней версии (без подтверждения) не действует.
+  await page.evaluate(() => { location.hash = "#/menu"; });
+  await page.waitForTimeout(1500);
+  const open = async () => { await page.click("[data-cat]"); await page.waitForSelector(".mcard .mprice"); return (await page.innerText(".mcard .mprice")).replace(/\s+/g, " "); };
+  const outside = await open();
+  const guests = await store.collection("tenants/tx/clients").get();
+  await store.collection("tenants/tx/sessions").doc("s1").set({ status: "active", tableId: "t1", tableName: "1", startTime: T(now), orderItems: [] });
+  for (const d of guests.docs) await d.ref.update({ activeSessionId: "s1", activeTenantId: "tx" });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { location.hash = "#/"; });
+  await page.waitForTimeout(800);
+  await page.evaluate(() => { location.hash = "#/menu"; });
+  await page.waitForTimeout(1500);
+  const inside = await open();
+  const note = (await page.innerText("#happyNote")).replace(/\s+/g, " ");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  if (!/^100 ₽$/.test(outside) || !/^100 ₽ 80 ₽$/.test(inside) || !/до 24:00: −20 %/.test(note)) errors.push(`СЧАСТЛИВЫЕ ЧАСЫ ${JSON.stringify([outside, inside, note])}`);
+
   const pwn = await page.evaluate(() => window.__pwn || null);
   const text = (await page.evaluate(() => document.body.innerText)).slice(0, 500);
   const bad = errors.filter((e) => !/favicon/.test(e));
   console.log(pwn || bad.length ? `e2e-guest-xss: ПРОВАЛ — ${pwn ? "выполнился чужой код " + pwn : ""} ${bad.join(" | ")}` : "e2e-guest-xss: чужой код не выполнился, ошибок нет");
   await browser.close();
   process.exit(pwn || bad.length ? 1 : 0);
-  console.log("ошибки:", JSON.stringify(errors.slice(0, 15), null, 1));
-  console.log("текст:", text.replace(/\s+/g, " "));
-  await browser.close();
-  process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

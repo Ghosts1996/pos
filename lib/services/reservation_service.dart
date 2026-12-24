@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../build_info.dart';
 import 'app_scope.dart';
+import '../utils/happy_price.dart';
 import '../utils/hourly.dart';
 import '../utils/kitchen_mode.dart';
 import '../utils/service_charge.dart';
@@ -111,7 +112,7 @@ class ReservationService {
   ///     (FirestoreService.syncTableBusyUntil);
   ///   • `reservationSlots` — зеркало броней без персональных данных
   ///     ([_writeSlot]).
-  Future<_HallSnapshot> _loadHall(DateTime around) async {
+  Future<_HallSnapshot> _loadHall(DateTime around, {String exceptId = ''}) async {
     final dayFrom = around.subtract(const Duration(hours: 14));
     final dayTo = around.add(const Duration(hours: 26));
 
@@ -129,7 +130,7 @@ class ReservationService {
     // выбран, но зал они занимают, и в сводке для гостя их надо посчитать.
     // Расчёт занятости конкретных столов сам отбрасывает их по tableId.
     final reservations =
-        results[1].docs.map(_ReservedSlot.fromDoc).where((r) => r.active).toList();
+        results[1].docs.where((d) => d.id != exceptId).map(_ReservedSlot.fromDoc).where((r) => r.active).toList();
 
     // До какого момента стол занят живым гостем: планируемый конец плюс
     // 20 минут на уборку. Просроченный сеанс держит стол ещё час.
@@ -357,11 +358,12 @@ class ReservationService {
 
   /// Столы, свободные на интервал [start] + [durationMinutes].
   Future<List<TableModel>> availableTables({
+    String exceptId = '',
     required DateTime start,
     int durationMinutes = 90,
     int guestsCount = 2,
   }) async {
-    final hall = await _loadHall(start);
+    final hall = await _loadHall(start, exceptId: exceptId);
     return _freeIn(hall,
         start: start, durationMinutes: durationMinutes, guestsCount: guestsCount);
   }
@@ -619,28 +621,57 @@ class ReservationService {
     await _slots.doc(id).set({'tableId': table.id}, SetOptions(merge: true));
   }
 
-  Future<void> reschedule(String id, DateTime newStart, {int? durationMinutes}) async {
-    await _col.doc(id).update({
-      'startTime': Timestamp.fromDate(newStart),
-      if (durationMinutes != null) 'durationMinutes': durationMinutes,
+  /// Перенести или поправить бронь: время, гостей, стол, комментарий. Стол на
+  /// новое время занят или мал — подбираем другой. Возвращает бронь, какой она
+  /// стала.
+  Future<ReservationModel> change(ReservationModel r) async {
+    final was = ReservationModel.fromDoc(await _col.doc(r.id).get());
+    if (!was.status.blocksTable) throw ReservationTimeException('Эту бронь уже закрыли — перенести её нельзя.');
+    final moved = was.startTime != r.startTime;
+    if (moved) {
+      if (r.startTime.isBefore(DateTime.now())) throw ReservationTimeException('Это время уже прошло — выберите другое.');
+      if (!await isOpenAt(r.startTime)) throw ReservationTimeException('В это время заведение закрыто.');
+    }
+    var next = r;
+    if (moved || was.tableId != r.tableId || r.guestsCount > was.guestsCount) {
+      // Свою же бронь помехой не считаем (exceptId).
+      Future<List<TableModel>> free(int guests) =>
+          availableTables(start: r.startTime, durationMinutes: r.durationMinutes, guestsCount: guests, exceptId: r.id);
+      final fits = await free(r.guestsCount);
+      if (!fits.any((t) => t.id == r.tableId)) {
+        // Стол выбрали сами — не подменяем молча, а говорим, что он занят.
+        if (r.tableId.isNotEmpty && r.tableId != was.tableId) {
+          throw ReservationTimeException('Стол «${r.tableName}» на это время занят или мал — выберите другой.');
+        }
+        if (fits.isNotEmpty) {
+          next = r.copyWith(tableId: fits.first.id, tableName: fits.first.name);
+        } else if (!(await free(1)).any((t) => t.id == r.tableId)) {
+          throw NoTablesAvailableException(r.startTime);
+        }
+        // Больше столов нет, а свой свободен — остаёмся: стулья приставят.
+      }
+    }
+    await _col.doc(r.id).update({
+      'startTime': Timestamp.fromDate(next.startTime),
+      'guestsCount': next.guestsCount,
+      'tableId': next.tableId,
+      'tableName': next.tableName,
+      'comment': next.comment,
+      // Гость обещал прийти к прежнему времени — о новом его ещё спросят.
+      if (moved) 'guestConfirmed': false,
     });
-    final fresh = await _col.doc(id).get();
-    if (!fresh.exists) return;
-    final r = ReservationModel.fromDoc(fresh);
     await _writeSlot(
-      reservationId: id,
-      tableId: r.tableId,
-      startTime: r.startTime,
-      durationMinutes: r.durationMinutes,
-      active: r.status.blocksTable,
-      clientUid: r.clientUid,
+      reservationId: r.id,
+      tableId: next.tableId,
+      startTime: next.startTime,
+      durationMinutes: next.durationMinutes,
+      active: true,
+      clientUid: next.clientUid,
     );
+    return next;
   }
 
   Future<void> setAiNote(String id, String note) => _col.doc(id).update({'aiNote': note});
-
-  Future<void> setPreOrder(String id, List<OrderItem> items) =>
-      _col.doc(id).update({'preOrder': items.map((e) => e.toMap()).toList()});
 
   // ---------- ПОСАДКА ГОСТЯ ----------
 
@@ -667,7 +698,7 @@ class ReservationService {
     // (стоп-лист в день посадки его не урезает); весовые от гостя — нет.
     final banquet = reservation.kind == 'banquet';
     final preOrder = await FirestoreService()
-        .menuPricedItems(reservation.preOrder, skipWeighed: kSaasMode && !banquet, skipUnavailable: false);
+        .menuPricedItems(reservation.preOrder, skipWeighed: kSaasMode && !banquet, skipUnavailable: false, happyAt: banquet ? null : HappyPrices.clock());
 
     await _db.runTransaction((tx) async {
       final freshRes = await tx.get(resRef);

@@ -14,6 +14,7 @@ import '../services/app_update_service.dart';
 import '../services/plan_capabilities.dart';
 import '../services/saas_device_join_service.dart';
 import '../services/venue_service.dart';
+import '../utils/happy_price.dart';
 import '../utils/adaptive.dart';
 import '../utils/release_error_widget.dart';
 import '../widgets/app_update_banner.dart';
@@ -152,6 +153,7 @@ void main() async {
         // берётся флаг cloudFunctionsEnabled, по которому приложение решает,
         // показывать локальные уведомления самому или ждать push с сервера.
         VenueService.instance.watch();
+        HappyPrices.watch();
       }
     } catch (e) {
       startupError = e.toString();
@@ -444,6 +446,7 @@ class _KolibriChainBootstrapState extends State<_KolibriChainBootstrap> {
       unawaited(AiSettingsStore.instance.init());
       unawaited(loadLoyaltyTierSettings());
       VenueService.instance.watch();
+      HappyPrices.watch();
     } catch (e) {
       if (!mounted) return;
       setState(() {

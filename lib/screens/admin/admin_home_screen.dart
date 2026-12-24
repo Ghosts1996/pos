@@ -37,6 +37,7 @@ import '../login_screen.dart';
 import '../employee/receipts_history_screen.dart';
 import 'z_report_screen.dart';
 import '../../utils/adaptive.dart';
+import 'happy_hours_screen.dart';
 
 /// Главный экран администратора. Плитки сгруппированы по смыслу: сначала
 /// ежедневная работа (отчёты, меню, склад), затем ИИ, затем настройки —
@@ -70,6 +71,8 @@ class AdminHomeScreen extends StatelessWidget {
         if (kSaasMode)
           _AdminTile('Депозиты и долги', hint: 'Должники, депозиты, депозит стола', Icons.account_balance_wallet_outlined,
               (ctx) => const WalletScreen()),
+        if (kSaasMode)
+          _AdminTile('Счастливые часы', hint: 'Скидка в тихое время', Icons.schedule, (ctx) => const HappyHoursScreen()),
         _AdminTile('Скидочные карты', hint: 'Карты и проценты', Icons.credit_card, (ctx) => const DiscountCardsScreen()),
         _AdminTile('Сертификаты', hint: 'Подарочные сертификаты', Icons.card_giftcard,
             (ctx) => GiftCardsScreen(employee: employee)),

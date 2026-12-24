@@ -21,6 +21,7 @@ import '../../utils/money.dart';
 import '../../utils/name_match.dart';
 import '../../utils/pack_size.dart';
 import '../../utils/parse.dart';
+import '../../services/ai/ai_agents.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/recipe_math.dart';
 import '../../utils/remote_sale.dart';
@@ -108,6 +109,10 @@ class MenuItemEditorScreen extends StatefulWidget {
   final MenuCategory category;
 
   const MenuItemEditorScreen({super.key, this.item, this.template, required this.category});
+
+  /// Тесты: описания без настоящего ИИ.
+  @visibleForTesting
+  static Future<List<String>> Function(String name, List<String> ingredients)? describeWith;
 
   @override
   State<MenuItemEditorScreen> createState() => _MenuItemEditorScreenState();
@@ -222,6 +227,48 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
   List<InventoryItem> get _active =>
       (_stock ?? const {}).values.where((i) => i.active).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   InventoryItem? get _linked => _stock?[_linkedId];
+
+  bool _describing = false;
+
+  /// ИИ «Редактор меню»: на табак описаний не пишем (ст. 16 закона № 15-ФЗ).
+  bool get _canDescribe =>
+      kSaasMode &&
+      (MenuItemEditorScreen.describeWith != null || AiService.instance.canDescribe) &&
+      !_tobacco &&
+      !PromoPolicy.menuTobacco(_draft(), widget.category.name);
+
+  Future<void> _describe() async {
+    final name = _name.text.trim();
+    final parts = [
+      for (final c in _components)
+        if ((_stock?[c.inventoryItemId]?.name ?? '').isNotEmpty) _stock![c.inventoryItemId]!.name,
+    ];
+    setState(() => _describing = true);
+    var list = const <String>[];
+    var problem = '';
+    try {
+      final f = MenuItemEditorScreen.describeWith?.call(name, parts) ??
+          AiService.instance.describeMenuItem(name, section: widget.category.name, ingredients: parts, current: _desc.text.trim());
+      list = await f.timeout(const Duration(seconds: 90));
+      if (list.isEmpty) problem = 'ИИ не прислал описание — попробуйте ещё раз';
+    } catch (e) {
+      problem = 'Описание не получилось: ${humanError(e, lower: true)}';
+    }
+    if (!mounted) return;
+    setState(() => _describing = false);
+    if (problem.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
+      return;
+    }
+    final picked = await showChoiceSheet<String>(
+      context,
+      title: 'Описание для гостя',
+      items: [for (final v in list) SheetChoice(v, v)],
+      value: _desc.text.trim(),
+      note: 'Проверьте состав: гость с аллергией верит меню.',
+    );
+    if (picked != null && mounted) _changed(() => _desc.text = picked);
+  }
 
   /// Весовой товар со складом в граммах или килограммах списывается ровно на
   /// вес продажи — количество спрашивать незачем.
@@ -615,6 +662,18 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
           ),
           onChanged: (_) => _changed(),
         ),
+        if (_canDescribe)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('item-describe'),
+              onPressed: _describing || _name.text.trim().isEmpty ? null : _describe,
+              icon: _describing
+                  ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.auto_awesome, size: 18),
+              label: Text(_describing ? 'Пишу варианты…' : 'Предложить описание'),
+            ),
+          ),
         if (_link != _Link.one && _sale == _Sale.portion) ...[
           const SizedBox(height: 14),
           _amountRow(

@@ -103,26 +103,6 @@ class VenueService {
     return matching.first;
   }
 
-  /// Применить акцию к открытому чеку. Вызывается при открытии чека и при
-  /// добавлении первой позиции. Не трогает чек, если скидка уже больше —
-  /// карта гостя всегда в приоритете над акцией.
-  Future<HappyHour?> applyToSession(String sessionId) async {
-    final happy = await activeHappyHour();
-    if (happy == null) return null;
-
-    final ref = AppScope.col('sessions').doc(sessionId);
-    final snap = await ref.get();
-    if (!snap.exists) return null;
-    final current = (snap.data()?['discountPercent'] ?? 0).toDouble();
-    if (current >= happy.discountPercent) return null;
-
-    await ref.update({
-      'discountPercent': happy.discountPercent,
-      'discountSource': 'happyHour:${happy.id}',
-    });
-    return happy;
-  }
-
   // ---------- БАЗА ЗНАНИЙ ДЛЯ ИИ ----------
 
   /// Название заведения для чека и ИИ: из профиля, иначе имя приложения из
@@ -185,7 +165,7 @@ class VenueService {
         'Депозит: от ${rub(p.depositFrom)} на компанию от ${p.depositGuests} чел.',
       if (happy != null)
         'Сейчас действует акция «${happy.title}»: −${percentText(happy.discountPercent)}% '
-            '(${happy.window})',
+            '${happy.categoryIds.isEmpty ? 'на меню в зале' : 'на часть меню в зале'} (${happy.window})',
       if (p.faq.isNotEmpty) 'FAQ:',
       ...p.faq.map((f) => '- ${f.question} → ${f.answer}'),
     ].join('\n');

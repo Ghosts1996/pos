@@ -52,6 +52,7 @@ class KolibriNotifications {
   /// SharedPreferences: приложение почти всегда закрыто, и изменения,
   /// случившиеся без него, должны прийти при следующем открытии.
   final _resStatus = <String, ReservationStatus>{};
+  final Map<String, DateTime> _resStart = {};
   final _orderStatus = <String, String>{};
   double? _lastBonusBalance;
 
@@ -158,14 +159,25 @@ class KolibriNotifications {
     _resSub = _reservations.clientStream(_uid).listen((list) {
       for (final r in list) {
         final known = _resStatus[r.id];
+        final start = _resStart[r.id];
         _resStatus[r.id] = r.status;
+        _resStart[r.id] = r.startTime;
 
         _syncReminder(r);
 
         // Бронь видим впервые — запоминаем и молчим: гость сам её только
         // что создал и смотрит на экран подтверждения.
         if (known == null) continue;
-        if (known == r.status) continue;
+        if (known == r.status) {
+          if (start != null && start != r.startTime && r.status.blocksTable && !_silenced) {
+            unawaited(_notify.show(
+              id: NotificationService.idFor('res_moved_${r.id}'),
+              title: 'Бронь перенесена',
+              body: 'Теперь ждём вас ${_fmtDateTime(r.startTime)}${r.tableName.isEmpty ? '' : ', ${tableLabel(r.tableName)}'}.',
+            ));
+          }
+          continue;
+        }
         if (_silenced) continue;
 
         // Сюда попадают и изменения, случившиеся пока приложение было

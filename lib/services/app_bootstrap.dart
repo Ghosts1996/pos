@@ -9,6 +9,7 @@ import '../models/client_models.dart';
 import '../utils/time_cafe.dart';
 import '../utils/service_charge.dart';
 import '../utils/hourly.dart';
+import '../utils/happy_price.dart';
 import '../utils/constants.dart';
 import 'hall_watch_service.dart';
 import 'printer_service.dart';
@@ -73,6 +74,7 @@ void startBackgroundServices() {
   ServiceCharge.watch();
   // Почасовые услуги (кабинка, караоке): следующий час — в счёт сам.
   HourlySettings.watch();
+  HappyPrices.watch();
   FirestoreService().startHourlyTicker();
   // Права сотрудников (perms в документе сотрудника, SaaS) — живьём.
   StaffPerms.watch();

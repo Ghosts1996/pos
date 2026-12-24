@@ -1,4 +1,5 @@
 import '../models/session_model.dart';
+import 'happy_price.dart';
 import 'sale_kind.dart';
 
 /// Строка бегунка: сколько штук приготовить и пожелание к ним.
@@ -128,7 +129,7 @@ List<KitchenSlip> kitchenSlipsFor(SessionModel s, {DateTime? at}) {
           KitchenSlipLine(
             menuItemId: i.menuItemId,
             lineId: i.lineId,
-            name: i.displayName,
+            name: i.kitchenName,
             qty: i.unsent,
             lineQty: i.qty,
             note: i.note,
@@ -184,7 +185,7 @@ KitchenSlip? kitchenCancelSlip(SessionModel s, OrderItem line, int removed,
       KitchenSlipLine(
         menuItemId: line.menuItemId,
         lineId: line.lineId,
-        name: line.displayName,
+        name: line.kitchenName,
         qty: n,
         lineQty: line.qty - removed,
         note: reason,

@@ -411,6 +411,14 @@ class HappyHour {
 
   final bool active;
 
+  /// Акцию включили на экране «Счастливые часы». Записи прежних версий скидку
+  /// в чек не ставили никогда — сами по себе они работать не начинают, пока
+  /// администратор не включит.
+  final bool confirmed;
+
+  /// Действует: включена и подтверждена.
+  bool get works => active && confirmed;
+
   const HappyHour({
     required this.id,
     required this.title,
@@ -420,12 +428,15 @@ class HappyHour {
     this.discountPercent = 0,
     this.categoryIds = const [],
     this.active = true,
+    this.confirmed = false,
   });
 
   bool matches(DateTime moment) {
-    if (!active || discountPercent <= 0) return false;
-    if (!weekdays.contains(moment.weekday)) return false;
+    if (!works || discountPercent <= 0 || discountPercent >= 100 || fromMinutes == toMinutes) return false;
     final minutes = moment.hour * 60 + moment.minute;
+    // Час ночи субботы у акции «пятница, 22:00–02:00» — ещё пятница.
+    final night = toMinutes < fromMinutes && minutes < toMinutes;
+    if (!weekdays.contains(night ? (moment.weekday + 5) % 7 + 1 : moment.weekday)) return false;
     // Окно может переходить через полночь: 22:00–02:00.
     if (toMinutes >= fromMinutes) {
       return minutes >= fromMinutes && minutes < toMinutes;
@@ -435,6 +446,19 @@ class HappyHour {
 
   String get window =>
       '${_fmt(fromMinutes)}–${_fmt(toMinutes)}';
+  String get until => _fmt(toMinutes);
+
+  HappyHour copyWith({bool? active, bool? confirmed}) => HappyHour(
+        id: id,
+        title: title,
+        weekdays: weekdays,
+        fromMinutes: fromMinutes,
+        toMinutes: toMinutes,
+        discountPercent: discountPercent,
+        categoryIds: categoryIds,
+        active: active ?? this.active,
+        confirmed: confirmed ?? this.confirmed,
+      );
 
   static String _fmt(int minutes) =>
       '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
@@ -449,7 +473,8 @@ class HappyHour {
       toMinutes: asNum(d['toMinutes'])?.toInt() ?? 0,
       discountPercent: clampPercent(d['discountPercent']),
       categoryIds: asList(d['categoryIds']).map((e) => e.toString()).toList(),
-      active: d['active'] ?? true,
+      active: d['active'] != false,
+      confirmed: d['confirmed'] == true,
     );
   }
 
@@ -461,6 +486,7 @@ class HappyHour {
         'discountPercent': discountPercent,
         'categoryIds': categoryIds,
         'active': active,
+        if (confirmed) 'confirmed': true,
       };
 }
 

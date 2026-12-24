@@ -874,6 +874,7 @@ async function boot() {
     applyLoyaltyTiers();
     loadTimeCafe();
     loadServiceCharge();
+    watchHappyHours();
     loadWalletSettings();
     watchProfile();
     watchVenue();
@@ -1145,6 +1146,60 @@ function serviceNoteHtml() {
   const pct = String(s.pct).replace('.', ',');
   const who = s.minGuests > 1 ? `, если за столом от ${s.minGuests} гостей` : '';
   return `<p class="small muted" style="margin:-4px 0 12px">В зале к счёту добавляется «${esc(s.title)}» ${pct} %${who}. С собой и доставка — без него.</p>`;
+}
+
+// ---------- СЧАСТЛИВЫЕ ЧАСЫ ----------
+// Тот же расчёт, что в кассе (lib/utils/happy_price.dart). Только за столом:
+// навынос и доставка — по обычным ценам. Цену в счёт ставит касса.
+const TOBACCO_RE = /кальян|табак|никотин|hookah|shisha|снюс|вейп|сигар/i;
+let HAPPY = [];
+let MENU_CATS = [];
+function watchHappyHours() {
+  if (!state.root) return;
+  getDocs(collection(state.root, 'happyHours')).then((s) => {
+    HAPPY = s.docs.map((d) => d.data() || {}).filter((h) => h.confirmed === true && h.active !== false);
+  }).catch(() => { HAPPY = []; });
+}
+function happyNow(at = new Date()) {
+  const m = at.getHours() * 60 + at.getMinutes();
+  const wd = at.getDay() || 7;
+  return HAPPY.filter((h) => {
+    const from = Number(h.fromMinutes) || 0;
+    const to = Number(h.toMinutes) || 0;
+    const p = Number(h.discountPercent) || 0;
+    if (!(p > 0 && p < 100) || from === to) return false;
+    const night = to < from && m < to;
+    if (!(h.weekdays || []).includes(night ? (wd + 5) % 7 + 1 : wd)) return false;
+    return to > from ? m >= from && m < to : m >= from || m < to;
+  });
+}
+function happyRule(item) {
+  if (!HAPPY.length || !(state.profile && state.profile.activeSessionId) || item.hourly === true) return null;
+  const cat = MENU_CATS.find((c) => c.id === item.categoryId) || {};
+  if (item.tobacco === true || cat.kind === 'hookah' || TOBACCO_RE.test(`${item.name || ''} ${cat.name || ''}`)) return null;
+  return happyNow().filter((h) => {
+    const ids = h.categoryIds || [];
+    return !ids.length || ids.includes(item.categoryId) || (cat.parentId && ids.includes(cat.parentId));
+  }).sort((a, b) => b.discountPercent - a.discountPercent)[0] || null;
+}
+function happyCut(price, percent) {
+  const v = price * (100 - percent) / 100;
+  const r = Number.isInteger(price) && price >= 10 ? Math.round(v) : Math.round(v * 100) / 100;
+  return r > 0 ? r : 0.01;
+}
+/** Цена с добавками для гостя за столом — с учётом акции. */
+function tablePrice(item, mods) {
+  const h = happyRule(item);
+  return h ? happyCut(priceWith(item, mods), h.discountPercent) : priceWith(item, mods);
+}
+function happyPriceHtml(item) {
+  const h = happyRule(item);
+  return h ? `<s class="was">${money(item.price)}</s> ${money(happyCut(Number(item.price) || 0, h.discountPercent))}` : money(item.price);
+}
+function happyNoteHtml() {
+  if (!(state.profile && state.profile.activeSessionId)) return '';
+  const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  return happyNow().map((h) => `<p class="happy-note">${esc(h.title || 'Счастливые часы')} до ${hm(Number(h.toMinutes) || 0)}: −${String(h.discountPercent).replace('.', ',')} %</p>`).join('');
 }
 
 // ---------- ТАЙМ-КАФЕ ----------
@@ -1712,10 +1767,9 @@ async function showConsentText(kind = 'pd') {
 // 15-ФЗ: табак нельзя рекламировать и продавать дистанционно, а в месте
 // продажи его показывают списком без изображений. Поэтому вне заведения
 // табачных позиций в меню не видно, а за столом они идут без фото.
-const TOBACCO_RE = /кальян|табак|никотин|hookah|shisha|снюс|вейп|сигар/i;
 
 function screenMenu() {
-  screenEl().innerHTML = `<h1>Меню</h1><div id="svcNote">${serviceNoteHtml()}</div><div id="menu"><div class="spinner"></div></div>`;
+  screenEl().innerHTML = `<h1>Меню</h1><div id="svcNote">${serviceNoteHtml()}</div><div id="happyNote">${happyNoteHtml()}</div><div id="menu"><div class="spinner"></div></div>`;
 
   let cats = [];
   let items = [];
@@ -1734,6 +1788,7 @@ function screenMenu() {
       return;
     }
     const atTable = !!(state.profile && state.profile.activeSessionId);
+    if ($('happyNote')) $('happyNote').innerHTML = happyNoteHtml();
     const catName = (id) => (cats.find((c) => c.id === id) || {}).name || '';
     // Категория кальянного цеха — кальяны, как бы ни называлась («Миксы»).
     const catKind = (id) => (cats.find((c) => c.id === id) || {}).kind || '';
@@ -1788,7 +1843,7 @@ function screenMenu() {
           ${portionText(i) ? `<div class="small muted">${esc(portionText(i))}</div>` : ''}
           ${i.description ? `<div class="small muted mdesc">${esc(trMenu(i.description))}</div>` : ''}
           ${hasMods(i) ? '<div class="small muted">Можно выбрать добавки</div>' : ''}
-          <div class="mfoot"><b class="mprice">${money(i.price)}</b>${atTable || canTakeAway(i) ? qtyControls(i)
+          <div class="mfoot"><b class="mprice">${happyPriceHtml(i)}</b>${atTable || canTakeAway(i) ? qtyControls(i)
     : deliveryOn() ? '<span class="small muted">Только в заведении</span>' : ''}</div>
         </div>
       </div>`;
@@ -1903,6 +1958,7 @@ function screenMenu() {
 
   sub(onSnapshot(query(collection(state.root, 'menuCategories'), orderBy('order')), (s) => {
     cats = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    MENU_CATS = cats;
     draw();
   }, () => {}));
 
@@ -1946,7 +2002,7 @@ function upsellBlock(list) {
         <div class="upsell-card">
           ${imgUrl(i.imageUrl) ? `<img src="${esc(imgUrl(i.imageUrl))}" alt="" loading="lazy">` : ''}
           <div class="upsell-name">${esc(trMenu(i.name))}</div>
-          <div class="upsell-foot"><b>${money(i.price)}</b><button data-plus="${esc(i.id)}" aria-label="Добавить: ${esc(i.name)}">+</button></div>
+          <div class="upsell-foot"><b>${happyPriceHtml(i)}</b><button data-plus="${esc(i.id)}" aria-label="Добавить: ${esc(i.name)}">+</button></div>
         </div>`).join('')}</div>
     </div>`;
 }
@@ -1975,7 +2031,7 @@ function cartBlock(items = [], delivery = false, upsell = '') {
   const total = ids.reduce((sum, key) => {
     const { id, mods } = parseLine(key);
     const it = items.find((i) => i.id === id);
-    return sum + (it ? priceWith(it, mods) : 0) * state.cart[key];
+    return sum + (it ? tablePrice(it, mods) : 0) * state.cart[key];
   }, 0);
   return `${upsell}
     <div class="card">
@@ -2066,7 +2122,7 @@ function pickModifiers(item, done) {
               data-g="${gi}" data-o="${esc(o.name)}">${esc(o.name)}${Number(o.price) ? ` +${money(o.price)}` : ''}</button>`).join('')}</div>`;
         }).join('')}
         <button class="btn-primary" id="modsOk" style="margin-top:18px" ${problem ? 'disabled' : ''}>
-          ${problem ? esc(problem) : `Добавить · ${money(priceWith(item, mods))}`}</button>
+          ${problem ? esc(problem) : `Добавить · ${money(tablePrice(item, mods))}`}</button>
         <button class="btn-ghost" id="modsCancel" style="margin-top:10px">Отмена</button>
       </div>`;
     wrap.querySelectorAll('[data-g]').forEach((el) => {
@@ -2121,7 +2177,7 @@ async function placeOrder(items, redraw, isTobacco = (i) => TOBACCO_RE.test(i.na
   const chosen = Object.entries(state.cart).map(([key, qty]) => {
     const { id, mods } = parseLine(key);
     const it = items.find((i) => i.id === id);
-    return it ? { item: { menuItemId: it.id, name: it.name, price: priceWith(it, mods), qty, ...(mods.length ? { mods } : {}) },
+    return it ? { item: { menuItemId: it.id, name: it.name, price: tablePrice(it, mods), qty, ...(mods.length ? { mods } : {}) },
       target: orderTarget(isTobacco(it)) } : null;
   }).filter(Boolean);
   if (!chosen.length) return;
