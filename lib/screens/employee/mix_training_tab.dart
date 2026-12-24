@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../services/hookah/hookah_bible.dart';
+import '../../services/hookah/packing.dart';
 import '../../theme/app_colors.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/bowl_cutaway.dart';
 import 'bar_training_tab.dart' show StudyChapters, StudyExam;
 
 /// Разделы «Обучения» полки миксов.
@@ -93,27 +96,48 @@ class _MixTrainingTabState extends State<MixTrainingTab> with AutomaticKeepAlive
   }
 }
 
-/// «Забивка и жар»: схемы забивки, затем главы.
+/// «Забивка и жар»: схемы забивки, чаши, затем главы.
 class _HeatPart extends StatelessWidget {
   const _HeatPart();
 
   @override
   Widget build(BuildContext context) {
+    final big = MediaQuery.textScalerOf(context).scale(10) > 13;
+    // Ряды одной высоты; одинокая последняя карточка — во всю ширину.
+    Widget grid(List<Widget Function(bool wide)> cards) => LayoutBuilder(builder: (context, c) {
+          final cols = c.maxWidth >= 560 ? 3 : (big ? 1 : 2);
+          return Column(children: [
+            for (var i = 0; i < cards.length; i += cols)
+              Padding(
+                padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
+                child: cols == 2 && i + 1 == cards.length
+                    ? SizedBox(width: double.infinity, child: cards[i](true))
+                    : IntrinsicHeight(
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          for (var k = i; k < i + cols; k++) ...[
+                            if (k > i) const SizedBox(width: 10),
+                            Expanded(child: k < cards.length ? cards[k](false) : const SizedBox()),
+                          ],
+                        ]),
+                      ),
+              ),
+          ]);
+        });
+    List<Widget Function(bool)> packs(bool rated) => [
+          for (final e in kPacking.entries)
+            if (e.value.rated == rated) (wide) => _PackCard(style: e.key, wide: wide),
+        ];
     return ListView(
       key: const Key('mix-list-heat'),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
-        Text('Схемы забивки — в разрезе чаши. Ниже — жар, калауд и фольга, ход сеанса.',
-            style: TextStyle(color: AppColors.textMuted)),
-        const SizedBox(height: 10),
-        LayoutBuilder(builder: (context, c) {
-          final cols = c.maxWidth >= 560 ? 4 : 2;
-          final w = (c.maxWidth - 10 * (cols - 1)) / cols;
-          return Wrap(spacing: 10, runSpacing: 10, children: [
-            for (final k in PackStyle.values) SizedBox(width: w, child: _PackCard(style: k)),
-          ]);
-        }),
-        const SizedBox(height: 14),
+        const _HeatHead('Как уложить', 'Плотность и отступ от углей меняют вкус, крепость, дым и время. Нажмите на схему — как сделать и для чего.'),
+        grid(packs(true)),
+        const _HeatHead('Как разложить микс', 'Укладка та же, а вкус в чаше ведёт себя по-разному.'),
+        grid(packs(false)),
+        const _HeatHead('Чаши в разрезе', 'От формы зависит, куда уходит сироп и как идёт жар.'),
+        grid([for (final b in BowlShape.values) (wide) => _BowlCard(shape: b, wide: wide)]),
+        const SizedBox(height: 18),
         // Главы — тем же видом, что в других разделах (без своей прокрутки).
         for (final ch in kHookahHeat)
           StudyChapters(key: Key('mix-heat-${ch.id}'), prefix: 'mix', chapters: [ch], intro: '', embedded: true),
@@ -122,166 +146,187 @@ class _HeatPart extends StatelessWidget {
   }
 }
 
-/// Способы забивки для схем.
-enum PackStyle { fluffy, edges, layers, sectors }
+class _HeatHead extends StatelessWidget {
+  final String title, text;
+  const _HeatHead(this.title, this.text);
 
-extension PackStyleText on PackStyle {
-  String get title => switch (this) {
-        PackStyle.fluffy => 'Пушистая',
-        PackStyle.edges => 'С отступом',
-        PackStyle.layers => 'Слоями',
-        PackStyle.sectors => 'Секторами',
-      };
-  String get note => switch (this) {
-        PackStyle.fluffy => 'Светлый и смешанный лист: внасыпку до края, не прижимать.',
-        PackStyle.edges => 'Тёмный лист: на 2–3 мм ниже края, воздух под фольгой.',
-        PackStyle.layers => 'Жаростойкий сверху, нежный снизу, холодок — на дно.',
-        PackStyle.sectors => 'Каждая доля — своим сектором: вкус меняется по ходу.',
-      };
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: AppFonts.display(22)),
+          const SizedBox(height: 2),
+          Text(text, style: TextStyle(color: AppColors.textMuted, fontSize: 13, height: 1.35)),
+        ]),
+      );
 }
+
+/// Рисунок над текстом, а у широкой карточки — слева от него.
+Widget _split(bool wide, Widget picture, List<Widget> text) {
+  final column = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: text);
+  return wide
+      ? Row(children: [Expanded(child: picture), const SizedBox(width: 14), Expanded(child: column)])
+      : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [picture, const SizedBox(height: 8), column]);
+}
+
+Color _bitterColor(int n) => switch (n) { 1 => AppColors.success, 2 => AppColors.warning, _ => AppColors.danger };
 
 class _PackCard extends StatelessWidget {
   final PackStyle style;
-  const _PackCard({required this.style});
+  final bool wide;
+  const _PackCard({required this.style, this.wide = false});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final p = kPacking[style]!;
+    return Material(
       key: Key('mix-pack-${style.name}'),
-      padding: const EdgeInsets.all(10),
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _showPack(context, style),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          child: _split(wide, BowlCutaway(pack: style, ink: AppColors.textMuted), [
+            Text(p.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+            const SizedBox(height: 2),
+            Text(p.rated ? p.note : p.effect, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.3)),
+            if (p.rated) ...[
+              const SizedBox(height: 8),
+              for (final (name, n) in p.scales) _Scale(name, n),
+              const SizedBox(height: 4),
+              Text.rich(
+                TextSpan(text: 'Риск горечи: ', children: [
+                  TextSpan(text: p.bitterText, style: TextStyle(color: _bitterColor(p.bitter), fontWeight: FontWeight.w600)),
+                ]),
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+              ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// «Вкус ●●●●○».
+class _Scale extends StatelessWidget {
+  final String name;
+  final int value;
+  final double size;
+  const _Scale(this.name, this.value, {this.size = 12});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: '$name: $value из 5',
+        excludeSemantics: true,
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: size / 6),
+          child: Row(children: [
+            Expanded(child: Text(name, style: TextStyle(fontSize: size), maxLines: 1, overflow: TextOverflow.ellipsis)),
+            for (var i = 0; i < 5; i++)
+              Container(
+                width: size * .75,
+                height: size * .42,
+                margin: const EdgeInsets.only(left: 3),
+                decoration: BoxDecoration(
+                  color: i < value ? AppColors.brass : AppColors.border,
+                  borderRadius: BorderRadius.circular(size),
+                ),
+              ),
+          ]),
+        ),
+      );
+}
+
+class _BowlCard extends StatelessWidget {
+  final BowlShape shape;
+  final bool wide;
+  const _BowlCard({required this.shape, this.wide = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final (title, text) = kBowlShapes[shape]!;
+    return Container(
+      key: Key('mix-bowl-${shape.name}'),
+      padding: EdgeInsets.fromLTRB(12, wide ? 12 : 0, 12, 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.border),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        AspectRatio(
-          aspectRatio: 1.35,
-          child: CustomPaint(
-            painter: PackPainter(style,
-                line: AppColors.textMuted, a: AppColors.brass, b: AppColors.copper, c: AppColors.success),
+      // Без углей сверху пусто — срезаем это место.
+      child: _split(wide, ClipRect(
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: .78,
+            child: BowlCutaway(shape: shape, ink: AppColors.textMuted),
           ),
-        ),
-        const SizedBox(height: 6),
-        Text(style.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+        ), [
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         const SizedBox(height: 2),
-        Text(style.note, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.3)),
+        Text(text, style: TextStyle(color: AppColors.textMuted, fontSize: 12, height: 1.3)),
       ]),
     );
   }
 }
 
-/// Разрез чаши: стенки, отверстие в центре, табак и фольга/калауд сверху.
-class PackPainter extends CustomPainter {
-  final PackStyle style;
-  final Color line;
-  final Color a;
-  final Color b;
-  final Color c;
-  PackPainter(this.style, {required this.line, required this.a, required this.b, required this.c});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    final top = h * 0.30, bottom = h * 0.86;
-    final left = w * 0.10, right = w * 0.90;
-    final inL = w * 0.24, inR = w * 0.76;
-    // Внутренняя полость чаши (трапеция).
-    final cup = Path()
-      ..moveTo(left, top)
-      ..lineTo(inL, bottom)
-      ..lineTo(inR, bottom)
-      ..lineTo(right, top)
-      ..close();
-    final fill = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = line
-      ..strokeJoin = StrokeJoin.round;
-
-    canvas.save();
-    canvas.clipPath(cup);
-    double level = top; // верх табака
-    switch (style) {
-      case PackStyle.fluffy:
-        level = top;
-        _crumbs(canvas, Rect.fromLTRB(left, level, right, bottom), fill..color = a.withValues(alpha: .85), loose: true);
-      case PackStyle.edges:
-        level = top + h * 0.06;
-        _crumbs(canvas, Rect.fromLTRB(left, level, right, bottom), fill..color = b.withValues(alpha: .80),
-            loose: false);
-      case PackStyle.layers:
-        level = top;
-        final mid = top + (bottom - top) * 0.45;
-        final low = top + (bottom - top) * 0.78;
-        _crumbs(canvas, Rect.fromLTRB(left, top, right, mid), fill..color = b.withValues(alpha: .85), loose: true);
-        _crumbs(canvas, Rect.fromLTRB(left, mid, right, low), fill..color = a.withValues(alpha: .85), loose: true);
-        _crumbs(canvas, Rect.fromLTRB(left, low, right, bottom), fill..color = c.withValues(alpha: .75), loose: true);
-      case PackStyle.sectors:
-        level = top;
-        final third = (right - left) / 3;
-        _crumbs(canvas, Rect.fromLTRB(left, top, left + third, bottom), fill..color = a.withValues(alpha: .85),
-            loose: true);
-        _crumbs(
-            canvas, Rect.fromLTRB(left + third, top, left + 2 * third, bottom), fill..color = b.withValues(alpha: .85),
-            loose: true);
-        _crumbs(canvas, Rect.fromLTRB(left + 2 * third, top, right, bottom), fill..color = c.withValues(alpha: .75),
-            loose: true);
-    }
-    canvas.restore();
-
-    // Центральная «юбка» фанела.
-    final cx = w / 2;
-    final skirt = Path()
-      ..moveTo(cx - w * 0.06, bottom)
-      ..lineTo(cx - w * 0.03, bottom - h * 0.22)
-      ..lineTo(cx + w * 0.03, bottom - h * 0.22)
-      ..lineTo(cx + w * 0.06, bottom);
-    canvas.drawPath(skirt, Paint()..color = line.withValues(alpha: .35));
-    canvas.drawPath(skirt, stroke);
-    canvas.drawPath(cup, stroke);
-    // Внешний край чаши и ножка.
-    canvas.drawLine(Offset(left - w * 0.05, top), Offset(left, top), stroke);
-    canvas.drawLine(Offset(right, top), Offset(right + w * 0.05, top), stroke);
-    canvas.drawLine(Offset(cx - w * 0.04, bottom), Offset(cx - w * 0.04, h * 0.98), stroke);
-    canvas.drawLine(Offset(cx + w * 0.04, bottom), Offset(cx + w * 0.04, h * 0.98), stroke);
-    // Фольга/калауд и угли.
-    final foil = top - h * 0.03;
-    canvas.drawLine(Offset(left - w * 0.05, foil), Offset(right + w * 0.05, foil), stroke..strokeWidth = 2.5);
-    stroke.strokeWidth = 2;
-    final coal = Paint()..color = line.withValues(alpha: .75);
-    final cs = h * 0.13;
-    for (final x in [0.30, 0.50, 0.70]) {
-      canvas.drawRRect(
-          RRect.fromRectAndRadius(Rect.fromLTWH(w * x - cs / 2, foil - cs - 2, cs, cs), const Radius.circular(3)),
-          coal);
-    }
-    // Отступ — подпись стрелкой «2–3 мм».
-    if (style == PackStyle.edges) {
-      final y1 = foil + 2, y2 = top + h * 0.06;
-      final x = right - w * 0.10;
-      final arrow = Paint()
-        ..color = b
-        ..strokeWidth = 1.6;
-      canvas.drawLine(Offset(x, y1), Offset(x, y2), arrow);
-      canvas.drawLine(Offset(x - 4, y1 + 4), Offset(x, y1), arrow);
-      canvas.drawLine(Offset(x + 4, y1 + 4), Offset(x, y1), arrow);
-    }
-  }
-
-  /// «Крошка» табака: мелкие кружки; рыхлая — с промежутками.
-  void _crumbs(Canvas canvas, Rect r, Paint p, {required bool loose}) {
-    final step = loose ? 7.0 : 5.0;
-    final rad = loose ? 2.6 : 2.8;
-    var row = 0;
-    for (var y = r.top + rad; y < r.bottom + rad; y += step * 0.85, row++) {
-      for (var x = r.left + (row.isOdd ? step / 2 : 0); x < r.right; x += step) {
-        canvas.drawCircle(Offset(x, y), rad, p);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(PackPainter old) => old.style != style || old.line != line || old.a != a;
+/// Схема крупно: как уложить, для чего и на что влияет.
+Future<void> _showPack(BuildContext context, PackStyle style) {
+  final p = kPacking[style]!;
+  Widget part(String title, Widget child) => Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(title, style: TextStyle(color: AppColors.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+          const SizedBox(height: 4),
+          child,
+        ]),
+      );
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    backgroundColor: AppColors.surface,
+    constraints: const BoxConstraints(maxWidth: 560),
+    builder: (context) => SingleChildScrollView(
+      key: const Key('mix-pack-sheet'),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: BowlCutaway(pack: style, labels: true, ink: AppColors.textMuted),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(p.title, style: AppFonts.display(28)),
+        Text(p.note, style: TextStyle(color: AppColors.textMuted, height: 1.35)),
+        part('На что влияет', Text(p.effect, style: const TextStyle(height: 1.4))),
+        if (p.rated) ...[
+          const SizedBox(height: 8),
+          for (final (name, n) in p.scales) _Scale(name, n, size: 15),
+          const SizedBox(height: 6),
+          Text('Риск горечи: ${p.bitterText}', style: TextStyle(color: _bitterColor(p.bitter), fontWeight: FontWeight.w600)),
+        ],
+        part(
+          'Как сделать',
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final (i, h) in p.how.indexed)
+              Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('${i + 1}. $h', style: const TextStyle(height: 1.4))),
+          ]),
+        ),
+        part('Для чего подходит', Text(p.fits, style: const TextStyle(height: 1.4))),
+        if (p.rated)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Text('Оценки — ориентир: многое решают лист, чаша и жар.', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+          ),
+      ]),
+    ),
+  );
 }

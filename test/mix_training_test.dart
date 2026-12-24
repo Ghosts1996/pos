@@ -8,6 +8,9 @@ import 'package:hookah_pos/screens/employee/mix_training_tab.dart';
 import 'package:hookah_pos/services/ai/study_knowledge.dart';
 import 'package:hookah_pos/services/bar/bar_bible.dart';
 import 'package:hookah_pos/services/hookah/hookah_bible.dart';
+import 'package:hookah_pos/services/hookah/packing.dart';
+import 'package:hookah_pos/theme/app_colors.dart';
+import 'package:hookah_pos/theme/app_theme.dart';
 
 // «Библия мастера миксов» (обучение на полке миксов), новые главы
 // «Библии бармена» и ответы ассистента по обоим справочникам без ИИ.
@@ -77,6 +80,16 @@ void main() {
     });
   });
 
+  test('у каждой схемы есть всё, что покажет карточка', () {
+    expect(kPacking.keys, PackStyle.values);
+    for (final p in kPacking.values) {
+      expect([p.note, p.effect, p.fits], everyElement(isNotEmpty), reason: p.title);
+      expect(p.how, hasLength(3), reason: p.title);
+      expect(p.bitter, inInclusiveRange(1, 3));
+      if (p.rated) expect(p.scales.map((e) => e.$2), everyElement(inInclusiveRange(1, 5)), reason: p.title);
+    }
+  });
+
   group('экран', () {
     setUpAll(() async {
       final l = FontLoader('Onest');
@@ -115,7 +128,19 @@ void main() {
         await t.scrollUntilVisible(find.byKey(const Key('mix-study-heat')), -80, scrollable: list('mix-study-parts'));
         await t.tap(find.byKey(const Key('mix-study-heat')));
         await t.pumpAndSettle();
-        expect(find.byKey(const Key('mix-pack-sectors')), findsOneWidget);
+        // Каждая схема открывается крупно: как сделать и на что влияет.
+        for (final k in PackStyle.values) {
+          final card = find.byKey(Key('mix-pack-${k.name}'));
+          await t.scrollUntilVisible(card, 200, scrollable: list('mix-list-heat'));
+          await t.ensureVisible(card);
+          await t.pumpAndSettle();
+          await t.tap(card);
+          await t.pumpAndSettle();
+          expect(find.text('На что влияет'), findsOneWidget, reason: k.name);
+          expect(t.takeException(), isNull, reason: k.name);
+          Navigator.of(t.element(find.byKey(const Key('mix-pack-sheet')))).pop();
+          await t.pumpAndSettle();
+        }
         await t.scrollUntilVisible(find.byKey(const Key('mix-ch-session')), 300, scrollable: list('mix-list-heat'));
 
         await t.scrollUntilVisible(find.byKey(const Key('mix-study-exam')), 80, scrollable: list('mix-study-parts'));
@@ -142,6 +167,30 @@ void main() {
         expect(find.byKey(const Key('mix-exam-verdict')), findsOneWidget);
         expect(t.takeException(), isNull);
       });
+    }
+
+    // Посмотреть глазами: SHOTS=<папка> … --update-goldens
+    final shots = Platform.environment['SHOTS'] ?? '';
+    for (final dark in [true, false]) {
+      testWidgets('снимки ${dark ? 'тёмной' : 'светлой'} темы', (t) async {
+        final c = FontLoader('CormorantGaramond')..addFont(Future.value(ByteData.sublistView(File('assets/fonts/CormorantGaramond-SemiBold.ttf').readAsBytesSync())));
+        await c.load();
+        await t.binding.setSurfaceSize(const Size(390, 2600));
+        addTearDown(() => t.binding.setSurfaceSize(null));
+        AppColors.palette = dark ? AppPalette.dark : AppPalette.light;
+        addTearDown(() => AppColors.palette = AppPalette.dark);
+        await t.pumpWidget(MaterialApp(
+          theme: AppTheme.current,
+          home: const Scaffold(body: MixTrainingTab(initial: MixStudy.heat)),
+        ));
+        await t.pumpAndSettle();
+        await expectLater(find.byType(MaterialApp), matchesGoldenFile('$shots/pack_${dark ? 'dark' : 'light'}.png'));
+        await t.binding.setSurfaceSize(const Size(390, 844));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('mix-pack-edges')));
+        await t.pumpAndSettle();
+        await expectLater(find.byType(MaterialApp), matchesGoldenFile('$shots/pack_sheet_${dark ? 'dark' : 'light'}.png'));
+      }, skip: shots.isEmpty);
     }
   });
 }
