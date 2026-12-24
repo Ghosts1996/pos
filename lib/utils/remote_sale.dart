@@ -32,7 +32,9 @@ class RemoteSale {
     if (PromoPolicy.menuTobacco(item, categoryName) || _extraTobacco.hasMatch(name) || _extraTobacco.hasMatch(cat)) {
       return true;
     }
-    if (item.fiscalSubject == 'excise') return true;
+    // Акциз — это алкоголь или табак. Сладкие напитки в банках и бутылках
+    // тоже подакцизные, но доставлять их можно.
+    if (item.fiscalSubject == 'excise' && item.exciseKind != MenuItem.exciseSoft) return true;
     if (name.contains('безалк')) return false;
     return _alcohol.hasMatch(name) || _alcohol.hasMatch(cat);
   }

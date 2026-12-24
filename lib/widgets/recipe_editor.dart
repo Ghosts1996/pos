@@ -8,6 +8,7 @@ import '../utils/money.dart';
 import '../utils/table_label.dart';
 import '../build_info.dart';
 import 'cost_price.dart';
+import 'stock_picker.dart';
 import '../utils/recipe_math.dart';
 import '../utils/parse.dart';
 
@@ -269,99 +270,7 @@ class _RecipeEditorState extends State<_RecipeEditor> {
         .where((i) => i.active && i.id != selfId && (selfId.isEmpty || !kSaasMode || !recipeContains(i, selfId, byId)))
         .toList()
       ..sort((a, b) => a.name.compareTo(b.name));
-    return showModalBottomSheet<InventoryItem>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => _ProductPicker(items: list, used: used, onCreate: () => _createProduct(ctx)),
-    );
-  }
-
-  Future<InventoryItem?> _createProduct(BuildContext ctx) async {
-    final created = await showDialog<InventoryItem>(context: ctx, builder: (_) => const _NewProductDialog());
-    if (created == null) return null;
-    final id = await _fs.addInventoryItem(created);
-    return created.copyWithId(id);
-  }
-}
-
-extension on InventoryItem {
-  InventoryItem copyWithId(String id) => InventoryItem(
-        id: id,
-        name: name,
-        category: category,
-        unit: unit,
-        costPrice: costPrice,
-      );
-}
-
-class _ProductPicker extends StatefulWidget {
-  final List<InventoryItem> items;
-  final Set<String> used;
-  final Future<InventoryItem?> Function() onCreate;
-  const _ProductPicker({required this.items, required this.used, required this.onCreate});
-
-  @override
-  State<_ProductPicker> createState() => _ProductPickerState();
-}
-
-class _ProductPickerState extends State<_ProductPicker> {
-  String _q = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final q = _q.trim().toLowerCase();
-    final shown = widget.items.where((i) => q.isEmpty || i.name.toLowerCase().contains(q) || i.category.toLowerCase().contains(q)).toList();
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.75,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: TextField(
-                  autofocus: true,
-                  decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Найти продукт на складе'),
-                  onChanged: (v) => setState(() => _q = v),
-                ),
-              ),
-              ListTile(
-                leading: Icon(Icons.add_circle_outline, color: AppColors.accent),
-                title: const Text('Новый продукт на склад'),
-                subtitle: const Text('Если продукта ещё нет — заведите его здесь'),
-                onTap: () async {
-                  final nav = Navigator.of(context);
-                  final p = await widget.onCreate();
-                  if (p != null) nav.pop(p);
-                },
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: shown.isEmpty
-                    ? Center(child: Text('Ничего не нашлось', style: TextStyle(color: AppColors.textMuted)))
-                    : ListView.builder(
-                        itemCount: shown.length,
-                        itemBuilder: (_, i) {
-                          final it = shown[i];
-                          return ListTile(
-                            title: Text(it.name),
-                            subtitle: Text([
-                              if (it.category.isNotEmpty) it.category,
-                              'остаток ${it.unit.formatWithLabel(it.quantity)}',
-                              if (it.isPrepared) 'заготовка',
-                              if (widget.used.contains(it.id)) 'уже в рецепте',
-                            ].join(' · ')),
-                            onTap: () => Navigator.of(context).pop(it),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    return pickStockProduct(context, list, used: used, service: _fs);
   }
 }
 
@@ -464,89 +373,6 @@ class _LineDialogState extends State<_LineDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
         FilledButton(onPressed: _ok, child: Text(widget.line == null ? 'Добавить' : 'Готово')),
-      ],
-    );
-  }
-}
-
-/// Новый продукт склада прямо из рецепта: название, единица, цена закупки.
-class _NewProductDialog extends StatefulWidget {
-  const _NewProductDialog();
-
-  @override
-  State<_NewProductDialog> createState() => _NewProductDialogState();
-}
-
-class _NewProductDialogState extends State<_NewProductDialog> {
-  final _name = TextEditingController();
-  final _category = TextEditingController(text: 'Продукты');
-  final _cost = TextEditingController();
-  var _unit = InventoryUnit.kg;
-  String? _nameError, _costError;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _category.dispose();
-    _cost.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Новый продукт на склад'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(controller: _name, autofocus: true, decoration: InputDecoration(labelText: 'Название', hintText: 'Картофель', errorText: _nameError)),
-          const SizedBox(height: 12),
-          TextField(controller: _category, decoration: const InputDecoration(labelText: 'Категория')),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<InventoryUnit>(
-            initialValue: _unit,
-            decoration: const InputDecoration(labelText: 'В чём ведём остаток'),
-            items: [for (final u in InventoryUnit.values) DropdownMenuItem(value: u, child: Text(u.fullLabel))],
-            onChanged: (u) => setState(() => _unit = u ?? _unit),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _cost,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'Цена закупки, ₽ за ${_unit.priceUnit.label} (необязательно)',
-              helperText: 'Нужна для себестоимости и фудкоста',
-              errorText: _costError,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text('Остаток — нулевой. Оприходуйте поставку в карточке продукта на складе.',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-        FilledButton(
-          onPressed: () {
-            final cost = parsePrice(_cost.text);
-            setState(() {
-              _nameError = _name.text.trim().isEmpty ? 'Укажите название' : null;
-              _costError = cost == null ? 'Только число, например 120 или 99,50' : null;
-            });
-            if (_nameError != null || cost == null) return;
-            Navigator.pop(
-                context,
-                InventoryItem(
-                  id: '',
-                  name: _name.text.trim(),
-                  category: _category.text.trim(),
-                  unit: _unit,
-                  costPrice: cost,
-                ));
-          },
-          child: const Text('Создать'),
-        ),
       ],
     );
   }

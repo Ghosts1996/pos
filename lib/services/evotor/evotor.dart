@@ -87,7 +87,13 @@ Map<String, dynamic> evotorReceiptJson(FiscalReceipt r) {
           'sum': i.sum,
           'unit': i.byKg ? 'kg' : (i.byLiter ? 'l' : ''),
           'vat': i.vat.name,
-          'subject': i.paymentObject == FiscalPaymentObject.service ? 'service' : 'commodity',
+          'subject': switch (i.paymentObject) {
+            FiscalPaymentObject.service || FiscalPaymentObject.other => 'service',
+            FiscalPaymentObject.job => 'job',
+            FiscalPaymentObject.deposit => 'deposit',
+            FiscalPaymentObject.excise => 'excise',
+            _ => 'commodity',
+          },
           if (!r.fullPrepayment && !r.advance && !r.creditPayment && (i.markingCode ?? '').isNotEmpty)
             'mark': i.markingCode,
         },

@@ -141,7 +141,7 @@ function createTenantCache({ db, now = () => Date.now(), idleMs = IDLE_MS } = {}
 
 /** Поля блюда, которые видит гость: без себестоимости, рецепта, склада и премий. */
 const GUEST_ITEM_FIELDS = ["categoryId", "name", "price", "available", "imageUrl", "weight", "weightUnit", "vat", "fiscalSubject",
-  "description", "tobacco", "popularRank", "modifierGroups", "kind"];
+  "exciseKind", "description", "tobacco", "popularRank", "modifierGroups", "kind"];
 const GUEST_CATEGORY_FIELDS = ["name", "order", "imageUrl", "kind", "parentId"];
 
 function pick(obj, fields) {

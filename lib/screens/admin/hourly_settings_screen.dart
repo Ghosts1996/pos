@@ -107,7 +107,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
         ));
         _toast('«${res.name}» добавлена — ищите её в меню кассы');
       } else {
-        await _fs.updateMenuItem(item.copyWith(name: res.name, price: res.price));
+        await _fs.saveMenuItemChanges(item, item.copyWith(name: res.name, price: res.price));
         _toast('Сохранено. Новая цена — для новых счетов; идущие часы считаются по старой');
       }
     } catch (e) {
@@ -121,7 +121,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: Text('Убрать почасовую оплату у «${item.name}»?'),
         content: const Text('Позиция останется в меню как обычная — с той же ценой, без счёта по часам. '
-            'Идущие кабинки досчитаются как есть.'),
+            'Часы в открытых счетах останутся как есть.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Убрать')),

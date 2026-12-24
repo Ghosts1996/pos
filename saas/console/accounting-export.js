@@ -190,7 +190,7 @@ export function build1cSheets(sessions, menu, { tz = 'Europe/Moscow', excludeTob
   const kindOf = (i) => {
     const m = (menu && i.menuItemId && menu[i.menuItemId]) || null;
     const subj = m ? String(m.fiscalSubject || '') : '';
-    return subj === 'service' || i.menuItemId === 'zalpos_delivery' || i.menuItemId === 'zalpos_service' ? 'Услуга' : 'Товар';
+    return ['service', 'job', 'deposit', 'other'].includes(subj) || i.menuItemId === 'zalpos_delivery' || i.menuItemId === 'zalpos_service' ? 'Услуга' : 'Товар';
   };
   for (const s of sessions) {
     const day = fmtDay(s.closedAt, tz);

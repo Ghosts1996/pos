@@ -27,10 +27,21 @@ const T = (t) => store.collection("tenants").doc(t);
   await T("a").collection("inventoryItems").doc("milk").set({ name: "Молоко", unit: "l", quantity: 20, costPrice: 80 });
   await T("a").collection("inventoryItems").doc("beans").set({ name: "Зерно", unit: "kg", quantity: 5, costPrice: 1500 });
   await T("b").collection("inventoryItems").doc("m2").set({ name: "молоко", unit: "l", quantity: 10, costPrice: 100 });
-  await T("a").collection("categories").doc("c1").set({ name: "Кофе" });
-  await T("a").collection("menuItems").doc("cap").set({ name: "Капучино", price: 250, categoryId: "c1", available: true,
+  // Разделы — там же, где их держит касса (menuCategories), с подкатегориями.
+  const cats = (t) => T(t).collection("menuCategories");
+  await cats("a").doc("c1").set({ name: "Кофе", order: 1, kind: "bar", imageUrl: "" });
+  await cats("a").doc("c2").set({ name: "С молоком", order: 2, kind: "bar", imageUrl: "", parentId: "c1" });
+  await cats("a").doc("c3").set({ name: "Десерты", order: 3, kind: "kitchen", imageUrl: "" });
+  await cats("a").doc("c4").set({ name: "С молоком", order: 4, kind: "kitchen", imageUrl: "", parentId: "c3" });
+  await cats("b").doc("kofe").set({ name: "кофе", order: 9, kind: "bar", imageUrl: "" });
+  await cats("b").doc("sub").set({ name: "С молоком", order: 1, kind: "bar", imageUrl: "", parentId: "kofe" });
+  await T("a").collection("menuItems").doc("cap").set({ name: "Капучино", price: 250, categoryId: "c2", available: true,
     components: [{ inventoryItemId: "milk", weight: 150, weightUnit: "ml" }, { inventoryItemId: "beans", weight: 18, weightUnit: "g" }] });
-  await T("b").collection("menuItems").doc("old").set({ name: "капучино", price: 270, available: false });
+  // Образец снял торт сам (кончился его продукт), в комбо — капучино; у «Севера»
+  // капучино когда-то продавалось по часам с процентом — больше не должно.
+  await T("a").collection("menuItems").doc("cake").set({ name: "Торт", price: 300, categoryId: "c4", available: false, autoStoppedBy: "beans", staffBonusPct: 5,
+    modifierGroups: [{ name: "С напитком", min: 0, max: 1, options: [{ name: "Капучино", price: 200, menuItemId: "cap" }] }] });
+  await T("b").collection("menuItems").doc("old").set({ name: "капучино", price: 270, available: false, hourly: true, staffBonusPct: 7, fiscalName: "Время" });
 
   // Права: чужая сеть, менеджер, чужая точка.
   assert.equal((await call("mgr", { chainId: "ch1", action: "points" })).code, 403);
@@ -41,7 +52,7 @@ const T = (t) => store.collection("tenants").doc(t);
   // Общее меню: цена и стоп-лист точки остаются, техкарта — на продукты точки.
   const sync = await call("owner", { chainId: "ch1", action: "menuSync", from: "a", to: ["b"] });
   assert.equal(sync.code, 200, JSON.stringify(sync.body));
-  assert.deepEqual(sync.body.result[0], { tenantId: "b", added: 0, updated: 1, stockCreated: 1 });
+  assert.deepEqual(sync.body.result[0], { tenantId: "b", added: 1, updated: 1, stockCreated: 1 });
   const cap = (await T("b").collection("menuItems").doc("old").get()).data();
   assert.equal(cap.price, 270);
   assert.equal(cap.available, false);
@@ -49,7 +60,15 @@ const T = (t) => store.collection("tenants").doc(t);
   const beansB = (await T("b").collection("inventoryItems").doc(cap.components[1].inventoryItemId).get()).data();
   assert.equal(beansB.name, "Зерно");
   assert.equal(beansB.quantity, 0, "новый продукт — с остатком 0");
-  assert.ok((await T("b").collection("categories").doc("c1").get()).exists);
+  // Разделы: одноимённые — на месте, недостающие созданы, «С молоком» — в своём разделе каждая.
+  const bCats = Object.fromEntries((await cats("b").get()).docs.map((d) => [d.id, d.data()]));
+  assert.deepEqual(Object.keys(bCats).sort(), ["c3", "c4", "kofe", "sub"]);
+  assert.deepEqual([bCats.sub.parentId, bCats.c4.parentId, bCats.c3.parentId, bCats.kofe.parentId], ["kofe", "c3", undefined, undefined]);
+  assert.equal(cap.categoryId, "sub", "позиция — в разделе, который есть у точки");
+  assert.deepEqual([cap.hourly, cap.staffBonusPct, cap.fiscalName], [undefined, undefined, undefined], "чего нет в образце, не остаётся");
+  const cake = (await T("b").collection("menuItems").doc("cake").get()).data();
+  assert.deepEqual([cake.categoryId, cake.available, cake.autoStoppedBy, cake.staffBonusPct], ["c4", true, undefined, 5], "стоп-лист образца не переносится");
+  assert.equal(cake.modifierGroups[0].options[0].menuItemId, "old", "комбо — на блюдо этой точки");
   await call("owner", { chainId: "ch1", action: "menuSync", from: "a", to: ["b"], prices: "copy" });
   assert.equal((await T("b").collection("menuItems").doc("old").get()).data().price, 250, "цены как в точке-образце");
 

@@ -106,6 +106,14 @@ function needsOf(m, stock) {
   return needs;
 }
 
+/** Продуктов на самую маленькую продажу: порция блюда, а у весового товара
+ *  (рецепт — на 1 кг) — 10 г: пока лежит 900 г, его можно продавать. */
+function minNeedsOf(m, stock) {
+  const needs = needsOf(m, stock);
+  if (m.byWeight === true) for (const k of Object.keys(needs)) needs[k] *= 0.01;
+  return needs;
+}
+
 /**
  * Стоп-лист после изменения остатков продуктов ids — те же правила, что у
  * кассы (syncStopLists): не хватает на порцию — блюдо снимается с пометкой
@@ -117,7 +125,7 @@ function stopChanges(menu, stock, ids) {
   const out = [];
   for (const [id, m] of Object.entries(menu)) {
     if (m.archived === true) continue;
-    const needs = needsOf(m, stock);
+    const needs = minNeedsOf(m, stock);
     const keys = Object.keys(needs);
     if (!keys.some((k) => touched.has(k))) continue;
     const lacks = (k) => num(stock[k].quantity) < needs[k] - EPS;
@@ -580,7 +588,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     return { itemId };
   }
 
-  const recipes = createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, stopAfter, audit, opRef, moveDoc, ts, FieldValue, idOf, numberOf, averageCost, needsOf });
+  const recipes = createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, stopAfter, audit, opRef, moveDoc, ts, FieldValue, idOf, numberOf, averageCost, minNeedsOf });
 
   async function handle(req, res) {
     const decoded = await verifyAuth(req);
@@ -610,4 +618,4 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
   return { handle, syncStop };
 }
 
-module.exports = { createStock, stopChanges, needsOf, usageOf, averageCost, numberOf, gtinOf };
+module.exports = { createStock, stopChanges, needsOf, minNeedsOf, usageOf, averageCost, numberOf, gtinOf };

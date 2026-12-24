@@ -196,6 +196,19 @@ class InventoryItem {
   /// глубину (вложенные техкарты). Обычная заготовка списывается сама.
   final bool madeToOrder;
 
+  /// SaaS: коды упаковок этого продукта — по ним касса узнаёт его сканером:
+  /// штрихкод или GTIN маркировки (14 цифр), алкокод (19), код с этикетки
+  /// весов (7), свой код. Кодов бывает несколько: бутылка, упаковка по 6,
+  /// короб, новая партия с другим штрихкодом. Первый — и в [gtin] (его знают
+  /// старые версии). В [toMap] не пишутся: их меняют отдельной записью
+  /// (FirestoreService.bindStockCode), чтобы две кассы не затёрли друг друга.
+  final List<String> codes;
+
+  /// Сколько продукта в одной упаковке с этим кодом, в единицах [unit]:
+  /// короб — 24 шт, бутылка при учёте в литрах — 0.7. Нет записи — 1 шт или
+  /// объём из названия (utils/stock_codes.dart).
+  final Map<String, double> codeQty;
+
   InventoryItem({
     required this.id,
     required this.name,
@@ -214,6 +227,8 @@ class InventoryItem {
     this.recipeOutput = 0,
     this.zones = const {},
     this.madeToOrder = false,
+    this.codes = const [],
+    this.codeQty = const {},
   });
 
   /// Позиция — заготовка со своим рецептом.
@@ -252,6 +267,16 @@ class InventoryItem {
           .toList(),
       recipeOutput: (data['recipeOutput'] as num?)?.toDouble() ?? 0,
       madeToOrder: data['madeToOrder'] == true,
+      codes: [
+        if (data['codes'] is List)
+          for (final c in data['codes'] as List)
+            if ('$c'.isNotEmpty) '$c',
+      ],
+      codeQty: {
+        if (data['codeQty'] is Map)
+          for (final e in (data['codeQty'] as Map).entries)
+            if (e.value is num && (e.value as num) > 0) '${e.key}': (e.value as num).toDouble(),
+      },
       zones: {
         if (data['zones'] is Map)
           for (final e in (data['zones'] as Map).entries)
@@ -278,6 +303,28 @@ class InventoryItem {
         if (kSaasMode) 'madeToOrder': madeToOrder,
       };
 
+  /// Тот же продукт с номером из базы (после создания).
+  InventoryItem withId(String id) => InventoryItem(
+        id: id,
+        name: name,
+        category: category,
+        unit: unit,
+        quantity: quantity,
+        minQuantity: minQuantity,
+        active: active,
+        note: note,
+        alcohol: alcohol,
+        isMarked: isMarked,
+        gtin: gtin,
+        costPrice: costPrice,
+        recipe: recipe,
+        recipeOutput: recipeOutput,
+        zones: zones,
+        madeToOrder: madeToOrder,
+        codes: codes,
+        codeQty: codeQty,
+      );
+
   InventoryItem copyWith({
     String? name,
     String? category,
@@ -293,9 +340,13 @@ class InventoryItem {
     List<MenuItemComponent>? recipe,
     double? recipeOutput,
     bool? madeToOrder,
+    List<String>? codes,
+    Map<String, double>? codeQty,
   }) =>
       InventoryItem(
         id: id,
+        codes: codes ?? this.codes,
+        codeQty: codeQty ?? this.codeQty,
         recipe: recipe ?? this.recipe,
         recipeOutput: recipeOutput ?? this.recipeOutput,
         madeToOrder: madeToOrder ?? this.madeToOrder,

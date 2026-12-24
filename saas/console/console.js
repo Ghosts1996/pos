@@ -8696,8 +8696,10 @@ function watchDashboardData(tenantId) {
         }),
       }));
       const extras = (it) => ({
-        ...(it.vat ? { vat: it.vat } : {}), ...(it.fiscalSubject ? { fiscalSubject: it.fiscalSubject } : {}),
+        ...(it.vat ? { vat: it.vat } : {}), ...(it.fiscalSubject ? { fiscalSubject: it.fiscalSubject, exciseKind: it.exciseKind || '' } : {}),
         ...(it.tobacco != null ? { tobacco: it.tobacco } : {}), ...(it.byWeight != null ? { byWeight: it.byWeight } : {}),
+        ...(it.hourly != null ? { hourly: it.hourly } : {}), ...(it.fiscalName ? { fiscalName: it.fiscalName } : {}),
+        ...(it.bonus ? { staffBonus: it.bonus.rub || 0, staffBonusPct: it.bonus.pct || 0 } : {}),
         ...(it.deliveryPrice ? { deliveryPrice: it.deliveryPrice } : {}), ...(it.imageUrl ? { imageUrl: it.imageUrl } : {}),
         ...(it.mods ? { modifierGroups: groups(it.mods) } : {}),
       });

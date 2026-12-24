@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -45,6 +46,7 @@ import 'net_status.dart';
 import '../utils/guest_items.dart';
 import '../utils/loyalty_refund.dart';
 import '../utils/recipe_math.dart';
+import '../utils/stock_codes.dart';
 import '../utils/stock_zones.dart';
 import '../utils/checkout_checks.dart';
 import '../utils/reopen_check.dart';
@@ -1923,12 +1925,14 @@ class FirestoreService {
   /// привязка к одному товару заменяется рецептом: пустой рецепт — блюдо
   /// больше не списывает склад. Выход порции (weight) не трогаем: его видит
   /// гость, а без inventoryItemId на списание он не влияет.
-  Future<void> updateMenuItemRecipe(String id, List<MenuItemComponent> components, int portions) =>
-      AppScope.col('menuItems').doc(id).update({
-        'components': components.map((c) => c.toMap()).toList(),
-        'recipePortions': portions < 1 ? 1 : portions,
-        'inventoryItemId': '',
-      });
+  Future<void> updateMenuItemRecipe(String id, List<MenuItemComponent> components, int portions) async {
+    await AppScope.col('menuItems').doc(id).update({
+      'components': components.map((c) => c.toMap()).toList(),
+      'recipePortions': portions < 1 ? 1 : portions,
+      'inventoryItemId': '',
+    });
+    if (kSaasMode) unawaited(_refreshAutoStop(id));
+  }
 
   /// Сохранить рецепт заготовки.
   Future<void> updatePreparedRecipe(String id, List<MenuItemComponent> recipe, double output) =>
@@ -3007,19 +3011,83 @@ class FirestoreService {
 
   Future<void> deleteCategory(String id) => AppScope.col('menuCategories').doc(id).delete();
 
-  Future<void> addMenuItem(MenuItem item) {
-    return AppScope.col('menuItems').add(item.toMap());
+  /// Новая позиция меню; возвращает её номер (для фото).
+  Future<String> addMenuItem(MenuItem item) async {
+    final ref = AppScope.col('menuItems').doc();
+    await settled(ref.set(item.toMap()));
+    return ref.id;
+  }
+
+  /// Дождаться сервера, но не дольше [wait]: запись уже на экране и в очереди,
+  /// без связи или при медленной сети форма не должна «висеть». Отказ
+  /// сервера (нет прав) за это время — ошибка.
+  static Future<void> settled(Future<void> write, {Duration wait = const Duration(seconds: 5)}) async {
+    if (!NetStatus.online.value) {
+      unawaited(write.catchError((Object _) {}));
+      return;
+    }
+    await write.timeout(wait, onTimeout: () {});
   }
 
   Future<void> updateMenuItem(MenuItem item) {
     // Ручная правка снимает отметку автостоп-листа: решение за админом.
     return AppScope.col('menuItems').doc(item.id).update({
       ...item.toMap(),
-      // toMap пишет только «да»: снятую галочку «Почасовая оплата» надо стереть.
-      if (!item.hourly) 'hourly': FieldValue.delete(),
+      ..._clearedMenuFields(item.toMap(), MenuItem.optionalFields),
       'autoStoppedBy': FieldValue.delete(),
     });
   }
+
+  // toMap пишет часть полей только со значением: снятую галочку «Почасовая
+  // оплата» или убранный процент надо стереть, иначе старое осталось бы.
+  static Map<String, dynamic> _clearedMenuFields(Map<String, dynamic> map, Iterable<String> keys) =>
+      {for (final k in keys) if (!map.containsKey(k)) k: FieldValue.delete()};
+
+  /// Сохранить из карточки блюда только то, что в ней поменяли: цену, которую
+  /// тем временем исправили на другой кассе или в кабинете, не затираем.
+  /// Возвращает false, если менять нечего.
+  Future<bool> saveMenuItemChanges(MenuItem was, MenuItem now) async {
+    final a = was.toMap(), b = now.toMap();
+    String enc(Object? v) => jsonEncode(v);
+    final patch = <String, dynamic>{
+      for (final e in b.entries)
+        if (enc(a[e.key]) != enc(e.value)) e.key: e.value,
+      for (final k in a.keys)
+        if (!b.containsKey(k)) k: FieldValue.delete(),
+    };
+    if (patch.isEmpty) return false;
+    // Вкл/выкл продажи руками — решение за админом: отметку автостопа снимаем.
+    if (patch.containsKey('available')) patch['autoStoppedBy'] = FieldValue.delete();
+    await settled(AppScope.col('menuItems').doc(now.id).update(patch));
+    const stockKeys = {'components', 'recipePortions', 'inventoryItemId', 'weight', 'weightUnit', 'byWeight'};
+    if (kSaasMode && patch.keys.any(stockKeys.contains)) unawaited(_refreshAutoStop(now.id));
+    return true;
+  }
+
+  /// Блюдо сняла касса (автостоп), а рецепт или привязку к складу поправили:
+  /// теперь всего хватает — снова в продаже, не хватает другого продукта —
+  /// отметка на нём. В стоп-лист правка карточки не отправляет: рецепты
+  /// заводят и до первого прихода.
+  Future<void> _refreshAutoStop(String id) async {
+    try {
+      final ref = AppScope.col('menuItems').doc(id);
+      final data = (await ref.get()).data();
+      if (data == null || data['available'] != false || (data['autoStoppedBy'] ?? '').toString().isEmpty) return;
+      final stock = {
+        for (final d in (await AppScope.col('inventoryItems').get()).docs) d.id: InventoryItem.fromDoc(d),
+      };
+      final short = shortProduct(MenuItem.fromMap({...data, 'id': id}), stock);
+      await ref.update(
+          short == null ? {'available': true, 'autoStoppedBy': FieldValue.delete()} : {'autoStoppedBy': short});
+    } catch (_) {
+      // Без связи — следующий приход или продажа пересчитают сами.
+    }
+  }
+
+  /// Продаётся позиция или в стоп-листе — одним полем.
+  Future<void> setMenuItemAvailable(String id, bool available) => AppScope.col('menuItems')
+      .doc(id)
+      .update({'available': available, 'autoStoppedBy': FieldValue.delete()});
 
   /// Сохраняет фото конкретного блюда/позиции меню.
   Future<void> updateMenuItemImage(String id, String imageUrl) {
@@ -3334,6 +3402,37 @@ class FirestoreService {
     return ref.id;
   }
 
+  /// Продукт для создания: с кодами упаковок (обычное сохранение карточки
+  /// их не пишет — см. [InventoryItem.codes]).
+  static Map<String, dynamic> newStockItemMap(InventoryItem item) => {
+        ...item.toMap(),
+        if (item.codes.isNotEmpty) 'codes': item.codes,
+        if (item.codeQty.isNotEmpty) 'codeQty': item.codeQty,
+      };
+
+  /// Новый продукт склада сразу с остатком: сам продукт и строка прихода в
+  /// истории — одной записью. Возвращает продукт с номером.
+  Future<InventoryItem> createStockItem(InventoryItem item, {String employeeName = '', String reason = 'Начальный остаток'}) async {
+    final ref = AppScope.col('inventoryItems').doc();
+    final batch = _db.batch()..set(ref, newStockItemMap(item));
+    if (item.quantity > 0) {
+      batch.set(AppScope.col('inventoryMovements').doc(), {
+        'itemId': ref.id,
+        'itemName': item.name,
+        'unit': item.unit.name,
+        'type': 'receipt',
+        'delta': item.quantity,
+        'resultingQty': item.quantity,
+        'reason': reason,
+        if (item.costPrice > 0) 'unitCost': item.costPrice,
+        'employeeName': employeeName,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
+    await settled(batch.commit());
+    return item.withId(ref.id);
+  }
+
   /// Обновляет карточку позиции склада. Остаток здесь не переписывается —
   /// для этого [adjustInventoryQuantity]. Исключение — смена единицы
   /// измерения: остаток пересчитывается, иначе «500 г» стали бы «500 кг».
@@ -3514,9 +3613,49 @@ class FirestoreService {
     final variants = kSaasMode ? gtinVariants(gtin) : [gtin];
     if (variants.isEmpty) return null;
     final snap = await AppScope.col('inventoryItems').where('gtin', whereIn: variants).limit(1).get();
-    if (snap.docs.isEmpty) return null;
-    return InventoryItem.fromDoc(snap.docs.first);
+    if (snap.docs.isNotEmpty) return InventoryItem.fromDoc(snap.docs.first);
+    if (!kSaasMode) return null;
+    // Кодов у продукта бывает несколько: упаковка, короб, новая партия.
+    final more = await AppScope.col('inventoryItems').where('codes', arrayContains: stockKeyOf(gtin)).limit(1).get();
+    return more.docs.isEmpty ? null : InventoryItem.fromDoc(more.docs.first);
   }
+
+  /// Запомнить за продуктом код упаковки (SaaS). [qty] — сколько продукта в
+  /// ней, в единицах продукта; не указано — одна штука или объём из названия.
+  /// [from] — продукт, за которым код числился по ошибке. Приращениями: две
+  /// кассы, привязавшие разные коды, друг друга не затирают.
+  Future<void> bindStockCode(InventoryItem item, String code, {double? qty, bool? marked, InventoryItem? from}) async {
+    final key = stockKeyOf(code);
+    if (key.isEmpty) return;
+    final batch = _db.batch();
+    batch.update(AppScope.col('inventoryItems').doc(item.id), stockCodeFields(item, key, qty: qty, marked: marked));
+    if (from != null && from.id != item.id) {
+      batch.update(AppScope.col('inventoryItems').doc(from.id), {
+        'codes': FieldValue.arrayRemove([key]),
+        'codeQty.$key': FieldValue.delete(),
+        if (stockKeyOf(from.gtin) == key) 'gtin': '',
+      });
+    }
+    await settled(batch.commit());
+  }
+
+  /// Поля записи нового кода — для [bindStockCode] и прихода одной пачкой.
+  static Map<String, dynamic> stockCodeFields(InventoryItem item, String key, {double? qty, bool? marked}) => {
+        'codes': FieldValue.arrayUnion([key]),
+        if (qty != null && qty > 0) 'codeQty.$key': qty,
+        // Старые версии кассы и сервер знают одно поле — первый штрихкод.
+        if (item.gtin.trim().isEmpty && key.length == 14) 'gtin': key,
+        if (marked == true && !item.isMarked) 'isMarked': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+  /// Убрать код у продукта (привязали по ошибке).
+  Future<void> unbindStockCode(InventoryItem item, String key) =>
+      settled(AppScope.col('inventoryItems').doc(item.id).update({
+        'codes': FieldValue.arrayRemove([key]),
+        'codeQty.$key': FieldValue.delete(),
+        if (stockKeyOf(item.gtin) == key) 'gtin': '',
+      }));
 
   /// Ищет позицию меню, привязанную к данной позиции склада — чтобы после
   /// сканирования штрихкода/кода маркировки добавить в чек не саму
@@ -3970,11 +4109,12 @@ class FirestoreService {
         return null;
       }
       final all = rest!;
+      final share = minSaleShare(item);
       final needs = <String, double>{};
       for (final c in item.perPortion) {
         final it = all[c.inventoryItemId];
         if (it == null) continue;
-        final qty = c.weightUnit.convertTo(c.weight, it.unit);
+        final qty = c.weightUnit.convertTo(c.weight, it.unit) * share;
         if (it.expandsOnSale) {
           flattenStock(it.id, qty, all).forEach((id, q) => needs[id] = (needs[id] ?? 0) + q);
         } else {
@@ -3993,17 +4133,20 @@ class FirestoreService {
     for (final doc in menu.docs) {
       final item = MenuItem.fromDoc(doc);
       // На порцию — с отходом, делением на число порций рецепта и
-      // раскрытыми заготовками «под заказ».
+      // раскрытыми заготовками «под заказ»; весовой товар продают, пока его
+      // хоть немного есть, а не пока лежит целый килограмм.
+      final share = minSaleShare(item);
       final needs = <String, double>{};
       for (final c in item.perPortion) {
         final made = mto[c.inventoryItemId];
         if (made != null && made.expandsOnSale) {
-          flattenStock(made.id, c.weightUnit.convertTo(c.weight, made.unit), mto).forEach((id, q) {
+          flattenStock(made.id, c.weightUnit.convertTo(c.weight, made.unit) * share, mto).forEach((id, q) {
             needs[id] = (needs[id] ?? 0) + q;
           });
         } else {
           final unit = levels[c.inventoryItemId]?.$2 ?? c.weightUnit;
-          needs[c.inventoryItemId] = (needs[c.inventoryItemId] ?? 0) + c.weightUnit.convertTo(c.weight, unit);
+          needs[c.inventoryItemId] =
+              (needs[c.inventoryItemId] ?? 0) + c.weightUnit.convertTo(c.weight, unit) * share;
         }
       }
       String? short;

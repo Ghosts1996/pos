@@ -17,6 +17,7 @@
 library marking_code;
 
 import '../build_info.dart';
+import '../utils/scan_code.dart';
 
 /// Идентификатор AI93 — криптохвост — используется, чтобы отличить код
 /// «Честного знака» от обычного EAN/QR и не пытаться завести кальян по
@@ -55,8 +56,13 @@ class MarkingCode {
   /// код маркировки (тогда вызывающий код должен попробовать обработать
   /// её как обычный штрихкод меню/склада).
   static MarkingCode? tryParse(String data) {
-    var s = data.trim();
-    if (kSaasMode) s = _stripPrefix(s);
+    if (kSaasMode) {
+      // Все виды кодов, с разделителем GS и без него, пачки и блоки табака.
+      final c = ScanCode.parse(data);
+      if (c.kind != ScanKind.mark) return null;
+      return MarkingCode(raw: data.trim(), gtin: c.key, serial: c.serial, cryptoTail: c.crypto.isEmpty ? null : c.crypto);
+    }
+    final s = data.trim();
     if (!looksLikeMarkingCode(s)) return null;
 
     // AI 01: следующие 14 символов — GTIN, длина фиксированная.
@@ -83,9 +89,7 @@ class MarkingCode {
       // Разделителя нет (частая ситуация при вводе с HID-сканера, который
       // не всегда передаёт непечатаемые байты 1:1) — ищем AI "93" как
       // границу серийного номера и криптохвоста.
-      // Серийный номер у большинства товаров — 13 знаков: если «93» стоит
-      // ровно после 13-го, берём его (внутри серийника тоже бывает «93»).
-      final ai93Index = kSaasMode && rest.length > 15 && rest.substring(13, 15) == '93' ? 13 : rest.indexOf('93');
+      final ai93Index = rest.indexOf('93');
       if (ai93Index > 0) {
         serial = rest.substring(0, ai93Index);
         cryptoTail = rest.substring(ai93Index + 2);
@@ -96,19 +100,6 @@ class MarkingCode {
 
     if (serial.isEmpty) return null;
     return MarkingCode(raw: data, gtin: gtin, serial: serial, cryptoTail: cryptoTail);
-  }
-
-  /// Префикс символики («]d2») и лишний GS в начале, которые добавляют
-  /// некоторые сканеры.
-  static String _stripPrefix(String v) {
-    var s = v;
-    for (final p in const [']d2', ']C1', ']Q3', ']e0']) {
-      if (s.startsWith(p)) s = s.substring(p.length);
-    }
-    while (s.startsWith('\u001D')) {
-      s = s.substring(1);
-    }
-    return s;
   }
 
   static String? _extractAi93(String s) {
@@ -122,19 +113,13 @@ class MarkingCode {
   /// Код с GS (или нестандартный) отдаётся как есть, только без префикса.
   String get forKkt {
     if (!kSaasMode) return raw;
-    final s = _stripPrefix(raw.trim());
-    if (s.contains('\u001D')) return s;
-    final tail = cryptoTail;
-    if (tail == null || tail.isEmpty) return s;
-    final rebuilt = '01${gtin}21$serial\u001D93$tail';
-    // Пересобираем, только если без GS код ровно такой же — иначе в нём
-    // есть другие поля, и угадывать их границы нельзя.
-    return rebuilt.replaceAll('\u001D', '') == s ? rebuilt : s;
+    final c = ScanCode.parse(raw);
+    return c.gs1.isEmpty ? c.raw : c.gs1;
   }
 
-  /// Ключ для дедупликации/учёта уже списанных кодов за смену — весь код
-  /// целиком одноразовый, поэтому используем raw, а не только серийник.
-  String get uniqueKey => raw;
+  /// По чему узнаём уже проданную упаковку. Один и тот же код с камеры и с
+  /// «пистолета» приходит по-разному (GS теряется), поэтому — товар и номер.
+  String get uniqueKey => kSaasMode ? '$gtin|$serial' : raw;
 
   @override
   String toString() => 'MarkingCode(gtin: $gtin, serial: $serial)';

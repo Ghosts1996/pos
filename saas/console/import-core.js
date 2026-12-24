@@ -36,6 +36,9 @@ export const KINDS = {
       F('vat', 'НДС', ['ндс', 'ставка ндс', 'vat'], X),
       F('subject', 'Предмет расчёта', ['предмет расчета', 'признак предмета расчета'], X),
       F('byWeight', 'На вес (да/нет)', ['на вес', 'весовой товар'], X),
+      F('hourly', 'По часам (да/нет)', ['по часам', 'почасовая'], X),
+      F('fiscalName', 'Название в чеке', ['название в чеке', 'наименование в чеке', 'название для чека'], X),
+      F('bonus', 'Бонус сотруднику (₽ или %)', ['бонус сотруднику', 'бонус официанту', 'премия за продажу'], X),
       F('adult', 'Позиция 18+ (да/нет)', ['позиция 18', '18 лет'], X),
       F('mods', 'Добавки и варианты', ['добавки', 'добавки и варианты', 'модификаторы', 'modifiers'], X),
       F('photo', 'Фото (ссылка)', ['фото', 'ссылка на фото', 'картинка', 'изображение', 'image url'], X),
@@ -171,7 +174,11 @@ export function parseRole(v) {
 /** Подписи значений в выгрузке (export-core.js) — и те же слова при загрузке. */
 export const STATION = { kitchen: 'Кухня', bar: 'Бар', hookah: 'Лаунж-зона', service: 'Услуги' };
 export const VAT = { none: 'Без НДС', vat0: '0%', vat5: '5%', vat7: '7%', vat10: '10%', vat20: '20%', vat22: '22%' };
-export const SUBJECT = { commodity: 'Товар', service: 'Услуга', excise: 'Подакцизный товар' };
+export const SUBJECT = {
+  commodity: 'Товар', service: 'Услуга', excise: 'Подакцизный товар', markedGood: 'Товар с маркировкой', job: 'Работа', deposit: 'Залог', other: 'Другое',
+};
+/** Сладкий напиток — тоже подакцизный, но доставлять его можно. */
+export const SOFT_EXCISE = 'Сладкий напиток с акцизом';
 
 /** Цех раздела: «Кухня», «Горячий цех» → kitchen; непонятное — пусто. */
 export function parseStation(v) {
@@ -194,7 +201,21 @@ export function parseVat(v) {
 
 export function parseSubject(v) {
   const s = norm(v);
-  return /подакциз|excise/.test(s) ? 'excise' : /услуг|service/.test(s) ? 'service' : /товар|commodity/.test(s) ? 'commodity' : '';
+  if (/акциз|excise/.test(s)) return 'excise';
+  if (/услуг|service/.test(s)) return 'service';
+  if (/маркир|markedgood/.test(s)) return 'markedGood';
+  if (/работ|^job$/.test(s)) return 'job';
+  if (/залог|deposit/.test(s)) return 'deposit';
+  if (/^(другое|ин(ое|ой)|other)( |$)/.test(s)) return 'other';
+  return /товар|commodity/.test(s) ? 'commodity' : '';
+}
+
+/** «5 %» → { pct: 5 }, «50 ₽», «50» → { rub: 50 }; пусто и ноль — null. */
+export function parseBonus(v) {
+  const n = parseNumber(String(v ?? '').replace(/[%₽]|руб\.?/gi, ''));
+  if (!(n > 0)) return null;
+  const r = Math.round(n * 100) / 100;
+  return /%/.test(String(v)) ? (r <= 100 ? { pct: r } : null) : { rub: r };
 }
 
 /** «да», «+», «1», «true» → true; «нет», «-», «0» → false; пусто — null. */
@@ -776,7 +797,9 @@ function menuExtras(r, map) {
     subcategory: cell(r, map.subcategory).slice(0, 60), station: parseStation(cell(r, map.station)),
     available: parseYes(cell(r, map.available)), deliveryPrice: delivery > 0 ? Math.round(delivery * 100) / 100 : null,
     vat: parseVat(cell(r, map.vat)), fiscalSubject: parseSubject(cell(r, map.subject)),
-    byWeight: parseYes(cell(r, map.byWeight)), tobacco: parseYes(cell(r, map.adult)),
+    exciseKind: /сладк|soft/.test(norm(cell(r, map.subject))) ? 'soft' : '',
+    byWeight: parseYes(cell(r, map.byWeight)), hourly: parseYes(cell(r, map.hourly)), tobacco: parseYes(cell(r, map.adult)),
+    fiscalName: cell(r, map.fiscalName).slice(0, 128), bonus: parseBonus(cell(r, map.bonus)),
     mods: parseMods(cell(r, map.mods)), imageUrl: parsePhoto(cell(r, map.photo)),
   });
 }

@@ -118,7 +118,7 @@ void main() {
     await t.ensureVisible(find.text(name));
     await t.tap(find.text(name));
     await wait(t);
-    expect(find.text('Редактировать'), findsOneWidget);
+    expect(find.text('Позиция меню'), findsOneWidget);
   }
 
   Finder field(String label) => find.byWidgetPredicate((w) => w is TextField && (w.decoration?.labelText ?? '').startsWith(label));
@@ -129,7 +129,7 @@ void main() {
       await edit(t, name);
       await t.tap(find.text('Сохранить'));
       await wait(t);
-      expect(find.text('Редактировать'), findsNothing);
+      expect(find.text('Позиция меню'), findsNothing);
     }
     final k = await stored(t, 'edt-k'), c = await stored(t, 'edt-c'), h = await stored(t, 'edt-h');
     expect([k['price'], k['weight']], [99.5, 40]);

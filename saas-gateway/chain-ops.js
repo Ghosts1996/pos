@@ -5,7 +5,7 @@
 //   points                         — точки сети (id, название);
 //   stock     {tenantId}           — склад точки для перемещения;
 //   menuSync  {from, to[], prices} — разослать меню точки на другие точки сети:
-//              разделы, позиции, добавки и техкарты; продукты склада подбираются
+//              разделы с подкатегориями, позиции, добавки и техкарты; продукты склада подбираются
 //              по названию, недостающие создаются с остатком 0; цены у уже
 //              существующих позиций — «keep» (оставить) или «copy» (как в точке);
 //              стоп-лист и остатки точек не трогаются;
@@ -42,8 +42,9 @@ function convertQty(v, from, to) {
   return v;
 }
 
-/** Подмена ссылок на склад в позиции меню / заготовке по карте старый id → новый. */
-function remapItem(data, map) {
+/** Подмена ссылок в позиции меню / заготовке: продукты склада — по карте map,
+ *  блюда комбо в добавках — по карте dishes (старый id → новый). */
+function remapItem(data, map, dishes = {}) {
   const out = { ...data };
   const sw = (id) => (id && map[id] ? map[id] : id);
   if (out.inventoryItemId) out.inventoryItemId = sw(out.inventoryItemId);
@@ -52,10 +53,38 @@ function remapItem(data, map) {
   if (Array.isArray(out.modifierGroups)) {
     out.modifierGroups = out.modifierGroups.map((g) => ({
       ...g,
-      options: Array.isArray(g.options) ? g.options.map((o) => ({ ...o, inventoryItemId: sw(o.inventoryItemId) })) : g.options,
+      options: Array.isArray(g.options)
+        ? g.options.map((o) => ({
+          ...o,
+          ...(o.inventoryItemId ? { inventoryItemId: sw(o.inventoryItemId) } : {}),
+          ...(o.menuItemId ? { menuItemId: dishes[o.menuItemId] || o.menuItemId } : {}),
+        }))
+        : g.options,
     }));
   }
   return out;
+}
+
+// Касса пишет эти поля только со значением: в точке-образце их нет (сняли «За
+// час», убрали процент) — не должно остаться и у остальных.
+const OPTIONAL_ITEM = ["hourly", "staffBonusPct", "fiscalName", "exciseKind", "deliveryOff"];
+
+/** Номера разделов образца → номера у точки: тот же номер, иначе то же имя (у
+ *  подкатегории — в том же разделе: «Кофе» бывает и в «Напитках», и в «Десертах»). */
+function categoryMap(src, dst) {
+  const top = (list) => list.filter((c) => !c.data.parentId), subs = (list) => list.filter((c) => c.data.parentId);
+  const ids = new Set(dst.map((c) => c.id));
+  const map = {};
+  const place = (list, pathOf) => {
+    const byPath = new Map(list.dst.map((c) => [pathOf.dst(c), c.id]));
+    for (const c of list.src) map[c.id] = ids.has(c.id) ? c.id : byPath.get(pathOf.src(c)) || c.id;
+  };
+  place({ src: top(src), dst: top(dst) }, { src: (c) => key(c.data.name), dst: (c) => key(c.data.name) });
+  place({ src: subs(src), dst: subs(dst) }, {
+    src: (c) => `${map[c.data.parentId] || c.data.parentId}/${key(c.data.name)}`,
+    dst: (c) => `${c.data.parentId}/${key(c.data.name)}`,
+  });
+  return map;
 }
 
 function createChainOps(deps) {
@@ -96,6 +125,7 @@ function createChainOps(deps) {
       created++;
       const copy = { ...s.data, quantity: 0, updatedAt: ts() };
       delete copy.lastCountAt;
+      delete copy.zones; // остатки по цехам — тоже остатки образца
       ops.push({ item: copy, id });
     }
     return { map, created };
@@ -103,11 +133,14 @@ function createChainOps(deps) {
 
   async function menuSync(chainId, from, to, prices) {
     const [cats, items, inv] = await Promise.all([
-      tenant(from).collection("categories").get(),
+      tenant(from).collection("menuCategories").get(),
       tenant(from).collection("menuItems").get(),
       tenant(from).collection("inventoryItems").get(),
     ]);
-    const srcInv = inv.docs.map((d) => ({ id: d.id, data: d.data() }));
+    const DEL = admin.firestore.FieldValue.delete();
+    const list = (snap) => snap.docs.map((d) => ({ id: d.id, data: d.data() || {} }));
+    const srcInv = list(inv);
+    const srcCats = list(cats);
     const result = [];
     for (const tid of to) {
       const ops = [];
@@ -117,32 +150,40 @@ function createChainOps(deps) {
         const data = remapItem(n.item, map);
         ops.push((b) => b.set(tenant(tid).collection("inventoryItems").doc(n.id), data));
       }
-      // Разделы: тот же id или тот же название.
-      const dCats = (await tenant(tid).collection("categories").get()).docs;
-      const catByName = new Map(dCats.map((d) => [key(d.data().name), d.id]));
-      const catIds = new Set(dCats.map((d) => d.id));
-      const catMap = {};
-      for (const c of cats.docs) {
-        const id = catIds.has(c.id) ? c.id : catByName.get(key(c.data().name)) || c.id;
-        catMap[c.id] = id;
-        ops.push((b) => b.set(tenant(tid).collection("categories").doc(id), { ...c.data(), id }, { merge: true }));
+      const dCats = list(await tenant(tid).collection("menuCategories").get());
+      const catMap = categoryMap(srcCats, dCats);
+      const hadCat = new Set(dCats.map((c) => c.id));
+      for (const c of srcCats) {
+        const id = catMap[c.id];
+        const parent = c.data.parentId ? catMap[c.data.parentId] || c.data.parentId : "";
+        const data = { ...c.data, ...(parent ? { parentId: parent } : hadCat.has(id) ? { parentId: DEL } : {}) };
+        ops.push((b) => b.set(tenant(tid).collection("menuCategories").doc(id), data, { merge: true }));
       }
       // Позиции: тот же id или то же название; стоп-лист и (по выбору) цены точки остаются.
-      const dItems = (await tenant(tid).collection("menuItems").get()).docs;
-      const itemById = new Map(dItems.map((d) => [d.id, d.data()]));
-      const itemByName = new Map(dItems.map((d) => [key(d.data().name), d.id]));
+      const dItems = list(await tenant(tid).collection("menuItems").get());
+      const itemById = new Map(dItems.map((d) => [d.id, d.data]));
+      const itemByName = new Map(dItems.map((d) => [key(d.data.name), d.id]));
+      const itemMap = Object.fromEntries(items.docs.map((m) => [m.id, itemById.has(m.id) ? m.id : itemByName.get(key(m.data().name)) || m.id]));
       let added = 0, updated = 0;
       for (const m of items.docs) {
-        const id = itemById.has(m.id) ? m.id : itemByName.get(key(m.data().name)) || m.id;
+        const id = itemMap[m.id];
         const cur = itemById.get(id);
-        const data = remapItem({ ...m.data(), id }, map);
+        const data = remapItem({ ...m.data(), id }, map, itemMap);
         if (data.categoryId) data.categoryId = catMap[data.categoryId] || data.categoryId;
+        // Стоп-лист у каждой точки свой: образец снял блюдо сам, потому что
+        // кончился его продукт, — у остальных это ничего не значит.
+        const autoStopped = !!data.autoStoppedBy;
+        delete data.autoStoppedBy;
         if (cur) {
           if ("available" in cur) data.available = cur.available;
           if (prices !== "copy" && "price" in cur) data.price = cur.price;
           if (prices !== "copy" && "deliveryPrice" in cur) data.deliveryPrice = cur.deliveryPrice;
+          for (const k of OPTIONAL_ITEM) if (k in cur && !(k in data)) data[k] = DEL;
           updated++;
-        } else added++;
+        } else {
+          if (autoStopped) data.available = true;
+          added++;
+        }
         data.chainMenuFrom = from;
         data.chainMenuAt = ts();
         ops.push((b) => b.set(tenant(tid).collection("menuItems").doc(id), data, { merge: true }));

@@ -280,8 +280,22 @@ class MenuItem {
   final bool byWeight;
 
   /// Почасовая услуга (SaaS): цена — за час, касса сама добавляет час в
-  /// счёт, когда начинается следующий (кабинка, караоке, бильярд).
+  /// счёт, когда начинается следующий (караоке, бильярд).
   final bool hourly;
+
+  /// Бонус сотруднику в процентах от суммы продажи (0 — нет). Процент
+  /// главнее [staffBonus] в рублях: действует что-то одно.
+  final double staffBonusPct;
+
+  /// Название для кассового чека, если в меню оно другое («Love 66» →
+  /// «Кальян фруктовый»). Пусто — как в меню.
+  final String fiscalName;
+
+  /// Какой акциз у [fiscalSubject] `excise`: 'soft' — сладкий напиток (кола,
+  /// энергетик), его, в отличие от алкоголя и табака, можно доставлять.
+  final String exciseKind;
+
+  static const exciseSoft = 'soft';
 
   MenuItem({
     required this.id,
@@ -304,6 +318,9 @@ class MenuItem {
     this.staffBonus = 0,
     this.byWeight = false,
     this.hourly = false,
+    this.staffBonusPct = 0,
+    this.fiscalName = '',
+    this.exciseKind = '',
   });
 
   bool get hasModifiers => modifierGroups.any((g) => g.options.isNotEmpty);
@@ -420,6 +437,9 @@ class MenuItem {
       staffBonus: (data['staffBonus'] as num?)?.toDouble() ?? 0,
       byWeight: data['byWeight'] == true,
       hourly: data['hourly'] == true,
+      staffBonusPct: ((data['staffBonusPct'] as num?)?.toDouble() ?? 0).clamp(0, 100).toDouble(),
+      fiscalName: (data['fiscalName'] as String?) ?? '',
+      exciseKind: (data['exciseKind'] as String?) ?? '',
       modifierGroups: ((data['modifierGroups'] as List?) ?? const [])
           .whereType<Map>()
           .map((e) => ModifierGroup.fromMap(Map<String, dynamic>.from(e)))
@@ -447,7 +467,14 @@ class MenuItem {
         'staffBonus': staffBonus,
         'byWeight': byWeight,
         if (hourly) 'hourly': true,
+        if (staffBonusPct > 0) 'staffBonusPct': staffBonusPct,
+        if (fiscalName.isNotEmpty) 'fiscalName': fiscalName,
+        if (exciseKind.isNotEmpty) 'exciseKind': exciseKind,
       };
+
+  /// Поля, которые [toMap] пишет только со значением: при правке пустое
+  /// надо стереть из базы (см. FirestoreService.updateMenuItem).
+  static const optionalFields = ['hourly', 'staffBonusPct', 'fiscalName', 'exciseKind'];
 
   MenuItem copyWith({
     String? categoryId,
@@ -468,11 +495,17 @@ class MenuItem {
     double? staffBonus,
     bool? byWeight,
     bool? hourly,
+    double? staffBonusPct,
+    String? fiscalName,
+    String? exciseKind,
   }) =>
       MenuItem(
         id: id,
         byWeight: byWeight ?? this.byWeight,
         hourly: hourly ?? this.hourly,
+        staffBonusPct: staffBonusPct ?? this.staffBonusPct,
+        fiscalName: fiscalName ?? this.fiscalName,
+        exciseKind: exciseKind ?? this.exciseKind,
         staffBonus: staffBonus ?? this.staffBonus,
         modifierGroups: modifierGroups ?? this.modifierGroups,
         description: description ?? this.description,

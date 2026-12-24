@@ -58,7 +58,8 @@ function remoteSaleBanned(item, category = "") {
   const categoryName = String(cat.name || "");
   if (cat.kind === "hookah" || item.kind === "hookah") return true;
   if (item.tobacco === true || TOBACCO.test(name) || TOBACCO.test(categoryName)) return true;
-  if (item.fiscalSubject === "excise" || item.alcohol === true) return true;
+  // Сладкие напитки в банках тоже подакцизные (exciseKind "soft"), но доставлять их можно.
+  if ((item.fiscalSubject === "excise" && item.exciseKind !== "soft") || item.alcohol === true) return true;
   if (/безалк/i.test(name)) return false;
   return ALCOHOL.test(name) || ALCOHOL.test(categoryName);
 }

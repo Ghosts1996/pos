@@ -4,75 +4,17 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../data/app_db.dart';
-import 'net_status.dart';
 import '../models/inventory_models.dart';
+import '../models/invoice_doc.dart';
 import '../utils/invoice_match.dart';
+import '../utils/stock_codes.dart';
 import '../utils/stock_expiry.dart';
 import 'app_scope.dart';
+import 'firestore_service.dart';
 import 'gateway_api.dart';
 import 'hookah/photo_prep.dart';
 
-/// Строка распознанной накладной (правится на кассе до проведения).
-class InvoiceLine {
-  String name;
-  double qty;
-  String unitLabel;
-  InventoryUnit? unit;
-  double price; // за единицу накладной, с НДС
-  String? itemId; // позиция склада; null — новая позиция
-  bool skip = false;
-  DateTime? expires;
-  InvoiceLine({required this.name, required this.qty, required this.unitLabel, required this.price, this.unit});
-}
-
-/// Распознанная (или введённая вручную) накладная.
-class InvoiceDoc {
-  String supplier;
-  String inn;
-  String number;
-  String date;
-  final List<InvoiceLine> lines;
-
-  /// Как получены строки: ai — ИИ заведения, ocr — распознавание на сервере
-  /// без ИИ, text — текст PDF, manual — введены на кассе.
-  final String via;
-  InvoiceDoc({this.supplier = '', this.inn = '', this.number = '', this.date = '', required this.lines, this.via = 'ai'});
-
-  /// Пустая накладная для ввода вручную (без снимка, без ИИ и без связи).
-  factory InvoiceDoc.manual() => InvoiceDoc(lines: [], via: 'manual');
-
-  /// Ключ против повторного проведения — как в кабинете (upd-import).
-  String get key => number.isEmpty ? '' : [inn.isNotEmpty ? inn : supplier, number, date].join('|');
-
-  factory InvoiceDoc.fromServer(Map<String, dynamic> d) {
-    final sup = (d['supplier'] as Map?) ?? const {};
-    return InvoiceDoc(
-      supplier: (sup['name'] ?? '').toString(),
-      inn: (sup['inn'] ?? '').toString(),
-      number: (d['number'] ?? '').toString(),
-      date: (d['date'] ?? '').toString(),
-      via: (d['via'] ?? 'ai').toString(),
-      lines: [
-        for (final l in (d['lines'] as List? ?? const []))
-          if (l is Map)
-            InvoiceLine(
-              name: (l['name'] ?? '').toString(),
-              qty: ((l['qty'] as num?) ?? 0).toDouble(),
-              unitLabel: (l['unitLabel'] ?? '').toString(),
-              unit: unitFromLabel((l['unitLabel'] ?? '').toString()),
-              price: ((l['price'] as num?) ?? 0).toDouble(),
-            ),
-      ],
-    );
-  }
-
-  /// Подобрать позиции склада по названию и единице.
-  void matchTo(Iterable<InventoryItem> items) {
-    for (final l in lines) {
-      l.itemId = matchStockItem(l.name, l.unit, items)?.id;
-    }
-  }
-}
+export '../models/invoice_doc.dart';
 
 /// Приход по фото бумажной накладной на кассе (только SaaS): снимки →
 /// сервер (/invoiceImportAi заданием: ИИ заведения, без ИИ — распознавание
@@ -147,54 +89,93 @@ class InvoicePhotoService {
     }
   }
 
+  /// «Накладная (по фото) № 15 от 24.12.2026, ООО «Вода»» — так приход
+  /// подписан в истории продукта.
+  static String reasonOf(InvoiceDoc doc) {
+    final how = switch (doc.via) {
+      'manual' => ' (вручную)',
+      'scan' => ' (сканером)',
+      'egais' => ' ЕГАИС',
+      'vet' => ' «Меркурий»',
+      _ => ' (по фото)',
+    };
+    final from = doc.supplier.isEmpty ? '' : ', ${doc.supplier}';
+    if (doc.number.isEmpty && doc.date.isEmpty && const {'scan', 'manual'}.contains(doc.via)) return 'Приход$how$from';
+    return 'Накладная$how № ${doc.number.isEmpty ? '—' : doc.number} от ${doc.date.isEmpty ? '—' : doc.date}$from';
+  }
+
   /// Провести приход: остатки приращением, средняя цена закупки, строка
   /// журнала с ценой партии, поставщиком и сроком годности; новые позиции
-  /// создаются. Одной пачкой — без связи уходит в очередь.
-  /// Возвращает (приходовано строк, новых позиций).
+  /// создаются, коды упаковок запоминаются за продуктом. Одной пачкой — без
+  /// связи уходит в очередь. Возвращает (приходовано строк, новых позиций).
   static Future<(int, int)> post(InvoiceDoc doc, Map<String, InventoryItem> stock, {required String employeeName}) async {
     final now = DateTime.now();
     final ts = Timestamp.fromDate(now);
     final batch = AppDb.instance.batch();
-    final reason = 'Накладная (${doc.via == 'manual' ? 'вручную' : 'по фото'}) № ${doc.number.isEmpty ? '—' : doc.number} от ${doc.date.isEmpty ? '—' : doc.date}'
-        '${doc.supplier.isEmpty ? '' : ', ${doc.supplier}'}';
-    final key = doc.key.isEmpty ? 'photo|${now.millisecondsSinceEpoch}' : doc.key;
-    var added = 0, created = 0;
+    final reason = reasonOf(doc);
+    final key = doc.key.isEmpty ? '${doc.via == 'scan' ? 'scan' : 'photo'}|${now.millisecondsSinceEpoch}' : doc.key;
+    var added = 0;
     final current = {for (final e in stock.entries) e.key: e.value};
-    for (final l in doc.lines) {
-      if (l.skip || !(l.qty > 0)) continue;
+    // Новый товар двумя строками (две страницы, два короба) — один продукт.
+    final fresh = <String, InventoryItem>{};
+    for (final l in doc.active) {
       final extra = <String, dynamic>{
         'invoiceKey': key,
         if (doc.supplier.isNotEmpty) 'supplier': doc.supplier,
         if (l.expires != null) 'expiresAt': ymdOf(l.expires!),
       };
-      final it = l.itemId == null ? null : current[l.itemId];
-      if (it == null && l.name.trim().isEmpty) throw StateError('У новой позиции нет названия — впишите его или выберите позицию склада');
+      final known = l.itemId == null ? null : current[l.itemId];
+      final name = l.name.trim();
+      if (known == null && name.isEmpty) throw StateError('У новой позиции нет названия — впишите его или выберите позицию склада');
+      final freshKey = '${name.toLowerCase()}|${(l.unit ?? InventoryUnit.pcs).name}';
+      final it = known ?? fresh[freshKey];
       if (it == null) {
         final unit = l.unit ?? InventoryUnit.pcs;
         final cost = costPerPriceUnit(l.price, unit, unit);
         final ref = AppScope.col('inventoryItems').doc();
-        batch.set(ref, {
-          ...InventoryItem(id: ref.id, name: l.name.trim(), unit: unit, quantity: l.qty, costPrice: cost).toMap(),
-          'updatedAt': ts,
-        });
+        final item = InventoryItem(
+          id: ref.id,
+          name: name,
+          unit: unit,
+          quantity: l.qty,
+          costPrice: cost,
+          codes: l.codes.toList(),
+          gtin: l.codes.where((c) => c.length == 14).firstOrNull ?? '',
+          isMarked: l.honestSign,
+        );
+        batch.set(ref, {...FirestoreService.newStockItemMap(item), 'updatedAt': ts});
         batch.set(AppScope.col('inventoryMovements').doc(), {
-          'itemId': ref.id, 'itemName': l.name.trim(), 'unit': unit.name, 'type': 'receipt', 'delta': l.qty,
+          'itemId': ref.id, 'itemName': name, 'unit': unit.name, 'type': 'receipt', 'delta': l.qty,
           'resultingQty': l.qty, 'reason': reason, 'unitCost': cost, 'employeeName': employeeName, 'createdAt': ts, ...extra,
         });
-        created++;
+        current[ref.id] = item;
+        fresh[freshKey] = item;
+        added++;
         continue;
       }
-      final delta = convertQty(l.qty, l.unit ?? it.unit, it.unit);
+      final delta = l.inStock(it);
       if (delta == null) {
-        throw StateError('«${l.name}»: в накладной ${l.unitLabel}, а на складе ${it.unit.label} — выберите другую позицию или «Новая позиция»');
+        throw StateError(l.unit == InventoryUnit.pcs
+            ? '«${l.name}»: остаток ведётся в «${it.unit.label}» — впишите, сколько в одной упаковке'
+            : '«${l.name}»: в накладной ${l.unitLabel}, а на складе ${it.unit.label} — выберите другую позицию или «Новая позиция»');
       }
-      final cost = costPerPriceUnit(l.price, l.unit ?? it.unit, it.unit);
+      final cost = l.costFor(it);
       final pu = it.unit.priceUnit;
       final was = it.quantity < 0 ? 0.0 : it.quantity;
       final avg = averageCost(it.unit.convertTo(was, pu), it.costPrice, it.unit.convertTo(delta, pu), cost);
       final after = it.quantity + delta;
-      current[it.id] = it.copyWith(quantity: after, costPrice: avg);
-      batch.update(AppScope.col('inventoryItems').doc(it.id), {'quantity': FieldValue.increment(delta), 'costPrice': avg, 'updatedAt': ts});
+      final codes = [for (final c in l.codes) if (!codesOf(it).contains(c)) c];
+      final next = it.copyWith(quantity: after, costPrice: avg, codes: [...it.codes, ...codes]);
+      current[it.id] = next;
+      if (known == null) fresh[freshKey] = next;
+      batch.update(AppScope.col('inventoryItems').doc(it.id), {
+        'quantity': FieldValue.increment(delta),
+        'costPrice': avg,
+        if (codes.isNotEmpty) 'codes': FieldValue.arrayUnion(codes),
+        if (it.gtin.trim().isEmpty && codes.any((c) => c.length == 14)) 'gtin': codes.firstWhere((c) => c.length == 14),
+        if (l.honestSign && !it.isMarked) 'isMarked': true,
+        'updatedAt': ts,
+      });
       batch.set(AppScope.col('inventoryMovements').doc(), {
         'itemId': it.id, 'itemName': it.name, 'unit': it.unit.name, 'type': 'receipt', 'delta': delta,
         'resultingQty': after, 'reason': reason, if (cost > 0) 'unitCost': cost, 'prevCost': it.costPrice,
@@ -202,12 +183,8 @@ class InvoicePhotoService {
       });
       added++;
     }
-    if (added + created == 0) throw StateError('Нечего приходовать — все строки пропущены');
-    if (!NetStatus.online.value) {
-      batch.commit().catchError((Object _) {});
-    } else {
-      await batch.commit();
-    }
-    return (added + created, created);
+    if (added == 0) throw StateError('Нечего приходовать — все строки пропущены');
+    await FirestoreService.settled(batch.commit(), wait: const Duration(seconds: 20));
+    return (added, fresh.length);
   }
 }
