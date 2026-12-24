@@ -201,7 +201,7 @@ test("профиль, меню, стоп-лист, склад — только �
   const stop = (await h.get("/api/v1/stoplist", key)).body.data;
   assert.deepStrictEqual(stop, [{ id: "m2", name: "Лимонад" }]);
   const stock = (await h.get("/api/v1/stock", key)).body.data;
-  assert.deepStrictEqual(stock[0], { id: "i1", name: "Картофель", category: "Овощи", unit: "kilogram", quantity: 12.35, minQuantity: 2, costPrice: 40, active: true });
+  assert.deepStrictEqual(stock[0], { id: "i1", name: "Картофель", category: "Овощи", unit: "kilogram", quantity: 12.345, minQuantity: 2, costPrice: 40, active: true });
 });
 
 test("чеки: суммы и оплаты есть, имён, телефонов, адресов и пожеланий гостей нет", async () => {

@@ -3,6 +3,7 @@ import '../build_info.dart';
 import '../models/inventory_models.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
+import 'parse.dart';
 
 /// Сколько одной позиции склада уходит по чеку и за что — для одной строки
 /// в журнале склада: «Продажа: Борщ ×2, Бизнес-ланч ×1».
@@ -102,6 +103,7 @@ Future<Map<String, InventoryItem>> withNestedStock(
 Set<String> stockIdsFor(Iterable<MenuItem> menu) => {
       for (final m in menu) ...[
         for (final c in m.perPortion) c.inventoryItemId,
+        if (m.bareLink) m.inventoryItemId,
         for (final g in m.modifierGroups)
           for (final o in g.options)
             if (o.hasInventoryLink) o.inventoryItemId,
@@ -143,14 +145,14 @@ Map<String, StockDraw> saleDraws(
     final label = '${line.name.isEmpty ? m.name : line.name} ×${line.qty}';
     // Весовой товар: рецепт — на 1 кг, списываем по весу строки.
     final kg = m.byWeight ? weightKgOf(line.mods) : 0.0;
-    for (final c in m.perPortion) {
+    for (final c in m.linesFor(stock)) {
       add(c.inventoryItemId, kg > 0 ? c.weight * kg : c.weight, c.weightUnit, line.qty, label);
     }
     for (final o in m.optionsNamed(line.mods)) {
       if (o.hasInventoryLink) add(o.inventoryItemId, o.weight, o.weightUnit, line.qty, '$label (${o.name})');
       final dish = o.menuItemId.isEmpty ? null : menu[o.menuItemId];
       if (dish != null) {
-        for (final c in dish.perPortion) {
+        for (final c in dish.linesFor(stock)) {
           add(c.inventoryItemId, c.weight, c.weightUnit, line.qty, '$label: ${dish.name}');
         }
       }
@@ -158,22 +160,26 @@ Map<String, StockDraw> saleDraws(
   }
   return {
     for (final e in qty.entries)
-      e.key: StockDraw(inventoryItemId: e.key, qty: e.value, sources: src[e.key] ?? const []),
+      e.key: StockDraw(inventoryItemId: e.key, qty: tidy(e.value), sources: src[e.key] ?? const []),
   };
 }
 
 /// Сколько каждого продукта склада уходит на одну порцию блюда, в единицах
 /// продукта: заготовки «под заказ» раскрыты до продуктов (вложенные тоже).
-/// null — какого-то продукта рецепта нет в [stock].
-Map<String, double>? portionNeeds(MenuItem item, Map<String, InventoryItem> stock) {
+/// null — какого-то продукта рецепта нет в [stock]; [skipMissing] — такие
+/// строки просто пропустить.
+Map<String, double>? portionNeeds(MenuItem item, Map<String, InventoryItem> stock, {bool skipMissing = false}) {
   final needs = <String, double>{};
-  for (final c in item.perPortion) {
+  for (final c in item.linesFor(stock)) {
     final inv = stock[c.inventoryItemId];
-    if (inv == null) return null;
+    if (inv == null) {
+      if (skipMissing) continue;
+      return null;
+    }
     final need = c.weightUnit.convertTo(c.weight, inv.unit);
     if (need <= 0) continue;
     (inv.expandsOnSale ? flattenStock(inv.id, need, stock) : {inv.id: need}).forEach((id, q) {
-      needs[id] = (needs[id] ?? 0) + q;
+      needs[id] = tidy((needs[id] ?? 0) + q);
     });
   }
   return needs;
@@ -184,14 +190,16 @@ Map<String, double>? portionNeeds(MenuItem item, Map<String, InventoryItem> stoc
 double minSaleShare(MenuItem item) => item.byWeight ? 0.01 : 1;
 
 /// Какого продукта не хватает даже на самую маленькую продажу блюда; null —
-/// всего хватает или блюдо склад не списывает.
-String? shortProduct(MenuItem item, Map<String, InventoryItem> stock) {
-  final needs = portionNeeds(item, stock);
+/// всего хватает или блюдо склад не списывает. [trackedOnly] — продукты,
+/// выключенные из учёта, не считать (и пропускать удалённые).
+String? shortProduct(MenuItem item, Map<String, InventoryItem> stock, {bool trackedOnly = false}) {
+  final needs = portionNeeds(item, stock, skipMissing: trackedOnly);
   if (needs == null) return null;
   final share = minSaleShare(item);
   for (final e in needs.entries) {
     final inv = stock[e.key];
-    if (inv != null && inv.quantity < e.value * share - 1e-6) return e.key;
+    if (inv == null || (trackedOnly && !inv.active)) continue;
+    if (inv.quantity < e.value * share - 1e-6) return e.key;
   }
   return null;
 }
@@ -199,7 +207,7 @@ String? shortProduct(MenuItem item, Map<String, InventoryItem> stock) {
 /// Сколько порций блюда можно продать из текущих остатков. null — блюдо
 /// не списывает склад. Отрицательный остаток считается нулём.
 int? portionsAvailable(MenuItem item, Map<String, InventoryItem> stock) {
-  if (item.perPortion.isEmpty) return null;
+  if (item.linesFor(stock).isEmpty) return null;
   // Сколько каждого продукта уходит на порцию — с раскрытыми заготовками «под заказ».
   final needs = portionNeeds(item, stock);
   if (needs == null) return 0;
@@ -222,6 +230,10 @@ List<String> recipeProblems(List<MenuItemComponent> lines, Map<String, Inventory
     final inv = stock[c.inventoryItemId];
     if (inv == null) {
       out.add('продукт удалён со склада — строку нужно заменить');
+      continue;
+    }
+    if (c.weight <= 0) {
+      out.add('«${inv.name}»: не указано, сколько списывать на порцию — склад не меняется');
       continue;
     }
     if (!c.weightUnit.compatibleWith(inv.unit)) {
@@ -276,7 +288,7 @@ Map<String, double> productionDraws(
     final need = c.weightUnit.convertTo(c.grossWeight, inv.unit) * k;
     // Вложенная заготовка «под заказ» — её продукты (SaaS).
     flattenStock(c.inventoryItemId, need, stock, path: {prepared.id}).forEach((id, q) {
-      out[id] = (out[id] ?? 0) + q;
+      out[id] = tidy((out[id] ?? 0) + q);
     });
   }
   return out;

@@ -292,7 +292,7 @@ class _GuestsScreenState extends State<GuestsScreen> {
                         title: Text(g.name.isEmpty ? 'Гость' : g.name),
                         subtitle: Text(
                           '${g.phone.isEmpty ? 'без телефона' : g.phone} · '
-                          'уровень «${g.tier}» (${g.cashbackPercent.toStringAsFixed(0)}% кешбэк)\n'
+                          'уровень «${g.tier}» (${percentText(g.cashbackPercent)}% кешбэк)\n'
                           'Визитов: ${g.visits} · потрачено ${rub(g.totalSpent)} · '
                           'бонусов ${rub(g.bonusBalance)}',
                         ),

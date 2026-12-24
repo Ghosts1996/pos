@@ -20,6 +20,7 @@ import 'study_knowledge.dart';
 import '../venue_service.dart';
 import 'ai_agents.dart';
 import 'ai_context_service.dart';
+import '../../utils/money.dart';
 
 /// «Память» ассистента зала (только SaaS): отвечает персоналу без ИИ там,
 /// где ответ уже известен, и копит знания, чтобы в следующий раз не тратить
@@ -157,7 +158,7 @@ class StaffBrain {
       final pairs = await pairsFor({item.id}, limit: 3);
       if (pairs.isNotEmpty) {
         return 'К позиции «${item.name}» чаще всего берут:\n'
-            '${pairs.map((p) => '— ${p.name} · ${p.price.toStringAsFixed(0)} ₽').join('\n')}\n'
+            '${pairs.map((p) => '— ${p.name} · ${rub(p.price)}').join('\n')}\n'
             'По продажам заведения за последний месяц.';
       }
     }
@@ -198,9 +199,9 @@ class StaffBrain {
 
   /// Всё про позицию: описание, выход, цена, состав по техкарте, карточка знаний.
   Future<String> itemAnswer(MenuItem item, List<MenuItem> menu) async {
-    final b = StringBuffer('${item.name} · ${item.price.toStringAsFixed(0)} ₽');
+    final b = StringBuffer('${item.name} · ${rub(item.price)}');
     if (item.weight > 0)
-      b.write(' · выход ${item.weight.toStringAsFixed(0)} ${item.weightUnit == InventoryUnit.ml ? 'мл' : 'г'}');
+      b.write(' · выход ${item.weightUnit.formatWithLabel(item.weight)}');
     if (!item.available) b.write(' · сейчас в стоп-листе');
     b.writeln();
     if (item.description.trim().isNotEmpty) b.writeln(item.description.trim());
@@ -230,7 +231,7 @@ class StaffBrain {
     return [
       for (final c in item.components)
         if (_stock![c.inventoryItemId] != null)
-          '${_stock![c.inventoryItemId]!.name}${c.weight > 0 ? ' ${c.weight.toStringAsFixed(0)} ${c.weightUnit == InventoryUnit.ml ? 'мл' : c.weightUnit == InventoryUnit.pcs ? 'шт' : 'г'}' : ''}',
+          '${_stock![c.inventoryItemId]!.name}${c.weight > 0 ? ' ${c.weightUnit.formatWithLabel(c.weight)}' : ''}',
     ].join(', ');
   }
 
@@ -316,7 +317,7 @@ class StaffBrain {
     final card = await cardFor(item);
     final comp = await componentsText(item);
     return [
-      'ПОЗИЦИЯ «${item.name}»: ${item.price.toStringAsFixed(0)} ₽${item.description.isNotEmpty ? '. ${item.description}' : ''}',
+      'ПОЗИЦИЯ «${item.name}»: ${rub(item.price)}${item.description.isNotEmpty ? '. ${item.description}' : ''}',
       if (comp.isNotEmpty) 'Состав: $comp',
       if (card != null) card,
       if (study.isNotEmpty) study,

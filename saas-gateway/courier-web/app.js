@@ -37,7 +37,13 @@
   const drop = (k) => { try { localStorage.removeItem(k); } catch (_) { /* нет доступа */ } };
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const nbsp = "\u00a0";
-  const rub = (n) => `${Math.round(Number(n) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, nbsp)}${nbsp}₽`;
+  // С копейками, когда они есть: курьер берёт с гостя ровно столько, сколько в счёте.
+  const rub = (n) => {
+    const k = Math.round((Number(n) || 0) * 100);
+    const whole = Math.trunc(Math.abs(k) / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, nbsp);
+    const kop = Math.abs(k) % 100;
+    return `${k < 0 ? "−" : ""}${whole}${kop ? `,${String(kop).padStart(2, "0")}` : ""}${nbsp}₽`;
+  };
   const kmText = (m) => (m == null ? "" : m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)}${nbsp}м` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0).replace(".", ",")}${nbsp}км`);
   const minText = (n) => (n < 60 ? `${n}${nbsp}мин` : `${Math.floor(n / 60)}${nbsp}ч${n % 60 ? ` ${n % 60}${nbsp}мин` : ""}`);
   const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };

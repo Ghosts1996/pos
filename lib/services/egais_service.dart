@@ -136,11 +136,12 @@ class EgaisUtmService {
 
   /// Акт списания из торгового зала — вскрытая бутылка («Реализация»),
   /// с её акцизной маркой.
-  Future<String> writeOffOpened(EgaisProduct product, List<String> marks, {DateTime? date, String note = ''}) {
+  Future<String> writeOffOpened(EgaisProduct product, List<String> marks,
+      {DateTime? date, String type = 'Реализация', String note = ''}) {
     if (product.alcCode.isEmpty) throw EgaisException('У бутылки нет алкокода — примите накладную заново');
     final d = date ?? DateTime.now();
     return _post('ActWriteOffShop_v2',
-        buildWriteOffShopXml(fsrarId: fsrarId, product: product, marks: marks, date: d, actNumber: _docNo('W', d), note: note));
+        buildWriteOffShopXml(fsrarId: fsrarId, product: product, marks: marks, date: d, actNumber: _docNo('W', d), type: type, note: note));
   }
 
   static String _docNo(String p, DateTime d) => '$p${d.millisecondsSinceEpoch % 1000000000}';
@@ -408,6 +409,9 @@ class EgaisPosition {
   /// Акцизные марки бутылок позиции (если поставщик их передал).
   final List<String> marks;
 
+  /// Цена за единицу накладной, ₽ (0 — не указана).
+  final num price;
+
   const EgaisPosition({
     required this.identity,
     required this.name,
@@ -415,10 +419,11 @@ class EgaisPosition {
     this.informF2RegId = '',
     this.product,
     this.marks = const [],
+    this.price = 0,
   });
 
-  EgaisPosition withF2(String f2) =>
-      EgaisPosition(identity: identity, name: name, quantity: quantity, informF2RegId: f2, product: product, marks: marks);
+  EgaisPosition withF2(String f2) => EgaisPosition(
+      identity: identity, name: name, quantity: quantity, informF2RegId: f2, product: product, marks: marks, price: price);
 }
 
 /// Все акцизные марки в куске XML (`<ce:amc>…</ce:amc>`).
@@ -491,6 +496,7 @@ class EgaisWaybill {
             quantity: num.tryParse(_tag(p, 'Quantity').replaceAll(',', '.')) ?? 0,
             product: EgaisProduct.parse(p),
             marks: egaisMarksIn(p),
+            price: num.tryParse(_tag(p, 'Price').replaceAll(',', '.')) ?? 0,
           ),
       ],
     );

@@ -17,7 +17,7 @@
 // recipe-math.js, revOf): если рецепт за это время поменяли на кассе,
 // сохранение отвечает 409, а не затирает чужую правку.
 
-const { portionCost, convert } = require("./foodcost");
+const { portionCost, perPortion, convert } = require("./foodcost");
 
 const MAX_LINES = 100;
 const MAX_DEPTH = 8;
@@ -41,12 +41,17 @@ const lineOf = (c) => ({ itemId: String(c.inventoryItemId), qty: num(c.weight), 
 const linesOf = (list) => (Array.isArray(list) ? list : []).filter((c) => c && c.inventoryItemId).map(lineOf);
 
 /** Рецепт блюда, как его видит кабинет. simple — блюдо привязано к одному
- *  продукту склада без техкарты (бутылка пива, бокал вина). */
-function dishRecipe(m) {
+ *  продукту склада без техкарты (бутылка пива, бокал вина). Количество не
+ *  вписали: у штучного — одна штука, у остальных строка пустая, и кабинет
+ *  просит её заполнить. */
+function dishRecipe(m, stock) {
   const lines = linesOf(m.components);
   if (lines.length) return { lines, portions: Math.max(1, Math.round(num(m.recipePortions) || 1)), simple: false };
-  if (m.inventoryItemId && num(m.weight) > 0) {
-    return { lines: [{ itemId: String(m.inventoryItemId), qty: num(m.weight), unit: unitOf(m.weightUnit), loss: 0 }], portions: 1, simple: true };
+  if (m.inventoryItemId) {
+    const itemId = String(m.inventoryItemId);
+    const it = stock && stock[itemId];
+    const [l] = perPortion(m, stock);
+    if (l || it) return { lines: [{ itemId, qty: l ? l.weight : 0, unit: l ? l.unit : unitOf(it.unit), loss: 0 }], portions: 1, simple: true };
   }
   return { lines: [], portions: 1, simple: false };
 }
@@ -102,10 +107,13 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
   const bad = (msg) => new HttpError(400, msg);
 
   async function list(tid) {
-    const [menu, cats] = await Promise.all([tenant(tid).collection("menuItems").get(), tenant(tid).collection("menuCategories").get()]);
+    const [menu, cats, items] = await Promise.all([
+      tenant(tid).collection("menuItems").get(), tenant(tid).collection("menuCategories").get(), itemsCol(tid).get(),
+    ]);
+    const stock = Object.fromEntries(items.docs.map((d) => [d.id, d.data() || {}]));
     const dishes = menu.docs.map((d) => [d.id, d.data() || {}]).filter(([, m]) => m.archived !== true).map(([id, m]) => ({
       id, name: String(m.name || ""), categoryId: String(m.categoryId || ""), price: num(m.price),
-      available: m.available !== false, byWeight: m.byWeight === true, ...dishRecipe(m),
+      available: m.available !== false, byWeight: m.byWeight === true, ...dishRecipe(m, stock),
     }));
     const categories = cats.docs.map((d) => ({ id: d.id, name: String((d.data() || {}).name || ""), parentId: String((d.data() || {}).parentId || ""), order: num((d.data() || {}).order) }));
     return { dishes, categories };
@@ -147,7 +155,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
       const snap = await tx.get(ref);
       if (!snap.exists || snap.data().archived === true) throw new HttpError(404, "Блюдо не найдено — возможно, его уже удалили из меню");
       const m = snap.data() || {};
-      const before = dishRecipe(m);
+      const before = dishRecipe(m, stock);
       revCheck(body, before);
       // Бутылка или бокал — одна строка без отхода: остаётся простой
       // привязкой к продукту, как её завели в карточке блюда.

@@ -66,7 +66,8 @@ window.buildXlsx = buildXlsx;
 </script>
 <script src="/page.js"></script></body></html>`;
 
-  const pageJs = `const $ = (id) => document.getElementById(id);
+  const pageJs = `${pick("const rubExact = ", "\nfunction planTagline")}
+const $ = (id) => document.getElementById(id);
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 window.toasts = [];
 function toast(m) { window.toasts.push(m); }

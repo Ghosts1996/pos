@@ -68,6 +68,8 @@ function keyFromRequest(req) {
 }
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+// Остатки — до грамма: 0,125 кг — это 0,125, а не 0,13.
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const num = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0);
 
 function toMs(v) {
@@ -223,8 +225,8 @@ function stockOut(id, d) {
     name: String(d.name || ""),
     category: d.category ? String(d.category) : "",
     unit: d.unit || null,
-    quantity: round2(d.quantity),
-    minQuantity: round2(d.minQuantity),
+    quantity: round3(d.quantity),
+    minQuantity: round3(d.minQuantity),
     costPrice: round2(d.costPrice),
     active: d.active !== false,
   };

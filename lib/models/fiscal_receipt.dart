@@ -410,50 +410,103 @@ List<FiscalReceipt> splitReceiptByEntity(FiscalReceipt r) {
 /// (скидка больше суммы разрешённых позиций) — в [rest].
 ({List<FiscalReceiptItem> items, double rest}) spreadDiscount(
     List<FiscalReceiptItem> items, List<bool> eligible, double discount) {
-  int k(double v) => (v * 100).round();
-  var left = k(discount);
+  final left = _kop(discount);
   if (left <= 0) return (items: items, rest: 0);
-  final idx = [for (var i = 0; i < items.length; i++) if (i < eligible.length && eligible[i] && k(items[i].sum) > 0) i];
-  final base = idx.fold<int>(0, (a, i) => a + k(items[i].sum));
+  final idx = [for (var i = 0; i < items.length; i++) if (i < eligible.length && eligible[i] && _kop(items[i].sum) > 0) i];
+  final base = idx.fold<int>(0, (a, i) => a + _kop(items[i].sum));
   if (base <= 0) return (items: items, rest: discount);
   final take = left > base ? base : left;
   final cut = <int, int>{};
   var given = 0;
   for (final i in idx) {
-    final c = (take * k(items[i].sum) / base).floor();
+    final c = (take * _kop(items[i].sum) / base).floor();
     cut[i] = c;
     given += c;
   }
   // Копейки от округления — в самую большую строку (её сумма не уйдёт в минус).
   if (given < take) {
-    final big = idx.reduce((a, b) => k(items[a].sum) - cut[a]! >= k(items[b].sum) - cut[b]! ? a : b);
+    final big = idx.reduce((a, b) => _kop(items[a].sum) - cut[a]! >= _kop(items[b].sum) - cut[b]! ? a : b);
     cut[big] = cut[big]! + (take - given);
   }
-  left -= take;
   final out = <FiscalReceiptItem>[];
+  final free = <bool>[];
   for (var i = 0; i < items.length; i++) {
     final it = items[i];
     final c = cut[i] ?? 0;
-    if (c == 0) {
-      out.add(it);
-      continue;
-    }
-    final sum = k(it.sum) - c;
-    FiscalReceiptItem copy(double price, double qty) => FiscalReceiptItem(
-        name: it.name, price: price, quantity: qty, vat: it.vat, paymentObject: it.paymentObject,
-        markingCode: it.markingCode, markingPermit: it.markingPermit, entity: it.entity, unit: it.unit);
-    final q = it.quantity;
-    final whole = q == q.roundToDouble() && q >= 1;
-    if (!whole || sum % q.round() == 0) {
-      out.add(copy(whole ? sum / q.round() / 100 : sum / 100 / q, q));
-      continue;
-    }
-    final n = q.round();
-    final unit = sum ~/ n; // копеек за штуку у n−1 штук
-    out.add(copy(unit / 100, (n - 1).toDouble()));
-    out.add(copy((sum - unit * (n - 1)) / 100, 1));
+    final parts = c == 0 ? [it] : _withSum(it, _kop(it.sum) - c);
+    out.addAll(parts);
+    free.addAll(List.filled(parts.length, i < eligible.length && eligible[i]));
   }
-  return (items: out, rest: left / 100);
+  // У весовой строки цена за кг — до копейки, поэтому её сумма могла не
+  // дойти до нужной на копейку-другую: их забирает строка в штуках.
+  final want = items.fold<int>(0, (a, i) => a + _kop(i.sum)) - take;
+  final fit = alignToTotal(out, free, want / 100).items;
+  final got = fit.fold<int>(0, (a, i) => a + _kop(i.sum));
+  final rest = (left - take) + (got > want ? got - want : 0);
+  return (items: fit, rest: rest / 100);
+}
+
+int _kop(double v) => (v * 100).round();
+
+FiscalReceiptItem _priced(FiscalReceiptItem it, int kop, double qty) => FiscalReceiptItem(
+    name: it.name, price: kop / 100, quantity: qty, vat: it.vat, paymentObject: it.paymentObject,
+    markingCode: it.markingCode, markingPermit: it.markingPermit, entity: it.entity, unit: it.unit);
+
+/// Строка с новой суммой [sum] копеек. Цена всегда до копейки — ККТ сверяет
+/// «цена × количество = сумма». Не делится на количество — одна штука
+/// отдельной строкой: 3 × 100 − 10 ₽ → 2 × 96,66 + 1 × 96,68.
+List<FiscalReceiptItem> _withSum(FiscalReceiptItem it, int sum) {
+  final q = it.quantity;
+  // Вес и объём: цена за кг, ближайшая к нужной сумме.
+  if (q != q.roundToDouble() || q < 1 || it.measured) return [_priced(it, (sum / q).round(), q)];
+  final n = q.round();
+  if (sum % n == 0) return [_priced(it, sum ~/ n, q)];
+  final unit = sum ~/ n; // копеек за штуку у n−1 штук
+  return [_priced(it, unit, (n - 1).toDouble()), _priced(it, sum - unit * (n - 1), 1)];
+}
+
+/// Сумма строк чека — ровно столько, сколько платит гость. Цена каждой позиции со
+/// скидкой округлена до копейки, и 10 × 92,907 давали в чеке 929,10 при счёте
+/// 929,07: оплату приходилось «подгонять» под чек. Лишние копейки забирает
+/// (или добавляет) одна штука самой дорогой строки, где скидка есть.
+/// Расхождение больше округления не трогаем — это уже не копейки. Возвращает
+/// и признаки «скидка разрешена» — строка могла разделиться на две.
+({List<FiscalReceiptItem> items, List<bool> eligible}) alignToTotal(
+    List<FiscalReceiptItem> items, List<bool> eligible, double total) {
+  final same = (items: items, eligible: eligible);
+  final diff = _kop(total) - items.fold<int>(0, (a, i) => a + _kop(i.sum));
+  if (diff == 0) return same;
+  bool ok(int i) {
+    final it = items[i];
+    if (i >= eligible.length || !eligible[i] || it.measured) return false;
+    if (it.quantity < 1 || it.quantity != it.quantity.roundToDouble()) return false;
+    return _kop(it.price) + diff > 0;
+  }
+
+  // Округление — не больше копейки на штуку, килограмм или литр.
+  if (diff.abs() > items.fold<double>(items.length.toDouble(), (a, i) => a + i.quantity.ceilToDouble())) return same;
+  int? best;
+  for (var i = 0; i < items.length; i++) {
+    if (!ok(i)) continue;
+    if (best == null) {
+      best = i;
+      continue;
+    }
+    // Лучше строка из одной штуки (не дробить), из них — самая дорогая.
+    final one = items[i].quantity == 1, was = items[best].quantity == 1;
+    if (one != was ? one : items[i].price > items[best].price) best = i;
+  }
+  if (best == null) return same;
+  final it = items[best];
+  return (
+    items: [
+      ...items.take(best),
+      if (it.quantity > 1) _priced(it, _kop(it.price), it.quantity - 1),
+      _priced(it, _kop(it.price) + diff, 1),
+      ...items.skip(best + 1),
+    ],
+    eligible: [...eligible.take(best), if (it.quantity > 1) true, true, ...eligible.skip(best + 1)],
+  );
 }
 
 /// Подгоняет платежи под итог чека: касса отклоняет чек, если сумма

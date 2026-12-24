@@ -11,6 +11,7 @@ import '../reservation_service.dart';
 import '../venue_service.dart';
 import 'ai_context_service.dart';
 import '../people_directory.dart';
+import '../../utils/money.dart';
 
 /// Кому разрешён инструмент.
 enum AiToolScope {
@@ -248,8 +249,8 @@ class AiToolRegistry {
         final s = SessionModel.fromDoc(doc);
         return [
           'Стол: ${s.tableName}, статус ${s.status}',
-          'Сумма: ${s.orderTotal.toStringAsFixed(0)} ₽, со скидкой '
-              '${s.totalWithDiscount.toStringAsFixed(0)} ₽',
+          'Сумма: ${rub(s.orderTotal)}, со скидкой '
+              '${rub(s.totalWithDiscount)}',
           'Осталось минут: ${s.remaining.inMinutes}, перезабивок ${s.refillCount}',
           'Позиции: ${s.orderItems.isEmpty ? 'пусто' : s.orderItems.map((i) => '${i.name} x${i.qty}').join(', ')}',
         ].join('\n');

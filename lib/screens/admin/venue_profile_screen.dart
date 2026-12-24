@@ -743,7 +743,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                             contentPadding: EdgeInsets.zero,
                             leading: Icon(Icons.local_offer,
                                 color: h.active ? AppColors.success : AppColors.disabled),
-                            title: Text('${h.title} · −${h.discountPercent.toStringAsFixed(0)}%'),
+                            title: Text('${h.title} · −${percentText(h.discountPercent)}%'),
                             subtitle: Text(
                               '${h.window} · ${h.weekdays.map((d) => _days[d - 1]).join(', ')}',
                               style: const TextStyle(fontSize: 12),

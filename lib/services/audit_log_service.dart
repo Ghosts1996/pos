@@ -6,6 +6,7 @@ import 'app_scope.dart';
 import 'device_fingerprint.dart';
 import '../models/session_model.dart';
 import 'people_directory.dart';
+import '../utils/money.dart';
 
 /// Журнал действий на кассе.
 ///
@@ -281,7 +282,7 @@ class AuditLogService {
       bySum[key] = (bySum[key] ?? 0) + ((data['amount'] ?? 0) as num).toDouble();
     }
     return byAction.entries
-        .map((e) => '- ${e.key}: ${e.value} раз, на ${bySum[e.key]!.toStringAsFixed(0)} ₽')
+        .map((e) => '- ${e.key}: ${e.value} раз, на ${rub(bySum[e.key]!)}')
         .join('\n');
   }
 }

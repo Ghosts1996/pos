@@ -55,10 +55,48 @@ double? parseNumber(String? s) {
 
 /// Число для поля правки — без потери копеек: 350 → «350», 99.5 → «99,5».
 /// Округление до целого (toStringAsFixed(0)) при сохранении меняло цену.
-String numText(num v) {
+String numText(num v) => _text(v, 2);
+
+/// Количество — до трёх знаков после запятой: 0,375 л, 1,25 кг, 24.
+String qtyText(num v) => _text(v, 3);
+
+/// Количество для поля правки — ровно то, что хранится: «0,0125» кг, а не
+/// «0,013», «0,5» шт, а не «1». Округлённое число при сохранении меняло
+/// рецепт и остаток.
+String exactText(num v) => _text(v, 6);
+
+/// Процент без хвостов: «10», «7,5» — а не «8», когда скидка 7,5 %.
+String percentText(num v) => _text(v, 2);
+
+String _text(num v, int digits) {
   if (!v.isFinite) return '';
-  final s = v.toStringAsFixed(2);
-  return s.replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',');
+  final s = v.toStringAsFixed(digits).replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',');
+  return s == '-0' ? '0' : s;
+}
+
+/// Число без двоичного хвоста: 0,1 + 0,2 — это 0,3, а не
+/// 0,30000000000000004; остаток после трёх списаний по 0,1 из 0,3 — ноль, а не
+/// 0,00000000000000005. До девятого знака; целые не трогаем. Тот же расчёт
+/// приращений на сервере — tidy в saas-gateway/local-db.js.
+num tidyNum(num v) {
+  if (v is int || !v.isFinite || v == v.roundToDouble()) return v;
+  final k = v.abs() < 1e6 ? 1e9 : 1e6;
+  final r = (v * k).roundToDouble() / k;
+  return r == 0 ? 0.0 : r;
+}
+
+double tidy(num v) => tidyNum(v).toDouble();
+
+/// Сумма до копейки: 99,9 × 3 — это 299,70, а не 299,70000000000005.
+double toKop(num v) => v.isFinite ? (v * 100).roundToDouble() / 100 : 0;
+
+/// Счёт со скидкой, до копейки — одно правило у кассы, кабинета, сервера,
+/// бота и веб-версии гостя (saas-gateway/guest-pay.js, sessionBill): строки и
+/// скидка считаются в целых копейках. Раньше касса держала 308,025 ₽ — на
+/// экране, в чеке и в отчёте это могли быть разные суммы.
+double billAfterDiscount({required double total, required double promoBase, required double percent}) {
+  final off = ((promoBase * 100).round() * percent / 100).round();
+  return ((total * 100).round() - off) / 100;
 }
 
 /// Цена из поля: пусто — 0. null — не число или отрицательная.

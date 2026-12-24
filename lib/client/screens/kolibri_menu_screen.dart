@@ -622,7 +622,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                       Expanded(
                         child: Text(
                           '${rub(item.price)}'
-                          '${item.weight > 0 ? ' · ${item.weight.toStringAsFixed(0)} ${item.weightUnit.label}' : ''}',
+                          '${item.weight > 0 ? ' · ${item.weightUnit.formatWithLabel(item.weight)}' : ''}',
                           style: TextStyle(color: KolibriColors.primary, fontSize: 18, fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -889,7 +889,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                 const SizedBox(height: 4),
                 Text(
                   '${rub(item.price)}'
-                  '${item.weight > 0 ? ' · ${item.weight.toStringAsFixed(0)} ${item.weightUnit.label}' : ''}',
+                  '${item.weight > 0 ? ' · ${item.weightUnit.formatWithLabel(item.weight)}' : ''}',
                   style: TextStyle(color: KolibriColors.textMuted, fontSize: 13),
                 ),
               ],

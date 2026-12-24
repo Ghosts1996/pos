@@ -31,6 +31,7 @@ import '../i18n/tr_text.dart';
 import '../services/menu_translate.dart';
 import '../widgets/menu_lang_bar.dart';
 import '../i18n/guest_lang.dart';
+import '../../utils/parse.dart';
 
 /// Профиль гостя: имя, телефон, бонусы, история операций.
 ///
@@ -636,7 +637,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
               Text(
                 'Визитов: ${p?.visits ?? 0} · потрачено '
                 '${rub((p?.totalSpent ?? 0))} · кешбэк '
-                '${(p?.cashbackPercent ?? 3).toStringAsFixed(0)}%',
+                '${percentText(p?.cashbackPercent ?? 3)}%',
                 style: TextStyle(color: cardMuted, fontSize: 13),
               ),
               // Прогресс до следующего уровня: без него гость видит только
@@ -659,14 +660,14 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
                       ? 'Максимальный уровень — спасибо, что вы с нами'
                       : 'До уровня «${p.nextTier!.name}» осталось '
                           '${rub(p.toNextTier)} '
-                          '(кешбэк вырастет до ${p.nextTier!.cashback.toStringAsFixed(0)}%)',
+                          '(кешбэк вырастет до ${percentText(p.nextTier!.cashback)}%)',
                   style: TextStyle(color: cardMuted, fontSize: 12),
                 ),
               ],
               if ((p?.discountPercent ?? 0) > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text('Дисконтная карта: −${p!.discountPercent.toStringAsFixed(0)}%',
+                  child: Text('Дисконтная карта: −${percentText(p!.discountPercent)}%',
                       style: TextStyle(color: cardAccent, fontSize: 13)),
                 ),
             ],

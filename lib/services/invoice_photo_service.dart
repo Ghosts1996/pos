@@ -7,6 +7,7 @@ import '../data/app_db.dart';
 import '../models/inventory_models.dart';
 import '../models/invoice_doc.dart';
 import '../utils/invoice_match.dart';
+import '../utils/parse.dart';
 import '../utils/stock_codes.dart';
 import '../utils/stock_expiry.dart';
 import 'app_scope.dart';
@@ -89,6 +90,16 @@ class InvoicePhotoService {
     }
   }
 
+  /// По этому ветсертификату приход уже проводили?
+  static Future<bool> vetPosted(String uuid) async {
+    try {
+      final snap = await AppScope.col('inventoryMovements').where('vetUuid', isEqualTo: uuid).limit(20).get();
+      return snap.docs.any((d) => d.data()['cancelled'] != true);
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// «Накладная (по фото) № 15 от 24.12.2026, ООО «Вода»» — так приход
   /// подписан в истории продукта.
   static String reasonOf(InvoiceDoc doc) {
@@ -96,7 +107,6 @@ class InvoicePhotoService {
       'manual' => ' (вручную)',
       'scan' => ' (сканером)',
       'egais' => ' ЕГАИС',
-      'vet' => ' «Меркурий»',
       _ => ' (по фото)',
     };
     final from = doc.supplier.isEmpty ? '' : ', ${doc.supplier}';
@@ -123,6 +133,7 @@ class InvoicePhotoService {
         'invoiceKey': key,
         if (doc.supplier.isNotEmpty) 'supplier': doc.supplier,
         if (l.expires != null) 'expiresAt': ymdOf(l.expires!),
+        if (l.vet.isNotEmpty) 'vetUuid': l.vet,
       };
       final known = l.itemId == null ? null : current[l.itemId];
       final name = l.name.trim();
@@ -130,14 +141,17 @@ class InvoicePhotoService {
       final freshKey = '${name.toLowerCase()}|${(l.unit ?? InventoryUnit.pcs).name}';
       final it = known ?? fresh[freshKey];
       if (it == null) {
-        final unit = l.unit ?? InventoryUnit.pcs;
-        final cost = costPerPriceUnit(l.price, unit, unit);
+        final made = l.asNew, unit = made.unit;
+        final got = l.inStock(made);
+        if (got == null) throw StateError('«$name»: впишите, сколько ${unit.label} в одной упаковке');
+        final cost = l.costFor(made);
         final ref = AppScope.col('inventoryItems').doc();
         final item = InventoryItem(
           id: ref.id,
           name: name,
+          category: made.category,
           unit: unit,
-          quantity: l.qty,
+          quantity: got,
           costPrice: cost,
           codes: l.codes.toList(),
           gtin: l.codes.where((c) => c.length == 14).firstOrNull ?? '',
@@ -145,8 +159,8 @@ class InvoicePhotoService {
         );
         batch.set(ref, {...FirestoreService.newStockItemMap(item), 'updatedAt': ts});
         batch.set(AppScope.col('inventoryMovements').doc(), {
-          'itemId': ref.id, 'itemName': name, 'unit': unit.name, 'type': 'receipt', 'delta': l.qty,
-          'resultingQty': l.qty, 'reason': reason, 'unitCost': cost, 'employeeName': employeeName, 'createdAt': ts, ...extra,
+          'itemId': ref.id, 'itemName': name, 'unit': unit.name, 'type': 'receipt', 'delta': got,
+          'resultingQty': got, 'reason': reason, 'unitCost': cost, 'employeeName': employeeName, 'createdAt': ts, ...extra,
         });
         current[ref.id] = item;
         fresh[freshKey] = item;
@@ -163,7 +177,7 @@ class InvoicePhotoService {
       final pu = it.unit.priceUnit;
       final was = it.quantity < 0 ? 0.0 : it.quantity;
       final avg = averageCost(it.unit.convertTo(was, pu), it.costPrice, it.unit.convertTo(delta, pu), cost);
-      final after = it.quantity + delta;
+      final after = tidy(it.quantity + delta);
       final codes = [for (final c in l.codes) if (!codesOf(it).contains(c)) c];
       final next = it.copyWith(quantity: after, costPrice: avg, codes: [...it.codes, ...codes]);
       current[it.id] = next;
@@ -172,6 +186,9 @@ class InvoicePhotoService {
         'quantity': FieldValue.increment(delta),
         'costPrice': avg,
         if (codes.isNotEmpty) 'codes': FieldValue.arrayUnion(codes),
+        // Бутылка, а остаток в литрах — запоминаем, сколько в ней.
+        if (l.unit == InventoryUnit.pcs && it.unit != InventoryUnit.pcs)
+          for (final c in codes) 'codeQty.$c': l.perOne(it)!,
         if (it.gtin.trim().isEmpty && codes.any((c) => c.length == 14)) 'gtin': codes.firstWhere((c) => c.length == 14),
         if (l.honestSign && !it.isMarked) 'isMarked': true,
         'updatedAt': ts,

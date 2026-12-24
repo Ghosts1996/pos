@@ -121,6 +121,18 @@ class EgaisBottles {
     return Map<String, dynamic>.from((d.data()?['acts'] as Map?) ?? const {});
   }
 
+  /// Бутылка с этой маркой из принятых накладных; нет такой — null.
+  static Future<Map<String, dynamic>?> byMark(String rawMark) async {
+    final mark = normalizeMark(rawMark);
+    if (markProblem(mark) != null) return null;
+    try {
+      final snap = await _col.doc(idOf(mark)).get().timeout(const Duration(seconds: 5));
+      return snap.exists ? snap.data() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Найти бутылку по марке (для показа перед списанием).
   static Future<({Map<String, dynamic>? bottle, String? problem})> lookup(String rawMark) async {
     final mark = normalizeMark(rawMark);
@@ -134,7 +146,11 @@ class EgaisBottles {
   /// Вскрыли бутылку: занимаем её транзакцией (две кассы не спишут одну
   /// марку дважды), отправляем акт списания в УТМ. Не ушло — бутылка снова
   /// свободна, ошибку видно кассиру.
-  static Future<String> open(EgaisUtmService utm, String rawMark, {required String employeeName}) async {
+  ///
+  /// [type] — причина для ЕГАИС: «Реализация» (вскрыли на порции), «Порча»
+  /// (разбилась, испортилась), «Иные цели».
+  static Future<String> open(EgaisUtmService utm, String rawMark,
+      {required String employeeName, String type = 'Реализация', String note = ''}) async {
     final mark = normalizeMark(rawMark);
     final bad = markProblem(mark);
     if (bad != null) throw EgaisException(bad);
@@ -151,11 +167,12 @@ class EgaisBottles {
     });
     try {
       final product = EgaisProduct.fromMap(Map<String, dynamic>.from(bottle['product'] as Map? ?? const {}));
-      final req = await utm.writeOffOpened(product, [mark], date: now);
+      final req = await utm.writeOffOpened(product, [mark], date: now, type: type, note: note);
       await ref.update({
         'status': 'writtenOff',
         'writtenOffAt': now.millisecondsSinceEpoch,
         'writeOffReq': req,
+        if (type != 'Реализация') 'writeOffType': type,
       });
       return '${bottle['name']} — акт списания отправлен в УТМ. Квитанция ЕГАИС придёт во входящие.';
     } catch (e) {

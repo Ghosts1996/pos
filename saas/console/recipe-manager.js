@@ -184,7 +184,7 @@ export function createRecipeManager(deps) {
 
   // ------------------------------------------------------------ редактор
   const editable = (r) => ({
-    lines: r.lines.map((l) => ({ itemId: l.itemId, qty: fieldNum(l.qty), unit: l.unit, loss: l.loss > 0 ? fieldNum(l.loss) : '' })),
+    lines: r.lines.map((l) => ({ itemId: l.itemId, qty: l.qty > 0 ? fieldNum(l.qty) : '', unit: l.unit, loss: l.loss > 0 ? fieldNum(l.loss) : '' })),
     portions: String(r.portions || 1), output: num(r.output) > 0 ? fieldNum(r.output) : '', madeToOrder: r.madeToOrder === true,
   });
 
@@ -278,7 +278,7 @@ export function createRecipeManager(deps) {
     const noteHtml = (l, p) => {
       const have = known();
       const it = have[l.itemId];
-      const bad = lineProblem({ itemId: l.itemId, unit: l.unit }, have);
+      const bad = lineProblem({ itemId: l.itemId, unit: l.unit, qty: 1 }, have);
       if (bad) return `<span class="bad">${esc(bad)}</span>`;
       const parts = [`на складе ${fmt(it.quantity)} ${UNIT[itemUnit(it)]}`];
       if (p.loss > 0 && p.qty > 0) parts.unshift(`со склада ${fmt(gross(p.qty, p.loss))} ${UNIT[l.unit]}`);

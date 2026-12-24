@@ -413,7 +413,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          '${r.kind == 'banquet' ? 'Банкет · ' : ''}Предоплата ${r.prepaidTotal.toStringAsFixed(0)} ₽ внесена онлайн',
+                          '${r.kind == 'banquet' ? 'Банкет · ' : ''}Предоплата ${rub(r.prepaidTotal)} внесена онлайн',
                           style: TextStyle(color: AppColors.success, fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                       ),

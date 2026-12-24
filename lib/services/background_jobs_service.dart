@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../build_info.dart';
 import 'app_scope.dart';
 
 import '../models/reservation_model.dart';
 import 'birthday_service.dart';
+import 'firestore_service.dart';
 import 'venue_service.dart';
 import '../utils/table_label.dart';
 import '../data/app_db.dart';
@@ -12,6 +14,7 @@ import '../data/app_db.dart';
 /// тарифе Blaze.
 ///
 ///  • авто-неявка: бронь без гостя переходит в «не пришёл» и не держит стол;
+///  • склад по чекам, которые закрыли, а списать не успели (SaaS);
 ///  • поздравления с днём рождения ([BirthdayService]).
 ///
 /// Чтобы несколько планшетов не сделали работу (и подарки) несколько раз,
@@ -61,6 +64,8 @@ class BackgroundJobsService {
       if (!await _acquireLock()) return;
 
       await _markNoShows();
+      // Чеки, по которым склад списать не успели (выключили кассу, не было связи).
+      if (kSaasMode) await FirestoreService().finishPendingStock();
       await _runIfDue('birthday_greetings', const Duration(hours: 20), () async {
         // Поздравляем днём, а не в четыре утра под закрытие.
         final hour = DateTime.now().hour;

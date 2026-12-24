@@ -10,6 +10,7 @@ import '../../models/table_model.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/table_label.dart';
 import '../people_directory.dart';
+import '../../utils/parse.dart';
 
 /// Сборка компактного текстового контекста для ИИ-агентов.
 ///
@@ -63,7 +64,7 @@ class AiContextService {
       buf.writeln('## ${cat.name}');
       for (final i in list) {
         if (count++ >= limit) break;
-        final weight = i.weight > 0 ? ', ${i.weight.toStringAsFixed(0)} ${i.weightUnit.name}' : '';
+        final weight = i.weight > 0 ? ', ${i.weightUnit.formatWithLabel(i.weight)}' : '';
         // Табак помечаем, чтобы ИИ не советовал его сам и не называл хитом.
         final tobacco = PromoPolicy.menuTobacco(i, cat.name);
         final hit = tobacco
@@ -104,14 +105,14 @@ class AiContextService {
       if (i.description.isNotEmpty) buf.writeln('Описание и состав от заведения: ${i.description}');
       final lines = i.isComposite
           ? [for (final c in i.components) if (c.inventoryItemId.isNotEmpty) c]
-          : (i.hasInventoryLink ? i.perPortion : const <MenuItemComponent>[]);
+          : i.linesFor(stock);
       if (lines.isNotEmpty) {
         final n = i.recipePortions < 1 ? 1 : i.recipePortions;
         buf.writeln('Техкарта${n > 1 ? ' (на $n порц.)' : ''}:');
         for (final c in lines) {
           final inv = stock[c.inventoryItemId];
           buf.writeln('- ${inv?.name ?? 'продукт склада'}: ${_amount(c.weight, c.weightUnit)}'
-              '${c.lossPercent > 0 ? ' (отход ${c.lossPercent.toStringAsFixed(0)}%)' : ''}');
+              '${c.lossPercent > 0 ? ' (отход ${percentText(c.lossPercent)}%)' : ''}');
         }
       } else if (i.description.isEmpty) {
         buf.writeln('Состав не заполнен — уточните у кухни, не придумывайте.');
@@ -173,7 +174,7 @@ class AiContextService {
     // Ещё в меню, но продукта по техкарте нет на складе — скоро в стоп.
     final risky = <String>[];
     for (final i in items.where((i) => i.available)) {
-      for (final c in i.perPortion) {
+      for (final c in i.linesFor(stock)) {
         final inv = stock[c.inventoryItemId];
         if (inv != null && inv.active && inv.quantity <= 0) {
           risky.add('${i.name} (нет «${inv.name}»)');

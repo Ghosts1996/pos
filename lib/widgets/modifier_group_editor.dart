@@ -35,7 +35,7 @@ class _GroupDialogState extends State<_GroupDialog> {
   late bool _required = widget.group?.required ?? false;
   late bool _multi = widget.group != null && !widget.group!.single;
   late final _options = List<ModifierOption>.from(widget.group?.options ?? const []);
-  String? _nameError, _error;
+  String? _nameError, _maxError, _error;
 
   @override
   void dispose() {
@@ -58,13 +58,14 @@ class _GroupDialogState extends State<_GroupDialog> {
 
   void _done() {
     final name = _name.text.trim();
+    final max = !_multi ? 1 : (_max.text.trim().isEmpty ? 0 : int.tryParse(_max.text.trim()));
     setState(() {
       _nameError = name.isEmpty ? 'Укажите название' : null;
+      _maxError = max == null || max < 0 ? 'Целое число: 2, 3 — или пусто' : null;
       _error = _options.isEmpty ? 'Добавьте хотя бы один вариант' : null;
     });
-    if (_nameError != null || _error != null) return;
-    final max = _multi ? (int.tryParse(_max.text.trim()) ?? 0) : 1;
-    Navigator.pop(context, ModifierGroup(name: name, min: _required ? 1 : 0, max: max < 0 ? 0 : max, options: _options));
+    if (_nameError != null || _maxError != null || _error != null) return;
+    Navigator.pop(context, ModifierGroup(name: name, min: _required ? 1 : 0, max: max!, options: _options));
   }
 
   @override
@@ -100,7 +101,7 @@ class _GroupDialogState extends State<_GroupDialog> {
               TextField(
                 controller: _max,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Не больше (пусто — сколько угодно)'),
+                decoration: InputDecoration(labelText: 'Не больше (пусто — сколько угодно)', errorText: _maxError),
               ),
             ],
             const SizedBox(height: 16),
@@ -155,7 +156,7 @@ class _OptionDialogState extends State<_OptionDialog> {
   late final _name = TextEditingController(text: widget.option?.name ?? '');
   late final _price = TextEditingController(text: (widget.option?.price ?? 0) > 0 ? numText(widget.option!.price) : '');
   late final _amount = TextEditingController(
-      text: (widget.option?.weight ?? 0) > 0 ? widget.option!.weightUnit.format(widget.option!.weight).replaceAll('.', ',') : '');
+      text: (widget.option?.weight ?? 0) > 0 ? exactText(widget.option!.weight) : '');
   late InventoryUnit _unit = widget.option?.weightUnit ?? InventoryUnit.g;
   late _What _what = (widget.option?.menuItemId ?? '').isNotEmpty
       ? _What.dish

@@ -24,6 +24,15 @@ const crypto = require("crypto");
 
 const KEEP_DAYS = 14;
 
+/** Число без двоичного хвоста: 0,1 + 0,2 — это 0,3, а не 0,30000000000000004,
+ *  а остаток 0,3 после трёх списаний по 0,1 — ноль. До девятого знака; целые не
+ *  трогаем. Тот же расчёт на кассе — tidyNum в lib/utils/parse.dart. */
+const tidy = (v) => {
+  if (!Number.isFinite(v) || Number.isInteger(v)) return v;
+  const k = Math.abs(v) < 1e6 ? 1e9 : 1e6;
+  return (Math.sign(v) * Math.round(Math.abs(v) * k)) / k || 0;
+};
+
 function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keepDays = KEEP_DAYS, now = () => Date.now() } = {}) {
   const Timestamp = admin.firestore.Timestamp;
   const FieldValue = admin.firestore.FieldValue;
@@ -85,7 +94,7 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     if (tr) {
       if (tr.kind === "del") return undefined;
       if (tr.kind === "ts") return Timestamp.fromMillis(now());
-      if (tr.kind === "inc") return (typeof cur === "number" ? cur : 0) + tr.n;
+      if (tr.kind === "inc") return tidy((typeof cur === "number" ? cur : 0) + tr.n);
       const arr = Array.isArray(cur) ? cur.slice() : [];
       if (tr.kind === "union") {
         for (const x of tr.items) if (!arr.some((y) => same(x, y))) arr.push(clone(x));
@@ -788,4 +797,4 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
   };
 }
 
-module.exports = { createLocalDb };
+module.exports = { createLocalDb, tidy };

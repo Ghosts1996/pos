@@ -573,7 +573,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
 
   Future<void> _addAdjustment(Employee emp, String type, {double suggested = 0}) async {
     if (!_guard(emp.id)) return;
-    final amountCtrl = TextEditingController(text: suggested > 0.5 ? suggested.toStringAsFixed(0) : '');
+    final amountCtrl = TextEditingController(text: suggested > 0.5 ? numText(suggested) : '');
     final commentCtrl = TextEditingController();
     var kind = type;
     final title = switch (type) {

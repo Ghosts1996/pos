@@ -276,6 +276,21 @@ function vetDocSummary(d) {
   };
 }
 
+/** ВСД → строка прихода для кассы: единицы склада (тонны → кг, «тыс. шт» →
+ *  шт), штрихкод продукции и погашен ли он уже. */
+function vetDocForStock(d) {
+  const s = vetDocSummary(d);
+  const item = path(child(d, "certifiedConsignment"), "batch", "productItem");
+  const gtin = text(item && child(item, "globalID")).replace(/\D/g, "");
+  const u = s.unit.toLowerCase().replace(/[.\s]+/g, " ").trim();
+  const [k, unit] = /^(т|тн|тонн[аы]?)$/.test(u) ? [1000, "кг"] : /^(тыс ?шт|тысяч[аи]? шт\S*|1000 шт)$/.test(u) ? [1000, "шт"] : [1, s.unit];
+  return {
+    uuid: s.uuid, product: s.product, volume: Math.round(s.volume * k * 1e6) / 1e6, unit, supplier: s.supplier, expires: s.expires,
+    gtin: /^\d{8,14}$/.test(gtin) ? gtin : "",
+    closed: !["", "CONFIRMED"].includes(text(child(d, "vetDStatus"))),
+  };
+}
+
 // ---------- Клиент ----------
 
 function createMercury(deps) {
@@ -292,7 +307,7 @@ function createMercury(deps) {
     if (!d || !d.loginEnc) return null;
     const dec = (v) => { try { return decrypt(secretKey(), v); } catch (_) { return ""; } };
     return { login: dec(d.loginEnc), password: dec(d.passwordEnc), apiKey: dec(d.apiKeyEnc), issuerId: d.issuerId, enterpriseGuid: d.enterpriseGuid,
-      userLogin: d.userLogin, env: d.env === "test" ? "test" : "prod", alerts: d.alerts !== false, enterpriseName: d.enterpriseName || "" };
+      userLogin: d.userLogin, env: d.env === "test" ? "test" : "prod", alerts: d.alerts !== false, kassaAccept: d.kassaAccept === true, enterpriseName: d.enterpriseName || "" };
   }
 
   async function post(cfg, action, xml) {
@@ -371,6 +386,7 @@ function createMercury(deps) {
       userLogin: String(s.userLogin ?? cur.userLogin ?? "").trim().slice(0, 80),
       env: s.env === "test" ? "test" : "prod",
       alerts: s.alerts !== false,
+      kassaAccept: (s.kassaAccept ?? cur.kassaAccept) === true, // гасить ВСД с кассы в «Приходе товара»
       enterpriseName: String(s.enterpriseName ?? cur.enterpriseName ?? "").trim().slice(0, 120),
       updatedAt: admin.firestore.Timestamp.fromMillis(now()),
     };
@@ -387,7 +403,7 @@ function createMercury(deps) {
   async function publicSettings(tid) {
     const d = (await settingsRef(tid).get()).data();
     if (!d || !d.loginEnc) return { configured: false };
-    return { configured: true, issuerId: d.issuerId, enterpriseGuid: d.enterpriseGuid, userLogin: d.userLogin, env: d.env, alerts: d.alerts !== false, enterpriseName: d.enterpriseName || "" };
+    return { configured: true, issuerId: d.issuerId, enterpriseGuid: d.enterpriseGuid, userLogin: d.userLogin, env: d.env, alerts: d.alerts !== false, kassaAccept: d.kassaAccept === true, enterpriseName: d.enterpriseName || "" };
   }
 
   async function accept(tid, cfg, uuids, uid) {
@@ -429,13 +445,24 @@ function createMercury(deps) {
       await settingsRef(tid).delete();
       return sendJson(res, 200, { configured: false });
     }
-    await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager"]);
+    // Касса (сотрудник) читает один сертификат по его QR, а гасит — только
+    // если владелец это разрешил.
+    const kassa = action === "doc" || (action === "accept" && ((await settingsRef(tid).get()).data() || {}).kassaAccept === true);
+    await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager", ...(kassa ? ["employee"] : [])]);
     const cfg = await config(tid);
     if (!cfg) throw new HttpError(412, "Подключите «Меркурий»: впишите доступ к Ветис.API");
     if (action === "list") {
       const docs = (await list(cfg)).map(vetDocSummary).filter((d) => UUID_RE.test(d.uuid));
       await stateRef(tid).set({ seen: docs.map((d) => d.uuid).slice(0, 500), checkedAt: now() }, { merge: true }).catch(() => {});
       return sendJson(res, 200, { docs });
+    }
+    if (action === "doc") {
+      const uuid = String(body.uuid || "").toLowerCase();
+      if (!UUID_RE.test(uuid)) throw new HttpError(400, "Это не номер ветсертификата");
+      const vd = find(await call(cfg, byUuidRequest(cfg, uuid)), "vetDocument");
+      if (!vd) throw new HttpError(404, "«Меркурий» не нашёл этот сертификат. Он выписан на вашу площадку?");
+      const canAccept = await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager"]).then(() => true, () => cfg.kassaAccept === true);
+      return sendJson(res, 200, { doc: vetDocForStock(vd), canAccept });
     }
     if (action === "accept") {
       const uuids = [...new Set((Array.isArray(body.uuids) ? body.uuids : []).map(String))].filter((u) => UUID_RE.test(u)).slice(0, 30);
@@ -472,4 +499,4 @@ function createMercury(deps) {
   return { handle, runAll, list, accept, config };
 }
 
-module.exports = { createMercury, parseXml, writeXml, el, listRequest, byUuidRequest, acceptRequest, vetDocSummary, submitXml, receiveXml, NS, SERVICE_ID, ENDPOINTS, find, findAll, child, text };
+module.exports = { createMercury, parseXml, writeXml, el, listRequest, byUuidRequest, acceptRequest, vetDocSummary, vetDocForStock, submitXml, receiveXml, NS, SERVICE_ID, ENDPOINTS, find, findAll, child, text };

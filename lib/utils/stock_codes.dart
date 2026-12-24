@@ -5,12 +5,8 @@ import 'scan_code.dart';
 /// Коды товара на складе (SaaS): по чему касса узнаёт продукт сканером и
 /// сколько его в одной упаковке.
 
-/// Один вид кода: штрихкод из 8–14 цифр — GTIN-14 с нулями впереди (на
-/// упаковке 13 цифр, в маркировке те же с нулём), остальное — как есть.
-String stockKeyOf(String code) {
-  final s = code.trim();
-  return RegExp(r'^\d{8,14}$').hasMatch(s) ? s.padLeft(14, '0') : s;
-}
+/// Код в том виде, в каком он хранится у продукта ([ScanCode.keyOf]).
+String stockKeyOf(String code) => ScanCode.keyOf(code);
 
 /// Все коды продукта, включая старое поле «Штрихкод».
 Set<String> codesOf(InventoryItem item) => {

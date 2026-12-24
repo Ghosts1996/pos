@@ -13,6 +13,7 @@ import 'ai_context_service.dart';
 import 'ai_settings.dart';
 import 'ai_tools.dart';
 import 'tooken_client.dart';
+import '../../utils/money.dart';
 
 /// Описание агента: характер, права на инструменты и «тяжесть» модели.
 class AiAgent {
@@ -878,7 +879,7 @@ class AiService {
       });
     return [
       for (final m in list.take(limit))
-        '- ${m.item.name} (${m.category}) — ${m.item.price.toStringAsFixed(0)} ₽'
+        '- ${m.item.name} (${m.category}) — ${rub(m.item.price)}'
             '${m.item.imageUrl.isNotEmpty ? ' [есть фото]' : ''} [id:${m.item.id}]'
             '${m.item.description.isNotEmpty ? '. ${m.item.description.length > 120 ? m.item.description.substring(0, 120) : m.item.description}' : ''}',
     ].join('\n');
@@ -974,7 +975,7 @@ class AiService {
         'ТЕКУЩИЙ ЧЕК:',
         'Стол ${session.tableName}, гость сидит '
             '${DateTime.now().difference(session.startTime).inMinutes} мин, '
-            'перезабивок ${session.refillCount}, сумма ${session.orderTotal.toStringAsFixed(0)} ₽',
+            'перезабивок ${session.refillCount}, сумма ${rub(session.orderTotal)}',
         'Позиции: ${session.orderItems.isEmpty ? 'пусто' : session.orderItems.map((i) => '${i.name} x${i.qty}').join(', ')}',
         '',
         'МЕНЮ:\n${await _ctx.menuSnapshot()}',

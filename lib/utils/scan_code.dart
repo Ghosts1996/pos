@@ -97,6 +97,14 @@ class ScanCode {
   /// GTIN короба: первая цифра 1–8 («1460…» — короб, «0460…» — штука).
   bool get isBoxGtin => key.length == 14 && key.compareTo('1') >= 0 && key.compareTo('9') < 0;
 
+  /// В упаковке несколько штук, а сколько — в коде не написано: короб или
+  /// блок табака (у блока в коде есть цена, у пачки она записана иначе).
+  bool get many => count == 1 && (isBoxGtin || kind == ScanKind.mark && mrc > 0 && raw.startsWith('01'));
+
+  /// Тот же код, но товар узнали по накладной ЕГАИС (новая акцизная марка).
+  ScanCode withKey(String key) =>
+      ScanCode(kind, raw: raw, key: key, serial: serial, count: count, weightKg: weightKg, liters: liters, expires: expires, mrc: mrc, uuid: uuid, gs1: gs1, crypto: crypto);
+
   /// Для человека: что это за код.
   String get label => switch (kind) {
         ScanKind.barcode => 'Штрихкод',
@@ -164,7 +172,14 @@ class ScanCode {
     if (gs1 != null) return gs1;
     if (s.length == 19) return ScanCode(ScanKind.alcohol, raw: s, key: s);
     // Свой код заведения или поставщика — запоминаем как есть.
-    return ScanCode(ScanKind.barcode, raw: s, key: s.length >= 4 && s.length <= 24 ? s : '');
+    return ScanCode(ScanKind.barcode, raw: s, key: s.length >= 4 && s.length <= 24 ? keyOf(s) : '');
+  }
+
+  /// Один вид кода: штрихкод из 8–14 цифр — GTIN-14 с нулями впереди (на
+  /// упаковке 13 цифр, в маркировке те же с нулём), остальное — как есть.
+  static String keyOf(String code) {
+    final s = code.trim();
+    return RegExp(r'^\d{8,14}$').hasMatch(s) ? s.padLeft(14, '0') : s;
   }
 
   /// Контрольная цифра GS1 (EAN, UPC, ITF-14, SSCC).

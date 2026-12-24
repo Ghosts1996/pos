@@ -487,7 +487,24 @@ function linkifyBare(escaped) {
   });
 }
 
-const money = (v) => `${Math.round(Number(v) || 0).toLocaleString('ru-RU')} ₽`;
+// Копейки — только когда они есть: «99,50 ₽», а не «100 ₽» за порцию и
+// «199 ₽» за две.
+const money = (v) => {
+  const n = Math.round((Number(v) || 0) * 100) / 100;
+  return `${n.toLocaleString('ru-RU', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} ₽`;
+};
+/** Сумма строки счёта до копейки; счёт со скидкой — в целых копейках, как на
+ *  кассе (billAfterDiscount в lib/utils/parse.dart). */
+const lineSum = (i) => Math.round((Number(i.price) || 0) * (Number(i.qty) || 0) * 100) / 100;
+const sumLines = (list) => Math.round(list.reduce((n, i) => n + lineSum(i), 0) * 100) / 100;
+const discountOff = (promoBase, percent) => Math.round((Math.round(promoBase * 100) * percent) / 100) / 100;
+// На что скидка чека не действует — как PromoPolicy.restricted на кассе:
+// обслуживание, доставка и депозит стола — никогда; позиции 18+ — если
+// заведение не разрешило (settings/loyalty.excludeTobaccoFromPromo).
+let NO_PROMO_18 = true;
+const NO_PROMO_IDS = ['zalpos_service', 'zalpos_delivery', 'zalpos_table_deposit'];
+const promoLine = (i) => !NO_PROMO_IDS.includes(i.menuItemId)
+  && !(NO_PROMO_18 && (i.noPromo === true || TOBACCO_RE.test(String(i.name || ''))));
 
 const pad = (n) => String(n).padStart(2, '0');
 const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -1017,6 +1034,7 @@ async function applyLoyaltyTiers() {
   try {
     const snap = await getDoc(doc(state.root, 'settings', 'loyalty'));
     if (!snap.exists()) return;
+    NO_PROMO_18 = snap.data().excludeTobaccoFromPromo !== false;
     const raw = snap.data().tiers;
     if (!Array.isArray(raw) || raw.length === 0) return;
     const parsed = raw
@@ -2452,12 +2470,12 @@ function tableEmpty() {
 
 function drawTable(s) {
   const { items, time } = billWithTime(s);
-  const total = items.reduce((sum, i) => sum + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+  const total = sumLines(items);
   const discount = Math.min(100, Math.max(0, Number(s.discountPercent) || 0));
   // Скидка — только на то, что можно удешевлять: кальяны и табак без
   // скидок (как PromoPolicy на кассе).
-  const promoBase = items.filter((i) => !i.noPromo).reduce((sum, i) => sum + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
-  const discountSum = promoBase * discount / 100;
+  const promoBase = sumLines(items.filter(promoLine));
+  const discountSum = discountOff(promoBase, discount);
   const bonus = Number((state.profile || {}).bonusBalance) || 0;
   const hookah = isHookah();
   const plannedEnd = toDate(s.plannedEnd);
@@ -2515,10 +2533,10 @@ function drawTable(s) {
       ${items.length ? items.map((i) => `
         <div class="bill-line">
           <span class="grow">${esc(i.name)} ×${Number(i.qty) || 0}${i.pending ? '<br><span class="small muted">добавится при оплате</span>' : ''}</span>
-          <span class="muted">${money((Number(i.price) || 0) * (Number(i.qty) || 0))}</span>
+          <span class="muted">${money(lineSum(i))}</span>
         </div>`).join('') + `
         ${discount > 0 && discountSum > 0 ? `<div class="bill-line" style="color:var(--gold)">
-          <span class="grow">Скидка ${Math.round(discount)}%</span>
+          <span class="grow">Скидка ${String(Math.round(discount * 100) / 100).replace('.', ',')}%</span>
           <span>−${money(discountSum)}</span></div>` : ''}
         <div class="bill-total"><span>Итого${time ? ' на сейчас' : ''}</span><span>${money(total - discountSum)}</span></div>
         ${guestPaid > 0 ? `<div class="bill-line" style="color:var(--gold)">
@@ -3278,7 +3296,7 @@ function screenOrder(id) {
       : pending.filter((o) => o.status !== 'rejected').flatMap((o) => o.items || []);
     let sum = (s.orderItems || []).length && Number(s.totalWithDiscount) > 0
       ? Number(s.totalWithDiscount)
-      : lines.reduce((a, i) => a + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+      : sessionBill({ orderItems: lines, discountPercent: s.discountPercent });
     // Доставка: строка в чеке появляется после подтверждения — до этого цена из заказа.
     const dlv = type === 'delivery' && s.delivery ? s.delivery : null;
     const fee = dlv && Number(dlv.fee) > 0 ? Number(dlv.fee) : 0;
@@ -3341,7 +3359,7 @@ function screenOrder(id) {
       <div class="card">
         ${lines.map((i) => `<div class="bill-line">
           <span class="grow">${esc(i.name)}${(i.mods || []).length ? ` <span class="muted small">(${esc(i.mods.join(', '))})</span>` : ''} ×${Number(i.qty) || 0}</span>
-          <span class="muted">${money((Number(i.price) || 0) * (Number(i.qty) || 0))}</span></div>`).join('')}
+          <span class="muted">${money(lineSum(i))}</span></div>`).join('')}
         ${showFee ? `<div class="bill-line"><span class="grow">Доставка${dlv.zoneName ? ' · ' + esc(dlv.zoneName) : ''}</span><span class="muted">${fee ? money(fee) : 'бесплатно'}</span></div>` : ''}
         <div class="bill-total"><span>Итого</span><span>${money(sum)}</span></div>
         ${paid > 0 ? `<div class="bill-line" style="color:var(--gold)"><span class="grow">Оплачено онлайн</span><span>${money(paid)}</span></div>` : ''}
@@ -3551,8 +3569,7 @@ function reviewMapLinks() {
 
 function tableFinished(s) {
   clearScreen();
-  const items = s.orderItems || [];
-  const total = items.reduce((sum, i) => sum + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
+  const total = sessionBill(s); // со скидкой — столько гость и заплатил
   screenEl().innerHTML = `
     <h1>Спасибо за визит!</h1>
     <p class="muted">Счёт (${esc(tableTitle(s.tableName))}) закрыт на ${money(total)}.</p>
@@ -4955,10 +4972,9 @@ function tipFromPercent(bill, p) {
 
 function sessionBill(s) {
   const items = (s && s.orderItems) || [];
-  const sum = (list) => list.reduce((n, i) => n + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
-  // Как в счёте выше: на позиции без скидок (noPromo) процент не действует.
+  // Как в счёте выше: на позиции без скидок процент не действует.
   const discount = Math.min(100, Math.max(0, Number((s || {}).discountPercent) || 0));
-  return sum(items) - sum(items.filter((i) => !i.noPromo)) * discount / 100;
+  return Math.round((sumLines(items) - discountOff(sumLines(items.filter(promoLine)), discount)) * 100) / 100;
 }
 
 /// Кто на смене. Отмеченные больше 18 часов назад — забытые смены,

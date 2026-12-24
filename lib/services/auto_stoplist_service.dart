@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'app_scope.dart';
+import '../build_info.dart';
 import '../models/inventory_models.dart';
 import '../models/menu_models.dart';
 import '../data/app_db.dart';
+import '../utils/recipe_math.dart';
 
 /// Автоматический стоп-лист: снимает с продажи позиции, на которые не
 /// хватает склада, и возвращает их при приходе, чтобы гость не видел в меню
@@ -55,6 +57,7 @@ class AutoStopListService {
     };
 
     final menuSnap = await AppScope.col('menuItems').get();
+    if (kSaasMode) return _syncSaas(menuSnap, stock);
     final changes = <String>[];
     final batch = _db.batch();
 
@@ -92,6 +95,79 @@ class AutoStopListService {
         'priority': 'warning',
         'source': 'auto_stoplist',
         'createdAt': Timestamp.fromDate(DateTime.now()),
+        'read': false,
+      });
+    }
+    return changes;
+  }
+
+  /// SaaS: те же правила и та же отметка (autoStoppedBy), что сразу после
+  /// продажи и прихода ([FirestoreService.syncStopLists]). Раньше здесь был
+  /// свой расчёт: весовой товар уходил в стоп-лист, когда оставалось меньше
+  /// килограмма, а блюдо с заготовкой «под заказ» — потому что самой заготовки
+  /// на складе ноль. Здесь — подстраховка для остатков, которые поменяли не с
+  /// этой кассы: инвентаризация, перемещение между точками, перенос данных.
+  Future<List<String>> _syncSaas(
+      QuerySnapshot<Map<String, dynamic>> menu, Map<String, InventoryItem> stock) async {
+    final changes = <String>[];
+    var batch = _db.batch();
+    var ops = 0;
+    // Отметки прежних версий убираем: из-за них блюдо, снятое руками,
+    // возвращалось в продажу само.
+    final clean = {
+      'autoStopped': FieldValue.delete(),
+      'autoStopReason': FieldValue.delete(),
+      'autoStoppedAt': FieldValue.delete(),
+    };
+    for (final doc in menu.docs) {
+      final item = MenuItem.fromDoc(doc);
+      if (item.linesFor(stock).isEmpty) continue;
+      // Количество не вписано, а остаток ноль — прихода, скорее всего, не
+      // было вовсе: сами такое не снимаем (кончится при продаже — снимет касса).
+      if (item.bareLink && item.available && stock[item.inventoryItemId]!.quantity <= 0) continue;
+      final data = doc.data();
+      final by = (data['autoStoppedBy'] ?? '').toString();
+      final old = data['autoStopped'] == true;
+      Map<String, dynamic>? patch;
+      if (item.available) {
+        final short = shortProduct(item, stock, trackedOnly: true);
+        if (short != null) {
+          patch = {'available': false, 'autoStoppedBy': short, ...clean};
+          changes.add('Стоп: ${item.name} (Нет: ${stock[short]!.name})');
+        } else if (old) {
+          patch = clean;
+        }
+      } else if (by.isNotEmpty || old) {
+        // Вернуть — только когда хватает всего и ничего не выключено.
+        final off = portionNeeds(item, stock, skipMissing: true)!.keys.where((id) => stock[id]?.active == false);
+        final short = shortProduct(item, stock, trackedOnly: true) ?? (off.isEmpty ? null : off.first);
+        if (short == null) {
+          patch = {'available': true, 'autoStoppedBy': FieldValue.delete(), ...clean};
+          changes.add('В продажу: ${item.name}');
+        } else if (by != short || old) {
+          patch = {'autoStoppedBy': short, ...clean};
+        }
+      }
+      if (patch == null) continue;
+      batch.update(doc.reference, patch);
+      if (++ops >= 400) {
+        await batch.commit();
+        batch = _db.batch();
+        ops = 0;
+      }
+    }
+    if (ops > 0) await batch.commit();
+    if (changes.isNotEmpty) {
+      // Пересчёт идёт на каждой кассе — заметка на всех одна.
+      final now = DateTime.now();
+      final text = changes.join('\n');
+      final key = text.codeUnits.fold<int>(17, (h, c) => (h * 31 + c) & 0x3fffffff).toRadixString(36);
+      await AppScope.col('staffNotes').doc('autostop_${now.year}${now.month}${now.day}_$key').set({
+        'title': 'Автостоп-лист',
+        'text': text,
+        'priority': 'warning',
+        'source': 'auto_stoplist',
+        'createdAt': Timestamp.fromDate(now),
         'read': false,
       });
     }

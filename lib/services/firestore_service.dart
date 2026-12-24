@@ -58,6 +58,7 @@ import '../build_info.dart';
 import 'pin_pepper.dart';
 import 'gateway_cache_service.dart';
 import '../data/app_db.dart';
+import '../data/local_engine.dart' show WriteGuard;
 import '../data/local_firestore.dart';
 import '../data/server_clock.dart';
 import '../utils/stock_expiry.dart';
@@ -1323,6 +1324,7 @@ class FirestoreService {
     //    идемпотентным: повторное «Оплатить» после сбоя сети не спишет
     //    склад второй раз.
     final sessionRef = AppScope.col('sessions').doc(sessionId);
+    final closeId = AppScope.col('sessions').doc().id;
     // Без связи чек закрывается по копии в памяти устройства, а оплата
     // уходит на сервер сама, когда интернет вернётся (см. _editCheckItems).
     var offline = !NetStatus.online.value;
@@ -1364,6 +1366,9 @@ class FirestoreService {
       'tipsCard': tipsCard,
       if (loyaltyClientUid.isNotEmpty) 'loyaltyClientUid': loyaltyClientUid,
       if (isTraining) 'training': true,
+      // Кто закрыл: ответ сервера потерялся, а чек уже закрыт этим же
+      // нажатием, — это не «закрыли на другой кассе».
+      if (kSaasMode) 'closeId': closeId,
     };
     // Телефон или email для электронного чека — в справочник в РФ.
     if (guestContact.isNotEmpty) {
@@ -1375,6 +1380,35 @@ class FirestoreService {
         AppScope.col('tips').doc(e.key): {'status': 'paid', 'paidAt': tipNow, 'paidVia': e.value},
       for (final id in tipsCancelled) AppScope.col('tips').doc(id): {'status': 'cancelled', 'cancelledAt': tipNow},
     };
+    // Склад (SaaS) — в той же записи, что и закрытие: чек закрыт — продукты
+    // списаны, ровно один раз; касса выключилась посреди оплаты или ответ
+    // сервера потерялся — ни потери, ни двойного списания. Состав — тот, что
+    // в чеке на самом деле, а не только на экране. Не удалось подготовить
+    // (нет связи с меню, продукт удалили) — чек закрывается с отметкой
+    // stockDone: false, и склад дочитывает [finishPendingStock].
+    _StockWrites? sale;
+    String? saleOf;
+    var withStock = kSaasMode && !isTraining;
+    Future<_StockWrites?> stockFor(List<OrderItem> items) async {
+      if (!withStock || items.isEmpty) return null;
+      final sign = items.map((i) => '${i.menuItemId}|${i.qty}|${i.mods.join(',')}').join('\n');
+      if (saleOf != sign) {
+        saleOf = sign;
+        sale = null;
+        try {
+          sale = await _stockWrites(items, employeeName, cacheOnly: !NetStatus.online.value)
+              .timeout(const Duration(seconds: 10));
+        } catch (e) {
+          debugPrint('closeSessionWithPayment: склад по чеку $sessionId позже: $e');
+        }
+        if ((sale?.writes.length ?? 0) > 400) sale = null;
+      }
+      return sale;
+    }
+
+    Map<String, dynamic> closing(_StockWrites? stock, List<OrderItem> items) =>
+        {...closeData, if (kSaasMode) 'stockDone': isTraining || items.isEmpty || stock != null};
+
     SessionModel? changed;
     _CloseOutcome check(DocumentSnapshot<Map<String, dynamic>> snap) {
       if ((snap.data()?['status'] as String?) == 'closed') return _CloseOutcome.alreadyClosed;
@@ -1388,19 +1422,51 @@ class FirestoreService {
       return _CloseOutcome.closed;
     }
 
+    // Кассир уже увидел «оплачено»: дальше транзакцию повторяет только очередь
+    // записей (связь вернулась, данные успели измениться).
+    var accepted = false;
+    Future<_CloseOutcome> close(Transaction tx) async {
+      final snap = await tx.get(sessionRef);
+      if (kSaasMode && snap.data()?['closeId'] == closeId) return _CloseOutcome.closed; // уже записано этим нажатием
+      final name = (snap.data()?['tableName'] as String?) ?? '';
+      final late = 'Чек${name.isEmpty ? '' : ' «$name»'} уже закрыли на другой кассе, пока здесь не было связи: '
+          'оплату с этой кассы сервер не записал. Проверьте, не заплатил ли гость дважды.';
+      if (accepted && (snap.data()?['status'] as String?) == 'closed') {
+        AppDb.engine?.lastRejected.value = late;
+        return _CloseOutcome.alreadyClosed;
+      }
+      if (tx is LocalTransaction) tx.guard = WriteGuard(sessionRef.path, 'status', 'closed', late);
+      // Сумму сверяем, пока оплату не приняли. В повторе после связи гость уже
+      // заплатил — чек закрывается с той оплатой, что взяли.
+      if (!accepted) {
+        final verdict = check(snap);
+        if (verdict != _CloseOutcome.closed) return verdict;
+      }
+      final items = snap.exists && kSaasMode ? SessionModel.fromDoc(snap).orderItems : orderItems;
+      final stock = await stockFor(items);
+      tx.update(sessionRef, closing(stock, items));
+      // Чаевые, взятые вместе со счётом, отмечаются оплаченными в той же
+      // транзакции: чек не может закрыться, а чаевые — повиснуть «к счёту»
+      // (и наоборот, повторное нажатие не отметит их второй раз).
+      tipUpdates.forEach(tx.update);
+      stock?.inTx(tx);
+      return _CloseOutcome.closed;
+    }
+
     var outcome = _CloseOutcome.closed;
     if (!offline) {
       try {
-        outcome = await _db.runTransaction<_CloseOutcome>((tx) async {
-          final verdict = check(await tx.get(sessionRef));
-          if (verdict != _CloseOutcome.closed) return verdict;
-          tx.update(sessionRef, closeData);
-          // Чаевые, взятые вместе со счётом, отмечаются оплаченными в той же
-          // транзакции: чек не может закрыться, а чаевые — повиснуть «к счёту»
-          // (и наоборот, повторное нажатие не отметит их второй раз).
-          tipUpdates.forEach(tx.update);
-          return _CloseOutcome.closed;
-        });
+        try {
+          outcome = await _db.runTransaction<_CloseOutcome>(close);
+        } on FirebaseException catch (e) {
+          // Сервер не принял запись вместе со складом (продукт только что
+          // удалили и т. п.) — оплату это не держит: закрываем без него.
+          if (e.code == 'unavailable' || sale == null) rethrow;
+          debugPrint('closeSessionWithPayment: чек $sessionId закрываем без склада: $e');
+          withStock = false;
+          sale = null;
+          outcome = await _db.runTransaction<_CloseOutcome>(close);
+        }
       } on FirebaseException catch (e) {
         if (e.code != 'unavailable') rethrow;
         NetStatus.reportFailure();
@@ -1411,50 +1477,24 @@ class FirestoreService {
     // со списанием склада. Если этот чек за время без связи закрыла другая
     // касса, сервер это увидит: повтор по его данным ничего не запишет —
     // ни оплату поверх чужой, ни второе списание склада.
-    var stockInClose = false;
     var deferredDone = false;
     final db = _db;
     final local = db is LocalFirestore ? db : null;
     if (offline && local != null && kSaasMode) {
       try {
-        final stock =
-            isTraining ? const <void Function(Transaction tx)>[] : await _offlineSaleWrites(orderItems, employeeName);
-        var runs = 0;
-        outcome = await local.runTransactionOffline<_CloseOutcome>((tx) async {
-          final first = runs++ == 0;
-          final snap = await tx.get(sessionRef);
-          if ((snap.data()?['status'] as String?) == 'closed') {
-            if (!first) {
-              final name = (snap.data()?['tableName'] as String?) ?? '';
-              AppDb.engine?.lastRejected.value = 'Чек${name.isEmpty ? '' : ' «$name»'} уже закрыли на другой кассе, '
-                  'пока здесь не было связи: оплату с этой кассы сервер не записал. Проверьте, не заплатил ли гость дважды.';
-            }
-            return _CloseOutcome.alreadyClosed;
-          }
-          // Сумму сверяем по данным устройства. В повторе после связи гость
-          // уже заплатил — чек закрывается с той оплатой, что взяли.
-          if (first) {
-            final verdict = check(snap);
-            if (verdict != _CloseOutcome.closed) return verdict;
-          }
-          tx.update(sessionRef, closeData);
-          tipUpdates.forEach(tx.update);
-          for (final w in stock) {
-            w(tx);
-          }
-          return _CloseOutcome.closed;
-        });
-        stockInClose = true;
+        outcome = await local.runTransactionOffline<_CloseOutcome>(close);
         deferredDone = true;
       } on FirebaseException catch (e) {
         // Чека нет в памяти устройства — как раньше, простой записью.
         if (e.code != 'unavailable') rethrow;
       }
     }
+    accepted = true;
     if (offline && !deferredDone) {
       outcome = check(await sessionRef.get(const GetOptions(source: Source.cache)));
       if (outcome == _CloseOutcome.closed) {
-        final batch = _db.batch()..update(sessionRef, closeData);
+        // Чека нет в памяти устройства — склад спишет [finishPendingStock].
+        final batch = _db.batch()..update(sessionRef, closing(null, orderItems));
         tipUpdates.forEach(batch.update);
         unawaited(batch.commit().catchError((Object _) {}));
       }
@@ -1507,9 +1547,9 @@ class FirestoreService {
           // кассира провести оплату ещё раз. Стол поправит repairStaleTables.
         }
       }
-      // Остальное — после возвращения связи, не задерживая кассира.
-      // Склад уже списан в самой транзакции закрытия (stockInClose).
-      unawaited(_afterClose(sessionId, tableId, alreadyClosed || stockInClose || isTraining, orderItems, employeeName)
+      // Остальное — после возвращения связи, не задерживая кассира. Склад —
+      // в самой транзакции закрытия или в [finishPendingStock].
+      unawaited(_afterClose(sessionId, tableId, alreadyClosed || kSaasMode || isTraining, orderItems, employeeName)
           .catchError((Object _) {}));
       return !alreadyClosed;
     }
@@ -1525,8 +1565,17 @@ class FirestoreService {
       // делаем: раньше продажа тогда не списывалась со склада вовсе.
       debugPrint('closeSessionWithPayment: чек $sessionId закрыт, стол не обновлён: $e');
     }
+    if (kSaasMode && !alreadyClosed && !isTraining) {
+      final done = sale;
+      if (done == null) {
+        await _finishSaleStock(sessionId, employeeName: employeeName).catchError((Object _) => false);
+      } else if (done.levels.isNotEmpty) {
+        // Стоп-лист — удобство: кассира не держит.
+        unawaited(syncStopLists(done.levels).catchError((Object _) {}));
+      }
+    }
     try {
-      await _afterClose(sessionId, tableId, alreadyClosed || isTraining, orderItems, employeeName);
+      await _afterClose(sessionId, tableId, alreadyClosed || kSaasMode || isTraining, orderItems, employeeName);
     } catch (e) {
       debugPrint('closeSessionWithPayment: чек $sessionId закрыт, но после закрытия ошибка: $e');
     }
@@ -1585,7 +1634,13 @@ class FirestoreService {
   Future<List<StockShortage>> stockShortagesFor(List<OrderItem> orderItems) async {
     final (menu, stock) = await _recipeDataFor(orderItems);
     if (stock.isEmpty) return const [];
-    return stockShortages(orderItems, menu, stock);
+    // Продукт привязали без количества, и прихода по нему не было — остаток
+    // там ни о чём, кассира из-за него не останавливаем.
+    final idle = {
+      for (final m in menu.values)
+        if (m.bareLink && (stock[m.inventoryItemId]?.quantity ?? 0) <= 0) m.id,
+    };
+    return stockShortages([for (final o in orderItems) if (!idle.contains(o.menuItemId)) o], menu, stock);
   }
 
   /// Блюда чека (с блюдами-вариантами комбо) и нужные им позиции склада.
@@ -1616,26 +1671,36 @@ class FirestoreService {
   Future<void> _deductInventoryForSale(List<OrderItem> orderItems, String employeeName) =>
       _applyDraws(orderItems, employeeName, sign: -1, type: 'writeoff', reason: 'Продажа');
 
-  /// Списание склада по чеку — записями для транзакции закрытия без связи
-  /// (см. closeSessionWithPayment): меню и остатки — из памяти устройства,
-  /// остаток — приращением (другие кассы могли продать то же самое), номера
-  /// строк журнала заданы заранее, чтобы повтор транзакции их не удвоил.
-  Future<List<void Function(Transaction tx)>> _offlineSaleWrites(
-      List<OrderItem> orderItems, String employeeName) async {
-    if (orderItems.isEmpty) return const [];
-    const cache = GetOptions(source: Source.cache);
+  /// Документы [ids] коллекции [col]: на своей базе — одним запросом.
+  /// missing — о чём устройство без связи не знает (это не «удалён»).
+  Future<({Map<String, DocumentSnapshot<Map<String, dynamic>>> docs, Set<String> missing})> _docsByIds(
+      String col, Set<String> ids, {bool cacheOnly = false}) async {
+    if (ids.isEmpty) return (docs: const <String, DocumentSnapshot<Map<String, dynamic>>>{}, missing: const <String>{});
+    final refs = [for (final id in ids) AppScope.col(col).doc(id)];
+    final db = _db;
+    if (db is LocalFirestore) return db.getAll(refs, cacheOnly: cacheOnly);
+    final docs = await Future.wait(refs.map((r) => r.get()));
+    return (docs: {for (final d in docs) d.id: d}, missing: const <String>{});
+  }
+
+  /// Движения склада по строкам чека — готовыми записями для транзакции или
+  /// пачки: остаток — приращением (другая касса могла продать то же самое),
+  /// строка журнала и раскладка по цехам. [sign] −1 — списать, +1 — вернуть.
+  /// null — меню или склад прочитать не удалось: считать не по чему.
+  Future<_StockWrites?> _stockWrites(
+    List<OrderItem> orderItems,
+    String employeeName, {
+    int sign = -1,
+    String type = 'writeoff',
+    String reason = 'Продажа',
+    bool cacheOnly = false,
+  }) async {
+    var whole = true;
     Future<Map<String, T>> read<T>(
         String col, Set<String> ids, T Function(DocumentSnapshot<Map<String, dynamic>>) make) async {
-      final out = <String, T>{};
-      for (final id in ids) {
-        try {
-          final d = await AppScope.col(col).doc(id).get(cache);
-          if (d.exists) out[id] = make(d);
-        } catch (_) {
-          // Нет в памяти устройства — эту позицию не списываем, как и раньше без связи.
-        }
-      }
-      return out;
+      final r = await _docsByIds(col, ids, cacheOnly: cacheOnly);
+      if (r.missing.isNotEmpty) whole = false;
+      return {for (final d in r.docs.values) if (d.exists) d.id: make(d)};
     }
 
     final menu = await read(
@@ -1643,10 +1708,11 @@ class FirestoreService {
     final combo = comboDishIds(orderItems, menu).difference(menu.keys.toSet());
     if (combo.isNotEmpty) menu.addAll(await read('menuItems', combo, MenuItem.fromDoc));
     var stock = await read('inventoryItems', stockIdsFor(menu.values), InventoryItem.fromDoc);
-    if (kSaasMode) stock = await withNestedStock(stock, (ids) => read('inventoryItems', ids, InventoryItem.fromDoc));
+    stock = await withNestedStock(stock, (ids) => read('inventoryItems', ids, InventoryItem.fromDoc));
+    if (!whole) return null;
     final now = DateTime.now();
-    // Мульти-склад (SaaS): сколько убрать из цехов — по памяти устройства.
-    final zones = kSaasMode && anyZones(stock.values)
+    // Мульти-склад: сколько убрать из цехов, куда продукт переместили.
+    final zones = sign < 0 && anyZones(stock.values)
         ? zoneDraws(
             orderItems,
             menu,
@@ -1654,35 +1720,74 @@ class FirestoreService {
             _kindOfWith(await read('menuCategories',
                 menu.values.map((m) => m.categoryId).where((id) => id.isNotEmpty).toSet(), MenuCategory.fromDoc)))
         : const <String, Map<String, double>>{};
-    return [
-      for (final d in saleDraws(orderItems, menu, stock).values)
-        () {
-          final inv = stock[d.inventoryItemId]!;
-          final itemRef = AppScope.col('inventoryItems').doc(inv.id);
-          final moveRef = AppScope.col('inventoryMovements').doc();
-          final move = InventoryMovement(
-            id: moveRef.id,
-            itemId: inv.id,
-            itemName: inv.name,
-            unit: inv.unit,
-            type: 'writeoff',
-            delta: -d.qty,
-            resultingQty: inv.quantity - d.qty,
-            reason: 'Продажа: ${d.sourceText}',
-            employeeName: employeeName,
-            createdAt: now,
-          ).toMap();
-          final fromZones = zoneDecrements(zones[inv.id] ?? const {});
-          return (Transaction tx) {
-            tx.update(itemRef, {
-              'quantity': FieldValue.increment(-d.qty),
-              'updatedAt': Timestamp.fromDate(now),
-              for (final z in fromZones.entries) z.key: FieldValue.increment(z.value),
-            });
-            tx.set(moveRef, move);
-          };
-        }(),
-    ];
+    final writes = <_StockWrite>[];
+    final levels = <String, (double, InventoryUnit)>{};
+    for (final d in saleDraws(orderItems, menu, stock).values) {
+      final inv = stock[d.inventoryItemId]!;
+      final delta = sign * d.qty;
+      final after = tidy(inv.quantity + delta);
+      final moveRef = AppScope.col('inventoryMovements').doc();
+      writes
+        ..add((AppScope.col('inventoryItems').doc(inv.id), {
+          'quantity': FieldValue.increment(delta),
+          'updatedAt': Timestamp.fromDate(now),
+          for (final z in zoneDecrements(zones[inv.id] ?? const {}).entries) z.key: FieldValue.increment(z.value),
+        }, false))
+        ..add((moveRef, InventoryMovement(
+          id: moveRef.id,
+          itemId: inv.id,
+          itemName: inv.name,
+          unit: inv.unit,
+          type: type,
+          delta: delta,
+          resultingQty: after,
+          reason: '$reason: ${d.sourceText}',
+          employeeName: employeeName,
+          createdAt: now,
+        ).toMap(), true));
+      levels[inv.id] = (after, inv.unit);
+    }
+    return _StockWrites(writes, levels);
+  }
+
+  /// Списать склад по закрытому чеку, у которого он ещё не списан
+  /// (stockDone: false). Отметка меняется в той же записи: две кассы и повтор
+  /// после сбоя не спишут дважды.
+  Future<bool> _finishSaleStock(String sessionId, {String employeeName = '', String reason = 'Продажа'}) async {
+    final ref = AppScope.col('sessions').doc(sessionId);
+    final snap = await ref.get();
+    final data = snap.data();
+    if (data == null || data['stockDone'] != false || data['status'] != 'closed' || data['training'] == true) return false;
+    final s = SessionModel.fromDoc(snap);
+    final stock = await _stockWrites(s.orderItems, employeeName.isEmpty ? s.employeeName : employeeName, reason: reason);
+    if (stock == null) return false;
+    final done = await _db.runTransaction<bool>((tx) async {
+      if ((await tx.get(ref)).data()?['stockDone'] != false) return false;
+      tx.update(ref, {'stockDone': true});
+      stock.inTx(tx);
+      return true;
+    });
+    if (done && stock.levels.isNotEmpty) await syncStopLists(stock.levels).catchError((Object _) {});
+    return done;
+  }
+
+  /// Чеки, по которым деньги приняты, а склад списать не успели: касса
+  /// выключилась, без связи не было меню, продукт удалили. Делает дежурное
+  /// устройство ([BackgroundJobsService]). Возвращает, сколько списано.
+  Future<int> finishPendingStock({int limit = 20}) async {
+    final snap = await AppScope.col('sessions').where('stockDone', isEqualTo: false).limit(limit).get();
+    var n = 0;
+    for (final d in snap.docs) {
+      final at = asDate(d.data()['closedAt']);
+      // Только что закрытый чек касса сейчас списывает сама.
+      if (at == null || DateTime.now().difference(at) < const Duration(minutes: 1)) continue;
+      try {
+        if (await _finishSaleStock(d.id)) n++;
+      } catch (e) {
+        debugPrint('finishPendingStock: ${d.id}: $e');
+      }
+    }
+    return n;
   }
 
   /// Движения склада по строкам чека: [sign] −1 — списать, +1 — вернуть.
@@ -1695,6 +1800,23 @@ class FirestoreService {
     required String reason,
   }) async {
     if (orderItems.isEmpty) return 0;
+    if (kSaasMode) {
+      // Одной пачкой приращений: работает и без связи, две кассы не затирают
+      // остатки друг друга, запись не теряется посередине.
+      try {
+        final w = await _stockWrites(orderItems, employeeName, sign: sign, type: type, reason: reason);
+        if (w != null) {
+          if (w.writes.isEmpty) return 0;
+          final batch = _db.batch();
+          w.inBatch(batch);
+          await settled(batch.commit(), wait: const Duration(seconds: 15));
+          unawaited(syncStopLists(w.levels).catchError((Object _) {}));
+          return w.levels.length;
+        }
+      } catch (e) {
+        debugPrint('_applyDraws: пачкой не вышло, по одному продукту: $e');
+      }
+    }
     final Map<String, MenuItem> menu;
     final Map<String, InventoryItem> stock;
     try {
@@ -1704,20 +1826,6 @@ class FirestoreService {
     }
     final draws = saleDraws(orderItems, menu, stock).values.toList();
     if (draws.isEmpty) return 0;
-    // Все продукты чека — одной транзакцией: кассир не ждёт по запросу на
-    // каждый продукт. Не вышло (продукт удалили и т. п.) — по одному, как раньше.
-    if (kSaasMode) {
-      try {
-        await adjustInventoryMany([
-          for (final d in draws)
-            (item: stock[d.inventoryItemId]!, delta: sign * d.qty, reason: '$reason: ${d.sourceText}'),
-        ], type: type, employeeName: employeeName);
-        if (sign < 0 && type == 'writeoff') await _takeFromWorkshops(orderItems, menu, stock);
-        return draws.length;
-      } on FirebaseException catch (e) {
-        if (e.code == 'unavailable') return 0;
-      } catch (_) {}
-    }
     var n = 0;
     for (final draw in draws) {
       final inv = stock[draw.inventoryItemId]!;
@@ -1783,8 +1891,28 @@ class FirestoreService {
     final snap = await ref.get();
     final data = snap.data();
     if (data == null || data['refunded'] != true || data['refundRestocked'] == true) return 0;
-    await ref.update({'refundRestocked': true});
+    if (kSaasMode && (data['training'] == true || data['stockDone'] == false)) {
+      // Со склада по этому чеку ничего не ушло — возвращать нечего.
+      await ref.update({'refundRestocked': true, 'stockDone': true});
+      return 0;
+    }
     final s = SessionModel.fromDoc(snap);
+    if (kSaasMode) {
+      // Отметка и возврат продуктов — одной записью: повтор второй раз не вернёт.
+      final w = await _stockWrites(s.orderItems, employeeName, sign: 1, type: 'refund', reason: reason);
+      if (w != null) {
+        final done = await _db.runTransaction<bool>((tx) async {
+          final now = (await tx.get(ref)).data();
+          if (now?['refunded'] != true || now?['refundRestocked'] == true) return false;
+          tx.update(ref, {'refundRestocked': true});
+          w.inTx(tx);
+          return true;
+        });
+        if (done) unawaited(syncStopLists(w.levels).catchError((Object _) {}));
+        return done ? w.levels.length : 0;
+      }
+    }
+    await ref.update({'refundRestocked': true});
     return _applyDraws(s.orderItems, employeeName, sign: 1, type: 'refund', reason: reason);
   }
 
@@ -2105,6 +2233,9 @@ class FirestoreService {
         'refundCashOpId': null,
         'refundLoyalty': FieldValue.delete(),
         'refundRestocked': FieldValue.delete(),
+        // Продукты вернулись на склад вместе с возвратом — списать их снова
+        // (сейчас или, если касса выключится, — [finishPendingStock]).
+        if (kSaasMode && restocked && data['training'] != true) 'stockDone': false,
       });
       if (opId.isNotEmpty) {
         tx.update(AppScope.col('cashOps').doc(opId), {
@@ -2130,7 +2261,9 @@ class FirestoreService {
       }
     });
     // Возврат отменили, а продукты по нему вернули на склад — снова списываем.
-    if (restocked) {
+    if (restocked && kSaasMode) {
+      await _finishSaleStock(sessionId, employeeName: employeeName, reason: 'Отмена возврата');
+    } else if (restocked) {
       final s = SessionModel.fromDoc(await ref.get());
       await _applyDraws(s.orderItems, employeeName, sign: -1, type: 'writeoff', reason: 'Отмена возврата');
     }
@@ -3035,6 +3168,7 @@ class FirestoreService {
       ...item.toMap(),
       ..._clearedMenuFields(item.toMap(), MenuItem.optionalFields),
       'autoStoppedBy': FieldValue.delete(),
+      'autoStopped': FieldValue.delete(),
     });
   }
 
@@ -3057,7 +3191,10 @@ class FirestoreService {
     };
     if (patch.isEmpty) return false;
     // Вкл/выкл продажи руками — решение за админом: отметку автостопа снимаем.
-    if (patch.containsKey('available')) patch['autoStoppedBy'] = FieldValue.delete();
+    if (patch.containsKey('available')) {
+      patch['autoStoppedBy'] = FieldValue.delete();
+      patch['autoStopped'] = FieldValue.delete();
+    }
     await settled(AppScope.col('menuItems').doc(now.id).update(patch));
     const stockKeys = {'components', 'recipePortions', 'inventoryItemId', 'weight', 'weightUnit', 'byWeight'};
     if (kSaasMode && patch.keys.any(stockKeys.contains)) unawaited(_refreshAutoStop(now.id));
@@ -3087,7 +3224,12 @@ class FirestoreService {
   /// Продаётся позиция или в стоп-листе — одним полем.
   Future<void> setMenuItemAvailable(String id, bool available) => AppScope.col('menuItems')
       .doc(id)
-      .update({'available': available, 'autoStoppedBy': FieldValue.delete()});
+      .update({
+        'available': available,
+        'autoStoppedBy': FieldValue.delete(),
+        // Отметка прежних версий: с ней блюдо, снятое руками, вернулось бы само.
+        'autoStopped': FieldValue.delete(),
+      });
 
   /// Сохраняет фото конкретного блюда/позиции меню.
   Future<void> updateMenuItemImage(String id, String imageUrl) {
@@ -3398,7 +3540,7 @@ class FirestoreService {
           .map((doc) => doc.exists ? InventoryItem.fromDoc(doc) : null));
 
   Future<String> addInventoryItem(InventoryItem item) async {
-    final ref = await AppScope.col('inventoryItems').add(item.toMap());
+    final ref = await AppScope.col('inventoryItems').add(newStockItemMap(item));
     return ref.id;
   }
 
@@ -3449,17 +3591,27 @@ class FirestoreService {
       final currentUnit = InventoryUnitX.fromName(currentUnitName);
       if (currentUnit != item.unit) {
         final currentQty = (current.data()?['quantity'] as num?)?.toDouble() ?? 0;
-        map['quantity'] = currentUnit.convertTo(currentQty, item.unit);
+        map['quantity'] = tidy(currentUnit.convertTo(currentQty, item.unit));
         if (kSaasMode) {
           // Выход рецепта заготовки и остатки в цехах — в той же единице:
           // без пересчёта «выход 10 л» стал бы «10 мл».
           final output = (current.data()?['recipeOutput'] as num?)?.toDouble() ?? 0;
-          if (output > 0) map['recipeOutput'] = currentUnit.convertTo(output, item.unit);
+          if (output > 0) map['recipeOutput'] = tidy(currentUnit.convertTo(output, item.unit));
           final zones = current.data()?['zones'];
           if (zones is Map && zones.isNotEmpty) {
             map['zones'] = {
               for (final e in zones.entries)
-                if (e.value is num) '${e.key}': currentUnit.convertTo((e.value as num).toDouble(), item.unit),
+                if (e.value is num) '${e.key}': tidy(currentUnit.convertTo((e.value as num).toDouble(), item.unit)),
+            };
+          }
+          // «Пачка — 500 г»: в килограммах это 0,5, а не 500. Другой вид
+          // единицы — прежнее количество в упаковке ничего не значит.
+          final packs = current.data()?['codeQty'];
+          if (packs is Map && packs.isNotEmpty) {
+            map['codeQty'] = {
+              if (currentUnit.compatibleWith(item.unit))
+                for (final e in packs.entries)
+                  if (e.value is num) '${e.key}': tidy(currentUnit.convertTo((e.value as num).toDouble(), item.unit)),
             };
           }
         }
@@ -3620,6 +3772,21 @@ class FirestoreService {
     return more.docs.isEmpty ? null : InventoryItem.fromDoc(more.docs.first);
   }
 
+  /// Поставщики из последних приходов — подсказка в накладной.
+  Future<List<String>> recentSuppliers() async {
+    try {
+      final snap = await AppScope.col('inventoryMovements').orderBy('createdAt', descending: true).limit(400).get();
+      final out = <String>{};
+      for (final d in snap.docs) {
+        final s = d.data()['supplier'];
+        if (s is String && s.trim().isNotEmpty) out.add(s.trim());
+      }
+      return out.toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Запомнить за продуктом код упаковки (SaaS). [qty] — сколько продукта в
   /// ней, в единицах продукта; не указано — одна штука или объём из названия.
   /// [from] — продукт, за которым код числился по ошибке. Приращениями: две
@@ -3664,6 +3831,20 @@ class FirestoreService {
     final snap = await AppScope.col('menuItems').where('inventoryItemId', isEqualTo: inventoryItemId).limit(1).get();
     if (snap.docs.isEmpty) return null;
     return MenuItem.fromDoc(snap.docs.first);
+  }
+
+  /// Позиции меню, которые продают именно этот продукт: привязаны к нему
+  /// напрямую или весь их рецепт — он один. Блюда, где он лишь один из
+  /// продуктов (кола в коктейле), сюда не входят.
+  Future<List<MenuItem>> menuItemsForStock(String inventoryItemId) async {
+    final snap = await AppScope.col('menuItems').get();
+    final out = [
+      for (final d in snap.docs)
+        if (d.data()['archived'] != true) MenuItem.fromDoc(d),
+    ].where((m) => m.isComposite
+        ? m.components.every((c) => c.inventoryItemId == inventoryItemId)
+        : m.inventoryItemId == inventoryItemId);
+    return out.toList()..sort((a, b) => a.price.compareTo(b.price));
   }
 
   /// Меняет остаток и пишет строку в историю движений. Транзакция: два
@@ -3717,7 +3898,7 @@ class FirestoreService {
         data = cached.data();
         have = (data?['quantity'] as num?)?.toDouble() ?? 0;
       } catch (_) {}
-      after = have + delta;
+      after = tidy(have + delta);
       final batch = _db.batch()
         ..update(itemRef, {
           'quantity': FieldValue.increment(delta),
@@ -3779,7 +3960,7 @@ class FirestoreService {
     await _db.runTransaction((tx) async {
       final snap = await tx.get(itemRef);
       final current = (snap.data()?['quantity'] as num?)?.toDouble() ?? 0;
-      final result = current + delta;
+      final result = tidy(current + delta);
       after = result;
       tx.update(itemRef, {
         'quantity': result,
@@ -4019,7 +4200,7 @@ class FirestoreService {
         }
         batch
           ..update(itemRef, {'quantity': FieldValue.increment(m.delta), 'updatedAt': Timestamp.fromDate(now)})
-          ..set(moveRef, move(m, moveRef.id, have + m.delta).toMap());
+          ..set(moveRef, move(m, moveRef.id, tidy(have + m.delta)).toMap());
       }
       unawaited(batch.commit().catchError((Object _) {}));
     }
@@ -4061,7 +4242,7 @@ class FirestoreService {
         current[m.item.id] = (snap.data()?['quantity'] as num?)?.toDouble() ?? 0;
       }
       for (final m in moves) {
-        final after = current[m.item.id]! + m.delta;
+        final after = tidy(current[m.item.id]! + m.delta);
         current[m.item.id] = after;
         levels[m.item.id] = (after, m.item.unit);
         final moveRef = AppScope.col('inventoryMovements').doc();
@@ -4111,7 +4292,7 @@ class FirestoreService {
       final all = rest!;
       final share = minSaleShare(item);
       final needs = <String, double>{};
-      for (final c in item.perPortion) {
+      for (final c in item.linesFor(all)) {
         final it = all[c.inventoryItemId];
         if (it == null) continue;
         final qty = c.weightUnit.convertTo(c.weight, it.unit) * share;
@@ -4149,13 +4330,20 @@ class FirestoreService {
               (needs[c.inventoryItemId] ?? 0) + c.weightUnit.convertTo(c.weight, unit) * share;
         }
       }
+      if (item.bareLink) {
+        // Штучный товар без количества. Остаток уже в минусе — прихода по
+        // нему не было, снимать блюдо с продажи не из-за чего.
+        final now = levels[item.inventoryItemId];
+        if (now != null && now.$2 == InventoryUnit.pcs && now.$1 >= 0) needs[item.inventoryItemId] = 1;
+      }
       String? short;
       var uses = false;
       for (final e in levels.entries) {
         final need = needs[e.key];
         if (need == null) continue;
         uses = true;
-        if (e.value.$1 < need) {
+        // Запас на двоичный хвост: из 0,3 л вычли две порции по 0,1 — на третью хватает.
+        if (e.value.$1 < need - 1e-6) {
           short = e.key;
           break;
         }
@@ -4478,6 +4666,38 @@ class FirestoreService {
 }
 
 enum _CloseOutcome { closed, alreadyClosed, billChanged }
+
+/// Запись склада: документ, данные, создать (true) или изменить.
+typedef _StockWrite = (DocumentReference<Map<String, dynamic>>, Map<String, dynamic>, bool);
+
+/// Движения склада по чеку, готовые к записи, и остатки после них.
+class _StockWrites {
+  final List<_StockWrite> writes;
+  final Map<String, (double, InventoryUnit)> levels;
+  const _StockWrites(this.writes, this.levels);
+
+  // Продукт только что удалили — его запись сервер пропустит: чек от этого
+  // не должен остаться открытым, а остальные продукты — несписанными.
+  void inTx(Transaction tx) {
+    for (final (ref, data, create) in writes) {
+      if (create) {
+        tx.set(ref, data);
+      } else {
+        tx is LocalTransaction ? tx.updateIfExists(ref, data) : tx.update(ref, data);
+      }
+    }
+  }
+
+  void inBatch(WriteBatch batch) {
+    for (final (ref, data, create) in writes) {
+      if (create) {
+        batch.set(ref, data);
+      } else {
+        batch is LocalWriteBatch ? batch.updateIfExists(ref, data) : batch.update(ref, data);
+      }
+    }
+  }
+}
 
 /// Бросается при попытке открыть чек на столе, где уже открыто
 /// максимально допустимое (maxOpenSessions) число чеков.

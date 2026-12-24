@@ -34,7 +34,7 @@ class DiscountCardsScreen extends StatelessWidget {
                         title: Text('${c.guestName} · №${c.cardNumber}',
                             style: TextStyle(color: c.active ? null : AppColors.textMuted)),
                         subtitle: Text(
-                            'Скидка ${c.discountPercent.toStringAsFixed(0)}% ${c.notes}'
+                            'Скидка ${percentText(c.discountPercent)}% ${c.notes}'
                             '${c.active ? '' : ' · отключена'}'),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,

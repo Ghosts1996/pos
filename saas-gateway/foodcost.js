@@ -50,16 +50,19 @@ const gross = (c) => {
   return loss <= 0 ? num(c.weight) : num(c.weight) / (1 - loss / 100);
 };
 
-/** Строки списания на одну порцию: [{id, weight, unit}]. */
-function perPortion(m) {
+/** Строки списания на одну порцию: [{id, weight, unit}]. Продукт привязали, а
+ *  количество не вписали: штучный товар — одна штука (linesFor в кассе). */
+function perPortion(m, stock) {
   const comps = Array.isArray(m.components) ? m.components : [];
   if (comps.length) {
     const n = Math.max(1, Math.round(num(m.recipePortions) || 1));
     return comps.filter((c) => c && c.inventoryItemId && num(c.weight) > 0)
       .map((c) => ({ id: String(c.inventoryItemId), weight: gross(c) / n, unit: unitOf(c.weightUnit) }));
   }
-  if (m.inventoryItemId && num(m.weight) > 0) return [{ id: String(m.inventoryItemId), weight: num(m.weight), unit: unitOf(m.weightUnit) }];
-  return [];
+  if (!m.inventoryItemId) return [];
+  const id = String(m.inventoryItemId);
+  if (num(m.weight) > 0) return [{ id, weight: num(m.weight), unit: unitOf(m.weightUnit) }];
+  return stock && stock[id] && unitOf(stock[id].unit) === "pcs" ? [{ id, weight: 1, unit: "pcs" }] : [];
 }
 
 const MAX_DEPTH = 8;
@@ -90,7 +93,7 @@ function expand(id, amount, unit, stock, depth = 0, path = new Set()) {
 
 /** Себестоимость порции, ₽, и вклад каждого продукта. null — не всё посчитать (нет цены). */
 function portionCost(m, stock) {
-  const lines = perPortion(m);
+  const lines = perPortion(m, stock);
   if (!lines.length) return null;
   let sum = 0;
   const parts = {};
@@ -112,7 +115,7 @@ function portionCost(m, stock) {
  *  «под заказ» раскрыты до продуктов; cost null — у продукта нет цены закупки. */
 function portionLines(m, stock) {
   const by = new Map();
-  for (const l of perPortion(m)) {
+  for (const l of perPortion(m, stock)) {
     for (const f of expand(l.id, l.weight, l.unit, stock) || [{ id: l.id, amount: l.weight, unit: l.unit }]) {
       const inv = stock[f.id];
       const unit = unitOf(inv ? inv.unit : f.unit);
@@ -397,7 +400,7 @@ function createFoodcost(deps) {
     const cfg = await settingsOf(tid);
     const { menu, stock } = await load(tid);
     const costs = menuCosts(menu, stock).map(({ parts, ...d }, i) => { void parts; return i < 60 ? { ...d, lines: portionLines(menu[d.id], stock).slice(0, 40) } : d; });
-    const withRecipe = Object.values(menu).filter((m) => perPortion(m).length).length;
+    const withRecipe = Object.values(menu).filter((m) => perPortion(m, stock).length).length;
     // Продукты без цены закупки, из-за которых блюда не посчитать.
     const noPrice = new Map();
     for (const m of Object.values(menu)) {

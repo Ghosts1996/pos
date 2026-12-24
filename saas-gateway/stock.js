@@ -102,7 +102,7 @@ function needsOf(m, stock) {
     }
     needs[id] = (needs[id] || 0) + convert(amount, unit, unitOf(it.unit));
   };
-  for (const l of perPortion(m)) add(l.id, l.weight, l.unit, 0, new Set());
+  for (const l of perPortion(m, stock)) add(l.id, l.weight, l.unit, 0, new Set());
   return needs;
 }
 
@@ -128,7 +128,10 @@ function stopChanges(menu, stock, ids) {
     const needs = minNeedsOf(m, stock);
     const keys = Object.keys(needs);
     if (!keys.some((k) => touched.has(k))) continue;
-    const lacks = (k) => num(stock[k].quantity) < needs[k] - EPS;
+    // Товар привязан без количества, а остаток в минусе — прихода по нему не
+    // было: из-за такого блюдо не снимаем.
+    const bare = !(num(m.weight) > 0) && !(Array.isArray(m.components) && m.components.length);
+    const lacks = (k) => num(stock[k].quantity) < needs[k] - EPS && !(bare && num(stock[k].quantity) < 0);
     const short = keys.find((k) => touched.has(k) && lacks(k)) || null;
     const by = String(m.autoStoppedBy || "");
     const ours = !!by && (touched.has(by) || expandsOnSale(stock[by]));
@@ -150,7 +153,7 @@ function usageOf(itemId, menu, stock) {
     if (m.archived === true) continue;
     const inOptions = (Array.isArray(m.modifierGroups) ? m.modifierGroups : [])
       .some((g) => g && Array.isArray(g.options) && g.options.some((o) => o && o.inventoryItemId === itemId));
-    if (!inOptions && !perPortion(m).some((l) => l.id === itemId)) continue;
+    if (!inOptions && !perPortion(m, stock).some((l) => l.id === itemId)) continue;
     const pc = portionCost(m, stock);
     const price = num(m.price);
     dishes.push({ id, name: String(m.name || ""), price, cost: pc ? r2(pc.cost) : null, pct: pc && price > 0 ? Math.round((pc.cost / price) * 1000) / 10 : null });
@@ -366,6 +369,12 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
         if (num(item.recipeOutput) > 0) patch.recipeOutput = r6(convert(num(item.recipeOutput), from, unit));
         if (item.zones && typeof item.zones === "object") {
           patch.zones = Object.fromEntries(Object.entries(item.zones).map(([k, v]) => [k, r6(convert(num(v), from, unit))]));
+        }
+        // «Пачка — 500 г»: в килограммах это 0,5, а не 500. Другой вид единицы —
+        // прежнее количество в упаковке ничего не значит.
+        if (item.codeQty && typeof item.codeQty === "object") {
+          patch.codeQty = familyOf(unit) !== familyOf(from) ? {}
+            : Object.fromEntries(Object.entries(item.codeQty).map(([k, v]) => [k, r6(convert(num(v), from, unit))]));
         }
       }
       if (Object.keys(patch).length) tx.update(ref, { ...patch, updatedAt: ts() });

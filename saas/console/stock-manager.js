@@ -8,7 +8,7 @@
 // confirm, toast), поэтому его проверяет e2e-stock-cabinet.js отдельно.
 
 import {
-  UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, convert, plural, newOp, searchWords, searchHay,
+  UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, shortNum, convert, plural, newOp, searchWords, searchHay,
   ICON, field, stopText, keepLock, mountSheet,
 } from './stock-ui.js';
 
@@ -324,7 +324,7 @@ export function createStockManager(deps) {
         <div class="stk-reasons">${REASONS.map((r) => `<button type="button" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>
         <p class="small muted" style="margin:8px 0 0">Продажи списываются сами — здесь только то, что ушло мимо кассы.</p>`,
       count: (it) => `<h3>Исправить остаток</h3><div class="stk-grid">
-        ${field('Сколько на самом деле', `<div class="stk-in"><input name="qty" type="text" inputmode="decimal" autocomplete="off" value="${fieldNum(it.quantity)}"><i>${UNIT[it.unit]}</i></div>`)}
+        ${field('Сколько на самом деле', `<div class="stk-in"><input name="qty" type="text" inputmode="decimal" autocomplete="off" value="${shortNum(it.quantity)}"><i>${UNIT[it.unit]}</i></div>`)}
         ${field('Причина', '<input name="reason" type="text" maxlength="300" autocomplete="off" placeholder="необязательно">')}</div>`,
       price: (it) => {
         const r = lastReceipt();
@@ -366,7 +366,7 @@ export function createStockManager(deps) {
         const left = num(it.quantity) - less;
         text = `Останется <b class="${left < -1e-6 ? 'bad' : ''}">${fmt(left)} ${u}</b>${num(it.costPrice) > 0 ? `, спишется на ${rub(inPrice(less, it.unit) * num(it.costPrice))}` : ''}`;
       } else if (st.form === 'count' && n !== null && n >= 0) {
-        const d = n - num(it.quantity);
+        const d = val('qty') === shortNum(it.quantity) ? 0 : n - num(it.quantity);
         text = Math.abs(d) < 1e-6 ? 'Сходится с учётом' : `${d > 0 ? 'Излишек' : 'Недостача'} <b class="${d < 0 ? 'bad' : ''}">${fmt(Math.abs(d))} ${u}</b>${num(it.costPrice) > 0 ? ` на ${rub(inPrice(Math.abs(d), it.unit) * num(it.costPrice))}` : ''}`;
       } else if (st.form === 'price' && st.data && st.data.dishCount) {
         text = `Используется в ${st.data.dishCount} ${plural(st.data.dishCount, 'блюде', 'блюдах', 'блюдах')}`;
@@ -397,7 +397,7 @@ export function createStockManager(deps) {
       } else if (st.form === 'count') {
         const n = need('qty', true);
         if (n === null) return fail('Остаток — число от нуля');
-        body = { action: 'count', single: true, reason: val('reason'), lines: [{ itemId: id, qty: n, was: num(it.quantity) }] };
+        body = { action: 'count', single: true, reason: val('reason'), lines: [{ itemId: id, qty: val('qty') === shortNum(it.quantity) ? Math.max(0, num(it.quantity)) : n, was: num(it.quantity) }] };
       } else if (st.form === 'price') {
         const n = need('price', true);
         if (n === null) return fail('Цена — число от нуля');

@@ -256,6 +256,7 @@ Future<List<FiscalReceiptItem>> deliveryFiscalItems(SessionModel s) async {
 List<FiscalReceiptItem> buildDeliveryFiscalItems(SessionModel s, MenuItem? Function(String id) menuOf) {
   final discountK = 1 - s.discountPercent / 100;
   final items = <FiscalReceiptItem>[];
+  final free = <bool>[];
   for (final line in s.orderItems) {
     if (line.qty <= 0) continue;
     final m = menuOf(line.menuItemId);
@@ -264,12 +265,13 @@ List<FiscalReceiptItem> buildDeliveryFiscalItems(SessionModel s, MenuItem? Funct
     final subject = line.menuItemId == kDeliveryFeeItemId
         ? FiscalPaymentObject.service
         : FiscalPaymentObjectX.fromId(m?.fiscalSubject);
-    final price = PromoPolicy.restricted(line) || line.menuItemId == kDeliveryFeeItemId
-        ? line.price
-        : double.parse((line.price * discountK).toStringAsFixed(2));
+    final full = PromoPolicy.restricted(line) || line.menuItemId == kDeliveryFeeItemId;
+    final price = full ? line.price : double.parse((line.price * discountK).toStringAsFixed(2));
+    free.add(!full);
     items.add(FiscalReceiptItem(name: fiscalNameOf(line, m), price: price, quantity: line.qty.toDouble(), vat: vat, paymentObject: subject));
   }
-  return items;
+  // Копейки от процентной скидки — чтобы чек сошёлся с тем, что заплатил гость.
+  return alignToTotal(items, free, s.totalWithDiscount).items;
 }
 
 /// Чек доставки уже пробит автоматически — экран оплаты свой не пробивает.

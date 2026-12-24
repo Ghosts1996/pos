@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/build_info.dart';
-import 'package:hookah_pos/screens/admin/stock_scan.dart';
+import 'package:hookah_pos/utils/scan_code.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/services/hid_keys.dart';
 import 'package:hookah_pos/services/scanner_service.dart';
@@ -40,8 +40,8 @@ void main() {
 
   test('код для склада: маркировка → GTIN, русская раскладка → латиница', () {
     if (!kSaasMode) return;
-    expect(stockCodeOf('010460043952693621ABC9312345678\u001D93dGVz'), '04600439526936');
-    expect(stockCodeOf(' 4600439526936 '), '4600439526936');
+    expect(ScanCode.parse('010460043952693621ABC9312345678\u001D93dGVz').key, '04600439526936');
+    expect(ScanCode.parse(' 4600439526936 ').key, '04600439526936', reason: 'тот же товар, что и в маркировке');
     expect(latinFromRuLayout('ФИС'), 'ABC');
   });
 }

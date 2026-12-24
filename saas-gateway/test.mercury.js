@@ -39,7 +39,7 @@ const vsdXml = (uuid, product, volume) => `<ns3:vetDocument xmlns:ns3="${M.NS.vd
     <ns3:transportStorageType>CHILLED</ns3:transportStorageType>
     <ns3:batch>
       <ns3:productType>1</ns3:productType><ns3:product><ns2:guid>p-guid</ns2:guid></ns3:product><ns3:subProduct><ns2:guid>sp-guid</ns2:guid></ns3:subProduct>
-      <ns3:productItem><ns2:guid>pi-guid</ns2:guid><ns4:name>${product}</ns4:name></ns3:productItem>
+      <ns3:productItem><ns2:guid>pi-guid</ns2:guid><ns4:globalID>4607001234567</ns4:globalID><ns4:name>${product}</ns4:name></ns3:productItem>
       <ns3:volume>${volume}</ns3:volume><ns3:unit><ns2:guid>kg-guid</ns2:guid><ns4:name>кг</ns4:name></ns3:unit>
       <ns3:dateOfProduction><ns3:firstDate><ns2:year>2026</ns2:year><ns2:month>11</ns2:month><ns2:day>18</ns2:day></ns3:firstDate></ns3:dateOfProduction>
       <ns3:expiryDate><ns3:firstDate><ns2:year>2026</ns2:year><ns2:month>11</ns2:month><ns2:day>28</ns2:day></ns3:firstDate></ns3:expiryDate>
@@ -159,6 +159,39 @@ test("гашение: всё из ВСД, порядок полей и прос�
   assert.equal(st.accepted[0].uuid, U1);
 });
 
+test("ВСД для прихода на кассе: тонны в кг, тысячи штук в штуки, штрихкод, погашенный", () => {
+  const one = (xml) => M.vetDocForStock(M.parseXml(xml));
+  const a = one(vsdXml(U1, "Говядина вырезка", "12.5"));
+  assert.deepEqual(a, { uuid: U1, product: "Говядина вырезка", volume: 12.5, unit: "кг", supplier: "ООО «Мясной двор»", expires: "28.11.2026", gtin: "4607001234567", closed: false });
+  const t = one(vsdXml(U1, "Говядина", "0.0125").replace(">кг<", ">т<"));
+  assert.deepEqual([t.volume, t.unit], [12.5, "кг"]);
+  const n = one(vsdXml(U1, "Яйцо С1", "0.36").replace(">кг<", ">тыс. шт.<"));
+  assert.deepEqual([n.volume, n.unit], [360, "шт"]);
+  assert.equal(one(vsdXml(U1, "Говядина", "1").replace(">CONFIRMED<", ">UTILIZED<")).closed, true);
+});
+
+test("касса читает сертификат по QR, а гасит, только если владелец разрешил", async () => {
+  const roles = { boss: "owner", kassa: "employee" };
+  let out;
+  const api = M.createMercury({
+    db: () => store, admin, verifyAuth: async (r) => ({ uid: r.uid }), parseJsonBody: async (r) => r.body, HttpError,
+    sendJson: (_, code, j) => { out = j; },
+    requireTenantRole: async (t, uid, list) => { if (!list.includes(roles[uid])) throw new HttpError(403, "нет прав"); },
+    encrypt, decrypt, secretKey, ownerAlert: async () => {}, endpoints: lib.endpointsForTest, pollMs: 5, pollTries: 5,
+  });
+  const go = async (uid, body) => { await api.handle({ uid, body: { tenantId: "m1", ...body } }, {}); return out; };
+  const d = await go("kassa", { action: "doc", uuid: U1.toUpperCase() });
+  assert.equal(d.doc.uuid, U1);
+  assert.equal(d.canAccept, false);
+  assert.equal((await go("boss", { action: "doc", uuid: U1 })).canAccept, true);
+  await assert.rejects(() => go("kassa", { action: "accept", uuids: [U1] }), /нет прав/);
+  await assert.rejects(() => go("kassa", { action: "list" }), /нет прав/);
+  await doc("mercury/m1").set({ kassaAccept: true }, { merge: true });
+  assert.equal((await go("kassa", { action: "doc", uuid: U1 })).canAccept, true);
+  assert.equal((await go("kassa", { action: "accept", uuids: [U1] })).done.length, 1);
+  await assert.rejects(() => go("kassa", { action: "settings", settings: {} }), /нет прав/);
+});
+
 test("отказ «Меркурия» — с кодом и текстом; неверный пароль — понятно", async () => {
   const r = await lib.accept("m1", await lib.config("m1"), [UBAD], "u1");
   assert.equal(r.done.length, 0);
@@ -225,6 +258,7 @@ test("/mercury: настройки шифруются, наружу не отд�
     requireTenantRole: async () => {}, encrypt, decrypt, secretKey, ownerAlert: async (tid, text) => alerts.push({ tid, text }),
     endpoints: { prod: url, test: url }, pollMs: 5, pollTries: 5,
   });
+  lib.endpointsForTest = { prod: url, test: url };
   await doc("mercury/m1").set({ loginEnc: encrypt(secretKey(), "apiuser"), passwordEnc: encrypt(secretKey(), "apipass"), apiKeyEnc: encrypt(secretKey(), "KEY-1"),
     issuerId: ISSUER, enterpriseGuid: ENT, userLogin: "merc_user", env: "prod", alerts: true });
   await new Promise((r) => setTimeout(r, 300));

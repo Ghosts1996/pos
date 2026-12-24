@@ -24,6 +24,8 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const r3 = (n) => Math.round(n * 1000) / 1000;
+// Количество: 0,4 г — это 0,0004 кг, до третьего знака оно пропало бы.
+const r6 = (n) => Math.round(n * 1e6) / 1e6;
 const r2 = (n) => Math.round(n * 100) / 100;
 const key = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
 
@@ -213,7 +215,7 @@ function createChainOps(deps) {
     const out = [];
     for (const l of lines) {
       const s = src.get(l.itemId);
-      const qty = r3(l.qty);
+      const qty = r6(l.qty);
       const cost = num(s.costPrice);
       const name = String(s.name || "");
       const srcU = unitOf(s.unit);
@@ -224,14 +226,15 @@ function createChainOps(deps) {
       if (!d) {
         const id = tenant(to).collection("inventoryItems").doc().id;
         const copy = { ...s, quantity: 0, updatedAt: ts() };
-        delete copy.recipe; delete copy.recipeOutput; delete copy.lastCountAt;
+        // Раскладка по цехам и «под заказ» — у каждой точки свои.
+        for (const k of ["recipe", "recipeOutput", "madeToOrder", "zones", "lastCountAt"]) delete copy[k];
         ops.push((b) => b.set(tenant(to).collection("inventoryItems").doc(id), copy));
         d = { id, data: copy, created: true };
         dstByName.set(key(name), d);
       }
       const dstU = unitOf(d.data.unit);
       // У получателя — в его единицах (2 кг → 2000 г).
-      const dstQty = r3(convertQty(qty, srcU, dstU));
+      const dstQty = r6(convertQty(qty, srcU, dstU));
       const dq = num(d.data.quantity);
       const dc = num(d.data.costPrice);
       // Средняя цена у получателя за кг/л/шт: прежний остаток по своей цене +
@@ -244,7 +247,7 @@ function createChainOps(deps) {
       ops.push((b) => b.update(tenant(from).collection("inventoryItems").doc(l.itemId), { quantity: inc(-qty), updatedAt: ts() }));
       const move = out.length ? tenant(from).collection("inventoryMovements").doc() : first;
       ops.push((b) => b.set(move, {
-        ...base, unit: srcU, itemId: l.itemId, delta: -qty, resultingQty: r3(num(s.quantity) - qty),
+        ...base, unit: srcU, itemId: l.itemId, delta: -qty, resultingQty: r6(num(s.quantity) - qty),
         reason: `Перемещение в «${dstName}»${note ? `: ${note}` : ""}`, transferTo: to,
         ...(cost > 0 ? { unitCost: cost } : {}),
       }));
@@ -252,7 +255,7 @@ function createChainOps(deps) {
         quantity: inc(dstQty), ...(newCost > 0 ? { costPrice: newCost } : {}), updatedAt: ts(),
       }, { merge: true }));
       ops.push((b) => b.set(tenant(to).collection("inventoryMovements").doc(), {
-        ...base, unit: dstU, itemId: d.id, delta: dstQty, resultingQty: r3(dq + dstQty),
+        ...base, unit: dstU, itemId: d.id, delta: dstQty, resultingQty: r6(dq + dstQty),
         reason: `Перемещение из «${srcName}»${note ? `: ${note}` : ""}`, transferFrom: from, supplier: `Точка сети «${srcName}»`,
         ...(cost > 0 ? { unitCost: cost } : {}),
       }));

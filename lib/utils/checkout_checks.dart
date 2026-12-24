@@ -2,6 +2,7 @@ import '../models/inventory_models.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
 import 'recipe_math.dart';
+import 'parse.dart';
 
 /// Чего не хватает на складе, чтобы списать проданное по чеку.
 class StockShortage {
@@ -84,7 +85,7 @@ String describeBillChange({
   if (added.isNotEmpty) parts.add('добавили ${added.join(', ')}');
   if (removed.isNotEmpty) parts.add('убрали ${removed.join(', ')}');
   if ((seenDiscount - actualDiscount).abs() > 0.001) {
-    parts.add('скидка теперь ${actualDiscount.toStringAsFixed(actualDiscount == actualDiscount.roundToDouble() ? 0 : 1)}%');
+    parts.add('скидка теперь ${percentText(actualDiscount)}%');
   }
   final what = parts.isEmpty ? 'изменились позиции' : parts.join('; ');
   return 'Чек изменился, пока была открыта оплата: $what. '

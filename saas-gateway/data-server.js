@@ -252,8 +252,10 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
 
   /**
    * Пачка записей атомарно. writes: [{ op: "set"|"update"|"delete", path,
-   * data, merge, exists (предусловие), ver (предусловие транзакции) }];
+   * data, merge, exists (предусловие), ver (предусловие транзакции), opt }];
    * op "check" — только сверка ver прочитанного в транзакции документа.
+   * opt у "update" — документа уже нет: пропустить эту запись, а не всю
+   * пачку (чек закрывается, даже если продукт только что удалили со склада).
    */
   /** Пачка с ключом уже применялась (повтор после потерянного ответа) — где
    *  лежит её ответ. Коллекция служебная: правилами она закрыта для всех. */
@@ -284,7 +286,8 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
       }
       // Транзакция: прочитанный, но не изменённый документ — только сверка версии.
       if (w.op === "check") continue;
-      if (w.exists === true && before === undefined) throw new DataError("not-found", `Нет документа ${p}`, 404);
+      const opt = w.opt === true && w.op === "update";
+      if (w.exists === true && before === undefined && !opt) throw new DataError("not-found", `Нет документа ${p}`, 404);
       if (w.exists === false && before !== undefined) throw new DataError("already-exists", `Документ уже есть: ${p}`, 409);
       let after;
       let method;
@@ -303,8 +306,8 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
           // Как Firestore: сначала правила (не выдаём, есть ли документ), потом «нет документа».
           after = resolveServerTs(store.computeNext({}, data, { update: true }), t, admin);
           method = "update";
-          plan.push({ w, p, before, after, method, data, missing: true });
-          overlay.set(p, after);
+          plan.push({ w, p, before, after, method, data, missing: true, opt });
+          if (!opt) overlay.set(p, after);
           continue;
         }
         after = resolveServerTs(store.computeNext(before, data, { merge: w.op === "set" && !!w.merge, update: w.op === "update" }), t, admin);
@@ -324,14 +327,15 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
       });
       if (!ok) throw denied(x.p);
     }
-    const missing = plan.find((x) => x.missing);
+    const missing = plan.find((x) => x.missing && !x.opt);
     if (missing) throw new DataError("not-found", `Нет документа для обновления: ${missing.p}`, 404);
     // Все разрешены — применяем подряд (синхронно: никто не вклинится).
     for (const x of plan) {
+      if (x.missing) continue;
       if (x.method === "delete") store.remove(x.p);
       else store.write(x.p, withoutCheckOnly(x.p, x.data), { merge: x.w.op === "set" && !!x.w.merge, update: x.w.op === "update" });
     }
-    const results = plan.map((x) => ({ path: x.p, ver: store.versionOf(x.p) }));
+    const results = plan.map((x) => ({ path: x.p, ver: store.versionOf(x.p), ...(x.missing ? { gone: true } : {}) }));
     // В том же синхронном шаге, что и сами записи: повтор их уже не применит.
     if (kp) store.write(kp, { results, at: t }, {});
     return results;

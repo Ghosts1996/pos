@@ -62,7 +62,7 @@ class KegCard extends StatelessWidget {
   final Employee employee;
   const KegCard({super.key, required this.keg, required this.employee});
 
-  String _l(double v) => '${v.toStringAsFixed(v == v.roundToDouble() ? 0 : 1).replaceAll('.', ',')} л';
+  String _l(double v) => '${v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',')} л';
 
   @override
   Widget build(BuildContext context) {

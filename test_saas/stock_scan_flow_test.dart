@@ -16,7 +16,7 @@ import 'package:hookah_pos/data/app_db.dart';
 import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/models/inventory_models.dart';
-import 'package:hookah_pos/screens/admin/stock_scan.dart';
+import 'package:hookah_pos/utils/scan_code.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 
@@ -52,11 +52,11 @@ void main() {
     final fs = FirestoreService();
     final tag = (DateTime.now().microsecondsSinceEpoch % 1000000).toString().padLeft(6, '0');
     final ean = '460043$tag'.padRight(13, '7');
-    final id = await fs.addInventoryItem(InventoryItem(id: '', name: 'Пиво $tag', unit: InventoryUnit.pcs, gtin: stockCodeOf(ean)));
-    final byEan = await fs.findInventoryItemByGtin(stockCodeOf(ean));
+    final id = await fs.addInventoryItem(InventoryItem(id: '', name: 'Пиво $tag', unit: InventoryUnit.pcs, gtin: ean));
+    final byEan = await fs.findInventoryItemByGtin(ScanCode.parse(ean).key);
     expect(byEan?.id, id);
     final marking = '010$ean' '21ABCDEFG1234567' '\u001D93AbCd';
-    final byMark = await fs.findInventoryItemByGtin(stockCodeOf(marking));
+    final byMark = await fs.findInventoryItemByGtin(ScanCode.parse(marking).key);
     expect(byMark?.id, id, reason: 'GTIN-14 из маркировки = EAN-13 с нулём');
     await fs.adjustInventoryQuantity(itemId: id, itemName: 'Пиво', unit: InventoryUnit.pcs, delta: 24, type: 'receipt', employeeName: 'Анна');
     await fs.adjustInventoryQuantity(itemId: id, itemName: 'Пиво', unit: InventoryUnit.pcs, delta: -2, type: 'writeoff', employeeName: 'Анна', reason: 'бой');

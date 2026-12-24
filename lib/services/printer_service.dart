@@ -17,6 +17,7 @@ import '../build_info.dart';
 import 'audit_log_service.dart';
 import 'print_hub.dart';
 import 'printers/device_printers.dart';
+import '../utils/parse.dart';
 
 /// Печать информационного (не фискального) чека на 58/80-мм принтере
 /// командами ESC/POS: по Bluetooth (`print_bluetooth_thermal`) или по сети
@@ -49,6 +50,10 @@ class ReceiptData {
   final String employeeName;
   final DateTime closedAt;
   final List<ReceiptLine> items;
+
+  /// Между позициями и «ИТОГО» (SaaS): «Сумма», «Скидка 7,5%», «Бонусы» — без них
+  /// цены строк не сходились с итогом, и чек выглядел посчитанным неверно.
+  final List<(String, double)> adjustments;
   final double total;
   final String paymentMethod; // "Наличные" / "Карта"
   final String footerNote;
@@ -68,6 +73,7 @@ class ReceiptData {
     required this.employeeName,
     required this.closedAt,
     required this.items,
+    this.adjustments = const [],
     required this.total,
     required this.paymentMethod,
     this.footerNote = 'Спасибо, ждём снова!',
@@ -253,7 +259,7 @@ Future<List<int>> buildPrecheckBytes(PrecheckData d, {PaperSize? paper}) async {
       PosColumn(text: precheckMoney(d.subtotal), width: 5, styles: const PosStyles(align: PosAlign.right)),
     ]));
     bytes.addAll(g.row([
-      PosColumn(text: 'Скидка ${d.discountPercent.toStringAsFixed(0)}%', width: 7),
+      PosColumn(text: 'Скидка ${percentText(d.discountPercent)}%', width: 7),
       PosColumn(
           text: '-${precheckMoney(d.subtotal - d.total)}', width: 5, styles: const PosStyles(align: PosAlign.right)),
     ]));
@@ -322,7 +328,7 @@ Future<List<int>> _buildPrecheckSaas(PrecheckData d, {PaperSize? paper}) async {
     ]));
     bytes.addAll(g.row([
       PosColumn(
-          text: 'Скидка ${d.discountPercent.toStringAsFixed(0)}%',
+          text: 'Скидка ${percentText(d.discountPercent)}%',
           width: 7,
           styles: const PosStyles(height: PosTextSize.size2)),
       PosColumn(
@@ -547,6 +553,9 @@ Future<List<int>> _buildReceiptSaas(ReceiptData d, {PaperSize? paper}) async {
   }
   bytes.addAll(g.hr());
   if (pieces > 0) line('Позиций: $pieces', center);
+  for (final (label, sum) in d.adjustments) {
+    pad(label, sum < 0 ? '-${precheckMoney(-sum)}' : precheckMoney(sum), tallPlain);
+  }
   bytes.addAll(g.feed(1));
   line('ИТОГО', tallC);
   line('${precheckMoney(d.total)} р.', big);

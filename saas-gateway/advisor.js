@@ -165,7 +165,7 @@ function buildCards(facts, { now = Date.now(), hidden = {} } = {}) {
       });
     }
 
-    const withRecipe = Object.values(fc.menu).filter((m) => m && m.archived !== true && num(m.price) > 0 && perPortion(m).length).length;
+    const withRecipe = Object.values(fc.menu).filter((m) => m && m.archived !== true && num(m.price) > 0 && perPortion(m, fc.stock).length).length;
     const uncosted = withRecipe - fc.costs.length;
     if (uncosted > 0) {
       cards.push({

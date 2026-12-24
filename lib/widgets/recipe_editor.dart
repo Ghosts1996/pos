@@ -55,12 +55,18 @@ class _RecipeEditorState extends State<_RecipeEditor> {
   late final List<MenuItemComponent> _lines = List.of(widget.lines);
   late final _yieldCtrl = TextEditingController(
       text: widget.prepared != null
-          ? (widget.prepared!.recipeOutput > 0 ? widget.prepared!.unit.format(widget.prepared!.recipeOutput) : '')
+          ? (widget.prepared!.recipeOutput > 0 ? exactText(widget.prepared!.recipeOutput) : '')
           : '${widget.portions < 1 ? 1 : widget.portions}');
 
   bool get _isPrepared => widget.prepared != null;
 
-  int get _portions => _isPrepared ? 1 : (int.tryParse(_yieldCtrl.text.trim()) ?? 1).clamp(1, 10000);
+  int get _portions => _isPrepared ? 1 : (parseNumber(_yieldCtrl.text) ?? 1).round().clamp(1, 10000);
+  bool get _portionsOk {
+    if (_yieldCtrl.text.trim().isEmpty) return true;
+    final n = parseNumber(_yieldCtrl.text);
+    return n != null && n >= 1 && n == n.roundToDouble();
+  }
+
   double get _output => parseNumber(_yieldCtrl.text.trim().replaceAll(',', '.')) ?? 0;
 
   @override
@@ -73,6 +79,13 @@ class _RecipeEditorState extends State<_RecipeEditor> {
     if (_isPrepared && _lines.isNotEmpty && _output <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Укажите, сколько ${widget.prepared!.unit.label} выходит по рецепту')));
+      return;
+    }
+    // «2,5 порции» раньше молча становилось одной: блюдо списывало продуктов
+    // в два с половиной раза больше.
+    if (!_isPrepared && !_portionsOk) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('На сколько порций рецепт — целое число: 1, 2, 10')));
       return;
     }
     Navigator.of(context).pop(RecipeDraft(lines: List.of(_lines), portions: _portions, output: _output));
@@ -166,7 +179,7 @@ class _RecipeEditorState extends State<_RecipeEditor> {
     final problems = recipeProblems([c], stock);
     final parts = <String>[
       'нетто ${c.weightUnit.formatWithLabel(c.weight)}',
-      if (c.lossPercent > 0) 'отход ${c.lossPercent.toStringAsFixed(c.lossPercent % 1 == 0 ? 0 : 1)} % → брутто ${c.weightUnit.formatWithLabel(c.grossWeight)}',
+      if (c.lossPercent > 0) 'отход ${percentText(c.lossPercent)} % → брутто ${c.weightUnit.formatWithLabel(c.grossWeight)}',
       if (!_isPrepared && _portions > 1) 'на порцию ${c.weightUnit.formatWithLabel(c.grossWeight / _portions)}',
       if (inv != null && inv.costPrice > 0) '≈ ${rub(inv.costOf(c.grossWeight, c.weightUnit) / (_isPrepared ? 1 : _portions))}${_isPrepared ? '' : ' за порцию'}',
     ];
@@ -287,9 +300,9 @@ class _LineDialog extends StatefulWidget {
 
 class _LineDialogState extends State<_LineDialog> {
   late InventoryUnit _unit = _initialUnit();
-  late final _amount = TextEditingController(text: widget.line == null ? '' : widget.line!.weightUnit.format(widget.line!.weight));
+  late final _amount = TextEditingController(text: widget.line == null ? '' : exactText(widget.line!.weight));
   late final _loss = TextEditingController(
-      text: widget.line == null || widget.line!.lossPercent <= 0 ? '' : widget.line!.lossPercent.toStringAsFixed(widget.line!.lossPercent % 1 == 0 ? 0 : 1));
+      text: widget.line == null || widget.line!.lossPercent <= 0 ? '' : exactText(widget.line!.lossPercent));
   String _error = '';
 
   InventoryUnit _initialUnit() {

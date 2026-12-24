@@ -145,7 +145,9 @@ class LocalFirestore implements FirebaseFirestore {
 
   /// Транзакция на сервере: чтения с версиями, запись со сверкой; кто-то
   /// успел изменить прочитанное — повтор. Связи нет ещё до записи — [_TxOffline].
-  Future<T> _onlineAttempts<T>(TransactionHandler<T> handler, Duration timeout, int maxAttempts) async {
+  /// [replay] — повтор отложенной транзакции из очереди записей.
+  Future<T> _onlineAttempts<T>(TransactionHandler<T> handler, Duration timeout, int maxAttempts,
+      {bool replay = false}) async {
     FirebaseException? last;
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       final tx = LocalTransaction(this);
@@ -158,10 +160,20 @@ class LocalFirestore implements FirebaseFirestore {
       }
       final writes = tx.buildWrites();
       if (writes.isEmpty) return result;
+      final key = newBatchKey();
       try {
-        await engine.commitTransaction(writes);
+        await engine.commitTransaction(writes, key: key, tries: replay ? 3 : 1);
         return result;
       } on FirebaseException catch (e) {
+        if (e.code == 'unavailable' && !replay) {
+          // Ответ не пришёл — сервер мог и записать. Те же записи с тем же
+          // ключом — в очередь: применённые сервер узнает, остальные
+          // проведёт, когда связь вернётся. Раньше касса проводила их ещё раз
+          // другим путём: склад списывался дважды, а чек, закрытый этой же
+          // кассой, выглядел закрытым «на другом устройстве».
+          _queue(handler, writes, timeout, maxAttempts, key: key, guard: tx.guard);
+          return result;
+        }
         if (e.code != 'aborted') rethrow;
         last = e;
         await Future<void>.delayed(Duration(milliseconds: 50 * (attempt + 1)));
@@ -179,19 +191,38 @@ class LocalFirestore implements FirebaseFirestore {
     final tx = LocalTransaction(this, offline: true);
     final result = await handler(tx).timeout(timeout);
     final writes = tx.buildWrites();
-    if (writes.isNotEmpty) {
-      Future<void> retry() async {
-        try {
-          await _onlineAttempts(handler, timeout, maxAttempts);
-        } on _TxOffline {
-          throw const TxOfflineSignal();
-        }
-      }
-      unawaited(engine.enqueue(writes, retry: retry).catchError((Object e) {
-        debugPrint('local-db: отложенная транзакция не прошла: $e');
-      }));
-    }
+    if (writes.isNotEmpty) _queue(handler, writes, timeout, maxAttempts, guard: tx.guard);
     return result;
+  }
+
+  void _queue<T>(TransactionHandler<T> handler, List<PendingWrite> writes, Duration timeout, int maxAttempts,
+      {String? key, WriteGuard? guard}) {
+    Future<void> retry() async {
+      try {
+        await _onlineAttempts(handler, timeout, maxAttempts, replay: true);
+      } on _TxOffline {
+        throw const TxOfflineSignal();
+      }
+    }
+
+    unawaited(engine.enqueue(writes, retry: retry, key: key, guard: guard).catchError((Object e) {
+      debugPrint('local-db: отложенная транзакция не прошла: $e');
+    }));
+  }
+
+  /// Документы по ссылкам одним запросом. [cacheOnly] или нет связи — из памяти
+  /// устройства; чего она не знает — в [missing] (это не «документа нет»).
+  Future<({Map<String, DocumentSnapshot<Map<String, dynamic>>> docs, Set<String> missing})> getAll(
+      List<DocumentReference<Map<String, dynamic>>> refs,
+      {bool cacheOnly = false}) async {
+    final views = await engine.getDocs([for (final r in refs) r.path], cacheOnly: cacheOnly);
+    final docs = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+    final missing = <String>{};
+    for (final r in refs) {
+      final v = views[r.path]!;
+      v.known ? docs[r.id] = LocalDocSnap(LocalDocRef(this, r.path), v, cacheOnly) : missing.add(r.id);
+    }
+    return (docs: docs, missing: missing);
   }
 
   @override
@@ -609,7 +640,8 @@ class LocalQuerySnap implements QuerySnapshot<Map<String, dynamic>> {
 PendingWrite _setWrite(DocumentReference ref, Object? data, SetOptions? options) =>
     PendingWrite('set', ref.path, data: _wireMap(data as Map), merge: options?.merge == true);
 
-PendingWrite _updateWrite(DocumentReference ref, Map<String, dynamic> data) => PendingWrite('update', ref.path, data: _wireMap(data));
+PendingWrite _updateWrite(DocumentReference ref, Map<String, dynamic> data, {bool opt = false}) =>
+    PendingWrite('update', ref.path, data: _wireMap(data), opt: opt);
 
 class LocalWriteBatch implements WriteBatch {
   LocalWriteBatch(this.db);
@@ -633,6 +665,10 @@ class LocalWriteBatch implements WriteBatch {
   @override
   void update(DocumentReference document, Map<String, dynamic> data) => _writes.add(_updateWrite(document, data));
 
+  /// Изменить, если документ ещё есть (удалили — пропустить только его).
+  void updateIfExists(DocumentReference document, Map<String, dynamic> data) =>
+      _writes.add(_updateWrite(document, data, opt: true));
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -646,6 +682,9 @@ class LocalTransaction implements Transaction {
 
   /// Чтение не прошло из-за связи (запись ещё не отправлялась).
   bool offlineRead = false;
+
+  /// Когда после перезапуска кассы эту транзакцию уже не проводить.
+  WriteGuard? guard;
 
   @override
   Future<DocumentSnapshot<T>> get<T extends Object?>(DocumentReference<T> documentReference) async {
@@ -678,6 +717,10 @@ class LocalTransaction implements Transaction {
     return this;
   }
 
+  /// Изменить, если документ ещё есть (удалили — пропустить только его).
+  void updateIfExists(DocumentReference documentReference, Map<String, dynamic> data) =>
+      _writes.add(_updateWrite(documentReference, data, opt: true));
+
   @override
   Transaction set<T>(DocumentReference<T> documentReference, T data, [SetOptions? options]) {
     _writes.add(_setWrite(documentReference, data, options));
@@ -691,7 +734,7 @@ class LocalTransaction implements Transaction {
     final written = <String>{};
     for (final w in _writes) {
       final ver = written.add(w.path) ? _readVers[w.path] : null;
-      out.add(PendingWrite(w.op, w.path, data: w.data, merge: w.merge, ver: ver));
+      out.add(PendingWrite(w.op, w.path, data: w.data, merge: w.merge, ver: ver, opt: w.opt));
     }
     for (final e in _readVers.entries) {
       if (!written.contains(e.key) && e.value != null) out.add(PendingWrite('check', e.key, ver: e.value));

@@ -14,6 +14,8 @@ import 'package:google_mlkit_commons/google_mlkit_commons.dart' as mlkit_commons
 
 import '../build_info.dart';
 import '../theme/app_colors.dart';
+import '../utils/human_error.dart';
+import '../utils/scan_code.dart';
 import 'app_lock.dart';
 import 'hid_keys.dart';
 
@@ -55,6 +57,10 @@ class HidScannerListener extends StatefulWidget {
 class _HidScannerListenerState extends State<HidScannerListener> {
   final _buffer = StringBuffer();
   DateTime? _lastKeyTime;
+
+  /// Поле, в котором стоял курсор, и его текст до того, как сканер начал
+  /// «печатать»: код не должен оставаться в цене или количестве.
+  (EditableTextState, TextEditingValue)? _field;
   final _focusNode = FocusNode(skipTraversal: true, canRequestFocus: true);
 
   @override
@@ -89,6 +95,7 @@ class _HidScannerListenerState extends State<HidScannerListener> {
     final gapTooLong = _lastKeyTime != null && now.difference(_lastKeyTime!) > widget.keystrokeGap;
     if (gapTooLong) _buffer.clear();
     _lastKeyTime = now;
+    if (kSaasMode && _buffer.isEmpty) _field = _focusedField();
 
     if (event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter) {
@@ -99,6 +106,7 @@ class _HidScannerListenerState extends State<HidScannerListener> {
       // между предыдущим символом и Enter будет большим и буфер уже
       // окажется пустым к этому моменту.
       if (code.length >= 4) {
+        if (kSaasMode) _restoreField();
         widget.onCode(code);
         return KeyEventResult.handled;
       }
@@ -119,6 +127,27 @@ class _HidScannerListenerState extends State<HidScannerListener> {
       _buffer.write(char);
     }
     return KeyEventResult.ignored; // не мешаем обычным полям ввода на экране
+  }
+
+  static (EditableTextState, TextEditingValue)? _focusedField() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    final state = ctx?.findAncestorStateOfType<EditableTextState>();
+    return state == null ? null : (state, state.textEditingValue);
+  }
+
+  /// Вернуть в поле то, что в нём было: сканер для системы — клавиатура, и
+  /// цифры кода попадают туда, где стоит курсор. Последние знаки система
+  /// дописывает чуть позже самого Enter — поэтому с небольшой паузой.
+  void _restoreField() {
+    final field = _field;
+    _field = null;
+    if (field == null) return;
+    final (state, before) = field;
+    Future<void>.delayed(const Duration(milliseconds: 60), () {
+      if (state.mounted && state.textEditingValue.text != before.text) {
+        state.userUpdateTextEditingValue(before, SelectionChangedCause.keyboard);
+      }
+    });
   }
 
   @override
@@ -143,7 +172,30 @@ const List<BarcodeFormat> _scannerFormats = [
   BarcodeFormat.code128,
   BarcodeFormat.qrCode,
   BarcodeFormat.code39,
+  if (kSaasMode) ...[
+    BarcodeFormat.pdf417, // старые акцизные марки (68 знаков)
+    BarcodeFormat.itf, // коробки: ITF-14
+    BarcodeFormat.upcA,
+    BarcodeFormat.upcE,
+  ],
 ];
+
+/// Какой код взять, если в кадре их несколько: квадратный код маркировки
+/// важнее штрихкода рядом — по нему видно и товар, и саму упаковку.
+/// Полосатый код коробки (ITF) камера иногда дочитывает не до конца — берём
+/// только целый, с верной контрольной цифрой.
+String? bestScanValue(Iterable<(BarcodeFormat, String?)> codes) {
+  String? any;
+  for (final (format, value) in codes) {
+    if (value == null || value.isEmpty) continue;
+    if (format == BarcodeFormat.itf && !(value.length == 14 && ScanCode.checkDigitOk(value))) continue;
+    if (format == BarcodeFormat.dataMatrix) return value;
+    any ??= value;
+  }
+  return any;
+}
+
+String? _bestOf(BarcodeCapture capture) => bestScanValue(capture.barcodes.map((b) => (b.format, b.rawValue)));
 
 /// Метка в тексте ошибки — по скриншоту видно, та ли версия сканера стоит.
 const String _scannerServiceBuildTag = 'scanner-fix-v7';
@@ -205,12 +257,14 @@ Future<String?> _scanBarcodeFromCameraPhoto() async {
         mlkit.BarcodeFormat.code128,
         mlkit.BarcodeFormat.qrCode,
         mlkit.BarcodeFormat.code39,
+        if (kSaasMode) mlkit.BarcodeFormat.pdf417,
       ],
     );
     try {
       final inputImage = mlkit_commons.InputImage.fromFilePath(photo.path);
       final barcodes = await scanner.processImage(inputImage);
-      final value = barcodes.isNotEmpty ? barcodes.first.rawValue : null;
+      final marks = barcodes.where((b) => b.format == mlkit.BarcodeFormat.dataMatrix && (b.rawValue ?? '').isNotEmpty);
+      final value = marks.isNotEmpty ? marks.first.rawValue : (barcodes.isNotEmpty ? barcodes.first.rawValue : null);
       if (value == null || value.isEmpty) {
         throw const _PhotoScanNoCodeException();
       }
@@ -253,6 +307,60 @@ Future<String?> showCameraScanner(BuildContext context, {String title = 'Ска�
       builder: (_) => _CameraScannerScreen(title: title),
     ),
   );
+}
+
+/// Ответ на отсканированный код — показывается поверх камеры: «Кола 0,33 ·
+/// 12 шт» или «Эта упаковка уже посчитана».
+class ScanNote {
+  final String text;
+  final bool ok;
+  const ScanNote(this.text, {this.ok = true});
+}
+
+/// Обработчик кода. [BuildContext] — экран камеры: окна («Новый код — что
+/// это?») открываются поверх него. null — ничего не показывать.
+typedef ScanHandler = Future<ScanNote?> Function(BuildContext context, String code);
+
+/// Камера для многих кодов подряд (приход товара): экран остаётся открытым,
+/// каждый код уходит в [onCode], ответ виден поверх картинки. Код считается
+/// один раз, пока его не уберут из кадра.
+Future<void> showCameraScannerLoop(BuildContext context, {required String title, required ScanHandler onCode}) {
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => _CameraScannerScreen(title: title, onCode: onCode),
+    ),
+  );
+}
+
+/// Один и тот же код в кадре — одно сканирование, пока его не убрали.
+class SameCodeGuard {
+  /// Столько код не видно — значит, это уже следующая упаковка.
+  final Duration gap;
+  SameCodeGuard({this.gap = const Duration(milliseconds: 1200)});
+
+  String? _value;
+  DateTime _seen = DateTime(0);
+
+  /// true — код новый (или его убирали из кадра), можно обрабатывать.
+  /// [busy] — касса ещё разбирается с прошлым: новый код запоминать рано,
+  /// иначе после ответа она сочла бы его уже посчитанным.
+  bool isNew(String value, DateTime now, {bool busy = false}) {
+    if (value == _value && now.difference(_seen) < gap) {
+      if (now.isAfter(_seen)) _seen = now;
+      return false;
+    }
+    if (busy) return false;
+    _value = value;
+    _seen = now;
+    return true;
+  }
+
+  /// Пока отвечали на вопрос, телефон отвели и навели снова на ту же
+  /// упаковку — ещё [time] она та же самая.
+  void hold(DateTime now, [Duration time = const Duration(seconds: 3)]) {
+    if (_value != null) _seen = now.add(time);
+  }
 }
 
 /// То же самое, что [showCameraScanner], но вместо полноэкранного перехода —
@@ -526,7 +634,7 @@ class _CompactCameraScannerDialogState extends State<_CompactCameraScannerDialog
 
   void _onDetect(BarcodeCapture capture) {
     if (_handled) return;
-    final value = capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
+    final value = _bestOf(capture);
     if (value == null || value.isEmpty) return;
     _handled = true;
     _watchdogTimer?.cancel();
@@ -753,7 +861,11 @@ class _CompactCameraScannerDialogState extends State<_CompactCameraScannerDialog
 
 class _CameraScannerScreen extends StatefulWidget {
   final String title;
-  const _CameraScannerScreen({required this.title});
+
+  /// Задан — сканируем подряд ([showCameraScannerLoop]), нет — первый код
+  /// возвращается и экран закрывается.
+  final ScanHandler? onCode;
+  const _CameraScannerScreen({required this.title, this.onCode});
 
   @override
   State<_CameraScannerScreen> createState() => _CameraScannerScreenState();
@@ -833,13 +945,56 @@ void initState() {
     });
   }
 
+  // Сканирование подряд ([_CameraScannerScreen.onCode]).
+  final _guard = SameCodeGuard();
+  bool _working = false;
+  ScanNote? _note;
+  Timer? _noteTimer;
+
   void _onDetect(BarcodeCapture capture) {
     if (_handled) return;
-    final value = capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
+    final value = _bestOf(capture);
     if (value == null || value.isEmpty) return;
+    if (widget.onCode != null) {
+      if (_guard.isNew(value, DateTime.now(), busy: _working)) _handleOne(value);
+      return;
+    }
+    _done(value);
+  }
+
+  void _done(String value) {
+    if (widget.onCode != null) {
+      _handleOne(value);
+      return;
+    }
     _handled = true;
     _watchdogTimer?.cancel();
     Navigator.of(context).pop(value);
+  }
+
+  Future<void> _handleOne(String value) async {
+    if (_working) return;
+    _watchdogTimer?.cancel();
+    _working = true;
+    final started = DateTime.now();
+    ScanNote? note;
+    try {
+      note = await widget.onCode!(context, value);
+    } catch (e) {
+      note = ScanNote(humanError(e), ok: false);
+    }
+    _working = false;
+    if (!mounted) return;
+    // Был вопрос на экране — телефон отводили от упаковки.
+    if (DateTime.now().difference(started) > const Duration(seconds: 1)) _guard.hold(DateTime.now());
+    if (note == null) return;
+    note.ok ? HapticFeedback.mediumImpact() : HapticFeedback.heavyImpact();
+    if (note.ok) SystemSound.play(SystemSoundType.click);
+    _noteTimer?.cancel();
+    _noteTimer = Timer(Duration(seconds: note.ok ? 3 : 5), () {
+      if (mounted) setState(() => _note = null);
+    });
+    setState(() => _note = note);
   }
 
   /// См. комментарий у аналогичного метода в компактном диалоге.
@@ -850,8 +1005,8 @@ void initState() {
       final value = await _scanBarcodeFromCameraPhoto();
       if (!mounted) return;
       if (value != null) {
-        _handled = true;
-        Navigator.of(context).pop(value);
+        _done(value);
+        if (widget.onCode != null) setState(() => _photoScanInProgress = false);
         return;
       }
       setState(() => _photoScanInProgress = false);
@@ -878,8 +1033,7 @@ void initState() {
   Future<void> _enterManually() async {
     final value = await _showManualEntryDialog(context);
     if (!mounted || value == null) return;
-    _handled = true;
-    Navigator.of(context).pop(value);
+    _done(value);
   }
 
   /// Полностью пересоздаёт контроллер камеры вместе с новым ключом
@@ -937,12 +1091,73 @@ void initState() {
   @override
   void dispose() {
     _watchdogTimer?.cancel();
+    _noteTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
+  /// Ответ на последний код и «Готово» — внизу экрана, под большим пальцем.
+  Widget _loopPanel() {
+    final note = _note;
+    final color = note == null || note.ok ? AppColors.success : AppColors.warning;
+    return SafeArea(
+      top: false,
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (note != null)
+                  Container(
+                    key: const Key('scan-note'),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                    decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(14)),
+                    child: Row(children: [
+                      Icon(note.ok ? Icons.check_circle_rounded : Icons.error_rounded, color: color),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(note.text,
+                            maxLines: 4,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, height: 1.3, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                      ),
+                    ]),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 6),
+                    child: Text('Наводите на упаковки одну за другой',
+                        textAlign: TextAlign.center, style: TextStyle(color: Colors.white)),
+                  ),
+                if (!_photoScanInProgress) _ManualEntryLink(onManualEntry: _enterManually),
+                FilledButton(
+                  key: const Key('scan-done'),
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Готово'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final loop = widget.onCode != null;
+    final frame = _note == null
+        ? Colors.white70
+        : _note!.ok
+            ? const Color(0xFF4CC38A)
+            : const Color(0xFFF2B347);
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -1045,35 +1260,39 @@ void initState() {
               ),
             ),
           if (_errorText == null && _transitionFinished && !_autoRetryPending) ...[
-            Center(
+            Align(
+              alignment: loop ? const Alignment(0, -0.35) : Alignment.center,
               child: Container(
                 width: 260,
                 height: 180,
                 decoration: BoxDecoration(
-                  border: Border.all(color: Colors.white70, width: 2),
+                  border: Border.all(color: frame, width: 2),
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
             ),
-            Positioned(
-              bottom: 32,
-              left: 0,
-              right: 0,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Наведите камеру на штрихкод или DataMatrix-код',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white),
-                  ),
-                  // Доступно сразу, не дожидаясь сбоя — см. комментарий у
-                  // одноимённой ссылки в компактном диалоге.
-                  if (!_photoScanInProgress)
-                    _ManualEntryLink(onManualEntry: _enterManually),
-                ],
+            if (loop)
+              Positioned(left: 0, right: 0, bottom: 0, child: _loopPanel())
+            else
+              Positioned(
+                bottom: 32,
+                left: 0,
+                right: 0,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Наведите камеру на штрихкод или DataMatrix-код',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white),
+                    ),
+                    // Доступно сразу, не дожидаясь сбоя — см. комментарий у
+                    // одноимённой ссылки в компактном диалоге.
+                    if (!_photoScanInProgress)
+                      _ManualEntryLink(onManualEntry: _enterManually),
+                  ],
+                ),
               ),
-            ),
           ],
         ],
       ),

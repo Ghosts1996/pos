@@ -171,21 +171,25 @@ function robokassaSig(algo, parts) {
   return crypto.createHash(algo).update(parts.join(":"), "utf8").digest("hex");
 }
 
-/** Счёт так же, как его считает касса: позиции минус скидка на то, что можно удешевлять. */
+/** Счёт так же, как его считает касса: позиции минус скидка на то, что можно
+ *  удешевлять. Строки и скидка — в целых копейках (billAfterDiscount в
+ *  lib/utils/parse.dart): одно правило у кассы, кабинета, бота и гостя. */
+/** Скидка не действует никогда: обслуживание, доставка, недобор депозита стола (PromoPolicy.never на кассе). */
+const NO_PROMO = new Set(["zalpos_service", "zalpos_delivery", "zalpos_table_deposit"]);
+
 function sessionBill(session, excludeTobacco = true) {
   const items = Array.isArray(session.orderItems) ? session.orderItems : [];
   let total = 0;
   let promoBase = 0;
   for (const i of items) {
-    const sum = (Number(i.price) || 0) * (Number(i.qty) || 0);
+    const sum = round2((Number(i.price) || 0) * (Number(i.qty) || 0));
     total += sum;
-    // Процент за обслуживание (zalpos_service) скидку не получает никогда — как в кассе.
-    const restricted = i.menuItemId === "zalpos_service" || (excludeTobacco && (i.noPromo === true || TOBACCO.test(String(i.name || ""))));
+    const restricted = NO_PROMO.has(i.menuItemId) || (excludeTobacco && (i.noPromo === true || TOBACCO.test(String(i.name || ""))));
     if (!restricted) promoBase += sum;
   }
   // Старая карта «150 %» не уводит счёт в минус — рамки как в кассе (clampPercent).
   const discount = Math.min(100, Math.max(0, Number(session.discountPercent) || 0));
-  return round2(total - (promoBase * discount) / 100);
+  return (Math.round(total * 100) - Math.round((Math.round(promoBase * 100) * discount) / 100)) / 100;
 }
 
 /** Сколько гостю платить сейчас: счёт + чаевые «к счёту» − уже оплаченное онлайн. */

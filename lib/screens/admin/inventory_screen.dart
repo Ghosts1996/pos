@@ -13,7 +13,7 @@ import 'recipes_tab.dart';
 import 'chain_transfer_screen.dart';
 import '../../services/app_scope.dart';
 import 'processing_screen.dart';
-import 'invoice_photo_screen.dart';
+import 'receiving_screen.dart';
 import '../../widgets/expiring_stock_banner.dart';
 import '../../utils/adaptive.dart';
 import '../../services/scanner_service.dart';
@@ -88,12 +88,6 @@ class InventoryScreen extends StatelessWidget {
                   final code = await showCameraScanner(context, title: 'Код на упаковке');
                   if (code != null && context.mounted) await openStockByScan(context, employee, code);
                 },
-              ),
-            if (kSaasMode)
-              IconButton(
-                tooltip: 'Накладная по фото',
-                icon: const Icon(Icons.document_scanner_outlined),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => InvoicePhotoScreen(employee: employee))),
               ),
             if (kSaasMode && AppScope.chainId != null)
               IconButton(
@@ -175,11 +169,12 @@ class _StockTabState extends State<_StockTab> {
               // Поиск виден и на пустом складе — чтобы было понятно, где он.
               return Column(children: [
                 ListSearchField(hint: 'Найти продукт на складе', onChanged: (v) => setState(() => _q = v)),
+                const _ReceiveCard(),
                 const Expanded(
                   child: EmptyStateCard(
                     icon: Icons.inventory_2_outlined,
                     title: 'На складе пока пусто',
-                    text: 'Нажмите «+», чтобы добавить первую позицию, или проведите приход по накладной в кабинете.',
+                    text: 'Отсканируйте первую поставку в «Приходе товара» или добавьте продукт кнопкой «+».',
                   ),
                 ),
               ]);
@@ -212,6 +207,7 @@ class _StockTabState extends State<_StockTab> {
               padding: const EdgeInsets.only(bottom: 96),
               children: [
                 if (searching && visible.isEmpty) SearchNothingFound(query: _q),
+                if (kSaasMode && !searching) const _ReceiveCard(),
                 if (kSaasMode && !searching)
                   ExpiringStockBanner(
                     onOpen: (item) => Navigator.of(context).push(MaterialPageRoute(
@@ -281,10 +277,10 @@ class _StockTabState extends State<_StockTab> {
     final nameCtrl = TextEditingController(text: item?.name ?? '');
     final categoryCtrl = TextEditingController(text: item?.category ?? '');
     final minCtrl = TextEditingController(
-        text: item != null && item.minQuantity > 0 ? item.unit.format(item.minQuantity) : '');
+        text: item != null && item.minQuantity > 0 ? exactText(item.minQuantity) : '');
     final noteCtrl = TextEditingController(text: item?.note ?? '');
     final costCtrl = TextEditingController(
-        text: item != null && item.costPrice > 0 ? item.costPrice.toStringAsFixed(item.costPrice % 1 == 0 ? 0 : 2) : '');
+        text: item != null && item.costPrice > 0 ? numText(item.costPrice) : '');
     InventoryUnit unit = item?.unit ?? InventoryUnit.pcs;
 
     // Между await выше и открытием диалога экран мог быть закрыт —
@@ -430,6 +426,42 @@ class _StockTabState extends State<_StockTab> {
       ));
     }
   }
+}
+
+/// «Приход товара» — главное дело на складе: сканером, по накладной, вручную.
+class _ReceiveCard extends StatelessWidget {
+  const _ReceiveCard();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+        child: Material(
+          color: AppColors.wash(AppColors.brass, .14),
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: const Key('stock-receive'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReceivingScreen())),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 13, 10, 13),
+              child: Row(children: [
+                Icon(Icons.qr_code_scanner_rounded, size: 26, color: AppColors.accent),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Приход товара',
+                        style: TextStyle(fontSize: 16, height: 1.25, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                    const SizedBox(height: 2),
+                    Text('Сканером, по фото накладной или вручную',
+                        style: TextStyle(fontSize: 13, height: 1.35, color: AppColors.textMuted)),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              ]),
+            ),
+          ),
+        ),
+      );
 }
 
 class _ItemTile extends StatelessWidget {

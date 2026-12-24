@@ -1,5 +1,7 @@
 import '../utils/invoice_match.dart';
+import '../utils/name_match.dart';
 import '../utils/pack_size.dart';
+import '../utils/parse.dart';
 import '../utils/scan_code.dart';
 import '../utils/stock_codes.dart';
 import 'inventory_models.dart';
@@ -29,11 +31,29 @@ class InvoiceLine {
   /// Коды, которые запомнятся за продуктом при проведении (алкокод, GTIN).
   final List<String> codes;
 
+  /// Чем сканировали: ошиблись продуктом — коды переедут к правильному.
+  final Set<String> keys;
+
   /// Уже отсканированные упаковки с маркировкой: вторую такую же не считаем.
   final Set<String> marks;
 
   /// Сколько отсканировали при сверке накладной с тем, что привезли.
   double scanned;
+
+  /// Количество известно из документа (накладная, ветсертификат): сканер
+  /// сверяет, а не прибавляет.
+  bool fixed;
+
+  /// В накладной этого нет, а привезли: строку добавил сканер.
+  bool extra;
+
+  /// Номер ветеринарного сертификата «Меркурия», из которого строка.
+  String vet;
+
+  /// Новый продукт: в чём вести остаток (бутылки привезли штуками, а
+  /// наливают порциями — литры) и категория склада.
+  InventoryUnit? newUnit;
+  String category;
 
   InvoiceLine({
     required this.name,
@@ -46,9 +66,16 @@ class InvoiceLine {
     this.expires,
     this.pack = 0,
     List<String>? codes,
+    Set<String>? keys,
     Set<String>? marks,
     this.scanned = 0,
+    this.fixed = false,
+    this.extra = false,
+    this.vet = '',
+    this.newUnit,
+    this.category = '',
   })  : codes = codes ?? [],
+        keys = keys ?? {},
         marks = marks ?? {};
 
   /// Сколько продукта в одной единице строки, в единицах [item]; null — не
@@ -75,6 +102,10 @@ class InvoiceLine {
     return (price / item.unit.convertTo(one, item.unit.priceUnit) * 100).roundToDouble() / 100;
   }
 
+  /// Каким станет новый продукт этой строки.
+  InventoryItem get asNew =>
+      InventoryItem(id: '', name: name.trim(), category: category.trim(), unit: newUnit ?? unit ?? InventoryUnit.pcs);
+
   double get sum => skip ? 0 : (qty * price * 100).roundToDouble() / 100;
 
   /// Сканировали код «Честного знака» (товар и номер), а не акцизную марку.
@@ -91,8 +122,14 @@ class InvoiceLine {
         if (expires != null) 'expires': expires!.millisecondsSinceEpoch,
         if (pack > 0) 'pack': pack,
         if (codes.isNotEmpty) 'codes': codes,
+        if (keys.isNotEmpty) 'keys': keys.toList(),
         if (marks.isNotEmpty) 'marks': marks.toList(),
         if (scanned > 0) 'scanned': scanned,
+        if (fixed) 'fixed': true,
+        if (extra) 'extra': true,
+        if (vet.isNotEmpty) 'vet': vet,
+        if (newUnit != null) 'newUnit': newUnit!.name,
+        if (category.isNotEmpty) 'category': category,
       };
 
   factory InvoiceLine.fromJson(Map<String, dynamic> d) => InvoiceLine(
@@ -106,12 +143,19 @@ class InvoiceLine {
         expires: d['expires'] is num ? DateTime.fromMillisecondsSinceEpoch((d['expires'] as num).toInt()) : null,
         pack: (d['pack'] as num?)?.toDouble() ?? 0,
         codes: [for (final c in (d['codes'] as List? ?? const [])) '$c'],
+        keys: {for (final c in (d['keys'] as List? ?? const [])) '$c'},
         marks: {for (final c in (d['marks'] as List? ?? const [])) '$c'},
         scanned: (d['scanned'] as num?)?.toDouble() ?? 0,
+        fixed: d['fixed'] == true,
+        extra: d['extra'] == true,
+        vet: '${d['vet'] ?? ''}',
+        newUnit: d['newUnit'] == null ? null : InventoryUnitX.fromName('${d['newUnit']}'),
+        category: '${d['category'] ?? ''}',
       );
 }
 
-double _r(double v) => (v * 1000).roundToDouble() / 1000;
+// До девятого знака: пакетик 0,5 г — это 0,0005 кг, до третьего он удваивался.
+double _r(double v) => tidy(v);
 
 /// Приход: накладная или то, что насканировали.
 class InvoiceDoc {
@@ -123,10 +167,10 @@ class InvoiceDoc {
 
   /// Откуда строки: ai — ИИ заведения, ocr — распознавание на сервере без
   /// ИИ, text — текст PDF, manual — вписаны на кассе, scan — насканированы,
-  /// egais — накладная ЕГАИС, vet — документ «Меркурия».
+  /// egais — накладная ЕГАИС.
   final String via;
 
-  /// Свой ключ против повтора: номер в ЕГАИС, номер ветдокумента.
+  /// Свой ключ против повтора: номер накладной в ЕГАИС.
   final String fixedKey;
 
   InvoiceDoc({
@@ -152,8 +196,8 @@ class InvoiceDoc {
           ? ''
           : [inn.isNotEmpty ? inn : supplier, number, date].join('|');
 
-  /// Количество уже известно из накладной: сканер сверяет, а не прибавляет.
-  bool get checksOnly => via != 'scan' && via != 'manual';
+  /// Есть накладная: чего в ней нет, то привезли сверх.
+  bool get byPaper => via != 'scan' && via != 'manual';
 
   factory InvoiceDoc.fromServer(Map<String, dynamic> d) {
     final sup = (d['supplier'] as Map?) ?? const {};
@@ -172,21 +216,37 @@ class InvoiceDoc {
               unitLabel: (l['unitLabel'] ?? '').toString(),
               unit: unitFromLabel((l['unitLabel'] ?? '').toString()),
               price: ((l['price'] as num?) ?? 0).toDouble(),
+              fixed: true,
             ),
       ],
     );
   }
 
   /// Подобрать продукты склада: по кодам строки, потом по названию и единице.
+  /// Не нашлось — новый продукт с категорией самого похожего.
   void matchTo(Iterable<InventoryItem> items) {
     for (final l in lines) {
       final byCode = l.codes.isEmpty ? null : items.where((i) => i.active && codesOf(i).any(l.codes.contains)).firstOrNull;
-      l.itemId = (byCode ?? matchStockItem(l.name, l.unit, items))?.id;
+      // Бутылки в накладной штуками, а остаток в литрах — тоже наше, если
+      // объём бутылки известен.
+      final byName = matchStockItem(l.name, l.unit, items) ??
+          (l.unit == InventoryUnit.pcs ? matchStockItem(l.name, null, items.where((i) => l.perOne(i) != null)) : null);
+      l.itemId = (byCode ?? byName)?.id;
+      if (l.itemId == null && l.category.isEmpty) l.category = suggestStock(l.name, items, limit: 1).firstOrNull?.category ?? '';
     }
   }
 
   /// Эту упаковку уже сканировали?
   bool hasMark(ScanCode code) => code.once && lines.any((l) => l.marks.contains(code.onceKey));
+
+  /// Подходит ли строка для упаковки с [amount]: бутылка 0,7 л и короб из
+  /// шести таких — одна строка, бутылка 0,5 л того же виски — другая.
+  static bool _fits(InvoiceLine l, InventoryItem item, double amount) {
+    if (l.itemId != item.id || l.skip) return false;
+    if (l.pack <= 0 || amount <= 0) return true;
+    final r = amount > l.pack ? amount / l.pack : l.pack / amount;
+    return (r - r.roundToDouble()).abs() < 1e-6;
+  }
 
   /// Отсканировали упаковку продукта [item], в ней [amount] (в единицах
   /// продукта). Строка поднимается наверх. Накладная — отмечаем «пришло»,
@@ -194,13 +254,22 @@ class InvoiceDoc {
   /// считаем — null.
   InvoiceLine? addScan(ScanCode code, InventoryItem item, double amount) {
     if (hasMark(code)) return null;
-    var line = lines.where((l) => l.itemId == item.id && !l.skip).firstOrNull;
+    var line = lines.where((l) => _fits(l, item, amount)).firstOrNull;
     if (line == null) {
       // Бутылка, а остаток в литрах, — считаем бутылками. Вес и объём из
       // самого кода — сразу в единицах склада.
       final byPiece = item.unit != InventoryUnit.pcs && code.weightKg <= 0 && code.liters <= 0;
       final unit = byPiece ? InventoryUnit.pcs : item.unit;
-      line = InvoiceLine(name: item.name, qty: 0, unitLabel: unit.label, unit: unit, price: 0, itemId: item.id, pack: byPiece ? amount : 0);
+      line = InvoiceLine(
+        name: item.name,
+        qty: 0,
+        unitLabel: unit.label,
+        unit: unit,
+        price: 0,
+        itemId: item.id,
+        pack: byPiece ? amount : 0,
+        extra: byPaper,
+      );
       lines.insert(0, line);
     } else {
       lines
@@ -208,7 +277,7 @@ class InvoiceDoc {
         ..insert(0, line);
     }
     final one = line.perOne(item) ?? amount;
-    if (!checksOnly && line.pack > 0 && amount < one - 1e-9 && one > 0) {
+    if (!line.fixed && line.pack > 0 && amount < one - 1e-9 && one > 0) {
       // Первым отсканировали короб, а теперь бутылку из него — пересчитываем
       // строку в бутылках.
       final k = one / amount;
@@ -217,16 +286,34 @@ class InvoiceDoc {
         ..price = (line.price / k * 100).roundToDouble() / 100
         ..pack = amount;
     }
-    final add = amount / (line.perOne(item) ?? amount);
-    if (checksOnly) {
-      line.scanned = _r(line.scanned + add);
+    _add(line, code, amount / (line.perOne(item) ?? amount));
+    return line;
+  }
+
+  /// Строка документа с этим кодом (алкокод, GTIN): её продукта на складе
+  /// может ещё не быть, а товар уже понятен.
+  InvoiceLine? lineFor(ScanCode code) =>
+      code.key.isEmpty ? null : lines.where((l) => !l.skip && l.codes.contains(code.key)).firstOrNull;
+
+  /// Отсканировали упаковку из строки документа, продукта которой на складе
+  /// ещё нет.
+  void addKnown(InvoiceLine line, ScanCode code) {
+    lines
+      ..remove(line)
+      ..insert(0, line);
+    _add(line, code, code.count.toDouble());
+  }
+
+  static void _add(InvoiceLine line, ScanCode code, double n) {
+    if (line.fixed) {
+      line.scanned = _r(line.scanned + n);
     } else {
-      line.qty = _r(line.qty + add);
+      line.qty = _r(line.qty + n);
     }
+    if (code.key.isNotEmpty) line.keys.add(code.key);
     if (code.once) line.marks.add(code.onceKey);
     final until = code.expires;
     if (until != null && (line.expires == null || until.isBefore(line.expires!))) line.expires = until;
-    return line;
   }
 
   /// Готовые к проведению строки.

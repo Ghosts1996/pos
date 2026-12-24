@@ -2689,6 +2689,8 @@ function mercuryFormHtml(st, canSettings) {
       </div>
       <label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><input type="checkbox" id="f-merc-alerts" style="width:auto" ${s.alerts !== false ? 'checked' : ''} ${dis}>
         <span>Сообщать в бот заведения о новых входящих ВСД</span></label>
+      <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:4px 0 10px"><input type="checkbox" id="f-merc-kassa" style="width:auto;margin-top:2px" ${s.kassaAccept ? 'checked' : ''} ${dis}>
+        <span>Разрешить сотрудникам гасить ВСД с кассы: в «Приходе товара» отсканировали QR сертификата, приняли товар — погасили</span></label>
       <details class="small muted merc-help"><summary>Где взять эти данные</summary>
         <p>Доступ к Ветис.API выдаёт Россельхознадзор по заявке, подписанной электронной подписью (КЭП): портал заявок ВетИС — aplms.vetrf.ru. В письме придут логин, пароль и ключ API (apiKey).</p>
         <p>GUID хозяйствующего субъекта и GUID площадки — в «Меркурий.ХС» или в реестре «Цербер» (карточка организации и площадки). Логин пользователя — тот, под которым вы входите в «Меркурий.ХС»; у него должно быть право гасить ВСД на этой площадке.</p>
@@ -2788,7 +2790,7 @@ function bindMercuryBox(tenantId, role, redraw) {
         const status = await call({ action: 'settings', settings: {
           login: v('f-merc-login'), password: v('f-merc-password'), apiKey: v('f-merc-apikey'), userLogin: v('f-merc-user'),
           issuerId: v('f-merc-issuer'), enterpriseGuid: v('f-merc-ent'), enterpriseName: v('f-merc-entname'),
-          env: $('f-merc-env').value, alerts: $('f-merc-alerts').checked,
+          env: $('f-merc-env').value, alerts: $('f-merc-alerts').checked, kassaAccept: $('f-merc-kassa').checked,
         } });
         toast('«Меркурий» подключён');
         set({ status, error: '', open: false, docs: null });
@@ -5066,6 +5068,11 @@ function planAdditionalPrice(p, period) {
 }
 
 const rub = (n) => `${Math.round(Number(n) || 0).toLocaleString('ru-RU')} ₽`;
+/** Сумма отдельной операции — с копейками, когда они есть: её сверяют с банком и накладной. */
+const rubExact = (v) => {
+  const n = Math.round(Math.abs(Number(v) || 0) * 100) / 100;
+  return `${Number(v) < 0 ? '−' : ''}${n.toLocaleString('ru-RU', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })} ₽`;
+};
 
 function planTagline(p) {
   const c = planCaps(p);
@@ -13917,9 +13924,9 @@ function bankBoxHtml(tenantId) {
     ${st.msg ? `<div class="small" style="color:var(--success);margin:6px 0">${esc(st.msg)}</div>` : ''}
     ${st.error ? `<div class="small" style="color:var(--danger);margin:6px 0">${esc(st.error)}</div>` : ''}
     ${st.loading ? '<div class="small muted">Загружаю…</div>' : ''}
-    ${d ? (d.ops.length ? `<div class="small muted" style="margin:6px 0">Пришло ${rub(d.totals.in)} · ушло ${rub(d.totals.out)} · операций ${d.totals.count}. Вид определён сам — поправьте, если нужно.</div>
+    ${d ? (d.ops.length ? `<div class="small muted" style="margin:6px 0">Пришло ${rubExact(d.totals.in)} · ушло ${rubExact(d.totals.out)} · операций ${d.totals.count}. Вид определён сам — поправьте, если нужно.</div>
       <div class="bank-list">${d.ops.map((o) => `<div class="bank-op"><div><span class="small muted">${esc(o.date.split('-').reverse().join('.'))}</span>
-        <b class="num" style="color:${o.dir === 'in' ? 'var(--success)' : 'inherit'}">${o.dir === 'in' ? '+' : '−'}${rub(o.amount)}</b></div>
+        <b class="num" style="color:${o.dir === 'in' ? 'var(--success)' : 'inherit'}">${o.dir === 'in' ? '+' : '−'}${rubExact(o.amount)}</b></div>
         <div class="small"><b>${esc(o.who || '—')}</b>${o.inn ? ` · ИНН ${esc(o.inn)}` : ''}<br><span class="muted">${esc(o.purpose || '')}</span></div>${sel(o)}</div>`).join('')}</div>
       <button type="button" class="btn-link" id="f-bank-del" style="width:auto;color:var(--danger)">Удалить выписку за этот месяц</button>`
       : '<div class="small muted">За этот месяц выписки нет.</div>') : ''}
@@ -14041,13 +14048,13 @@ function financeBoxHtml(tenantId) {
     </details>
     <details class="fin-details"${d.calendar.length ? ' open' : ''}><summary><b>Платёжный календарь</b> <span class="small muted">· 30 дней</span></summary>
       ${d.calendar.length ? `<ul class="fin-cal">${d.calendar.map((x) => `<li><span class="num">${x.on.slice(8, 10)}.${x.on.slice(5, 7)}</span>
-        <span>${esc(x.title || x.category)}</span><b class="num">${rub(x.amount)}</b></li>`).join('')}</ul>
-        <p class="small muted">Всего ${rub(d.calendar.reduce((a, x) => a + x.amount, 0))} — регулярные расходы ниже.</p>`
+        <span>${esc(x.title || x.category)}</span><b class="num">${rubExact(x.amount)}</b></li>`).join('')}</ul>
+        <p class="small muted">Всего ${rubExact(d.calendar.reduce((a, x) => a + x.amount, 0))} — регулярные расходы ниже.</p>`
         : '<p class="small muted">Регулярных платежей нет — отметьте «каждый месяц» у аренды, коммунальных, связи.</p>'}
     </details>
     <details class="fin-details"${st.formOpen ? ' open' : ''} id="f-fin-exp-det"><summary><b>Расходы заведения</b> <span class="small muted">· ${fmtInt(d.expenses.length)} за месяц</span></summary>
       <div class="fin-form">
-        <input id="f-fin-amount" type="number" min="1" step="1" placeholder="Сумма, ₽" value="${esc(f.amount || '')}" inputmode="decimal">
+        <input id="f-fin-amount" type="number" min="0.01" step="0.01" placeholder="Сумма, ₽" value="${esc(f.amount || '')}" inputmode="decimal">
         <select id="f-fin-cat">${d.categories.map((k) => `<option${(f.category || 'Аренда') === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
         <input id="f-fin-title" maxlength="80" placeholder="За что (необязательно)" value="${esc(f.title || '')}">
         <input id="f-fin-date" type="date" value="${esc(f.date || ymd)}">
@@ -14057,7 +14064,7 @@ function financeBoxHtml(tenantId) {
       ${d.expenses.length ? `<ul class="fin-exp">${d.expenses.map((e) => `<li>
         <span class="num">${e.on.slice(8, 10)}.${e.on.slice(5, 7)}</span>
         <span>${esc(e.title || e.category)}<small class="muted">${esc(e.category)}${e.monthly ? ' · каждый месяц' : ''}</small></span>
-        <b class="num">${rub(e.amount)}</b>
+        <b class="num">${rubExact(e.amount)}</b>
         <button type="button" class="btn-link" data-fin-del="${esc(e.id)}" data-fin-monthly="${e.monthly ? 1 : 0}" style="width:auto">${e.monthly ? 'Прекратить' : 'Удалить'}</button>
       </li>`).join('')}</ul>` : '<p class="small muted">В этом месяце расходов нет.</p>'}
     </details>
@@ -14977,17 +14984,20 @@ async function downloadTableTents(tenantId, tenant, branding, formatId = 'tent-a
 
 const BILL_TOBACCO_RE = /кальян|табак|никотин|hookah|shisha|снюс|вейп|сигар/i;
 function sessionBill(session, excludeTobacco = true) {
+  // Скидка не действует никогда: обслуживание, доставка, недобор депозита стола.
+  const noPromo = ['zalpos_service', 'zalpos_delivery', 'zalpos_table_deposit'];
   const items = Array.isArray(session.orderItems) ? session.orderItems : [];
   let total = 0;
   let promoBase = 0;
   for (const i of items) {
-    const sum = (Number(i.price) || 0) * (Number(i.qty) || 0);
+    const sum = Math.round((Number(i.price) || 0) * (Number(i.qty) || 0) * 100) / 100;
     total += sum;
-    const restricted = i.menuItemId === 'zalpos_service' || (excludeTobacco && (i.noPromo === true || BILL_TOBACCO_RE.test(String(i.name || ''))));
+    const restricted = noPromo.includes(i.menuItemId) || (excludeTobacco && (i.noPromo === true || BILL_TOBACCO_RE.test(String(i.name || ''))));
     if (!restricted) promoBase += sum;
   }
   const discount = Math.min(100, Math.max(0, Number(session.discountPercent) || 0));
-  return Math.round((total - (promoBase * discount) / 100) * 100) / 100;
+  // В целых копейках — как касса (billAfterDiscount в lib/utils/parse.dart).
+  return (Math.round(total * 100) - Math.round((Math.round(promoBase * 100) * discount) / 100)) / 100;
 }
 
 // draw() кабинета перерисовывает вкладку на любой снапшот, а живые цифры

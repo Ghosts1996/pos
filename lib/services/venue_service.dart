@@ -6,6 +6,8 @@ import '../build_info.dart';
 import 'people_directory.dart';
 import '../models/venue_models.dart';
 import '../utils/shared_stream.dart';
+import '../utils/parse.dart';
+import '../utils/money.dart';
 
 /// Профиль заведения, FAQ и «счастливые часы».
 ///
@@ -180,9 +182,9 @@ class VenueService {
       if (p.about.isNotEmpty) 'О нас: ${p.about}',
       if (p.rules.isNotEmpty) 'Правила: ${p.rules}',
       if (p.depositFrom > 0)
-        'Депозит: от ${p.depositFrom.toStringAsFixed(0)} ₽ на компанию от ${p.depositGuests} чел.',
+        'Депозит: от ${rub(p.depositFrom)} на компанию от ${p.depositGuests} чел.',
       if (happy != null)
-        'Сейчас действует акция «${happy.title}»: −${happy.discountPercent.toStringAsFixed(0)}% '
+        'Сейчас действует акция «${happy.title}»: −${percentText(happy.discountPercent)}% '
             '(${happy.window})',
       if (p.faq.isNotEmpty) 'FAQ:',
       ...p.faq.map((f) => '- ${f.question} → ${f.answer}'),

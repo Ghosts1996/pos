@@ -37,11 +37,15 @@ class PromoPolicy {
   static bool guestTobacco(MenuItem item, {String categoryName = '', String categoryKind = ''}) =>
       categoryKind == 'hookah' || menuTobacco(item, categoryName);
 
+  /// Строки кассы, на которые скидка не действует никогда: процент за
+  /// обслуживание (скидка на него меняла бы сам процент), доставка и недобор
+  /// депозита стола. То же — NO_PROMO в guest-pay.js, console.js,
+  /// accounting-export.js и веб-версии гостя.
+  static const never = {'zalpos_service', 'zalpos_delivery', 'zalpos_table_deposit'};
+
   /// Позицию нельзя удешевлять скидкой и бонусами.
-  /// Процент за обслуживание (ServiceCharge.lineId) — никогда: это не
-  /// товар, а скидка на него меняла бы сам процент.
   static bool restricted(OrderItem item) =>
-      item.menuItemId == 'zalpos_service' || excludeTobacco && (item.noPromo || looksTobacco(item.name));
+      never.contains(item.menuItemId) || excludeTobacco && (item.noPromo || looksTobacco(item.name));
 
   /// Сумма позиций, на которые можно дать скидку и начислить/списать бонусы.
   static double promoBase(Iterable<OrderItem> items) =>

@@ -29,9 +29,9 @@ void main() {
     expect(ScanCode.parse(cola).isBoxGtin, isFalse);
     final own = ScanCode.parse('100245');
     expect([own.kind, own.key], [ScanKind.barcode, '100245']);
-    // Опечатка в контрольной цифре — не наш товар, а просто набор цифр.
+    // Опечатка в контрольной цифре — это уже другой код, а не наша кола.
     final wrong = cola.substring(0, 12) + '${(int.parse(cola[12]) + 1) % 10}';
-    expect(ScanCode.parse(wrong).key, wrong);
+    expect(ScanCode.parse(wrong).key, '0$wrong');
   });
 
   test('вода и напитки: номер 13 знаков — с GS, без GS, с префиксом', () {

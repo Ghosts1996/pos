@@ -43,6 +43,30 @@ class ChestnyZnakService {
     return docs.any((d) => d.exists);
   }
 
+  /// Почему код продать нельзя; null — можно (SaaS). Позицию из чека убрали
+  /// или чек вернули — упаковка снова на полке, её код свободен: раньше он
+  /// навсегда оставался «проданным».
+  Future<String?> soldProblem(MarkingCode code, {required String receiptId}) async {
+    final col = AppScope.col('marking_codes_sold');
+    final docs = await Future.wait({for (final id in [_docId(code), _hash(code.raw), _legacyDocId(code)]) col.doc(id).get()});
+    final sold = docs.where((d) => d.exists).firstOrNull;
+    if (sold == null) return null;
+    final data = sold.data()!;
+    final where = '${data['receiptId'] ?? ''}', itemId = '${data['menuItemId'] ?? ''}';
+    const taken = 'Этот код маркировки уже продан — второй раз продать нельзя';
+    if (where.isEmpty || itemId.isEmpty) return taken;
+    final check = (await AppScope.col('sessions').doc(where).get()).data();
+    if (check == null) return taken;
+    if (check['refunded'] == true) return null;
+    var qty = 0;
+    for (final o in (check['orderItems'] as List? ?? const [])) {
+      if (o is Map && o['menuItemId'] == itemId) qty += (o['qty'] as num?)?.toInt() ?? 0;
+    }
+    final codes = (await col.where('receiptId', isEqualTo: where).get()).docs.where((d) => d.data()['menuItemId'] == itemId).length;
+    if (codes > qty) return null;
+    return where == receiptId ? 'Эта упаковка уже в чеке' : taken;
+  }
+
   /// Онлайн-проверка кода напрямую в ИС МП «Честный знак» (методом
   /// `codes/check` — см. `chestny_znak_api_service.dart`). Возвращает null,
   /// если в Настройках → Интеграции не задан токен — тогда сканирование

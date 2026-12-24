@@ -7,6 +7,7 @@ import '../services/people_directory.dart';
 import '../services/tips_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/money.dart';
+import '../utils/parse.dart';
 import 'delivery_order_card.dart' show orderChannelLabel;
 
 /// «2 ч 10 мин», «45 мин».
@@ -159,7 +160,7 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
               _section('Сумма', [
                 _row('Позиции', rub(s.orderTotal)),
                 if (discount >= 0.005)
-                  _row('Скидка ${s.discountPercent.toStringAsFixed(s.discountPercent % 1 == 0 ? 0 : 1)} %', '− ${rub(discount)}'),
+                  _row('Скидка ${percentText(s.discountPercent)} %', '− ${rub(discount)}'),
                 _row('К оплате', rub(s.totalWithDiscount), bold: true),
                 if (s.advancePaid >= 0.005) _row('Аванс по брони', rub(s.advancePaid)),
                 if (s.guestPaidTotal >= 0.005) _row('Гость оплатил онлайн', rub(s.guestPaidTotal)),
@@ -169,7 +170,7 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
                 if (pays.isEmpty) Text(s.closedWithoutPayment ? 'Закрыт без оплаты' : 'Оплат нет', style: muted),
                 for (final p in pays) _row(p.$1, rub(p.$2)),
                 if (s.paymentAggregator >= 0.005 && s.aggregatorCommission > 0)
-                  _row('Комиссия агрегатора ${s.aggregatorCommission.toStringAsFixed(0)} %',
+                  _row('Комиссия агрегатора ${percentText(s.aggregatorCommission)} %',
                       '− ${rub(s.paymentAggregator - s.aggregatorPayout)}',
                       muted: true),
               ]),

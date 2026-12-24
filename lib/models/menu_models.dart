@@ -366,11 +366,24 @@ class MenuItem {
     return [MenuItemComponent(inventoryItemId: inventoryItemId, weight: weight, weightUnit: weightUnit)];
   }
 
+  /// Продукт привязали, а сколько списывать — не вписали: в прежней карточке
+  /// блюда количество было необязательным, и склад по такой позиции молчал.
+  bool get bareLink => !isComposite && inventoryItemId.isNotEmpty && weight <= 0;
+
+  /// [perPortion] с учётом склада: штучный товар без количества ([bareLink]) —
+  /// одна штука. Наливное и весовое не угадываем — «Рецепты» просят вписать.
+  List<MenuItemComponent> linesFor(Map<String, InventoryItem> stock) => !bareLink
+      ? perPortion
+      : [
+          if (stock[inventoryItemId]?.unit == InventoryUnit.pcs)
+            MenuItemComponent(inventoryItemId: inventoryItemId, weight: 1, weightUnit: InventoryUnit.pcs),
+        ];
+
   /// Себестоимость порции по техкарте (без модификаторов), ₽: брутто ×
   /// цена закупки продуктов склада [stock]. null — не всё посчитать: нет
   /// привязки к складу или цены закупки у какого-то продукта.
   double? costPrice(Map<String, InventoryItem> stock) {
-    final lines = perPortion;
+    final lines = linesFor(stock);
     if (lines.isEmpty) return null;
     var sum = 0.0;
     for (final c in lines) {

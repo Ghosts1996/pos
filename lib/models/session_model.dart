@@ -588,7 +588,8 @@ class OrderItem {
     return noPromo || PromoPolicy.looksTobacco(name) ? SaleKind.hookah : SaleKind.kitchen;
   }
 
-  double get total => price * qty;
+  /// Сумма строки до копейки (99,9 × 3 — ровно 299,70).
+  double get total => toKop(price * qty);
 
   static Map<String, int> _fitBy(Map<String, int> by, int qty) {
     var sum = by.values.fold<int>(0, (a, b) => a + b);
@@ -1005,12 +1006,13 @@ class SessionModel {
     };
   }
 
-  double get orderTotal => orderItems.fold(0.0, (acc, item) => acc + item.total);
+  double get orderTotal => toKop(orderItems.fold(0.0, (acc, item) => acc + item.total));
 
   /// Скидка — только на позиции, которые можно удешевлять (кальяны по
   /// умолчанию нет, см. PromoPolicy).
   double get promoBase => PromoPolicy.promoBase(orderItems);
-  double get totalWithDiscount => orderTotal - promoBase * discountPercent / 100;
+  double get totalWithDiscount =>
+      billAfterDiscount(total: orderTotal, promoBase: promoBase, percent: discountPercent);
 
   /// Сумма, фактически принятая при оплате (нал + карта + терминал + агрегатор
   /// + за счёт заведения).

@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../services/app_auth.dart';
+import '../utils/parse.dart' show tidyNum;
 import 'cache_store.dart';
 import 'server_clock.dart';
 
@@ -119,7 +120,7 @@ Object? _applyValue(Object? cur, Object? v, bool merge, int now) {
         return {'__pts': now};
       case 'increment':
         final n = (m['value'] as num?) ?? 0;
-        return (cur is num ? cur : 0) + n;
+        return tidyNum((cur is num ? cur : 0) + n);
       case 'arrayUnion':
         final arr = cur is List ? List<Object?>.of(cur) : <Object?>[];
         for (final x in (m['value'] as List? ?? const [])) {
@@ -293,7 +294,11 @@ class PendingWrite {
   final Map<String, Object?>? data;
   final bool merge;
   final int? ver;
-  const PendingWrite(this.op, this.path, {this.data, this.merge = false, this.ver});
+
+  /// Изменить, только если документ ещё есть: удалили — сервер пропустит эту
+  /// запись, а не всю пачку.
+  final bool opt;
+  const PendingWrite(this.op, this.path, {this.data, this.merge = false, this.ver, this.opt = false});
 
   Map<String, Object?> toWire() => {
         'op': op,
@@ -301,11 +306,34 @@ class PendingWrite {
         if (data != null) 'data': data,
         if (merge) 'merge': true,
         if (op == 'update') 'exists': true,
+        if (opt) 'opt': true,
         if (ver != null) 'ver': ver,
       };
 
   static PendingWrite fromJson(Map j) => PendingWrite(j['op'] as String, j['path'] as String,
-      data: (j['data'] as Map?)?.cast<String, Object?>(), merge: j['merge'] == true, ver: (j['ver'] as num?)?.toInt());
+      data: (j['data'] as Map?)?.cast<String, Object?>(),
+      merge: j['merge'] == true,
+      ver: (j['ver'] as num?)?.toInt(),
+      opt: j['opt'] == true);
+}
+
+/// Когда отложенную транзакцию больше не проводить: в документе [path] поле
+/// [field] уже равно [value] (чек закрыли на другой кассе). Нужно после
+/// перезапуска приложения, когда повторить саму транзакцию нечем: без этого
+/// старая запись легла бы поверх чужой оплаты и списала склад второй раз.
+class WriteGuard {
+  final String path;
+  final String field;
+  final Object value;
+
+  /// Что сказать кассиру.
+  final String text;
+  const WriteGuard(this.path, this.field, this.value, this.text);
+
+  Map<String, Object?> toJson() => {'path': path, 'field': field, 'value': value, 'text': text};
+  static WriteGuard? fromJson(Object? j) => j is Map && j['path'] is String && j['value'] != null
+      ? WriteGuard(j['path'] as String, '${j['field']}', j['value'] as Object, '${j['text'] ?? ''}')
+      : null;
 }
 
 /// Очередь неподтверждённых записей. Любое изменение увеличивает [version]:
@@ -430,8 +458,9 @@ class PendingBatch {
   /// а запись уже прошла) сервер узнаёт и не применяет второй раз — иначе
   /// «+1 бонус» или «−1 со склада» удвоились бы.
   final String key;
+  final WriteGuard? guard;
 
-  PendingBatch(this.id, this.writes, {this.retry, String? key}) : key = key ?? newBatchKey() {
+  PendingBatch(this.id, this.writes, {this.retry, String? key, this.guard}) : key = key ?? newBatchKey() {
     // Ошибку записи без ожидающего (unawaited) не роняем в зону приложения.
     done.future.catchError((_) {});
     accepted.future.catchError((_) {});
@@ -632,7 +661,9 @@ class LocalEngine {
           final writes = [for (final w in (b as Map)['writes'] as List) PendingWrite.fromJson(w as Map)];
           final key = b['key'];
           if (settled.contains(key)) continue; // сервер на неё уже ответил
-          if (writes.isNotEmpty) pending.add(PendingBatch(_nextBatch++, writes, key: key is String && key.isNotEmpty ? key : null));
+          if (writes.isEmpty) continue;
+          pending.add(PendingBatch(_nextBatch++, writes,
+              key: key is String && key.isNotEmpty ? key : null, guard: WriteGuard.fromJson(b['guard'])));
         }
       }
     } catch (e) {
@@ -746,7 +777,12 @@ class LocalEngine {
       if (_ackedDocs.isNotEmpty || settled.isNotEmpty) await _saveDocs(_ackedDocs, settled: settled);
       try {
         await _writeAtomic('pending.json', () => jsonEncode([
-              for (final b in pending) {'key': b.key, 'writes': [for (final w in b.writes) w.toWire()]}
+              for (final b in pending)
+                {
+                  'key': b.key,
+                  if (b.guard != null) 'guard': b.guard!.toJson(),
+                  'writes': [for (final w in b.writes) w.toWire()],
+                }
             ]));
         _settledKeys.removeAll(settled); // в файле очереди их больше нет
       } catch (e) {
@@ -1061,9 +1097,11 @@ class LocalEngine {
   // ---------------------------------------------------------- запись
 
   /// Пачка записей: сразу видна на устройстве, на сервер уходит по очереди.
-  Future<void> enqueue(List<PendingWrite> writes, {Future<void> Function()? retry}) {
+  /// [key] — ключ записи, которую уже пробовали отправить: ответ не пришёл, и
+  /// сервер мог её применить — по ключу он её узнает и второй раз не запишет.
+  Future<void> enqueue(List<PendingWrite> writes, {Future<void> Function()? retry, String? key, WriteGuard? guard}) {
     if (writes.isEmpty) return Future.value();
-    final b = PendingBatch(_nextBatch++, writes, retry: retry);
+    final b = PendingBatch(_nextBatch++, writes, retry: retry, key: key, guard: guard);
     pending.add(b);
     _savePending();
     for (final w in writes) {
@@ -1172,8 +1210,34 @@ class LocalEngine {
                 if (!b.done.isCompleted) b.done.completeError(err);
               }
             } else {
-              // Приложение перезапускали — повтор недоступен: последняя запись побеждает.
-              final plain = [for (final w in b.writes) if (w.op != 'check') PendingWrite(w.op, w.path, data: w.data, merge: w.merge)];
+              // Приложение перезапускали — повторить саму транзакцию нечем.
+              final guard = b.guard;
+              if (guard != null) {
+                final Object? now;
+                try {
+                  final j = await post('/db/get', {'paths': [guard.path]});
+                  _absorbDocs(j['docs'] as List);
+                  now = docs[guard.path]?.data?[guard.field];
+                } catch (_) {
+                  // Связь снова пропала — вся очередь ждёт.
+                  pending.insert(0, b);
+                  _savePending();
+                  _retryTimer = Timer(Duration(seconds: _retryDelay), _kickFlush);
+                  _retryDelay = min(_retryDelay * 2, 15);
+                  return;
+                }
+                if (now == guard.value) {
+                  _settle(b);
+                  lastRejected.value = guard.text;
+                  if (!b.done.isCompleted) b.done.completeError(e);
+                  continue;
+                }
+              }
+              // Последняя запись побеждает.
+              final plain = [
+                for (final w in b.writes)
+                  if (w.op != 'check') PendingWrite(w.op, w.path, data: w.data, merge: w.merge, opt: w.opt)
+              ];
               final nb = PendingBatch(b.id, plain);
               pending.insert(0, nb);
               nb.done.future.then((_) {
@@ -1240,11 +1304,18 @@ class LocalEngine {
   /// Подтверждённая запись — в кэш (подписка позже пришлёт точные данные).
   void _applyAck(List<PendingWrite> writes, List results) {
     final vers = <String, int>{for (final r in results) (r as Map)['path'] as String: (r['ver'] as num?)?.toInt() ?? 0};
+    final gone = {for (final r in results) if ((r as Map)['gone'] == true) r['path'] as String};
     final now = _now;
     for (final w in writes) {
       if (w.op == 'check') continue;
       final ver = vers[w.path] ?? 0;
       final cur = docs[w.path];
+      if (gone.contains(w.path)) {
+        // Документ удалили раньше — запись сервер пропустил.
+        if (_store != null) _ackedDocs.add(w.path);
+        _putDoc(w.path, null, ver, notify: false, force: true);
+        continue;
+      }
       if (cur != null && cur.ver >= ver && ver != 0) continue;
       if (_store != null) _ackedDocs.add(w.path);
       if (w.op == 'delete') {
@@ -1334,16 +1405,40 @@ class LocalEngine {
     });
   }
 
-  Future<void> commitTransaction(List<PendingWrite> writes) async {
-    try {
-      final j = await post('/db/commit', {'writes': [for (final w in writes) w.toWire()]});
-      _applyAck(writes, j['results'] as List? ?? const []);
-      for (final w in writes) {
-        _changed(w.path);
+  /// Записи транзакции. [key] — как у пачки: ответ потерялся, а сервер запись
+  /// уже применил, — повтор с тем же ключом он узнает. [tries] — сколько раз
+  /// спросить, прежде чем сказать «нет связи».
+  Future<void> commitTransaction(List<PendingWrite> writes, {required String key, int tries = 1}) async {
+    for (var i = 1;; i++) {
+      try {
+        final j = await post('/db/commit', {'key': key, 'writes': [for (final w in writes) w.toWire()]});
+        _applyAck(writes, j['results'] as List? ?? const []);
+        for (final w in writes) {
+          _changed(w.path);
+        }
+        return;
+      } on _Offline {
+        if (i >= tries) throw dbError('unavailable', 'Нет связи с сервером');
+        await Future<void>.delayed(Duration(milliseconds: 500 * i));
       }
-    } on _Offline {
-      throw dbError('unavailable', 'Нет связи с сервером');
     }
+  }
+
+  /// Документы одним запросом (карточки блюд и продукты чека). Нет связи или
+  /// [cacheOnly] — из памяти устройства; о чём память не знает — known: false.
+  Future<Map<String, DocView>> getDocs(List<String> paths, {bool cacheOnly = false}) async {
+    if (!cacheOnly && !knownOffline) {
+      try {
+        for (var i = 0; i < paths.length; i += 300) {
+          final j = await post('/db/get', {'paths': paths.sublist(i, min(i + 300, paths.length))},
+              timeout: const Duration(seconds: 12));
+          _absorbDocs(j['docs'] as List);
+        }
+      } on _Offline {
+        // Дальше — что помнит устройство.
+      }
+    }
+    return {for (final p in paths) p: view(p)};
   }
 
   // ---------------------------------------------------------- подписки

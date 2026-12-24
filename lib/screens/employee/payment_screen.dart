@@ -44,6 +44,7 @@ import '../../utils/human_error.dart';
 import '../../utils/checkout_checks.dart';
 import '../../utils/terminal_charge.dart';
 import '../../utils/parse.dart';
+import '../../utils/money.dart';
 
 /// Экран оплаты гостя — открывается по кнопке "Закрыть стол". Позволяет
 /// разбить сумму на наличные / карту / терминал / агрегатор доставки / за
@@ -288,7 +289,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// Сумма, которую ещё нужно взять с гостя: счёт со скидкой минус
   /// списанные бонусы и сертификат.
   double get _total {
-    final rest = widget.session.totalWithDiscount - _bonusPaid;
+    final rest = toKop(widget.session.totalWithDiscount - _bonusPaid);
     return rest < 0 ? 0 : rest;
   }
 
@@ -300,12 +301,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
   double get _tipsTotal => _closeWithoutPayment ? 0 : _tips.fold(0.0, (a, t) => a + t.amount);
 
   /// Всего взять с гостя: счёт + чаевые.
-  double get _due => _total + _tipsTotal;
+  double get _due => toKop(_total + _tipsTotal);
 
   /// Сколько ещё можно оплатить бонусами: только позиции без табака.
   double get _bonusLimit {
     final s = widget.session;
-    final base = s.promoBase * (1 - s.discountPercent / 100) - _bonusPaid;
+    final base = toKop(s.promoBase * (1 - s.discountPercent / 100) - _bonusPaid);
     return base < 0 ? 0 : base;
   }
 
@@ -566,20 +567,20 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return v.toStringAsFixed(2).replaceAll('.', ',');
   }
 
-  double get _paidTotal => _methods.fold(0.0, (sum, m) => sum + m.parse());
-  double get _diff => _due - _paidTotal;
+  double get _paidTotal => toKop(_methods.fold(0.0, (sum, m) => sum + m.parse()));
+  double get _diff => toKop(_due - _paidTotal);
 
   /// Сдача гостю: переплата, которую покрывают внесённые наличные (гость дал
   /// 5000 за чек 4600). Переплата картой или терминалом — это опечатка, а не
   /// сдача, и она по-прежнему не даёт провести оплату.
   double get _change {
-    final over = _paidTotal - _due;
+    final over = toKop(_paidTotal - _due);
     return over > 0.004 && over <= _cash.parse() + 0.004 ? over : 0;
   }
 
   /// Наличные, которые остаются в кассе: внесено минус сдача. Именно эта
   /// сумма уходит в выручку, фискальный чек и начисление бонусов.
-  double get _cashNet => _cash.parse() - _change;
+  double get _cashNet => toKop(_cash.parse() - _change);
 
   bool get _canPay =>
       _aggProblem == null &&
@@ -1009,14 +1010,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
       final paidVia = _closeWithoutPayment
           ? 'Без оплаты'
           : [
-              if (_cash.parse() > 0) 'наличные ${_cash.parse().toStringAsFixed(0)}₽',
-              if (_change > 0) 'сдача ${_change.toStringAsFixed(0)}₽',
-              if (_card.parse() > 0) 'карта ${_card.parse().toStringAsFixed(0)}₽',
-              if (_terminal.parse() > 0) 'терминал ${_terminal.parse().toStringAsFixed(0)}₽',
-              if (_agg.parse() > 0) '${_aggChoice?.label ?? 'агрегатор'} ${_agg.parse().toStringAsFixed(0)}₽',
-              if (_comp.parse() > 0) 'заведение ${_comp.parse().toStringAsFixed(0)}₽',
-              if (_bonusPaid > 0) 'бонусы ${_bonusPaid.toStringAsFixed(0)}₽',
-              if (_tipsTotal > 0) 'в т.ч. чаевые ${_tipsTotal.toStringAsFixed(0)}₽',
+              if (_cash.parse() > 0) 'наличные ${rub(_cash.parse())}',
+              if (_change > 0) 'сдача ${rub(_change)}',
+              if (_card.parse() > 0) 'карта ${rub(_card.parse())}',
+              if (_terminal.parse() > 0) 'терминал ${rub(_terminal.parse())}',
+              if (_agg.parse() > 0) '${_aggChoice?.label ?? 'агрегатор'} ${rub(_agg.parse())}',
+              // В SaaS бонусы и «за счёт заведения» — строками перед «ИТОГО».
+              if (!kSaasMode && _comp.parse() > 0) 'заведение ${rub(_comp.parse())}',
+              if (!kSaasMode && _bonusPaid > 0) 'бонусы ${rub(_bonusPaid)}',
+              if (_tipsTotal > 0) 'в т.ч. чаевые ${rub(_tipsTotal)}',
             ].join(', ');
       var venueName = VenueService.instance.cached.name.trim();
       if (venueName.isEmpty) {
@@ -1027,7 +1029,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if (venueName.isEmpty) venueName = AppScope.branding?.appName.trim() ?? '';
       final name = venueName.isEmpty ? (kSaasMode ? 'Спасибо за визит' : 'Кальянная') : venueName;
       final closedAt = DateTime.now();
-      final method = paidVia.isEmpty ? 'Наличные' : paidVia;
+      final method = paidVia.isNotEmpty
+          ? paidVia
+          : kSaasMode && _bonusPaid > 0.004
+              ? 'Оплачено бонусами'
+              : kSaasMode && _comp.parse() > 0.004
+                  ? 'За счёт заведения'
+                  : 'Наличные';
       final vp = VenueService.instance.cached;
       final seller = kSaasMode && vp.sellerName.trim().isNotEmpty
           ? [
@@ -1059,11 +1067,27 @@ class _PaymentScreenState extends State<PaymentScreen> {
       final items = widget.session.orderItems;
       final hookah = items.where((i) => i.effectiveKind == SaleKind.hookah).toList();
       final rest = items.where((i) => i.effectiveKind != SaleKind.hookah).toList();
+      // Как из суммы позиций получилась сумма к оплате (SaaS).
+      final s = widget.session;
+      final off = toKop(s.orderTotal - s.totalWithDiscount);
+      final comp = _closeWithoutPayment ? 0.0 : _comp.parse();
+      List<(String, double)> adjust(double full, double discount, {bool bonuses = true}) {
+        final list = <(String, double)>[
+          if (discount > 0.004) ('Скидка ${percentText(s.discountPercent)}%', -discount),
+          if (bonuses && _bonusPaid > 0.004) ('Бонусы', -_bonusPaid),
+          if (bonuses && comp > 0.004) ('За счёт заведения', -comp),
+        ];
+        return !kSaasMode || list.isEmpty ? const [] : [('Сумма', full), ...list];
+      }
+
+      final payable = kSaasMode ? toKop((_total - comp).clamp(0, double.infinity)) : _total;
       if (_splitHookah && hookah.isNotEmpty && rest.isNotEmpty) {
         final discount = widget.session.discountPercent / 100;
+        final hookahFull = toKop(hookah.fold<double>(0, (a, i) => a + i.total));
         final hookahTotal =
-            hookah.fold<double>(0, (a, i) => a + i.total * (PromoPolicy.restricted(i) ? 1 : 1 - discount));
-        final restTotal = (_total - hookahTotal).clamp(0, double.infinity).toDouble();
+            toKop(hookah.fold<double>(0, (a, i) => a + i.total * (PromoPolicy.restricted(i) ? 1 : 1 - discount)));
+        final hookahOff = toKop(hookahFull - hookahTotal);
+        final restTotal = toKop((payable - hookahTotal).clamp(0, double.infinity));
         await printer.printReceipt(ReceiptData(
           venueName: name,
           title: 'Кальяны',
@@ -1071,6 +1095,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           employeeName: widget.session.employeeName,
           closedAt: closedAt,
           items: lines(hookah),
+          adjustments: adjust(hookahFull, hookahOff, bonuses: false),
           total: hookahTotal,
           paymentMethod: method,
           footerNote: 'Кухня и бар — отдельным чеком',
@@ -1083,6 +1108,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           employeeName: widget.session.employeeName,
           closedAt: closedAt,
           items: lines(rest),
+          adjustments: adjust(toKop(s.orderTotal - hookahFull), toKop(off - hookahOff)),
           total: restTotal,
           paymentMethod: method,
           sellerLines: seller,
@@ -1094,7 +1120,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
           employeeName: widget.session.employeeName,
           closedAt: closedAt,
           items: lines(items),
-          total: _total,
+          adjustments: adjust(s.orderTotal, off),
+          total: payable,
           paymentMethod: method,
           sellerLines: seller,
           fiscal: fiscalCopy,
@@ -1261,13 +1288,21 @@ class _PaymentScreenState extends State<PaymentScreen> {
         }
       }
 
+      // Копейки от процентной скидки: сумма строк — ровно счёт, который платит гость.
+      var free = discountable;
+      if (kSaasMode) {
+        final fit = alignToTotal(items, free, widget.session.totalWithDiscount);
+        items = fit.items;
+        free = fit.eligible;
+      }
+
       // SaaS: бонусы своей программы и «за счёт заведения» — это скидка в
       // цене позиций (54-ФЗ), а не оплата «предоплатой» или «встречным
       // предоставлением». Что не поместилось в разрешённые позиции — как раньше.
       var compAsPayment = _comp.parse();
       var bonusAsPayment = _bonusPaid;
       if (kSaasMode && !_closeWithoutPayment) {
-        final spread = spreadDiscount(items, discountable, _bonusPaid + _comp.parse());
+        final spread = spreadDiscount(items, free, _bonusPaid + _comp.parse());
         items = spread.items;
         bonusAsPayment = spread.rest > _comp.parse() ? spread.rest - _comp.parse() : 0;
         compAsPayment = spread.rest > _comp.parse() ? _comp.parse() : spread.rest;
@@ -1344,7 +1379,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
             more: [for (final r in sent.skip(1)) r.toJson()]).catchError((Object _) {}));
       }
 
-      if (kSaasMode && result.success && !result.pending && !result.queued) _lastFiscal = result;
+      // QR на печатной копии проверяют в приложении ФНС: сумма в нём — сумма
+      // самого кассового чека. Два юрлица — два чека, общей копии у них нет.
+      if (kSaasMode && parts.length == 1 && result.success && !result.pending && !result.queued) _lastFiscal = result;
       if (result.queued) {
         _showKassaWarning('Касса сейчас недоступна — чек сохранён и пробьётся сам, когда связь вернётся');
       } else if (!result.success) {

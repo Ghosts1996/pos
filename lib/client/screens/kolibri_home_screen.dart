@@ -19,6 +19,7 @@ import 'kolibri_stories_screen.dart';
 import '../../utils/table_label.dart';
 import '../../utils/money.dart';
 import '../i18n/tr_text.dart';
+import '../../utils/parse.dart';
 
 /// Главный экран гостя: бонусы, текущий визит, ближайшая бронь и быстрые
 /// действия. Все блоки живые — данные те же, что видит кассир на POS.
@@ -293,7 +294,7 @@ class KolibriHomeScreen extends StatelessWidget {
                   child: Text(kSaasMode ? bonusesLabel(bonus) : rub(bonus), style: KolibriFonts.display(kSaasMode ? 40 : 48, color: cardAccent)),
                 ),
                 const SizedBox(height: 4),
-                Text('Уровень «$tier» · кешбэк ${cashback.toStringAsFixed(0)}%',
+                Text('Уровень «$tier» · кешбэк ${percentText(cashback)}%',
                     style: TextStyle(color: metal?.inkMuted ?? KolibriColors.textMuted, fontSize: 12)),
                 if (kSaasMode)
                   Text('1 бонус = 1 ₽ при оплате',

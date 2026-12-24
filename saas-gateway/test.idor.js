@@ -139,7 +139,7 @@ async function main() {
   const STAFF_OK = {
     "/onlinePayCheck": null, "/chainPoints": null, "/chainPointJoin": null, "/invoiceImportAi": ["start"],
     "/tobaccoShelf": ["catalog", "scanStart", "learn", "scanResult"], "/barShelf": ["", "scanStart"], "/antifraud": ["cameras"],
-    "/vision": ["", "get", "test", "testEvent"], "/chainOps": ["", "stock", "points"],
+    "/vision": ["", "get", "test", "testEvent"], "/chainOps": ["", "stock", "points"], "/productHint": null,
   };
   const extra = [];
   const ownBody = { tenantId: "tenA", chainId: "chA", sessionId: "s1", month: "2026-11", from: "2026-11-01", to: "2026-11-30", kind: "yandex" };

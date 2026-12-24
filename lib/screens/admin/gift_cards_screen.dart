@@ -151,77 +151,90 @@ class _GiftCardsScreenState extends State<GiftCardsScreen> {
     final days = TextEditingController(text: '30');
     final comment = TextEditingController();
 
+    // Не число — ошибка у поля: «5 шт» раньше молча становилось нулём, то есть
+    // сертификатом «без ограничения».
+    String? amountError, usesError, daysError;
+    int? whole(TextEditingController c) {
+      final v = parseNumber(c.text);
+      return v == null || v < 0 || v != v.roundToDouble() || v > 1000000 ? null : v.toInt();
+    }
+
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Выпустить сертификат'),
-        // Четыре поля с подсказками не помещаются в диалог на невысоком
-        // экране — особенно когда снизу выезжает клавиатура.
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: amount,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Бонусов каждому',
-                  helperText: 'Столько получит на счёт каждый успевший гость',
-                  helperMaxLines: 2,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          title: const Text('Выпустить сертификат'),
+          // Четыре поля с подсказками не помещаются в диалог на невысоком
+          // экране — особенно когда снизу выезжает клавиатура.
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amount,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Бонусов каждому',
+                    helperText: 'Столько получит на счёт каждый успевший гость',
+                    helperMaxLines: 2,
+                    errorText: amountError,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: uses,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Сколько человек успеет',
-                  helperText: '0 — без ограничения',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: uses,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Сколько человек успеет',
+                    helperText: '0 — без ограничения',
+                    errorText: usesError,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: days,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Действует дней',
-                  helperText: '0 — без срока',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: days,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Действует дней',
+                    helperText: '0 — без срока',
+                    errorText: daysError,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: comment,
-                decoration: const InputDecoration(
-                  labelText: 'Заметка (необязательно)',
-                  hintText: 'Пост в ТГ на выходные',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: comment,
+                  decoration: const InputDecoration(
+                    labelText: 'Заметка (необязательно)',
+                    hintText: 'Пост в ТГ на выходные',
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+            FilledButton(
+                onPressed: () {
+                  setSt(() {
+                    amountError = (whole(amount) ?? 0) <= 0 ? 'Целое число больше нуля' : null;
+                    usesError = whole(uses) == null ? 'Целое число, 0 — без ограничения' : null;
+                    daysError = whole(days) == null ? 'Целое число, 0 — без срока' : null;
+                  });
+                  if (amountError == null && usesError == null && daysError == null) Navigator.pop(ctx, true);
+                },
+                child: const Text('Выпустить')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Выпустить')),
-        ],
       ),
     );
     if (ok != true) return;
 
-    final value = parseNumber(amount.text.replaceAll(',', '.')) ?? 0;
-    if (value <= 0) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Укажите, сколько бонусов начислять')),
-      );
-      return;
-    }
-
     final GiftCard card;
     try {
       card = await _service.issue(
-        bonusAmount: value,
-        maxUses: int.tryParse(uses.text.trim()) ?? 0,
-        validDays: int.tryParse(days.text.trim()) ?? 0,
+        bonusAmount: whole(amount)!.toDouble(),
+        maxUses: whole(uses)!,
+        validDays: whole(days)!,
         comment: comment.text.trim(),
         issuedBy: widget.employee.name,
       );

@@ -31,16 +31,20 @@ export function fmtDateTime(v, tz = 'Europe/Moscow') {
 /** Скидка чека, 0…100 % — рамки как в кассе (clampPercent). */
 const discountOf = (s) => Math.min(100, Math.max(0, num(s.discountPercent)));
 
+/** Скидка не действует никогда: обслуживание, доставка, недобор депозита стола (PromoPolicy.never на кассе). */
+const NO_PROMO = new Set(['zalpos_service', 'zalpos_delivery', 'zalpos_table_deposit']);
+
 /** Сумма чека — как на кассе и в «Обзоре» (sessionBill): позиции минус скидка, кальяны без скидки. */
 export function checkTotal(s, excludeTobacco = true, tobaccoRe = BILL_TOBACCO_RE) {
   let total = 0;
   let promoBase = 0;
   for (const i of Array.isArray(s.orderItems) ? s.orderItems : []) {
-    const sum = num(i.price) * num(i.qty);
+    const sum = r2(num(i.price) * num(i.qty));
     total += sum;
-    if (!(i.menuItemId === 'zalpos_service' || (excludeTobacco && (i.noPromo === true || tobaccoRe.test(String(i.name || '')))))) promoBase += sum;
+    if (!(NO_PROMO.has(i.menuItemId) || (excludeTobacco && (i.noPromo === true || tobaccoRe.test(String(i.name || '')))))) promoBase += sum;
   }
-  return r2(total - (promoBase * discountOf(s)) / 100);
+  // В целых копейках — как касса (billAfterDiscount в lib/utils/parse.dart).
+  return (Math.round(total * 100) - Math.round((Math.round(promoBase * 100) * discountOf(s)) / 100)) / 100;
 }
 
 /** Чек пробит на кассе (54-ФЗ): при оплате ушёл на ККТ или в её очередь,
@@ -207,7 +211,7 @@ export function build1cSheets(sessions, menu, { tz = 'Europe/Moscow', excludeTob
       const qty = num(i.qty);
       if (qty <= 0) continue;
       const name = String(i.name || '').trim() || 'Позиция';
-      const noDisc = i.menuItemId === 'zalpos_service' || (excludeTobacco && (i.noPromo === true || tobaccoRe.test(name)));
+      const noDisc = NO_PROMO.has(i.menuItemId) || (excludeTobacco && (i.noPromo === true || tobaccoRe.test(name)));
       const sum = num(i.price) * qty * (noDisc ? 1 : 1 - disc / 100);
       const vat = vatOf(i);
       const kind = kindOf(i);

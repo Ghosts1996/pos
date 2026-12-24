@@ -8,6 +8,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/bill_split.dart';
 import '../../utils/table_label.dart';
 import '../../utils/money.dart';
+import '../../utils/parse.dart';
 
 /// «Разделить счёт» — компания платит не одним чеком.
 ///
@@ -119,7 +120,7 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
                   style: TextStyle(fontSize: 36, fontWeight: FontWeight.w700, color: AppColors.success),
                 ),
               const SizedBox(height: 6),
-              Text('Счёт ${formatKopecks(totalK)}${s.discountPercent > 0 ? ' (со скидкой ${s.discountPercent.toStringAsFixed(0)}%)' : ''}',
+              Text('Счёт ${formatKopecks(totalK)}${s.discountPercent > 0 ? ' (со скидкой ${percentText(s.discountPercent)}%)' : ''}',
                   style: TextStyle(color: AppColors.textMuted)),
               if (!equal) ...[
                 const SizedBox(height: 10),

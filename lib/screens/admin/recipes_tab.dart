@@ -54,8 +54,8 @@ class _RecipesTabState extends State<RecipesTab> {
                 ),
               );
             }
-            final withRecipe = items.where((m) => m.hasAnyInventoryLink).length;
-            final broken = items.where((m) => recipeProblems(m.perPortion, stock).isNotEmpty).length;
+            final withRecipe = items.where((m) => m.linesFor(stock).isNotEmpty).length;
+            final broken = items.where((m) => _problems(m, stock).isNotEmpty).length;
             final catName = {for (final c in cats) c.id: c.name};
             // Поиск (SaaS): блюдо, раздел или продукт из рецепта («молоко» —
             // все блюда с молоком).
@@ -65,15 +65,15 @@ class _RecipesTabState extends State<RecipesTab> {
                 searchMatches(_q, [
                   m.name,
                   catName[m.categoryId] ?? '',
-                  for (final l in m.isComposite ? m.components : m.perPortion) stock[l.inventoryItemId]?.name ?? '',
-                  if (m.hasInventoryLink) stock[m.inventoryItemId]?.name ?? '',
+                  for (final l in m.components) stock[l.inventoryItemId]?.name ?? '',
+                  if (m.inventoryItemId.isNotEmpty) stock[m.inventoryItemId]?.name ?? '',
                 ]);
             bool show(MenuItem m) =>
                 found(m) &&
                 switch (_filter) {
                   _Filter.all => true,
-                  _Filter.missing => !m.hasAnyInventoryLink,
-                  _Filter.problems => recipeProblems(m.perPortion, stock).isNotEmpty,
+                  _Filter.missing => m.linesFor(stock).isEmpty,
+                  _Filter.problems => _problems(m, stock).isNotEmpty,
                 };
             final order = [for (final c in cats) c.id, ...items.map((m) => m.categoryId).where((id) => !catName.containsKey(id)).toSet()];
             final list = ListView(
@@ -135,9 +135,19 @@ class _RecipesTabState extends State<RecipesTab> {
     );
   }
 
+  /// Что не так с рецептом. Продукт привязан, а количество не вписано: у
+  /// штучного это одна штука, у остальных склад стоит на месте — говорим.
+  static List<String> _problems(MenuItem m, Map<String, InventoryItem> stock) => recipeProblems(
+      m.isComposite
+          ? m.components
+          : m.bareLink && m.linesFor(stock).isEmpty
+              ? [MenuItemComponent(inventoryItemId: m.inventoryItemId, weight: 0, weightUnit: m.weightUnit)]
+              : m.linesFor(stock),
+      stock);
+
   Widget _tile(MenuItem m, Map<String, InventoryItem> stock) {
-    final lines = m.perPortion;
-    final problems = recipeProblems(lines, stock);
+    final lines = m.linesFor(stock);
+    final problems = _problems(m, stock);
     final cost = m.costPrice(stock);
     final fc = m.foodCostPercent(stock);
     final n = portionsAvailable(m, stock);
@@ -145,9 +155,8 @@ class _RecipesTabState extends State<RecipesTab> {
     if (m.isComposite) {
       final k = m.components.length;
       what = '$k ${pluralRu(k, 'продукт', 'продукта', 'продуктов')}${m.recipePortions > 1 ? ' · на ${m.recipePortions} ${pluralRu(m.recipePortions, 'порцию', 'порции', 'порций')}' : ''}';
-    } else if (m.hasInventoryLink) {
-      final inv = stock[m.inventoryItemId];
-      what = '${inv?.name ?? '—'} ${m.weightUnit.formatWithLabel(m.weight)}';
+    } else if (lines.isNotEmpty) {
+      what = '${stock[m.inventoryItemId]?.name ?? '—'} · ${lines.first.weightUnit.formatWithLabel(lines.first.weight)}';
     } else {
       what = 'Не списывает склад — добавьте рецепт';
     }
@@ -155,10 +164,10 @@ class _RecipesTabState extends State<RecipesTab> {
       leading: Icon(
         problems.isNotEmpty
             ? Icons.error_outline
-            : m.hasAnyInventoryLink
+            : lines.isNotEmpty
                 ? Icons.receipt_long_outlined
                 : Icons.remove_circle_outline,
-        color: problems.isNotEmpty ? AppColors.danger : (m.hasAnyInventoryLink ? AppColors.accent : AppColors.textMuted),
+        color: problems.isNotEmpty ? AppColors.danger : (lines.isNotEmpty ? AppColors.accent : AppColors.textMuted),
       ),
       title: Text(m.name),
       subtitle: Column(
@@ -176,15 +185,15 @@ class _RecipesTabState extends State<RecipesTab> {
         ],
       ),
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => _edit(m),
+      onTap: () => _edit(m, stock),
     );
   }
 
-  Future<void> _edit(MenuItem m) async {
+  Future<void> _edit(MenuItem m, Map<String, InventoryItem> stock) async {
     final r = await openRecipeEditor(
       context,
       title: 'Рецепт: ${m.name}',
-      lines: m.isComposite ? m.components : m.perPortion,
+      lines: m.isComposite ? m.components : m.linesFor(stock),
       portions: m.isComposite ? m.recipePortions : 1,
       price: m.price,
     );

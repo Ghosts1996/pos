@@ -22,6 +22,7 @@ import '../../utils/money.dart';
 import 'kolibri_order_screen.dart';
 import '../i18n/tr_text.dart';
 import '../i18n/guest_lang.dart';
+import '../../utils/parse.dart';
 
 /// «Мой стол»: живой счёт гостя.
 ///
@@ -364,7 +365,7 @@ class _KolibriVisitScreenState extends State<KolibriVisitScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text('Скидка ${s.discountPercent.toStringAsFixed(0)}%',
+                        child: Text('Скидка ${percentText(s.discountPercent)}%',
                             style: TextStyle(color: KolibriColors.gold)),
                       ),
                       Text(

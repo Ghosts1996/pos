@@ -152,6 +152,7 @@ export function contains(id, target, stock, depth = 0) {
 export function lineProblem(line, stock) {
   const it = stock[line.itemId];
   if (!it) return 'продукт удалён со склада — замените или уберите строку';
+  if (!(num(line.qty) > 0)) return 'не указано, сколько списывать на порцию — склад не меняется';
   if (!compatible(line.unit, it.unit)) return `на складе ${UNIT[unitOf(it.unit)]}, в рецепте ${UNIT[unitOf(line.unit)]}`;
   if (it.active === false) return 'продукт выключен на складе';
   return '';

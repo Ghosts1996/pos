@@ -13,6 +13,7 @@ import '../../services/audit_log_service.dart';
 import '../../services/firestore_service.dart';
 import '../../services/kitchen_cancel_print.dart';
 import '../../widgets/printer_issue_snack.dart';
+import '../../services/sale_scan.dart';
 import '../../services/scanner_service.dart';
 import '../../services/chestny_znak_service.dart';
 import '../../services/piot_service.dart';
@@ -27,6 +28,7 @@ import '../../widgets/weigh_dialog.dart';
 import '../../widgets/ai_voice_input.dart';
 import '../../widgets/voice_order_sheet.dart';
 import '../../widgets/modifier_picker_sheet.dart';
+import '../../widgets/scan_resolver.dart' show ScanProblem;
 import '../../widgets/void_item_dialog.dart';
 
 /// Выбор позиций меню для добавления в открытый счёт.
@@ -123,14 +125,21 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     if (_scanBusy) return;
     _scanBusy = true;
     try {
+      // SaaS: сначала — что это за товар: код мог быть коробом, акцизной
+      // маркой или чужим, и проверять его в «Честном знаке» незачем.
+      final hit = kSaasMode ? await SaleScan.find(_fs, rawCode) : null;
       final marking = _cz.parse(rawCode);
       final gtin = marking?.gtin ?? rawCode;
       MarkingPermit? permit;
 
       if (marking != null) {
-        final alreadySold = await _cz.isAlreadySold(marking);
-        if (alreadySold) {
-          _showSnack('Этот код маркировки уже был продан ранее — повторно продать нельзя');
+        final sold = kSaasMode
+            ? await _cz.soldProblem(marking, receiptId: widget.session.id)
+            : await _cz.isAlreadySold(marking)
+                ? 'Этот код маркировки уже был продан ранее — повторно продать нельзя'
+                : null;
+        if (sold != null) {
+          _showSnack(sold);
           return;
         }
         // Онлайн-проверка в «Честном знаке» ловит код, проданный на другой
@@ -162,20 +171,30 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
         }
       }
 
-      final invItem = await _fs.findInventoryItemByGtin(gtin);
-      if (invItem == null) {
-        _showSnack('Позиция с этим кодом не найдена на складе');
-        return;
-      }
-      final menuItem = await _fs.findMenuItemByInventoryItemId(invItem.id);
-      if (menuItem == null) {
-        _showSnack('Для "${invItem.name}" нет связанной позиции меню');
-        return;
+      final MenuItem menuItem;
+      var weightKg = 0.0;
+      if (hit != null) {
+        final picked = hit.items.length == 1 ? hit.items.first : await _pickPortion(hit);
+        if (picked == null) return;
+        menuItem = picked;
+        weightKg = hit.weightKg;
+      } else {
+        final invItem = await _fs.findInventoryItemByGtin(gtin);
+        if (invItem == null) {
+          _showSnack('Позиция с этим кодом не найдена на складе');
+          return;
+        }
+        final found = await _fs.findMenuItemByInventoryItemId(invItem.id);
+        if (found == null) {
+          _showSnack('Для "${invItem.name}" нет связанной позиции меню');
+          return;
+        }
+        menuItem = found;
       }
 
       // Код маркировки — только к реально добавленной позиции: иначе он
       // числился бы проданным, а бутылка оставалась на полке.
-      if (!await _add(menuItem)) return;
+      if (!await _add(menuItem, weightKg: weightKg)) return;
       if (marking != null) {
         await _cz.attachToReceipt(
           marking,
@@ -185,11 +204,37 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
           permit: permit,
         );
       }
+    } on ScanProblem catch (e) {
+      _showSnack(e.message);
     } catch (e) {
       _showSnack('Ошибка сканирования: ${humanError(e, lower: true)}');
     } finally {
       _scanBusy = false;
     }
+  }
+
+  /// Один продукт продают разными порциями — какую пробить.
+  Future<MenuItem?> _pickPortion(SaleScan hit) async {
+    if (!mounted) return null;
+    return showDialog<MenuItem>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text('${hit.product.name}: что продаём?'),
+        children: [
+          for (final m in hit.items)
+            SimpleDialogOption(
+              key: Key('scan-pick-${m.id}'),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              onPressed: () => Navigator.pop(ctx, m),
+              child: Row(children: [
+                Expanded(child: Text(m.name, style: const TextStyle(fontSize: 16))),
+                const SizedBox(width: 12),
+                Text(rub(m.price), style: TextStyle(color: AppColors.brass, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+        ],
+      ),
+    );
   }
 
   void _showSnack(String text) {
@@ -202,14 +247,14 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     if (code != null) await _onScan(code);
   }
 
-  Future<bool> _add(MenuItem item) async {
+  /// [weightKg] — вес уже известен из этикетки весов.
+  Future<bool> _add(MenuItem item, {double weightKg = 0}) async {
     if (!await StaffPerms.ensure(context, employeeId: widget.employeeId, key: StaffPerms.add, employeeName: widget.employeeName)) {
       return false;
     }
     if (!mounted) return false;
     // Весовой товар (SaaS): вес с весов или вручную — своя строка счёта.
-    var weightKg = 0.0;
-    if (kSaasMode && item.byWeight) {
+    if (kSaasMode && item.byWeight && weightKg <= 0) {
       final kg = await showWeighDialog(context, name: item.name, perKg: item.price);
       if (kg == null) return false;
       weightKg = kg;

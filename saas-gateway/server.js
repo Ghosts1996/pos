@@ -3,7 +3,8 @@
 const http = require("http");
 const crypto = require("crypto");
 const fs = require("fs");
-const { scrubAiPayload } = require("./pii-scrub");
+const { scrubAiPayload, scrubText } = require("./pii-scrub");
+const { createProducts } = require("./products");
 const path = require("path");
 const os = require("os");
 
@@ -12106,6 +12107,8 @@ const stockApi = createStock({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
   onChange: (tid) => ledger.invalidate(tid),
 });
+// Что это за товар по коду с упаковки — подсказка кассе и кабинету (products.js).
+const products = createProducts({ db, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, scrubText });
 const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole, requireTenantRole });
 // Секрет заведения для хеша PIN — кассам и владельцу/администратору (pin-pepper.js).
 const pinPepper = createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError });
@@ -12364,7 +12367,7 @@ const PAID_ROUTES = new Set([
   "/deliverySettings", "/deliverySettingsSave", "/deliveryVenuePos", "/deliveryMenuSave", "/deliveryServices", "/deliveryServicesSave",
   "/deliveryExtQuote", "/deliveryExtCall", "/deliveryExtApprove",
   "/createBuildJob", "/rolloutApps", "/dataMigrate", "/inviteTenantMember",
-  "/apiKeys", "/webhooks", "/guestReviews", "/guestWallet", "/foodcost", "/stock", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiReport",
+  "/apiKeys", "/webhooks", "/guestReviews", "/guestWallet", "/foodcost", "/stock", "/productHint", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiReport",
   "/mercury", "/edo", "/onec", "/accountingMail", "/finance", "/taxes", "/bankStatement", "/ledger", "/connectors", "/antifraud", "/vision",
   "/advisor", "/chainOps", "/aggregatorLink", "/boardLink", "/kioskLink", "/telephonyLink", "/guestSegments", "/guestCampaign",
   "/aiProxy", "/guestMenuTranslate", "/menuImportAi", "/invoiceImportAi",
@@ -12560,6 +12563,7 @@ const ROUTES = {
   "/guestWallet": (req, res) => wallet.handle(req, res),
   "/foodcost": (req, res) => foodcost.handle(req, res),
   "/stock": (req, res) => stockApi.handle(req, res),
+  "/productHint": (req, res) => products.handle(req, res),
   "/hallImport": (req, res) => hallImport.handle(req, res),
   "/tobaccoShelf": (req, res) => tobacco.handle(req, res),
   "/barShelf": (req, res) => barShelf.handle(req, res),

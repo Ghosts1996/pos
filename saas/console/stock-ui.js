@@ -14,8 +14,11 @@ export function parseNum(v) {
 }
 export const fmt = (n, digits = 3) => num(n).toLocaleString('ru-RU', { maximumFractionDigits: digits }).replace('-', '−');
 export const rub = (n) => `${fmt(n, 2)} ₽`;
-/** Для поля ввода: без пробелов, с запятой. */
-export const fieldNum = (n) => String(Math.round(num(n) * 1000) / 1000).replace('.', ',');
+/** Для поля правки: ровно то, что хранится (до шести знаков), без пробелов, с
+ *  запятой. Округлённое «0,013» вместо 0,0125 кг при сохранении меняло рецепт. */
+export const fieldNum = (n) => String(Math.round(num(n) * 1e6) / 1e6).replace('.', ',');
+/** Для поля пересчёта: остаток до третьего знака — его вписывают заново. */
+export const shortNum = (n) => String(Math.round(num(n) * 1000) / 1000).replace('.', ',');
 export const convert = (v, from, to) => {
   if (from === to) return v;
   if ((from === 'g' && to === 'kg') || (from === 'ml' && to === 'l')) return v / 1000;

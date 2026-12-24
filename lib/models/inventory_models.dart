@@ -3,6 +3,7 @@ import '../build_info.dart';
 import 'egais_models.dart';
 import 'menu_models.dart' show MenuItemComponent;
 import '../services/people_directory.dart';
+import '../utils/parse.dart';
 
 /// Единицы измерения остатков склада. Одного набора достаточно, чтобы вести
 /// в общем журнале и граммовку табака, и миллилитры/литры сиропов, ликёров,
@@ -61,11 +62,6 @@ extension InventoryUnitX on InventoryUnit {
     }
   }
 
-  /// Сколько знаков после запятой разумно показывать/вводить для единицы —
-  /// дробные килограммы и литры (0.5 кг, 1.5 л) имеют смысл, дробные граммы,
-  /// миллилитры и штуки — нет.
-  int get decimals => (this == InventoryUnit.kg || this == InventoryUnit.l) ? 3 : 0;
-
   static InventoryUnit fromName(String? name) => InventoryUnit.values
       .firstWhere((u) => u.name == name, orElse: () => InventoryUnit.pcs);
 
@@ -93,15 +89,19 @@ extension InventoryUnitX on InventoryUnit {
     }
   }
 
-  /// Компактное отображение числа без лишних нулей после запятой —
-  /// "1.5 кг", а не "1.500 кг"; "10 г", а не "10.000 г".
+  /// Количество для показа — без лишних нулей: «1.5» кг, «10» г. Половина
+  /// лимона, 0,5 г шафрана и 12,5 мл сиропа не округляются до целого:
+  /// «0,5 шт» раньше показывалось как «1 шт».
   String format(double value) {
-    var s = value.toStringAsFixed(decimals);
-    if (decimals > 0 && s.contains('.')) {
-      s = s.replaceFirst(RegExp(r'0+$'), '');
-      s = s.replaceFirst(RegExp(r'\.$'), '');
-    }
-    return s;
+    if (!value.isFinite) return '0';
+    final a = value.abs();
+    final digits = switch (this) {
+      InventoryUnit.kg || InventoryUnit.l => a < 0.01 ? 5 : 3,
+      InventoryUnit.g || InventoryUnit.ml => a < 10 ? 2 : 1,
+      InventoryUnit.pcs => 2,
+    };
+    final s = value.toStringAsFixed(digits).replaceFirst(RegExp(r'\.?0+$'), '');
+    return s == '-0' ? '0' : s;
   }
 
   /// Для показа: «9,8 кг» — с запятой, как в накладной.
@@ -251,7 +251,7 @@ class InventoryItem {
       name: data['name'] ?? '',
       category: data['category'] ?? '',
       unit: InventoryUnitX.fromName(data['unit'] as String?),
-      quantity: (data['quantity'] as num?)?.toDouble() ?? 0,
+      quantity: tidy((data['quantity'] as num?) ?? 0),
       minQuantity: (data['minQuantity'] as num?)?.toDouble() ?? 0,
       active: data['active'] ?? true,
       note: data['note'] ?? '',
@@ -473,8 +473,8 @@ class InventoryMovement {
       itemName: data['itemName'] ?? '',
       unit: InventoryUnitX.fromName(data['unit'] as String?),
       type: data['type'] ?? 'correction',
-      delta: (data['delta'] as num?)?.toDouble() ?? 0,
-      resultingQty: (data['resultingQty'] as num?)?.toDouble() ?? 0,
+      delta: tidy((data['delta'] as num?) ?? 0),
+      resultingQty: tidy((data['resultingQty'] as num?) ?? 0),
       reason: data['reason'] ?? '',
       employeeName: data['employeeName'] ?? '',
       employeeId: (data['employeeId'] ?? '').toString(),
@@ -492,8 +492,8 @@ class InventoryMovement {
         'itemName': itemName,
         'unit': unit.name,
         'type': type,
-        'delta': delta,
-        'resultingQty': resultingQty,
+        'delta': tidy(delta),
+        'resultingQty': tidy(resultingQty),
         'reason': reason,
         if (Pd.mirror) 'employeeName': employeeName,
         if (employeeId.isNotEmpty) 'employeeId': employeeId,

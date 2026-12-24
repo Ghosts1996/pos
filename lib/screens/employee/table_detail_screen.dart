@@ -1350,7 +1350,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       ),
       _TableAction(
         icon: discounted ? Icons.percent_rounded : Icons.card_giftcard,
-        label: discounted ? 'Скидка ${session.discountPercent.toStringAsFixed(0)}%' : 'Скидка',
+        label: discounted ? 'Скидка ${percentText(session.discountPercent)}%' : 'Скидка',
         hint: discounted ? 'убрать' : 'по карте',
         onTap: () => discounted ? _removeCard(session.id) : _applyCard(session.id),
       ),
@@ -1826,7 +1826,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         child: Row(
           children: [
             Expanded(
-              child: Text('Скидка ${session.discountPercent.toStringAsFixed(0)}%',
+              child: Text('Скидка ${percentText(session.discountPercent)}%',
                   style: TextStyle(color: AppColors.success)),
             ),
             Text('−${_money(session.orderTotal - session.totalWithDiscount)}',
@@ -1961,7 +1961,7 @@ class _SessionStatusCard extends StatelessWidget {
               if (session.discountPercent > 0)
                 _InfoChip(
                   icon: Icons.percent_rounded,
-                  text: 'скидка ${session.discountPercent.toStringAsFixed(0)}%',
+                  text: 'скидка ${percentText(session.discountPercent)}%',
                   color: AppColors.success,
                 ),
             ],

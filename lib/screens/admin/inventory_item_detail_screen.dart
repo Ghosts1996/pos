@@ -14,6 +14,9 @@ import '../../widgets/cost_price.dart';
 import '../../widgets/recipe_editor.dart';
 import '../../widgets/expiry_field.dart';
 import '../../services/scanner_service.dart';
+import '../../utils/scan_code.dart';
+import '../../utils/stock_codes.dart';
+import '../../widgets/stock_codes_sheet.dart';
 import 'stock_scan.dart';
 import '../../utils/parse.dart';
 
@@ -40,7 +43,10 @@ class InventoryItemDetailScreen extends StatelessWidget {
             if (item == null) {
               return const Center(child: Text('Позиция удалена'));
             }
-            return CustomScrollView(
+            return HidScannerListener(
+              enabled: kSaasMode,
+              onCode: (raw) => _onScan(context, fs, item, raw),
+              child: CustomScrollView(
               slivers: [
                 SliverAppBar(
                   title: Text(item.name),
@@ -129,6 +135,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
                               ),
                             ),
                             if (kSaasMode) _CostRow(item: item, employee: employee),
+                            if (kSaasMode && !item.expandsOnSale) _CodesRow(item: item),
                           ]),
                         ),
                         const SizedBox(height: 16),
@@ -202,6 +209,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
                   },
                 ),
               ],
+            ),
             );
           },
         ),
@@ -209,13 +217,43 @@ class InventoryItemDetailScreen extends StatelessWidget {
     );
   }
 
+  /// Сканер на карточке: код этого продукта — сразу «Приход», незнакомый —
+  /// запомнить за ним, чужой — открыть тот продукт.
+  Future<void> _onScan(BuildContext context, FirestoreService fs, InventoryItem item, String raw) async {
+    final code = ScanCode.parse(raw);
+    if (code.key.isNotEmpty && codesOf(item).contains(code.key)) {
+      return _adjustDialog(context, fs, item, type: 'receipt', suggested: qtyOfScan(item, code));
+    }
+    if (code.key.isNotEmpty && await fs.findInventoryItemByGtin(code.key) == null) {
+      if (!context.mounted) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Новый код'),
+          content: Text('Код ${codeText(code.key)} касса ещё не знает. Это «${item.name}»?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Нет')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Да, запомнить')),
+          ],
+        ),
+      );
+      if (ok != true || !context.mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      final note = await addStockCode(context, item, raw, fs);
+      if (note != null) messenger.showSnackBar(SnackBar(content: Text(note)));
+      return;
+    }
+    if (context.mounted) await openStockByScan(context, employee, raw);
+  }
+
   Future<void> _adjustDialog(
     BuildContext context,
     FirestoreService fs,
     InventoryItem item, {
     required String type, // receipt | writeoff
+    double? suggested,
   }) async {
-    final amountCtrl = TextEditingController();
+    final amountCtrl = TextEditingController(text: suggested == null ? '' : qtyText(suggested));
     final reasonCtrl = TextEditingController();
     final costCtrl = TextEditingController();
     final isReceipt = type == 'receipt';
@@ -343,7 +381,8 @@ class InventoryItemDetailScreen extends StatelessWidget {
   }
 
   Future<void> _correctionDialog(BuildContext context, FirestoreService fs, InventoryItem item) async {
-    final valueCtrl = TextEditingController(text: item.unit.format(item.quantity));
+    final valueCtrl = TextEditingController(text: qtyText(item.quantity));
+    final was = valueCtrl.text;
     final reasonCtrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
@@ -384,8 +423,10 @@ class InventoryItemDetailScreen extends StatelessWidget {
       }
       return;
     }
-    final delta = newValue - item.quantity;
-    if (delta == 0) return;
+    // Число не тронули — остаток тот же: в поле он показан до третьего знака.
+    if (valueCtrl.text.trim() == was) return;
+    final delta = tidy(newValue - item.quantity);
+    if (delta.abs() < 1e-6) return;
     await fs.adjustInventoryQuantity(
       itemId: item.id,
       itemName: item.name,
@@ -401,9 +442,8 @@ class InventoryItemDetailScreen extends StatelessWidget {
     final nameCtrl = TextEditingController(text: item.name);
     final categoryCtrl = TextEditingController(text: item.category);
     final minCtrl =
-        TextEditingController(text: item.minQuantity > 0 ? item.unit.format(item.minQuantity) : '');
+        TextEditingController(text: item.minQuantity > 0 ? exactText(item.minQuantity) : '');
     final noteCtrl = TextEditingController(text: item.note);
-    final gtinCtrl = TextEditingController(text: item.gtin);
     final costCtrl = TextEditingController(text: item.costPrice > 0 ? numText(item.costPrice) : '');
     final costWas = costCtrl.text;
     InventoryUnit unit = item.unit;
@@ -438,7 +478,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
                     final oldMin = parseNumber(minCtrl.text.trim().replaceAll(',', '.'));
                     setSt(() {
                       if (oldMin != null && oldMin > 0) {
-                        minCtrl.text = v.format(unit.convertTo(oldMin, v));
+                        minCtrl.text = exactText(unit.convertTo(oldMin, v));
                       }
                       // Цена за килограмм штуке не подходит — пусть впишут новую.
                       if (kSaasMode && !v.compatibleWith(unit)) costCtrl.clear();
@@ -467,28 +507,6 @@ class InventoryItemDetailScreen extends StatelessWidget {
                 ],
                 const SizedBox(height: 12),
                 TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Заметка')),
-                if (kSaasMode) ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    key: const Key('inv-gtin'),
-                    controller: gtinCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Штрихкод упаковки (необязательно)',
-                      helperText: 'Отсканируйте сканером в это поле или камерой — по коду продукт найдётся на складе и в продаже',
-                      helperMaxLines: 3,
-                      suffixIcon: isWindowsApp
-                          ? null
-                          : IconButton(
-                              tooltip: 'Сканировать камерой',
-                              icon: const Icon(Icons.qr_code_scanner),
-                              onPressed: () async {
-                                final code = await showCameraScanner(ctx, title: 'Код на упаковке');
-                                if (code != null) setSt(() => gtinCtrl.text = stockCodeOf(code));
-                              },
-                            ),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -519,9 +537,8 @@ class InventoryItemDetailScreen extends StatelessWidget {
         unit: unit,
         minQuantity: minQty,
         note: noteCtrl.text.trim(),
-        gtin: kSaasMode ? stockCodeOf(gtinCtrl.text) : null,
       ),
-      only: kSaasMode ? const {'name', 'category', 'unit', 'minQuantity', 'note', 'gtin'} : null,
+      only: kSaasMode ? const {'name', 'category', 'unit', 'minQuantity', 'note'} : null,
     );
     if (priceChanged) await fs.setInventoryCost(item.copyWith(unit: unit), price, employeeName: employee.name);
   }
@@ -644,6 +661,54 @@ class _CostRow extends StatelessWidget {
 
 /// История движений (SaaS): сначала без продаж — приходы и правки не тонут
 /// среди чеков; у прихода можно исправить цену, ошибку — отменить.
+/// Строка «Коды упаковок»: по чему касса узнаёт продукт сканером.
+class _CodesRow extends StatelessWidget {
+  final InventoryItem item;
+  const _CodesRow({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final codes = codesOf(item).toList();
+    return DecoratedBox(
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.palette.divider))),
+      child: InkWell(
+        key: const Key('inv-codes'),
+        onTap: () => showStockCodes(context, item),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Коды упаковок', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                    const SizedBox(height: 2),
+                    Text(
+                      codes.isEmpty
+                          ? 'отсканируйте упаковку'
+                          : [codeText(codes.first), if (codes.length > 1) 'ещё ${codes.length - 1}'].join(' · '),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: codes.isEmpty ? AppColors.textMuted : AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.qr_code_scanner_rounded, size: 20, color: AppColors.accent),
+              const SizedBox(width: 6),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MovesList extends StatefulWidget {
   final InventoryItem item;
   final Employee employee;
@@ -971,7 +1036,7 @@ class _PreparedCard extends StatelessWidget {
     final all = await fs.inventoryItemsStream().first;
     if (!context.mounted) return;
     final stock = {for (final i in all) i.id: i};
-    final ctrl = TextEditingController(text: item.unit.format(item.recipeOutput));
+    final ctrl = TextEditingController(text: exactText(item.recipeOutput));
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
@@ -1003,9 +1068,9 @@ class _PreparedCard extends StatelessWidget {
                 for (final e in draws.entries)
                   Text(
                     '• ${stock[e.key]!.name} — ${stock[e.key]!.unit.formatWithLabel(e.value)}'
-                    '${stock[e.key]!.quantity < e.value ? ' (на складе ${stock[e.key]!.unit.formatWithLabel(stock[e.key]!.quantity)})' : ''}',
+                    '${stock[e.key]!.quantity < e.value - 1e-6 ? ' (на складе ${stock[e.key]!.unit.formatWithLabel(stock[e.key]!.quantity)})' : ''}',
                     style: TextStyle(
-                        fontSize: 13, color: stock[e.key]!.quantity < e.value ? AppColors.warning : null),
+                        fontSize: 13, color: stock[e.key]!.quantity < e.value - 1e-6 ? AppColors.warning : null),
                   ),
               ],
               if (missing > 0) ...[
@@ -1035,7 +1100,7 @@ class _PreparedCard extends StatelessWidget {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Не получилось провести заготовку. Проверьте связь и повторите: $e')));
+            .showSnackBar(SnackBar(content: Text('Не получилось провести заготовку. Проверьте связь и повторите: ${humanError(e, lower: true)}')));
       }
       return;
     }

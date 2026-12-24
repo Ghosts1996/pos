@@ -70,8 +70,8 @@ void main() {
 
   test('накладная уже есть: сканер сверяет, а количество не меняет', () {
     final doc = InvoiceDoc(via: 'egais', fixedKey: 'egais|TTN-1', number: '15', date: '24.12.2026', supplier: 'ООО «Сомелье»', lines: [
-      InvoiceLine(name: 'Джин сухой 0,5 л', qty: 6, unitLabel: 'шт', unit: InventoryUnit.pcs, price: 800, codes: ['0100000003940000012']),
-      InvoiceLine(name: 'Сыр', qty: 2, unitLabel: 'кг', unit: InventoryUnit.kg, price: 700),
+      InvoiceLine(name: 'Джин сухой 0,5 л', qty: 6, unitLabel: 'шт', unit: InventoryUnit.pcs, price: 800, codes: ['0100000003940000012'], fixed: true),
+      InvoiceLine(name: 'Сыр', qty: 2, unitLabel: 'кг', unit: InventoryUnit.kg, price: 700, fixed: true),
     ])..matchTo(stock);
     expect(doc.lines.map((l) => l.itemId), ['gin', 'ch'], reason: 'джин — по алкокоду, сыр — по названию');
     final gin = stock[2];

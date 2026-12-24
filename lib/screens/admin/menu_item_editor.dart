@@ -185,13 +185,22 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
     );
   }
 
-  static String _amountText(MenuItem m) => m.weight > 0 ? m.weightUnit.format(m.weight).replaceAll('.', ',') : '';
+  static String _amountText(MenuItem m) => m.weight > 0 ? exactText(m.weight) : '';
 
   @override
   void initState() {
     super.initState();
     _sub = _fs.inventoryItemsStream().listen((l) {
-      if (mounted) setState(() => _stock = {for (final i in l) i.id: i});
+      if (!mounted) return;
+      setState(() {
+        final first = _stock == null;
+        _stock = {for (final i in l) i.id: i};
+        // Прежняя карточка разрешала привязать товар без количества.
+        if (first && _was.bareLink && _amount.text.isEmpty && _linked?.unit == InventoryUnit.pcs) {
+          _amountUnit = InventoryUnit.pcs;
+          _amount.text = '1';
+        }
+      });
     }, onError: (Object _) {
       if (mounted) setState(() => _stock ??= const {});
     });
@@ -278,7 +287,7 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
       } else if (pack != null && pack.unit.compatibleWith(p.unit)) {
         // «Орешки 50 г», «Кола 0,33» — количество уже в названии.
         _amountUnit = pack.unit;
-        _amount.text = pack.unit.format(pack.amount).replaceAll('.', ',');
+        _amount.text = exactText(pack.amount);
       } else {
         if (!_amountUnit.compatibleWith(p.unit)) _amount.text = '';
         _amountUnit = switch (p.unit) {

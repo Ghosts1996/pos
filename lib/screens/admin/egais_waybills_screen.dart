@@ -1,11 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import '../../build_info.dart';
 import '../../data/app_db.dart';
 import '../../services/app_scope.dart';
 import '../../services/egais_bottles.dart';
 import '../../services/egais_service.dart';
+import '../../utils/egais_invoice.dart';
 import '../../utils/human_error.dart';
+import 'receiving_screen.dart';
 
 /// Накладные поставщиков из УТМ: принять целиком, принять с расхождениями
 /// по количеству или отказать. Акт приёмки (WayBillAct_v4) подписывает и
@@ -247,7 +250,27 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
                   label: const Text('Перевести в торговый зал'),
                 ),
         ),
+      if (accepted) _toStockButton(wb),
     ]);
+  }
+
+  /// Принятую накладную — на склад кассы: бутылки, цены, алкокоды.
+  Widget _toStockButton(EgaisWaybill wb) {
+    if (!kSaasMode) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: OutlinedButton.icon(
+        key: ValueKey('egais-stock-${wb.regId}'),
+        onPressed: () {
+          final act = _acts[wb.regId];
+          final real = act is Map && act['real'] is Map ? Map<String, dynamic>.from(act['real'] as Map) : const <String, dynamic>{};
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => ReceivingScreen(doc: invoiceFromWaybill(wb, real: real))));
+        },
+        icon: const Icon(Icons.inventory_2_outlined),
+        label: const Text('Поставить на склад'),
+      ),
+    );
   }
 
   static String _fmt(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString().replaceAll('.', ',');
@@ -286,7 +309,10 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
                                     const Text('Справки к накладной ещё нет — ответить можно, когда она придёт в УТМ.',
                                         style: TextStyle(fontSize: 13))
                                   else if (_done[wb.url] != null)
-                                    Text(_done[wb.url]!, style: const TextStyle(fontSize: 13))
+                                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                      Text(_done[wb.url]!, style: const TextStyle(fontSize: 13)),
+                                      if (_acts[wb.regId] is Map && (_acts[wb.regId] as Map)['kind'] != 'rejected') _toStockButton(wb),
+                                    ])
                                   else if (_acts[wb.regId] != null)
                                     _answered(wb)
                                   else if (_busy.contains(wb.url))

@@ -68,7 +68,7 @@ class _InventoryCountScreenState extends State<InventoryCountScreen> {
       _loading = false;
       for (final e in count?.entries ?? <InventoryCountEntry>[]) {
         _controllers[e.itemId] =
-            TextEditingController(text: e.countedQty == null ? '' : e.unit.format(e.countedQty!));
+            TextEditingController(text: e.countedQty == null ? '' : exactText(e.countedQty!));
       }
     });
   }

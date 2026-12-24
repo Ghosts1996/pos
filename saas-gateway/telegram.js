@@ -224,7 +224,13 @@ const clip = (text) => (text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}
 const UNITS = { g: "г", kg: "кг", ml: "мл", l: "л", pcs: "шт" };
 const qtyText = (v, unit) => `${(Number(v) || 0).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ${UNITS[unit] || unit || ""}`.trim();
 
-const rub = (v) => `${Math.round(Number(v) || 0).toLocaleString("ru-RU")} ₽`;
+/** Копейки — только когда они есть: суммы бота сходятся с Z-отчётом кассы. */
+const rub = (v) => {
+  const n = Math.round((Number(v) || 0) * 100) / 100 || 0;
+  return `${n.toLocaleString("ru-RU", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} ₽`;
+};
+/** Средний чек — целыми рублями. */
+const rubAvg = (v) => rub(Math.round(Number(v) || 0));
 const toDate = (v) => (v && typeof v.toDate === "function" ? v.toDate() : v instanceof Date ? v
   : typeof v === "number" && v > 0 ? new Date(v) : null);
 
@@ -531,7 +537,7 @@ function buildChainSummary({ chainName, label, points }) {
     `📊 Сеть «${chainName || "Сеть"}» — итоги ${label}`,
     "",
     `Выручка: ${rub(total.revenue)}`,
-    `Чеков: ${total.checks}${total.checks ? ` · средний чек ${rub(total.gross / total.checks)}` : ""}`,
+    `Чеков: ${total.checks}${total.checks ? ` · средний чек ${rubAvg(total.gross / total.checks)}` : ""}`,
   ];
   const pays = payLines(total);
   if (pays.length) lines.push(`Оплаты: ${pays.join(", ")}`);
@@ -539,7 +545,7 @@ function buildChainSummary({ chainName, label, points }) {
   lines.push("");
   for (const p of per) {
     lines.push(p.st.checks
-      ? `${POINT_MARK} ${p.name}: ${rub(p.st.revenue)} · ${p.st.checks} чек. · средний ${rub(avgCheck(p.st))}`
+      ? `${POINT_MARK} ${p.name}: ${rub(p.st.revenue)} · ${p.st.checks} чек. · средний ${rubAvg(avgCheck(p.st))}`
       : `${POINT_MARK} ${p.name}: продаж не было`);
   }
   const top = topItems(per.map((p) => p.st));
@@ -561,7 +567,7 @@ function buildSummary({ venueName, label, sessions, audit, excludeTobacco = true
     `📊 ${venueName} — итоги ${label}`,
     "",
     `Выручка: ${rub(st.revenue)}`,
-    `Чеков: ${st.checks}${st.checks ? ` · средний чек ${rub(avgCheck(st))}` : ""}`,
+    `Чеков: ${st.checks}${st.checks ? ` · средний чек ${rubAvg(avgCheck(st))}` : ""}`,
   ];
   const pays = payLines(st);
   if (pays.length) lines.push(`Оплаты: ${pays.join(", ")}`);
@@ -2589,7 +2595,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       checks += x.checks;
       lines.push(`${dayLabel(x.start, tz)}${i === days.length - 1 ? " (сегодня)" : ""} — ${rub(x.revenue)} · ${x.checks} чек.`);
     });
-    lines.push("", `Итого: ${rub(revenue)} · ${checks} чек.${checks ? ` · средний ${rub(gross / checks)}` : ""}`);
+    lines.push("", `Итого: ${rub(revenue)} · ${checks} чек.${checks ? ` · средний ${rubAvg(gross / checks)}` : ""}`);
     if (prevRevenue > 0) {
       const diff = Math.round(((revenue - prevRevenue) / prevRevenue) * 100);
       lines.push(`К прошлым 7 дням (${rub(prevRevenue)}): ${diff > 0 ? "+" : ""}${diff}%`);
@@ -2616,7 +2622,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         `🕒 Ещё не оплачено (открытые): ${rub(m.openSum)} · ${m.open.length} чек.`,
         `📊 Всего с открытыми: ${rub(st.revenue + m.openSum)}`,
         "",
-        `Чеков закрыто: ${st.checks}${st.checks ? ` · средний ${rub(avgCheck(st))}` : ""}`,
+        `Чеков закрыто: ${st.checks}${st.checks ? ` · средний ${rubAvg(avgCheck(st))}` : ""}`,
         st.refunds ? `Возвраты: ${st.refunds} на ${rub(st.refundSum)} (уже вычтены)` : "",
         `Наличные ${rub(st.cash)} · карта ${rub(st.card)} · терминал/СБП ${rub(st.terminal)}`,
         st.aggregator ? `Агрегаторы: ${rub(st.aggregator)} (переведут позже)` : "",
@@ -2636,8 +2642,8 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       const a = avgCheck(today);
       const b = avgCheck(yesterday);
       const diff = b ? Math.round(((a - b) / b) * 100) : null;
-      return `🧾 Средний чек сегодня: ${rub(a)} (${today.checks} чек.)\n`
-        + `Вчера к этому часу: ${rub(b)} (${yesterday.checks} чек.)${diff === null ? "" : `\nИзменение: ${diff > 0 ? "+" : ""}${diff}%`}`;
+      return `🧾 Средний чек сегодня: ${rubAvg(a)} (${today.checks} чек.)\n`
+        + `Вчера к этому часу: ${rubAvg(b)} (${yesterday.checks} чек.)${diff === null ? "" : `\nИзменение: ${diff > 0 ? "+" : ""}${diff}%`}`;
     },
     async kinds(bot, tid) {
       const d = await dayOf(tid);
@@ -2858,7 +2864,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         `🕒 Ещё не оплачено (открытые): ${rub(t.openSum)} · ${t.open} чек.`,
         `📊 Всего с открытыми: ${rub(t.revenue + t.openSum)}`,
         "",
-        `Чеков закрыто: ${t.checks}${t.checks ? ` · средний ${rub(t.revenue / t.checks)}` : ""}`,
+        `Чеков закрыто: ${t.checks}${t.checks ? ` · средний ${rubAvg(t.revenue / t.checks)}` : ""}`,
         `Наличные ${rub(t.cash)} · карта ${rub(t.card)} · терминал/СБП ${rub(t.terminal)}`,
         t.aggregator ? `Агрегаторы: ${rub(t.aggregator)} (переведут позже)` : "",
         t.comp ? `За счёт заведения: ${rub(t.comp)}` : "",
@@ -2882,9 +2888,9 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         const st = salesStats(await closedSince(p.id, d.start), d.ex);
         rev += st.revenue;
         chk += st.checks;
-        rows.push(`${POINT_MARK} ${p.name}: ${rub(st.checks ? st.revenue / st.checks : 0)} (${st.checks} чек.)`);
+        rows.push(`${POINT_MARK} ${p.name}: ${rubAvg(st.checks ? st.revenue / st.checks : 0)} (${st.checks} чек.)`);
       }
-      return [`🏢 Сеть «${bot.chainName}»`, `🧾 Средний чек сегодня: ${rub(chk ? rev / chk : 0)} (${chk} чек.)`, "", ...rows].join("\n");
+      return [`🏢 Сеть «${bot.chainName}»`, `🧾 Средний чек сегодня: ${rubAvg(chk ? rev / chk : 0)} (${chk} чек.)`, "", ...rows].join("\n");
     },
     async kinds(bot) {
       const total = { kitchen: 0, bar: 0, hookah: 0 };
