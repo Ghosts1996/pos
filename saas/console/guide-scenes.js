@@ -1672,6 +1672,14 @@ Z.importer = () => web('Настройки', `<h3>Перенос данных</h
     <div style="margin-top:10px">${wBtn('Перенести', { tap: 'go' })}<span class="gx-hide" data-mark="go" style="margin-left:10px;font-size:13px">${N.ok('Меню перенесено')}</span></div></div>`)}`, {});
 
 // Кабинет: схема зала по фото.
+// Кабинет: «Перенос данных» → «Скачать».
+Z.exportData = () => web('Настройки', `<h3>Перенос данных</h3>
+  <div style="display:inline-flex;gap:4px;padding:4px;border-radius:12px;border:1px solid var(--bd, rgba(127,127,127,.3));margin-bottom:10px;font-size:13px">
+    <span class="gx-mu" style="padding:6px 14px">Загрузить</span><b data-tap="tab" style="padding:6px 14px;border-radius:9px;background:var(--sf, rgba(127,127,127,.16))">Скачать</b></div>
+  ${N.card('Данные заведения — одним файлом Excel', `
+    ${[['Меню', '124'], ['Склад', '86'], ['Техкарты', '97'], ['Сотрудники', '11'], ['Схема зала', '24']].map(([t, n]) => `<div style="display:flex;gap:10px;padding:7px 0;border-top:1px solid var(--bd, rgba(127,127,127,.2));font-size:13px"><span>☑</span><b style="flex:1">${t}</b><span class="gx-mu">${n}</span></div>`).join('')}
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${wBtn('Скачать Excel', { tap: 'go' })}${wBtn('Схема — PDF', { ghost: true, tap: 'pdf' })}</div>
+    <div class="gx-hide" data-mark="go" style="font-size:13px;margin-top:8px">${N.ok('Файл — в «Загрузках»')}</div>`)}`, {});
 Z.hallPhoto = () => web('Настройки', `<h3>Схема зала по фото</h3>${N.card('План зала → касса', `
   <div class="gx-fold" data-mark="ph" style="--max:70px">${wBtn('Выбрать фото плана', { tap: 'ph' })}</div>
   <div class="gx-unfold" data-mark="ph" style="--max:300px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -2913,6 +2921,13 @@ export const SCENES = {
     frames: [
       { screen: Z.importer(), cap: 'Выгрузите данные из прежней кассы в Excel. Кабинет → «Перенос данных» → «Выбрать файл».', acts: [{ wait: 500 }, { tap: 'file', mark: 'file' }, { wait: 900 }] },
       { screen: Z.importer(), cap: 'Столбцы узнаются сами. Предпросмотр: что создадим, обновим, пропустим → «Перенести». Порядок: меню, склад, техкарты, сотрудники, карты.', acts: [{ mark: 'file' }, { wait: 900 }, { tap: 'go', mark: 'go' }, { wait: 1400 }] },
+    ],
+  },
+  'export-data': {
+    label: 'Скачать меню, склад и схему зала', device: 'web',
+    frames: [
+      { screen: Z.exportData(), cap: 'Кабинет → «Перенос данных» → «Скачать»: отметьте, что нужно, и нажмите «Скачать Excel».', acts: [{ tap: 'tab' }, { wait: 700 }, { tap: 'go', mark: 'go' }, { wait: 1500 }] },
+      { screen: Z.exportData(), cap: 'Этот же файл загружается обратно: сюда, в другую точку или в новое заведение. Схему зала можно взять и в PDF для печати.', acts: [{ mark: 'go' }, { wait: 600 }, { tap: 'pdf' }, { wait: 1400 }] },
     ],
   },
   'hall-photo': {

@@ -10,9 +10,13 @@
 // подключаемся. Гостей (имена, телефоны) не переносим: согласие они давали
 // прежнему оператору, в ZalPOS гость даёт его сам в приложении.
 
-export const MAX_ROWS = 5000;
+// Техкарты большого меню — это тысячи строк: 1000 блюд по 10 продуктов.
+export const MAX_ROWS = 20000;
 
-const F = (key, label, synonyms, { required = false } = {}) => ({ key, label, synonyms, required });
+// extra — столбцы выгрузки самого ZalPOS (export-core.js) и редкие: узнаём их
+// в файле, но вид таблицы по ним не угадываем.
+const F = (key, label, synonyms, { required = false, extra = false } = {}) => ({ key, label, synonyms, required, extra });
+const X = { extra: true };
 
 /** Что можно перенести и как называются столбцы в выгрузках разных систем. */
 export const KINDS = {
@@ -25,6 +29,16 @@ export const KINDS = {
       F('category', 'Категория', ['категория', 'группа', 'раздел', 'папка', 'родительская группа', 'группа меню', 'категория меню', 'группа товаров', 'категория товара', 'category', 'group', 'category name', 'group name', 'parent group', 'menu category']),
       F('description', 'Описание / состав', ['описание', 'состав', 'комментарий', 'description']),
       F('weight', 'Граммовка (выход)', ['выход', 'выход г', 'выход гр', 'выход блюда', 'выход порции', 'граммовка', 'вес', 'вес г', 'вес гр', 'вес порции', 'вес нетто', 'масса', 'объем', 'объем мл', 'объем порции', 'порция', 'weight', 'yield', 'portion', 'volume']),
+      F('subcategory', 'Подкатегория', ['подкатегория', 'подгруппа', 'подраздел', 'subcategory'], X),
+      F('station', 'Цех (кухня, бар…)', ['цех', 'место приготовления', 'station'], X),
+      F('available', 'В продаже (да/нет)', ['в продаже', 'доступно к продаже'], X),
+      F('deliveryPrice', 'Цена на доставку, ₽', ['цена на доставку', 'цена в доставке', 'delivery price'], X),
+      F('vat', 'НДС', ['ндс', 'ставка ндс', 'vat'], X),
+      F('subject', 'Предмет расчёта', ['предмет расчета', 'признак предмета расчета'], X),
+      F('byWeight', 'На вес (да/нет)', ['на вес', 'весовой товар'], X),
+      F('adult', 'Позиция 18+ (да/нет)', ['позиция 18', '18 лет'], X),
+      F('mods', 'Добавки и варианты', ['добавки', 'добавки и варианты', 'модификаторы', 'modifiers'], X),
+      F('photo', 'Фото (ссылка)', ['фото', 'ссылка на фото', 'картинка', 'изображение', 'image url'], X),
     ],
   },
   stock: {
@@ -37,6 +51,9 @@ export const KINDS = {
       F('cost', 'Цена закупки, ₽', ['себестоимость', 'закупочная цена', 'цена закупки', 'учетная цена', 'средняя цена', 'цена поставщика', 'последняя закупочная цена', 'цена', 'cost', 'purchase price', 'prime cost', 'cost price', 'ingredient cost', 'average cost']),
       F('min', 'Мин. остаток', ['мин остаток', 'минимальный остаток', 'минимум', 'неснижаемый остаток', 'min']),
       F('category', 'Категория', ['категория', 'группа', 'раздел', 'category', 'group']),
+      F('barcode', 'Штрихкод', ['штрихкод', 'штрих код', 'gtin', 'ean', 'barcode'], X),
+      F('marked', 'Маркировка (да/нет)', ['маркировка', 'маркированный', 'честный знак'], X),
+      F('toOrder', 'Заготовка под заказ (да/нет)', ['под заказ', 'готовим под заказ'], X),
     ],
   },
   recipes: {
@@ -51,6 +68,7 @@ export const KINDS = {
       F('portions', 'Порций в рецепте', ['порций', 'кол во порций', 'выход порций', 'на порций', 'portions']),
       // Выход заготовки (полуфабриката): сколько её получается из продуктов строки.
       F('output', 'Выход заготовки', ['выход', 'выход заготовки', 'выход полуфабриката', 'assembled amount', 'yield', 'output']),
+      F('what', 'Блюдо или заготовка', ['блюдо или заготовка', 'что это'], X),
     ],
   },
   staff: {
@@ -67,6 +85,7 @@ export const KINDS = {
     fields: [
       F('number', 'Номер карты', ['номер карты', 'карта', 'номер', 'код карты', 'штрихкод', 'card', 'card number'], { required: true }),
       F('percent', 'Скидка, %', ['скидка', 'скидка %', 'процент', 'процент скидки', 'размер скидки', 'discount'], { required: true }),
+      F('active', 'Действует (да/нет)', ['действует', 'активна'], X),
     ],
   },
 };
@@ -139,13 +158,119 @@ export function convertUnit(value, from, to) {
 export function parseRole(v) {
   const s = norm(v);
   const admin = /(админ|управля|менеджер|директор|владел|старш|admin|manager)/.test(s);
-  const position = /кальян|hookah/.test(s) ? 'hookah_master'
+  const position = /кальян|hookah|микс/.test(s) ? 'hookah_master'
     : /бармен|бариста|бар|bartender|barista/.test(s) ? 'bartender'
       : /повар|кух|шеф|cook|chef/.test(s) ? 'cook'
         : /хостес|хост|администратор зала|host/.test(s) ? 'host'
           : /официант|waiter/.test(s) ? 'waiter' : 'universal';
   return { role: admin && !/зала/.test(s) ? 'admin' : 'employee', position };
 }
+
+// ---------------------------------------------------------------- столбцы ZalPOS
+
+/** Подписи значений в выгрузке (export-core.js) — и те же слова при загрузке. */
+export const STATION = { kitchen: 'Кухня', bar: 'Бар', hookah: 'Лаунж-зона', service: 'Услуги' };
+export const VAT = { none: 'Без НДС', vat0: '0%', vat5: '5%', vat7: '7%', vat10: '10%', vat20: '20%', vat22: '22%' };
+export const SUBJECT = { commodity: 'Товар', service: 'Услуга', excise: 'Подакцизный товар' };
+
+/** Цех раздела: «Кухня», «Горячий цех» → kitchen; непонятное — пусто. */
+export function parseStation(v) {
+  const s = norm(v);
+  if (/лаунж|кальян|hookah/.test(s)) return 'hookah';
+  if (/^бар|барный|bar/.test(s)) return 'bar';
+  if (/услуг|service/.test(s)) return 'service';
+  return /кухн|цех|kitchen/.test(s) ? 'kitchen' : '';
+}
+
+/** Ставка НДС: «22%», «22», «Без НДС» → код кассы; непонятное — пусто. */
+export function parseVat(v) {
+  const s = norm(v);
+  if (!s) return '';
+  if (/без|не облаг|none/.test(s)) return 'none';
+  let n = parseNumber(String(v).replace('%', ''));
+  if (n > 0 && n < 1) n = Math.round(n * 100); // Excel хранит 22% как 0,22
+  return n != null && `vat${n}` in VAT ? `vat${n}` : '';
+}
+
+export function parseSubject(v) {
+  const s = norm(v);
+  return /подакциз|excise/.test(s) ? 'excise' : /услуг|service/.test(s) ? 'service' : /товар|commodity/.test(s) ? 'commodity' : '';
+}
+
+/** «да», «+», «1», «true» → true; «нет», «-», «0» → false; пусто — null. */
+export function parseYes(v) {
+  const raw = String(v ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  if (/^(да|есть|\+|1|true|yes|y|истина|✓)/.test(raw)) return true;
+  return /^(нет|-|–|0|false|no|n|ложь)/.test(raw) ? false : null;
+}
+
+const numRu = (n) => String(Math.round(n * 1000) / 1000).replace('.', ',');
+const UNIT_RU = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
+
+/** Сколько вариантов можно выбрать — словами и обратно. */
+export function modsRule(min, max) {
+  if (min === 1 && max === 1) return 'обязательно один';
+  if (min === 0 && max === 1) return 'один на выбор';
+  if (max === 0) return min > 0 ? `от ${min}` : 'сколько угодно';
+  return min > 0 ? `от ${min} до ${max}` : `до ${max}`;
+}
+function parseRule(text) {
+  const s = String(text || '').toLowerCase();
+  const from = /от (\d+)/.exec(s);
+  const to = /до (\d+)/.exec(s);
+  if (from || to) return { min: from ? Number(from[1]) : 0, max: to ? Number(to[1]) : 0 };
+  if (/обязат/.test(s)) return { min: 1, max: 1 };
+  return /сколько|любое/.test(s) ? { min: 0, max: 0 } : { min: 0, max: 1 };
+}
+
+/**
+ * Добавки позиции одной ячейкой, группа — строка:
+ * «Молоко (обязательно один): обычное; кокосовое +60 [Молоко кокосовое 200 мл]».
+ * В скобках [ ] — что спишется со склада; [= Капучино] — позиция меню.
+ */
+export function modsText(groups, { stockName = () => '', menuName = () => '' } = {}) {
+  const plain = (s) => String(s ?? '').replace(/[;:[\]\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return (groups || []).filter((g) => g && (g.options || []).length).map((g) => {
+    const options = g.options.map((o) => {
+      const dish = o.menuItemId ? plain(menuName(o.menuItemId)) : '';
+      const stock = o.inventoryItemId && o.weight > 0 ? plain(stockName(o.inventoryItemId)) : '';
+      const link = dish ? ` [= ${dish}]` : stock ? ` [${stock} ${numRu(o.weight)} ${UNIT_RU[o.weightUnit] || 'г'}]` : '';
+      return `${plain(o.name)}${Number(o.price) > 0 ? ` +${numRu(Number(o.price))}` : ''}${link}`;
+    });
+    return `${plain(g.name) || 'Добавки'} (${modsRule(Number(g.min) || 0, g.max == null ? 1 : Number(g.max) || 0)}): ${options.join('; ')}`;
+  }).join('\n');
+}
+
+/** Обратно: текст ячейки → группы. Связи — названиями (stock, unit, weight / dish). */
+export function parseMods(text) {
+  const groups = [];
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const colon = line.indexOf(':');
+    if (colon < 0) continue;
+    const m = /^\s*(.*?)\s*(?:\(((?:обязат|один|от |до |сколько|любое)[^()]*)\))?\s*$/i.exec(line.slice(0, colon));
+    const options = [];
+    for (const part of line.slice(colon + 1).split(';')) {
+      const o = /^\s*(.*?)(?:\s*\+\s*(\d+(?:[.,]\d+)?))?(?:\s*₽)?\s*(?:\[\s*(=)?\s*(.*?)\s*\])?\s*$/.exec(part);
+      if (!o || !o[1]) continue;
+      const opt = { name: o[1].slice(0, 80), price: o[2] ? parseNumber(o[2]) || 0 : 0 };
+      if (o[3] && o[4]) opt.dish = o[4];
+      else if (o[4]) {
+        const w = /^(.*?)\s+(\d+(?:[.,]\d+)?)\s*([а-яa-z]+)$/i.exec(o[4]);
+        const unit = w && parseUnit(w[3]);
+        if (unit) Object.assign(opt, { stock: w[1], weight: parseNumber(w[2]), weightUnit: unit });
+      }
+      options.push(opt);
+    }
+    if (!options.length) continue;
+    const { min, max } = parseRule(m[2]);
+    groups.push({ name: (m[1] || 'Добавки').slice(0, 60), min: Math.min(min, options.length), max, options: options.slice(0, 60) });
+  }
+  return groups.slice(0, 20);
+}
+
+/** Фото — только с наших серверов: чужой адрес узнал бы, кто открыл меню. */
+export const parsePhoto = (v) => { const s = String(v ?? '').trim(); return /^https:\/\/([a-z0-9-]+\.)*zalpos\.ru\/[^\s"'<>]{1,400}$/.test(s) ? s : ''; };
 
 // ---------------------------------------------------------------- чтение файлов
 
@@ -610,12 +735,14 @@ export function guessMapping(kind, headers) {
   return map;
 }
 
+const coreFields = (kind, map) => KINDS[kind].fields.filter((f) => !f.extra && map[f.key] != null);
+
 /** Строка заголовков — первая из 15, где узнаются хотя бы два столбца. */
 export function findHeader(rows) {
   let best = { index: 0, score: -1 };
   rows.slice(0, 15).forEach((r, i) => {
     let s = 0;
-    for (const k of Object.keys(KINDS)) s = Math.max(s, Object.keys(guessMapping(k, r)).length);
+    for (const k of Object.keys(KINDS)) s = Math.max(s, coreFields(k, guessMapping(k, r)).length);
     if (s > best.score) best = { index: i, score: s };
   });
   return best.score >= 2 ? best.index : 0;
@@ -627,7 +754,7 @@ export function guessKind(headers) {
     const map = guessMapping(k, headers);
     const req = def.fields.filter((f) => f.required);
     if (!req.every((f) => map[f.key] != null)) return { k, score: 0 };
-    let score = Object.keys(map).length + req.length;
+    let score = coreFields(k, map).length + req.length;
     if (k === 'recipes') score += 3; // блюдо + продукт — однозначно техкарта
     if (k === 'stock' && (map.quantity != null || map.unit != null)) score += 2;
     if (k === 'stock' && map.quantity == null && map.unit == null) score = 0;
@@ -640,6 +767,27 @@ export function guessKind(headers) {
 // ---------------------------------------------------------------- строки → записи
 
 const cell = (r, i) => (i == null ? '' : String(r[i] ?? '').trim());
+/** Только то, что в строке заполнено: пустая ячейка ничего не стирает. */
+const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null && !(Array.isArray(v) && !v.length)));
+
+function menuExtras(r, map) {
+  const delivery = parseNumber(cell(r, map.deliveryPrice));
+  return filled({
+    subcategory: cell(r, map.subcategory).slice(0, 60), station: parseStation(cell(r, map.station)),
+    available: parseYes(cell(r, map.available)), deliveryPrice: delivery > 0 ? Math.round(delivery * 100) / 100 : null,
+    vat: parseVat(cell(r, map.vat)), fiscalSubject: parseSubject(cell(r, map.subject)),
+    byWeight: parseYes(cell(r, map.byWeight)), tobacco: parseYes(cell(r, map.adult)),
+    mods: parseMods(cell(r, map.mods)), imageUrl: parsePhoto(cell(r, map.photo)),
+  });
+}
+
+function stockExtras(r, map) {
+  const code = cell(r, map.barcode).replace(/\D/g, '');
+  return filled({
+    gtin: code.length >= 8 && code.length <= 14 ? code : '',
+    isMarked: parseYes(cell(r, map.marked)), madeToOrder: parseYes(cell(r, map.toOrder)),
+  });
+}
 
 /**
  * Строки таблицы (после заголовка) → записи нужного вида и ошибки по строкам.
@@ -650,6 +798,11 @@ export function buildRows(kind, rows, map, { headerIndex = 0, headers = null } =
   // Единица граммовки из заголовка: «Выход, мл», «Объём» — миллилитры.
   const weightHead = headers && map.weight != null ? norm(headers[map.weight]) : '';
   const weightHint = /(^| )(мл|ml|л|l|объем|volume)( |$)/.test(weightHead) ? 'ml' : /(^| )(кг|kg)( |$)/.test(weightHead) ? 'kg' : null;
+  // Цена «за кг, л, шт» — в заголовке сказано прямо: копейки не домножаем.
+  const costPerKg = headers && map.cost != null && /за (кг|л|шт)/.test(norm(headers[map.cost]));
+  // «Остаток на 24.12.2026 03:10» — своя выгрузка: пока файл правили, касса
+  // продавала, поэтому у продуктов, которые уже есть, остаток не трогаем.
+  const dated = headers && map.quantity != null && /остаток на \d{2} \d{2} \d{4}/.test(norm(headers[map.quantity]));
   const errors = [];
   const line = (i) => headerIndex + i + 2;
   let group = '';
@@ -666,6 +819,7 @@ export function buildRows(kind, rows, map, { headerIndex = 0, headers = null } =
       items.push({
         name: name.slice(0, 120), price: Math.round(price * 100) / 100, category: (cell(r, map.category) || group || 'Перенесённое').slice(0, 60), description: cell(r, map.description).slice(0, 300),
         ...(w ? { weight: w.weight, weightUnit: w.unit } : {}),
+        ...menuExtras(r, map),
       });
     } else if (kind === 'stock') {
       const name = cell(r, map.name);
@@ -675,12 +829,14 @@ export function buildRows(kind, rows, map, { headerIndex = 0, headers = null } =
       let cost = parseNumber(cell(r, map.cost));
       // Цена закупки в ZalPOS — за кг, литр или штуку. Цена «за грамм» в
       // выгрузке (копейки) — пересчитываем; рубли — уже за кг.
-      if (cost != null && (unit === 'g' || unit === 'ml') && cost > 0 && cost < 5) cost *= 1000;
+      if (cost != null && (unit === 'g' || unit === 'ml') && cost > 0 && cost < 5 && !costPerKg) cost *= 1000;
       if (q != null && q < 0) err(`«${name}»: остаток меньше нуля — перенесём как 0`);
       items.push({
         name: name.slice(0, 120), unit, quantity: q != null && q > 0 ? q : 0,
         cost: cost != null && cost > 0 ? Math.round(cost * 100) / 100 : 0,
         min: Math.max(0, parseNumber(cell(r, map.min)) || 0), category: cell(r, map.category).slice(0, 60),
+        ...stockExtras(r, map),
+        ...(dated ? { keepQty: true } : {}),
       });
     } else if (kind === 'recipes') {
       const dish = cell(r, map.dish);
@@ -695,6 +851,7 @@ export function buildRows(kind, rows, map, { headerIndex = 0, headers = null } =
         unit: parseUnit(cell(r, map.unit)), loss: loss != null && loss > 0 && loss < 95 ? loss : 0,
         portions: Math.max(1, Math.round(parseNumber(cell(r, map.portions)) || 1)),
         output: Math.max(0, parseNumber(cell(r, map.output)) || 0),
+        ...(/заготов|полуфабр/i.test(cell(r, map.what)) ? { prepared: true } : /блюд/i.test(cell(r, map.what)) ? { prepared: false } : {}),
       });
     } else if (kind === 'staff') {
       const name = cell(r, map.name).replace(/\s+/g, ' ');
@@ -705,7 +862,7 @@ export function buildRows(kind, rows, map, { headerIndex = 0, headers = null } =
       if (!number) return;
       const percent = parseNumber(String(cell(r, map.percent)).replace('%', ''));
       if (percent == null || percent <= 0 || percent > 100) return err(`карта ${number}: скидка должна быть от 1 до 100 %`);
-      items.push({ number: number.slice(0, 40), percent });
+      items.push({ number: number.slice(0, 40), percent, ...(parseYes(cell(r, map.active)) === false ? { active: false } : {}) });
     }
   });
   if (rows.length > MAX_ROWS) errors.push({ row: line(MAX_ROWS), msg: `в одном файле — не больше ${MAX_ROWS} строк, остальные не перенесены` });
@@ -720,11 +877,16 @@ export function buildRows(kind, rows, map, { headerIndex = 0, headers = null } =
  * списки с полями name / cardNumber. [update] — обновлять совпавшее по
  * названию (цену, остаток) вместо пропуска.
  */
+/** Подкатегория — своя в каждом разделе: «Разное» бывает и в баре, и на кухне. */
+export const subKey = (parent, name) => `${nameKey(parent)}/${nameKey(name)}`;
+
 export function planImport(kind, items, existing = {}, { update = false } = {}) {
   const by = (list, f = (x) => x.name) => new Map((list || []).map((x) => [nameKey(f(x)), x]));
-  const plan = { kind, create: [], update: [], skip: [], errors: [], newCategories: [], newStock: [] };
+  const plan = { kind, create: [], update: [], skip: [], errors: [], newCategories: [], newSubs: [], stations: {}, newStock: [] };
   if (kind === 'menu') {
     const cats = by(existing.categories);
+    const subs = new Set((existing.categories || []).filter((c) => c.parentId || c.parent)
+      .map((c) => subKey(c.parent || (existing.categories.find((x) => x.id === c.parentId) || {}).name, c.name)));
     const menu = by(existing.menu);
     const seen = new Set();
     for (const it of items) {
@@ -733,6 +895,11 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
       seen.add(k);
       const ck = nameKey(it.category);
       if (!cats.has(ck) && !plan.newCategories.some((c) => nameKey(c) === ck)) plan.newCategories.push(it.category);
+      if (it.station && !plan.stations[ck]) plan.stations[ck] = it.station;
+      if (it.subcategory && nameKey(it.subcategory) !== ck) {
+        const sk = subKey(it.category, it.subcategory);
+        if (!subs.has(sk)) { subs.add(sk); plan.newSubs.push({ name: it.subcategory, parent: it.category }); }
+      }
       const cur = menu.get(k);
       if (!cur) plan.create.push(it);
       else if (update) plan.update.push({ ...it, id: cur.id });
@@ -749,8 +916,9 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
       if (!cur) plan.create.push(it);
       else if (update) {
         // Остаток в единице, которая уже на складе: «2 кг» при складе в граммах — 2000.
-        const q = convertUnit(it.quantity, it.unit, cur.unit);
-        if (q == null) plan.errors.push({ msg: `«${it.name}»: на складе ${cur.unit}, в файле ${it.unit} — остаток не обновлён` });
+        const q = it.keepQty ? null : convertUnit(it.quantity, it.unit, cur.unit);
+        if (it.keepQty) plan.keptQty = (plan.keptQty || 0) + 1;
+        else if (q == null) plan.errors.push({ msg: `«${it.name}»: на складе ${cur.unit}, в файле ${it.unit} — остаток не обновлён` });
         plan.update.push({ ...it, id: cur.id, unit: cur.unit, quantity: q == null ? null : q, was: Number(cur.quantity) || 0 });
       } else plan.skip.push({ ...it, why: 'уже есть на складе' });
     }
@@ -760,7 +928,9 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
     const dishes = new Map();
     for (const it of items) {
       const dk = nameKey(it.dish);
-      const dish = menu.get(dk);
+      // «Борщ» бывает и блюдом, и заготовкой (кастрюля): в своей выгрузке
+      // сказано, чья это техкарта.
+      const dish = it.prepared === true && stock.has(dk) ? null : menu.get(dk);
       // Нет в меню, но есть на складе — это заготовка (полуфабрикат): рецепт
       // встанет ей, «Приготовить» в кассе спишет продукты.
       const prep = dish ? null : stock.get(dk);
@@ -777,7 +947,8 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
         continue;
       }
       if (prep && nameKey(prep.name) === ik) { plan.errors.push({ msg: `«${it.dish}»: заготовка не может входить в саму себя — строка пропущена` }); continue; }
-      const d = dishes.get(dk) || (prep
+      const key = `${prep ? 'заготовка' : 'блюдо'} ${dk}`;
+      const d = dishes.get(key) || (prep
         ? { dish: prep.name, id: prep.id, prepared: true, prepUnit: prep.unit, portions: 1, output: 0, lines: [], hadRecipe: (prep.recipe || []).length > 0 }
         : { dish: dish.name, id: dish.id, portions: it.portions, lines: [], hadRecipe: (dish.components || []).length > 0 });
       d.portions = Math.max(d.portions, it.portions);
@@ -785,7 +956,7 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
       const same = d.lines.find((l) => nameKey(l.ingredient) === ik);
       if (same && same.unit === unit) same.amount += it.amount;
       else d.lines.push({ ingredient: inv.name, unit, amount: it.amount, loss: it.loss });
-      dishes.set(dk, d);
+      dishes.set(key, d);
     }
     for (const d of dishes.values()) {
       // Выход заготовки не указан — сумма продуктов в её единице (суп из
