@@ -142,10 +142,13 @@ class AuditLogService {
     bool afterPrecheck = false,
     String tableId = '',
     String reason = '',
+    String employeeId = '',
+    bool draft = false,
   }) =>
       log(
         action: 'order_item_removed',
         employeeName: employeeName,
+        employeeId: kSaasMode ? employeeId : '',
         sessionId: sessionId,
         tableName: tableName,
         amount: sum,
@@ -154,6 +157,8 @@ class AuditLogService {
           'qty': qty,
           if (reason.isNotEmpty) 'reason': reason,
           if (afterPrecheck) 'afterPrecheck': true,
+          // Ещё не отправлено в цех — официант поправил набор, это не отмена.
+          if (kSaasMode && draft) 'draft': true,
           if (tableId.isNotEmpty) 'tableId': tableId,
         },
       );

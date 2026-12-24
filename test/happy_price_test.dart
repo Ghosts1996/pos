@@ -3,7 +3,7 @@ import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/venue_models.dart';
-import 'package:hookah_pos/screens/admin/happy_hours_screen.dart' show happyDays;
+import 'package:hookah_pos/models/serve_hours.dart';
 import 'package:hookah_pos/utils/guest_items.dart';
 import 'package:hookah_pos/utils/happy_price.dart';
 
@@ -42,8 +42,8 @@ void main() {
     expect(HappyPrices.markOf(_h('a', p: 12.5)), 'Счастливые часы −12,5 %');
     expect(HappyPrices.isMark('Счастливые часы −12,5 %'), isTrue);
     expect(HappyPrices.isMark('Молоко 3,2 %'), isFalse);
-    expect(happyDays([1, 2, 3, 4, 5]), 'Пн–Пт');
-    expect(happyDays([6, 7]), 'Сб, Вс');
+    expect(weekdaysLabel([1, 2, 3, 4, 5]), 'Пн–Пт');
+    expect(weekdaysLabel([6, 7]), 'Сб, Вс');
   });
 
   test('раздел с подкатегориями, самая выгодная, без табака и почасовых', () {

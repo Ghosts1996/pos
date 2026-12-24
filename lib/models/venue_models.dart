@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'serve_hours.dart';
 import '../utils/venue_terms.dart';
 import '../utils/parse.dart';
 import '../utils/ru_requisites.dart';
@@ -433,15 +434,7 @@ class HappyHour {
 
   bool matches(DateTime moment) {
     if (!works || discountPercent <= 0 || discountPercent >= 100 || fromMinutes == toMinutes) return false;
-    final minutes = moment.hour * 60 + moment.minute;
-    // Час ночи субботы у акции «пятница, 22:00–02:00» — ещё пятница.
-    final night = toMinutes < fromMinutes && minutes < toMinutes;
-    if (!weekdays.contains(night ? (moment.weekday + 5) % 7 + 1 : moment.weekday)) return false;
-    // Окно может переходить через полночь: 22:00–02:00.
-    if (toMinutes >= fromMinutes) {
-      return minutes >= fromMinutes && minutes < toMinutes;
-    }
-    return minutes >= fromMinutes || minutes < toMinutes;
+    return inTimeWindow(moment, from: fromMinutes, to: toMinutes, days: weekdays);
   }
 
   String get window =>

@@ -25,6 +25,7 @@
 const ORDER_CHANNELS = ["site", "maps", "vk", "tg", "qr"];
 const flow = require("./delivery-flow");
 const { createOnce, fingerprint } = require("./once");
+const { serveOf, servedAt, serveLabel } = require("./menu-hours");
 const pricing = require("./delivery-pricing");
 const { sellerReady } = require("./guest-pay");
 
@@ -104,7 +105,8 @@ function localNow(date, tz) {
 
 /** Позиции корзины по меню: цена с модификаторами, проверка выбора. */
 /** markup — { pct } для заказа в доставку по ценам доставки, иначе null (цены зала). */
-function priceItems(lines, menu, categoryNames, markup = null) {
+/** local — {wd, h, min} по поясу заведения: раздел «Завтраки» вечером не заказать (null — не проверять). */
+function priceItems(lines, menu, categoryNames, markup = null, local = null) {
   const out = [];
   const banned = [];
   for (const line of lines) {
@@ -117,6 +119,8 @@ function priceItems(lines, menu, categoryNames, markup = null) {
       banned.push(m.name);
       continue;
     }
+    const serve = local ? serveOf(m.categoryId, categoryNames) : null;
+    if (serve && !servedAt(serve, local)) throw new Error(`«${clean(m.name || "", 60)}» подают ${serveLabel(serve)} — уберите из корзины`);
     const groups = Array.isArray(m.modifierGroups) ? m.modifierGroups : [];
     const chosen = [...new Set((Array.isArray(line.mods) ? line.mods : []).map((x) => clean(x, 60)).filter(Boolean))];
     const options = [];
@@ -261,6 +265,9 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
     const cats = await Promise.all(catIds.map((id) => t.collection("menuCategories").doc(String(id)).get()));
     const categoryNames = Object.fromEntries(cats.map((c) => [c.id, String((c.data() || {}).name || "")]));
     const categories = Object.fromEntries(cats.map((c) => [c.id, c.data() || {}]));
+    // Часы подачи у подкатегории — от раздела: он тоже нужен.
+    const parents = [...new Set(Object.values(categories).map((c) => c.parentId).filter((id) => id && !categories[id]))];
+    for (const d of await Promise.all(parents.map((id) => t.collection("menuCategories").doc(String(id)).get()))) categories[d.id] = d.data() || {};
     // Доставка — по ценам доставки (наценка и свои цены позиций), если
     // приложение гостя их знает и показало: оно присылает delivery {…}.
     // Старые версии их не показывают — для них цены зала, без сюрпризов.
@@ -272,7 +279,7 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
     }
     let priced;
     try {
-      priced = priceItems(lines, menu, categories, asked ? { pct: markupPct } : null);
+      priced = priceItems(lines, menu, categories, asked ? { pct: markupPct } : null, localNow(now(), tenant.timezone));
     } catch (e) {
       throw new HttpError(409, e.message);
     }

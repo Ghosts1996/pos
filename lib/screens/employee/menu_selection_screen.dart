@@ -249,11 +249,34 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     if (code != null) await _onScan(code);
   }
 
+  /// Разделы вне своих часов, про которые официант уже ответил «добавить».
+  final _askedHours = <String>{};
+
+  /// «Завтраки» после 12:00: переспросить один раз за раздел.
+  Future<bool> _servedOrAsk(MenuItem item) async {
+    if (HappyPrices.served(item) || _askedHours.contains(item.categoryId)) return true;
+    final h = HappyPrices.serveOf(item.categoryId)!;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Сейчас не подают'),
+        content: Text('«${item.name}» подают ${h.label}. Если кухня согласна, добавьте.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Не добавлять')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Добавить')),
+        ],
+      ),
+    );
+    if (ok == true) _askedHours.add(item.categoryId);
+    return ok == true;
+  }
+
   /// [weightKg] — вес уже известен из этикетки весов.
   Future<bool> _add(MenuItem item, {double weightKg = 0}) async {
     if (!await StaffPerms.ensure(context, employeeId: widget.employeeId, key: StaffPerms.add, employeeName: widget.employeeName)) {
       return false;
     }
+    if (!mounted || !await _servedOrAsk(item)) return false;
     if (!mounted) return false;
     // Весовой товар (SaaS): вес с весов или вручную — своя строка счёта.
     if (kSaasMode && item.byWeight && weightKg <= 0) {
@@ -475,6 +498,7 @@ class _CategoryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hours = kSaasMode ? category.serve : null;
     return Material(
       color: AppColors.surface,
       borderRadius: BorderRadius.circular(12),
@@ -483,7 +507,7 @@ class _CategoryTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Opacity(
-          opacity: onTap == null ? 0.4 : 1,
+          opacity: onTap == null ? 0.4 : (hours?.matches(HappyPrices.clock()) ?? true) ? 1 : 0.55,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -502,6 +526,14 @@ class _CategoryTile extends StatelessWidget {
                   ),
                 ),
               ),
+              if (hours != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(hours.window, style: TextStyle(fontSize: 12, color: AppColors.accent, fontWeight: FontWeight.w600)),
+                  ),
+                ),
             ],
           ),
         ),
@@ -641,6 +673,8 @@ class _CategoryItemsScreenState extends State<_CategoryItemsScreen> {
                       afterPrecheck: kSaasMode && (snap.data ?? session).precheckAt != null,
                       tableId: session.tableId,
                       reason: reason,
+                      employeeId: employeeId,
+                      draft: line.draft >= 1,
                     ));
                     AuditLogService.instance.noteRemoval(snap.data ?? session, line, 1, employeeName: employeeName, employeeId: employeeId);
                   } catch (e) {

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../build_info.dart';
 import '../data/server_clock.dart';
 import '../models/menu_models.dart';
+import '../models/serve_hours.dart';
 import '../models/session_model.dart';
 import '../models/venue_models.dart';
 import '../services/app_scope.dart';
@@ -36,13 +37,12 @@ class HappyPrices {
     try {
       _sub = AppScope.col('happyHours').snapshots().listen((s) {
         apply(s.docs.map(HappyHour.fromDoc));
-        // Разделы нужны, только когда есть акция; часы — чтобы начать вовремя.
-        if (_rules.isEmpty || _catSub != null) return;
-        _catSub = AppScope.col('menuCategories')
-            .snapshots()
-            .listen((c) => apply(null, categories: c.docs.map(MenuCategory.fromDoc)), onError: (Object _) {});
-        _timer = Timer.periodic(const Duration(seconds: 20), (_) => _tick());
       }, onError: (Object _) {});
+      // Разделы нужны и акции (подкатегории), и часам подачи («Завтраки»).
+      _catSub = AppScope.col('menuCategories')
+          .snapshots()
+          .listen((c) => apply(null, categories: c.docs.map(MenuCategory.fromDoc)), onError: (Object _) {});
+      _timer = Timer.periodic(const Duration(seconds: 20), (_) => _tick());
     } catch (_) {}
   }
 
@@ -69,11 +69,21 @@ class HappyPrices {
 
   static void _tick() {
     final at = clock();
-    final now = '${_rules.length}|${_cats.length}|${[for (final h in _rules) if (h.matches(at)) h.id].join(',')}';
+    final now = '${_rules.length}|${_cats.length}|${[for (final h in _rules) if (h.matches(at)) h.id].join(',')}'
+        '|${[for (final c in _cats.values) if (c.serve?.matches(at) ?? false) c.id].join(',')}';
     if (now == _was) return;
     _was = now;
     changes.value++;
   }
+
+  /// Часы подачи раздела: свои или, у подкатегории, раздела; null — всегда.
+  static ServeHours? serveOf(String categoryId) {
+    final c = _cats[categoryId];
+    return c?.serve ?? _cats[c?.parentId ?? '']?.serve;
+  }
+
+  /// Подают ли позицию сейчас («Завтраки» вечером — нет).
+  static bool served(MenuItem m, {DateTime? at}) => !kSaasMode || (serveOf(m.categoryId)?.matches(at ?? clock()) ?? true);
 
   /// Акции, которые идут сейчас.
   static List<HappyHour> active([DateTime? at]) {

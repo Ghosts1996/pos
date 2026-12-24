@@ -80,6 +80,18 @@ function req(method, p, { token, body, raw, headers = {} } = {}) {
     assert.equal(marg.modifierGroups[0].modifiers[0].id, "marg~0~0");
     r = await req("GET", `${base}/menu/${clientId}/availability`, { token: tok });
     assert.deepEqual(r.json.items, [{ itemId: "pep", stock: 0 }]);
+    {
+      const m = new Date(Date.now() + 3 * 3600e3);
+      const min = m.getUTCHours() * 60 + m.getUTCMinutes();
+      const w = (a, b) => ({ from: (min + a + 1440) % 1440, to: (min + b + 1440) % 1440, days: [1, 2, 3, 4, 5, 6, 7] });
+      await set("tenants/a1/menuCategories/morning", { name: "Завтраки", serve: w(120, 240) });
+      await set("tenants/a1/menuItems/kasha", { name: "Каша", price: 200, categoryId: "morning" });
+      r = await req("GET", `${base}/menu/${clientId}/availability`, { token: tok });
+      assert.deepEqual(r.json.items.map((i) => i.itemId).sort(), ["kasha", "pep"], "вне часов подачи — как в стопе");
+      await set("tenants/a1/menuCategories/morning", { name: "Завтраки", serve: w(-60, 60) });
+      r = await req("GET", `${base}/menu/${clientId}/availability`, { token: tok });
+      assert.deepEqual(r.json.items.map((i) => i.itemId), ["pep"]);
+    }
 
     // Заказ
     const order = { eatsId: "220122-555", restaurantId: clientId, comment: "Позвоните +7 900 123-45-67, домофон 5",

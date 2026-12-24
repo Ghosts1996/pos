@@ -10,6 +10,7 @@ import '../../models/reservation_model.dart';
 import '../../models/session_model.dart';
 import '../../models/staff_shift_model.dart';
 import '../../models/table_model.dart';
+import '../../utils/happy_price.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/table_label.dart';
 import '../people_directory.dart';
@@ -77,7 +78,15 @@ class AiContextService {
   /// Меню под вопрос — см. [VenueFacts.menuFor].
   Future<String> menuFor(String talk, {bool forGuest = true}) async {
     final both = await Future.wait([AppScope.col('menuCategories').orderBy('order').get(), AppScope.col('menuItems').get()]);
-    final cats = {for (final d in both[0].docs) d.id: '${d.data()['name'] ?? ''}'};
+    // Раздел вне своих часов («Завтраки» вечером) ИИ не должен предлагать.
+    final now = HappyPrices.clock();
+    final byId = {for (final d in both[0].docs) d.id: MenuCategory.fromDoc(d)};
+    String title(MenuCategory c) {
+      final h = c.serve ?? byId[c.parentId]?.serve;
+      return h == null ? c.name : '${c.name} (подают ${h.label}${h.matches(now) ? '' : ', сейчас НЕ подают'})';
+    }
+
+    final cats = {for (final c in byId.values) c.id: title(c)};
     final order = cats.keys.toList();
     final items = both[1].docs.map(MenuItem.fromDoc).toList()
       ..sort((a, b) => order.indexOf(a.categoryId).compareTo(order.indexOf(b.categoryId)));

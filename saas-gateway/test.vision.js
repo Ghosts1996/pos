@@ -80,6 +80,8 @@ const min = 60000;
   const voids = (n, amount) => Array.from({ length: n }, (_, i) => ({ action: "order_item_voided", employeeId: "e1", amount, createdAt: ts(clock - i * min) }));
   assert.deepEqual(V.serialVoids(voids(3, 10), 10000, R), [], "3 мелкие отмены — не серия");
   assert.equal(V.serialVoids(voids(4, 10), 10000, R).length, 1, "4 отмены — серия");
+  assert.deepEqual(V.serialVoids(voids(9, 10).map((v) => ({ ...v, details: { draft: true } })), 10000, R), [], "поправил набор до отправки на кухню — не отмены");
+  assert.equal(V.serialVoids(voids(4, 10).map((v) => ({ ...v, details: { draft: true, afterPrecheck: true } })), 10000, R).length, 1, "после предчека — отмены");
   assert.deepEqual(V.serialVoids(voids(2, 250), 10000, R), [], "ровно 5 % — не серия");
   assert.deepEqual(V.serialVoids(voids(1, 900), 10000, R), [], "одна крупная отмена — не серия (её ловят другие правила)");
   const big = V.serialVoids(voids(2, 250.5), 10000, R);

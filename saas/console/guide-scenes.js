@@ -1844,6 +1844,10 @@ const serveLine = (m, name, sum, time) => `<div style="display:flex;align-items:
 Z.serveMark = () => X.scr('Бар 4', `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:13.5px"><span class="gx-show" data-mark="s1">Подано 0 из 3</span><span class="gx-alt" data-mark="s1"><span class="gx-show" data-mark="all">Подано 1 из 3</span><span class="gx-alt" data-mark="all">Всё подано</span></span></b>${btn('Подать всё', { kind: 'sm', tap: 'all' })}</div>
   ${serveLine('s1', 'Картофель фри', '230 ₽', '21:15')}${serveLine('all', 'Стейк рибай', '2 890 ₽', '21:22')}${serveLine('all', 'Лимонад облепиховый', '690 ₽', '21:22')}`, {});
 
+// Касса: когда подают раздел меню; гость: раздел вне часов.
+Z.hoursSet = () => X.scr('Завтраки', `${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:6px">Когда подают</div><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:16px"><span class="gx-show" data-mark="t">Всегда</span><span class="gx-alt" data-mark="t">08:00–12:00, Пн–Пт</span></b><span class="gx-show" data-mark="t">${btn('По времени', { kind: 'sm', tap: 't' })}</span></div>`)}<div class="gx-hide" data-mark="ok" style="font-size:13px">${N.ok('Сохранено')}</div>${btn('Сохранить', { tap: 'ok' })}`, {});
+Z.hoursGuest = () => X.scr('Меню', `<div class="gx-mu" style="font-size:12.5px;margin-bottom:8px">Сейчас 15:20</div>${X.card(`<div style="display:flex;justify-content:space-between"><b style="font-size:14px">Завтраки</b><span class="gx-mu" style="font-size:12.5px">Подаём 08:00–12:00</span></div>`)}${X.card(`<div style="display:flex;justify-content:space-between"><b style="font-size:14px">Супы</b><span class="gx-mu" style="font-size:12.5px">6 позиций</span></div>`)}`, {});
+
 // Касса: «Счастливые часы» — настройка и меню.
 Z.happySet = () => X.scr('Счастливые часы', `${X.card(`<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b style="font-size:14px">Счастливые часы · −20 %</b><div style="font-size:12.5px">14:00–17:00, Пн–Пт</div><div class="gx-mu" style="font-size:12px">Кофе и чай, Десерты</div></div>
   <span class="gx-show" data-mark="on">${btn('Включить', { kind: 'sm', tap: 'on' })}</span><b class="gx-alt" data-mark="on" style="color:#4F9E6E;font-size:13px">✓ Работает</b></div>`)}`, {});
@@ -2670,6 +2674,13 @@ export const SCENES = {
     frames: [
       { screen: X.aggr(), cap: 'Админ → «Интеграции» → «Агрегаторы доставки». Включите своих и впишите комиссию по договору.', acts: [{ tap: 'ya', mark: 'ya' }, { type: 'com', text: '25' }, { wait: 500 }] },
       { screen: X.payAggr(), enter: 'push', cap: 'Заказ пришёл — заведите его как обычно, а при оплате нажмите на поле агрегатора: туда встанет вся сумма. В наличные он не попадёт.', acts: [{ wait: 500 }, { tap: 'ya', mark: 'ya' }, { wait: 500 }, { tap: 'pay' }] },
+    ],
+  },
+  'menu-hours': {
+    label: 'Меню по времени суток',
+    frames: [
+      { screen: Z.hoursSet(), cap: '«Меню» → ⋮ у раздела → «Когда подают» → «По времени»: часы и дни недели.', acts: [{ wait: 900 }, { tap: 't', mark: 't' }, { wait: 900 }, { tap: 'ok', mark: 'ok' }, { wait: 900 }] },
+      { screen: Z.hoursGuest(), enter: 'push', cap: 'Днём гость видит, когда завтраки, но заказать их не может. Утром раздел откроется сам.', acts: [{ wait: 2400 }] },
     ],
   },
   'happy-hours': {

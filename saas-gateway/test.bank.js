@@ -33,6 +33,10 @@ const STATEMENT = file([
   // Субаренда — входящая: прочий доход; аренда — исходящая.
   assert.deepEqual(cats, ["rent", "supplier", "taxes", "card", "income", "bank_fee"]);
   assert.equal(B.guessCategory({ dir: "in", purpose: "Перевод собственных средств", who: "", inn: "" }), "own_in");
+  // Выручка по картам и СБП уже в кассе: в «прочий доход» (и в налог второй раз) не идёт.
+  for (const purpose of ["Перевод по Системе быстрых платежей", "Зачисление средств по операциям с банковскими картами", "Перевод средств по договору № 7000 от 01.02.2026 по Реестру Операций от 24.12.2026. Сумма комиссии 12 руб."]) {
+    assert.equal(B.guessCategory({ dir: "in", purpose, who: "", inn: "" }), "card", purpose);
+  }
   assert.equal(B.guessCategory({ dir: "out", purpose: "Заработная плата за ноябрь по реестру", who: "", inn: "1", amount: 100 }), "salary");
   assert.equal(B.guessCategory({ dir: "in", purpose: "Выплата по заказам Яндекс Еда", who: "", inn: "" }), "agg");
 

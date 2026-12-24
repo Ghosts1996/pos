@@ -1051,6 +1051,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           afterPrecheck: kSaasMode && session.precheckAt != null,
           tableId: session.tableId,
           reason: reason,
+          employeeId: (_me ?? widget.employee).id,
+          draft: line.draft >= -delta,
         ));
       }
       if (delta < 0) {

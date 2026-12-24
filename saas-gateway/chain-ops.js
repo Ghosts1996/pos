@@ -190,7 +190,9 @@ function createChainOps(deps) {
       for (const c of srcCats) {
         const id = catMap[c.id];
         const parent = c.data.parentId ? catMap[c.data.parentId] || c.data.parentId : "";
-        const data = { ...c.data, ...(parent ? { parentId: parent } : hadCat.has(id) ? { parentId: DEL } : {}) };
+        const data = { ...c.data, ...(parent ? { parentId: parent } : hadCat.has(id) ? { parentId: DEL } : {}),
+          // Часы подачи сняли в образце — снимаем и в точке (merge сам не уберёт).
+          ...(!c.data.serve && hadCat.has(id) ? { serve: DEL } : {}) };
         ops.push((b) => b.set(tenant(tid).collection("menuCategories").doc(id), data, { merge: true }));
       }
       // Позиции: тот же id или то же название; стоп-лист и (по выбору) цены точки остаются.

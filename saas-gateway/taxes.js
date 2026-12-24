@@ -39,6 +39,7 @@ const RULES = {
     ipFixed: 57390, ipOnePctBase: 300000, ipOnePctMax: 321818,
     usnLimit: 490.5e6, vatFree: 20e6, vat5: 272.5e6, vat7: 490.5e6, psnLimit: 20e6,
     mrot: 27093, insBase: 2979000,
+    ausnInjury: 2959, // взносы «на травматизм» на АУСН — твёрдая сумма в год, сколько бы ни было работников
   },
 };
 const rulesFor = (y) => RULES[y] || RULES[Math.max(...Object.keys(RULES).map(Number))];
@@ -59,8 +60,10 @@ const VAT_MODES = ["auto", "exempt", "5", "7", "22"];
  * МСП в общепите: 30 % с части до 1,5 МРОТ и 15 % сверх; не МСП — 30 % до предельной
  * базы и 15,1 % сверх. НДФЛ 13 %, с дохода свыше 2,4 млн ₽ за год — 15 %.
  */
-function payrollMonth(staff, year, month, { msp = true, injuryPct = 0.2 } = {}) {
+function payrollMonth(staff, year, month, { msp = true, injuryPct = 0.2, regime = "" } = {}) {
   const R = rulesFor(year);
+  // АУСН: страховые взносы за работников по тарифу 0, «травматизм» — твёрдая сумма.
+  const ausn = String(regime).startsWith("ausn");
   const mrot15 = R.mrot * 1.5;
   let gross = 0, ndfl = 0, contrib = 0, injury = 0;
   for (const p of staff || []) {
@@ -70,6 +73,7 @@ function payrollMonth(staff, year, month, { msp = true, injuryPct = 0.2 } = {}) 
     gross += sal;
     const n13 = Math.max(0, Math.min(sal, 2.4e6 - before));
     ndfl += Math.round(n13 * 0.13 + (sal - n13) * 0.15);
+    if (ausn) continue;
     if (msp) {
       const low = Math.min(sal, mrot15);
       contrib += low * 0.3 + (sal - low) * 0.15;
@@ -79,6 +83,7 @@ function payrollMonth(staff, year, month, { msp = true, injuryPct = 0.2 } = {}) 
     }
     injury += (sal * injuryPct) / 100;
   }
+  if (ausn && gross > 0) injury = Math.floor((R.ausnInjury / 12) * 2) / 2 + (month === 12 ? R.ausnInjury - Math.floor((R.ausnInjury / 12) * 2) * 6 : 0);
   return { gross: r2(gross), ndfl: r2(ndfl), contrib: r2(contrib), injury: r2(injury), net: r2(gross - ndfl), people: (staff || []).filter((p) => num(p.salary) > 0).length };
 }
 
@@ -163,7 +168,6 @@ function taxYear({ settings, months, year, today }) {
   const monthExpense = (i) => r2((mon(i).expenses + staffGross(i)) * (1 - psnShare));
   const totalIncomeAll = Array.from({ length: 12 }, (_, i) => mon(i + 1).income).reduce((a, b) => a + b, 0) + num(s.otherIncome);
   const ip = s.form !== "ooo";
-  const yearContrib = ip && !reg.startsWith("ausn") ? ipContributions(year, totalIncomeAll) : { fixed: 0, onePct: 0, total: 0 };
   const ev = (date, title, amount, kind, extra = {}) => out.events.push({ date: workday(date), title, amount: amount == null ? null : rub(amount), kind, ...extra });
 
   // ---- НДС на УСН: ставка и месяц, с которого платить.
@@ -182,6 +186,15 @@ function taxYear({ settings, months, year, today }) {
     }
   } else if (reg === "osno") vatRate = 22;
   const vatOf = (i) => (vatRate && i >= vatFrom ? r2((monthIncome(i) * vatRate) / (100 + vatRate)) : 0);
+
+  // 1 % — с дохода по своей системе: «доходы минус расходы» и общая — за вычетом
+  // расходов (без взносов за себя), под патентом — с возможного дохода (стоимость / 6 %).
+  const onePctBase = () => {
+    let own = 0;
+    for (let i = 1; i <= 12; i++) own += monthIncome(i) - vatOf(i) - (reg === "usn15" || reg === "osno" ? monthExpense(i) + num(mon(i).payroll) : 0);
+    return Math.max(0, own) + (s.psn ? num(s.psn.cost) / 0.06 : 0);
+  };
+  const yearContrib = ip && !reg.startsWith("ausn") ? ipContributions(year, onePctBase()) : { fixed: 0, onePct: 0, total: 0 };
 
   // ---- Кварталы
   let cumIncome = 0, cumExp = 0, cumPaid = 0, cumContrib = 0, liability = 0, ausnSum = 0;
@@ -279,17 +292,18 @@ function taxYear({ settings, months, year, today }) {
   const staff = s.staff || [];
   if (staff.length) {
     const pay = [];
+    const ausn = reg.startsWith("ausn"); // РСВ и «травматизм» в ЕФС-1 не сдают
     for (let i = 1; i <= 12; i++) pay.push(payrollMonth(staff, year, i, s));
     out.payroll = pay;
     for (let i = 1; i <= 12; i++) {
       const y2 = i === 12 ? year + 1 : year;
       const m2 = i === 12 ? 1 : i + 1;
       const p = pay[i - 1];
-      ev(`${y2}-${pad(m2)}-25`, `НДФЛ и взносы за ${pad(i)}.${year}; персонифицированные сведения в ФНС`, null, "notice");
-      ev(`${y2}-${pad(m2)}-28`, `НДФЛ и страховые взносы за ${pad(i)}.${year}`, p.ndfl + p.contrib, "pay");
+      if (!ausn) ev(`${y2}-${pad(m2)}-25`, `НДФЛ и взносы за ${pad(i)}.${year}; персонифицированные сведения в ФНС`, null, "notice");
+      ev(`${y2}-${pad(m2)}-28`, ausn ? `НДФЛ за ${pad(i)}.${year} (обычно перечисляет банк)` : `НДФЛ и страховые взносы за ${pad(i)}.${year}`, p.ndfl + p.contrib, "pay");
       ev(`${y2}-${pad(m2)}-15`, `Взносы «на травматизм» в СФР за ${pad(i)}.${year}`, p.injury, "pay");
     }
-    for (let q = 1; q <= 4; q++) {
+    for (let q = 1; q <= 4 && !ausn; q++) {
       const y2 = q === 4 ? year + 1 : year;
       const m0 = q === 4 ? 1 : q * 3 + 1;
       ev(`${y2}-${pad(m0)}-25`, `РСВ (расчёт по страховым взносам) за ${q === 4 ? "год" : `${q} кв.`}`, null, "report");

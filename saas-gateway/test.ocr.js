@@ -36,6 +36,10 @@ let n = 0;
   ].join("\n");
   const d = inv.invoiceFromText(text);
   assert.strictEqual(d.supplier.inn, "7701234567");
+  assert.strictEqual(d.supplier.name, "ООО Молочный край");
+  // УПД: в шапке — дата постановления № 1137, а не документа.
+  const upd = inv.invoiceFromText("Приложение № 1 к постановлению Правительства от 26.12.2011 № 1137\nУниверсальный передаточный документ № 77 от 03.12.2026\nГрузоотправитель и его адрес: ООО Склад\nПродавец: ООО «Ромашка»");
+  assert.deepStrictEqual([upd.supplier.name, upd.number, upd.date], ["ООО Ромашка", "77", "03.12.2026"]);
   assert.strictEqual(d.number, "1245");
   assert.strictEqual(d.date, "03.12.2026");
   assert.strictEqual(d.lines.length, 4, JSON.stringify(d.lines));

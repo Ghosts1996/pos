@@ -87,6 +87,20 @@ http.createServer((req, res) => {
   page.on("dialog", (d) => { errors.push("DIALOG " + d.message()); d.dismiss(); });
   page.on("pageerror", (e) => errors.push("PAGEERROR " + e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push("CONSOLE " + m.text().slice(0, 160)); });
+  // «На главный экран»: название заведения — с первой секунды, пока app.js ещё не загрузился.
+  for (const [ua, dev] of [["iPhone", "iPhone 13"], ["Android", "Pixel 5"]]) {
+    const c2 = await browser.newContext({ ...require("playwright").devices[dev] });
+    const p2 = await c2.newPage();
+    await p2.route("**/app.js*", (r) => r.abort());
+    await p2.goto("http://xss.localhost:8140/app/", { waitUntil: "domcontentloaded" });
+    await p2.waitForTimeout(900);
+    const h = await p2.evaluate(async () => {
+      const m = document.querySelector('link[rel="manifest"]').href;
+      return { title: document.title, apple: document.querySelector('meta[name="apple-mobile-web-app-title"]').content, man: (await (await fetch(m)).json()).name };
+    });
+    if (!h.title.includes("tname") || !h.man.includes("tname") || /Гость|кабинет|^Меню$/.test(h.apple)) errors.push(`НАЗВАНИЕ НА ГЛАВНОМ ЭКРАНЕ ${ua} ${JSON.stringify(h)}`);
+    await c2.close();
+  }
   await page.goto("http://xss.localhost:8140/app/", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(5000);
   for (const h of ["#/", "#/menu", "#/booking", "#/profile", "#/table", "#/delivery", "#/"]) {
@@ -128,6 +142,11 @@ http.createServer((req, res) => {
   await page.evaluate(() => { location.hash = "#/menu"; });
   await page.waitForTimeout(1500);
   const inside = await open();
+  // «Завтраки» вне часов: раздел виден с часами, кнопки «+» нет.
+  await store.collection("tenants/tx/menuCategories").doc("c1").update({ serve: { from: (new Date().getHours() * 60 + 120) % 1440, to: (new Date().getHours() * 60 + 240) % 1440, days: ALL } });
+  await page.waitForTimeout(1200);
+  const off = (await page.innerText(".mcard .mfoot")).replace(/\s+/g, " ");
+  if (!/Подаём \d\d:00–\d\d:00/.test(off) || await page.$(".mcard [data-plus]")) errors.push("ЧАСЫ РАЗДЕЛА " + off);
   const note = (await page.innerText("#happyNote")).replace(/\s+/g, " ");
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   if (!/^100 ₽$/.test(outside) || !/^100 ₽ 80 ₽$/.test(inside) || !/до 24:00: −20 %/.test(note)) errors.push(`СЧАСТЛИВЫЕ ЧАСЫ ${JSON.stringify([outside, inside, note])}`);

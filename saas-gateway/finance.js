@@ -201,7 +201,7 @@ function createFinance(deps) {
     // Официальная зарплата по окладам (taxes.js): начисление, НДФЛ, взносы — для бухгалтерии и налога.
     const tx = taxSnap && taxSnap.exists ? taxSnap.data() || {} : {};
     const payroll = Array.isArray(tx.staff) && tx.staff.length
-      ? payrollMonth(tx.staff, Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), { msp: tx.msp !== false, injuryPct: num(tx.injuryPct) || 0.2 }) : null;
+      ? payrollMonth(tx.staff, Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), { msp: tx.msp !== false, injuryPct: num(tx.injuryPct) || 0.2, regime: tx.regime }) : null;
     return { tz, from, to, days, X, data, excludeTobacco, unfiscal, bank, payroll, fifoRep, cashOps, settings, receipts, expenses, list, sum, stock };
   }
 

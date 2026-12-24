@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Личный кабинет гостя",
-  "short_name": "Гость",
+  "name": "Меню заведения",
+  "short_name": "Меню",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

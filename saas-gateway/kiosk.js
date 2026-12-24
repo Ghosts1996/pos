@@ -1,5 +1,6 @@
 "use strict";
 const { fullCategoryName } = require("./menu-tree");
+const { serveOf, servedAt } = require("./menu-hours");
 // Киоск самообслуживания: планшет у стойки, гость сам выбирает блюда и
 // получает номер заказа, платит на кассе. Заказ попадает в кассу как
 // заказ с собой (source "kiosk", номер — общий счётчик с кассой), его
@@ -81,21 +82,23 @@ function createKiosk(deps) {
     return { tid, t: t.data() || {} };
   }
 
-  async function menuOf(tid) {
+  async function menuOf(tid, tz) {
+    const local = localNow(new Date(now()), tz);
     const [items, cats] = await Promise.all([tenant(tid).collection("menuItems").get(), tenant(tid).collection("menuCategories").get()]);
     const catMap = Object.fromEntries(cats.docs.map((d) => [d.id, d.data() || {}]));
     const categories = cats.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }))
       .filter((c) => c.hidden !== true && c.kind !== "hookah")
       .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name || "").localeCompare(String(b.name || ""), "ru"));
     const list = items.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }))
-      .filter((m) => m.available !== false && m.byWeight !== true && m.archived !== true && Number(m.price) > 0 && !remoteSaleBanned(m, String((catMap[m.categoryId] || {}).name || "")) && (catMap[m.categoryId] || {}).kind !== "hookah");
-    return { catMap, categories, list };
+      .filter((m) => m.available !== false && m.byWeight !== true && m.archived !== true && Number(m.price) > 0 && !remoteSaleBanned(m, String((catMap[m.categoryId] || {}).name || "")) && (catMap[m.categoryId] || {}).kind !== "hookah"
+        && servedAt(serveOf(m.categoryId, catMap), local));
+    return { catMap, categories, list, local };
   }
 
   async function menu(key) {
     const v = await venueByKey(key);
     if (!v) return null;
-    const { categories, list } = await menuOf(v.tid);
+    const { categories, list } = await menuOf(v.tid, v.t.timezone);
     const used = new Set(list.map((m) => m.categoryId));
     return {
       venue: String(v.t.name || ""),
@@ -132,13 +135,13 @@ function createKiosk(deps) {
     if (!lines.length) throw new HttpError(400, "Корзина пуста");
     if (lines.length > MAX_LINES) throw new HttpError(400, `Не больше ${MAX_LINES} позиций в заказе`);
     for (const l of lines) if (!l || typeof l.menuItemId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(l.menuItemId)) throw new HttpError(400, "В корзине неизвестная позиция");
-    const { catMap } = await menuOf(tid);
+    const { catMap, local } = await menuOf(tid, t.timezone);
     const docs = await Promise.all([...new Set(lines.map((l) => l.menuItemId))].map((id) => tenant(tid).collection("menuItems").doc(id).get()));
     const menuMap = Object.fromEntries(docs.filter((d) => d.exists).map((d) => [d.id, d.data()]));
     let priced;
     // Категории целиком: запрет продажи на вынос узнаёт и цех «Кальяны» (kind),
     // а не только слова в названии.
-    try { priced = priceItems(lines, menuMap, catMap); } catch (e) { throw new HttpError(409, e.message); }
+    try { priced = priceItems(lines, menuMap, catMap, null, local); } catch (e) { throw new HttpError(409, e.message); }
     const items = priced.items.filter((i) => (catMap[(menuMap[i.menuItemId] || {}).categoryId] || {}).kind !== "hookah");
     if (!items.length) throw new HttpError(409, "Эти позиции в киоске не продаются — подойдите на кассу");
     const total = round2(items.reduce((a, i) => a + i.price * i.qty, 0));

@@ -121,7 +121,7 @@ function createShowcase(deps) {
   function cityFromAddress(address) {
     const first = String(address || "").split(",")[0].replace(/^\s*(г\.|город)\s*/i, "").replace(/\s+/g, " ").trim();
     if (!first || first.length > 40 || /\d/.test(first)) return "";
-    if (/^(ул|улица|пр|просп|проспект|пер|переулок|наб|набережная|ш|шоссе|д|дом|пл|площадь|б-р|бульвар)\b\.?/i.test(first)) return "";
+    if (/^(ул|улица|пр|просп|проспект|пер|переулок|наб|набережная|ш|шоссе|д|дом|пл|площадь|б-р|бульвар)(?![а-яё])/i.test(first)) return "";
     return /^[А-Яа-яЁёA-Za-z][А-Яа-яЁёA-Za-z\s.-]*$/.test(first) ? first : "";
   }
 

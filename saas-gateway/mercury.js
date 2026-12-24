@@ -480,6 +480,8 @@ function createMercury(deps) {
       try {
         const cfg = await config(tid);
         if (!cfg || !cfg.alerts) continue;
+        // Подписка кончилась — от имени заведения никуда не ходим.
+        if (!["active", "trial"].includes(((await db().collection("tenants").doc(tid).get()).data() || {}).status || "active")) continue;
         const docs = (await list(cfg)).map(vetDocSummary).filter((x) => UUID_RE.test(x.uuid));
         const st = (await stateRef(tid).get()).data() || {};
         const seen = new Set([...(st.seen || []), ...(st.alerted || [])]);

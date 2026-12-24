@@ -29,7 +29,7 @@ https://pii.zalpos.ru/saas/api/v1/<метод>
 | Метод | Что отдаёт |
 |---|---|
 | `GET /venue` | id, название, код, часовой пояс, тип заведения, id сети |
-| `GET /menu` | `categories` (id, name, order, kind) и `items` (id, categoryId, name, price, available, description, weight, weightUnit, imageUrl, vat) |
+| `GET /menu` | `categories` (id, name, order, kind, parentId, `serve` — часы подачи {from, to — минуты от полуночи, days — 1…7}, если раздел подают не весь день) и `items` (id, categoryId, name, price, available, description, weight, weightUnit, imageUrl, vat) |
 | `GET /stoplist` | позиции, которые сейчас недоступны: id, name |
 | `GET /stock` | остатки склада: id, name, category, unit, quantity, minQuantity, costPrice, active |
 | `GET /sales?from=…&to=…` | закрытые чеки за период |

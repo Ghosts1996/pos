@@ -19,8 +19,14 @@ const TYPE_WORDS = new Set([
   "дорога", "дор", "спуск", "мост", "линия", "лин", "микрорайон", "мкр", "квартал", "кв-л", "территория", "тер",
   "street", "avenue",
 ]);
+// В JS \b и \w не знают русских букв: границу слова пишем сами.
+const B = "(?<![а-яёa-z0-9])";
+const E = "(?![а-яёa-z0-9])";
+const VO_RE = new RegExp(`${B}в\\s*о${E}`, "g");
+const PS_RE = new RegExp(`${B}п\\s*с${E}`, "g");
+const ORD_RE = new RegExp(`${B}(\\d+)\\s*-?\\s*(?:я|й|ая|ий|ой|е|го)${E}`, "g");
 // Слова, по которым отличают «Малую Садовую» от «Садовой», — оставляем.
-const CITY_RE = /^(?:г\.?|город)?\s*(?:санкт[-\s]?петербург|спб|с[-\s]?пб|петербург|москва|мск)\b[\s,]*/i;
+const CITY_RE = /^(?:г\.?|город)?\s*(?:санкт[-\s]?петербург|спб|с[-\s]?пб|петербург|москва|мск)(?![а-яёa-z0-9-])[\s,]*/i;
 
 const norm = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/[«»"'()]/g, " ").replace(/\s+/g, " ").trim();
 
@@ -28,9 +34,9 @@ const norm = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/
 function streetKey(raw) {
   let s = norm(raw).replace(/[.,]/g, " ");
   // «В.О.», «П.С.» — часть названия линии.
-  s = s.replace(/\bв\s*о\b/g, "во").replace(/\bп\s*с\b/g, "пс");
+  s = s.replace(VO_RE, "во").replace(PS_RE, "пс");
   // «2-я», «3-й», «2я» → «2»: номер улицы пишут по-разному.
-  s = s.replace(/\b(\d+)\s*-?\s*(?:я|й|ая|ий|ой|е|го)\b/g, "$1");
+  s = s.replace(ORD_RE, "$1");
   const words = s.split(" ").filter(Boolean);
   let type = "";
   const keep = [];
@@ -46,7 +52,7 @@ function houseKey(raw) {
   let s = norm(raw).replace(/^(?:дом|д)\.?\s*/, "");
   s = s.replace(/\s*(?:корпус|корп|кор|к)\.?\s*(\d+)/g, "к$1");
   s = s.replace(/\s*(?:строение|стр|с)\.?\s*(\d+)/g, "с$1");
-  s = s.replace(/\s*(?:литера|литер|лит|л)\.?\s*([а-яa-z])\b/g, "$1");
+  s = s.replace(/\s*(?:литера|литер|лит|л)\.?\s*([а-яa-z])(?![а-яёa-z0-9])/g, "$1");
   return s.replace(/[\s.,]/g, "");
 }
 
@@ -57,7 +63,13 @@ function parseAddress(text) {
   let s = String(text || "").replace(/\s+/g, " ").trim();
   s = s.replace(CITY_RE, "");
   // Квартира, подъезд и прочее — если гость вписал их в ту же строку.
-  s = s.split(/,\s*(?=кв\b|кв\.|квартира|офис|оф\.|подъезд|под\.|этаж|эт\.|домофон)/i)[0].trim();
+  s = s.split(/,\s*(?=кв(?![а-яё-])|квартира|офис|оф(?![а-яё])|подъезд|под(?![а-яё])|этаж|эт(?![а-яё])|домофон)/i)[0]
+    .split(/\s+(?=(?:кв|квартира|офис|оф|подъезд|под|этаж|эт|домофон)[.\s№]*\d)/i)[0].trim();
+  // «г. Владикавказ, ул. Кирова, 15», «РСО-Алания, Владикавказ, ул. Кирова, 15» → с улицы.
+  const typed = (x) => norm(x).split(/[\s.,]+/).some((w) => TYPE_WORDS.has(w));
+  let parts = s.split(",").map((x) => x.trim()).filter(Boolean);
+  while (parts.length > 1 && !/\d/.test(parts[0]) && !typed(parts[0]) && (/^(?:г\.|г\s|город\s)/i.test(parts[0]) || typed(parts.slice(1).join(" ")))) parts = parts.slice(1);
+  s = parts.join(", ");
   const m = HOUSE_RE.exec(s);
   if (!m) return { street: s.replace(/[\s,]+$/, ""), house: "" };
   return { street: s.slice(0, m.index).replace(/[\s,]+$/, ""), house: m[1] };
@@ -157,8 +169,15 @@ function distanceM(a, b) {
 
 /** Поиск по справочнику района. */
 function createIndex(data) {
-  const streets = (data && data.streets) || {};
-  const names = (data && data.names) || {};
+  // Справочник на диске мог быть собран прежней версией streetKey — приводим
+  // ключи к нынешнему виду, пересобирать карту не нужно.
+  const streets = {};
+  const names = {};
+  for (const [k, houses] of Object.entries((data && data.streets) || {})) {
+    const nk = streetKey(k).key || k;
+    streets[nk] = streets[nk] ? streets[nk].concat(houses) : houses;
+    if (!names[nk]) names[nk] = ((data && data.names) || {})[k];
+  }
   const keys = Object.keys(streets);
   // Порядок слов бывает разный: «проспект Невский», «Садовая Малая».
   const bySorted = new Map();

@@ -11123,6 +11123,18 @@
 "Hora feliz hasta las {}: −{} %",
 "Бақытты сағат {} дейін: −{} %",
 "Baxtli soatlar {} gacha: −{} %"
+],
+[
+"Подаём {}",
+"Served {}",
+"供应时间 {}",
+"Servis saati {}",
+"Serviert {}",
+"يُقدَّم {}",
+"Дæттæм {}",
+"Se sirve {}",
+"Берілетін уақыты {}",
+"Beriladi {}"
 ]
 ]
 }

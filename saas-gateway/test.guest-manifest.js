@@ -58,7 +58,13 @@ function req(method, p, { token, body, type = "application/json" } = {}) {
   await set("tenants/k1/branding/config", { appName: "Kolibri Lounge Bar", logoUrl, backgroundColor: "#101820", primaryColor: "#C08040" });
   r = await man("k1");
   assert.equal(r.json.name, "Kolibri Lounge Bar");
-  assert.equal(r.json.short_name, "Kolibri");
+  assert.equal(r.json.short_name, "Kolibri Lounge");
+  // Страница только открылась: по коду из адреса — то же название, без входа гостя.
+  const bySlug = (s) => req("GET", `/guestManifest?slug=${encodeURIComponent(s)}&origin=${encodeURIComponent(`https://${s}.zalpos.ru`)}`);
+  assert.equal((await bySlug("kolibri")).json.name, "Kolibri Lounge Bar");
+  assert.equal((await bySlug("net-takogo")).status, 404);
+  await set("tenants/k2", { name: "Кафе у Ольги и Петра", slug: "olga", status: "active" });
+  assert.equal((await bySlug("olga")).json.short_name, "Кафе у Ольги");
   assert.equal(r.json.background_color, "#101820");
   assert.deepEqual(r.json.icons.map((i) => [i.src, i.type]), [[logoUrl, "image/jpeg"]]);
 
@@ -76,12 +82,13 @@ function req(method, p, { token, body, type = "application/json" } = {}) {
   assert.match(r.json.icons[1].src, /^https:\/\/pii\.zalpos\.ru\/branding\/k1\/icon-512\.png\?v=\d+$/);
 
   // Точка сети — название и логотип сети.
-  await set("chains/c1", { name: "Сеть Утро", status: "active" });
+  await set("chains/c1", { name: "Сеть Утро", slug: "utro", status: "active" });
   await set("chains/c1/branding/config", { logoUrl: "https://pii.zalpos.ru/branding/k1/logo.png" });
   await set("tenants/p1", { name: "Утро · Центр", slug: "utro-center", status: "active", chainId: "c1" });
   r = await man("p1", "https://utro-center.zalpos.ru");
   assert.equal(r.json.name, "Сеть Утро");
   assert.equal(r.json.icons.length, 3, "иконки лежат рядом с логотипом сети");
+  assert.equal((await bySlug("utro")).json.name, "Сеть Утро", "адрес сети, точка ещё не выбрана");
 
   // Чужой адрес и удалённое заведение — отказ.
   assert.equal((await man("k1", "https://evil.example.com")).status, 400);

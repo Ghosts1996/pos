@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/menu_models.dart';
+import '../../models/serve_hours.dart';
 import '../../models/venue_models.dart';
 import '../../services/firestore_service.dart';
 import '../../services/venue_service.dart';
@@ -15,17 +16,6 @@ import '../../widgets/editor_parts.dart';
 import '../../widgets/empty_state_card.dart';
 import '../../widgets/happy_price_text.dart';
 import '../../widgets/save_bar.dart';
-
-const _days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-
-/// «Пн–Пт», «Сб, Вс», «каждый день».
-String happyDays(List<int> days) {
-  final d = [...days]..sort();
-  if (d.length == 7) return 'каждый день';
-  if (d.isEmpty) return 'дни не выбраны';
-  if (d.length > 2 && d.last - d.first == d.length - 1) return '${_days[d.first - 1]}–${_days[d.last - 1]}';
-  return d.map((x) => _days[x - 1]).join(', ');
-}
 
 /// «Счастливые часы» (SaaS): в тихое время выбранные разделы дешевле.
 class HappyHoursScreen extends StatefulWidget {
@@ -124,7 +114,7 @@ class _HourRow extends StatelessWidget {
                 Text('${hour.title} · −${percentLabel(hour.discountPercent)}',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
                 const SizedBox(height: 3),
-                Text('${hour.window}, ${happyDays(hour.weekdays)}', style: TextStyle(fontSize: 14, color: AppColors.textPrimary)),
+                Text('${hour.window}, ${weekdaysLabel(hour.weekdays)}', style: TextStyle(fontSize: 14, color: AppColors.textPrimary)),
                 const SizedBox(height: 2),
                 Text(what, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
                 if (!hour.confirmed)
@@ -171,8 +161,6 @@ class _HappyHourEditorState extends State<HappyHourEditor> {
     _percent.dispose();
     super.dispose();
   }
-
-  static String _hm(int m) => '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
 
   Future<void> _pick(bool from) async {
     final v = from ? _from : _to;
@@ -262,15 +250,15 @@ class _HappyHourEditorState extends State<HappyHourEditor> {
               TextField(controller: _title, maxLength: 30, decoration: const InputDecoration(labelText: 'Название (видно в чеке)', counterText: '')),
             ]),
             EditorSection(title: 'Когда', padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
-              EditorRow(label: 'Начало', value: _hm(_from), onTap: () => _pick(true)),
-              EditorRow(label: 'Конец', value: '${_hm(_to)}${_to < _from ? ' следующего дня' : ''}', onTap: () => _pick(false), last: true),
+              EditorRow(label: 'Начало', value: hm(_from), onTap: () => _pick(true)),
+              EditorRow(label: 'Конец', value: '${hm(_to)}${_to < _from ? ' следующего дня' : ''}', onTap: () => _pick(false), last: true),
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 for (var i = 1; i <= 7; i++)
                   FilterChip(
                     key: Key('happy-day-$i'),
                     showCheckmark: false,
-                    label: Text(_days[i - 1]),
+                    label: Text(kWeekdays[i - 1]),
                     selected: _on.contains(i),
                     onSelected: (v) => setState(() => v ? _on.add(i) : _on.remove(i)),
                   ),

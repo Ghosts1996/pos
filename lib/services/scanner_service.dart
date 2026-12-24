@@ -46,7 +46,7 @@ class HidScannerListener extends StatefulWidget {
     super.key,
     required this.child,
     required this.onCode,
-    this.keystrokeGap = const Duration(milliseconds: 60),
+    this.keystrokeGap = const Duration(milliseconds: kSaasMode ? 100 : 60),
     this.enabled = true,
   });
 
@@ -57,6 +57,7 @@ class HidScannerListener extends StatefulWidget {
 class _HidScannerListenerState extends State<HidScannerListener> {
   final _buffer = StringBuffer();
   DateTime? _lastKeyTime;
+  Duration _lastStamp = Duration.zero;
 
   /// Поле, в котором стоял курсор, и его текст до того, как сканер начал
   /// «печатать»: код не должен оставаться в цене или количестве.
@@ -92,9 +93,15 @@ class _HidScannerListenerState extends State<HidScannerListener> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
     final now = DateTime.now();
-    final gapTooLong = _lastKeyTime != null && now.difference(_lastKeyTime!) > widget.keystrokeGap;
-    if (gapTooLong) _buffer.clear();
+    var gap = _lastKeyTime == null ? Duration.zero : now.difference(_lastKeyTime!);
+    // Устройство «задумалось» посреди кода — нажатия обработаны с задержкой, хотя
+    // сканер напечатал их подряд. Верим времени самого нажатия, иначе начало
+    // кода теряется и касса ищет другой товар.
+    final stamp = event.timeStamp;
+    if (kSaasMode && stamp > _lastStamp && _lastStamp > Duration.zero && stamp - _lastStamp < gap) gap = stamp - _lastStamp;
+    if (gap > widget.keystrokeGap) _buffer.clear();
     _lastKeyTime = now;
+    _lastStamp = stamp;
     if (kSaasMode && _buffer.isEmpty) _field = _focusedField();
 
     if (event.logicalKey == LogicalKeyboardKey.enter ||

@@ -346,8 +346,11 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 2),
-                  Text('${s.items.length} ${pluralRu(s.items.length, 'позиция', 'позиции', 'позиций')}',
-                      style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12)),
+                  if (HappyPrices.serveOf(s.id) case final h?)
+                    Text('Подаём ${h.window}', style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12))
+                  else
+                    Text('${s.items.length} ${pluralRu(s.items.length, 'позиция', 'позиции', 'позиций')}',
+                        style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12)),
                 ],
               ),
             ),
@@ -529,7 +532,17 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
     );
   }
 
+  /// Раздел вне своих часов: вместо «+» — когда подают.
+  Widget _notServed(MenuItem item) {
+    final h = HappyPrices.serveOf(item.categoryId)!;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+      child: Text('Подаём ${h.window}', style: TextStyle(color: KolibriColors.textMuted, fontSize: 11.5)),
+    );
+  }
+
   Widget _qtyControls(MenuItem item, int inCart, {bool compact = false}) {
+    if (inCart == 0 && !HappyPrices.served(item)) return _notServed(item);
     final density = compact ? VisualDensity.compact : VisualDensity.standard;
     // В карточке кнопки поуже — иначе на узком телефоне не хватает места цене.
     final small = compact ? const BoxConstraints(minWidth: 34, minHeight: 34) : null;
@@ -652,7 +665,9 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
                           style: TextStyle(color: _cheaper(item) ? KolibriColors.textMuted : KolibriColors.primary, fontSize: 18, fontWeight: FontWeight.w700),
                         ),
                       ),
-                      if (inCart == 0)
+                      if (inCart == 0 && !HappyPrices.served(item))
+                        _notServed(item)
+                      else if (inCart == 0)
                         FilledButton.icon(
                           onPressed: () => change(() => _add(item)),
                           icon: const Icon(Icons.add),
@@ -923,7 +938,9 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
               ],
             ),
           ),
-          if (inCart == 0)
+          if (inCart == 0 && !HappyPrices.served(item))
+            _notServed(item)
+          else if (inCart == 0)
             IconButton(
               onPressed: () => _add(item),
               icon: Icon(Icons.add_circle, color: KolibriColors.primary, size: 30),
@@ -956,6 +973,10 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
   final List<String> _cartOrder = [];
 
   Future<void> _add(MenuItem item) async {
+    if (!HappyPrices.served(item)) {
+      setState(() {}); // часы раздела кончились, пока меню было открыто
+      return;
+    }
     var mods = const <String>[];
     if (item.hasModifiers) {
       final picked = await showModifierPicker(context, item);

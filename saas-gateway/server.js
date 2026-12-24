@@ -3600,6 +3600,15 @@ function scheduleSubscriptionExpiry() {
   setInterval(tick, EXPIRY_CHECK_MS).unref();
 }
 
+/** Пояс, выбранный в кабинете, — в документ заведения (venue-tz.js), раз в минуту. */
+function scheduleTimezoneSync() {
+  const tick = () => require("./venue-tz").syncTimezones(db).then((n) => {
+    if (n) console.log(`saas-gateway: часовой пояс исправлен у заведений: ${n}`);
+  }).catch((e) => console.error("saas-gateway: часовые пояса:", e.message || e));
+  setTimeout(tick, 5 * 1000).unref();
+  setInterval(tick, 60 * 1000).unref();
+}
+
 const BILLING_CRON_INTERVAL_MS = 24 * 3600 * 1000;
 function scheduleBillingCron() {
   scheduleDailyJob("billing", BILLING_CRON_INTERVAL_MS, async () => {
@@ -4905,11 +4914,14 @@ const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
 const GUEST_ORIGIN_RE = /^(https:\/\/[a-z0-9-]{1,63}\.zalpos\.ru|https?:\/\/[a-z0-9-]{1,63}\.localhost(:\d{2,5})?)$/;
 
 /** Название, цвета и иконки веб-версии гостя: у точки сети — брендинг сети. */
-async function guestBrand(tenantId) {
+async function guestBrand(tenantId, chainOnly = "") {
   const firestore = db();
-  const t = await firestore.collection("tenants").doc(tenantId).get();
-  if (!t.exists || t.data().status === "deleted") return null;
-  const td = t.data();
+  let td = { chainId: chainOnly };
+  if (!chainOnly) {
+    const t = await firestore.collection("tenants").doc(tenantId).get();
+    if (!t.exists || t.data().status === "deleted") return null;
+    td = t.data();
+  }
   let b = {};
   let name = String(td.name || "").trim();
   if (td.chainId) {
@@ -4957,20 +4969,44 @@ async function guestBrand(tenantId) {
  * цвета и иконка заведения, а не общие ZalPOS. Файл index.html один на все
  * заведения, поэтому манифест отдаёт сервер — по заведению и адресу.
  */
+/** Подпись под иконкой: целые слова, пока помещаются («Кафе у Ольги и Петра» → «Кафе у Ольги»). */
+function homeShortName(name, max = 15) {
+  if (name.length <= max) return name;
+  const words = name.split(/\s+/);
+  let out = "";
+  for (const w of words) {
+    if (out && `${out} ${w}`.length > max) break;
+    out = out ? `${out} ${w}` : w;
+  }
+  return out.replace(/(\s+[^\s]{1,2})+$/, "").slice(0, max);
+}
+
 async function handleGuestManifest(req, res) {
   const q = new URL(req.url, "http://localhost").searchParams;
-  const tenantId = q.get("tenantId") || "";
+  let tenantId = q.get("tenantId") || "";
   const origin = q.get("origin") || "";
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "не указан tenantId");
   if (!GUEST_ORIGIN_RE.test(origin)) throw new HttpError(400, "неверный адрес");
-  const brand = await guestBrand(tenantId);
+  let chainId = "";
+  if (!tenantId && q.get("slug")) {
+    // Страница только открылась и знает лишь свой адрес: код заведения или сети.
+    const slug = normalizeSlug(q.get("slug"));
+    const t = slug ? await pickTenantBySlug(db(), slug) : null;
+    if (t) tenantId = t.id;
+    else {
+      const c = slug ? await db().collection("chains").where("slug", "==", slug).limit(5).get() : { docs: [] };
+      const live = c.docs.find((d) => d.data().status !== "deleted");
+      if (!live) throw new HttpError(404, "Заведение не найдено");
+      chainId = live.id;
+    }
+  } else if (!/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "не указан tenantId");
+  const brand = await guestBrand(tenantId, chainId);
   if (!brand) throw new HttpError(404, "Заведение не найдено");
   const app = `${origin}/app/`;
   const icons = brand.icons.length ? brand.icons : [
     { src: `${app}icon-192.png`, sizes: "192x192", type: "image/png", purpose: "any" },
     { src: `${app}icon.png`, sizes: "512x512", type: "image/png", purpose: "any" },
   ];
-  const short = brand.name.length <= 12 ? brand.name : brand.name.split(/\s+/)[0].slice(0, 12);
+  const short = homeShortName(brand.name);
   const body = Buffer.from(JSON.stringify({
     // id и адрес — как у прежнего общего манифеста (/app/): уже установленные
     // ярлыки остаются тем же приложением.
@@ -12900,6 +12936,7 @@ function routeRequest(req, res) {
 scheduleDemoCleanup();
 scheduleBillingCron();
 scheduleSubscriptionExpiry();
+scheduleTimezoneSync();
 scheduleUsageCron();
 schedulePiiAutoMigration();
 scheduleCapabilitiesCron();

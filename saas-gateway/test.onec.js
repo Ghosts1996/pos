@@ -215,6 +215,18 @@ const call = async (uid, body) => {
   assert.equal(st.body.days[0].day, "2026-12-05");
   assert.equal(st.body.days[0].empty, true);
 
+  // 1С лежала двое суток: оба дня досланы, как только база ответила.
+  const chk = (id, ms) => store.doc(`tenants/${TID}/sessions/${id}`).set({ status: "closed", closedAt: admin.firestore.Timestamp.fromMillis(ms), paymentCash: 100, orderItems: [{ menuItemId: "zz", name: "Вода", price: 100, qty: 1 }] });
+  await chk("late1", Date.UTC(2026, 11, 6, 12));
+  await chk("late2", Date.UTC(2026, 11, 7, 12));
+  await store.doc(`onecState/${TID}`).set({ failAt: Date.UTC(2026, 11, 8, 4), failDay: "2026-12-06", lastError: "не ответила" }, { merge: true });
+  clock = Date.UTC(2026, 11, 8, 5);
+  assert.equal(await onec.runAll(), 0, "сбой час назад — ещё не стучим");
+  clock = Date.UTC(2026, 11, 8, 11);
+  assert.equal(await onec.runAll(), 2, "вчерашний и пропущенный");
+  assert.deepEqual((await call("owner", { action: "status" })).body.days.slice(0, 2).map((d) => [d.day, d.total]), [["2026-12-07", 100], ["2026-12-06", 100]]);
+  assert.equal(await onec.runAll(), 0);
+
   // Отключение — настройки стёрты.
   await call("owner", { action: "disconnect" });
   assert.equal((await call("owner", { action: "status" })).body.connected, false);

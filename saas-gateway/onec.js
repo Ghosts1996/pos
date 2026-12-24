@@ -29,6 +29,7 @@ const { accountingJson, venueTz, localParts } = require("./accounting-mail");
 const { midnightIn } = require("./open-api");
 
 const DAY = 86400000;
+const CATCH_UP_DAYS = 7; // за сколько прошлых дней досылаем пропущенное
 const TIMEOUT_MS = 30000;
 const MAX_BODY = 40 * 1024 * 1024; // $metadata большой базы — до десятков МБ
 const DOC = "Document_ОтчетОРозничныхПродажах";
@@ -273,29 +274,43 @@ function createOnec(deps) {
     return Object.fromEntries(Object.entries(days).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 60));
   }
 
-  /** Раз в час: вчерашний день после 7:00 по поясу заведения — один раз. */
+  /**
+   * Раз в час после 7:00 по поясу заведения: вчерашний день — один раз — и
+   * пропущенные за неделю (база 1С была недоступна). Дни до первой отправки не
+   * трогаем: их бухгалтер мог внести сам.
+   */
   async function runAll() {
     const snap = await db().collection("onec").where("auto", "==", true).get();
     let n = 0;
     for (const d of snap.docs) {
       const tid = d.id;
       let failDay = "";
+      let firstDay = ""; // отправок ещё не было: запоминаем, с какого дня досылать
       try {
         const t = (await db().collection("tenants").doc(tid).get()).data() || {};
         if (!["active", "trial"].includes(t.status)) continue;
         const tz = await venueTz(db, tid, t);
         const p = localParts(now(), tz);
         if (p.hour < 7) continue;
-        const day = addDays(p.ymd, -1);
         const st = (await stateRef(tid).get()).data() || {};
-        const done = st.days && st.days[day];
-        if (done && (done.ref || done.empty)) continue;
-        if (st.failAt && now() - st.failAt < 6 * 3600e3 && st.failDay === day) continue;
-        failDay = day;
-        await sendDay(tid, day);
-        n++;
+        const known = Object.keys(st.days || {}).sort()[0] || "";
+        const since = st.since || known;
+        // Сбой был недавно — база, скорее всего, ещё лежит: не стучим каждый час.
+        if (st.failAt && now() - st.failAt < 6 * 3600e3) continue;
+        // Сначала вчерашний, потом пропущенные: один «трудный» старый день не держит новые.
+        for (let back = 1; back <= CATCH_UP_DAYS; back++) {
+          const day = addDays(p.ymd, -back);
+          if (back > 1 && !(since && day > since)) continue;
+          const done = (st.days || {})[day];
+          if (done && (done.ref || done.empty)) continue;
+          failDay = day;
+          if (!since) firstDay = addDays(day, -1);
+          await sendDay(tid, day);
+          n++;
+        }
+        if (st.failAt) await stateRef(tid).set({ failAt: 0, failDay: "", lastError: "" }, { merge: true });
       } catch (e) {
-        await stateRef(tid).set({ lastError: String(e.message || e).slice(0, 300), failAt: now(), failDay: failDay || "" }, { merge: true }).catch(() => {});
+        await stateRef(tid).set({ lastError: String(e.message || e).slice(0, 300), failAt: now(), failDay: failDay || "", ...(firstDay ? { since: firstDay } : {}) }, { merge: true }).catch(() => {});
         console.error(`1С ${tid}:`, e.message || e);
       }
     }

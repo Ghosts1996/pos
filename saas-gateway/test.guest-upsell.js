@@ -32,6 +32,6 @@ assert.deepStrictEqual(pickUpsell(items, { "mors|sugar": 1, borsch: 1 }, all).ma
 assert.strictEqual(pickUpsell(items, { borsch: 1 }, all, 1).length, 1); n++;
 // Блок только в корзине (cartBlock получает его третьим аргументом) и с понятным заголовком.
 assert.ok(/cartBlock\(items, false, upsellBlock\(pickUpsell\(regular/.test(src));
-assert.ok(/cartBlock\(items, true, upsellBlock\(pickUpsell\(regular, state\.cart, \(i\) => !hasMods\(i\) && canTakeAway\(i\)\)\)\)/.test(src));
+assert.ok(/cartBlock\(items, true, upsellBlock\(pickUpsell\(regular, state\.cart, \(i\) => !hasMods\(i\) && served\(i\) && canTakeAway\(i\)\)\)\)/.test(src), "вне часов подачи не предлагаем");
 assert.ok(src.includes("Отлично подойдёт к вашему заказу")); n++;
 console.log(`guest-upsell: ${n} проверок`);

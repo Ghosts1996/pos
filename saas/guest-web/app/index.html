@@ -9,24 +9,22 @@
 <script src="heal.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <!--
-  Один и тот же файл раздаётся ВСЕМ заведениям платформы (браузер узнаёт
-  чьё именно — по поддомену, см. resolveTenant() в app.js) — поэтому имя
-  здесь placeholder, а не бренд конкретного заведения. document.title
-  переписывается на реальное (branding.appName) сразу после applyBranding()
-  в app.js; apple-mobile-web-app-title ниже — статический HTML-атрибут,
-  его на лету не заменить, поэтому там нейтральная подпись, а не чужой бренд.
+  Один и тот же файл раздаётся ВСЕМ заведениям платформы (чьё именно —
+  по поддомену), поэтому подписи здесь нейтральные. Название и иконку
+  заведения сразу подставляет home-name.js, затем app.js (applyHomeIcon).
 -->
-<title>Личный кабинет гостя</title>
+<title>Меню</title>
 <meta name="theme-color" content="#141414">
 <meta name="description" content="Свой стол, счёт, заказ и бонусы — прямо с телефона">
 
 <!-- Чтобы с «Домой» на iPhone открывалось как приложение, без адресной строки. -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Личный кабинет гостя">
+<meta name="apple-mobile-web-app-title" content="Меню">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
 <link rel="manifest" href="manifest.webmanifest">
+<script src="home-name.js"></script>
 <link rel="preload" href="fonts/onest-cyrillic-4c7562.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/cormorant-cyrillic-4f4a82.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="fonts.css">

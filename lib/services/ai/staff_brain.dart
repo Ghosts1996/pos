@@ -9,6 +9,7 @@ import '../../models/menu_models.dart';
 import '../../models/reservation_model.dart';
 import '../../models/session_model.dart';
 import '../../models/table_model.dart';
+import '../../utils/happy_price.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/hall_layout.dart' show compareTables;
 import '../../utils/sale_kind.dart';
@@ -99,7 +100,7 @@ class StaffBrain {
   static final _mixes = MixSession();
   static bool _lastWasMix = false;
 
-  static final _mixRe = RegExp(r'микс|забить|забивк|какой кальян|кальян\w* .*(вкус|посоветуй|подбери)|табак');
+  static final _mixRe = RegExp(r'микс|забить|забивк|какой кальян|кальян[а-яё]* .*(вкус|посоветуй|подбери)|табак');
   static final _infoRe =
       RegExp(r'что в |что входит|состав|из чего|рецепт|как готов|расскажи|что такое|аллерг|выход|сколько грам|описани');
   static final _pairRe = RegExp(
@@ -481,7 +482,7 @@ class StaffBrain {
     final services = await _serviceCategoryIds();
     for (final e in sorted) {
       final m = items[e.key];
-      if (m == null || !m.available || inCheck.contains(m.id) || PromoPolicy.menuTobacco(m) || m.byWeight) continue;
+      if (m == null || !m.available || inCheck.contains(m.id) || PromoPolicy.menuTobacco(m) || m.byWeight || !HappyPrices.served(m)) continue;
       // Услуги (пробковый сбор, бой посуды, почасовая оплата) — не допродажа.
       if (m.hourly || services.contains(m.categoryId)) continue;
       out.add(m);

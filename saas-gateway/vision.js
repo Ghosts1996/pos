@@ -158,6 +158,8 @@ function serialVoids(logs, revenue, rules = RULE_DEFAULTS) {
   const by = new Map();
   for (const a of logs) {
     if (!VOID_ACTIONS.has(a.action)) continue;
+    // Убрали ещё до отправки в цех — официант поправил набор, а не отменил заказ.
+    if (a.details && a.details.draft === true && a.details.afterPrecheck !== true) continue;
     const who = String(a.employeeId || a.employeeName || "").slice(0, 80);
     if (!who) continue;
     const p = by.get(who) || { employee: who, count: 0, sum: 0, at: 0 };

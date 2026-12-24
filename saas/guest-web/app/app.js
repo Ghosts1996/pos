@@ -1161,18 +1161,28 @@ function watchHappyHours() {
   }).catch(() => { HAPPY = []; });
 }
 function happyNow(at = new Date()) {
-  const m = at.getHours() * 60 + at.getMinutes();
-  const wd = at.getDay() || 7;
   return HAPPY.filter((h) => {
-    const from = Number(h.fromMinutes) || 0;
-    const to = Number(h.toMinutes) || 0;
     const p = Number(h.discountPercent) || 0;
-    if (!(p > 0 && p < 100) || from === to) return false;
-    const night = to < from && m < to;
-    if (!(h.weekdays || []).includes(night ? (wd + 5) % 7 + 1 : wd)) return false;
-    return to > from ? m >= from && m < to : m >= from || m < to;
+    return p > 0 && p < 100 && inWindow(at, Number(h.fromMinutes) || 0, Number(h.toMinutes) || 0, h.weekdays);
   });
 }
+// Когда подают раздел («Завтраки»): те же правила, что в lib/models/serve_hours.dart.
+function serveOf(item) {
+  const own = MENU_CATS.find((c) => c.id === item.categoryId) || {};
+  const ok = (s) => (s && Array.isArray(s.days) && s.days.length && Number.isInteger(s.from) && Number.isInteger(s.to) && s.from !== s.to ? s : null);
+  return ok(own.serve) || ok((MENU_CATS.find((c) => c.id === own.parentId) || {}).serve);
+}
+function inWindow(at, from, to, days) {
+  const m = at.getHours() * 60 + at.getMinutes();
+  const wd = at.getDay() || 7;
+  const night = to < from && m < to;
+  if (from === to || !(days || []).includes(night ? (wd + 5) % 7 + 1 : wd)) return false;
+  return to > from ? m >= from && m < to : m >= from || m < to;
+}
+const served = (item) => { const s = serveOf(item); return !s || inWindow(new Date(), s.from, s.to, s.days); };
+const hmOf = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const serveText = (s) => `Подаём ${hmOf(s.from)}–${hmOf(s.to)}`;
+
 function happyRule(item) {
   if (!HAPPY.length || !(state.profile && state.profile.activeSessionId) || item.hourly === true) return null;
   const cat = MENU_CATS.find((c) => c.id === item.categoryId) || {};
@@ -1843,7 +1853,7 @@ function screenMenu() {
           ${portionText(i) ? `<div class="small muted">${esc(portionText(i))}</div>` : ''}
           ${i.description ? `<div class="small muted mdesc">${esc(trMenu(i.description))}</div>` : ''}
           ${hasMods(i) ? '<div class="small muted">Можно выбрать добавки</div>' : ''}
-          <div class="mfoot"><b class="mprice">${happyPriceHtml(i)}</b>${atTable || canTakeAway(i) ? qtyControls(i)
+          <div class="mfoot"><b class="mprice">${happyPriceHtml(i)}</b>${!served(i) && !cartQty(i.id) ? `<span class="small muted">${serveText(serveOf(i))}</span>` : atTable || canTakeAway(i) ? qtyControls(i)
     : deliveryOn() ? '<span class="small muted">Только в заведении</span>' : ''}</div>
         </div>
       </div>`;
@@ -1901,7 +1911,7 @@ function screenMenu() {
           const img = imgUrl(s.imageUrl) || imgUrl((s.items.find((i) => imgUrl(i.imageUrl)) || {}).imageUrl);
           return `<button class="ctile" data-cat="${esc(s.id)}">
             ${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="cinitial" aria-hidden="true" data-notr>${esc((trMenu(s.name) || '').trim().charAt(0))}</span>`}
-            <span class="cname">${esc(trMenu(s.name))}<small>${s.items.length} ${plural(s.items.length, 'позиция', 'позиции', 'позиций')}</small></span>
+            <span class="cname">${esc(trMenu(s.name))}<small>${serveOf({ categoryId: s.id }) ? serveText(serveOf({ categoryId: s.id })) : `${s.items.length} ${plural(s.items.length, 'позиция', 'позиции', 'позиций')}`}</small></span>
           </button>`;
         }).join('')}</div>
         ${tobaccoItems.length ? `<button class="tobacco-tile" data-cat="__tobacco">
@@ -1918,8 +1928,8 @@ function screenMenu() {
     box.innerHTML = `
       <input id="menuSearch" class="msearch" type="search" placeholder="Поиск по меню" value="${esc(search)}">
       ${body}
-      ${atTable ? cartBlock(items, false, upsellBlock(pickUpsell(regular, state.cart, (i) => !hasMods(i))))
-    : deliveryOn() ? cartBlock(items, true, upsellBlock(pickUpsell(regular, state.cart, (i) => !hasMods(i) && canTakeAway(i)))) : `
+      ${atTable ? cartBlock(items, false, upsellBlock(pickUpsell(regular, state.cart, (i) => !hasMods(i) && served(i))))
+    : deliveryOn() ? cartBlock(items, true, upsellBlock(pickUpsell(regular, state.cart, (i) => !hasMods(i) && served(i) && canTakeAway(i)))) : `
         <p class="small muted">Чтобы заказать из приложения, откройте свой
         стол — отсканируйте QR-код на столе камерой телефона.</p>`}
       ${langButtonHtml('menu')}
@@ -2066,6 +2076,7 @@ function cartQty(id) {
 
 function addToCart(id, items, redraw) {
   const item = items.find((i) => i.id === id);
+  if (item && !served(item)) return redraw(); // часы раздела кончились, пока меню открыто
   if (!item) return;
   if (!hasMods(item)) {
     state.cart[id] = (state.cart[id] || 0) + 1;

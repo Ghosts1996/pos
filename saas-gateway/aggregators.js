@@ -1,5 +1,6 @@
 "use strict";
 const { fullCategoryName } = require("./menu-tree");
+const { serveOf, servedAt } = require("./menu-hours");
 // Заказы Яндекс Еды и Купера — сразу в кассу.
 //
 // Кабинет · «Настройки» → «Яндекс Еда и Купер» (владелец, админ) выдаёт:
@@ -24,7 +25,7 @@ const { fullCategoryName } = require("./menu-tree");
 // подключение вместе с их менеджером, на тестовом заказе.
 
 const crypto = require("crypto");
-const { remoteSaleBanned, priceItems } = require("./guest-delivery");
+const { remoteSaleBanned, priceItems, localNow } = require("./guest-delivery");
 const { scrubText } = require("./pii-scrub");
 
 const KEY_RE = /^[A-Za-z0-9]{24}$/;
@@ -355,8 +356,11 @@ function createAggregators(deps) {
       return json(200, yandexComposition(categories, sellable));
     }
     if (parts[0] === "menu" && parts[2] === "availability" && req.method === "GET") {
-      const { sellable } = await menuOf(v.tid);
-      return json(200, { items: sellable.filter((m) => m.available === false).map((m) => ({ itemId: m.id, stock: 0 })), modifiers: [] });
+      // Вне часов подачи («Завтраки» вечером) — как в стоп-листе. Уже принятый
+      // агрегатором и оплаченный заказ из-за часов не отклоняем.
+      const { sellable, catMap } = await menuOf(v.tid);
+      const local = localNow(new Date(now()), v.t.timezone);
+      return json(200, { items: sellable.filter((m) => m.available === false || !servedAt(serveOf(m.categoryId, catMap), local)).map((m) => ({ itemId: m.id, stock: 0 })), modifiers: [] });
     }
     if (parts[0] === "order" && parts.length === 1 && req.method === "POST") {
       const body = parse(await readBody(req, 262144));

@@ -143,14 +143,21 @@ function invoiceFromText(text) {
   const lines = src.split("\n").map((l) => l.trim()).filter(Boolean);
   const innM = /ИНН\s*[:№]?\s*(\d{10}|\d{12})\b/i.exec(src);
   let supplier = "";
-  const supLine = lines.find((l) => /^(поставщик|продавец|грузоотправитель)\b/i.test(l));
+  // \b не знает русских букв — границу слова пишем сами.
+  const label = (w) => new RegExp(`^(?:${w})(?![а-яё])(?:\\s+и\\s+его\\s+адрес)?\\s*[:\\-]?\\s*`, "i");
+  const named = (w) => lines.find((l) => label(w).test(l) && /[а-яёa-z]{2}/i.test(l.replace(label(w), "")));
+  const supLine = named("поставщик|продавец") || named("грузоотправитель");
   if (supLine) {
-    supplier = supLine.replace(/^(поставщик|продавец|грузоотправитель)\s*[:\-]?\s*/i, "").split(/,\s*ИНН|\s+ИНН/i)[0]
+    supplier = supLine.replace(label("поставщик|продавец|грузоотправитель"), "").split(/,\s*ИНН|\s+ИНН/i)[0]
       .replace(/[«»"]/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
   }
   const numM = /(?:накладн\S*|упд|сч[её]т-фактур\S*|документ\S*)[^№\n]{0,30}№\s*([0-9A-Za-zА-Яа-я\/-]{1,20})/i.exec(src)
-    || /№\s*([0-9A-Za-zА-Яа-я\/-]{1,20})\s+от\b/i.exec(src);
-  const dateM = /\bот\s+(\d{1,2}[./]\d{1,2}[./]\d{2,4})/i.exec(src) || /\b(\d{1,2}\.\d{1,2}\.\d{4})\b/.exec(src);
+    || /№\s*([0-9A-Za-zА-Яа-я\/-]{1,20})\s+от\s+\d/i.exec(src);
+  // Сначала — дата рядом с номером: в шапке УПД есть и дата постановления № 1137.
+  const near = numM ? src.slice(numM.index, numM.index + numM[0].length + 40) : "";
+  const FROM = /(?:^|[^а-яё])от\s+(\d{1,2}[./]\d{1,2}[./]\d{2,4})/i;
+  const own = lines.filter((l) => !/постановлен|правительств|в ред/i.test(l)).join("\n");
+  const dateM = FROM.exec(near) || FROM.exec(own) || /\b(\d{1,2}\.\d{1,2}\.\d{4})\b/.exec(own) || /\b(\d{1,2}\.\d{1,2}\.\d{4})\b/.exec(src);
   const rows = [];
   for (const l of lines) {
     const r = parseRow(l);

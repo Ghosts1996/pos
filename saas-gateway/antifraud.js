@@ -35,6 +35,7 @@ function classify(a, cfg = DEFAULTS) {
     case "order_item_voided":
       return { kind: "void", label: d.afterPrecheck ? "Отмена позиции после предчека" : "Отмена позиции", weight: (d.approvedBy ? 1 : 2) + (d.afterPrecheck ? 2 : 0), note: [d.item, d.reason].filter(Boolean).join(" · ") };
     case "order_item_removed":
+      if (d.draft === true && d.afterPrecheck !== true) return null; // набор до отправки в цех
       return { kind: "removed", label: d.afterPrecheck ? "Удалена позиция после предчека" : "Удалена позиция", weight: d.afterPrecheck ? 3 : 1, note: [d.item, d.qty > 1 ? `×${d.qty}` : ""].filter(Boolean).join(" ") };
     case "discount_applied": {
       const pct = num(d.percent);

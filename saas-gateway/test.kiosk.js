@@ -89,6 +89,22 @@ function req(method, p, { token, body, headers = {} } = {}) {
     assert.equal(orders[0].items.length, 1, "пиво не попало в заказ");
     assert.equal(orders[0].items[0].price, 280);
 
+    // «Завтраки» вне своих часов: в киоске их нет, и заказать нельзя; в свои часы — есть.
+    {
+      const m = new Date(Date.now() + 3 * 3600e3);
+      const min = m.getUTCHours() * 60 + m.getUTCMinutes();
+      const w = (a, b) => ({ from: (min + a + 1440) % 1440, to: (min + b + 1440) % 1440, days: [1, 2, 3, 4, 5, 6, 7] });
+      await set("tenants/k1/menuCategories/morning", { name: "Завтраки", serve: w(120, 240) });
+      await set("tenants/k1/menuItems/kasha", { name: "Каша", price: 200, categoryId: "morning" });
+      const names = async () => (await req("GET", "/kiosk/menu", { headers: { "X-Kiosk-Key": key } })).json.items.map((i) => i.name);
+      assert.ok(!(await names()).includes("Каша"));
+      const no = await req("POST", "/kiosk/order", { headers: { "X-Kiosk-Key": key }, body: { here: true, items: [{ menuItemId: "kasha", qty: 1 }] } });
+      assert.equal(no.status, 409);
+      assert.match(no.raw, /«Каша» подают/);
+      await set("tenants/k1/menuCategories/morning", { name: "Завтраки", serve: w(-60, 60) });
+      assert.ok((await names()).includes("Каша"));
+    }
+
     // Связь оборвалась, гость нажал «Оформить» ещё раз: корзина та же — заказ один.
     const send = (rid, qty = 1) => req("POST", "/kiosk/order", { headers: { "X-Kiosk-Key": key }, body: { rid, here: false, items: [{ menuItemId: "latte", qty, mods: ["Обычное"] }] } });
     const twice = await Promise.all([send("cart0001aa"), send("cart0001aa")]);

@@ -35,6 +35,33 @@ void main() {
     expect(g.isNew('c', ms(2500)), isTrue);
   });
 
+  testWidgets('касса «задумалась» посреди кода — код целый; человек печатает медленно — не код', (t) async {
+    if (!kSaasMode) return;
+    final codes = <String>[];
+    await t.pumpWidget(MaterialApp(home: HidScannerListener(onCode: codes.add, child: const Scaffold())));
+    const keys = [
+      (PhysicalKeyboardKey.digit4, LogicalKeyboardKey.digit4, '4'),
+      (PhysicalKeyboardKey.digit6, LogicalKeyboardKey.digit6, '6'),
+      (PhysicalKeyboardKey.digit0, LogicalKeyboardKey.digit0, '0'),
+      (PhysicalKeyboardKey.digit7, LogicalKeyboardKey.digit7, '7'),
+      (PhysicalKeyboardKey.enter, LogicalKeyboardKey.enter, null),
+    ];
+    Future<void> type(int stepMs, int from) async {
+      for (final (i, (p, l, c)) in keys.indexed) {
+        final at = Duration(milliseconds: from + i * stepMs);
+        // Каждое нажатие обработано через 130 мс — экран был занят.
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 130)));
+        HardwareKeyboard.instance.handleKeyEvent(KeyDownEvent(physicalKey: p, logicalKey: l, character: c, timeStamp: at));
+        HardwareKeyboard.instance.handleKeyEvent(KeyUpEvent(physicalKey: p, logicalKey: l, timeStamp: at));
+      }
+    }
+
+    await type(8, 1000);
+    expect(codes, ['4607']);
+    await type(250, 5000);
+    expect(codes, ['4607'], reason: 'набрано руками');
+  });
+
   testWidgets('сканер «печатает» в поле цены — цена остаётся прежней', (t) async {
     if (!kSaasMode) return;
     final codes = <String>[], prices = <String>[];

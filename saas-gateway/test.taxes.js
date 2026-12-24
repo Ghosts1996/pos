@@ -61,6 +61,19 @@ r = T.taxYear({ settings: T.cleanSettings({ regime: "ausn8", form: "ip" }), mont
 near(r.totals.tax, 96000, "АУСН 8 %");
 assert.equal(r.totals.ipContrib.total, 0);
 assert.equal(r.events.filter((e) => /^АУСН/.test(e.title)).length, 12);
+// Работники на АУСН: страховых взносов нет, «травматизм» — 2 959 ₽ за год, РСВ не сдают.
+r = T.taxYear({ settings: T.cleanSettings({ regime: "ausn20", form: "ip", staff: [{ id: "a", salary: 50000 }, { id: "b", salary: 50000 }] }), months: flat(300000), year: 2026, today: "2026-01-10" });
+assert.equal(r.totals.payroll.contrib, 0);
+assert.equal(r.totals.payroll.injury, 2959);
+assert.equal(r.payroll[0].injury, 246.5);
+near(r.totals.payroll.ndfl, 156000, "НДФЛ как у всех");
+assert.ok(!r.events.some((e) => /РСВ|страховые взносы|травматизм\) за/.test(e.title)));
+
+// 1 % взносов ИП: «доходы минус расходы» — с разницы, патент — с возможного дохода (стоимость / 6 %).
+r = T.taxYear({ settings: T.cleanSettings({ regime: "usn15", form: "ip" }), months: flat(500000, 400000), year: 2026, today: "2026-01-10" });
+near(r.totals.ipContrib.onePct, 9000, "1 % с 1,2 млн, а не с 6 млн");
+r = T.taxYear({ settings: T.cleanSettings({ regime: "psn", form: "ip", psn: { cost: 60000, from: "2026-01-01", to: "2026-12-31" } }), months: flat(1e6), year: 2026, today: "2026-01-10" });
+near(r.totals.ipContrib.onePct, 7000, "возможный доход 1 млн, а не выручка 12 млн");
 
 // Патент на год: 1/3 за 90 дней, остальное — до конца; часть выручки под патентом.
 r = T.taxYear({ settings: T.cleanSettings({ regime: "usn6", form: "ip", psn: { cost: 90000, from: "2026-01-01", to: "2026-12-31", share: 50 } }), months: flat(100000), year: 2026, today: "2026-01-10" });

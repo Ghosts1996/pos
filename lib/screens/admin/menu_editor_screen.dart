@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
+import 'category_hours_screen.dart';
 import 'category_order_screen.dart';
 import '../../utils/sale_kind.dart';
 import '../../utils/menu_tree.dart';
@@ -136,6 +137,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         '$total ${pluralRu(total, 'позиция', 'позиции', 'позиций')}',
         if (kids.isNotEmpty) '${kids.length} ${pluralRu(kids.length, 'подкатегория', 'подкатегории', 'подкатегорий')}',
         if (!sub) '${SaleKind.label(cat.effectiveKind)}${cat.kind.isEmpty ? ' (по названию)' : ''}',
+        if (cat.serve != null) 'подают ${cat.serve!.label}',
       ].join(' · ')),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -166,10 +168,16 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
             key: Key('menu-cat-more-${cat.id}'),
             tooltip: 'Ещё',
             icon: const Icon(Icons.more_vert, size: 20),
-            onSelected: (a) => a == 'order' ? _order(cat) : _categoryAction(context, a, cat, tree, total),
+            onSelected: (a) => switch (a) {
+              'order' => _order(cat),
+              'hours' => Navigator.push<void>(
+                  context, MaterialPageRoute(builder: (_) => CategoryHoursScreen(category: cat, parent: sub ? tree.topOf(cat) : null))),
+              _ => _categoryAction(context, a, cat, tree, total),
+            },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'rename', child: Text('Переименовать')),
               if (!sub) const PopupMenuItem(value: 'addSub', child: Text('Добавить подкатегорию')),
+              if (kSaasMode) const PopupMenuItem(value: 'hours', child: Text('Когда подают')),
               if (kids.length > 1) const PopupMenuItem(value: 'order', child: Text('Порядок подкатегорий')),
               if (kids.isEmpty) PopupMenuItem(value: 'move', child: Text(sub ? 'Перенести в другой раздел' : 'Вложить в раздел')),
               if (sub) const PopupMenuItem(value: 'top', child: Text('Сделать отдельным разделом')),

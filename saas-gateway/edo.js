@@ -289,6 +289,8 @@ function createEdo(deps) {
       try {
         const cfg = await config(tid);
         if (!cfg || !cfg.alerts) continue;
+        // Подписка кончилась — от имени заведения никуда не ходим.
+        if (!["active", "trial"].includes(((await db().collection("tenants").doc(tid).get()).data() || {}).status || "active")) continue;
         const docs = await list(tid, cfg, 7);
         const st = (await stateRef(tid).get()).data() || {};
         const known = new Set([...(st.seen || []), ...(st.alerted || [])]);

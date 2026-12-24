@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/sale_kind.dart';
 import 'inventory_models.dart';
+import 'serve_hours.dart';
 import '../build_info.dart';
 import '../utils/recipe_math.dart' show preparedCostPrice;
 
@@ -23,6 +24,9 @@ class MenuCategory {
   /// Пусто — раздел верхнего уровня. Вложенность — один уровень.
   final String parentId;
 
+  /// Когда раздел подают («Завтраки» 08:00–12:00); null — всегда.
+  final ServeHours? serve;
+
   MenuCategory({
     required this.id,
     required this.name,
@@ -30,6 +34,7 @@ class MenuCategory {
     this.imageUrl = '',
     this.kind = '',
     this.parentId = '',
+    this.serve,
   });
 
   bool get isSub => parentId.isNotEmpty;
@@ -46,6 +51,7 @@ class MenuCategory {
       imageUrl: data['imageUrl'] ?? '',
       kind: SaleKind.normalize(data['kind'] as String?),
       parentId: data['parentId'] as String? ?? '',
+      serve: ServeHours.fromMap(data['serve']),
     );
   }
 
@@ -56,10 +62,11 @@ class MenuCategory {
         imageUrl: map['imageUrl'] as String? ?? '',
         kind: SaleKind.normalize(map['kind'] as String?),
         parentId: map['parentId'] as String? ?? '',
+        serve: ServeHours.fromMap(map['serve']),
       );
 
   Map<String, dynamic> toMap() =>
-      {'name': name, 'order': order, 'imageUrl': imageUrl, 'kind': kind, if (parentId.isNotEmpty) 'parentId': parentId};
+      {'name': name, 'order': order, 'imageUrl': imageUrl, 'kind': kind, if (parentId.isNotEmpty) 'parentId': parentId, if (serve != null) 'serve': serve!.toMap()};
 
   MenuCategory copyWith({String? name, int? order, String? imageUrl, String? kind, String? parentId}) => MenuCategory(
         id: id,
@@ -68,6 +75,7 @@ class MenuCategory {
         imageUrl: imageUrl ?? this.imageUrl,
         kind: kind ?? this.kind,
         parentId: parentId ?? this.parentId,
+        serve: serve,
       );
 }
 

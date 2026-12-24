@@ -429,7 +429,7 @@ const orderNo = (sessionId, no = 0) => (Number(no) > 0 ? String(Math.trunc(no)) 
 function salesStats(sessions, excludeTobacco = true, period = sessions && sessions.period) {
   const inPeriod = (v) => { const ms = msOf(v); return ms >= period.from && ms < period.to; };
   const st = { revenue: 0, gross: 0, checks: 0, cash: 0, card: 0, terminal: 0, comp: 0, aggregator: 0, deposit: 0, debt: 0, unpaid: 0, unpaidSum: 0,
-    refunds: 0, refundSum: 0, discount: 0, takeaway: 0, delivery: 0, kinds: { kitchen: 0, bar: 0, hookah: 0 }, items: new Map(),
+    refunds: 0, refundSum: 0, discount: 0, takeaway: 0, delivery: 0, kinds: { kitchen: 0, bar: 0, hookah: 0, service: 0 }, items: new Map(),
     itemQty: new Map(), terminalBanks: new Map() };
   for (const s of sessions) {
     // Отменённый заказ с собой/доставки тоже получает closedAt, но денег
@@ -473,7 +473,7 @@ function salesStats(sessions, excludeTobacco = true, period = sessions && sessio
       // Плата за доставку — в выручке, но не блюдо: не в топе и не в долях цехов.
       // И процент за обслуживание — тоже не блюдо.
       if (i.fee || pricing.isFeeLine(i) || i.menuItemId === "zalpos_service") continue;
-      const kind = i.kind === "hookah" || i.kind === "bar" ? i.kind : "kitchen";
+      const kind = ["hookah", "bar", "service"].includes(i.kind) ? i.kind : "kitchen";
       st.kinds[kind] += sum;
       const name = i.name || "—";
       st.items.set(name, (st.items.get(name) || 0) + sum);
@@ -2648,13 +2648,14 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     async kinds(bot, tid) {
       const d = await dayOf(tid);
       const st = salesStats(await closedSince(tid, d.start), d.ex);
-      const total = st.kinds.kitchen + st.kinds.bar + st.kinds.hookah;
+      const total = st.kinds.kitchen + st.kinds.bar + st.kinds.hookah + st.kinds.service;
       const pct = (v) => (total ? Math.round((v / total) * 100) : 0);
       return [
         "🍽 Доли выручки сегодня:",
         `Кухня: ${rub(st.kinds.kitchen)} · ${pct(st.kinds.kitchen)}%`,
         `Бар: ${rub(st.kinds.bar)} · ${pct(st.kinds.bar)}%`,
         st.kinds.hookah ? `Кальяны: ${rub(st.kinds.hookah)} · ${pct(st.kinds.hookah)}%` : "",
+        st.kinds.service ? `Услуги: ${rub(st.kinds.service)} · ${pct(st.kinds.service)}%` : "",
       ].filter(Boolean).join("\n");
     },
     async seating(bot, tid) {
@@ -2893,21 +2894,22 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       return [`🏢 Сеть «${bot.chainName}»`, `🧾 Средний чек сегодня: ${rubAvg(chk ? rev / chk : 0)} (${chk} чек.)`, "", ...rows].join("\n");
     },
     async kinds(bot) {
-      const total = { kitchen: 0, bar: 0, hookah: 0 };
+      const total = { kitchen: 0, bar: 0, hookah: 0, service: 0 };
       const rows = [];
       for (const p of bot.points) {
         const d = await dayOf(p.id);
         const st = salesStats(await closedSince(p.id, d.start), d.ex);
         for (const k of Object.keys(total)) total[k] += st.kinds[k];
-        rows.push(`${POINT_MARK} ${p.name}: кухня ${rub(st.kinds.kitchen)} · бар ${rub(st.kinds.bar)}${st.kinds.hookah ? ` · кальяны ${rub(st.kinds.hookah)}` : ""}`);
+        rows.push(`${POINT_MARK} ${p.name}: кухня ${rub(st.kinds.kitchen)} · бар ${rub(st.kinds.bar)}${st.kinds.hookah ? ` · кальяны ${rub(st.kinds.hookah)}` : ""}${st.kinds.service ? ` · услуги ${rub(st.kinds.service)}` : ""}`);
       }
-      const sum = total.kitchen + total.bar + total.hookah;
+      const sum = total.kitchen + total.bar + total.hookah + total.service;
       const pct = (v) => (sum ? Math.round((v / sum) * 100) : 0);
       return [
         `🏢 Сеть «${bot.chainName}» — доли выручки сегодня:`,
         `Кухня: ${rub(total.kitchen)} · ${pct(total.kitchen)}%`,
         `Бар: ${rub(total.bar)} · ${pct(total.bar)}%`,
         total.hookah ? `Кальяны: ${rub(total.hookah)} · ${pct(total.hookah)}%` : "",
+        total.service ? `Услуги: ${rub(total.service)} · ${pct(total.service)}%` : "",
         "",
         ...rows,
       ].filter((x, i, a) => x !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
