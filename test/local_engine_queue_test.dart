@@ -107,7 +107,8 @@ void main() {
     await until(() => got.length == 9);
     expect(got, [for (var i = 0; i < 9; i++) 'tenants/a/sessions/s$i'], reason: 'по порядку, каждый один раз');
     expect(engine.lastRejected.value, isNull);
-    expect(engine.unsent.value, 0);
+    // Сервер чек уже принял, а его ответ до кассы ещё идёт — ждём.
+    await until(() => engine.unsent.value == 0);
   });
 
   test('сбой на сервере держится дольше пяти попыток — чек не выбрасывается, касса не ждёт', () async {
