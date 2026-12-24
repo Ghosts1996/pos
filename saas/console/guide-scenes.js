@@ -1820,12 +1820,12 @@ Z.connectors = () => web('Настройки', `<h3>Коннекторы</h3>${N
 
 
 // Касса: курсы подачи и голос на кухне.
-Z.courses = () => X.scr('Стол 5', `${X.line('Цезарь с курицей', '590 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">курс подачи: сразу</div>
-  ${X.line('Стейк из говядины', '1 290 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">Курс 2 · ждёт</div>
-  ${X.line('Чизкейк', '390 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">Курс 3 · ждёт</div>
-  ${X.card(`<b style="font-size:13.5px"><span class="gx-show" data-mark="fire">Курс 2 ждёт команды · 1 шт.</span><span class="gx-alt" data-mark="fire">Курс 2 ушёл на кухню · дальше курс 3</span></b><div class="gx-mu" style="font-size:12px">Стейк из говядины · дальше: курс 3</div>`)}`,
-  { bottom: btn('Подать 2-й', { tap: 'fire', style: 'width:100%' }) });
-Z.kitchenVoice = () => X.scr('Кухня', `${X.card(`<b>Стол 5</b> <span class="gx-mu" style="font-size:12px">· курс 2</span><div style="font-size:13.5px;margin-top:4px">Стейк из говядины</div><div class="gx-mu" style="font-size:12px">Дальше курс 3: Чизкейк</div>`)}
+Z.courses = () => X.scr('Стол 5', `${X.line('Цезарь с курицей', '590 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">сразу</div>
+  ${X.line('Стейк из говядины', '1 290 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">подадим позже</div>
+  ${X.line('Чизкейк', '390 ₽')}<div class="gx-mu" style="font-size:11.5px;margin:-4px 0 6px">3-я подача</div>
+  ${X.card(`<b style="font-size:13.5px"><span class="gx-show" data-mark="fire">Подать позже · 1 шт.</span><span class="gx-alt" data-mark="fire">Отправлено — уже готовят</span></b><div class="gx-mu" style="font-size:12px">Стейк из говядины · потом: 3-я подача</div>`)}`,
+  { bottom: btn('Готовить', { tap: 'fire', style: 'width:100%' }) });
+Z.kitchenVoice = () => X.scr('Кухня', `${X.card(`<b>Стол 5</b> <span class="gx-mu" style="font-size:12px">· 2-я подача</span><div style="font-size:13.5px;margin-top:4px">Стейк из говядины</div><div class="gx-mu" style="font-size:12px">Следом: Чизкейк</div>`)}
   ${btn('Микрофон', { kind: 'ghost', tap: 'mic', style: 'width:100%' })}
   <div class="gx-hide" data-mark="mic" style="font-size:13px;margin-top:8px">«Стол пять готово» — ${N.ok('Стол 5: готово, официант получил сигнал')}</div>`);
 
@@ -1978,8 +1978,8 @@ export const SCENES = {
   courses: {
     label: 'Курсы подачи и голос на кухне',
     frames: [
-      { screen: Z.courses(), cap: 'Официант ставит курс у позиции. Курс 2 ждёт, пока не нажмут «Подать 2-й».', acts: [{ wait: 900 }, { tap: 'fire', mark: 'fire' }, { wait: 1200 }] },
-      { screen: Z.kitchenVoice(), enter: 'push', cap: 'Кухня видит курс и что будет дальше. Руки заняты — «Стол пять готово» голосом.', acts: [{ wait: 700 }, { tap: 'mic', mark: 'mic' }, { wait: 1400 }] },
+      { screen: Z.courses(), cap: 'У горячего нажали «подать позже» — кухня его не готовит, пока официант не нажмёт «Готовить».', acts: [{ wait: 900 }, { tap: 'fire', mark: 'fire' }, { wait: 1200 }] },
+      { screen: Z.kitchenVoice(), enter: 'push', cap: 'Кухня видит, что будет следом. Руки заняты — «Стол пять готово» голосом.', acts: [{ wait: 700 }, { tap: 'mic', mark: 'mic' }, { wait: 1400 }] },
     ],
   },
   fifo: {

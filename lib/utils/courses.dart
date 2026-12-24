@@ -28,8 +28,8 @@ Map<int, List<OrderItem>> heldByCourse(Iterable<OrderItem> items, {String? kind}
   return Map.fromEntries(out.entries.toList()..sort((a, b) => a.key.compareTo(b.key)));
 }
 
-/// Подпись курса: «Курс 2».
-String courseLabel(int c) => c <= 1 ? 'Сразу' : 'Курс $c';
+/// Подпись очереди подачи: «2-я подача». Слово «курс» официантам непонятно.
+String courseLabel(int c) => c <= 1 ? 'Сразу' : '$c-я подача';
 
-/// Следующий курс по нажатию на метку строки: сразу → 2 → 3 → 4 → сразу.
+/// Следующая очередь по нажатию на метку ждущей строки: 2 → 3 → 4 → сразу.
 int nextCourseTap(int current) => current >= 4 ? 0 : (current < 2 ? 2 : current + 1);

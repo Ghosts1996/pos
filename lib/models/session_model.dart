@@ -349,7 +349,8 @@ class OrderItem {
   /// только по курсу, в работе она остаётся.
   OrderItem withCourse(int n) {
     final c = n.clamp(0, 9);
-    if (c == course) return this;
+    // Уже подали, но кухня ещё не взяла — можно отложить снова.
+    if (c == course && (c < 2 || hold)) return this;
     final next = OrderItem(
         menuItemId: menuItemId,
         name: name,

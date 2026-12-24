@@ -46,6 +46,9 @@ void main() {
     final c2 = fresh.withCourse(2);
     expect(c2.course, 2);
     expect(c2.hold, isTrue);
+    // Подали, но кухня ещё не взяла: «подать позже» снова откладывает.
+    expect(c2.withHold(false).withCourse(2).hold, isTrue);
+    expect(courseLabel(3), '3-я подача');
     final back = c2.withCourse(0);
     expect(back.hold, isFalse);
     expect(back.since, isNotNull);

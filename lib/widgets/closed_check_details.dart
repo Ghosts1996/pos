@@ -6,6 +6,7 @@ import '../models/session_model.dart';
 import '../services/people_directory.dart';
 import '../services/tips_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/courses.dart';
 import '../utils/money.dart';
 import '../utils/parse.dart';
 import 'delivery_order_card.dart' show orderChannelLabel;
@@ -244,7 +245,7 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
     final extra = <String>[
       if (i.mods.isNotEmpty) i.mods.join(', '),
       if (i.note.trim().isNotEmpty) '«${i.note.trim()}»',
-      if (i.course >= 2) 'курс ${i.course}',
+      if (i.course >= 2) courseLabel(i.course),
       if (who.isNotEmpty) 'добавил: $who',
     ];
     return Padding(

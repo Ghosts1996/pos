@@ -691,20 +691,20 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         ),
       );
 
-  /// SaaS: курс подачи строки — «курс» / «Курс 2 · ждёт». Нажатие: сразу →
-  /// 2 → 3 → 4 → сразу. Строки курса 2+ кухня видит в «Дальше», но не готовит.
-  Widget _courseLink(String sessionId, OrderItem i, {bool short = false}) {
+  /// SaaS: «подать позже» у строки. Нажатие: ждёт → 3-я подача → 4-я → сразу.
+  /// Ждущие строки кухня видит в «Следом», но не готовит.
+  Widget _courseLink(String sessionId, OrderItem i) {
     final c = i.course >= 2 ? i.course : (i.hold ? 2 : 0);
     final waiting = i.hold;
     return _LineChip(
       icon: waiting ? Icons.pause_circle_filled : Icons.layers_outlined,
-      text: c >= 2 ? (waiting ? '${courseLabel(c)} · ждёт' : courseLabel(c)) : (short ? 'курс' : 'курс подачи'),
+      text: !waiting ? 'подать позже' : (c == 2 ? 'подадим позже' : courseLabel(c)),
       color: waiting ? AppColors.warning : null,
       onTap: () async {
         try {
-          await _fs.setOrderItemCourse(sessionId, i.lineId, nextCourseTap(c));
+          await _fs.setOrderItemCourse(sessionId, i.lineId, waiting ? nextCourseTap(c) : 2);
         } catch (e) {
-          _showError('Не удалось изменить курс: ${humanError(e, lower: true)}');
+          _showError('Не удалось изменить подачу: ${humanError(e, lower: true)}');
         }
       },
     );
@@ -751,7 +751,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     );
   }
 
-  /// SaaS: «Курс 2 ждёт команды · 3 шт.», ниже — что дальше, кнопка «Подать курс 2».
+  /// SaaS: «Подать позже · 3 шт.», ниже — что именно и что дальше, кнопка «Готовить».
   Widget _courseStrip(SessionModel session) {
     final byCourse = heldByCourse(session.orderItems);
     final first = byCourse.keys.first;
@@ -772,13 +772,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${courseLabel(first)} ждёт команды · $n шт.', style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text('${first == 2 ? 'Подать позже' : courseLabel(first)} · $n шт.', style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(lines.map((i) => i.qty > 1 ? '${i.name} ×${i.qty}' : i.name).join(', '),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
               if (later.isNotEmpty)
-                Text('дальше: $later', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                Text('потом: $later', style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
             ]),
           ),
           const SizedBox(width: 8),
@@ -787,7 +787,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                 minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14)),
             onPressed: () => _fireHeld(session),
             icon: const Icon(Icons.play_arrow_rounded, size: 20),
-            label: Text('Подать ${first}-й'),
+            // Не «Подать»: рядом «Подать всё» — отметка, что блюда уже у гостя.
+            label: const Text('Готовить'),
           ),
         ]),
       ),
@@ -812,7 +813,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (fresh != null && mounted) await _sendToKitchen(fresh, auto: true);
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(fired >= 2 ? '${courseLabel(fired)} подан — ушёл в цеха' : 'Подано — позиции ушли в цеха')));
+          content: Text(kSaasMode
+              ? (fired >= 2 ? 'Отправлено — уже готовят' : 'Ждущих блюд нет')
+              : 'Подано — позиции ушли в цеха')));
     }
   }
 
@@ -1721,10 +1724,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _noteLink(session.id, i),
-              // Следующий курс: не уходит на кухню до «Подать».
+              // Подать позже: не уходит на кухню до «Подать». Кальян не
+              // откладывают — у него кнопка только если уже отложен.
               if (kSaasMode)
-                (i.hold || (i.sent == 0 && i.accepted == 0 && i.ready == 0)
-                    ? _courseLink(session.id, i, short: stacked)
+                (i.hold || (i.effectiveKind != 'hookah' && i.sent == 0 && i.accepted == 0 && i.ready == 0)
+                    ? _courseLink(session.id, i)
                     : const SizedBox.shrink())
               else if (i.hold || i.unsent > 0)
                 _holdLink(session.id, i),

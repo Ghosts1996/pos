@@ -678,7 +678,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
         Icon(Icons.layers_outlined, size: 16, color: AppColors.textMuted),
         const SizedBox(width: 6),
         Expanded(
-          child: Text('Дальше ${courseLabel(c).toLowerCase()}: $what',
+          child: Text('Следом: $what',
               maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
         ),
       ]),
@@ -689,13 +689,13 @@ class _KitchenScreenState extends State<KitchenScreen> {
   /// команды официанта, — «Скоро» над заказами.
   Widget _soonStrip(List<SessionModel> checks, List<KitchenTicket> tickets) {
     final busy = tickets.map((t) => t.session.id).toSet();
-    final soon = <(SessionModel, int, int)>[];
+    final soon = <(SessionModel, int)>[];
     for (final s in checks) {
       if (busy.contains(s.id)) continue;
       final held = heldByCourse(s.orderItems, kind: _station);
       if (held.isEmpty) continue;
       final c = held.keys.first;
-      soon.add((s, c, held[c]!.fold<int>(0, (a, i) => a + i.qty)));
+      soon.add((s, held[c]!.fold<int>(0, (a, i) => a + i.qty)));
     }
     if (soon.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -704,7 +704,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
         scrollDirection: Axis.horizontal,
         child: Row(children: [
           Text('Скоро ', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
-          for (final (s, c, n) in soon)
+          for (final (s, n) in soon)
             Container(
               margin: const EdgeInsets.only(left: 6),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -712,7 +712,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: AppColors.border),
               ),
-              child: Text('${s.tableName} · ${courseLabel(c).toLowerCase()} · $n шт.', style: const TextStyle(fontSize: 13)),
+              child: Text('${s.tableName} · $n шт.', style: const TextStyle(fontSize: 13)),
             ),
         ]),
       ),
