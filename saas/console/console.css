@@ -1933,7 +1933,7 @@ html.zd-open { overflow: hidden; }
 @media (min-width: 760px) { .hp-grid { grid-template-columns: 1fr 1fr; } }
 .hp-fig { margin: 0; display: grid; gap: 6px; min-width: 0; }
 .hp-fig img, .hall-preview { width: 100%; max-height: 420px; object-fit: contain; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
-.hall-preview { display: block; height: 420px; }
+.hall-preview { display: block; height: auto; }
 .hall-preview .hp-room { fill: var(--surface); stroke: none; }
 .hall-preview .hp-wall { fill: none; stroke: var(--text); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
 .hall-preview .hp-table { fill: var(--accent-soft); stroke: var(--primary); stroke-width: 4; }
@@ -1941,6 +1941,16 @@ html.zd-open { overflow: hidden; }
 .hall-preview .hp-name { fill: var(--text); font: 600 24px var(--sans, sans-serif); text-anchor: middle; dominant-baseline: middle; }
 .hall-preview .hp-seats { fill: var(--muted); font: 18px var(--sans, sans-serif); text-anchor: middle; dominant-baseline: middle; }
 .hall-preview .hp-label { fill: var(--muted); font: 600 20px var(--sans, sans-serif); letter-spacing: 3px; text-anchor: middle; dominant-baseline: middle; }
+/* «Перенос данных» → «Скачать»: список частей с количеством. */
+.imp-tabs { width: fit-content; margin: 0 0 14px; }
+.imp-tabs .roles-tab { padding: 0 20px; font-weight: 600; }
+.exp-list { display: grid; margin: 4px 0 0; }
+.exp-row { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-top: 1px solid var(--border); cursor: pointer; }
+.exp-row input { width: 20px; height: 20px; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
+.exp-row .grow { display: grid; gap: 1px; min-width: 0; }
+.exp-row.off { opacity: .6; cursor: default; }
+.exp-n { font-variant-numeric: tabular-nums; font-weight: 600; }
+.exp-links { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
 .hp-tables summary { cursor: pointer; color: var(--primary); font-weight: 600; margin: 4px 0 8px; }
 .hp-trows { display: grid; gap: 6px; grid-template-columns: 1fr; max-height: 320px; overflow: auto; }
 @media (min-width: 760px) { .hp-trows { grid-template-columns: 1fr 1fr; } }

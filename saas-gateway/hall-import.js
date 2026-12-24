@@ -27,7 +27,8 @@ const CANVAS = { w: 2496, h: 2080 };
 const TILE = 104;
 const GRID = TILE / 4;
 const SHAPES = ["rect", "circle", "long", "oval", "corner", "bar"];
-const LIMITS = { zones: 8, tables: 150, walls: 60, wallPoints: 200, labels: 40 };
+// Своя схема из файла (кабинет → «Скачать») бывает больше распознанной с фото.
+const LIMITS = { zones: 20, tables: 400, walls: 200, wallPoints: 400, labels: 100 };
 const LABEL_MAX = 40;
 const NAME_MAX = 24;
 const ZONE_MAX = 30;
@@ -240,6 +241,10 @@ function sanitizePlan(plan) {
         seats: clamp(seats || 4, 1, 40),
         x: round4(clamp(x, 0, (CANVAS.w - s.w) / (BASIS.w - s.w))),
         y: round4(clamp(y, 0, (CANVAS.h - s.h) / (BASIS.h - s.h))),
+        // Настройки стола — только в файле, который скачали в ZalPOS.
+        checks: clamp(Math.round(num(t.checks) || 0), 0, 20),
+        hourlyPrice: clamp(Math.round((num(t.hourlyPrice) || 0) * 100) / 100, 0, 1e6),
+        deposit: clamp(Math.round((num(t.deposit) || 0) * 100) / 100, 0, 1e7),
       });
       total++;
     }
@@ -380,7 +385,8 @@ function createHallImport(deps) {
         const ref = t.collection("tables").doc();
         created.tables.push(ref.id);
         ops.push({ ref, data: { name, x: tb.x, y: tb.y, seats: tb.seats, shape: tb.shape, rotation: tb.rotation, status: "free", zone: z.name,
-          activeSessionIds: [], maxOpenSessions: 2, busyUntil: null, openChecks: [] } });
+          activeSessionIds: [], maxOpenSessions: tb.checks || 2, busyUntil: null, openChecks: [],
+          ...(tb.hourlyPrice ? { hourlyPrice: tb.hourlyPrice } : {}), ...(tb.deposit ? { deposit: tb.deposit } : {}) } });
       }
       for (const w of z.walls) {
         const ref = t.collection("hallWalls").doc();
