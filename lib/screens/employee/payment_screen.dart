@@ -16,6 +16,7 @@ import '../../utils/service_charge.dart';
 import '../../utils/weighed.dart';
 import '../../utils/sale_kind.dart';
 import '../../utils/hourly.dart';
+import '../../services/receipt_toggles.dart';
 import '../../services/printer_service.dart';
 import '../../services/kassa_service.dart';
 import '../../services/delivery_fiscal_service.dart';
@@ -224,7 +225,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
   bool get _hasPendingRedemptions => !_paidDone && _bonusPaid > 0;
 
   bool _closeWithoutPayment = false;
-  bool _printReceipt = false;
+  /// В SaaS тумблеры чека помнят, как их оставили на этом устройстве.
+  static bool _remembered(String key, bool byDefault) =>
+      kSaasMode ? ReceiptToggles.get(key, byDefault: byDefault) : byDefault;
+
+  void _flip(String key, bool value, bool byDefault, VoidCallback apply) {
+    setState(apply);
+    if (kSaasMode) unawaited(ReceiptToggles.set(key, value, byDefault: byDefault));
+  }
+
+  bool _printReceipt = _remembered(ReceiptToggles.printed, false);
 
   /// Пробитый онлайн-кассой чек (SaaS) — его ФН/ФД/ФП и QR печатаются на
   /// бумажной копии.
@@ -232,7 +242,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   /// Касса подключена — чек пробивается по умолчанию: по 54-ФЗ он нужен
   /// при каждой оплате. Без кассы тумблер выключен.
-  bool _printFiscalReceipt = kassaService.isAvailable;
+  bool _printFiscalReceipt = _remembered(ReceiptToggles.fiscal, kassaService.isAvailable);
 
   /// Учебный режим (SaaS): чек закрывает стажёр. Ни фискального чека, ни
   /// терминала банка, ни бонусов гостя, ни списания склада — только тренировка.
@@ -241,7 +251,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// Кальяны — отдельным бумажным чеком. По умолчанию — как в
   /// «Интеграциях», но кассир переключает для этого счёта: гости просят то
   /// один общий чек, то раздельные.
-  bool _splitHookah = printHookahSeparately;
+  bool _splitHookah = _remembered(ReceiptToggles.splitHookah, printHookahSeparately);
 
   /// В счёте есть и кальяны, и что-то ещё — только тогда есть что делить.
   bool get _mixedCheck {
@@ -1627,19 +1637,26 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 if (v && _hasPendingRedemptions) await _rollbackRedemptions();
                 if (mounted) setState(() => _closeWithoutPayment = v);
               }),
-              _toggleRow('Распечатать чек', _printReceipt, (v) => setState(() => _printReceipt = v)),
+              _toggleRow('Распечатать чек', _printReceipt,
+                  (v) => _flip(ReceiptToggles.printed, v, false, () => _printReceipt = v)),
               if (_printReceipt && _mixedCheck)
                 Padding(
                   padding: const EdgeInsets.only(left: 16),
-                  child: _toggleRow('Кальяны — отдельным чеком', _splitHookah, (v) => setState(() => _splitHookah = v),
+                  child: _toggleRow('Кальяны — отдельным чеком', _splitHookah,
+                      (v) => _flip(ReceiptToggles.splitHookah, v, printHookahSeparately, () => _splitHookah = v),
                       hint: _splitHookah ? 'Два чека: «Кальяны» и «Кухня и бар»' : 'Всё одним общим чеком'),
                 ),
               if (!_training)
                 _toggleRow(
-                    'Распечатать фискальный чек', _printFiscalReceipt, (v) => setState(() => _printFiscalReceipt = v),
+                    'Распечатать фискальный чек',
+                    _printFiscalReceipt,
+                    (v) => _flip(ReceiptToggles.fiscal, v, kassaService.isAvailable, () => _printFiscalReceipt = v),
                     hint: _aggIssuesReceipt && _printFiscalReceipt
                         ? 'Касса чек не пробьёт: его пробивает агрегатор (${_aggChoice!.label})'
-                        : null),
+                        // Выбор запоминается — пусть будет видно, что чеки не идут.
+                        : kSaasMode && !_printFiscalReceipt && kassaService.isAvailable && !_closeWithoutPayment
+                            ? 'Выключен: кассовые чеки не пробиваются, пока не включите'
+                            : null),
               const SizedBox(height: 20),
               SizedBox(
                 height: 52,

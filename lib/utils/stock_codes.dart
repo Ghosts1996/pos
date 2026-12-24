@@ -57,6 +57,9 @@ double? qtyOfScan(InventoryItem item, ScanCode code) {
   }
   final known = item.codeQty[code.key];
   if (known != null) return known * code.count;
+  // Код короба вписали в кабинете, а сколько в нём — нет: не «одна штука»,
+  // а вопрос человеку (ответ касса запомнит).
+  if (code.many) return null;
   if (item.unit == InventoryUnit.pcs) return code.count.toDouble();
   // «Виски 0,7 л» ведут в литрах — объём бутылки уже в названии.
   final pack = PackSize.fromName(item.name)?.inUnit(item.unit);

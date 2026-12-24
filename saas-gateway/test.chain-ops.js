@@ -131,6 +131,19 @@ const T = (t) => store.collection("tenants").doc(t);
   assert.equal(mix.code, 400);
   assert.match(mix.body.error, /других единицах/);
   assert.equal((await T("a").collection("inventoryItems").doc("sug").get()).data().quantity, 4);
+  // Назвали иначе, а штрихкод тот же — это один продукт, а не двойник.
+  await T("a").collection("inventoryItems").doc("cola").set({ name: "Кола 0,33", unit: "pcs", quantity: 48, costPrice: 60, gtin: "4607001234562", codes: ["04607001234562", "14607001234569"], codeQty: { "14607001234569": 24 } });
+  await T("b").collection("inventoryItems").doc("bcola").set({ name: "Кола 0,33 ж/б", unit: "pcs", quantity: 2, costPrice: 60, codes: ["04607001234562"] });
+  const before = (await T("b").collection("inventoryItems").get()).size;
+  const co = await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "cola", qty: 24 }] });
+  assert.equal(co.code, 200, JSON.stringify(co.body));
+  assert.equal((await T("b").collection("inventoryItems").get()).size, before, "нового продукта нет");
+  const bc = (await T("b").collection("inventoryItems").doc("bcola").get()).data();
+  assert.deepEqual([bc.name, bc.quantity, bc.codes, bc.codeQty], ["Кола 0,33 ж/б", 26, ["04607001234562", "14607001234569"], { "14607001234569": 24 }], "и код короба теперь знает");
+  // Общее меню — то же правило.
+  const ms = await call("owner", { chainId: "ch1", action: "menuSync", from: "a", to: ["b"] });
+  assert.equal(ms.code, 200, JSON.stringify(ms.body));
+  assert.equal((await T("b").collection("inventoryItems").get()).docs.filter((d) => /^Кола 0,33/.test(d.data().name)).length, 1);
   // Строк больше, чем помещается в одну запись — отказ заранее, а не перемещение наполовину.
   const many = Array.from({ length: 81 }, () => ({ itemId: "milk", qty: 0.01 }));
   assert.equal((await call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: many })).code, 400);

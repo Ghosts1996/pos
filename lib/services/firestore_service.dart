@@ -3764,12 +3764,19 @@ class FirestoreService {
     // те же цифры с нулём впереди (GTIN-14). Ищем оба вида.
     final variants = kSaasMode ? gtinVariants(gtin) : [gtin];
     if (variants.isEmpty) return null;
-    final snap = await AppScope.col('inventoryItems').where('gtin', whereIn: variants).limit(1).get();
-    if (snap.docs.isNotEmpty) return InventoryItem.fromDoc(snap.docs.first);
-    if (!kSaasMode) return null;
-    // Кодов у продукта бывает несколько: упаковка, короб, новая партия.
-    final more = await AppScope.col('inventoryItems').where('codes', arrayContains: stockKeyOf(gtin)).limit(1).get();
-    return more.docs.isEmpty ? null : InventoryItem.fromDoc(more.docs.first);
+    final byGtin = AppScope.col('inventoryItems').where('gtin', whereIn: variants);
+    if (!kSaasMode) {
+      final snap = await byGtin.limit(1).get();
+      return snap.docs.isEmpty ? null : InventoryItem.fromDoc(snap.docs.first);
+    }
+    // Кодов у продукта бывает несколько: упаковка, короб, новая партия. А один
+    // код — у двух: старый продукт отключили и завели новый. Нужен действующий.
+    final found = [
+      for (final d in (await byGtin.limit(10).get()).docs) InventoryItem.fromDoc(d),
+      for (final d in (await AppScope.col('inventoryItems').where('codes', arrayContains: stockKeyOf(gtin)).limit(10).get()).docs)
+        InventoryItem.fromDoc(d),
+    ];
+    return found.where((i) => i.active).firstOrNull ?? found.firstOrNull;
   }
 
   /// Поставщики из последних приходов — подсказка в накладной.

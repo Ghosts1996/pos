@@ -1166,6 +1166,22 @@ X.stockItem = () => X.scr('Смесь для микса', `${X.card(`<div class=
   ${X.h('История движений')}
   <div class="gx-unfold"${mk('in')}>${X.line('Приход · +2 кг · Ольга', 'сейчас', { mu: true })}</div>
   ${X.line('Продажа · Классический микс ×1 · −20 г', '21:40', { mu: true })}${X.line('Продажа · Микс на молоке ×2 · −40 г', '20:15', { mu: true })}${X.line('Списание · угощение · −20 г · Максим', 'вчера', { mu: true })}`);
+const stockTile = (t, s, icon, { main = false, tap = '' } = {}) => `<div${tap ? ` data-tap="${tap}"` : ''} style="padding:12px;border-radius:14px;${main ? 'background:var(--ac);color:var(--on-ac, #fff)' : 'background:var(--card);border:1px solid var(--bd)'}">
+  <span style="${main ? '' : 'color:var(--brass, #C9A24A)'}">${ic(icon, 20)}</span><b style="display:block;margin-top:8px;font-size:15px">${t}</b><span style="font-size:11.5px;opacity:.8">${s}</span></div>`;
+X.stockHome = () => X.scr('Склад', `<div class="gx-mu" style="font-size:11px;letter-spacing:.1em;margin-top:4px">НА СКЛАДЕ</div>
+  <div style="font:600 32px/1.1 var(--serif, Georgia)">184 300 ₽</div><div class="gx-mu" style="font-size:12px;margin-bottom:12px">86 продуктов · по ценам закупки</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">${stockTile('Приход', 'Сканером или по накладной', 'plus', { main: true, tap: 'in' })}${stockTile('Списание', 'Порча, бой, персонал', 'minus', { tap: 'out' })}${stockTile('Пересчёт', 'Сверить полки с кассой', 'checks')}${stockTile('Ещё', 'Разделка, заказ, перенос', 'box')}</div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${X.chips(['Все · 86', 'Заканчивается · 5', 'Срок годности · 2'], 0)}</div>
+  ${X.card(`${X.line('<b>Кола 0,33</b>', '<b>24 шт</b>')}${X.line('<b>Молоко 3,2 %</b>', '<b style="color:#D9A84E">0,9 л</b>')}${X.line('<b>Кофе в зёрнах</b>', '<b>6,2 кг</b>')}`)}`);
+X.stockScanIn = () => X.scr('Приход товара', `<div class="gx-unfold" data-mark="s1"><div class="gx-card" style="padding:10px 12px;margin-bottom:10px;border-color:rgba(78,154,106,.6);font-size:13.5px">${N.ok('✓ Кола 0,33 · 24 шт')}</div></div>
+  <div class="gx-unfold" data-mark="s2">${X.card(`<b>Кола 0,33</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">24 шт · было 24 → станет 48</div>`)}</div>
+  <div class="gx-unfold" data-mark="s3">${X.card(`<b>Молоко 3,2 %</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">12 л · короб · годен до 09.01</div>`)}</div>
+  <div class="gx-unfold" data-mark="s4">${X.card(`<b>Джин 0,7 л</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">2,1 л · 3 бутылки по марке</div>`)}</div>`,
+  { bottom: btn('Провести приход · 3', { tap: 'post' }) });
+X.stockScanOut = () => X.scr('Списание', `${X.h('Почему списываем')}<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${X.chips(['Порча / истёк срок', 'Бой / брак', 'Питание персонала', 'Угощение гостю'], 1)}</div>
+  ${X.h('Что списываем')}<div class="gx-unfold" data-mark="w1">${X.card(`<b>Кола 0,33</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">3 шт</b><span class="gx-mu" style="font-size:12.5px">48 → 45 шт</span></div>`)}</div>
+  <div class="gx-unfold" data-mark="w2">${X.card(`<b>Джин 0,7 л</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">0,7 л</b><span class="gx-mu" style="font-size:12.5px">2,1 → 1,4 л</span></div><div style="font-size:12px;margin-top:6px">${N.ok('Акт в ЕГАИС отправится сам')}</div>`)}</div>`,
+  { bottom: btn('Списать · 2', { tap: 'post' }) });
 X.inv = ({ started = false } = {}) => X.scr('Инвентаризация', started ? `<div class="gx-mu" style="font-size:12px;margin-bottom:8px">Инвентаризация в процессе · посчитано 2 из 4</div>
   ${[['Смесь для микса', '1,24 кг', 'c1', '1,18'], ['Уголь кокосовый', '3,5 кг', '', '3,5'], ['Лимоны', '0,4 кг', 'c3', ''], ['Молоко 3,2%', '6 л', '', '6']].map(([n, exp, k, val]) =>
     `<div style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--bd)"><div style="flex:1"><b style="font-size:14px">${n}</b><div class="gx-mu" style="font-size:11.5px">по учёту ${exp}</div></div>${field('', { type: k, val: k ? '' : val, ph: k ? 'факт' : '', style: 'width:96px;height:40px' })}</div>`).join('')}
@@ -1612,7 +1628,7 @@ Z.subcatsDialog = dialog('Подкатегория в «Пиво»', `${field('�
 Z.mixStudy = () => X.scr('Полка миксов', `${X.chips(['Полка и подбор', 'Обучение'], 1)}
   <div style="margin:2px 0 10px">${X.chips(['Основы', 'Забивка и жар', 'Миксы', 'Сервис', 'Экзамен'], 1)}</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
-    ${['Пушистая', 'С отступом', 'Слоями', 'Секторами'].map((t, i) => X.card(`<div style="height:46px;border-radius:0 0 18px 18px;border:2px solid var(--gx-mu, #8a7f72);border-top:0;background:repeating-linear-gradient(90deg, ${['#C9A24A', '#B5653A', '#C9A24A', '#6E9E7A'][i]}55 0 6px, transparent 6px 9px);margin-top:${i === 1 ? 8 : 2}px"></div><b style="font-size:13px">${t}</b>`, 'margin:0')).join('')}
+    ${['Воздушная', 'С отступом', 'Слоями', 'Секторами'].map((t, i) => X.card(`<div style="height:46px;border-radius:0 0 18px 18px;border:2px solid var(--gx-mu, #8a7f72);border-top:0;background:repeating-linear-gradient(90deg, ${['#C9A24A', '#B5653A', '#C9A24A', '#6E9E7A'][i]}55 0 6px, transparent 6px 9px);margin-top:${i === 1 ? 8 : 2}px"></div><b style="font-size:13px">${t}</b>`, 'margin:0')).join('')}
   </div>
   ${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:4px">Вопрос 4 из 10 · верно: 3</div><b style="font-size:15px">Горчит. Что сделать первым?</b>`)}
   ${[['Снять уголь или сдвинуть угли к краю', 'ok'], ['Добавить уголь', ''], ['Прижать смесь в чаше', '']].map(([t, k]) =>
@@ -2577,6 +2593,14 @@ export const SCENES = {
       { screen: X.stock(), over: { kind: 'dialog', html: X.stockDialog }, cap: 'Название, категория, единица измерения и порог, после которого касса скажет «мало».', acts: [{ type: 'sn', text: 'Мята свежая' }, { type: 'thr', text: '0,2' }, { tap: 'save', mark: 'new' }] },
       { screen: X.stock({ added: true }), enter: 'none', cap: 'Откройте позицию.', acts: [{ wait: 500 }, { tap: 'dk' }] },
       { screen: X.stockItem(), enter: 'push', cap: '«Приход» оформляет поставку, «Списание» порчу или угощение. В «Истории движений» видно каждое изменение и кто его сделал.', acts: [{ tap: 'in', mark: 'in' }, { wait: 1600 }] },
+    ],
+  },
+  'stock-scan': {
+    label: 'Склад на кассе: приход и списание сканером',
+    frames: [
+      { screen: X.stockHome(), cap: 'Главный экран склада: сумма, что заканчивается, и крупные кнопки. Нажмите «Приход».', acts: [{ wait: 1500 }, { tap: 'in' }] },
+      { screen: X.stockScanIn(), enter: 'push', cap: 'Сканируйте упаковки подряд: касса узнаёт товар и считает. Незнакомый код спросит один раз.', acts: [{ wait: 600 }, { mark: 's1' }, { mark: 's2' }, { wait: 700 }, { mark: 's3' }, { wait: 700 }, { mark: 's4' }, { wait: 900 }, { tap: 'post' }] },
+      { screen: X.stockScanOut(), enter: 'push', cap: 'Списание — так же: причина, скан, «было → станет». Остаток изменится после кнопки «Списать».', acts: [{ wait: 700 }, { mark: 'w1' }, { wait: 800 }, { mark: 'w2' }, { wait: 1300 }, { tap: 'post' }] },
     ],
   },
   'item-card': {

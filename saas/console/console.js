@@ -8544,6 +8544,7 @@ function watchDashboardData(tenantId) {
     });
     stockMgr = createStockManager({
       ...shared, onStock, storeKey: `zalposStockCount_${tenantId}`,
+      hint: async (code) => Object.values((await callSaasGateway('productHint', { tenantId, codes: [code] })).data.items || {})[0] || null,
       openDish: (id) => recipeMgr.openDish(id), openRecipe: (id) => recipeMgr.openPrepared(id),
       who: (m) => (m.byId ? staffNames.get(m.byId) || empName((employees || []).find((e) => e.id === m.byId)) || m.who || 'сотрудник' : whoName(m.who)),
       zones: (x) => {
@@ -8734,7 +8735,7 @@ function watchDashboardData(tenantId) {
         stockId.set(I.nameKey(it.name), ref.id);
         ops.push({ type: 'set', ref, data: {
           name: it.name, category: it.category || '', unit: it.unit, quantity: it.quantity || 0, minQuantity: it.min || 0,
-          active: true, note: '', updatedAt: now, isMarked: it.isMarked === true, gtin: it.gtin || '', costPrice: it.cost || 0, recipe: [], recipeOutput: 0,
+          active: true, note: '', updatedAt: now, isMarked: it.isMarked === true, gtin: it.gtin || '', ...(it.codes ? { codes: it.codes } : {}), costPrice: it.cost || 0, recipe: [], recipeOutput: 0,
           ...(it.madeToOrder ? { madeToOrder: true } : {}), importId,
         } });
         if (it.quantity > 0) {
@@ -8749,7 +8750,7 @@ function watchDashboardData(tenantId) {
         for (const it of plan.update) {
           const data = {
             updatedAt: now, ...(it.cost > 0 ? { costPrice: it.cost } : {}), ...(it.min > 0 ? { minQuantity: it.min } : {}),
-            ...(it.gtin ? { gtin: it.gtin } : {}), ...(it.isMarked != null ? { isMarked: it.isMarked } : {}), ...(it.madeToOrder != null ? { madeToOrder: it.madeToOrder } : {}),
+            ...(it.gtin ? { gtin: it.gtin } : {}), ...(it.codes ? { codes: [...new Set([...((stockItems || []).find((x) => x.id === it.id)?.codes || []), ...it.codes])] } : {}), ...(it.isMarked != null ? { isMarked: it.isMarked } : {}), ...(it.madeToOrder != null ? { madeToOrder: it.madeToOrder } : {}),
           };
           if (it.quantity != null && Math.abs(it.quantity - it.was) > 1e-9) {
             data.quantity = it.quantity;
@@ -10535,12 +10536,12 @@ function watchDashboardData(tenantId) {
       const lineRow = (d, di, l, li) => {
         const choice = d.choices[li];
         const item = items.find((x) => x.id === choice);
-        const compatible = U ? items.filter((x) => !l.unit || U.convertQty(1, l.unit, x.unit) !== null)
+        const compatible = U ? items.filter((x) => U.perLineUnit(l, x) !== null)
           .map((x) => ({ x, s: U.similarity(l.name, x.name) })).sort((a, b) => b.s - a.s).slice(0, 40) : [];
-        const delta = item && U ? U.convertQty(l.qty, l.unit || item.unit, item.unit) : null;
+        const delta = item && U ? U.lineQtyFor(l, item) : null;
         // Скачок цены к прошлой закупке: больше 5 % — подсвечиваем.
         const was = item ? Number(item.costPrice) || 0 : 0;
-        const now = item && U && delta !== null ? U.costPerPriceUnit(l, item.unit) : 0;
+        const now = item && U && delta !== null ? U.lineCostFor(l, item) : 0;
         const jump = was > 0 && now > 0 ? Math.round(((now - was) / was) * 1000) / 10 : null;
         const jumpHtml = jump !== null && Math.abs(jump) > 5
           ? `<div class="small upd-jump ${jump > 0 ? 'up' : 'down'}">${jump > 0 ? '▲ +' : '▼ '}${String(jump).replace('.', ',')} % к прошлой цене
@@ -10561,14 +10562,14 @@ function watchDashboardData(tenantId) {
             <option value="skip" ${choice === 'skip' ? 'selected' : ''}>— не приходовать —</option>
             ${compatible.map(({ x }) => `<option value="${esc(x.id)}" ${choice === x.id ? 'selected' : ''}>${esc(x.name)} (${STOCK_UNIT[x.unit] || ''})</option>`).join('')}
           </select>
-          ${item && delta !== null ? `<div class="small muted">+${fmtQty(delta)} ${STOCK_UNIT[item.unit] || ''} → станет ${fmtQty((Number(item.quantity) || 0) + delta)}</div>` : ''}
+          ${item && delta !== null ? `<div class="small muted">+${fmtQty(delta)} ${STOCK_UNIT[item.unit] || ''} → станет ${fmtQty((Number(item.quantity) || 0) + delta)}${d.byCode && d.byCode[li] === item.id ? ' · узнали по коду' : ''}</div>` : ''}
           ${choice === 'new' ? `<div class="small muted">новая: ${fmtQty(l.qty)} ${STOCK_UNIT[l.unit || 'pcs']}</div>` : ''}</td>
         </tr>`;
       };
       const upJumps = (d) => d.lines.filter((l, li) => {
         const it = items.find((x) => x.id === d.choices[li]);
-        if (!it || !U || !(Number(it.costPrice) > 0) || U.convertQty(1, l.unit || it.unit, it.unit) === null) return false;
-        return (U.costPerPriceUnit(l, it.unit) - Number(it.costPrice)) / Number(it.costPrice) > 0.05;
+        if (!it || !U || !(Number(it.costPrice) > 0) || U.perLineUnit(l, it) === null) return false;
+        return (U.lineCostFor(l, it) - Number(it.costPrice)) / Number(it.costPrice) > 0.05;
       }).length;
       const updCard = () => {
         if (upd.step === 'done') {
@@ -11071,7 +11072,9 @@ function watchDashboardData(tenantId) {
             // Приход отменили в истории продукта — накладную можно провести заново.
             const seen = await getDocs(query(tcol('inventoryMovements'), where('invoiceKey', '==', d.key), limit(300))).catch(() => null);
             d.dup = !!(seen && seen.docs && seen.docs.some((x) => x.data().cancelled !== true));
-            d.choices = d.lines.map((l) => { const m = U.matchItem(l, items); return m ? m.id : 'new'; });
+            const hits = d.lines.map((l) => U.matchItem(l, items));
+            d.choices = hits.map((m) => (m ? m.id : 'new'));
+            d.byCode = hits.map((m) => (m && m.byCode ? m.id : ''));
             docs.push(d);
           }
           upd = { step: 'preview', docs, error: '' };
@@ -11166,9 +11169,11 @@ function watchDashboardData(tenantId) {
               if (choice === 'new') {
                 const unit = l.unit || 'pcs';
                 const ref = doc(tcol('inventoryItems'));
+                const codes = U.newCodes(l, '', [...byId.values()]);
+                byId.set(ref.id, { id: ref.id, name: l.name, unit, quantity: l.qty, codes }); // тот же код в другой строке — не второй раз
                 ops.push({ type: 'set', ref, data: {
                   name: l.name, category: '', unit, quantity: l.qty, minQuantity: 0, active: true, note: '', updatedAt: now,
-                  isMarked: false, gtin: '', costPrice: U.costPerPriceUnit(l, unit), recipe: [], recipeOutput: 0,
+                  isMarked: false, gtin: codes[0] || '', ...(codes.length ? { codes } : {}), costPrice: U.costPerPriceUnit(l, unit), recipe: [], recipeOutput: 0,
                 } });
                 ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                   itemId: ref.id, itemName: l.name, unit, type: 'receipt', delta: l.qty, resultingQty: l.qty, reason, invoiceKey: d.key, createdAt: now,
@@ -11179,19 +11184,24 @@ function watchDashboardData(tenantId) {
               }
               const it = byId.get(choice);
               if (!it) return;
-              const delta = U.convertQty(l.qty, l.unit || it.unit, it.unit);
+              const delta = U.lineQtyFor(l, it);
               if (delta === null) throw new Error(`«${l.name}»: в накладной ${l.unitLabel || l.unit}, а на складе ${STOCK_UNIT[it.unit]} — выберите другую позицию или «Новая позиция»`);
               const pu = U.priceUnit(it.unit);
               const was = Math.max(0, Number(it.quantity) || 0);
               const prevCost = Number(it.costPrice) || 0; // отмена прихода вернёт и цену
-              const cost = U.averageCost(U.convertQty(was, it.unit, pu), Number(it.costPrice) || 0, U.convertQty(delta, it.unit, pu), U.costPerPriceUnit(l, it.unit));
+              const cost = U.averageCost(U.convertQty(was, it.unit, pu), Number(it.costPrice) || 0, U.convertQty(delta, it.unit, pu), U.lineCostFor(l, it));
               it.quantity = (Number(it.quantity) || 0) + delta;
               it.costPrice = cost;
-              ops.push({ type: 'update', ref: doc(tcol('inventoryItems'), it.id), data: { quantity: increment(delta), costPrice: cost, updatedAt: now } });
+              // Код из накладной запоминаем: касса узнает эту упаковку сканером.
+              const codes = U.newCodes(l, it.id, [...byId.values()]);
+              const allCodes = [...new Set([...U.itemCodes(it), ...codes])];
+              if (codes.length) it.codes = allCodes;
+              ops.push({ type: 'update', ref: doc(tcol('inventoryItems'), it.id), data: { quantity: increment(delta), costPrice: cost, updatedAt: now, ...(codes.length ? { codes: allCodes } : {}), ...(codes.length && !it.gtin ? { gtin: codes[0] } : {}) } });
               ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                 itemId: it.id, itemName: it.name, unit: it.unit, type: 'receipt', delta, resultingQty: it.quantity, reason, invoiceKey: d.key, createdAt: now,
-                unitCost: U.costPerPriceUnit(l, it.unit) || 0, prevCost, supplier: d.supplier.name || '', ...expiry,
+                unitCost: U.lineCostFor(l, it) || 0, prevCost, supplier: d.supplier.name || '', ...expiry,
               } });
+              if (codes.length && !it.gtin) it.gtin = codes[0];
               added++;
             });
           }

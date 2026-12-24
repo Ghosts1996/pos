@@ -37,7 +37,7 @@ const data = {
   stock: [
     { id: 'beet', name: 'Свёкла', unit: 'kg', quantity: 5.125, costPrice: 40, minQuantity: 1, category: 'Овощи' },
     { id: 'salt', name: 'Соль', unit: 'g', quantity: 900, costPrice: 4.5, category: 'Бакалея' }, // 4,5 ₽ за кг, а не за грамм
-    { id: 'coco', name: 'Молоко кокосовое 5%', unit: 'l', quantity: -2, costPrice: 310.25, gtin: '04600000000017', isMarked: true },
+    { id: 'coco', name: 'Молоко кокосовое 5%', unit: 'l', quantity: -2, costPrice: 310.25, gtin: '04600000000017', codes: ['04600000000017', '14600000000014', '0010000000000000017'], isMarked: true },
     { id: 'water', name: 'Вода бут.', unit: 'pcs', quantity: 24 },
     { id: 'prep', name: 'Борщ', unit: 'l', quantity: 3, madeToOrder: true, recipeOutput: 10,
       recipe: [{ inventoryItemId: 'beet', weight: 1500, weightUnit: 'g' }, { inventoryItemId: 'salt', weight: 30, weightUnit: 'g' }] },
@@ -118,6 +118,7 @@ test('склад: копейки за килограмм, штрихкод, за
   assert.deepEqual(by['Свёкла'], { name: 'Свёкла', unit: 'kg', quantity: 5.125, cost: 40, min: 1, category: 'Овощи', keepQty: true });
   assert.equal(by['Соль'].cost, 4.5, '4,5 ₽ за килограмм не превращаются в 4500');
   assert.deepEqual([by['Молоко кокосовое 5%'].gtin, by['Молоко кокосовое 5%'].isMarked, by['Молоко кокосовое 5%'].quantity], ['04600000000017', true, 0]);
+  assert.deepEqual(by['Молоко кокосовое 5%'].codes, ['04600000000017', '14600000000014', '0010000000000000017'], 'все коды, и алкокод тоже');
   assert.equal(errors.length, 1, 'минусовой остаток — предупреждение');
   assert.equal(by['Борщ'].madeToOrder, true);
   // Файл правили час, касса продавала: у того, что уже есть, меняем цену, а не остаток.

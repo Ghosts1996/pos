@@ -69,6 +69,27 @@ function gtinOf(v) {
   return /^\d{8,14}$/.test(s) ? s : null;
 }
 
+const codeKey = (s) => (/^\d{8,14}$/.test(s) ? s.padStart(14, "0") : s);
+/** Все коды продукта, как их хранит касса: 14 цифр с нулями, алкокод — 19. */
+const codesOf = (d) => [...new Set([gtinOf(d.gtin) ? codeKey(gtinOf(d.gtin)) : "", ...(Array.isArray(d.codes) ? d.codes : [])]
+  .filter((c) => typeof c === "string" && c))];
+
+/**
+ * Поле «Штрихкоды»: коды через запятую, пробел или с новой строки. Прежние
+ * коды продукта остаются, какими бы они ни были. null — есть непонятный.
+ */
+function codesFrom(raw, item = {}) {
+  const was = new Set(codesOf(item));
+  const keys = [];
+  for (const t of String(raw || "").split(/[\s,;]+/).filter(Boolean)) {
+    const g = gtinOf(t);
+    const key = was.has(t) || /^\d{19}$/.test(t) ? t : g ? codeKey(g) : null;
+    if (!key) return null;
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys;
+}
+
 /** Средняя цена закупки после прихода — как в приходе по накладной. */
 function averageCost(item, addQty, addCost) {
   const unit = unitOf(item.unit);
@@ -315,8 +336,27 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     return out;
   }
 
+  /** Коды из формы → поля продукта. Чужой код не забираем: скан выбрал бы не тот товар. */
+  async function codeFields(tid, raw, itemId = "", item = {}) {
+    const keys = codesFrom(raw, item);
+    if (!keys) throw bad("Штрихкод — от 8 до 14 цифр. Несколько кодов — через запятую");
+    if (keys.length > 30) throw bad("Не больше 30 кодов у одного продукта");
+    const fresh = keys.filter((k) => !codesOf(item).includes(k));
+    if (fresh.length) {
+      for (const d of (await itemsCol(tid).get()).docs) {
+        const other = d.data() || {};
+        const hit = d.id !== itemId && other.active !== false && codesOf(other).find((k) => fresh.includes(k));
+        if (hit) throw new HttpError(409, `Код ${hit.replace(/^0(?=\d{13}$)/, "")} уже у продукта «${clip(other.name, 80)}»`);
+      }
+    }
+    const old = gtinOf(item.gtin);
+    const main = old && keys.includes(codeKey(old)) ? old : (keys.find((k) => k.length === 14) || "").replace(/^0(?=\d{13}$)/, "");
+    return { gtin: main, codes: keys };
+  }
+
   async function create(tid, uid, body) {
     const f = itemFields(body);
+    if (body.codes !== undefined) Object.assign(f, await codeFields(tid, body.codes));
     if (!UNITS.has(body.unit)) throw bad("Выберите единицу измерения");
     const price = body.costPrice === "" || body.costPrice == null ? 0 : money(body.costPrice);
     const qty = body.qty === "" || body.qty == null ? 0 : quantity(body.qty, { zero: true });
@@ -352,9 +392,16 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       const { menu, stock } = await loadAll(tid);
       used = usageOf(itemId, menu, stock);
     }
+    if (src.codes !== undefined) {
+      const now = (await itemsCol(tid).doc(itemId).get()).data() || {};
+      Object.assign(patch, await codeFields(tid, src.codes, itemId, now));
+    }
     await db().runTransaction(async (tx) => {
       const { ref, item } = await getItem(tx, tid, itemId);
       const from = unitOf(item.unit);
+      const packs = item.codeQty && typeof item.codeQty === "object" ? item.codeQty : null;
+      // Код убрали — «сколько в упаковке» для него больше не нужно.
+      if (patch.codes && packs) item.codeQty = patch.codeQty = Object.fromEntries(Object.entries(packs).filter(([k]) => patch.codes.includes(k)));
       if (unit !== undefined && unit !== from) {
         if (familyOf(unit) !== familyOf(from)) {
           if (Math.abs(num(item.quantity)) > EPS || used.dishes.length || used.prepared.length || isPrepared(item)) {
@@ -627,4 +674,4 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
   return { handle, syncStop };
 }
 
-module.exports = { createStock, stopChanges, needsOf, minNeedsOf, usageOf, averageCost, numberOf, gtinOf };
+module.exports = { createStock, stopChanges, needsOf, minNeedsOf, usageOf, averageCost, numberOf, gtinOf, codesFrom, codesOf };

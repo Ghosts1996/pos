@@ -219,6 +219,8 @@ void main() {
           step = "find.text('Новый продукт на склад')";
           await t.tap(find.text('Новый продукт на склад'));
           await settle(t);
+          await t.tap(find.byKey(const Key('new-product-name')));
+          await settle(t);
           checkFocused(t, size, kb, 'Новый продукт: название', problems);
           step = 'find.byType(TextField).last';
           await t.ensureVisible(find.byType(TextField).last);

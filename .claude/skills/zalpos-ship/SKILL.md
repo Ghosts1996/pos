@@ -17,13 +17,14 @@ description: Как довести любое изменение ZalPOS до с�
 3. **Коммит** — только через переменные окружения, git config не трогать, без строк Co-Authored-By и Claude-Session,
    без названий моделей:
    ```
-   GIT_AUTHOR_NAME="Константин Бикоев" GIT_COMMITTER_NAME="Константин Бикоев" \
+   GIT_AUTHOR_NAME="RedЯum" GIT_COMMITTER_NAME="RedЯum" \
    GIT_AUTHOR_EMAIL="53391673+Ghosts1996@users.noreply.github.com" \
    GIT_COMMITTER_EMAIL="53391673+Ghosts1996@users.noreply.github.com" \
    git commit -m "Раздел: что изменилось и зачем"
    ```
    Сообщение — по-русски, коротко: что было, что стало.
-4. **Push** — только `git push origin HEAD:production`. В `main` никогда. PR #3 не мержить.
+4. **Push** — только `git push origin HEAD:production`. Затем `HEAD:main` (копия, только перемотка вперёд).
+   Задачи (issue) и пулл-реквесты не создавать. PR #3 не мержить.
    Перед push в мелкой копии: `git fetch origin production`.
 5. **Деплой.** Push сам запускает «Обновление сервера» (`server-deploy.yml`). Проверь запуск
    (GitHub MCP `actions_list`), затем версию: `https://pii.zalpos.ru/saas/health` должна вернуть первые

@@ -184,23 +184,23 @@ void main() {
 
   testWidgets('склад: опечатка в цене закупки — ошибка, а не ноль', (t) async {
     await show(t, InventoryScreen(employee: Employee(id: 'edt-a', name: 'Анна', pinCode: '1111', role: 'admin')), 1);
-    await t.tap(find.byType(FloatingActionButton).first);
+    await t.tap(find.byKey(const Key('stock-new')));
     await wait(t);
-    expect(find.text('Новая позиция склада'), findsOneWidget);
-    await t.tap(find.text('Сохранить'));
+    expect(find.text('Новый продукт на склад'), findsOneWidget);
+    await t.tap(find.text('Создать'));
     await wait(t);
     expect(find.text('Укажите название'), findsOneWidget);
     // Своё название на каждый прогон: сервер данных живёт дольше одного теста.
     final milk = 'Молоко edt ${DateTime.now().microsecondsSinceEpoch}';
     await t.enterText(field('Название'), milk);
-    await t.enterText(field('Цена закупки'), '120р');
-    await t.tap(find.text('Сохранить'));
+    await t.enterText(field('Закупка'), '120р');
+    await t.tap(find.text('Создать'));
     await wait(t);
     expect(find.textContaining('Только число'), findsOneWidget);
-    await t.enterText(field('Цена закупки'), '120,5');
-    await t.tap(find.text('Сохранить'));
+    await t.enterText(field('Закупка'), '120,5');
+    await t.tap(find.text('Создать'));
     await wait(t);
-    expect(find.text('Новая позиция склада'), findsNothing);
+    expect(find.text('Новый продукт на склад'), findsNothing);
     final q = await t.runAsync(() => AppScope.col('inventoryItems').where('name', isEqualTo: milk).get());
     expect(q!.docs.single.data()['costPrice'], 120.5);
     await close(t);

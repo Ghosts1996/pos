@@ -1,7 +1,7 @@
 // Приход по накладной (УПД из ЭДО): разбор XML, единицы, цены, сопоставление.
 import assert from 'node:assert/strict';
 import {
-  decodeXml, parseUpd, unitFrom, convertQty, costPerPriceUnit, averageCost, similarity, matchItem,
+  decodeXml, parseUpd, unitFrom, convertQty, costPerPriceUnit, averageCost, similarity, matchItem, lineQtyFor, lineCostFor, newCodes,
 } from '../saas/console/upd-import.js';
 
 let n = 0;
@@ -113,6 +113,46 @@ check('битые и подложные файлы — понятная ошиб
   // HTML в названии товара остаётся текстом (кабинет выводит его через esc).
   const x = parseUpd(head + '<СведТов НомСтр="1" НаимТов="&lt;img src=x onerror=alert(1)&gt;" ОКЕИ_Тов="796" КолТов="1" ЦенаТов="1" СтТовУчНал="1"/></ТаблСчФакт></Документ></Файл>');
   assert.equal(x.lines[0].name, '<img src=x onerror=alert(1)>');
+});
+
+check('коды товара в УПД: КИЗ, ГТИН, код товара, доп. сведения; артикул и короб — нет', () => {
+  const row = (inner) => parseUpd(XML.replace(/<СведТов НомСтр="1"[^>]*\/>/, (m) => `${m.slice(0, -2)}>${inner}</СведТов>`)).lines;
+  const kiz = row('<ДопСведТов КодТов="00-123"><НомСредИдентТов ><КИЗ>010460700123456221aB(&lt;dEf</КИЗ><КИЗ>010460700123456221zz9</КИЗ></НомСредИдентТов></ДопСведТов>');
+  assert.deepEqual(kiz[0].codes, ['04607001234562']);
+  assert.deepEqual(kiz[1].codes, [], 'коды чужой строки не прилипли');
+  assert.deepEqual(row('<ДопСведТов КодТов="4607001234562"/>')[0].codes, ['04607001234562']);
+  assert.deepEqual(row('<ДопСведТов КодТов="4607001234563"/>')[0].codes, [], 'контрольная цифра не сошлась — это артикул');
+  assert.deepEqual(row('<ИнфПолФХЖ2 Идентиф="ШтрихКод" Значен="4607001234562"/><ИнфПолФХЖ2 Идентиф="Заказ" Значен="4607001234579"/>')[0].codes, ['04607001234562']);
+  assert.deepEqual(row('<ДопСведТов ГТИН="14607001234569"/>')[0].codes, [], 'короб');
+});
+
+check('код точнее названия; коды запоминаются за выбранным, чужие — нет', () => {
+  const items = [
+    { id: 'a', name: 'Вода питьевая', unit: 'pcs', codes: ['04607001234579'] },
+    { id: 'b', name: 'Аква', unit: 'pcs', gtin: '4607001234562' },
+    { id: 'off', name: 'Старая вода', unit: 'pcs', active: false, codes: ['04600000000008'] },
+  ];
+  const line = { name: 'Вода питьевая', unit: 'pcs', qty: 12, price: 30, codes: ['04607001234562', '04600000000008'] };
+  assert.equal(matchItem(line, items).id, 'b');
+  assert.deepEqual(newCodes(line, 'b', items), ['04600000000008'], 'код отключённого продукта свободен');
+  assert.deepEqual(newCodes(line, 'a', items), ['04600000000008'], 'код «Аквы» у неё и остаётся');
+  assert.deepEqual(newCodes(line, '', items), ['04600000000008']);
+});
+
+check('бутылки из накладной — в литры склада, цена — за литр', () => {
+  const whisky = { id: 'w', name: 'Виски односолодовый', unit: 'l' };
+  const line = { name: 'Виски односолодовый 0,7 л', unit: 'pcs', qty: 6, price: 2100, codes: [] };
+  assert.equal(matchItem(line, [whisky]).id, 'w', 'не заводим двойника в штуках');
+  assert.equal(lineQtyFor(line, whisky), 4.2);
+  assert.equal(lineCostFor(line, whisky), 3000);
+  assert.equal(lineQtyFor(line, { ...whisky, unit: 'ml' }), 4200);
+  assert.equal(lineCostFor(line, { ...whisky, unit: 'ml' }), 3000);
+  // сколько в упаковке, касса уже знает по коду — это точнее названия
+  assert.equal(lineQtyFor({ ...line, codes: ['04607001234562'] }, { ...whisky, codeQty: { '04607001234562': 0.5 } }), 3);
+  // есть такой же в штуках — берём его
+  assert.equal(matchItem(line, [whisky, { id: 'p', name: 'Виски односолодовый 0,7', unit: 'pcs' }]).id, 'p');
+  assert.equal(lineQtyFor({ name: 'Пиво 6×0,5 л', unit: 'pcs', qty: 2 }, { name: 'Пиво', unit: 'l' }), null, 'упаковку не угадываем');
+  assert.equal(lineQtyFor({ name: 'Огурцы', unit: 'kg', qty: 2 }, { name: 'Огурцы', unit: 'pcs' }), null);
 });
 
 console.log(`upd-import: ${n} проверок`);

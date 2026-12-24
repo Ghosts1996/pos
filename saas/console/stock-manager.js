@@ -51,7 +51,7 @@ export function filterItems(items, { q = '', view = 'all' } = {}) {
   return items.filter((x) => (view === 'off') === (x.active === false))
     .filter(test)
     .filter((x) => {
-      const hay = searchHay(x.name || '', x.category || '', x.gtin || '');
+      const hay = searchHay(x.name || '', x.category || '', codesText(x));
       return words.every((w) => hay.includes(w));
     })
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
@@ -72,6 +72,13 @@ const when = (ms) => {
   return `${p(d.getDate())}.${p(d.getMonth() + 1)}${year}, ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 const ymdRu = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
+
+/** Все коды продукта для человека: без нуля впереди, через запятую. */
+function codesText(x) {
+  const key = (c) => (/^\d{8,14}$/.test(c) ? c.padStart(14, '0') : c);
+  const all = [x.gtin, ...(Array.isArray(x.codes) ? x.codes : [])].filter((c) => typeof c === 'string' && c.trim()).map((c) => key(c.trim()));
+  return [...new Set(all)].map((c) => c.replace(/^0(?=\d{13}$)/, '')).join(', ');
+}
 
 /**
  * deps: { esc, call(body) → данные, confirm(text, opts) → bool, toast(text),
@@ -274,14 +281,51 @@ export function createStockManager(deps) {
 
   const unitSelect = (name, unit) => (FAMILY[unit].length > 1 ? `<select name="${name}" aria-label="Единица">${FAMILY[unit].map((u) => `<option value="${u}" ${u === unit ? 'selected' : ''}>${UNIT[u]}</option>`).join('')}</select>` : `<i>${UNIT[unit]}</i>`);
   const datalist = (id, values) => `<datalist id="${id}">${[...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru')).slice(0, 200).map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`;
+  /** Сканер после кода жмёт Enter: ставим запятую и ждём следующий код, а не сохраняем форму. */
+  function scanField(input, onCode) {
+    const wrap = input.closest('.stk-in').parentElement;
+    const file = wrap.querySelector('.stk-shot-file');
+    const shot = wrap.querySelector('.stk-shot');
+    const note = wrap.querySelector('.stk-shot-note');
+    const say = (text) => { note.textContent = text; note.hidden = !text; };
+    // Кнопка внутри подписи поля: нажатие не должно уводить фокус в поле.
+    shot.onclick = (e) => { e.preventDefault(); file.click(); };
+    file.onclick = (e) => e.stopPropagation();
+    file.onchange = async () => {
+      const f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      say('Читаю код…');
+      shot.disabled = true;
+      let code = '';
+      try { code = await (await import('./barcode-photo.js')).readBarcodePhoto(f); } catch { /* не картинка */ }
+      shot.disabled = false;
+      if (!input.isConnected) return;
+      if (!code) { say('Код не прочитался. Снимите ближе и ровно, чтобы полосы были резкими, — или впишите цифры под штрихкодом.'); return; }
+      const list = input.value.split(/[\s,;]+/).filter(Boolean);
+      const known = list.some((c) => c.replace(/^0+/, '') === code.replace(/^0+/, ''));
+      if (!known) { input.value = [...list, code].join(', '); input.dispatchEvent(new Event('input', { bubbles: true })); }
+      say(known ? 'Этот код уже вписан' : `Код прочитан: ${code}`);
+      if (!known && onCode) onCode(code);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !input.value.trim()) return;
+      e.preventDefault();
+      const last = input.value.split(/[\s,;]+/).filter(Boolean).pop();
+      input.value = `${input.value.replace(/[\s,;]+$/, '')}, `;
+      if (onCode) onCode(last);
+    });
+    if (onCode) input.addEventListener('change', () => { const last = input.value.split(/[\s,;]+/).filter(Boolean).pop(); if (last) onCode(last); });
+  }
   const categories = () => items.map((x) => String(x.category || ''));
   const cardFields = (x) => `
     ${field('Название', `<input name="name" type="text" maxlength="120" value="${esc(x.name || '')}" autocomplete="off">`, '', 'wide')}
     ${field('Категория', `<input name="category" type="text" maxlength="60" list="stk-cats" value="${esc(x.category || '')}" autocomplete="off" placeholder="например, Молочка">${datalist('stk-cats', categories())}`)}
-    ${field('Единица', `<select name="unit">${Object.keys(FULL_UNIT).map((u) => `<option value="${u}" ${u === x.unit ? 'selected' : ''}>${FULL_UNIT[u]}</option>`).join('')}</select>`)}`;
+    ${field('Единица', `<select name="unit">${Object.keys(FULL_UNIT).map((u) => `<option value="${u}" ${u === x.unit ? 'selected' : ''}>${FULL_UNIT[u]}</option>`).join('')}</select>`)}
+    ${field('Штрихкоды', `<div class="stk-in"><input name="codes" type="text" autocomplete="off" value="${esc(codesText(x))}" placeholder="сканер или фото">
+      <button type="button" class="stk-shot">${ICON.code}<span>Снять код</span></button></div><input type="file" accept="image/*" capture="environment" class="stk-shot-file" tabindex="-1" aria-label="Снимок штрихкода" hidden><small class="stk-shot-note muted" role="status" hidden></small>`, '', 'wide')}`;
   const moreFields = (x) => `
     ${field('Сигнал «мало», когда осталось', `<div class="stk-in"><input name="minQuantity" type="text" inputmode="decimal" autocomplete="off" value="${num(x.minQuantity) > 0 ? fieldNum(x.minQuantity) : ''}" placeholder="не следить"><i data-unit>${UNIT[x.unit]}</i></div>`)}
-    ${field('Штрихкод упаковки', `<input name="gtin" type="text" inputmode="numeric" autocomplete="off" value="${esc(x.gtin || '')}" placeholder="8–14 цифр">`)}
     ${field('Заметка', `<input name="note" type="text" maxlength="500" autocomplete="off" value="${esc(x.note || '')}">`, '', 'wide')}`;
 
   function open(id, form = '', arg = null) {
@@ -406,7 +450,7 @@ export function createStockManager(deps) {
       } else if (st.form === 'edit') {
         if (!val('name')) return fail('Укажите название');
         if (val('minQuantity') && need('minQuantity', true) === null) return fail('Порог — число');
-        body = { action: 'edit', patch: { name: val('name'), category: val('category'), unit: val('unit'), minQuantity: val('minQuantity'), gtin: val('gtin'), note: val('note') } };
+        body = { action: 'edit', patch: { name: val('name'), category: val('category'), unit: val('unit'), minQuantity: val('minQuantity'), codes: val('codes'), note: val('note') } };
       } else if (st.form === 'fix') {
         if (need('price') === null) return fail('Цена — число больше нуля');
         body = { action: 'move', moveId: st.arg.id, price: val('price'), supplier: val('supplier'), expiresAt: val('expiresAt'), setPrice: F.elements.setPrice.checked };
@@ -441,6 +485,7 @@ export function createStockManager(deps) {
       F.oninput = () => { st.dirty = true; preview(); };
       F.onchange = () => preview();
       F.querySelector('.stk-no').onclick = () => showForm('');
+      if (name === 'edit') scanField(F.elements.codes);
       F.querySelectorAll('[data-reason]').forEach((b) => { b.onclick = () => { F.elements.reason.value = b.dataset.reason; st.dirty = true; F.querySelectorAll('[data-reason]').forEach((o) => o.classList.toggle('on', o === b)); }; });
       if (name === 'edit') {
         F.elements.unit.addEventListener('change', () => { F.querySelector('[data-unit]').textContent = UNIT[F.elements.unit.value]; });
@@ -570,12 +615,13 @@ export function createStockManager(deps) {
     const opId = newOp();
     let dirty = false;
     let busy = false;
-    const x = { name, category: '', unit: 'kg', minQuantity: 0, gtin: '', note: '' };
+    const x = { name, category: '', unit: 'kg', minQuantity: 0, note: '' };
     w.card.innerHTML = `<div class="stk-top"><div class="stk-title"><h2>Новый продукт</h2></div><button type="button" class="stk-x" aria-label="Закрыть">${ICON.close}</button></div>
       <form class="stk-form solo" novalidate><div class="stk-grid">${cardFields(x)}
         ${field('Сколько уже есть', `<div class="stk-in"><input name="qty" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><i data-unit>${UNIT[x.unit]}</i></div>`)}
         ${field('Цена закупки', `<div class="stk-in"><input name="costPrice" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><i data-price-unit>₽ за ${PRICE_UNIT[x.unit]}</i></div>`)}</div>
-        <details class="stk-more-f"><summary>Ещё: сигнал «мало», штрихкод, поставщик, срок</summary><div class="stk-grid">${moreFields(x)}
+        <p class="stk-hint small muted" hidden></p>
+        <details class="stk-more-f"><summary>Ещё: сигнал «мало», поставщик, срок</summary><div class="stk-grid">${moreFields(x)}
           ${field('Поставщик', '<input name="supplier" type="text" maxlength="120" autocomplete="off">')}${field('Годен до', '<input name="expiresAt" type="date">')}</div></details>
         <p class="zd-error" role="alert" hidden></p>
         <div class="stk-form-btns"><button type="button" class="btn btn-ghost stk-no">Отмена</button><button type="submit" class="btn btn-primary stk-ok">Добавить</button></div></form>`;
@@ -585,6 +631,18 @@ export function createStockManager(deps) {
     w.card.querySelector('.stk-x').onclick = () => w.tryClose();
     F.querySelector('.stk-no').onclick = () => w.tryClose();
     F.oninput = () => { dirty = true; };
+    // Отсканировали новый товар — название, раздел и единицу подскажет сервер.
+    scanField(F.elements.codes, async (code) => {
+      if (val('name') || !deps.hint) return;
+      const h = await deps.hint(code).catch(() => null);
+      if (!h || !h.name || val('name')) return;
+      F.elements.name.value = h.name;
+      if (h.category && !val('category')) F.elements.category.value = h.category;
+      if (UNIT[h.unit]) { F.elements.unit.value = h.unit; F.elements.unit.onchange(); }
+      const p = F.querySelector('.stk-hint');
+      p.textContent = `Нашли по штрихкоду: «${h.name}». Проверьте название и единицу.`;
+      p.hidden = false;
+    });
     F.elements.unit.onchange = () => {
       F.querySelectorAll('[data-unit]').forEach((n) => { n.textContent = UNIT[F.elements.unit.value]; });
       F.querySelector('[data-price-unit]').textContent = `₽ за ${PRICE_UNIT[F.elements.unit.value]}`;
@@ -607,7 +665,7 @@ export function createStockManager(deps) {
       okBtn.disabled = true;
       okBtn.setAttribute('aria-busy', 'true');
       try {
-        await call({ action: 'create', opId, ...Object.fromEntries(['name', 'category', 'unit', 'qty', 'costPrice', 'minQuantity', 'gtin', 'note', 'supplier', 'expiresAt'].map((n) => [n, val(n)])) });
+        await call({ action: 'create', opId, ...Object.fromEntries(['name', 'category', 'unit', 'qty', 'costPrice', 'minQuantity', 'codes', 'note', 'supplier', 'expiresAt'].map((n) => [n, val(n)])) });
         toast('Продукт добавлен');
         deps.onStock();
         w.close();

@@ -76,6 +76,9 @@ export function parseUpd(xml) {
   const lines = [];
   for (const m of text.matchAll(/<СведТов(\s[^>]*)?\/?>/gu)) {
     const a = attrs(m[0]);
+    // Коды товара лежат внутри строки: до её закрывающего тега.
+    const end = m[0].endsWith('/>') ? -1 : text.indexOf('</СведТов>', m.index);
+    const inner = end > 0 ? text.slice(m.index + m[0].length, end) : '';
     const qty = num(a.КолТов);
     const name = String(a.НаимТов || '').replace(/\s+/g, ' ').trim();
     if (!name || !(qty > 0)) continue;
@@ -91,11 +94,48 @@ export function parseUpd(xml) {
       price: Math.round((sum / qty) * 100) / 100,
       sum: Math.round(sum * 100) / 100,
       vat: a.НалСт || '',
+      codes: lineCodes(inner),
     });
   }
   if (!lines.length) throw new Error('В накладной нет строк с количеством — проверьте файл.');
   return { number, date, supplier, lines, total: Math.round(lines.reduce((s, l) => s + l.sum, 0) * 100) / 100 };
 }
+
+// ------------------------------------------------------------ коды товара
+
+const checkOk = (s) => {
+  let sum = 0;
+  for (let i = s.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(s[i]) * w;
+  return (10 - (sum % 10)) % 10 === Number(s[s.length - 1]);
+};
+/** Штрихкод, как его хранит касса (14 цифр с нулями); '' — это не штрихкод, а артикул. */
+const barcodeKey = (v) => {
+  const s = String(v || '').trim();
+  return [8, 12, 13, 14].includes(s.length) && /^\d+$/.test(s) && !/^0+$/.test(s) && checkOk(s) ? s.padStart(14, '0') : '';
+};
+/**
+ * Штрихкоды строки накладной: из кодов «Честного знака» (КИЗ), поля ГТИН, кода
+ * товара и дополнительных сведений («Штрихкод», EAN). Код короба не берём:
+ * сколько в нём штук, в накладной не сказано.
+ */
+function lineCodes(inner) {
+  const out = new Set();
+  const add = (v) => { const k = barcodeKey(v); if (k && k[0] === '0') out.add(k); };
+  for (const m of inner.matchAll(/<КИЗ>\s*([^<]+?)\s*<\/КИЗ>/gu)) {
+    const g = /^\(?01\)?(\d{14})\(?21/.exec(m[1]) || /^(\d{14})[^\d]/.exec(m[1]) || /^(\d{14})\S{7}\S{0,8}$/.exec(m[1]);
+    if (g) add(g[1]);
+  }
+  for (const m of inner.matchAll(/<ДопСведТов(\s[^>]*)?\/?>/gu)) { const a = attrs(m[0]); add(a.ГТИН); add(a.GTIN); add(a.КодТов); }
+  for (const m of inner.matchAll(/<ИнфПолФХЖ2(\s[^>]*)?\/?>/gu)) {
+    const a = attrs(m[0]);
+    if (/штрих|gtin|гтин|ean|barcode/iu.test(a.Идентиф || '')) add(a.Значен);
+  }
+  return [...out].slice(0, 20);
+}
+
+/** Все коды продукта склада в том же виде. */
+export const itemCodes = (it) => [...new Set([it?.gtin, ...(Array.isArray(it?.codes) ? it.codes : [])]
+  .filter((c) => typeof c === 'string' && c.trim()).map((c) => (/^\d{8,14}$/.test(c.trim()) ? c.trim().padStart(14, '0') : c.trim())))];
 
 // ------------------------------------------------------------ единицы
 
@@ -116,6 +156,43 @@ export function costPerPriceUnit(line, itemUnit) {
   const perOne = convertQty(1, line.unit || itemUnit, pu);
   if (!perOne) return 0;
   return Math.round((line.price / perOne) * 100) / 100;
+}
+
+/** Объём или вес одной штуки из названия: «Виски 0,7 л» → [0.7, 'l']; «6×0,5 л» — не угадываем. */
+function packFromName(name) {
+  const s = String(name || '').toLowerCase();
+  if (/\d\s*[xх×*]\s*\d/u.test(s)) return null;
+  const all = [...s.matchAll(/(\d+(?:[.,]\d+)?)\s*(мл|л|кг|гр|г)(?![а-яёa-z])/gu)];
+  if (all.length !== 1) return null;
+  const v = Number(all[0][1].replace(',', '.'));
+  return v > 0 ? [v, { мл: 'ml', л: 'l', кг: 'kg', гр: 'g', г: 'g' }[all[0][2]]] : null;
+}
+
+/**
+ * Сколько продукта склада в одной единице строки накладной. Поставщик пишет
+ * «6 шт», а виски ведут в литрах: берём, сколько касса запомнила для этого
+ * кода, иначе объём из названия. null — перевести нельзя.
+ */
+export function perLineUnit(line, item) {
+  const direct = convertQty(1, line.unit || item.unit, item.unit);
+  if (direct !== null) return direct;
+  if (line.unit !== 'pcs') return null;
+  const known = (line.codes || []).map((c) => Number(item.codeQty?.[c])).find((v) => v > 0);
+  if (known) return known;
+  const pack = packFromName(line.name) || packFromName(item.name);
+  return pack ? convertQty(pack[0], pack[1], item.unit) : null;
+}
+const r6 = (v) => Math.round(v * 1e6) / 1e6;
+/** Количество строки в единицах продукта; null — несовместимы. */
+export function lineQtyFor(line, item) {
+  const per = perLineUnit(line, item);
+  return per === null ? null : r6(line.qty * per);
+}
+/** Цена закупки продукта (₽ за кг, литр, штуку) по этой строке. */
+export function lineCostFor(line, item) {
+  const per = perLineUnit(line, item);
+  const inPrice = per ? convertQty(per, item.unit, priceUnit(item.unit)) : 0;
+  return inPrice > 0 ? Math.round((line.price / inPrice) * 100) / 100 : 0;
 }
 
 /** Средняя цена закупки после прихода (средневзвешенная, как в учёте). */
@@ -148,14 +225,30 @@ function simPair(a, b) {
   return [common / Math.min(A.size, B.size), common / Math.max(A.size, B.size)];
 }
 
-/** Позиция склада для строки: та же единица измерения (масса/объём/штуки) и похожее имя. */
+/**
+ * Позиция склада для строки. Код точнее любого названия — он первый. Нет кода
+ * — похожее имя; при равной похожести выигрывает та же единица измерения.
+ */
 export function matchItem(line, items, threshold = 0.6) {
+  const live = (items || []).filter((it) => it && it.active !== false && perLineUnit(line, it) !== null);
+  const codes = new Set(line.codes || []);
+  const hit = codes.size ? live.find((it) => itemCodes(it).some((c) => codes.has(c))) : null;
+  if (hit) return { id: hit.id, score: 1, full: 1, byCode: true };
   let best = null;
-  for (const it of items || []) {
-    if (!it || it.active === false) continue;
-    if (line.unit && convertQty(1, line.unit, it.unit) === null) continue;
+  for (const it of live) {
     const [s, full] = simPair(line.name, it.name);
-    if (s >= threshold && (!best || s > best.score || (s === best.score && full > best.full))) best = { id: it.id, score: s, full };
+    const same = !line.unit || convertQty(1, line.unit, it.unit) !== null ? 1 : 0;
+    if (s < threshold) continue;
+    if (!best || same > best.same || (same === best.same && (s > best.score || (s === best.score && full > best.full)))) best = { id: it.id, score: s, full, same };
   }
   return best;
+}
+
+/**
+ * Коды строки, которые запомнить за продуктом [id]: без тех, что уже у него
+ * или у другого действующего продукта.
+ */
+export function newCodes(line, id, items) {
+  const taken = new Set((items || []).filter((it) => it.id === id || it.active !== false).flatMap(itemCodes));
+  return (line.codes || []).filter((c) => !taken.has(c));
 }

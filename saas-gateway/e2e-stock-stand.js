@@ -17,7 +17,7 @@ const { createStock } = require("./stock");
 
 const shotsDir = (() => { const i = process.argv.indexOf("--shots"); return i > 0 ? process.argv[i + 1] : ""; })();
 const web = path.join(__dirname, "..", "saas", "console");
-const MODULES = ["stock-manager.js", "recipe-manager.js", "recipe-math.js", "stock-ui.js"];
+const MODULES = ["barcode-photo.js", "stock-manager.js", "recipe-manager.js", "recipe-math.js", "stock-ui.js"];
 
 async function startStand(seed) {
   const db = createLocalDb({ admin });
@@ -57,7 +57,7 @@ const shared = {
     return j;
   },
 };
-const mgr = createStockManager({ ...shared, storeKey: 'cnt', onStock: pull, openDish: (id) => rec.openDish(id), openRecipe: (id) => rec.openPrepared(id) });
+const mgr = createStockManager({ ...shared, storeKey: 'cnt', hint: async (code) => (code === '4607001234562' ? { name: 'Сок яблочный 1 л', category: 'Напитки', unit: 'pcs' } : null), onStock: pull, openDish: (id) => rec.openDish(id), openRecipe: (id) => rec.openPrepared(id) });
 const rec = createRecipeManager({ ...shared, onSaved: pull, openItem: (id, form) => mgr.open(id, form), threshold: () => 35 });
 window.mgr = mgr; window.rec = rec; window.pull = pull;
 pull();`;

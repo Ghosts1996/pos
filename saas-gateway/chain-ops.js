@@ -18,6 +18,8 @@
 // Перемещение пишется одной пачкой (≤400 операций, по 5 на строку): либо
 // всё, либо ничего — иначе при сбое второй пачки у отправителя списано, а
 // у получателя не пришло.
+const { codesOf } = require("./stock");
+
 const MAX_TRANSFER_LINES = 80;
 const MAX_TARGETS = 50;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -42,6 +44,36 @@ function convertQty(v, from, to) {
   if (from === "ml" && to === "l") return v / 1000;
   if (from === "l" && to === "ml") return v * 1000;
   return v;
+}
+
+/**
+ * Тот же продукт на складе другой точки: по названию, а назвали иначе — по
+ * штрихкоду (иначе завёлся бы двойник с тем же кодом, и сканер выбирал бы
+ * случайного). Вид единиц по коду обязан совпасть: г и кг — да, шт и л — нет.
+ */
+function finder(docs) {
+  const live = docs.filter((d) => d.data.active !== false);
+  const byName = new Map([...docs, ...live].map((d) => [key(d.data.name), d]));
+  const byCode = new Map(live.flatMap((d) => codesOf(d.data).map((c) => [c, d])));
+  return {
+    find: (s) => byName.get(key(s.name))
+      || codesOf(s).map((c) => byCode.get(c)).find((d) => d && familyOf(unitOf(d.data.unit)) === familyOf(unitOf(s.unit))),
+    add(d) { byName.set(key(d.data.name), d); for (const c of codesOf(d.data)) byCode.set(c, d); },
+    owner: (c) => byCode.get(c),
+  };
+}
+/** Коды, которых у получателя ещё нет: касса узнает там ту же упаковку. */
+function learnCodes(s, d, idx) {
+  const fresh = codesOf(s).filter((c) => !idx.owner(c));
+  if (!fresh.length) return {};
+  const from = unitOf(s.unit), to = unitOf(d.data.unit);
+  const packs = Object.fromEntries(fresh.filter((c) => num(s.codeQty?.[c]) > 0).map((c) => [c, r6(convertQty(num(s.codeQty[c]), from, to))]));
+  const out = { codes: [...codesOf(d.data), ...fresh] };
+  if (!d.data.gtin && s.gtin) out.gtin = s.gtin;
+  if (Object.keys(packs).length) out.codeQty = { ...(d.data.codeQty || {}), ...packs };
+  Object.assign(d.data, out);
+  idx.add(d);
+  return out;
 }
 
 /** Подмена ссылок в позиции меню / заготовке: продукты склада — по карте map,
@@ -113,21 +145,21 @@ function createChainOps(deps) {
   /** Склад точки-получателя по названию; недостающие продукты — с остатком 0. */
   async function stockMap(srcItems, dstTid, ops) {
     const dst = (await tenant(dstTid).collection("inventoryItems").get()).docs;
-    const byName = new Map(dst.map((d) => [key(d.data().name), d.id]));
+    const idx = finder(dst.map((d) => ({ id: d.id, data: d.data() || {} })));
     const ids = new Set(dst.map((d) => d.id));
     const map = {};
     let created = 0;
     for (const s of srcItems) {
-      const found = byName.get(key(s.data.name));
-      if (found) { map[s.id] = found; continue; }
+      const found = idx.find(s.data);
+      if (found) { map[s.id] = found.id; continue; }
       const id = ids.has(s.id) ? tenant(dstTid).collection("inventoryItems").doc().id : s.id;
       map[s.id] = id;
       ids.add(id);
-      byName.set(key(s.data.name), id);
       created++;
       const copy = { ...s.data, quantity: 0, updatedAt: ts() };
       delete copy.lastCountAt;
       delete copy.zones; // остатки по цехам — тоже остатки образца
+      idx.add({ id, data: copy });
       ops.push({ item: copy, id });
     }
     return { map, created };
@@ -207,7 +239,7 @@ function createChainOps(deps) {
     const missing = ids.filter((id) => !src.has(id));
     if (missing.length) throw new HttpError(400, "Часть продуктов не найдена на складе отправителя — обновите список");
     const dst = (await tenant(to).collection("inventoryItems").get()).docs;
-    const dstByName = new Map(dst.map((d) => [key(d.data().name), { id: d.id, data: d.data() }]));
+    const idx = finder(dst.map((d) => ({ id: d.id, data: d.data() || {} })));
     const at = admin.firestore.Timestamp.now();
     const actId = `tr_${opId || Date.now().toString(36) + Math.random().toString(36).slice(2, 6)}`;
     const first = tenant(from).collection("inventoryMovements").doc(actId);
@@ -219,7 +251,7 @@ function createChainOps(deps) {
       const cost = num(s.costPrice);
       const name = String(s.name || "");
       const srcU = unitOf(s.unit);
-      let d = dstByName.get(key(name));
+      let d = idx.find(s);
       if (d && familyOf(unitOf(d.data.unit)) !== familyOf(srcU)) {
         throw new HttpError(400, `«${name}»: у «${dstName}» этот продукт в других единицах (${unitOf(d.data.unit)}, а здесь ${srcU}) — переименуйте или поправьте единицу`);
       }
@@ -230,7 +262,7 @@ function createChainOps(deps) {
         for (const k of ["recipe", "recipeOutput", "madeToOrder", "zones", "lastCountAt"]) delete copy[k];
         ops.push((b) => b.set(tenant(to).collection("inventoryItems").doc(id), copy));
         d = { id, data: copy, created: true };
-        dstByName.set(key(name), d);
+        idx.add(d);
       }
       const dstU = unitOf(d.data.unit);
       // У получателя — в его единицах (2 кг → 2000 г).
@@ -243,6 +275,7 @@ function createChainOps(deps) {
       const dqP = convertQty(dq, dstU, pu);
       const inP = convertQty(qty, srcU, pu);
       const newCost = cost > 0 ? r2(dqP > 0 && dc > 0 ? (dqP * dc + inP * cost) / (dqP + inP) : cost) : dc;
+      const codes = d.created ? {} : learnCodes(s, d, idx);
       const base = { itemName: name, type: "transfer", createdAt: at, actId, employeeId: uid, chainId };
       ops.push((b) => b.update(tenant(from).collection("inventoryItems").doc(l.itemId), { quantity: inc(-qty), updatedAt: ts() }));
       const move = out.length ? tenant(from).collection("inventoryMovements").doc() : first;
@@ -252,7 +285,7 @@ function createChainOps(deps) {
         ...(cost > 0 ? { unitCost: cost } : {}),
       }));
       ops.push((b) => b.set(tenant(to).collection("inventoryItems").doc(d.id), {
-        quantity: inc(dstQty), ...(newCost > 0 ? { costPrice: newCost } : {}), updatedAt: ts(),
+        quantity: inc(dstQty), ...(newCost > 0 ? { costPrice: newCost } : {}), ...codes, updatedAt: ts(),
       }, { merge: true }));
       ops.push((b) => b.set(tenant(to).collection("inventoryMovements").doc(), {
         ...base, unit: dstU, itemId: d.id, delta: dstQty, resultingQty: r6(dq + dstQty),

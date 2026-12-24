@@ -17,6 +17,7 @@ import '../utils/stock_codes.dart';
 import 'cost_price.dart';
 import 'editor_parts.dart';
 import 'list_search_field.dart';
+import 'scan_resolver.dart' show identifyScan, scanErrorText;
 
 /// Выбор продукта склада: сверху — похожие на название блюда, поиск по
 /// словам, сканер или камера, «Новый продукт». Возвращает продукт или null.
@@ -344,14 +345,128 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   String? _nameError, _qtyError, _costError, _error;
   bool _saving = false;
 
-  InventoryItem? get _like => suggestStock(widget.name, widget.items, limit: 1).firstOrNull;
+  /// Код с упаковки и что о нём знает справочник: пришли вместе с окном или
+  /// отсканированы прямо в нём.
+  late ScanCode? _code = widget.code;
+  late ProductHint? _hint = widget.hint;
+  bool _scanning = false, _unitTouched = false;
+  String _filled = '';
+
+  /// Что не так с кодом; [_owner] — у кого он уже есть.
+  String? _codeNote;
+  InventoryItem? _owner;
+
+  InventoryItem? get _like => suggestStock(_name.text, widget.items, limit: 1).firstOrNull;
+
+  Future<void> _scan(String raw) async {
+    if (_scanning || _saving) return;
+    setState(() {
+      _scanning = true;
+      _codeNote = null;
+      _owner = null;
+    });
+    String? note;
+    try {
+      final (c, known) = await identifyScan(ScanCode.parse(raw));
+      final owner = matchScan(c, widget.items)?.item;
+      if (owner != null) {
+        _owner = owner;
+        note = 'Этот код уже у продукта «${owner.name}»';
+      } else if (c.many) {
+        note = 'Это код короба. Отсканируйте саму упаковку, а короб добавите в карточке продукта — «Коды упаковок»';
+      } else {
+        final hint = known ?? await ProductHints.find(c.key);
+        if (!mounted) return;
+        _code = c;
+        _hint = hint;
+        // Вписанное руками не трогаем; прежнюю подсказку заменяем новой.
+        if (hint != null && (_name.text.trim().isEmpty || _name.text == _filled)) _name.text = _filled = hint.name;
+        if (_category.text.trim().isEmpty) _category.text = _guessCategory();
+        if (!_unitTouched) _unit = _guessUnit();
+        _nameError = null;
+      }
+    } catch (e) {
+      note = scanErrorText(e);
+    }
+    if (!mounted) return;
+    setState(() {
+      _scanning = false;
+      _codeNote = note;
+    });
+  }
+
+  Future<void> _camera() async {
+    final raw = await showCameraScanner(context, title: 'Код на упаковке');
+    if (raw != null && mounted) await _scan(raw);
+  }
+
+  /// Штрихкод — первым: из него касса заполнит остальное.
+  Widget _codeBlock() {
+    final muted = TextStyle(fontSize: 13, height: 1.35, color: AppColors.textMuted);
+    final key = _code?.key ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (key.isEmpty) ...[
+          OutlinedButton.icon(
+            key: const Key('new-product-scan'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+            onPressed: _scanning ? null : _camera,
+            icon: _scanning
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.qr_code_scanner_rounded),
+            label: Text(_scanning ? 'Узнаю товар…' : 'Сканировать штрихкод'),
+          ),
+          const SizedBox(height: 6),
+          Text('Камерой или сканером — название, раздел и единица подставятся сами. Нет кода — впишите название.', style: muted),
+        ] else
+          Container(
+            key: const Key('new-product-code'),
+            padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+            decoration: BoxDecoration(
+              color: AppColors.wash(AppColors.success, .14),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(children: [
+              Icon(Icons.check_circle_rounded, size: 20, color: AppColors.success),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(codeText(key), style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                  Text(_hint == null ? 'Код запомнится за продуктом' : 'Узнали: ${_hint!.name}', style: muted),
+                ]),
+              ),
+              IconButton(
+                tooltip: 'Сканировать другой код',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: _scanning ? null : _camera,
+                icon: const Icon(Icons.qr_code_scanner_rounded),
+              ),
+            ]),
+          ),
+        if (_codeNote != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_codeNote!, key: const Key('new-product-code-note'), style: TextStyle(color: AppColors.warning, height: 1.35)),
+              if (_owner != null)
+                TextButton(
+                  key: const Key('new-product-owner'),
+                  onPressed: () => Navigator.pop(context, _owner),
+                  child: const Text('Взять его'),
+                ),
+            ]),
+          ),
+      ]),
+    );
+  }
 
   /// Категория — как у самого похожего продукта, чтобы склад не расползался;
   /// нет похожих — раздел из справочника, если такой на складе уже есть.
   String _guessCategory() {
     final like = _like;
     if (like != null && like.category.isNotEmpty) return like.category;
-    final hint = widget.hint?.category.trim() ?? '';
+    final hint = _hint?.category.trim() ?? '';
     final same = widget.items.where((i) => i.category.trim().toLowerCase() == hint.toLowerCase()).firstOrNull;
     return same?.category.trim() ?? hint;
   }
@@ -359,15 +474,15 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   /// Весы — килограммы, акцизная марка — литры (порции наливают), прочее со
   /// штрихкодом или с объёмом в названии — штуки, остальное — килограммы.
   InventoryUnit _guessUnit() {
-    final code = widget.code, like = _like;
+    final code = _code, like = _like;
     if (code != null && code.weightKg > 0) return like != null && like.unit.compatibleWith(InventoryUnit.kg) ? like.unit : InventoryUnit.kg;
-    final hinted = widget.hint?.unit;
-    if (hinted != null && widget.hint!.pack > 0) return hinted;
+    final hinted = _hint?.unit;
+    if (hinted != null && _hint!.pack > 0) return hinted;
     if (code?.kind == ScanKind.alcohol) {
       final bar = widget.items.where((i) => i.active && i.category == _guessCategory()).map((i) => i.unit);
       return bar.contains(InventoryUnit.ml) && !bar.contains(InventoryUnit.l) ? InventoryUnit.ml : InventoryUnit.l;
     }
-    if (code != null || PackSize.fromName(widget.name) != null) return hinted ?? InventoryUnit.pcs;
+    if (code != null || PackSize.fromName(_name.text) != null) return hinted ?? InventoryUnit.pcs;
     return like?.unit ?? InventoryUnit.kg;
   }
 
@@ -397,8 +512,8 @@ class _NewProductDialogState extends State<_NewProductDialog> {
     if (_nameError != null || qty == null || cost == null) return;
     setState(() => _saving = true);
     try {
-      final code = widget.code;
-      final key = code?.key ?? '', pack = widget.hint?.pack ?? 0;
+      final code = _code;
+      final key = code?.key ?? '', pack = _hint?.pack ?? 0;
       final made = await widget.fs.createStockItem(
         InventoryItem(
           id: '',
@@ -411,7 +526,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
           // касса спросит следующим вопросом и запомнит вместе с кодом.
           gtin: key.length == 14 && !code!.many ? key : '',
           codes: key.isEmpty || code!.many ? const [] : [key],
-          codeQty: pack > 0 && _unit == widget.hint?.unit && key.isNotEmpty && !code!.many ? {key: pack} : const {},
+          codeQty: pack > 0 && _unit == _hint?.unit && key.isNotEmpty && !code!.many ? {key: pack} : const {},
           isMarked: code?.kind == ScanKind.mark,
         ),
         employeeName: Pd.actorName,
@@ -434,7 +549,10 @@ class _NewProductDialogState extends State<_NewProductDialog> {
         if (i.category.trim().isNotEmpty) i.category.trim(),
     }.toList()
       ..sort();
-    return AlertDialog(
+    return HidScannerListener(
+      enabled: kSaasMode,
+      onCode: _scan,
+      child: AlertDialog(
       scrollable: true,
       title: const Text('Новый продукт на склад'),
       content: SizedBox(
@@ -443,16 +561,12 @@ class _NewProductDialogState extends State<_NewProductDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if ((widget.code?.key ?? '').isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text('Код ${codeText(widget.code!.key)} запомнится: дальше продукт найдётся сканером.',
-                    style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
-              ),
+            _codeBlock(),
             TextField(
               key: const Key('new-product-name'),
               controller: _name,
-              autofocus: _name.text.isEmpty,
+              // Клавиатура сама не выезжает: сначала — кнопка сканирования.
+              autofocus: false,
               textCapitalization: TextCapitalization.sentences,
               decoration: InputDecoration(labelText: 'Название', hintText: 'Картофель', errorText: _nameError),
             ),
@@ -467,7 +581,10 @@ class _NewProductDialogState extends State<_NewProductDialog> {
                   ChoiceBarItem(u, u.label),
               ],
               value: _unit,
-              onChanged: (u) => setState(() => _unit = u),
+              onChanged: (u) => setState(() {
+                _unit = u;
+                _unitTouched = true;
+              }),
             ),
             if (_unitNote.isNotEmpty) EditorHint(_unitNote),
             const SizedBox(height: 14),
@@ -480,7 +597,12 @@ class _NewProductDialogState extends State<_NewProductDialog> {
                       key: const Key('new-product-qty'),
                       controller: _qty,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(labelText: 'Сейчас есть, ${_unit.label}', errorText: _qtyError, errorMaxLines: 2),
+                      decoration: InputDecoration(
+                          labelText: 'Остаток',
+                          hintText: '0 ${_unit.label}',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
+                          errorText: _qtyError,
+                          errorMaxLines: 2),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -490,7 +612,11 @@ class _NewProductDialogState extends State<_NewProductDialog> {
                       controller: _cost,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
-                          labelText: 'Закупка, ₽/${_unit.priceUnit.label}', errorText: _costError, errorMaxLines: 3),
+                          labelText: 'Закупка',
+                          hintText: '0 ₽/${_unit.priceUnit.label}',
+                          floatingLabelBehavior: FloatingLabelBehavior.always,
+                          errorText: _costError,
+                          errorMaxLines: 3),
                     ),
                   ),
                 ],
@@ -498,6 +624,8 @@ class _NewProductDialogState extends State<_NewProductDialog> {
               const SizedBox(height: 14),
             ],
             Autocomplete<String>(
+              // Раздел подставила подсказка — поле показывает его.
+              key: ValueKey('cat-${_code?.key}'),
               initialValue: TextEditingValue(text: _category.text),
               optionsBuilder: (v) => categories.where((c) => c != v.text && c.toLowerCase().contains(v.text.trim().toLowerCase())),
               onSelected: (v) => _category.text = v,
@@ -524,6 +652,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
         TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Отмена')),
         FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Создаю…' : 'Создать')),
       ],
+      ),
     );
   }
 }

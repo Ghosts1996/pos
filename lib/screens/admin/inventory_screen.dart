@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../widgets/list_search_field.dart';
-import '../../widgets/empty_state_card.dart';
 import '../../build_info.dart';
 import 'package:flutter/services.dart';
 import '../../models/employee.dart';
@@ -10,11 +8,7 @@ import '../../theme/app_colors.dart';
 import 'inventory_item_detail_screen.dart';
 import 'inventory_count_screen.dart';
 import 'recipes_tab.dart';
-import 'chain_transfer_screen.dart';
-import '../../services/app_scope.dart';
-import 'processing_screen.dart';
-import 'receiving_screen.dart';
-import '../../widgets/expiring_stock_banner.dart';
+import 'stock_home.dart';
 import '../../utils/adaptive.dart';
 import '../../services/scanner_service.dart';
 import 'stock_scan.dart';
@@ -89,23 +83,13 @@ class InventoryScreen extends StatelessWidget {
                   if (code != null && context.mounted) await openStockByScan(context, employee, code);
                 },
               ),
-            if (kSaasMode && AppScope.chainId != null)
+            // SaaS: заказ, разделка и перемещение — под «Ещё» на главном экране.
+            if (!kSaasMode)
               IconButton(
-                tooltip: 'Перемещение в другую точку сети',
-                icon: const Icon(Icons.swap_horiz),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChainTransferScreen(employee: employee))),
+                tooltip: 'Что заказать поставщику',
+                icon: const Icon(Icons.local_shipping_outlined),
+                onPressed: () => _showOrderList(context),
               ),
-            if (kSaasMode)
-              IconButton(
-                tooltip: 'Разделка и переработка',
-                icon: const Icon(Icons.content_cut),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProcessingScreen(employee: employee))),
-              ),
-            IconButton(
-              tooltip: 'Что заказать поставщику',
-              icon: const Icon(Icons.local_shipping_outlined),
-              onPressed: () => _showOrderList(context),
-            ),
           ],
           bottom: TabBar(
             // SaaS: компактнее — «Инвентаризация» целиком на телефоне 360 px.
@@ -123,7 +107,7 @@ class InventoryScreen extends StatelessWidget {
           maxWidth: 900,
           child: TabBarView(
             children: [
-              _StockTab(employee: employee),
+              _StockTab(employee: employee, onOrder: () => _showOrderList(context)),
               const RecipesTab(),
               _CountTab(employee: employee),
             ],
@@ -139,7 +123,8 @@ class InventoryScreen extends StatelessWidget {
 
 class _StockTab extends StatefulWidget {
   final Employee employee;
-  const _StockTab({required this.employee});
+  final VoidCallback onOrder;
+  const _StockTab({required this.employee, required this.onOrder});
 
   @override
   State<_StockTab> createState() => _StockTabState();
@@ -149,10 +134,10 @@ class _StockTabState extends State<_StockTab> {
   final _fs = FirestoreService();
   late final Stream<List<InventoryItem>> _stock = _fs.inventoryItemsStream();
   bool _showInactive = false;
-  String _q = '';
 
   @override
   Widget build(BuildContext context) {
+    if (kSaasMode) return StockHome(employee: widget.employee, onOrder: widget.onOrder);
     return Scaffold(
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editItem(context, null),
@@ -165,20 +150,6 @@ class _StockTabState extends State<_StockTab> {
           builder: (context, snap) {
             if (!snap.hasData) return const Center(child: CircularProgressIndicator());
             final all = snap.data!;
-            if (all.isEmpty && kSaasMode) {
-              // Поиск виден и на пустом складе — чтобы было понятно, где он.
-              return Column(children: [
-                ListSearchField(hint: 'Найти продукт на складе', onChanged: (v) => setState(() => _q = v)),
-                const _ReceiveCard(),
-                const Expanded(
-                  child: EmptyStateCard(
-                    icon: Icons.inventory_2_outlined,
-                    title: 'На складе пока пусто',
-                    text: 'Отсканируйте первую поставку в «Приходе товара» или добавьте продукт кнопкой «+».',
-                  ),
-                ),
-              ]);
-            }
             if (all.isEmpty) {
               return Center(
                 child: Padding(
@@ -194,27 +165,15 @@ class _StockTabState extends State<_StockTab> {
             }
 
             final inactiveCount = all.where((i) => !i.active).length;
-            // Поиск (SaaS): по названию и категории, отключённые — тоже.
-            final searching = kSaasMode && _q.trim().isNotEmpty;
-            final visible = all
-                .where((i) => searching ? searchMatches(_q, [i.name, i.category]) : (i.active || _showInactive))
-                .toList();
+            final visible = all.where((i) => i.active || _showInactive).toList();
             final categories = visible.map((i) => i.category).toSet().toList()
               ..sort((a, b) => a.compareTo(b));
 
-            final list = ListView(
+            return ListView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.only(bottom: 96),
               children: [
-                if (searching && visible.isEmpty) SearchNothingFound(query: _q),
-                if (kSaasMode && !searching) const _ReceiveCard(),
-                if (kSaasMode && !searching)
-                  ExpiringStockBanner(
-                    onOpen: (item) => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => InventoryItemDetailScreen(itemId: item.id, employee: widget.employee),
-                    )),
-                  ),
-                if (inactiveCount > 0 && !searching)
+                if (inactiveCount > 0)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                     child: InkWell(
@@ -259,11 +218,6 @@ class _StockTabState extends State<_StockTab> {
                 ],
               ],
             );
-            if (!kSaasMode) return list;
-            return Column(children: [
-              ListSearchField(hint: 'Найти продукт на складе', onChanged: (v) => setState(() => _q = v)),
-              Expanded(child: list),
-            ]);
           },
         ),
       ),
@@ -428,42 +382,6 @@ class _StockTabState extends State<_StockTab> {
   }
 }
 
-/// «Приход товара» — главное дело на складе: сканером, по накладной, вручную.
-class _ReceiveCard extends StatelessWidget {
-  const _ReceiveCard();
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
-        child: Material(
-          color: AppColors.wash(AppColors.brass, .14),
-          borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: const Key('stock-receive'),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReceivingScreen())),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 13, 10, 13),
-              child: Row(children: [
-                Icon(Icons.qr_code_scanner_rounded, size: 26, color: AppColors.accent),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Приход товара',
-                        style: TextStyle(fontSize: 16, height: 1.25, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
-                    const SizedBox(height: 2),
-                    Text('Сканером, по фото накладной или вручную',
-                        style: TextStyle(fontSize: 13, height: 1.35, color: AppColors.textMuted)),
-                  ]),
-                ),
-                Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-              ]),
-            ),
-          ),
-        ),
-      );
-}
-
 class _ItemTile extends StatelessWidget {
   final InventoryItem item;
   final VoidCallback onTap;
@@ -486,9 +404,7 @@ class _ItemTile extends StatelessWidget {
           if (item.expandsOnSale) 'заготовка под заказ — списываются продукты рецепта' else if (item.isPrepared) 'заготовка',
           if (item.minQuantity > 0) 'мин. ${item.unit.formatWithLabel(item.minQuantity)}',
           if (item.costPrice > 0)
-            '${kSaasMode ? numText(item.costPrice) : item.costPrice.toStringAsFixed(0)} ₽/${item.unit.priceUnit.label}'
-          else if (kSaasMode && !item.isPrepared && !dimmed)
-            'нет цены закупки',
+            '${item.costPrice.toStringAsFixed(0)} ₽/${item.unit.priceUnit.label}',
           if (dimmed) 'отключена',
         ].join(' · '),
       ),

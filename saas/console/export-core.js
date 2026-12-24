@@ -68,6 +68,13 @@ function menuSheet({ categories, menu, stock }) {
   };
 }
 
+/** Все коды продукта одной ячейкой: первый — главный. */
+const codesText = (i) => {
+  const seen = new Set();
+  return [i.gtin, ...(Array.isArray(i.codes) ? i.codes : [])].filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim())
+    .filter((c) => { const k = c.replace(/^0+/, ''); if (seen.has(k)) return false; seen.add(k); return true; }).join(', ');
+};
+
 function stockSheet({ stock }, at) {
   return {
     name: 'Склад',
@@ -75,7 +82,7 @@ function stockSheet({ stock }, at) {
       ['Продукт', 'Категория', 'Единица', `Остаток на ${stampOf(at)}`, 'Цена закупки за кг, л, шт', 'Мин. остаток', 'Штрихкод', 'Маркировка', 'Готовим под заказ'],
       ...[...stock].sort((a, b) => text(a.category).localeCompare(text(b.category), 'ru') || byName(a, b)).map((i) => [
         text(i.name), text(i.category), UNIT[i.unit] || 'шт', round(i.quantity), num(i.costPrice) > 0 ? round(i.costPrice, 100) : '',
-        num(i.minQuantity) > 0 ? round(i.minQuantity) : '', text(i.gtin), yes(i.isMarked === true), yes(i.madeToOrder === true),
+        num(i.minQuantity) > 0 ? round(i.minQuantity) : '', codesText(i), yes(i.isMarked === true), yes(i.madeToOrder === true),
       ]),
     ],
   };

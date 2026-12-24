@@ -3725,8 +3725,13 @@ body.su-open { overflow: hidden; }
 .stk-f input, .stk-f select { width: 100%; min-width: 0; margin: 0; font-size: 16px; }
 .stk-in { display: flex; align-items: center; border: 1.5px solid var(--border-strong); border-radius: 12px; background: var(--field); overflow: hidden; }
 .stk-in:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
-.stk-in input { flex: 1 1 auto; border: 0; background: transparent; box-shadow: none !important; outline: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stk-in input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; box-shadow: none !important; outline: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .stk-in select { flex: none; width: auto; border: 0; border-left: 1px solid var(--border); border-radius: 0; background-color: transparent; font-size: 14px; }
+.stk-in .stk-shot { flex: none; width: auto; margin: 0; border-radius: 0; box-shadow: none; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--primary-text, var(--text)); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.stk-in .stk-shot:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.stk-shot:disabled { opacity: .55; cursor: progress; }
+.stk-shot svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.stk-shot-note { display: block; margin-top: 6px; line-height: 1.4; }
 .stk-in i { flex: none; padding: 0 14px 0 6px; font-style: normal; font-size: 14px; color: var(--muted); white-space: nowrap; }
 .stk-reasons { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
 .stk-reasons button { min-height: 38px; padding: 0 13px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--field); color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }

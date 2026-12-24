@@ -185,6 +185,59 @@ async function main() {
     await page.waitForSelector(".stk-overlay", { state: "detached" });
     const bas = (await I.where("name", "==", "Базилик").get()).docs[0].data();
     assert.deepEqual([bas.unit, bas.quantity, bas.costPrice], ["g", 300, 1200]);
+    // ---- новый товар сканером: Enter сканера не сохраняет, название подсказано
+    await page.click("#stk-new");
+    // камера телефона: сначала неудачный снимок, потом код
+    const photo = async (code) => {
+      const url = await page.evaluate((c) => {
+        const L = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+        const P = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
+        const inv = (s) => [...s].map((x) => (x === "1" ? "0" : "1")).join("");
+        const cv = document.createElement("canvas");
+        cv.width = 1600; cv.height = 1200;
+        const g = cv.getContext("2d");
+        g.fillStyle = "#cbb898"; g.fillRect(0, 0, 1600, 1200);
+        if (c) {
+          const d = [...c].map(Number);
+          const bits = "101" + d.slice(1, 7).map((x, i) => (P[d[0]][i] === "L" ? L[x] : [...inv(L[x])].reverse().join(""))).join("") + "01010" + d.slice(7).map((x) => inv(L[x])).join("") + "101";
+          g.translate(800, 600); g.rotate(0.07);
+          g.fillStyle = "#fff"; g.fillRect(-420, -220, 840, 440);
+          g.fillStyle = "#1a1a1a";
+          [...bits].forEach((x, i) => { if (x === "1") g.fillRect(-332 + i * 7, -170, 7, 340); });
+        }
+        return cv.toDataURL("image/jpeg", 0.8);
+      }, code);
+      await page.setInputFiles(".stk-shot-file", { name: "code.jpg", mimeType: "image/jpeg", buffer: Buffer.from(url.split(",")[1], "base64") });
+    };
+    await photo("");
+    await page.waitForFunction(() => /не прочитался/.test(document.querySelector(".stk-shot-note").textContent));
+    const juiceCode = "4607001234562";
+    await photo(juiceCode);
+    await page.waitForFunction(() => /Код прочитан/.test(document.querySelector(".stk-shot-note").textContent));
+    assert.equal(await page.inputValue('[name="codes"]'), juiceCode);
+    await shot(page, "1280-new-photo");
+    const codeBox = await page.locator('[name="codes"]').boundingBox();
+    assert.ok(codeBox.width > 300, `код виден целиком: ${codeBox.width}`);
+    await page.locator('[name="codes"]').press("End");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector('[name="name"]').value === "Сок яблочный 1 л");
+    await page.locator('[name="codes"]').pressSequentially("14607001234564");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator(".stk-overlay").count(), 1, "форма не ушла сама");
+    assert.equal(await page.inputValue('[name="unit"]'), "pcs");
+    await shot(page, "1280-new-scan");
+    await page.click(".stk-ok");
+    await page.waitForSelector(".stk-overlay", { state: "detached" });
+    const juice = (await I.where("name", "==", "Сок яблочный 1 л").get()).docs[0].data();
+    assert.deepEqual([juice.gtin, juice.codes], ["4607001234562", ["04607001234562", "14607001234564"]]);
+    // тот же код у другого продукта — отказ с названием
+    await row(page, "Лимон").click();
+    await page.click('[data-do="edit"]');
+    await page.fill('[name="codes"]', "4607001234562");
+    await page.click(".stk-ok");
+    await page.waitForFunction(() => /Сок яблочный/.test((document.querySelector(".stk-form .zd-error") || {}).textContent || ""));
+    await page.click(".stk-no");
+    await shut(page);
     await page.context().close();
 
     // ---- телефон: список, карточка, пересчёт с перезагрузкой страницы
@@ -195,6 +248,13 @@ async function main() {
     await page.waitForSelector(".stk-foot");
     await noSide(page, "карточка 375");
     await shot(page, "375-card");
+    await page.click('[data-do="edit"]');
+    await noSide(page, "правка 375");
+    const narrow = await page.locator('[name="codes"]').boundingBox();
+    assert.ok(narrow.width > 150, `код на телефоне: ${narrow.width}`);
+    await page.locator('[name="codes"]').scrollIntoViewIfNeeded();
+    await shot(page, "375-edit");
+    await page.click(".stk-no");
     for (const k of ["receipt", "writeoff", "count", "price"]) { await act(page, k); await noSide(page, `форма ${k} 375`); await shot(page, `375-${k}`); }
     const small = await page.evaluate(() => [...document.querySelectorAll(".stk-sheet button, .stk-row button")].filter((b) => b.offsetParent && b.getBoundingClientRect().height < 32).map((b) => b.className || b.textContent));
     assert.deepEqual(small, [], "кнопки не мельче 32 px");
@@ -205,7 +265,7 @@ async function main() {
     await page.fill("#stk-c-lemon", "abc");
     assert.match(await page.textContent('[data-diff="potato"]'), /−1,5 кг−67,5 ₽/);
     assert.match(await page.textContent('[data-diff="beans"]'), /сходится/);
-    assert.match(await page.textContent(".stk-bar"), /Посчитано 2 из 52/);
+    assert.match(await page.textContent(".stk-bar"), /Посчитано 2 из 53/);
     await noSide(page, "пересчёт 375");
     await shot(page, "375-recount");
     // Пока считали, касса продала 1 кг; страницу перезагрузили — цифры на месте.

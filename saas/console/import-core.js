@@ -805,9 +805,11 @@ function menuExtras(r, map) {
 }
 
 function stockExtras(r, map) {
-  const code = cell(r, map.barcode).replace(/\D/g, '');
+  // Кодов бывает несколько — через запятую; алкокод — 19 цифр.
+  const codes = cell(r, map.barcode).split(/[,;\n]+/).map((c) => c.replace(/\D/g, '')).filter((c) => (c.length >= 8 && c.length <= 14) || c.length === 19);
   return filled({
-    gtin: code.length >= 8 && code.length <= 14 ? code : '',
+    gtin: codes.find((c) => c.length <= 14) || '',
+    codes: codes.length > 1 || codes.some((c) => c.length === 19) ? [...new Set(codes.map((c) => (c.length <= 14 ? c.padStart(14, '0') : c)))] : undefined,
     isMarked: parseYes(cell(r, map.marked)), madeToOrder: parseYes(cell(r, map.toOrder)),
   });
 }

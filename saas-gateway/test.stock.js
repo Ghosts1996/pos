@@ -5,7 +5,7 @@ const assert = require("assert/strict");
 const admin = require("firebase-admin");
 const { createLocalDb } = require("./local-db");
 const { HttpError } = require("./test-helpers");
-const { createStock, stopChanges, averageCost, numberOf, gtinOf } = require("./stock");
+const { createStock, stopChanges, averageCost, numberOf, gtinOf, codesFrom } = require("./stock");
 const fifo = require("./stock-fifo");
 const { createFoodcost, portionLines } = require("./foodcost");
 
@@ -278,6 +278,29 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { con
     assert.equal((await item(long.itemId)).name.length, 120);
   });
 
+  await test("штрихкоды: несколько у продукта, чужой не берём, количество в упаковке уходит с кодом", async () => {
+    assert.deepEqual(codesFrom("4601234567893, 14601234567890;04601234567893"), ["04601234567893", "14601234567890"]);
+    // одинаково с кассой — те же пары в test/stock_codes_test.dart
+    assert.deepEqual(codesFrom("4607001234562 46000128 036000291452 14607001234569"), ["04607001234562", "00000046000128", "00036000291452", "14607001234569"]);
+    assert.equal(codesFrom("4601234567893, абв"), null);
+    assert.deepEqual(codesFrom(""), []);
+    await T.collection("inventoryItems").doc("cd1").set({ name: "Кола", unit: "pcs", quantity: 5, gtin: "4601111111113", codes: ["04601111111113", "14601111111110"], codeQty: { "14601111111110": 24 } });
+    await T.collection("inventoryItems").doc("cd2").set({ name: "Квас", unit: "pcs", quantity: 1 });
+    const edit = (itemId, codes) => call("owner", { action: "edit", itemId, patch: { codes } });
+    const r = await edit("cd2", "4601111111113");
+    assert.equal(r.code, 409);
+    assert.match(JSON.stringify(r.body || r), /Кола/);
+    assert.equal((await edit("cd2", "12")).code, 400);
+    assert.equal((await edit("cd1", "4601111111113, 4602222222226")).code, 200);
+    let d = (await T.collection("inventoryItems").doc("cd1").get()).data();
+    assert.deepEqual([d.gtin, d.codes, d.codeQty], ["4601111111113", ["04601111111113", "04602222222226"], {}]);
+    assert.equal((await edit("cd2", "14601111111110")).code, 200, "код освободился");
+    assert.equal((await edit("cd1", "")).code, 200);
+    d = (await T.collection("inventoryItems").doc("cd1").get()).data();
+    assert.deepEqual([d.gtin, d.codes], ["", []]);
+    await T.collection("inventoryItems").doc("cd1").delete();
+    await T.collection("inventoryItems").doc("cd2").delete();
+  });
   await test("правка карточки: лишние поля не проходят, единица пересчитывает всё", async () => {
     await ok({ action: "edit", itemId: "milk", patch: { name: "Молоко 3,2 %", minQuantity: "3", quantity: 999, costPrice: 1, recipe: [1], active: false } });
     const m = await item("milk");
