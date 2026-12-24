@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../services/birthday_service.dart';
+import '../../services/firestore_service.dart';
+import '../../widgets/birthday_picker.dart';
 import '../../models/client_models.dart';
 import '../../services/guest_link_service.dart';
 import '../../theme/app_colors.dart';
@@ -57,6 +60,29 @@ class _GuestsScreenState extends State<GuestsScreen> {
 
   Future<void> _deleteGuest(ClientProfile profile) async {
     final name = profile.name.isEmpty ? 'Гость' : profile.name;
+    // Депозит — деньги гостя, долг — деньги заведения: с ними профиль не удалить.
+    if (kSaasMode && (profile.depositBalance > 0.004 || profile.debtBalance > 0.004)) {
+      final open = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('Сначала рассчитайтесь'),
+          content: Text([
+            if (profile.depositBalance > 0.004) 'У гостя на депозите ${rub(profile.depositBalance)} — верните деньги.',
+            if (profile.debtBalance > 0.004) 'Гость должен ${rub(profile.debtBalance)} — примите оплату или спишите долг.',
+          ].join('\n\n')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Закрыть')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Депозит и долг')),
+          ],
+        ),
+      );
+      if (open == true && mounted) {
+        await Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => GuestWalletScreen(uid: profile.uid, guestName: profile.name)));
+      }
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -95,6 +121,27 @@ class _GuestsScreenState extends State<GuestsScreen> {
             .showSnackBar(SnackBar(content: Text('Не удалось удалить: ${humanError(e, lower: true)}')));
       }
     }
+  }
+
+  Future<void> _editBirthday(ClientProfile g) async {
+    final v = await pickBirthday(context,
+        day: g.birthdayDay,
+        month: g.birthdayMonth,
+        clearable: g.birthdayMonth > 0,
+        note: BirthdayService.giftBonus > 0
+            ? ''
+            : 'Подарок ко дню рождения выключен — включить: Админ → «Программа лояльности».');
+    if (v == null) return;
+    String text;
+    try {
+      await FirestoreService.settled(v.$2 == 0
+          ? BirthdayService.instance.clearBirthday(g.uid)
+          : BirthdayService.instance.setBirthday(g.uid, v.$1, v.$2));
+      text = v.$2 == 0 ? 'Дата убрана' : 'День рождения записан';
+    } catch (e) {
+      text = 'Не удалось сохранить: ${humanError(e, lower: true)}';
+    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   /// Начислить или списать бонусы вручную (SaaS): за жалобу, акцию,
@@ -302,6 +349,7 @@ class _GuestsScreenState extends State<GuestsScreen> {
                           onSelected: (v) {
                             if (v == 'phone') _changePhone(g);
                             if (v == 'bonus') _adjustBonuses(g);
+                            if (v == 'birthday') _editBirthday(g);
                             if (v == 'wallet') {
                               Navigator.of(context).push(MaterialPageRoute(
                                   builder: (_) => GuestWalletScreen(uid: g.uid, guestName: g.name)));
@@ -315,6 +363,17 @@ class _GuestsScreenState extends State<GuestsScreen> {
                                 child: ListTile(
                                   leading: Icon(Icons.account_balance_wallet_outlined),
                                   title: Text('Депозит и долг'),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                            if (kSaasMode)
+                              PopupMenuItem(
+                                value: 'birthday',
+                                child: ListTile(
+                                  leading: const Icon(Icons.cake_outlined),
+                                  title: Text(g.birthdayMonth == 0
+                                      ? 'День рождения'
+                                      : 'День рождения · ${'${g.birthdayDay}'.padLeft(2, '0')}.${'${g.birthdayMonth}'.padLeft(2, '0')}'),
                                   contentPadding: EdgeInsets.zero,
                                 ),
                               ),

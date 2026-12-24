@@ -165,7 +165,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
       }
       if (!AiSettingsStore.instance.current.isReady) {
         setState(() {
-          reply.text = 'Без ИИ я отвечаю про миксы, состав и рецепт позиций, что подать к блюду и что заканчивается на складе. '
+          reply.text = 'Без ИИ я отвечаю про миксы, состав и техкарту позиций, что подать к блюду и что заканчивается на складе. '
               'Для остальных вопросов подключите ИИ: Администратор → Настройки ИИ.';
           reply.local = true;
           _busy = false;

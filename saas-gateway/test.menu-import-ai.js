@@ -56,6 +56,20 @@ const jpeg = Buffer.from("ffd8ffe000104a464946", "hex").toString("base64");
   assert.strictEqual(r.status, 412);
   assert.match(r.json.error, /подключите ИИ/i); n++;
 
+  // «Долгий ответ»: номер задания сразу, ошибка обработчика — тем же текстом.
+  r = await post("/menuImportAi", { tenantId: "mai1", bg: true, pages: [{ mediaType: "image/jpeg", data: jpeg }] }, owner.idToken);
+  assert.match(r.json.bg || "", /^[0-9a-f]{24}$/);
+  const bgId = r.json.bg;
+  for (let i = 0; i < 100; i++) {
+    r = await post("/menuImportAi", { tenantId: "mai1", bgResult: bgId }, owner.idToken);
+    if (r.json.status === "done") break;
+    await new Promise((x) => setTimeout(x, 50));
+  }
+  assert.strictEqual(r.json.code, 412, JSON.stringify(r.json));
+  assert.match(r.json.body.error, /подключите ИИ/i);
+  r = await post("/menuImportAi", { tenantId: "mai1", bgResult: bgId }, stranger.idToken);
+  assert.ok(r.status >= 400, "чужой результат не отдаём"); n++;
+
   // Распознавание: подставной ИИ отвечает JSON в ```json, с дублем и мусором.
   const seen = [];
   const complete = async (vendor, { content }) => {

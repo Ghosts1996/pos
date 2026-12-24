@@ -31,6 +31,8 @@ import '../i18n/tr_text.dart';
 import '../services/menu_translate.dart';
 import '../widgets/menu_lang_bar.dart';
 import '../i18n/guest_lang.dart';
+import '../../services/birthday_service.dart';
+import '../../widgets/birthday_picker.dart';
 import '../../utils/parse.dart';
 
 /// Профиль гостя: имя, телефон, бонусы, история операций.
@@ -442,6 +444,24 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     }
   }
 
+  Future<void> _setBirthday(ClientProfile p) async {
+    final v = await pickBirthday(context,
+        title: tr(context, 'День рождения'),
+        note: tr(context, 'Указать дату можно один раз — потом её меняет персонал.'),
+        save: tr(context, 'Сохранить'),
+        cancel: tr(context, 'Отмена'),
+        dayLabel: tr(context, 'День'),
+        monthLabel: tr(context, 'Месяц'),
+        monthName: GuestLang.instance.code == 'ru' ? null : (m) => '$m'.padLeft(2, '0'));
+    if (v == null) return;
+    try {
+      await BirthdayService.instance.setBirthday(p.uid, v.$1, v.$2).timeout(const Duration(seconds: 15));
+      _snack('Сохранено');
+    } catch (_) {
+      _snack('Не удалось сохранить. Проверьте интернет.');
+    }
+  }
+
   Future<void> _checkUpdate() async {
     final service = AppUpdateService.instance;
     if (service == null) return;
@@ -636,14 +656,20 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
               const SizedBox(height: 6),
               Text(
                 'Визитов: ${p?.visits ?? 0} · потрачено '
-                '${rub((p?.totalSpent ?? 0))} · кешбэк '
-                '${percentText(p?.cashbackPercent ?? 3)}%',
+                '${rub((p?.totalSpent ?? 0))}'
+                '${ClientProfile.accrualOff ? '' : ' · кешбэк ${percentText(p?.cashbackPercent ?? 3)}%'}',
                 style: TextStyle(color: cardMuted, fontSize: 13),
               ),
               // Прогресс до следующего уровня: без него гость видит только
               // текущий статус и не понимает, что до следующего осталось
               // немного — а это главный смысл уровней.
-              if (p != null) ...[
+              if (kSaasMode)
+                for (final t in bonusTermLines(p))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(t, style: TextStyle(color: cardAccent, fontSize: 13, fontWeight: FontWeight.w600)),
+                  ),
+              if (p != null && !ClientProfile.accrualOff) ...[
                 const SizedBox(height: 12),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
@@ -721,6 +747,19 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
               // Подарки и предложения — отдельная галочка, когда профиль уже есть.
               if (_consent.given && p != null && kSaasMode)
                 GuestAdsConsentTile(initial: p.adsConsent),
+              // День рождения — один раз: дальше дату меняет персонал.
+              if (kSaasMode && _consent.given && p != null && (BirthdayService.giftBonus > 0 || p.birthdayMonth > 0))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.cake_outlined, color: KolibriColors.gold),
+                  title: Text(p.birthdayMonth == 0
+                      ? 'Указать день рождения'
+                      : 'День рождения: ${'${p.birthdayDay}'.padLeft(2, '0')}.${'${p.birthdayMonth}'.padLeft(2, '0')}'),
+                  subtitle: BirthdayService.giftBonus > 0
+                      ? Text('Подарим бонусы к празднику: ${BirthdayService.giftBonus.toStringAsFixed(0)}')
+                      : null,
+                  onTap: p.birthdayMonth == 0 ? () => _setBirthday(p) : null,
+                ),
             ],
           ),
         ),

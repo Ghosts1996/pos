@@ -38,6 +38,9 @@ class GuestBrain {
       return 'У вас ${bonusesLabel(p.bonusBalance.floor())}, уровень «${p.tier}». 1 бонус — это 1 ₽ при оплате на кассе.';
     }
     if (_bonusHow.hasMatch(q)) {
+      if (ClientProfile.accrualOff) {
+        return 'Бонусы за визиты у нас сейчас не начисляются. Накопленные можно потратить при оплате на кассе: 1 бонус — это 1 ₽.';
+      }
       final tiers = ClientProfile.tiers.map((t) => '— ${t.name}: с ${rub(t.from)} — ${_pct(t.cashback)}%').join('\n');
       return '1 бонус — это 1 ₽. После оплаты счёта часть суммы возвращается бонусами, а чем больше сумма всех визитов, тем выше процент:\n$tiers\n'
           'Потратить бонусы можно при оплате на кассе: скажите сотруднику.';

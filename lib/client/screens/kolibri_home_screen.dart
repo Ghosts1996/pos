@@ -256,6 +256,7 @@ class KolibriHomeScreen extends StatelessWidget {
   }
 
   Widget _bonusCard(BuildContext context) {
+    if (kSaasMode && ClientProfile.hideBonuses(profile)) return const SizedBox.shrink();
     final bonus = profile?.bonusBalance ?? 0;
     final tier = profile?.tier ?? 'Бронза';
     final cashback = profile?.cashbackPercent ?? 3;
@@ -294,11 +295,14 @@ class KolibriHomeScreen extends StatelessWidget {
                   child: Text(kSaasMode ? bonusesLabel(bonus) : rub(bonus), style: KolibriFonts.display(kSaasMode ? 40 : 48, color: cardAccent)),
                 ),
                 const SizedBox(height: 4),
-                Text('Уровень «$tier» · кешбэк ${percentText(cashback)}%',
+                Text(ClientProfile.accrualOff ? 'Уровень «$tier»' : 'Уровень «$tier» · кешбэк ${percentText(cashback)}%',
                     style: TextStyle(color: metal?.inkMuted ?? KolibriColors.textMuted, fontSize: 12)),
                 if (kSaasMode)
                   Text('1 бонус = 1 ₽ при оплате',
                       style: TextStyle(color: metal?.inkMuted ?? KolibriColors.textMuted, fontSize: 12)),
+                if (kSaasMode)
+                  for (final t in bonusTermLines(profile))
+                    Text(t, style: TextStyle(color: cardAccent, fontSize: 12, fontWeight: FontWeight.w600)),
               ],
             ),
           ),

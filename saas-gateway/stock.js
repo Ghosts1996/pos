@@ -498,7 +498,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     const { stock } = await loadAll(tid);
     const qty = inStockUnit(body, made);
     const parts = Object.entries(expandLines([{ id: itemId, weight: qty, unit: unitOf(made.unit) }], stock)).filter(([, q]) => r6(q) > 0);
-    if (!parts.length) throw new HttpError(409, `У «${clip(made.name, 80)}» в рецепте нет продуктов — списывать нечего`);
+    if (!parts.length) throw new HttpError(409, `У «${clip(made.name, 80)}» в техкарте нет продуктов — списывать нечего`);
     const res = await db().runTransaction(async (tx) => {
       if ((await tx.get(move)).exists) return { already: true };
       const rows = [];

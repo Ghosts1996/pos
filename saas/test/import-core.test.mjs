@@ -181,7 +181,7 @@ test('план: что создать, обновить и пропустить;
   assert.equal(p.create[0].portions, 10);
   assert.deepEqual(p.newStock.map((s) => `${s.name}:${s.unit}`), ['Говядина:kg', 'Лимон:pcs']);
   assert.ok(p.errors.some((e) => /Пицца/.test(e.msg)), 'нет блюда в меню');
-  assert.equal(p.skip[0].why, 'у блюда уже есть рецепт');
+  assert.equal(p.skip[0].why, 'у блюда уже есть техкарта');
 
   p = I.planImport('staff', [{ name: 'Анна', role: 'employee', position: 'waiter' }, { name: 'Илья', role: 'admin', position: 'universal' }], existing);
   assert.deepEqual(p.create.map((x) => x.name), ['Илья']);

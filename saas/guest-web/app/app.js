@@ -1030,12 +1030,19 @@ let TIERS = [
   { name: 'Алмаз', from: 100000, cashback: 15 },
 ];
 
+/// Подарок ко дню рождения (settings/loyalty.birthdayBonus); 0 — выключен.
+let BIRTHDAY_BONUS = 0;
+/// Заведение не начисляет бонусы за визит (settings/loyalty.accrualOff).
+let ACCRUAL_OFF = false;
+
 /// settings/loyalty поверх порогов по умолчанию; битые данные пропускаем.
 async function applyLoyaltyTiers() {
   try {
     const snap = await getDoc(doc(state.root, 'settings', 'loyalty'));
     if (!snap.exists()) return;
     NO_PROMO_18 = snap.data().excludeTobaccoFromPromo !== false;
+    BIRTHDAY_BONUS = Math.min(10000, Math.max(0, Math.round(Number(snap.data().birthdayBonus) || 0)));
+    ACCRUAL_OFF = snap.data().accrualOff === true;
     const raw = snap.data().tiers;
     if (!Array.isArray(raw) || raw.length === 0) return;
     const parsed = raw
@@ -1373,17 +1380,18 @@ function screenHome() {
     <div class="overline">${esc(brandDisplayName())}</div>
     <h1 class="display">${esc(hello)}${name ? ',<br><em>' + esc(name) + '</em>' : ''}</h1>
 
-    <div class="card tier metal-${tierMetal(tier)}">
+    ${bonusesHidden(p) ? '' : `<div class="card tier metal-${tierMetal(tier)}">
       <div class="overline">Ваши бонусы</div>
       <div class="bonus">${bonusesText(p.bonusBalance)}</div>
       <div class="small muted">1 бонус = 1 ₽ при оплате</div>
-      <div class="small muted">Уровень «${esc(tier.name)}» · кешбэк ${tier.cashback}%</div>
-      ${next ? `
+      ${bonusTermHtml(p)}
+      <div class="small muted">Уровень «${esc(tier.name)}»${ACCRUAL_OFF ? '' : ` · кешбэк ${tier.cashback}%`}</div>
+      ${ACCRUAL_OFF ? '' : next ? `
         <div class="bar"><i style="width:${progressPercent(spent)}%"></i></div>
         <div class="small muted">До уровня «${esc(next.name)}» осталось
           ${money(next.from - spent)} — кешбэк вырастет до ${next.cashback}%</div>
       ` : `<div class="small muted" style="margin-top:8px">Максимальный уровень — спасибо, что вы с нами</div>`}
-    </div>
+    </div>`}
     ${walletHtml(p)}
 
     ${promoHtml(p)}
@@ -4093,6 +4101,21 @@ function renderSlotSummary() {
 
 /// «1 бронь», «2 брони», «5 броней».
 /// «0 бонусов», «1 бонус», «1 250 бонусов» — сколько накопил гость (1 бонус = 1 ₽).
+/// Бонусов нет и не начисляют — карточку не показываем.
+const bonusesHidden = (p) => ACCRUAL_OFF && !(Number(p.bonusBalance) >= 0.005);
+
+/// До какого дня действует подарок и когда сгорят бонусы (guest-bonuses.js).
+function bonusTermHtml(p) {
+  if (!(Number(p.bonusBalance) >= 0.005)) return '';
+  const day = (v) => {
+    const d = v && typeof v.toDate === 'function' ? v.toDate() : null;
+    return d && d > new Date() ? `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()}` : '';
+  };
+  const gift = day(p.birthdayGift && p.birthdayGift.until), burn = day(p.bonusBurnAt);
+  return (gift ? `<div class="small"><b>Подарок ко дню рождения действует до ${gift}</b></div>` : '')
+    + (burn ? `<div class="small"><b>Бонусы сгорят ${burn}, если не зайдёте раньше</b></div>` : '');
+}
+
 function bonusesText(v) {
   const n = Math.max(0, Math.floor(Number(v) || 0));
   return `${n.toLocaleString('ru-RU')}<span class="unit"> ${plural(n, 'бонус', 'бонуса', 'бонусов')}</span>`;
@@ -4518,8 +4541,9 @@ function screenProfile() {
       <div class="muted small">Ваши бонусы · уровень «${esc(tier.name)}»</div>
       <div class="bonus">${bonusesText(p.bonusBalance)}</div>
       <div class="small muted">1 бонус = 1 ₽ при оплате</div>
-      <div class="small muted">кешбэк ${tier.cashback}% · визитов: ${Number(p.visits) || 0}</div>
-      ${next ? `
+      ${bonusTermHtml(p)}
+      <div class="small muted">${ACCRUAL_OFF ? '' : `кешбэк ${tier.cashback}% · `}визитов: ${Number(p.visits) || 0}</div>
+      ${next && !ACCRUAL_OFF ? `
         <div class="bar"><i style="width:${progressPercent(spent)}%"></i></div>
         <div class="small muted">До «${esc(next.name)}» — ${money(next.from - spent)}</div>
       ` : ''}
@@ -4552,6 +4576,8 @@ function screenProfile() {
       <p class="small muted" style="margin:6px 0 0 30px">Только в этом приложении, без SMS и звонков.
         Снимите отметку — и сообщения прекратятся.</p>
     </div>` : ''}
+
+    ${birthdayHtml(p)}
 
     <div class="card" style="border-color:color-mix(in srgb, var(--gold) 45%, transparent)">
       <div class="row" style="align-items:flex-start">
@@ -4608,8 +4634,9 @@ function screenProfile() {
   $('deleteDataBtn').onclick = deleteMyData;
   $('logoutBtn').onclick = askLogout;
   bindAdsConsent();
+  if ($('bdSave')) $('bdSave').onclick = saveBirthday;
   state.profileDirty = false;
-  ['pName', 'pPhone'].forEach((id) => {
+  ['pName', 'pPhone', 'bdDay', 'bdMonth'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('input', () => { state.profileDirty = true; });
   });
@@ -4695,6 +4722,7 @@ function watchBonusOps() {
 /// Человеческая подпись к бонусной операции — те же слова, что в приложении.
 function bonusReason(reason, plus, type) {
   switch (reason) {
+    case 'expired': return 'Бонусы сгорели';
     case 'referral_invitee': return 'Бонус за код друга';
     case 'referral_inviter': return 'Друг дошёл до нас';
     case 'giftCard': return 'Сертификат активирован';
@@ -4725,6 +4753,50 @@ async function phoneTakenByOther(phone) {
     return !!owner && owner !== state.uid;
   } catch (_) {
     return false; // не проверили — не мешаем гостю
+  }
+}
+
+const two = (n) => String(n).padStart(2, '0');
+
+/// День рождения: гость вписывает один раз, дальше дату меняет персонал.
+function birthdayHtml(p) {
+  const bonus = BIRTHDAY_BONUS > 0 ? `<p class="small muted" style="margin:0 0 10px">Подарим бонусы к празднику: ${BIRTHDAY_BONUS}</p>` : '';
+  if (Number(p.birthdayMonth)) {
+    return `<div class="card"><b>День рождения: ${two(p.birthdayDay)}.${two(p.birthdayMonth)}</b>${bonus}</div>`;
+  }
+  if (!BIRTHDAY_BONUS || !p.id || p.anonymized === true) return '';
+  const lang = document.documentElement.lang || 'ru';
+  const month = (m) => new Date(2000, m - 1, 1).toLocaleDateString(lang === 'os' ? 'ru' : lang, { month: 'long' });
+  const range = (n) => Array.from({ length: n }, (_, i) => i + 1);
+  return `
+    <div class="card" id="bdCard">
+      <b>День рождения</b>${bonus}
+      <div class="row" style="gap:10px">
+        <label class="field grow"><span>День</span><select id="bdDay">${range(31).map((d) => `<option value="${d}">${d}</option>`).join('')}</select></label>
+        <label class="field grow"><span>Месяц</span><select id="bdMonth" data-notr>${range(12).map((m) => `<option value="${m}">${esc(month(m))}</option>`).join('')}</select></label>
+      </div>
+      <p class="small muted" style="margin:0 0 10px">Указать дату можно один раз — потом её меняет персонал.</p>
+      <button class="btn-ghost" id="bdSave">Сохранить дату</button>
+    </div>`;
+}
+
+async function saveBirthday() {
+  const day = Number($('bdDay').value), month = Number($('bdMonth').value);
+  if (day > new Date(2000, month, 0).getDate()) { toast('В этом месяце нет такого дня'); return; }
+  if (!consentGiven()) { toast('Сначала сохраните профиль: нужно согласие на обработку данных'); return; }
+  const btn = $('bdSave');
+  btn.disabled = true;
+  try {
+    await setDoc(doc(state.loyaltyRoot, 'clients', state.uid), { birthdayDay: day, birthdayMonth: month }, { merge: true });
+    // Свежий профиль мог прийти, пока форма была «в правке», — рисуем сами.
+    state.profileDirty = false;
+    state.profile = { ...state.profile, birthdayDay: day, birthdayMonth: month };
+    if (location.hash === '#/profile') route();
+    toast('Сохранено');
+  } catch (_) {
+    toast('Не удалось сохранить. Проверьте интернет.');
+  } finally {
+    btn.disabled = false;
   }
 }
 

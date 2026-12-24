@@ -231,11 +231,15 @@ function createDealers(deps) {
       const pct = pctOf(p, first);
       const commission = round2(Number(amount) * pct / 100);
       const at = now();
-      await ref.set({
+      // Начисленное — свежее: рядом могла пройти оплата другого клиента.
+      const earned = Number(((await partnersCol().doc(dealerId).get()).data() || {}).dealerEarned) || 0;
+      const batch = store().batch();
+      batch.set(ref, {
         partnerId: dealerId, targetKind: kind === "chain" ? "chain" : "tenant", targetId: id, venueName: target.name || "",
         invId: String(invId), amount: round2(amount), pct, first, commission, planName: planName || "", at: ts(at), status: "accrued", paidOutAt: null,
       });
-      await partnersCol().doc(dealerId).set({ dealerEarned: round2((p.dealerEarned || 0) + commission) }, { merge: true });
+      batch.set(partnersCol().doc(dealerId), { dealerEarned: round2(earned + commission) }, { merge: true });
+      await batch.commit();
       notify(dealerId, `💰 «${target.name || "Заведение"}» оплатило подписку ${fmtRub(amount)}. Ваше вознаграждение ${pct}% (${first ? "первая оплата" : "продление"}): <b>${fmtRub(commission)}</b>.`).catch(() => {});
       return { commission, pct, first };
     });
@@ -327,9 +331,24 @@ function createDealers(deps) {
       const { id: opId, ...fields } = op;
       const opRef = opId ? opsCol().doc(opId) : opsCol().doc();
       if (opId && (await opRef.get()).exists) return { id: opRef.id, balance: before, duplicate: true };
-      await opRef.set({ partnerId: dealerId, amount: round2(delta), balanceAfter: after, at: ts(now()), ...fields });
-      await ref.set({ dealerBalance: after, dealerBalanceAt: ts(now()) }, { merge: true });
+      // Операция и баланс — одной записью: перезапуск сервера между ними
+      // оставил бы «оплату», которой нет на балансе.
+      const batch = store().batch();
+      batch.set(opRef, { partnerId: dealerId, amount: round2(delta), balanceAfter: after, at: ts(now()), ...fields });
+      batch.set(ref, { dealerBalance: after, dealerBalanceAt: ts(now()) }, { merge: true });
+      await batch.commit();
       return { id: opRef.id, balance: after };
+    });
+  }
+
+  /**
+   * Заявление на возврат закрывают один раз: «Перевёл» в панели и «Отозвать» у
+   * дилера в одну секунду иначе и вернули бы деньги на счёт, и оставили на балансе.
+   */
+  function closeRefund(ref, busy, patch) {
+    return store().runTransaction(async (tx) => {
+      if (((await tx.get(ref)).data() || {}).status !== "requested") throw err(409, busy);
+      tx.set(ref, patch, { merge: true });
     });
   }
 
@@ -677,8 +696,7 @@ function createDealers(deps) {
       const ref = refundsCol().doc(String(body.id || "x"));
       const x = (await ref.get()).data();
       if (!x || x.partnerId !== dealer.id) throw err(404, "Заявление не найдено");
-      if (x.status !== "requested") throw err(409, "Это заявление уже не отозвать");
-      await ref.set({ status: "cancelled", cancelledAt: ts(now()), cancelledBy: "dealer" }, { merge: true });
+      await closeRefund(ref, "Это заявление уже не отозвать", { status: "cancelled", cancelledAt: ts(now()), cancelledBy: "dealer" });
       const r = await move(dealer.id, x.amount, { id: `withdrawBack_${ref.id}`, type: "withdrawCancel", refundId: ref.id, note: "заявление на возврат отозвано" });
       return sendJson(res, 200, { ok: true, balance: r.balance });
     }
@@ -902,15 +920,14 @@ function createDealers(deps) {
       const ref = refundsCol().doc(String(body.id || "x"));
       const x = (await ref.get()).data();
       if (!x) throw err(404, "Заявление не найдено");
-      if (x.status !== "requested") throw err(409, "Заявление уже обработано");
       if (action === "refundPaid") {
-        await ref.set({ status: "paid", paidAt: ts(now()), paidBy: decoded.uid }, { merge: true });
+        await closeRefund(ref, "Заявление уже обработано", { status: "paid", paidAt: ts(now()), paidBy: decoded.uid });
         notify(x.partnerId, `↩️ Возврат аванса ${fmtRub(x.amount)} отправлен на ваш расчётный счёт. Он есть в акте сверки.`).catch(() => {});
         return sendJson(res, 200, { ok: true });
       }
       const note = clip(body.note, 200);
       if (!note) throw err(400, "Напишите причину — дилер её увидит");
-      await ref.set({ status: "rejected", rejectedAt: ts(now()), rejectedBy: decoded.uid, note }, { merge: true });
+      await closeRefund(ref, "Заявление уже обработано", { status: "rejected", rejectedAt: ts(now()), rejectedBy: decoded.uid, note });
       await move(x.partnerId, x.amount, { id: `withdrawBack_${ref.id}`, type: "withdrawCancel", refundId: ref.id, note: `возврат отклонён: ${note}` });
       notify(x.partnerId, `Заявление на возврат ${fmtRub(x.amount)} отклонено: ${note}. Деньги снова на балансе.`).catch(() => {});
       return sendJson(res, 200, { ok: true });
@@ -921,13 +938,18 @@ function createDealers(deps) {
       const out = await withLock(d.id, async () => {
         const snap = await commissionsCol().where("partnerId", "==", d.id).where("status", "==", "accrued").get();
         if (snap.empty) throw err(409, "Начислений к выплате нет");
-        let total = 0;
+        const total = round2(snap.docs.reduce((n, x) => n + (Number(x.data().commission) || 0), 0));
+        // Пока переводили, оплатил ещё один клиент: сумма в панели уже другая —
+        // непереведённое «выплаченным» не станет.
+        if (body.sum !== undefined && Math.abs(round2(body.sum) - total) > 0.005) {
+          await partnersCol().doc(d.id).set({ dealerEarned: total }, { merge: true });
+          throw err(409, `Сейчас к выплате ${fmtRub(total)}, а на экране было ${fmtRub(round2(body.sum))}. Обновите страницу, доплатите разницу и отметьте снова`);
+        }
         for (const x of snap.docs) {
-          total += Number(x.data().commission) || 0;
           await x.ref.set({ status: "paid", paidOutAt: ts(now()), paidOutBy: decoded.uid }, { merge: true });
         }
         await partnersCol().doc(d.id).set({ dealerEarned: 0 }, { merge: true });
-        return round2(total);
+        return total;
       });
       notify(d.id, `✅ Вознаграждение ${fmtRub(out)} переведено на ваш расчётный счёт.`).catch(() => {});
       return sendJson(res, 200, { ok: true, paid: out });

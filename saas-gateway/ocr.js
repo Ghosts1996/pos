@@ -17,8 +17,11 @@ const path = require("path");
 const { execFile } = require("child_process");
 const supportOcr = require("./support-ocr");
 
+// Tesseract и ImageMagick — в один поток: на занятом сервере их потоки ждут
+// друг друга впустую, и снимок на полсекунды читался больше минуты.
+const ONE_THREAD = { ...process.env, OMP_THREAD_LIMIT: "1", MAGICK_THREAD_LIMIT: "1" };
 const run = (cmd, args, ms, input) => new Promise((resolve, reject) => {
-  const child = execFile(cmd, args, { timeout: ms, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout || ""))));
+  const child = execFile(cmd, args, { timeout: ms, maxBuffer: 16 * 1024 * 1024, env: ONE_THREAD }, (err, stdout) => (err ? reject(err) : resolve(String(stdout || ""))));
   if (input && child.stdin) child.stdin.end(input);
 });
 

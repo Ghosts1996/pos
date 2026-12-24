@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../data/app_db.dart';
+import '../services/fiscal_failed.dart';
 import '../services/fiscal_queue.dart';
 import '../services/net_status.dart';
 import '../theme/app_colors.dart';
+import '../build_info.dart';
+import 'fiscal_failed_sheet.dart';
 
 /// Плашка «Нет интернета — касса работает»: заказы, оплата и бегунки идут
 /// дальше, данные уйдут на сервер сами, когда связь вернётся. Если есть
@@ -18,6 +21,7 @@ class OfflineBanner extends StatelessWidget {
           NetStatus.online,
           NetStatus.serverOnly,
           FiscalQueue.pending,
+          FiscalFailed.list,
           if (AppDb.engine != null) AppDb.engine!.unsent,
           if (AppDb.engine != null) AppDb.engine!.lastRejected,
         ]),
@@ -45,7 +49,8 @@ class OfflineBanner extends StatelessWidget {
           } else {
             text = null;
           }
-          return AnimatedSize(
+          final failed = kSaasMode ? FiscalFailed.list.value.length : 0;
+          final bar = AnimatedSize(
             duration: const Duration(milliseconds: 220),
             child: text == null
                 ? const SizedBox(width: double.infinity)
@@ -63,6 +68,7 @@ class OfflineBanner extends StatelessWidget {
                     ),
                   ),
           );
+          return failed == 0 ? bar : Column(mainAxisSize: MainAxisSize.min, children: [bar, _FailedBar(failed)]);
         },
       );
 }
@@ -87,6 +93,33 @@ class _RejectedBar extends StatelessWidget {
               onPressed: () => AppDb.engine?.lastRejected.value = null,
             ),
           ],
+        ),
+      );
+}
+
+/// Кассовый чек сам не пробьётся — это нарушение 54-ФЗ, строка не
+/// закрывается, пока чек не пробьют.
+class _FailedBar extends StatelessWidget {
+  const _FailedBar(this.count);
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: AppColors.wash(AppColors.danger, 0.14),
+        child: InkWell(
+          onTap: () => FiscalFailedSheet.show(context),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+            child: Row(children: [
+              Icon(Icons.receipt_long_rounded, size: 18, color: AppColors.danger),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(count == 1 ? 'Не пробит кассовый чек' : 'Не пробиты кассовые чеки: $count',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+              TextButton(onPressed: () => FiscalFailedSheet.show(context), child: const Text('Разобрать')),
+            ]),
+          ),
         ),
       );
 }

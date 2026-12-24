@@ -13,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ReceiptToggles {
   ReceiptToggles._();
 
-  static const printed = 'print', splitHookah = 'split', fiscal = 'fiscal';
+  static const printed = 'print', splitHookah = 'split', fiscal = 'fiscal', fields = 'fields';
   static const _pref = 'zal_receipt_toggles';
   static final Map<String, List<bool>> _saved = {};
 

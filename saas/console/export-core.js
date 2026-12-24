@@ -110,7 +110,7 @@ function recipeSheet({ menu, stock }) {
   for (const i of [...stock].sort(byName)) {
     for (const c of i.recipe || []) line(text(i.name), 'заготовка', c, ['', num(i.recipeOutput) > 0 ? round(i.recipeOutput) : '']);
   }
-  return { name: 'Техкарты', rows: [['Блюдо', 'Блюдо или заготовка', 'Продукт', 'Количество', 'Единица', 'Отход, %', 'Порций в рецепте', 'Выход заготовки'], ...out] };
+  return { name: 'Техкарты', rows: [['Блюдо', 'Блюдо или заготовка', 'Продукт', 'Количество', 'Единица', 'Отход, %', 'Порций в техкарте', 'Выход заготовки'], ...out] };
 }
 
 function staffSheet({ staff }) {

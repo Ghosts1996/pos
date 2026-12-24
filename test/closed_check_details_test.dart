@@ -53,6 +53,30 @@ void main() {
     expect(guestsText(11), '11 гостей');
   });
 
+  testWidgets('гость с бонусной картой: имя, телефон, бонусы за чек', (t) async {
+    expect([for (final n in [1.0, 3.0, 11.0, 145.0]) bonusCountText(n)], ['1 бонус', '3 бонуса', '11 бонусов', '145 бонусов']);
+    await t.binding.setSurfaceSize(const Size(360, 1500));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    Future<void> show(CheckGuest g) => t.pumpWidget(MaterialApp(
+          theme: ThemeData(fontFamily: 'Onest'),
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(360, 1500), textScaler: TextScaler.linear(1.6)),
+            child: Scaffold(body: ClosedCheckDetails(key: ValueKey(g.name), session: check(), tips: const [], guest: g)),
+          ),
+        ));
+    await show(const CheckGuest(name: 'Анна', phone: '79001112233', visits: 12, balance: 343, earned: 43, spent: 200));
+    expect(find.text('Анна'), findsOneWidget);
+    expect(find.text('+7 (900) 111-22-33'), findsOneWidget);
+    expect(find.text('+43 бонуса'), findsOneWidget);
+    expect(find.text('−200 бонусов'), findsOneWidget);
+    expect(find.text('343 бонуса'), findsOneWidget);
+    expect(find.text('с бонусной картой'), findsNothing);
+    expect(t.takeException(), isNull);
+    await show(const CheckGuest());
+    expect(find.text('Имя не указано'), findsOneWidget);
+    expect(find.text('0 бонусов'), findsOneWidget);
+  });
+
   for (final scale in [1.0, 1.6]) {
     testWidgets('чек целиком, шрифт ×$scale', (t) async {
       await t.binding.setSurfaceSize(const Size(400, 900));

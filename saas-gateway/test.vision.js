@@ -128,6 +128,7 @@ const min = 60000;
   assert.equal(V.cleanLiveUrl("rtsp://192.168.0.154:554/stream1"), "rtsp://192.168.0.154:554/stream1");
   assert.equal(V.cleanLiveUrl("rtsp://me@mail.ru:#x7Pass@192.168.0.154:554/stream1"), "rtsp://192.168.0.154:554/stream1");
   assert.equal(V.liveKindOf("rtsp://192.168.0.154:554/stream1"), "rtsp");
+  assert.equal(V.cleanLiveUrl("https://video.example.ru/@kafe/live?u=a@b.ru"), "https://video.example.ru/@kafe/live?u=a@b.ru", "«@» в пути страницы — не логин");
   assert.equal(V.cleanRemoteUrl("rtsp://kafe.keenetic.pro:5554/stream1"), "rtsp://kafe.keenetic.pro:5554/stream1");
   assert.equal(V.cleanRemoteUrl("rtsp://a:b@kafe.keenetic.pro:5554/s"), "rtsp://kafe.keenetic.pro:5554/s");
   assert.equal(V.cleanRemoteUrl("http://kafe.ru/x"), null, "снаружи — только rtsp/https");

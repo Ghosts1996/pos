@@ -243,7 +243,7 @@ class _VoidDialogState extends State<_VoidDialog> {
             value: _writeOff,
             onChanged: (v) => setState(() => _writeOff = v),
             title: const Text('Продукты уже потрачены — списать со склада'),
-            subtitle: const Text('По рецепту блюда. Выключите, если ещё не начали готовить',
+            subtitle: const Text('По техкарте блюда. Выключите, если ещё не начали готовить',
                 style: TextStyle(fontSize: 12)),
           ),
           if (!_selfApproves) ...[

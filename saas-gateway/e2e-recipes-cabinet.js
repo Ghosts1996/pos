@@ -69,20 +69,20 @@ async function main() {
     assert.match(burger, /31 %/);
     assert.match(await row(page, "Джин 50 мл").textContent(), /Джин, 50 мл.*95 ₽.*38 %/s);
     assert.equal(await row(page, "Джин 50 мл").locator(".rcp-pct.bad").count(), 1, "выше порога — красным");
-    assert.match(await row(page, "Томатный суп").textContent(), /рецепт на 10 порций.*продукт удалён со склада/s);
+    assert.match(await row(page, "Томатный суп").textContent(), /техкарта на 10 порций.*продукт удалён со склада/s);
     assert.match(await row(page, "Чизбургер").textContent(), /в стоп-листе.*нет цены/s);
-    assert.match(await row(page, "Латте").textContent(), /не списывает склад — добавьте рецепт/);
+    assert.match(await row(page, "Латте").textContent(), /не списывает склад — добавьте техкарту/);
     await page.locator("#rcp").scrollIntoViewIfNeeded();
     await shot(page, "r1280-list");
     await page.click('[data-rview="none"]');
-    assert.equal((await names(page)).length, 2, "без рецепта: латте и «злое» блюдо");
+    assert.equal((await names(page)).length, 2, "без техкарты: латте и «злое» блюдо");
     await page.click('[data-rview="bad"]');
     assert.deepEqual(await names(page), ["Томатный суп"]);
     await page.click('[data-rview="price"]');
     assert.deepEqual(await names(page), ["Чизбургер"]);
     await page.click('[data-rview="all"]');
     await page.fill("#rcp-q", "котлета");
-    assert.deepEqual(await names(page), ["Бургер с говядиной"], "поиск по продукту внутри рецепта");
+    assert.deepEqual(await names(page), ["Бургер с говядиной"], "поиск по продукту внутри техкарты");
     assert.equal(await page.evaluate(() => document.activeElement.id), "rcp-q");
     await page.fill("#rcp-q", "");
     assert.equal(await page.evaluate(() => window.hacked), undefined, "названия — текст, а не код");
@@ -116,7 +116,7 @@ async function main() {
     await page.click('[data-create="kg"]');
     await line(page, "Салат айсберг").waitFor();
     await page.click(".rcp-sheet .stk-ok");
-    assert.match(await error(page), /«Салат айсберг»: впишите, сколько идёт в рецепт/);
+    assert.match(await error(page), /«Салат айсберг»: впишите, сколько идёт в техкарту/);
     await line(page, "Салат айсберг").locator("[data-q]").fill("15");
     // Цена закупки — не выходя из рецепта: карточка продукта поверх.
     await line(page, "Салат айсберг").locator("[data-setprice]").click();
@@ -133,7 +133,7 @@ async function main() {
     await shot(page, "r1280-edit2");
     await page.click(".rcp-sheet .stk-ok");
     await gone(page);
-    assert.equal(await lastToast(page), "Рецепт сохранён");
+    assert.equal(await lastToast(page), "Техкарта сохранена");
     const b = await dish("burger");
     assert.equal(b.components.length, 5);
     assert.deepEqual(b.components[3], { inventoryItemId: "onion", weight: 20, weightUnit: "g", lossPercent: 20 });
@@ -146,7 +146,7 @@ async function main() {
     assert.match(await error(page), /удалённый продукт/);
     await line(page, "Продукт удалён").locator(".rcp-l-del").click();
     await page.keyboard.press("Escape");
-    assert.match(await answer(page, false), /Рецепт изменён, но не сохранён/);
+    assert.match(await answer(page, false), /Техкарта изменена, но не сохранена/);
     assert.ok(await page.locator(".rcp-sheet").isVisible());
     assert.match(await tiles(page), /Себестоимость порции108 ₽фудкост 60 % — выше 35 %/);
     await page.fill('[name="portions"]', "12,5");
@@ -174,7 +174,7 @@ async function main() {
     await gone(page);
     // ---- убрать рецепт — с вопросом
     await openRow(page, "Латте");
-    assert.equal(await line(page, "Молоко").locator("[data-q]").inputValue(), "180", "открылся свежий рецепт");
+    assert.equal(await line(page, "Молоко").locator("[data-q]").inputValue(), "180", "открылся свежий техкарта");
     await line(page, "Молоко").locator(".rcp-l-del").click();
     await page.click(".rcp-sheet .stk-ok");
     assert.match(await answer(page, true), /больше ничего не спишет/);
@@ -256,7 +256,7 @@ async function main() {
     page = await open(375, 740);
     await page.waitForSelector(".rcp-row[data-rec]");
     await page.locator("#rcp").scrollIntoViewIfNeeded();
-    await noSide(page, "рецепты 375");
+    await noSide(page, "техкарты 375");
     await page.evaluate(() => document.getElementById("rcp").scrollIntoView());
     await shot(page, "r375-list");
     await openRow(page, "Бургер с говядиной");

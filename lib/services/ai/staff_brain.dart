@@ -102,7 +102,7 @@ class StaffBrain {
 
   static final _mixRe = RegExp(r'микс|забить|забивк|какой кальян|кальян[а-яё]* .*(вкус|посоветуй|подбери)|табак');
   static final _infoRe =
-      RegExp(r'что в |что входит|состав|из чего|рецепт|как готов|расскажи|что такое|аллерг|выход|сколько грам|описани');
+      RegExp(r'что в |что входит|состав|из чего|рецепт|техкарт|как готов|расскажи|что такое|аллерг|выход|сколько грам|описани');
   static final _pairRe = RegExp(
       r'что (предложить|подать|посоветовать|допродать) к|с чем (подать|предложить)|к (нему|ней|этому) предложить|допродаж');
   static final _stockRe = RegExp(r'заканчива|на складе|остатк|что мало|стоп.?лист');
@@ -435,7 +435,7 @@ class StaffBrain {
           .closedSessionsInRange(to.subtract(const Duration(days: 30)), to)
           .timeout(const Duration(seconds: 15));
       for (final s in sessions.take(1500)) {
-        if (s.refunded || s.training) continue;
+        if (s.refunded || s.training || s.isCancelled) continue;
         final ids = {
           for (final i in s.orderItems)
             if (i.menuItemId.isNotEmpty && !ServiceCharge.isLine(i)) i.menuItemId

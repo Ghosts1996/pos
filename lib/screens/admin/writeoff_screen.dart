@@ -87,7 +87,7 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
       _stock!.putIfAbsent(item.id, () => item);
       if (item.expandsOnSale) {
         setState(() => _addParts(flattenStock(item.id, found.qty!, _stock!)));
-        return ScanNote('${item.name}: продукты по рецепту');
+        return ScanNote('${item.name}: продукты по техкарте');
       }
       final line = _doc.add(item, found.qty!, code: code);
       if (line == null) return const ScanNote('Эта упаковка уже в списке', ok: false);
@@ -125,7 +125,7 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
       final parts = await _fs.dishParts(dish, n);
       if (!mounted) return;
       if (parts.isEmpty) {
-        showNote(ScanNote('У «${dish.name}» нет рецепта — списывать нечего. Заполните его: Склад → «Рецепты»', ok: false));
+        showNote(ScanNote('У «${dish.name}» нет техкарты — списывать нечего. Заполните его: Склад → «Техкарты»', ok: false));
         return;
       }
       final what = '${dish.name} ${dish.byWeight ? '${numText(n)} кг' : '×${numText(n)}'}';

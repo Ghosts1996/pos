@@ -147,7 +147,7 @@ export function createStockManager(deps) {
   };
 
   // ------------------------------------------------------------- список
-  const priceText = (x) => (byRecipe(x) ? 'по рецепту' : num(x.costPrice) > 0 ? `${fmt(x.costPrice, 2)} ₽/${PRICE_UNIT[x.unit] || 'шт'}` : 'нет цены');
+  const priceText = (x) => (byRecipe(x) ? 'по техкарте' : num(x.costPrice) > 0 ? `${fmt(x.costPrice, 2)} ₽/${PRICE_UNIT[x.unit] || 'шт'}` : 'нет цены');
   const rowHtml = (x) => {
     const u = UNIT[x.unit] || '';
     const minus = num(x.quantity) < -1e-6;
@@ -346,7 +346,7 @@ export function createStockManager(deps) {
       el('.stk-title').innerHTML = `<h2>${esc(it.name || '')}</h2><small>${[it.category ? esc(it.category) : '', it.active === false ? 'выключен' : '', isPrepared(it) || it.prepared ? 'заготовка' : ''].filter(Boolean).join(' · ')}</small>`;
       const minus = num(it.quantity) < -1e-6;
       el('.stk-tiles').innerHTML = `<div class="stk-tile${minus || isLow(it) ? ' bad' : ''}"><span>На складе</span><b>${fmt(it.quantity)} ${UNIT[it.unit] || ''}</b><small>${minus ? 'продали больше, чем пришло' : isLow(it) ? `мало: порог ${fmt(it.minQuantity)} ${UNIT[it.unit]}` : num(it.costPrice) > 0 ? `на ${rub(Math.round(sumOf(it)))}` : ''}</small></div>
-        <div class="stk-tile${noPrice(it) ? ' warn' : ''}"><span>Цена закупки</span><b>${byRecipe(it) ? 'по рецепту' : num(it.costPrice) > 0 ? `${fmt(it.costPrice, 2)} ₽` : 'не указана'}</b><small>${byRecipe(it) ? 'считается из продуктов' : num(it.costPrice) > 0 ? PER[it.unit] : 'себестоимость блюд не посчитать'}</small></div>`;
+        <div class="stk-tile${noPrice(it) ? ' warn' : ''}"><span>Цена закупки</span><b>${byRecipe(it) ? 'по техкарте' : num(it.costPrice) > 0 ? `${fmt(it.costPrice, 2)} ₽` : 'не указана'}</b><small>${byRecipe(it) ? 'считается из продуктов' : num(it.costPrice) > 0 ? PER[it.unit] : 'себестоимость блюд не посчитать'}</small></div>`;
     };
     const ACTS = [['receipt', 'Приход', 'plus'], ['writeoff', 'Списание', 'minus'], ['count', 'Исправить остаток', 'scale'], ['price', 'Исправить цену', 'ruble']];
     const drawActs = () => {
@@ -525,12 +525,12 @@ export function createStockManager(deps) {
       if (st.error) { b.innerHTML = `<p class="small bad">${esc(st.error)}</p><button type="button" class="btn btn-ghost stk-retry">Повторить</button>`; b.querySelector('.stk-retry').onclick = load; return; }
       if (!st.data) { b.innerHTML = '<div class="spinner"></div>'; return; }
       const d = st.data;
-      const uses = [...(d.dishes || []).map((m) => `<button type="button" data-dish="${esc(m.id)}" title="Открыть рецепт">${esc(m.name)}${m.cost === null ? '' : ` <i>${rub(m.cost)}${m.pct === null ? '' : ` · ${fmt(m.pct, 0)} %`}</i>`}</button>`), ...(d.prepared || []).map((m) => `<button type="button" data-prep="${esc(m.id)}" title="Открыть рецепт">${esc(m.name)} <i>заготовка</i></button>`)];
-      b.innerHTML = `${uses.length ? `<h3>Где используется</h3><div class="stk-uses${st.allUses ? ' open' : ''}">${uses.join('')}</div>${uses.length > 6 && !st.allUses ? `<button type="button" class="btn-link stk-uses-all">Показать все ${uses.length}</button>` : ''}<p class="small muted" style="margin:6px 0 0">Рядом — себестоимость порции и её доля в цене. Нажмите, чтобы открыть рецепт.</p>` : ''}
+      const uses = [...(d.dishes || []).map((m) => `<button type="button" data-dish="${esc(m.id)}" title="Открыть техкарту">${esc(m.name)}${m.cost === null ? '' : ` <i>${rub(m.cost)}${m.pct === null ? '' : ` · ${fmt(m.pct, 0)} %`}</i>`}</button>`), ...(d.prepared || []).map((m) => `<button type="button" data-prep="${esc(m.id)}" title="Открыть техкарту">${esc(m.name)} <i>заготовка</i></button>`)];
+      b.innerHTML = `${uses.length ? `<h3>Где используется</h3><div class="stk-uses${st.allUses ? ' open' : ''}">${uses.join('')}</div>${uses.length > 6 && !st.allUses ? `<button type="button" class="btn-link stk-uses-all">Показать все ${uses.length}</button>` : ''}<p class="small muted" style="margin:6px 0 0">Рядом — себестоимость порции и её доля в цене. Нажмите, чтобы открыть техкарту.</p>` : ''}
         <div class="stk-hist-head"><h3>История</h3><div class="stk-chips"><button type="button" data-tab="main" class="${st.tab === 'main' ? 'on' : ''}">Без продаж</button><button type="button" data-tab="all" class="${st.tab === 'all' ? 'on' : ''}">Всё</button></div></div>
         ${d.moves.length ? `<ul class="stk-hist">${d.moves.map(moveHtml).join('')}</ul>` : '<p class="small muted" style="margin:4px 0 0">Движений пока не было.</p>'}
         ${d.more ? '<button type="button" class="btn btn-ghost stk-older">Показать раньше</button>' : ''}
-        ${canEdit ? `<div class="stk-foot"><button type="button" class="btn-link" data-do="edit">Изменить карточку</button><button type="button" class="btn-link" data-do="recipe">${isPrepared(it) ? 'Рецепт заготовки' : 'Готовим сами — добавить рецепт'}</button><button type="button" class="btn-link" data-do="active">${it.active === false ? 'Включить' : 'Выключить'}</button><button type="button" class="btn-link danger" data-do="remove">Удалить</button></div>` : ''}`;
+        ${canEdit ? `<div class="stk-foot"><button type="button" class="btn-link" data-do="edit">Изменить карточку</button><button type="button" class="btn-link" data-do="recipe">${isPrepared(it) ? 'Техкарта заготовки' : 'Готовим сами — добавить техкарту'}</button><button type="button" class="btn-link" data-do="active">${it.active === false ? 'Включить' : 'Выключить'}</button><button type="button" class="btn-link danger" data-do="remove">Удалить</button></div>` : ''}`;
       const on = (c, fn) => b.querySelectorAll(c).forEach((n) => { n.onclick = () => fn(n); });
       on('.stk-uses-all', () => { st.allUses = true; drawBody(); });
       on('[data-tab]', (n) => { if (st.tab === n.dataset.tab) return; st.tab = n.dataset.tab; st.data = { ...st.data, moves: [], more: false }; load(); });

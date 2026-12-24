@@ -167,7 +167,7 @@ function createTobacco(deps) {
     const j = jobs.get(String(body.job || ""));
     if (!j || j.tid !== tid) throw new HttpError(404, "Снимок не найден — сфотографируйте полку ещё раз");
     if (j.status === "running") return { status: "running" };
-    jobs.delete(String(body.job));
+    // Ответ мог не дойти (обрыв связи) — держим его до конца срока задания.
     if (j.status === "failed") return { status: "failed", error: j.error };
     return { status: "done", items: j.items, via: j.via || "ai" };
   }

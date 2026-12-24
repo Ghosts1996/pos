@@ -196,6 +196,31 @@ function renewalReminderLetter({ venueName = "", planName, periodLabel, amount, 
   });
 }
 
+/**
+ * Срок подписки кончается (soon) или уже кончился (ended): касса не должна
+ * останавливаться для владельца внезапно. Это уведомление по договору, не реклама.
+ */
+function subscriptionEndLetter({ stage, venueName = "", planName = "", price = "", endDate, trial = false, chargeFailed = false, graceDays = 14, siteUrl = "https://zalpos.ru/" }) {
+  const what = trial ? "Пробный период" : "Подписка";
+  const tariff = planName ? ` Тариф «${planName}»${price ? ` — ${price}` : ""}.` : "";
+  const head = venueName ? `«${venueName}»: ` : "";
+  const soon = stage === "soon";
+  return renderLetter({
+    subject: soon ? `${what} ZalPOS до ${endDate}` : `${what} ZalPOS закончил${trial ? "ся" : "ась"} — касса остановлена`,
+    title: soon ? `${what} скоро закончится` : "Касса ждёт оплаты",
+    lead: soon
+      ? `${head}${trial ? "пробный период" : "оплаченный срок"} — до ${endDate} (по Москве). Чтобы касса, приложение гостей и бот работали дальше, оплатите подписку до этого времени. Оставшиеся дни не сгорят: новый срок начнётся после них.${tariff}`
+      : `${head}${chargeFailed ? "списать оплату с карты не получилось, " : ""}${trial ? "пробный период закончился" : "оплаченный срок закончился"} ${endDate} (по Москве). Новые чеки касса пока не принимает. Оплатите — и всё заработает сразу, ничего заново настраивать не нужно.${tariff}`,
+    button: "Оплатить подписку",
+    link: `${siteUrl}#/billing`,
+    note: soon
+      ? "Уже оплатили? Тогда ничего делать не нужно: срок в кабинете обновится сам за несколько минут."
+      : `Данные заведения храним ${graceDays} дней после окончания срока. Нужна помощь с оплатой или счёт для организации — напишите в поддержку в кабинете.`,
+    siteUrl,
+    hideRawLink: true,
+  });
+}
+
 /** Таблица «название — значение» для писем (всё экранируется). */
 function detailRows(rows, { strongLast = false } = {}) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px;border-top:1px solid ${C.border};">`
@@ -409,4 +434,4 @@ function createMailer(env = process.env) {
 
 module.exports = {
   authEmailLetter, passwordLetter, partnerInviteLetter, courierCodeLetter, courierWelcomeLetter, partnerWelcomeLetter, superAdminGrantedLetter, superAdminRevokedLetter,
-  partnerTelegramLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, paymentReceiptLetter, brandAuthLink, createMailer, AUTH_EMAIL_TYPES: Object.keys(LETTERS) };
+  partnerTelegramLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, subscriptionEndLetter, paymentReceiptLetter, brandAuthLink, createMailer, AUTH_EMAIL_TYPES: Object.keys(LETTERS) };

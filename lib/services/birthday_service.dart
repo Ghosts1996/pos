@@ -1,8 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'app_scope.dart';
-import 'push_service.dart';
-import '../utils/table_label.dart';
-import '../data/app_db.dart';
 
 /// Дни рождения гостей.
 ///
@@ -13,105 +10,42 @@ class BirthdayService {
   BirthdayService._();
   static final BirthdayService instance = BirthdayService._();
 
-  final _db = AppDb.instance;
 
-  /// Подарок имениннику — бонусы на счёт.
-  static const double giftBonus = 500;
+  /// Подарок имениннику — бонусы на счёт. Сумму и сам подарок включает
+  /// заведение (settings/loyalty.birthdayBonus); 0 — подарка нет.
+  static double giftBonus = 0;
+  static const double maxBonus = 10000;
+
+  /// Сколько дней действует подарок; 0 — не сгорает. Сжигает сервер
+  /// (saas-gateway/bonus-expiry.js) по полю birthdayGift гостя.
+  static int giftDays = 0;
+
+  static void apply(Map<String, dynamic>? loyalty) {
+    final v = loyalty?['birthdayBonus'];
+    giftBonus = v is num && v.isFinite ? v.toDouble().clamp(0, maxBonus).roundToDouble() : 0;
+    final d = loyalty?['birthdayDays'];
+    giftDays = d is num && d.isFinite ? d.toInt().clamp(0, 365) : 0;
+  }
+
+  /// Есть ли в месяце такой день (29 февраля — есть).
+  static bool valid(int day, int month) =>
+      month >= 1 && month <= 12 && day >= 1 && day <= DateTime(2000, month + 1, 0).day;
+
+  static const months = [
+    'январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь' //
+  ];
   static const int daysBefore = 3;
 
   // loyaltyCol, а не col — профиль гостя в сети заведений общий на все точки
   // (chains/{chainId}/clients), а не свой на каждой; собственный
   // (tenant-scoped) документ гостя сети не существует вовсе.
-  Future<void> setBirthday(String uid, DateTime date) => AppScope.loyaltyCol('clients').doc(uid).set({
-        // Храним день и месяц отдельно: так поиск именинников — обычный
-        // запрос по двум полям, без возни с годами.
-        'birthdayDay': date.day,
-        'birthdayMonth': date.month,
-      }, SetOptions(merge: true));
+  //
+  // День и месяц храним отдельно: поиск именинников — обычный запрос по двум
+  // полям, а год рождения заведению не нужен.
+  Future<void> setBirthday(String uid, int day, int month) =>
+      AppScope.loyaltyCol('clients').doc(uid).update({'birthdayDay': day, 'birthdayMonth': month});
 
-  /// Именинники на ближайшие дни. Вызывается планировщиком на POS раз в сутки.
-  Future<List<({String uid, String name, String token})>> upcoming() async {
-    final target = DateTime.now().add(const Duration(days: daysBefore));
-    final snap = await AppScope.loyaltyCol('clients')
-        .where('birthdayMonth', isEqualTo: target.month)
-        .where('birthdayDay', isEqualTo: target.day)
-        .get();
-
-    final year = DateTime.now().year;
-    return snap.docs
-        .where((d) => (d.data()['birthdayGreetedYear'] as num?)?.toInt() != year)
-        .map((d) => (
-              uid: d.id,
-              name: (d.data()['name'] as String?) ?? 'Гость',
-              token: (d.data()['pushToken'] as String?) ?? '',
-            ))
-        .toList();
-  }
-
-  /// Поздравить и начислить подарок. Помечает год, чтобы не поздравить дважды
-  /// — в транзакции: у сети заведений список именинников общий на все точки
-  /// (loyaltyCol), а у каждой точки свой независимый суточный планшет-
-  /// планировщик, так что без транзакции два планшета разных точек одной
-  /// сети, сработав почти одновременно, оба прошли бы проверку в [upcoming]
-  /// до того, как второй увидит отметку первого, и начислили бы подарок дважды.
-  ///
-  /// false — гостя уже поздравили в этом году (другой планшет сети успел).
-  Future<bool> greet({
-    required String uid,
-    required String name,
-    required String token,
-  }) async {
-    final year = DateTime.now().year;
-    final clientRef = AppScope.loyaltyCol('clients').doc(uid);
-
-    final alreadyGreeted = await _db.runTransaction((tx) async {
-      final snap = await tx.get(clientRef);
-      if ((snap.data()?['birthdayGreetedYear'] as num?)?.toInt() == year) return true;
-      tx.set(clientRef, {
-        'bonusBalance': FieldValue.increment(giftBonus),
-        'birthdayGreetedYear': year,
-      }, SetOptions(merge: true));
-      return false;
-    });
-    if (alreadyGreeted) return false;
-
-    await AppScope.loyaltyCol('bonusOperations').add({
-      'clientUid': uid,
-      'type': 'accrual',
-      'amount': giftBonus,
-      'reason': 'birthday',
-      'createdAt': Timestamp.fromDate(DateTime.now()),
-    });
-
-    if (token.isNotEmpty) {
-      await PushService.instance.enqueue(
-        token: token,
-        clientUid: uid,
-        title: 'С наступающим днём рождения!',
-        body: '${giftBonus.toStringAsFixed(0)} бонусов уже на счету — ждём вас отметить.',
-      );
-    }
-    return true;
-  }
-
-  /// Обработать всех именинников разом — одна строка в планировщике.
-  /// Возвращает количество поздравленных.
-  Future<int> runDailyGreetings() async {
-    final greeted = <String>[];
-    for (final g in await upcoming()) {
-      if (await greet(uid: g.uid, name: g.name, token: g.token)) greeted.add(g.name);
-    }
-    if (greeted.isNotEmpty) {
-      await AppScope.col('staffNotes').add({
-        'title': 'Именинники',
-        'text': 'Через $daysBefore ${pluralRu(daysBefore, 'день', 'дня', 'дней')} отмечают: ${greeted.join(', ')}. '
-            'Подарочные бонусы начислены.',
-        'priority': 'info',
-        'source': 'birthday',
-        'read': false,
-        'createdAt': Timestamp.fromDate(DateTime.now()),
-      });
-    }
-    return greeted.length;
-  }
+  Future<void> clearBirthday(String uid) => AppScope.loyaltyCol('clients')
+      .doc(uid)
+      .update({'birthdayDay': FieldValue.delete(), 'birthdayMonth': FieldValue.delete()});
 }

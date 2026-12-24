@@ -155,7 +155,8 @@ void main() {
     ];
     await open;
     await ref.set({'status': 'закрыт'});
-    await until(() => File('${tmp.path}/cache.log').readAsStringSync().contains('закрыт'));
+    final log = File('${tmp.path}/cache.log');
+    await until(() => log.existsSync() && log.readAsStringSync().contains('закрыт'));
 
     final off = Directory('${tmp.path}/off')..createSync();
     File('${tmp.path}/cache.log').copySync('${off.path}/cache.log');

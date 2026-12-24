@@ -260,6 +260,7 @@ class _AuditTabState extends State<_AuditTab> {
     'order_item_removed': 'Удалена позиция',
     'order_item_voided': 'Отменена позиция',
     'closed_without_payment': 'Закрыт без оплаты',
+    'fiscal_by_hand': 'Кассовый чек пробит вручную',
     'discount_applied': 'Применена скидка',
     'refund': 'Возврат',
     'timer_changed': 'Изменён таймер',
@@ -282,7 +283,7 @@ class _AuditTabState extends State<_AuditTab> {
     'stock_price_changed': 'Исправлена цена закупки',
     'stock_move_cancelled': 'Отменено движение склада',
     'stock_item_deleted': 'Удалён продукт склада',
-    'recipe_changed': 'Изменён рецепт',
+    'recipe_changed': 'Изменена техкарта',
   };
 
   static String _title(Object? action) {
@@ -336,7 +337,7 @@ class _AuditTabState extends State<_AuditTab> {
         final n = (details['lines'] as num?)?.toInt() ?? 0;
         final was = (details['was'] as num?)?.toInt() ?? 0;
         String products(int v) => '$v ${pluralRu(v, 'продукт', 'продукта', 'продуктов')}';
-        return '\n${details['item'] ?? ''}: ${n == 0 ? 'рецепт убран' : was == 0 ? 'новый, ${products(n)}' : was == n ? products(n) : 'было $was, стало ${products(n)}'}';
+        return '\n${details['item'] ?? ''}: ${n == 0 ? 'техкарта убрана' : was == 0 ? 'новая, ${products(n)}' : was == n ? products(n) : 'было $was, стало ${products(n)}'}';
       case 'pay_terms_changed':
         return '\n${who.isEmpty ? '' : '$who: '}${details['change'] ?? ''}';
       default:

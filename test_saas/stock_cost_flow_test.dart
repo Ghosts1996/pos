@@ -324,7 +324,7 @@ void main() {
             builder: (c) => Scaffold(
               body: Center(
                 child: FilledButton(
-                  onPressed: () => openRecipeEditor(c, title: 'Рецепт: Капучино', price: 250, lines: [
+                  onPressed: () => openRecipeEditor(c, title: 'Капучино', price: 250, lines: [
                     MenuItemComponent(inventoryItemId: milk, weight: 150, weightUnit: InventoryUnit.ml),
                     MenuItemComponent(inventoryItemId: salt, weight: 2, weightUnit: InventoryUnit.g),
                   ]),
@@ -343,6 +343,8 @@ void main() {
       await shot(t, 'recipe-${size.width.toInt()}');
       final chip = find.widgetWithText(ActionChip, 'Соль морская крупного помола');
       await t.scrollUntilVisible(chip, 120, scrollable: find.byType(Scrollable).first);
+      await t.ensureVisible(chip);
+      await settle(t);
       await t.tap(chip);
       await settle(t, 8);
       expect(t.takeException(), isNull);
@@ -350,7 +352,8 @@ void main() {
       await t.tap(find.byKey(const Key('cost-price-save')));
       await until(t, () async => (await item(salt)).costPrice == 40, 'цена соли');
       await settle(t, 10);
-      expect(find.textContaining('Себестоимость порции: '), findsOneWidget, reason: 'посчиталась сразу');
+      expect(find.text('Себестоимость'), findsOneWidget, reason: 'посчиталась сразу');
+      expect(find.text('Прибыль'), findsOneWidget);
       expect(t.takeException(), isNull);
       await close(t);
     });

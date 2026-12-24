@@ -40,7 +40,7 @@ const net = require("net");
 const zlib = require("zlib");
 const { createLegalPapers } = require("./legal-papers");
 const {
-  authEmailLetter, passwordLetter, superAdminGrantedLetter, superAdminRevokedLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, paymentReceiptLetter, brandAuthLink,
+  authEmailLetter, passwordLetter, superAdminGrantedLetter, superAdminRevokedLetter, passwordChangedLetter, passwordAttackLetter, renewalReminderLetter, subscriptionEndLetter, paymentReceiptLetter, brandAuthLink,
   createMailer, AUTH_EMAIL_TYPES,
 } = require("./auth-email");
 const { createGuestPay, onlinePaySettings, credsPrint, sellerReady } = require("./guest-pay");
@@ -96,6 +96,7 @@ const { INVOICE_AI_PROMPT, invoiceFromAi } = require("./invoice-ai");
 const invoiceOcr = require("./invoice-ocr");
 const menuOcr = require("./menu-ocr");
 const { createAggregators } = require("./aggregators");
+const { createGuestBonuses } = require("./guest-bonuses");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
 const { createShield } = require("./shield");
@@ -1917,6 +1918,7 @@ async function applyChainLocationPaymentNow({ eventId, provider, chainId, amount
     action: tenantId ? "chainLocationPaid" : "chainLocationPaymentUnapplied",
     metadata: { chainId, eventId, amount, ...(test ? { test: true } : {}) },
   });
+  if (!tenantId) billingAlarm(`Оплата новой точки сети ${amount} ₽ (${eventId}) пришла, а точка не создалась. Создайте её или верните деньги.`);
 }
 
 // ------------------------------------------------- setBillingEventTest
@@ -2928,13 +2930,24 @@ async function handleRobokassaResult(req, res) {
     // Подпись наша, а счёта нет — записываем и отвечаем OK, чтобы Робокасса
     // не повторяла уведомление, которое всё равно нечем применить.
     await writeAuditLog({ tenantId: null, actorId: null, action: "billingUnknownInvoice", metadata: { invId, outSum } });
+    billingAlarm(`Пришла оплата ${outSum} ₽ по счёту ${invId}, которого нет в системе. Проверьте платёж в кабинете Робокассы.`);
     return sendPlain(res, 200, `OK${invId}`);
   }
   if (Math.abs(Number(outSum) - Number(inv.amount)) > 0.009) {
     await writeAuditLog({ tenantId: inv.tenantId, actorId: null, action: "billingAmountMismatch", metadata: { invId, outSum, expected: inv.amount } });
+    billingAlarm(`Счёт ${invId}: пришло ${outSum} ₽ вместо ${inv.amount} ₽ — срок не продлён.`);
     return sendPlain(res, 200, `OK${invId}`);
   }
 
+  await settleRobokassaInvoice(invId, inv, p);
+  sendPlain(res, 200, `OK${invId}`);
+}
+
+/** Деньги по счёту пришли: продлить срок, отметить счёт, начислить дилеру.
+ *  Зовут уведомление Робокассы и проверка потерянных оплат (billing-watch.js). */
+async function settleRobokassaInvoice(invId, inv, p = {}) {
+  const c = robokassaConfig();
+  const invRef = db().collection("billingInvoices").doc(String(invId));
   if (inv.purpose === "chainLocation") {
     await applyChainLocationPayment({
       eventId: `robokassa_${invId}`, provider: "robokassa", chainId: inv.chainId,
@@ -2949,7 +2962,7 @@ async function handleRobokassaResult(req, res) {
       invId, chainId: inv.chainId, amount: Number(inv.amount) || 0, fee: Number(p.Fee), purpose: "chainLocation",
       test: inv.test === true || String(p.IsTest || "") === "1", planId: inv.planId,
     });
-    return sendPlain(res, 200, `OK${invId}`);
+    return;
   }
 
   // Первая оплата с Recurring=true — «родитель» будущих автосписаний.
@@ -2979,7 +2992,6 @@ async function handleRobokassaResult(req, res) {
     invId, tenantId: inv.tenantId, chainId: inv.chainId, amount: Number(inv.amount) || 0, fee: Number(p.Fee),
     purpose: inv.purpose || "subscription", test: inv.test === true || String(p.IsTest || "") === "1", planId: inv.planId,
   });
-  sendPlain(res, 200, `OK${invId}`);
 }
 
 /** Success/Fail URL — вернуть владельца в личный кабинет. Подписку здесь
@@ -3105,6 +3117,7 @@ async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId
     // или вернуть).
     await writeAuditLog({ tenantId, actorId: null, action: "subscriptionPaidForChainPoint", metadata: { paymentId, planId, amount, chainId: target.chainId } });
     console.error(`saas-gateway: оплата ${paymentId} за точку сети ${tenantId} — нужна ручная обработка`);
+    billingAlarm(`Оплата ${amount} ₽ (${paymentId}) пришла за заведение, которое уже в сети. Зачтите её сети или верните.`);
     await eventRef.update({ applied: true, needsManualReview: true });
     return;
   }
@@ -3231,15 +3244,26 @@ async function sendPaymentReceipt({ billingId, isChain, planId, billingPeriod, a
 
 /** Подписку и заведение (или сеть) — в past_due. pastDueSince ставим
  *  только один раз, иначе повторный вызов отодвигал бы удаление данных. */
-async function markPastDue(id, subRef, isChain = false) {
-  const sub = (await subRef.get()).data();
-  const update = { status: "past_due" };
-  if (!sub?.pastDueSince) update.pastDueSince = admin.firestore.FieldValue.serverTimestamp();
-  await subRef.set(update, { merge: true });
+async function markPastDue(id, subRef, isChain = false, now = 0) {
+  // Пока шла проверка, могла прийти оплата: срок смотрим заново, вместе с
+  // записью, — иначе касса закрылась бы у того, кто только что заплатил.
+  const closed = await db().runTransaction(async (tx) => {
+    const sub = (await tx.get(subRef)).data();
+    if (now) {
+      const end = (sub?.status === "trial" ? sub.trialEndsAt : sub?.status === "active" ? sub.currentPeriodEnd : null)?.toMillis?.() ?? 0;
+      if (!end || end > now) return false;
+    }
+    const update = { status: "past_due" };
+    if (!sub?.pastDueSince) update.pastDueSince = admin.firestore.FieldValue.serverTimestamp();
+    tx.set(subRef, update, { merge: true });
+    return true;
+  });
+  if (!closed) return false;
   await db().collection(isChain ? "chains" : "tenants").doc(id).set({
     status: "past_due",
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
+  return true;
 }
 
 /** Удаляет данные заведения после льготного периода. Сам документ
@@ -3458,7 +3482,7 @@ async function runExpireSubscriptions(now = Date.now()) {
     .get();
   for (const subDoc of expiredTrials.docs) {
     const isChain = !!subDoc.data().chainId;
-    await markPastDue(subDoc.id, subDoc.ref, isChain);
+    if (!await markPastDue(subDoc.id, subDoc.ref, isChain, now)) continue;
     n++;
     await writeAuditLog({
       tenantId: isChain ? null : subDoc.id, actorId: null, action: "trialExpired",
@@ -3480,7 +3504,7 @@ async function runExpireSubscriptions(now = Date.now()) {
     const endMs = sub.currentPeriodEnd?.toMillis?.() ?? 0;
     const autoRenew = sub.provider === "robokassa" && !!sub.robokassaParentInvId && !sub.cancelAtPeriodEnd;
     if (autoRenew && lastAttemptMs < endMs - 86400000 && now - endMs < 24 * 3600000) continue;
-    await markPastDue(subDoc.id, subDoc.ref, !!sub.chainId);
+    if (!await markPastDue(subDoc.id, subDoc.ref, !!sub.chainId, now)) continue;
     n++;
   }
   return n;
@@ -3590,12 +3614,39 @@ function scheduleDailyJob(name, intervalMs, run, firstDelayMs = 5 * 60 * 1000) {
   setInterval(tick, 60 * 60 * 1000);
 }
 
+/** Оплата, с которой система не справилась сама, — сразу администраторам. */
+function billingAlarm(text) {
+  try { supportBot.notifyAdmins(`❗ <b>Оплата требует внимания</b>\n${String(text).replace(/[&<>]/g, "")}`); } catch (_) { /* бот ещё не запущен */ }
+}
+
+let billingWatchOne;
+function billingWatch() {
+  billingWatchOne ||= require("./billing-watch").createBillingWatch({
+    db, admin, config: robokassaConfig, settle: settleRobokassaInvoice, quote: renewalQuote, ownerEmail: billingOwnerEmail,
+    letter: subscriptionEndLetter, graceDays: GRACE_PERIOD_DAYS, siteUrl: CONSOLE_URL,
+    sendMail: async (to, lt) => {
+      if (authMailer === undefined) authMailer = createMailer();
+      if (!authMailer) throw new Error("почта сервера не настроена");
+      await authMailer.send({ to, ...lt });
+    },
+    ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
+    notifyAdmins: (html) => { try { supportBot.notifyAdmins(html); } catch (_) { /* бот ещё не запущен */ } },
+  });
+  return billingWatchOne;
+}
+
 /** Каждые 10 минут — истёкшие сроки в past_due (касса закрывается сразу). */
 const EXPIRY_CHECK_MS = 10 * 60 * 1000;
 function scheduleSubscriptionExpiry() {
   const tick = () => runExpireSubscriptions().then((n) => {
     if (n) console.log(`saas-gateway: срок вышел, касса закрыта у подписок: ${n}`);
-  }).catch((e) => console.error("saas-gateway: проверка сроков подписок:", e.message || e));
+  }).catch((e) => console.error("saas-gateway: проверка сроков подписок:", e.message || e))
+    .then(() => billingWatch().notices())
+    .catch((e) => console.error("saas-gateway: письма о сроке подписки:", e.message || e));
+  // Оплаты, о которых Робокасса не сообщила: спрашиваем сами.
+  const lost = () => billingWatch().reconcile().catch((e) => console.error("saas-gateway: проверка оплат:", e.message || e));
+  setTimeout(lost, 45 * 1000).unref();
+  setInterval(lost, 3 * 60 * 1000).unref();
   setTimeout(tick, 60 * 1000).unref();
   setInterval(tick, EXPIRY_CHECK_MS).unref();
 }
@@ -6742,7 +6793,7 @@ async function exportDocTree(ref, docs, limit) {
 // самостоятельным оператором этих данных. Полную копию выгружает только
 // супер-админ (для восстановления).
 const OWNER_EXPORT_STRIP = {
-  clients: ["name", "phone", "birthdayDay", "birthdayMonth", "pushToken"],
+  clients: ["name", "phone", "birthdayDay", "birthdayMonth", "birthdayGift", "birthdayGreetedYear", "birthdayWishedYear", "pushToken"],
   reservations: ["guestName", "phone"],
   waitlist: ["guestName", "phone"],
   sessions: ["customerName", "customerPhone", "deliveryAddress", "deliveryComment", "guestContact", "deliveryGeo"],
@@ -9857,7 +9908,7 @@ async function handleInvoiceImportAi(req, res, { complete = venueAiComplete, ven
     const j = invoiceJobs.get(String(body.job || ""));
     if (!j || j.tenantId !== tenantId) throw new HttpError(404, "Задание не найдено — отправьте снимок ещё раз");
     if (j.status === "running") return sendJson(res, 200, { status: "running" });
-    invoiceJobs.delete(String(body.job));
+    // Ответ мог не дойти (обрыв связи) — держим его до конца срока задания.
     return sendJson(res, 200, j.status === "done" ? { status: "done", doc: j.doc } : { status: "failed", error: j.error });
   }
   if (action === "start") {
@@ -12067,6 +12118,9 @@ if (require.main === module) {
 
 // Схема зала по фото: ИИ заведения → столы, стены, подписи кассы (hall-import.js).
 // Лимит снимков — общий с распознаванием меню.
+// Распознавание снимков в кабинете — «долгим ответом» (bg-answer.js): nginx
+// ждёт минуту, ИИ читает дольше.
+const bgAnswer = require("./bg-answer").createBgAnswer({ verifyAuth, parseJsonBody, sendJson, HttpError });
 const hallImport = createHallImport({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole,
   aiVendor: (tid) => venueAiVendor(tid), aiComplete: (v, o) => venueAiComplete(v, o), extractJson, limiter: menuAiLimiter,
@@ -12202,6 +12256,9 @@ const board = createBoard({ isOperational: (tid) => venueOperational("t", String
 
 // Гости: сегменты, согласие на рекламные сообщения, «Вернуть гостя»
 // (guest-marketing.js). Рассылка — раз в час проверка, раз в день по поясу заведения.
+// Подарки именинникам и срок бонусов (guest-bonuses.js).
+const guestBonuses = createGuestBonuses({ db, admin, isOperational: (tid) => venueOperational("t", String(tid || "")) });
+
 const guestMarketing = createGuestMarketing({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, requireChainRole, writeAuditLog, clientIp,
 });
@@ -12609,13 +12666,13 @@ const ROUTES = {
   "/foodcost": (req, res) => foodcost.handle(req, res),
   "/stock": (req, res) => stockApi.handle(req, res),
   "/productHint": (req, res) => products.handle(req, res),
-  "/hallImport": (req, res) => hallImport.handle(req, res),
+  "/hallImport": bgAnswer.wrap((req, res) => hallImport.handle(req, res)),
   "/tobaccoShelf": (req, res) => tobacco.handle(req, res),
   "/barShelf": (req, res) => barShelf.handle(req, res),
   "/aiReport": (req, res) => aiReports.handle(req, res),
-  "/mercury": (req, res) => mercury.handle(req, res),
-  "/edo": (req, res) => edo.handle(req, res),
-  "/onec": (req, res) => onec.handle(req, res),
+  "/mercury": bgAnswer.wrap((req, res) => mercury.handle(req, res)),
+  "/edo": bgAnswer.wrap((req, res) => edo.handle(req, res)),
+  "/onec": bgAnswer.wrap((req, res) => onec.handle(req, res)),
   "/accountingMail": (req, res) => accountingMail.handle(req, res),
   "/finance": (req, res) => finance.handle(req, res),
   "/taxes": (req, res) => taxes.handle(req, res),
@@ -12704,8 +12761,8 @@ const ROUTES = {
   "/guestLoginCode": handleGuestLoginCode,
   "/aiProxy": handleAiProxy,
   "/guestMenuTranslate": handleGuestMenuTranslate,
-  "/menuImportAi": (req, res) => handleMenuImportAi(req, res),
-  "/invoiceImportAi": (req, res) => handleInvoiceImportAi(req, res),
+  "/menuImportAi": bgAnswer.wrap((req, res) => handleMenuImportAi(req, res)),
+  "/invoiceImportAi": bgAnswer.wrap((req, res) => handleInvoiceImportAi(req, res)),
   "/aiKeyProbe": handleAiKeyProbe,
   "/grantSuperAdmin": handleGrantSuperAdmin,
   "/revokeSuperAdmin": handleRevokeSuperAdmin,
@@ -12955,6 +13012,8 @@ scheduleDailyJob("authSweep", 24 * 3600 * 1000, sweepAuth, 45 * 60 * 1000);
 scheduleDailyJob("deliveryPiiRetention", 24 * 3600 * 1000, runDeliveryPiiRetention, 40 * 60 * 1000);
 // Каждый час: у кого из заведений сейчас день — тем «Вернуть гостя».
 scheduleDailyJob("venueData", 60 * 60 * 1000, () => venueData.runAll(), 4 * 60 * 1000);
+scheduleDailyJob("bonusExpiry", 6 * 60 * 60 * 1000, () => guestBonuses.runExpiry(), 14 * 60 * 1000);
+scheduleDailyJob("birthdayGifts", 60 * 60 * 1000, () => guestBonuses.runBirthdays(), 13 * 60 * 1000);
 scheduleDailyJob("guestWinback", 60 * 60 * 1000, () => guestMarketing.runAll(), 12 * 60 * 1000);
 // Каждый час: подорожавшие блюда и вечерняя заявка на закупку (по настройке).
 scheduleDailyJob("foodcostWatch", 60 * 60 * 1000, () => foodcost.runAll(), 17 * 60 * 1000);
@@ -13075,4 +13134,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, venueData, runEnforceGracePeriod, recoverLostBuilds });
+Object.assign(module.exports, { encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, venueData, runEnforceGracePeriod, recoverLostBuilds });

@@ -317,7 +317,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
     final priceStr = rub(item.price);
     if (item.isComposite) {
       final n = item.components.length;
-      return '$priceStr · рецепт: $n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')} 📦';
+      return '$priceStr · техкарта: $n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')} 📦';
     }
     if (item.weight > 0) {
       return '$priceStr · ${item.weightUnit.formatWithLabel(item.weight)}'

@@ -1721,6 +1721,12 @@ describe("Аудит безопасности: гость не накрутит 
     await assertSucceeds(updateDoc(ref, { lastVisitAt: days(0.1) }), "часы телефона чуть сбиты — можно");
     await assertFails(updateDoc(ref, { lastVisitAt: days(40) }));
     await assertFails(updateDoc(ref, { lastVisitAt: "давно" }));
+    await assertFails(updateDoc(ref, { birthdayDay: 32, birthdayMonth: 1 }), "такого дня нет");
+    await assertFails(updateDoc(ref, { birthdayDay: 5 }), "день без месяца");
+    await assertSucceeds(updateDoc(ref, { birthdayDay: 5, birthdayMonth: 3 }));
+    await assertFails(updateDoc(ref, { birthdayDay: 9, birthdayMonth: 9 }), "второй раз — только персонал");
+    await assertFails(updateDoc(ref, { bonusBurnAt: days(-900) }), "срок бонусов ставит сервер");
+    await assertFails(updateDoc(ref, { birthdayGift: { amount: 1 } }));
     await assertSucceeds(updateDoc(ref, { name: "Y" }), "другие поля — как раньше");
   });
 

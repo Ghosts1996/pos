@@ -154,6 +154,31 @@ test("гость дозаказал: прежняя ссылка гаснет, �
   assert.equal(store.get("tenants/t1/sessions/s1").guestPaidTotal, 500);
 });
 
+test("«Оплатить» нажали дважды — одна ссылка; счёт объединили, пока гость платил, — деньги в общем счёте", async () => {
+  let k = 0;
+  const { pay, store } = makePay(async (url) => {
+    await new Promise((r) => setTimeout(r, 5));
+    return { status: 200, text: JSON.stringify(/register\.do/.test(url) ? { orderId: `o-${++k}`, formUrl: `https://pay.example/o-${k}` } : { orderStatus: 0 }) };
+  });
+  const integ = { onlinePayProvider: "sber", onlinePayLogin: "shop-api", onlinePayPassword: "pw" };
+  store.set("tenants/t1/settings/integrations", { ...integ, onlinePayVerified: gp.credsPrint(gp.onlinePaySettings(integ)) });
+  store.set("tenants/t1/meta/venueProfile", { guestSbpPay: true, sellerName: "ООО «Тест»", sellerInn: "7707083893", sellerOgrn: "1027700132195", sellerAddress: "Москва, Тверская 1" });
+  store.set("tenants/t1/sessionClaims/s1", { uid: "guest1" });
+  store.set("tenants/t1/sessions/s1", { status: "active", tableName: "Стол 1", orderItems: [{ name: "Чай", price: 100, qty: 3 }] });
+  store.set("tenants/t1/sessions/s2", { status: "active", tableName: "Стол 2", orderItems: [], guestPaidTotal: 50 });
+  const start = async () => { const res = {}; await pay.handleStart({ body: { tenantId: "t1", sessionId: "s1" } }, res); return res.body; };
+  const [a, b] = await Promise.all([start(), start()]);
+  assert.equal(a.paymentId, b.paymentId);
+  assert.equal(k, 1, "в банке один платёж");
+  store.set("tenants/t1/sessions/s1", { ...store.get("tenants/t1/sessions/s1"), status: "cancelled", mergedInto: "s2", orderItems: [] });
+  await pay.markPaid("t1", a.paymentId);
+  assert.equal(store.get("tenants/t1/sessions/s2").guestPaidTotal, 350);
+  assert.equal(store.get("tenants/t1/sessions/s1").guestPaidTotal, undefined);
+  const note = [...store.entries()].find(([x]) => x.startsWith("tenants/t1/waiterCalls/"))[1];
+  assert.deepEqual([note.sessionId, note.tableName], ["s2", "Стол 2"]);
+  assert.ok(!/уже был закрыт/.test(note.comment), note.comment);
+});
+
 test("Сбер и Альфа: register.do в копейках, боевой и тестовый контуры", async () => {
   for (const [provider, test, host] of [
     ["sber", false, "securepayments.sberbank.ru"], ["sber", true, "3dsec.sberbank.ru"],

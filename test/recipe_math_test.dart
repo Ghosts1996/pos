@@ -89,7 +89,7 @@ void main() {
     ];
     final p = recipeProblems(bad, stock);
     expect(p.length, 2);
-    expect(p.first, contains('в рецепте г, на складе шт'));
+    expect(p.first, contains('в техкарте г, на складе шт'));
     expect(missingCosts([MenuItemComponent(inventoryItemId: 'broth', weight: 1)], stock), ['Бульон']);
     expect(InventoryUnit.g.compatibleWith(InventoryUnit.kg), isTrue);
     expect(InventoryUnit.ml.compatibleWith(InventoryUnit.g), isFalse);

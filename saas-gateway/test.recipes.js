@@ -139,7 +139,7 @@ const line = (itemId, qty, unit, loss) => ({ itemId, qty, unit, ...(loss === und
     await no(400, /выберите единицу/, d([line("tomato", 1, "constructor")]));
     await no(400, /целое число от 1 до 10 000/, d([line("egg", 1, "pcs")], { portions: 1.5 }));
     await no(400, /до 100 продуктов/, d(Array.from({ length: 101 }, () => line("egg", 1, "pcs"))));
-    await no(400, /строки рецепта/, d("x"));
+    await no(400, /строки техкарты/, d("x"));
     await no(400, /не указан/, d([{ itemId: "../../x", qty: 1 }]));
     await no(409, /удалили со склада/, d([line("ghost", 1, "g")]));
     await no(404, /Блюдо не найдено/, { action: "recipe", kind: "dish", id: "nope", lines: [] });
@@ -150,7 +150,7 @@ const line = (itemId, qty, unit, loss) => ({ itemId, qty, unit, ...(loss === und
 
   await test("заготовка: круг, свой рецепт внутри себя, выход, «под заказ» с остатком", async () => {
     const p = (body) => ({ action: "recipe", kind: "prepared", ...body });
-    await no(400, /не может входить в свой рецепт/, p({ id: "sauce", output: 2, lines: [line("sauce", 1, "kg")] }));
+    await no(400, /не может входить в свою техкарту/, p({ id: "sauce", output: 2, lines: [line("sauce", 1, "kg")] }));
     await no(400, /«Основа пиццы» сама готовится из «Соус томатный»/, p({ id: "sauce", output: 2, lines: [line("base", 1, "kg")] }));
     await no(400, /Сколько получается/, p({ id: "sauce", output: 0, lines: [line("tomato", 1, "kg")] }));
     await no(409, /ещё 1 кг/, p({ id: "sauce", output: 2, madeToOrder: true, lines: [line("tomato", 1, "kg")] }));
@@ -191,7 +191,7 @@ const line = (itemId, qty, unit, loss) => ({ itemId, qty, unit, ...(loss === und
     assert.equal((await item("sauce")).quantity, 3);
     await ok({ action: "produce", itemId: "sauce", qty: 10, force: true });
     assert.equal((await item("tomato")).quantity, -8);
-    await no(409, /нет рецепта/, { action: "produce", itemId: "tomato", qty: 1 });
+    await no(409, /нет техкарты/, { action: "produce", itemId: "tomato", qty: 1 });
     await no(400, /больше нуля/, { action: "produce", itemId: "sauce", qty: "-1" });
     await no(404, /не найдена/, { action: "produce", itemId: "ghost", qty: 1 });
   });

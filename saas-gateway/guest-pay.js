@@ -648,8 +648,14 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         };
         return;
       }
-      const sesRef = t.collection("sessions").doc(p.sessionId);
-      const ses = (await tx.get(sesRef)).data();
+      let sesRef = t.collection("sessions").doc(p.sessionId);
+      let ses = (await tx.get(sesRef)).data();
+      // Пока гость платил, его счёт объединили с другим: деньги — туда, где
+      // теперь его позиции, а не в пустой закрытый счёт.
+      for (let i = 0; i < 3 && ses && ses.status === "cancelled" && ses.mergedInto; i++) {
+        sesRef = t.collection("sessions").doc(String(ses.mergedInto));
+        ses = (await tx.get(sesRef)).data();
+      }
       const now = admin.firestore.Timestamp.now();
       tx.update(payRef, { status: "paid", paidAt: now, sessionWasOpen: ses?.status === "active" });
       if (ses) {
@@ -666,9 +672,9 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       // Оплата по QR у двери (приложение курьера): чек — сейчас, гость его ждёт.
       const byCourier = p.courierNo ? `Оплачено по QR у курьера №${p.courierNo} (${bank}): ${p.amount} ₽ — пробейте чек сейчас, гостю уйдёт электронный чек` : "";
       notice = {
-        tableId: p.tableId || "",
-        tableName: p.tableName || "",
-        sessionId: p.sessionId,
+        tableId: (ses && ses.tableId) || p.tableId || "",
+        tableName: (ses && ses.tableName) || p.tableName || "",
+        sessionId: ses ? sesRef.id : p.sessionId,
         clientUid: p.clientUid || "",
         guestName: "",
         type: "paid",
@@ -729,11 +735,26 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
 
   // ------------------------------------------------------------ гость
 
+  // Ссылки на один счёт заводим по очереди: два нажатия подряд (или гость и
+  // курьер разом) иначе получили бы две ссылки на одну и ту же сумму.
+  const turns = new Map();
+  function inTurn(key, fn) {
+    const run = (turns.get(key) || Promise.resolve()).catch(() => {}).then(fn);
+    turns.set(key, run);
+    const free = () => { if (turns.get(key) === run) turns.delete(key); };
+    run.then(free, free);
+    return run;
+  }
+
   async function handleStart(req, res) {
     const decoded = await verifyAuth(req);
     const { tenantId, sessionId } = await parseJsonBody(req);
     checkTenantId(tenantId);
     if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new HttpError(400, "Не указан счёт");
+    return inTurn(`${tenantId}/${sessionId}`, () => startBill(res, decoded, tenantId, sessionId));
+  }
+
+  async function startBill(res, decoded, tenantId, sessionId) {
     const t = tenantRef(tenantId);
     const claim = (await t.collection("sessionClaims").doc(sessionId).get()).data();
     if (!claim || claim.uid !== decoded.uid) throw new HttpError(403, "Это не ваш счёт");
@@ -849,6 +870,10 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const { tenantId, reservationId } = await parseJsonBody(req);
     checkTenantId(tenantId);
     if (typeof reservationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(reservationId)) throw new HttpError(400, "Не указана бронь");
+    return inTurn(`${tenantId}/${reservationId}`, () => startBooking(res, decoded, tenantId, reservationId));
+  }
+
+  async function startBooking(res, decoded, tenantId, reservationId) {
     const t = tenantRef(tenantId);
     const r = (await t.collection("reservations").doc(reservationId).get()).data();
     if (!r || r.clientUid !== decoded.uid) throw new HttpError(404, "Бронь не найдена");
@@ -908,7 +933,9 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
    * онлайн-оплата гостя: касса видит «Оплачено…» и пробивает чек. Права
    * курьера на заказ проверяет courier.js.
    */
-  async function courierPayStart(tenantId, sessionId, { courierId, courierNo }) {
+  const courierPayStart = (tenantId, sessionId, who) => inTurn(`${tenantId}/${sessionId}`, () => startCourier(tenantId, sessionId, who));
+
+  async function startCourier(tenantId, sessionId, { courierId, courierNo }) {
     const t = tenantRef(tenantId);
     let session = (await t.collection("sessions").doc(sessionId).get()).data();
     if (!session) throw new HttpError(404, "Заказ не найден");

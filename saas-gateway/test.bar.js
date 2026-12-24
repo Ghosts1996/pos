@@ -44,7 +44,7 @@ test("задание: scanStart → running → done с бутылками", asy
   const r = b.scanResult("t1", { job });
   assert.strictEqual(r.status, "done");
   assert.strictEqual(r.items[0].kind, "aperol");
-  assert.throws(() => b.scanResult("t1", { job }), /не найден/, "результат отдаётся один раз");
+  assert.deepEqual(b.scanResult("t1", { job }), r, "ответ потерялся по дороге — второй запрос получает тот же");
 });
 
 test("чужое заведение не видит задание", async () => {

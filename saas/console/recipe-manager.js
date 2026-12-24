@@ -33,7 +33,7 @@ export function dishInfo(d, stock) {
 
 const VIEWS = [
   ['all', 'Все', () => true],
-  ['none', 'Без рецепта', (x) => !x.lines.length],
+  ['none', 'Без техкарты', (x) => !x.lines.length],
   ['price', 'Нет цены закупки', (x) => x.lines.length > 0 && !x.info.bad.length && x.info.cost === null],
   ['bad', 'С ошибками', (x) => x.info.bad.length > 0],
 ];
@@ -62,7 +62,7 @@ export function createRecipeManager(deps) {
     if (loading) return loading;
     error = '';
     loading = call({ action: 'recipes' })
-      .then((r) => { data = r; }, (e) => { error = e?.message || 'Рецепты не загрузились'; })
+      .then((r) => { data = r; }, (e) => { error = e?.message || 'Техкарты не загрузились'; })
       .then(() => { loading = null; deps.redraw(); if (sheet) sheet.live(); });
     return loading;
   };
@@ -87,9 +87,9 @@ export function createRecipeManager(deps) {
   const dishRow = (d) => {
     const { info } = d;
     const one = d.lines[0];
-    const what = !d.lines.length ? 'не списывает склад — добавьте рецепт'
+    const what = !d.lines.length ? 'не списывает склад — добавьте техкарту'
       : d.simple ? `${esc((stock[one.itemId] || {}).name || 'продукт удалён')}, ${fmt(one.qty)} ${UNIT[one.unit]}`
-        : `${products(d.lines.length)}${d.portions > 1 ? ` · рецепт на ${d.byWeight ? `${fmt(d.portions)} кг` : portionsText(d.portions)}` : ''}`;
+        : `${products(d.lines.length)}${d.portions > 1 ? ` · техкарта на ${d.byWeight ? `${fmt(d.portions)} кг` : portionsText(d.portions)}` : ''}`;
     const left = info.left === null ? '' : info.left > 0 ? ` · хватит на ${fmt(info.left)}` : ' · продуктов не хватает';
     return `<div class="stk-row rcp-row${d.available ? '' : ' off'}" data-rec="${esc(d.id)}">
       <button type="button" class="stk-name"><b>${esc(d.name)}</b><small>${what}${left}${d.available ? '' : ' · в стоп-листе'}</small>${info.bad.length ? `<small class="bad">${esc(info.bad[0])}${info.bad.length > 1 ? ` и ещё ${info.bad.length - 1}` : ''}</small>` : ''}</button>
@@ -120,7 +120,7 @@ export function createRecipeManager(deps) {
     items = list || [];
     stock = Object.fromEntries(items.map((x) => [x.id, x]));
     if (opts.canEdit !== undefined) canEdit = !!opts.canEdit;
-    const head = (sub, tools = '') => `<div class="stk-head"><div><b>Рецепты и заготовки</b><div class="small muted">${sub}</div></div>${tools}</div>`;
+    const head = (sub, tools = '') => `<div class="stk-head"><div><b>Техкарты и заготовки</b><div class="small muted">${sub}</div></div>${tools}</div>`;
     if (!data) {
       return `<div class="card stk rcp">${head('Из чего состоит блюдо и сколько оно стоит')}${error
         ? `<p class="small bad" role="alert">${esc(error)}</p><button type="button" class="btn btn-ghost" id="rcp-retry" style="width:auto">Повторить</button>` : '<div class="spinner"></div>'}</div>`;
@@ -151,10 +151,10 @@ export function createRecipeManager(deps) {
       : tab === 'dish' && !dishes.length ? 'В меню пока нет блюд. Добавьте их на кассе («Меню») или перенесите из прежней системы («Перенос данных»).' : 'Ничего не нашлось.';
     const tabBtn = (k, label, n) => `<button type="button" role="tab" aria-selected="${tab === k}" data-rtab="${k}" class="${tab === k ? 'on' : ''}">${label} <i>${n}</i></button>`;
     return `<div class="card stk rcp">
-      ${head(tab === 'dish' ? 'Продали блюдо — продукты по рецепту спишутся сами' : 'Приготовили — продукты спишутся, заготовка придёт на склад',
+      ${head(tab === 'dish' ? 'Продали блюдо — продукты по техкарте спишутся сами' : 'Приготовили — продукты спишутся, заготовка придёт на склад',
     canEdit ? '<div class="stk-tools"><button type="button" class="btn btn-ghost" id="rcp-new">Новая заготовка</button></div>' : '')}
-      <div class="rcp-tabs" role="tablist" aria-label="Рецепты">${tabBtn('dish', 'Блюда', dishes.length)}${tabBtn('prep', 'Заготовки', prepared.length)}</div>
-      <div class="stk-filter"><input id="rcp-q" type="search" placeholder="${tab === 'dish' ? 'Блюдо или продукт из рецепта' : 'Заготовка или продукт'}" value="${esc(q)}" aria-label="Поиск по рецептам" autocomplete="off">
+      <div class="rcp-tabs" role="tablist" aria-label="Техкарты">${tabBtn('dish', 'Блюда', dishes.length)}${tabBtn('prep', 'Заготовки', prepared.length)}</div>
+      <div class="stk-filter"><input id="rcp-q" type="search" placeholder="${tab === 'dish' ? 'Блюдо или продукт из техкарты' : 'Заготовка или продукт'}" value="${esc(q)}" aria-label="Поиск по техкартам" autocomplete="off">
         ${tab === 'dish' ? `<div class="stk-chips">${VIEWS.filter(([k]) => k === 'all' || counts[k] > 0).map(([k, label]) => `<button type="button" data-rview="${k}" class="${view === k ? 'on' : ''}" aria-pressed="${view === k}">${label} <i>${counts[k]}</i></button>`).join('')}</div>` : ''}</div>
       ${cut.length ? `<div class="stk-row rcp-row head${tab === 'prep' ? ' prep' : ''}" aria-hidden="true">${tab === 'dish' ? '<span>Блюдо</span><span>Себестоимость</span><span>Фудкост</span><span>Цена</span>' : '<span>Заготовка</span><span>Себестоимость</span><span>На складе</span><span></span>'}</div>${rows}`
     : `<p class="small muted" style="margin:10px 0 0">${empty}</p>`}
@@ -207,7 +207,7 @@ export function createRecipeManager(deps) {
     let createdId = '';
     const known = () => ({ ...fresh, ...stock });
 
-    const w = mountSheet({ label: isNew ? 'Новая заготовка' : `Рецепт: ${src().name || ''}`, cls: 'rcp-sheet', onClose: () => { sheet = null; } });
+    const w = mountSheet({ label: isNew ? 'Новая заготовка' : `Техкарта: ${src().name || ''}`, cls: 'rcp-sheet', onClose: () => { sheet = null; } });
     const perKg = dish && src().byWeight;
     w.card.innerHTML = `<div class="stk-top"><div class="stk-title"></div><button type="button" class="stk-x" aria-label="Закрыть">${ICON.close}</button></div>
       <div class="stk-tiles"></div><div class="stk-acts"></div>
@@ -219,9 +219,9 @@ export function createRecipeManager(deps) {
         <h3>Состав</h3><div class="rcp-lines"></div>
         ${canEdit ? '<div class="rcp-add"><input type="search" name="find" autocomplete="off" aria-label="Добавить продукт" placeholder="Добавить продукт — начните писать название"><div class="rcp-found" hidden></div></div>' : ''}
         <div class="stk-grid rcp-yield">${dish
-    ? field(perKg ? 'Рецепт на сколько килограммов' : 'Рецепт на сколько порций', '<input name="portions" type="text" inputmode="numeric" autocomplete="off">', perKg ? '' : 'Варите кастрюлей — впишите, сколько порций выходит')
+    ? field(perKg ? 'Техкарта на сколько килограммов' : 'Техкарта на сколько порций', '<input name="portions" type="text" inputmode="numeric" autocomplete="off">', perKg ? '' : 'Варите кастрюлей — впишите, сколько порций выходит')
     : field('Сколько получается', '<div class="stk-in"><input name="output" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><i data-own></i></div>', 'Сколько готовой заготовки выходит из этих продуктов')}</div>
-        ${dish ? '' : '<label class="stk-check"><input type="checkbox" name="mto"><span><b>Готовим под заказ</b><br><span class="muted small">Заранее не готовите: продали блюдо — спишутся сразу продукты этого рецепта. Выключено — готовите кнопкой «Приготовить», а блюда списывают готовую заготовку.</span></span></label>'}
+        ${dish ? '' : '<label class="stk-check"><input type="checkbox" name="mto"><span><b>Готовим под заказ</b><br><span class="muted small">Заранее не готовите: продали блюдо — спишутся сразу продукты этой техкарты. Выключено — готовите кнопкой «Приготовить», а блюда списывают готовую заготовку.</span></span></label>'}
         <p class="zd-error" role="alert" hidden></p>
         ${canEdit ? '<div class="stk-form-btns rcp-save"><button type="button" class="btn btn-ghost stk-no">Отмена</button><button type="submit" class="btn btn-primary stk-ok">Сохранить</button></div>' : ''}
       </form>`;
@@ -232,7 +232,7 @@ export function createRecipeManager(deps) {
     const err = F.querySelector('.zd-error');
     const setErr = (m) => { err.textContent = m || ''; err.hidden = !m; };
     const ownUnit = () => (isNew ? E.unit.value : itemUnit(src()));
-    w.guard(async () => !dirty || confirm('Рецепт изменён, но не сохранён.', { title: 'Закрыть без сохранения?', ok: 'Закрыть' }));
+    w.guard(async () => !dirty || confirm('Техкарта изменена, но не сохранена.', { title: 'Закрыть без сохранения?', ok: 'Закрыть' }));
     el('.stk-x').onclick = () => w.tryClose();
     if (!canEdit) F.querySelectorAll('input,select').forEach((n) => { n.disabled = true; });
 
@@ -267,7 +267,7 @@ export function createRecipeManager(deps) {
         const u = ownUnit();
         const out = parseNum(ed.output);
         const cost = whole === null || !(out > 0) ? null : whole / inPrice(out, u);
-        const small = cost !== null ? `весь рецепт — ${rub(whole)}` : !lines.length ? 'добавьте продукты' : noCost ? 'не у всех продуктов есть цена' : 'впишите, сколько получается';
+        const small = cost !== null ? `вся техкарта — ${rub(whole)}` : !lines.length ? 'добавьте продукты' : noCost ? 'не у всех продуктов есть цена' : 'впишите, сколько получается';
         el('.stk-tiles').innerHTML = tile('Себестоимость', cost === null ? '—' : `${fmt(cost, 2)} ₽/${PRICE_UNIT[u]}`, small)
           + tile(isNew ? 'Продуктов хватит на' : 'На складе', isNew ? (left && out > 0 ? `${fmt(left.n * out, 2)} ${UNIT[u]}` : '—') : `${fmt((s || {}).quantity)} ${UNIT[u]}`,
             isNew ? '' : left && out > 0 ? `продуктов хватит ещё на ${fmt(left.n * out, 2)} ${UNIT[u]}` : '', !isNew && num((s || {}).quantity) < -1e-6 ? 'bad' : '');
@@ -317,7 +317,7 @@ export function createRecipeManager(deps) {
     const drawLines = () => {
       const box = F.querySelector('.rcp-lines');
       box.innerHTML = ed.lines.length ? ed.lines.map(lineHtml).join('')
-        : `<p class="small muted rcp-empty">${dish ? 'Рецепта пока нет — при продаже блюдо ничего не списывает.' : 'Из чего готовите? Добавьте продукты с количеством.'}</p>`;
+        : `<p class="small muted rcp-empty">${dish ? 'Техкарты пока нет — при продаже блюдо ничего не списывает.' : 'Из чего готовите? Добавьте продукты с количеством.'}</p>`;
       box.querySelectorAll('.rcp-line').forEach((row) => {
         const i = Number(row.dataset.i);
         const l = ed.lines[i];
@@ -346,7 +346,7 @@ export function createRecipeManager(deps) {
     // ---- поиск продукта
     const hideFound = () => { const b = F.querySelector('.rcp-found'); b.hidden = true; b.innerHTML = ''; found = []; };
     const addLine = (it) => {
-      if (ed.lines.length >= MAX_LINES) { setErr(`В рецепте — до ${MAX_LINES} продуктов`); return; }
+      if (ed.lines.length >= MAX_LINES) { setErr(`В техкарте — до ${MAX_LINES} продуктов`); return; }
       ed.lines.push({ itemId: it.id, qty: '', unit: handy(it.unit), loss: '' });
       dirty = true;
       setErr('');
@@ -385,7 +385,7 @@ export function createRecipeManager(deps) {
       const used = new Set(ed.lines.map((l) => l.itemId));
       box.innerHTML = found.slice(0, 7).map((it) => `<button type="button" class="rcp-pick" data-add="${esc(it.id)}"><b>${esc(it.name || '')}</b><small>${[
         `${fmt(it.quantity)} ${UNIT[itemUnit(it)]}`, isPrepared(it) ? 'заготовка' : num(it.costPrice) > 0 ? `${fmt(it.costPrice, 2)} ₽/${PRICE_UNIT[itemUnit(it)]}` : 'нет цены',
-        used.has(it.id) ? 'уже в рецепте' : ''].filter(Boolean).join(' · ')}</small></button>`).join('')
+        used.has(it.id) ? 'уже в техкарте' : ''].filter(Boolean).join(' · ')}</small></button>`).join('')
         + (found.length > 7 ? `<p class="small muted rcp-hint">и ещё ${found.length - 7} — уточните название</p>` : '')
         + (same ? '' : `<div class="rcp-create"><span class="small">Нет на складе? Завести «${esc(text.slice(0, 120))}», считать в:</span>${['kg', 'l', 'pcs'].map((u) => `<button type="button" data-create="${u}">${UNIT[u]}</button>`).join('')}</div>`);
       box.hidden = false;
@@ -467,17 +467,17 @@ export function createRecipeManager(deps) {
       for (let i = 0; i < list.length; i++) {
         const it = have[list[i].itemId];
         const cell = (sel) => F.querySelector(`.rcp-line[data-i="${i}"] ${sel}`);
-        if (!it) return ['В рецепте есть удалённый продукт — уберите эту строку', cell('.rcp-l-del')];
+        if (!it) return ['В техкарте есть удалённый продукт — уберите эту строку', cell('.rcp-l-del')];
         const title = `«${it.name || 'Продукт'}»`;
-        if (!(list[i].qty > 0)) return [`${title}: впишите, сколько идёт в рецепт`, cell('[data-q]')];
+        if (!(list[i].qty > 0)) return [`${title}: впишите, сколько идёт в техкарту`, cell('[data-q]')];
         if (list[i].loss === null || list[i].loss < 0 || list[i].loss > 95) return [`${title}: отход — от 0 до 95 %`, cell('[data-l]')];
         if (!FAMILY[itemUnit(it)].includes(list[i].unit)) return [`${title} на складе в «${UNIT[itemUnit(it)]}» — выберите подходящую единицу`, cell('[data-u]')];
       }
       if (isNew && !list.length) return ['Добавьте продукты, из которых готовите', E.find];
       if (!list.length) return null;
       const n = parseNum(dish ? ed.portions : ed.output);
-      if (dish && (!Number.isInteger(n) || n < 1 || n > 10000)) return [perKg ? 'На сколько килограммов рецепт — целое число от 1' : 'На сколько порций рецепт — целое число от 1', E.portions];
-      if (!dish && !(n > 0)) return ['Впишите, сколько заготовки получается по рецепту', E.output];
+      if (dish && (!Number.isInteger(n) || n < 1 || n > 10000)) return [perKg ? 'На сколько килограммов техкарта — целое число от 1' : 'На сколько порций техкарта — целое число от 1', E.portions];
+      if (!dish && !(n > 0)) return ['Впишите, сколько заготовки получается по техкарте', E.output];
       return null;
     }
     async function save() {
@@ -491,13 +491,13 @@ export function createRecipeManager(deps) {
         return;
       }
       if (!isNew && was.lines.length && !list.length && !(await confirm(dish ? 'При продаже это блюдо больше ничего не спишет со склада, и себестоимость считать будет не из чего.'
-        : 'Позиция останется на складе обычным продуктом, кнопка «Приготовить» пропадёт.', { title: 'Убрать рецепт?', ok: 'Убрать', danger: true }))) return;
+        : 'Позиция останется на складе обычным продуктом, кнопка «Приготовить» пропадёт.', { title: 'Убрать техкарту?', ok: 'Убрать', danger: true }))) return;
       const own = isNew || dish ? null : src();
       const leaves = !!own && ed.madeToOrder && !was.madeToOrder && num(own.quantity) > 1e-6;
-      if (leaves && !(await confirm(`На складе ещё ${fmt(own.quantity)} ${UNIT[itemUnit(own)]}. «Под заказ» списывает продукты рецепта, а этот остаток останется лежать — спишите его в «Остатках», когда закончится.`, { title: 'Включить «под заказ»?', ok: 'Включить' }))) return;
+      if (leaves && !(await confirm(`На складе ещё ${fmt(own.quantity)} ${UNIT[itemUnit(own)]}. «Под заказ» списывает продукты техкарты, а этот остаток останется лежать — спишите его в «Остатках», когда закончится.`, { title: 'Включить «под заказ»?', ok: 'Включить' }))) return;
       const name = isNew ? E.name.value.trim() : '';
       const same = isNew && !createdId ? items.find((x) => searchHay(String(x.name || '').trim()) === searchHay(name)) : null;
-      if (same && !(await confirm(`«${same.name}» уже есть на складе. Рецепт для неё можно добавить в её карточке. Завести вторую с таким же названием?`, { title: 'Такая позиция уже есть', ok: 'Завести ещё одну' }))) return;
+      if (same && !(await confirm(`«${same.name}» уже есть на складе. Техкарту для неё можно добавить в её карточке. Завести вторую с таким же названием?`, { title: 'Такая позиция уже есть', ok: 'Завести ещё одну' }))) return;
       setBusy(F, true);
       try {
         if (isNew && !createdId) createdId = (await call({ action: 'create', name, unit: E.unit.value, category: E.category.value.trim(), opId: createOp })).itemId;
@@ -505,7 +505,7 @@ export function createRecipeManager(deps) {
           action: 'recipe', kind, id: id || createdId, lines: list, force: leaves, ...(isNew ? {} : { rev }),
           ...(dish ? { portions: list.length ? parseNum(ed.portions) : 1 } : { output: list.length ? parseNum(ed.output) : 0, madeToOrder: ed.madeToOrder }),
         });
-        toast(`${isNew ? 'Заготовка добавлена' : list.length ? 'Рецепт сохранён' : 'Рецепт убран'}${stopText(r.stop)}`);
+        toast(`${isNew ? 'Заготовка добавлена' : list.length ? 'Техкарта сохранена' : 'Техкарта убрана'}${stopText(r.stop)}`);
         if (isNew) { tab = 'prep'; q = ''; } // новую заготовку сразу видно в списке
         load();
         deps.onSaved();
@@ -556,10 +556,10 @@ export function createRecipeManager(deps) {
     drawLines();
     if (!isNew && !dish && canEdit && was.lines.length && !was.madeToOrder) {
       el('.stk-acts').innerHTML = `<button type="button">${ICON.plus}<span>Приготовить</span></button>`;
-      el('.stk-acts button').onclick = () => { if (dirty) toast('Сначала сохраните рецепт'); else showMake(true); };
+      el('.stk-acts button').onclick = () => { if (dirty) toast('Сначала сохраните техкарту'); else showMake(true); };
     }
     if (make) showMake(true);
-    else if (dish) load(); // список мог устареть: рецепт меняли на кассе
+    else if (dish) load(); // список мог устареть: техкарту меняли на кассе
   }
 
   const openDish = (id) => openEditor({ kind: 'dish', id });

@@ -61,6 +61,7 @@ class KolibriNotifications {
   String get _orderKey => 'notif_order_$_uid';
   String get _bonusKey => 'notif_bonus_$_uid';
   String get _promoKey => 'notif_promo_$_uid';
+  String get _burnKey => 'notif_burn_$_uid';
 
   Future<void> start(String uid) async {
     if (_running && _uid == uid) return;
@@ -384,6 +385,7 @@ class KolibriNotifications {
     _profileSub = _link.profileStream(_uid).listen((profile) {
       if (profile == null) return;
       final promo = _showPromo(profile.promo);
+      _showBurn(profile);
       final previous = _lastBonusBalance;
       _lastBonusBalance = profile.bonusBalance;
       _prefs?.setDouble(_bonusKey, profile.bonusBalance);
@@ -423,6 +425,21 @@ class KolibriNotifications {
       body: promo.body.isEmpty ? 'Загляните в приложение' : promo.body,
     ));
     return promo;
+  }
+
+  /// Бонусы скоро сгорят (дату за неделю ставит сервер) — одно уведомление
+  /// на дату.
+  void _showBurn(ClientProfile p) {
+    final prefs = _prefs, at = p.bonusBurnAt;
+    if (at == null || prefs == null || _silenced || p.bonusBalance < 1) return;
+    final id = '${at.year}-${at.month}-${at.day}';
+    if (prefs.getString(_burnKey) == id) return;
+    prefs.setString(_burnKey, id);
+    unawaited(_notify.show(
+      id: NotificationService.idFor('burn_${_uid}_$id'),
+      title: 'Бонусы скоро сгорят',
+      body: '${bonusesLabel(p.bonusBalance)} действуют до ${_fmtDateTime(at).split(' ').first}. Загляните к нам раньше — срок продлится.',
+    ));
   }
 
   // ---------- ФОРМАТ ----------

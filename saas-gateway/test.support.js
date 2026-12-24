@@ -1525,7 +1525,7 @@ test("склад: рецепты, заготовки, списания, инве
   ];
   for (const [q, id] of cases) assert.ok(top(q).includes(id), `${q} → ${top(q).join(", ")}`);
   const doc = h.bot._state.guide.find((d) => d.id === "kb:stock-recipes");
-  assert.ok(/Отход при обработке/.test(doc.text) && /Рецепт на сколько порций/.test(doc.text));
+  assert.ok(/Отход при обработке/.test(doc.text) && /Техкарта на сколько порций/.test(doc.text));
 });
 
 test("чат на сайте: согласие, токен посетителя, ответ ИИ без телефона, чужой токен не читает, лимит", async () => {

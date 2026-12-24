@@ -299,7 +299,7 @@ function createPartners(deps) {
     const name = (k) => `${MONTHS_PREP[k % 100]} ${Math.floor(k / 100)}`;
     const period = !months.length ? "" : months.length === 1 ? ` за ${name(months[0])} г.`
       : ` за ${name(months[0])} — ${name(months[months.length - 1])} г.`;
-    return `Вознаграждение по договору № ${number} об оказании услуг по привлечению клиентов${period}${period ? "" : "."} НДС не облагается`;
+    return `Оплата информационно-консультационных услуг по договору № ${number}${period}${period ? "" : "."} НДС не облагается`;
   }
 
   const openRequestOf = async (partnerId) => {
@@ -803,7 +803,7 @@ function createPartners(deps) {
     if (taxStatus === "npd") {
       const pl = (await platformLegal().catch(() => ({}))) || {};
       const who = pl.fullName ? `ИП ${h(pl.fullName)}${pl.inn ? `, ИНН ${h(pl.inn)}` : ""}` : "ИП — правообладателя ZalPOS (реквизиты в договоре)";
-      lines.push("", `🧾 Сформируйте чек в «Мой налог» на ${fmtRub(amount)}: покупатель — ${who}, услуга — «Привлечение клиентов по договору».`,
+      lines.push("", `🧾 Сформируйте чек в «Мой налог» на ${fmtRub(amount)}: покупатель — ${who}, услуга — «Информационно-консультационные услуги по договору».`,
         `Срок — до ${fmtDate(receiptDue(now()))}. Ссылку на чек («Поделиться» → «Скопировать ссылку») прикрепите в кабинете → «Выплаты».`);
     }
     lines.push("", "Когда деньги придут, подтвердите — так у обеих сторон будет одна и та же картина.");

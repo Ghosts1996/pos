@@ -1,3 +1,4 @@
+import '../services/birthday_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/app_scope.dart';
 import '../utils/constants.dart';
@@ -60,6 +61,13 @@ class ClientProfile {
   /// приложения (saas-gateway/guest-marketing.js). В [toMap] не входит.
   final bool adsConsent;
 
+  /// День и месяц рождения (без года); 0 — не указан. В [toMap] не входит.
+  final int birthdayDay, birthdayMonth;
+
+  /// Когда сгорят все бонусы, если гость не придёт (ставит сервер за неделю),
+  /// и до какого дня действует подарок ко дню рождения.
+  final DateTime? bonusBurnAt, giftUntil;
+
   /// Подарок «Вернуть гостя» от сервера. Null — подарка нет или срок
   /// показа прошёл. В [toMap] не входит.
   final GuestPromo? promo;
@@ -98,6 +106,10 @@ class ClientProfile {
     required this.createdAt,
     this.lastVisitAt,
     this.adsConsent = false,
+    this.birthdayDay = 0,
+    this.birthdayMonth = 0,
+    this.bonusBurnAt,
+    this.giftUntil,
     this.promo,
     this.depositBalance = 0,
     this.debtBalance = 0,
@@ -183,7 +195,19 @@ class ClientProfile {
   }
 
   /// Процент кешбэка бонусами по уровню.
-  double get cashbackPercent => _currentTier.cashback;
+  double get cashbackPercent => accrualOff ? 0 : _currentTier.cashback;
+
+  /// Заведение не начисляет бонусы за визит (settings/loyalty.accrualOff).
+  /// Накопленное гость тратит как раньше.
+  static bool accrualOff = false;
+
+  /// Бонусов нет и не начисляют — карточку гостю не показываем.
+  static bool hideBonuses(ClientProfile? p) => accrualOff && (p?.bonusBalance ?? 0) < 0.005;
+
+  static DateTime? _ahead(Object? v) {
+    final d = v is Timestamp ? v.toDate() : null;
+    return d != null && d.isAfter(DateTime.now()) ? d : null;
+  }
 
   factory ClientProfile.fromDoc(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>? ?? {};
@@ -210,6 +234,10 @@ class ClientProfile {
       lastVisitAt: last is Timestamp ? last.toDate() : null,
       consentEdition: asText(data['consentEdition']),
       adsConsent: data['adsConsent'] == true,
+      birthdayDay: (data['birthdayDay'] as num?)?.toInt() ?? 0,
+      birthdayMonth: (data['birthdayMonth'] as num?)?.toInt() ?? 0,
+      bonusBurnAt: _ahead(data['bonusBurnAt']),
+      giftUntil: _ahead((data['birthdayGift'] as Map?)?['until']),
       promo: GuestPromo.fromMap(data['promo']),
       depositBalance: asNum(data['depositBalance'])?.toDouble() ?? 0,
       debtBalance: asNum(data['debtBalance'])?.toDouble() ?? 0,
@@ -361,6 +389,8 @@ class BonusOpView {
         return 'Друг дошёл до нас';
       case 'birthday':
         return 'Подарок ко дню рождения';
+      case 'expired':
+        return 'Бонусы сгорели';
       case 'winback':
         return 'Подарок: ждём вас снова';
       case 'manual':
@@ -748,7 +778,19 @@ Future<void> loadLoyaltyTierSettings() async {
     final raw = doc.data()?['tiers'];
     if (raw is List) ClientProfile.applyTiers(raw);
     PromoPolicy.apply(doc.data());
+    BirthdayService.apply(doc.data());
+    ClientProfile.accrualOff = doc.data()?['accrualOff'] == true;
   } catch (_) {
     // Нет сети/документа/прав — работаем с дефолтными порогами.
   }
+}
+
+/// Строки о сроке бонусов под балансом гостя: что и до какого дня сгорит.
+List<String> bonusTermLines(ClientProfile? p) {
+  String d(DateTime t) => '${'${t.day}'.padLeft(2, '0')}.${'${t.month}'.padLeft(2, '0')}.${t.year}';
+  if (p == null || p.bonusBalance < 0.005) return const [];
+  return [
+    if (p.giftUntil != null) 'Подарок ко дню рождения действует до ${d(p.giftUntil!)}',
+    if (p.bonusBurnAt != null) 'Бонусы сгорят ${d(p.bonusBurnAt!)}, если не зайдёте раньше',
+  ];
 }

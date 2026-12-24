@@ -237,7 +237,7 @@ List<String> recipeProblems(List<MenuItemComponent> lines, Map<String, Inventory
       continue;
     }
     if (!c.weightUnit.compatibleWith(inv.unit)) {
-      out.add('«${inv.name}»: в рецепте ${c.weightUnit.label}, на складе ${inv.unit.label} — '
+      out.add('«${inv.name}»: в техкарте ${c.weightUnit.label}, на складе ${inv.unit.label} — '
           'спишется ${c.weightUnit.format(c.weight)} ${inv.unit.label}');
     }
     if (!inv.active) out.add('«${inv.name}» отключён на складе — не учитывается в остатках');

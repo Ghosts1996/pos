@@ -2065,7 +2065,7 @@ function edoBoxHtml(tenantId) {
 function bindEdoBox(tenantId, redraw, openDocs) {
   const st0 = edoCache.get(tenantId);
   const set = (patch) => { edoCache.set(tenantId, { ...(edoCache.get(tenantId) || {}), ...patch }); redraw(); };
-  const call = (body) => callSaasGateway('edo', { tenantId, ...body }).then((r) => r.data);
+  const call = (body) => (['list', 'file'].includes(body.action) ? callSlow : callSaasGateway)('edo', { tenantId, ...body }).then((r) => r.data);
   if (st0 === undefined) {
     edoCache.set(tenantId, { cfg: null, docs: null, picked: new Set() });
     call({ action: 'status' }).then((cfg) => set({ cfg })).catch((e) => set({ cfg: { configured: false }, error: e.message }));
@@ -2175,7 +2175,7 @@ function foodcostBoxHtml(tenantId, canEdit) {
       <p class="small" style="margin-top:0;line-height:1.55">Себестоимость порции по техкарте и ценам закупки — как в кассе.
         Нажмите на блюдо, чтобы увидеть, из чего она складывается, и исправить цену продукта. Блюдо подорожало и стало
         дороже порога — владельцу придёт сигнал в бот заведения с причиной.</p>
-      ${st.withRecipe ? '' : '<p class="small muted">Пока ни у одного блюда нет рецепта. Добавьте его выше, в «Рецептах и заготовках», — себестоимость и фудкост посчитаются сами.</p>'}
+      ${st.withRecipe ? '' : '<p class="small muted">Пока ни у одного блюда нет техкарты. Добавьте её выше, в «Техкартах и заготовках», — себестоимость и фудкост посчитаются сами.</p>'}
       ${st.uncosted > 0 ? `<p class="small" style="margin-bottom:4px">У ${fmtInt(st.uncosted)} ${plural(st.uncosted, 'блюда', 'блюд', 'блюд')} с техкартой не посчитать себестоимость: у продуктов нет цены закупки.${(st.noPrice || []).length ? ` ${canEdit ? 'Нажмите и впишите' : 'Нужна цена'}:` : ''}</p>
         ${(st.noPrice || []).length ? `<div class="fc-noprice">${st.noPrice.slice(0, 30).map((x) => (canEdit ? `<button type="button" data-fc-price="${esc(x.id)}">${esc(x.name)}</button>` : `<span class="chip">${esc(x.name)}</span>`)).join('')}</div>` : ''}` : ''}
       ${st.dishes.length ? `
@@ -2187,7 +2187,7 @@ function foodcostBoxHtml(tenantId, canEdit) {
             ${st.open === d.id ? `<tr><td colspan="4"><div class="fc-lines">${d.lines.map((l) => `<div class="fc-line"><span>${esc(l.name)}</span><span class="num muted">${fcQty(l)}</span>
               ${canEdit && !l.gone ? `<button type="button" class="stk-price" data-fc-price="${esc(l.id)}" title="Исправить цену закупки">${l.price > 0 ? `${l.price.toLocaleString('ru-RU')} ₽/${FC_PRICE_UNIT[l.unit] || 'шт'}` : 'нет цены'}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>` : `<span class="num">${l.price > 0 ? `${l.price.toLocaleString('ru-RU')} ₽/${FC_PRICE_UNIT[l.unit] || 'шт'}` : 'нет цены'}</span>`}
               <b class="num">${l.cost === null ? '—' : `${l.cost.toLocaleString('ru-RU')} ₽`}</b></div>`).join('')}
-              <p class="small muted" style="margin:6px 0 0">На одну порцию, с отходом. <button type="button" class="btn-link" data-fc-recipe="${esc(d.id)}">${canEdit ? 'Изменить рецепт' : 'Открыть рецепт'}</button></p></div></td></tr>` : ''}`).join('')}
+              <p class="small muted" style="margin:6px 0 0">На одну порцию, с отходом. <button type="button" class="btn-link" data-fc-recipe="${esc(d.id)}">${canEdit ? 'Изменить техкарту' : 'Открыть техкарту'}</button></p></div></td></tr>` : ''}`).join('')}
         </tbody></table></div>` : ''}
       <label class="small" style="display:flex;gap:8px;align-items:center;margin:12px 0 6px">
         <input type="checkbox" id="f-fc-alerts" style="width:auto" ${c.alerts ? 'checked' : ''} ${dis}>
@@ -2612,8 +2612,8 @@ function bindHallImportBox(tenantId, redraw) {
       set({ busy: 'Готовлю снимок…', fromFile: false, error: '', result: '' });
       try {
         const { page, photo, aspect } = await hallPhotoPage(file);
-        set({ busy: 'Распознаю схему… (до минуты)' });
-        const { data } = await callSaasGateway('hallImport', { tenantId, action: 'recognize', page, aspect });
+        set({ busy: 'Распознаю схему… (обычно до минуты)' });
+        const { data } = await callSlow('hallImport', { tenantId, action: 'recognize', page, aspect });
         set({ busy: '', plan: data, photo, aspect, zi: 0 });
       } catch (err) {
         set({ busy: '', error: `Не получилось распознать схему: ${err?.message || err}` });
@@ -2748,7 +2748,7 @@ function bindMercuryBox(tenantId, role, redraw) {
   const st = mercuryCache.get(tenantId) || {};
   mercuryCache.set(tenantId, st);
   const set = (patch) => { Object.assign(st, patch); redraw(); };
-  const call = (body) => callSaasGateway('mercury', { tenantId, ...body }).then((r) => r.data);
+  const call = (body) => (['list', 'accept'].includes(body.action) ? callSlow : callSaasGateway)('mercury', { tenantId, ...body }).then((r) => r.data);
   if (!st.status && !st.loading) {
     st.loading = true;
     call({ action: 'status' }).then((status) => set({ status, loading: false })).catch((e) => set({ status: { configured: false }, error: e.message, loading: false }));
@@ -3198,6 +3198,33 @@ async function callSaasGateway(path, data, { forceRefresh = false } = {}) {
     throw err;
   }
   return { data: json };
+}
+
+/** Распознавание снимков, «Меркурий», ЭДО, 1С: ответ готовится дольше минуты,
+ *  а соединение столько не живёт. Сервер сразу отдаёт номер задания (bg),
+ *  результат спрашиваем раз в пару секунд — обрыв связи не теряет ответ. */
+async function callSlow(path, data) {
+  const { data: first } = await callSaasGateway(path, { ...data, bg: true });
+  if (!first?.bg) return { data: first };
+  const until = Date.now() + 10 * 60000;
+  let pause = 500;
+  let lost = 0;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, pause));
+    pause = Math.min(3000, pause * 1.5);
+    let r;
+    try {
+      r = (await callSaasGateway(path, { tenantId: data.tenantId, bgResult: first.bg })).data;
+      lost = 0;
+    } catch (e) {
+      if ((e?.status && e.status < 500) || ++lost > 10) throw e;
+      continue;
+    }
+    if (r?.status !== 'done') continue;
+    if (r.code === 200) return { data: r.body };
+    throw Object.assign(new Error(r.body?.error || `Сервис ответил ошибкой (${r.code})`), { status: r.code, ...(r.body?.code ? { code: r.body.code } : {}) });
+  }
+  throw new Error('Ответа нет больше 10 минут — попробуйте ещё раз');
 }
 
 /** Письмо входа, смены пароля или подтверждения почты в оформлении ZalPOS
@@ -10410,7 +10437,7 @@ function watchDashboardData(tenantId) {
             }).join('')}
             <label class="consent-row" style="margin-top:8px">
               <input type="checkbox" id="f-imp-bulk-update" ${imp.update ? 'checked' : ''} ${imp.busy ? 'disabled' : ''}>
-              <span class="consent-text"><span>Обновить то, что уже есть с тем же названием</span><span class="small muted">Цены меню, остатки и цены закупки склада, рецепты, скидки карт. Иначе совпавшее пропустим.</span></span>
+              <span class="consent-text"><span>Обновить то, что уже есть с тем же названием</span><span class="small muted">Цены меню, остатки и цены закупки склада, техкарты, скидки карт. Иначе совпавшее пропустим.</span></span>
             </label>
             <div class="imp-warn small">
               <b>Перенос может быть неполным.</b> Базы разных систем устроены по-разному: переносим только то, что показано выше.
@@ -10464,7 +10491,7 @@ function watchDashboardData(tenantId) {
             ${def.fields.map((f) => `<label class="field"><span>${esc(f.label)}${f.required ? ' *' : ''}</span><select class="f-imp-map" data-field="${f.key}">${colOpts(imp.map[f.key])}</select></label>`).join('')}
             ${imp.kind !== 'staff' ? `<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin-top:8px">
               <input type="checkbox" id="f-imp-update" ${imp.update ? 'checked' : ''} style="width:auto;margin-top:2px">
-              <span>${{ menu: 'Позиции с тем же названием обновить: цена, категория, описание', stock: 'Продукты с тем же названием обновить: остаток, цена закупки, минимум', recipes: 'Заменить рецепт у блюд, где он уже есть', cards: 'У карт с тем же номером обновить скидку' }[imp.kind]}. Иначе — пропустить.</span></label>` : ''}
+              <span>${{ menu: 'Позиции с тем же названием обновить: цена, категория, описание', stock: 'Продукты с тем же названием обновить: остаток, цена закупки, минимум', recipes: 'Заменить техкарту у блюд, где она уже есть', cards: 'У карт с тем же номером обновить скидку' }[imp.kind]}. Иначе — пропустить.</span></label>` : ''}
             ${imp.error ? `<p class="small" style="color:var(--danger)">${esc(imp.error)}</p>` : ''}
             <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
               <button class="btn btn-ghost" id="f-imp-back" style="width:auto">${imp.queue ? 'Другие файлы' : 'Другой файл'}</button>
@@ -10707,7 +10734,7 @@ function watchDashboardData(tenantId) {
       return `
         <h2>Склад</h2>
         ${stockItems && stockItems.length ? `<nav class="set-toc" aria-label="Разделы склада">${[
-          ['f-stk-box', 'Остатки'], ['f-rcp-box', 'Рецепты'], ['f-upd-sec', 'Приход по накладной'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
+          ['f-stk-box', 'Остатки'], ['f-rcp-box', 'Техкарты'], ['f-upd-sec', 'Приход по накладной'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
           ['f-fc-sec', 'Фудкост и закупка'], ['f-fifo-sec', 'Партии и сроки'], ['f-srep-sec', 'Отчёты'],
           ...(tenant && tenant.chainId && canPost ? [['f-chops-sec', 'Сеть']] : []), ['f-merc-sec', 'Меркурий'],
         ].map(([id, label]) => `<button type="button" class="set-chip" data-stk-go="${id}">${label}</button>`).join('')}</nav>` : ''}
@@ -11126,9 +11153,9 @@ function watchDashboardData(tenantId) {
             sendPages = [];
             for (const p of pages) sendPages.push({ mediaType: 'image/jpeg', data: await shrinkB64Jpeg(p.data, Math.floor(940000 / pages.length)) });
           }
-          upd.busy = 'Читаю накладную… (до минуты)';
+          upd.busy = 'Читаю накладную… (обычно до минуты)';
           draw();
-          const { data } = await callSaasGateway('invoiceImportAi', { tenantId, pages: sendPages });
+          const { data } = await callSlow('invoiceImportAi', { tenantId, pages: sendPages });
           upd = { step: 'pick' };
           await openUpdSources([{ name: files[0].name, parsed: data.doc }]);
         } catch (err) {
@@ -11479,10 +11506,10 @@ function watchDashboardData(tenantId) {
             const pages = via ? [] : await menuPhotoPages(files, (t) => { imp.aiBusy = t; draw(); });
             if (!via && !pages.length) throw new Error('не нашли ни одной картинки или страницы PDF');
             for (let i = 0; i < pages.length; i++) {
-              imp.aiBusy = `Распознаю ${pages.length > 1 ? `снимок ${i + 1} из ${pages.length}` : 'снимок'}… (до минуты на каждый)`;
+              imp.aiBusy = `Распознаю ${pages.length > 1 ? `снимок ${i + 1} из ${pages.length}` : 'снимок'}… (обычно до минуты на каждый)`;
               draw();
               try {
-                const { data } = await callSaasGateway('menuImportAi', { tenantId, pages: [pages[i]] });
+                const { data } = await callSlow('menuImportAi', { tenantId, pages: [pages[i]] });
                 if (data.via === 'ocr' || data.via === 'mixed') via = 'ocr';
                 else if (!via) via = data.via || 'ai';
                 for (const r of (data.rows || []).slice(1)) {
@@ -11576,7 +11603,7 @@ function watchDashboardData(tenantId) {
       if ($('f-imp-copy-pins')) $('f-imp-copy-pins').onclick = () => copyToClipboard(imp.result.pins.map((x) => `${x.name} — ${x.role === 'admin' ? 'администратор' : 'сотрудник'} — PIN ${x.pin}`).join('\n'));
       document.querySelectorAll('.f-imp-undo').forEach((el) => {
         el.onclick = async () => {
-          if (!(await uiConfirm('Отменить перенос? Созданные им позиции, продукты, сотрудники и карты удалятся, перенесённые рецепты снимутся. Обновлённые цены и остатки не вернутся.'))) return;
+          if (!(await uiConfirm('Отменить перенос? Созданные им позиции, продукты, сотрудники и карты удалятся, перенесённые техкарты снимутся. Обновлённые цены и остатки не вернутся.'))) return;
           el.disabled = true;
           try {
             const n = await undoImport(el.dataset.id);
@@ -14353,7 +14380,7 @@ function bindOnecBox(tenantId, redraw) {
     st.ok = '';
     redraw();
     try {
-      const r = (await callSaasGateway('onec', { tenantId, ...body })).data;
+      const r = (await (['connect', 'send'].includes(body.action) ? callSlow : callSaasGateway)('onec', { tenantId, ...body })).data;
       st.data = r;
       if (okText) st.ok = typeof okText === 'function' ? okText(r) : okText;
     } catch (e) {
@@ -17103,7 +17130,7 @@ function watchAdminPartners() {
       el.onclick = act(async (b) => {
         const ok = await uiConfirm(`Отметить, что вы перевели дилеру ${fmtMoney(Number(b.dataset.sum) || 0)}. Дилер получит уведомление, начисления станут «выплачено».`, { title: 'Вознаграждение выплачено?', ok: 'Да, перевёл' });
         if (!ok) throw new Error('отменено');
-        await callSaasGateway('dealerAdmin', { action: 'commissionsPaid', id: b.dataset.id });
+        await callSaasGateway('dealerAdmin', { action: 'commissionsPaid', id: b.dataset.id, sum: Number(b.dataset.sum) || 0 });
         toast('Отмечено: вознаграждение выплачено');
       });
     });

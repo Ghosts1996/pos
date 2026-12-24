@@ -329,7 +329,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
               if (!isReceipt)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Text('Продажи списываются сами по рецептам — здесь только то, что ушло мимо кассы.',
+                  child: Text('Продажи списываются сами по техкартам — здесь только то, что ушло мимо кассы.',
                       style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 ),
             ],
@@ -637,7 +637,7 @@ class _CostRow extends StatelessWidget {
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        byRecipe ? 'по рецепту' : none ? 'не указана' : costPriceText(item),
+                        byRecipe ? 'по техкарте' : none ? 'не указана' : costPriceText(item),
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: none ? AppColors.warning : null),
                       ),
                     ),
@@ -912,7 +912,7 @@ class _PreparedCard extends StatelessWidget {
         width: double.infinity,
         child: TextButton.icon(
           icon: const Icon(Icons.soup_kitchen_outlined),
-          label: const Text('Сделать заготовкой — готовим сами по рецепту'),
+          label: const Text('Сделать заготовкой — готовим сами по техкарте'),
           onPressed: () => _editRecipe(context),
         ),
       );
@@ -930,7 +930,7 @@ class _PreparedCard extends StatelessWidget {
               const Expanded(child: Text('Заготовка', style: TextStyle(fontWeight: FontWeight.w700))),
             ]),
             const SizedBox(height: 6),
-            Text('Рецепт: $n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')} '
+            Text('Техкарта: $n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')} '
                 'на ${item.unit.formatWithLabel(item.recipeOutput)}',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
             if (kSaasMode) ...[
@@ -941,7 +941,7 @@ class _PreparedCard extends StatelessWidget {
                 title: const Text('Готовим под заказ'),
                 subtitle: Text(
                     item.madeToOrder
-                        ? 'Заранее не готовим: при продаже блюда спишутся продукты рецепта (и вложенных заготовок)'
+                        ? 'Заранее не готовим: при продаже блюда спишутся продукты техкарты (и вложенных заготовок)'
                         : 'Готовим заранее кнопкой «Приготовить», блюда списывают саму заготовку',
                     style: const TextStyle(fontSize: 12.5)),
                 onChanged: (v) => _setMadeToOrder(context, v),
@@ -961,7 +961,7 @@ class _PreparedCard extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                  label: const Text('Рецепт'),
+                  label: const Text('Техкарта'),
                   onPressed: () => _editRecipe(context),
                 ),
               ),
@@ -977,7 +977,7 @@ class _PreparedCard extends StatelessWidget {
             if (kSaasMode && item.madeToOrder)
               OutlinedButton.icon(
                 icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                label: const Text('Рецепт'),
+                label: const Text('Техкарта'),
                 onPressed: () => _editRecipe(context),
               ),
           ],
@@ -1000,7 +1000,7 @@ class _PreparedCard extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('Готовить под заказ?'),
         content: Text(
-            'На складе уже есть $left «${item.name}». Под заказ продажи списывают продукты рецепта, '
+            'На складе уже есть $left «${item.name}». Под заказ продажи списывают продукты техкарты, '
             'а этот остаток так и останется на складе.\n\n'
             'Если заготовка закончилась или испортилась — спишите остаток.'),
         actions: [
@@ -1026,7 +1026,7 @@ class _PreparedCard extends StatelessWidget {
   }
 
   Future<void> _editRecipe(BuildContext context) async {
-    final r = await openRecipeEditor(context, title: 'Заготовка: ${item.name}', lines: item.recipe, prepared: item);
+    final r = await openRecipeEditor(context, title: item.name, lines: item.recipe, prepared: item);
     if (r == null) return;
     await FirestoreService().updatePreparedRecipe(item.id, r.lines, r.lines.isEmpty ? 0 : r.output);
   }
@@ -1076,8 +1076,8 @@ class _PreparedCard extends StatelessWidget {
               if (missing > 0) ...[
                 const SizedBox(height: 8),
                 Text(
-                    '$missing ${pluralRu(missing, 'продукт рецепта удалён', 'продукта рецепта удалены', 'продуктов рецепта удалены')} '
-                    'со склада и не спишется — поправьте рецепт.',
+                    '$missing ${pluralRu(missing, 'продукт техкарты удалён', 'продукта техкарты удалены', 'продуктов техкарты удалены')} '
+                    'со склада и не спишется — поправьте техкарту.',
                     style: TextStyle(fontSize: 13, color: AppColors.warning)),
               ],
               if (costLine != null) ...[

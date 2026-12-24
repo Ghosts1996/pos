@@ -29,7 +29,7 @@
     x.send(body ? JSON.stringify(body) : null);
   }
   function reset() { cart = []; here = null; ridFor = ''; closeAll(); draw(); window.scrollTo(0, 0); }
-  function touch() { clearTimeout(idle); if (cart.length) idle = setTimeout(reset, 120000); }
+  function touch() { if (!$('screen').hidden) return; clearTimeout(idle); if (cart.length) idle = setTimeout(reset, 120000); }
   function closeAll() { $('sheet').hidden = true; $('screen').hidden = true; }
   function count() { return cart.reduce(function (a, l) { return a + l.qty; }, 0); }
   function sum() { return cart.reduce(function (a, l) { return a + l.price * l.qty; }, 0); }
@@ -96,10 +96,11 @@
     $('cBack').onclick = function () { $('sheet').hidden = true; };
     $('cSend').onclick = function () {
       $('cSend').disabled = true;
+      clearTimeout(idle);
       var sig = JSON.stringify([here, cart]);
       if (sig !== ridFor) { rid = newRid(); ridFor = sig; }
       api('POST', 'order', { rid: rid, here: here, items: cart.map(function (l) { return { menuItemId: l.id, qty: l.qty, mods: l.mods }; }) }, function (err, r) {
-        if (err) { toast(err); $('cSend').disabled = false; if (/больше нет в меню/.test(err)) load(); return; }
+        if (err) { touch(); toast(err); $('cSend').disabled = false; if (/больше нет в меню/.test(err)) load(); return; }
         $('sheet').hidden = true;
         $('screen').innerHTML = '<div><div class="note" style="font-size:22px;color:var(--text)">Ваш заказ</div><div class="no">№ ' + esc(r.orderNo) + '</div>'
           + '<h2>Оплатите на кассе: ' + rub(r.total) + '</h2><div class="note">Назовите номер заказа кассиру. Когда будет готово — номер появится на табло.</div>'
@@ -113,12 +114,14 @@
   function load() {
     if (!/^[A-Za-z0-9]{24}$/.test(key)) { $('grid').innerHTML = '<p>Откройте ссылку на киоск из кабинета: Настройки → «Киоск самообслуживания».</p>'; return; }
     api('GET', 'menu', null, function (err, j) {
-      if (err) { $('grid').innerHTML = '<p>' + esc(err) + '</p>'; setTimeout(load, 15000); return; }
+      // Меню уже на экране, а связь моргнула — оставляем его, а не ошибку.
+      if (err) { if (!data) $('grid').innerHTML = '<p>' + esc(err) + '</p>'; setTimeout(load, 15000); return; }
       data = j; if (cat && !data.categories.some(function (c) { return c.id === cat; })) cat = '';
       draw();
     });
   }
   document.addEventListener('click', function (e) {
+    touch(); // гость у экрана: корзину не сбрасываем, пока он выбирает
     var c = e.target.closest && e.target.closest('[data-c]');
     if (c) { cat = c.dataset.c; draw(); window.scrollTo(0, 0); return; }
     var it = e.target.closest && e.target.closest('.item');

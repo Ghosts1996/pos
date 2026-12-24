@@ -8,10 +8,12 @@ import '../../models/session_model.dart';
 import '../../models/aggregator.dart';
 import '../../services/audit_log_service.dart';
 import '../../services/keg_service.dart';
+import '../../services/fiscal_failed.dart';
 import '../../services/fiscal_queue.dart';
 import '../../services/firestore_service.dart';
 import '../../models/terminal_bank.dart';
 import '../../services/payment_terminal_service.dart';
+import '../../utils/cash_notes.dart';
 import '../../utils/service_charge.dart';
 import '../../utils/weighed.dart';
 import '../../utils/sale_kind.dart';
@@ -41,6 +43,7 @@ import '../../services/wallet_service.dart';
 import '../../widgets/wallet_widgets.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/table_deposit.dart';
+import '../../services/terminal_held.dart';
 import '../../services/tips_service.dart';
 import '../../utils/human_error.dart';
 import '../../utils/checkout_checks.dart';
@@ -364,13 +367,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if (!mounted || s == null || (s.guestPaidTotal - _guestPaid).abs() < 0.005) return;
       setState(() {
         _guestPaid = s.guestPaidTotal;
-        if (_revealed.isEmpty) _defaultSplit(_due);
+        _followDue();
       });
     }, onError: (_) {});
 
     for (final m in _methods) {
       m.controller.addListener(() => setState(() {}));
     }
+    if (kSaasMode && !_training) unawaited(_offerHeld());
 
     _tipsSub = TipsService.instance.sessionTipsStream(widget.session.id).listen((all) {
       if (!mounted) return;
@@ -378,7 +382,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         _tips = all.where((t) => t.onBill).toList();
         // Пока кассир ничего не трогал руками, сумма «наличными» следит за
         // итогом: гость добавил чаевые из приложения — поле уже с ними.
-        if (_revealed.isEmpty) _defaultSplit(_due);
+        _followDue();
       });
     }, onError: (_) {});
 
@@ -413,9 +417,89 @@ class _PaymentScreenState extends State<PaymentScreen> {
     });
   }
 
+  /// Терминал уже списал деньги по этому счёту, а чек тогда не закрыли
+  /// (касса перезапустилась, кассир вышел) — второй раз их не берём.
+  Future<void> _offerHeld() async {
+    final held = await TerminalHeld.of(widget.session.id);
+    if (held == null || !mounted || _terminalCharged > 0 || _paidDone) return;
+    final sum = '${_fmt(held.amount)} ${AppConstants.currencySymbol}';
+    final at = '${held.at.hour.toString().padLeft(2, '0')}:${held.at.minute.toString().padLeft(2, '0')}';
+    final take = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        icon: Icon(Icons.credit_score, color: AppColors.success),
+        title: const Text('Гость уже заплатил'),
+        content: Text('В $at с терминала списано $sum, а чек не закрыли. Второй раз деньги не берите.\n\n'
+            'Если операцию на терминале отменили и деньги вернули — нажмите «Деньги вернули».'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Деньги вернули')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Зачесть $sum')),
+        ],
+      ),
+    );
+    if (take == false) await TerminalHeld.clear(widget.session.id);
+    if (take != true || !mounted) return;
+    setState(() {
+      _terminalCharged = held.amount;
+      _terminalBanks.addAll(held.banks);
+      _defaultSplit(_due);
+    });
+  }
+
   /// Оплачено гостем по СБП со стола — деньги уже на счёте заведения.
   double _guestPaid = 0;
   StreamSubscription<SessionModel?>? _sessionSub;
+
+  /// Способ, выбранный плиткой: на нём вся сумма. Счёт изменился (гость
+  /// добавил чаевые) — сумма меняется вместе с ним. Вписали руками — null.
+  _PaymentMethod? _chosen;
+
+  void _followDue() {
+    final m = _chosen;
+    if (m != null) {
+      _spread(m);
+    } else if (_revealed.isEmpty) {
+      _defaultSplit(_due);
+    }
+  }
+
+  /// Вся сумма — одним способом; полученное безналом остаётся в терминале.
+  void _spread(_PaymentMethod m) {
+    final got = _terminalReceived;
+    final rest = _due > got ? toKop(_due - got) : 0.0;
+    for (final x in _methods) {
+      final sum = (x == _terminal ? got : 0.0) + (x == m ? rest : 0.0);
+      x.controller.text = _fmt(toKop(sum));
+    }
+  }
+
+  void _choose(_PaymentMethod m) => setState(() {
+        _chosen = m;
+        // Наличные по умолчанию — подсказка кассы, а не вписанные деньги.
+        _revealed
+          ..clear()
+          ..addAll([if (m != _cash) m]);
+        _editingStarted.clear();
+        _spread(m);
+      });
+
+  /// Единственный способ, на котором сейчас вся сумма; несколько — null.
+  _PaymentMethod? get _single {
+    final used = _methods.where((m) => m.parse() > 0.004).toList();
+    return used.isEmpty ? (_chosen ?? _cash) : (used.length == 1 ? used.first : null);
+  }
+
+  /// Поля сумм нужны, когда платят несколькими способами или не деньгами;
+  /// открыл их сам — касса запомнит.
+  late bool _fieldsOpen = _remembered(ReceiptToggles.fields, false);
+  bool get _fieldsNeeded {
+    final m = _single;
+    return m == null || m == _comp || m == _depM || m == _debtM || _showDep || (m == _agg && _aggregators.length > 1);
+  }
+
+  bool get _showFields => !kSaasMode || _fieldsOpen || _fieldsNeeded;
 
   /// Раскладка по умолчанию: полученное безналом (СБП гостя со стола,
   /// оплаты терминалом) — терминалом, остальное наличными.
@@ -519,6 +603,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// чтение (см. AbsorbPointer в _amountField).
   void _revealAmount(_PaymentMethod method) {
     setState(() {
+      _chosen = null;
       // Раздельная оплата: в другое поле уже вписали часть суммы (картой
       // 1000 из 2080) — сюда встаёт остаток, вписанное не обнуляется.
       // Иначе (там вся сумма или ничего) — вся сумма переезжает сюда.
@@ -602,6 +687,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// Две подсказки быстрой суммы — округление вверх до сотни и до
   /// ближайшей "круглой" суммы. Удобно для приёма наличных и расчёта сдачи.
   List<double> get _quickAmounts {
+    if (kSaasMode) return cashNotes(_due - (_paidTotal - _cash.parse()));
     if (_due <= 0) return const [];
     final toHundred = (_due / 100).ceil() * 100.0;
     var toRound = (_due / 500).ceil() * 500.0;
@@ -613,6 +699,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     // Кнопка быстрой суммы сама выступает как "первый тап" — сумма уже
     // переносится в поле, поэтому дальнейший тап по полю "Наличными"
     // должен сразу открывать клавиатуру, а не заново сбрасывать сумму.
+    _chosen = null;
     _revealed.add(_cash);
     _cash.controller.text = _fmt(v);
   }
@@ -646,6 +733,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
     setState(() => _terminalBusy = true);
     try {
       final result = await paymentTerminalService.pay(amount, context: context);
+      // Деньги уже списаны: запоминаем до всего остального — касса может
+      // закрыться раньше, чем нажмут «Оплатить».
+      if (kSaasMode && result.success) {
+        await TerminalHeld.save(
+            widget.session.id, _terminalCharged + amount, {..._terminalBanks, if ((result.bank ?? '').isNotEmpty) result.bank!});
+      }
       if (!mounted) return;
       if (result.success) {
         setState(() {
@@ -684,6 +777,64 @@ class _PaymentScreenState extends State<PaymentScreen> {
     } finally {
       if (mounted) setState(() => _terminalBusy = false);
     }
+  }
+
+  /// Сколько «Оплатить» само отправит на терминал (SaaS): фискальный чек
+  /// включён, а сумма в поле терминала — с чаевыми — ещё не проведена.
+  /// Терминал без связи с кассой ([ManualTerminalService]) — нечем отправить.
+  double get _autoCharge {
+    if (!kSaasMode || !_printFiscalReceipt || _training || _closeWithoutPayment) return 0;
+    final t = paymentTerminalService;
+    if (t is ManualTerminalService || !t.isAvailable) return 0;
+    final rest = toKop(_terminal.parse() - _terminalReceived);
+    return rest > 0.004 ? rest : 0;
+  }
+
+  /// Провести [_autoCharge] перед закрытием счёта. false — счёт не закрываем.
+  Future<bool> _chargeBeforeClose() async {
+    while (_autoCharge > 0) {
+      final amount = _autoCharge;
+      setState(() => _terminalBusy = true);
+      String? error;
+      try {
+        final r = await paymentTerminalService.pay(amount, context: context);
+        if (r.success) {
+          final bank = r.bank ?? '';
+          await TerminalHeld.save(
+              widget.session.id, _terminalCharged + amount, {..._terminalBanks, if (bank.isNotEmpty) bank});
+          _terminalCharged += amount;
+          _revealed.add(_terminal);
+          if (bank.isNotEmpty) _terminalBanks.add(bank);
+        } else {
+          error = r.errorMessage ?? 'неизвестная ошибка';
+        }
+      } catch (e) {
+        error = humanError(e, lower: true);
+      }
+      if (!mounted) return false;
+      setState(() => _terminalBusy = false);
+      if (error == null) return true;
+      final sum = '${_fmt(amount)} ${AppConstants.currencySymbol}';
+      final next = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('Терминал не провёл оплату'),
+          content: Text('$sum: $error.\n\nСчёт не закрыт. Если терминал всё-таки выдал чек об оплате, '
+              'второй раз деньги не берите — нажмите «Оплата прошла».'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Назад')),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'paid'), child: const Text('Оплата прошла')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'retry'), child: const Text('Повторить')),
+          ],
+        ),
+      );
+      if (!mounted) return false;
+      if (next == 'paid') return true;
+      if (next != 'retry') return false;
+    }
+    return true;
   }
 
   // Выручка по способам оплаты — без чаевых.
@@ -774,6 +925,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if (mounted) setState(() => _busy = false);
       return;
     }
+    if (!mounted) return;
+    if (!await _chargeBeforeClose()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    var paid = false; // счёт закрыт, оплата записана
     try {
       final split = _tipsSplit;
       // Чек покупателю пробил агрегатор — своей кассой не пробиваем. Без
@@ -785,6 +942,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
           : split.cash < 0.004
               ? 'card'
               : 'mixed';
+      // Программа может закрыться между оплатой и ответом онлайн-кассы — чек
+      // тогда не потеряется: о нём напомнят в зале.
+      if (kSaasMode && fiscal) await FiscalFailed.opened(widget.session.id, widget.session.tableName, _due);
       final closed = await _fs.closeSessionWithPayment(
         widget.session.id,
         widget.session.tableId,
@@ -815,6 +975,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         training: _training,
       );
       if (!closed) {
+        if (kSaasMode) await FiscalFailed.done(widget.session.id);
         // Чек за это время закрыли с другой кассы: эта оплата не записана.
         // Бонусы, печать и фискальный чек по ней — уже двойные.
         await _rollbackRedemptions();
@@ -831,6 +992,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
         if (mounted) Navigator.of(context).pop(false);
         return;
       }
+      paid = true;
+      final change = _closeWithoutPayment ? 0.0 : _change;
       // Журнал кассы для антифрода и видеоконтроля (SaaS, без ожидания):
       // закрыт без оплаты; часть счёта «за счёт заведения» без гостя — как
       // ручная скидка (MANUAL_DISCOUNT_ABUSE считает процент от счёта).
@@ -939,6 +1102,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             .then((_) => ReferralService.instance.rewardIfFirstVisit(_clientUid)));
       }
       _paidDone = true; // списанные бонусы/сертификаты ушли в оплату
+      if (kSaasMode && _terminalCharged > 0) unawaited(TerminalHeld.clear(widget.session.id));
       // Наличные — открыть денежный ящик (он подключён к чековому
       // принтеру). До печати чека, а не параллельно: Bluetooth-принтер не
       // принимает два задания разом.
@@ -958,11 +1122,18 @@ class _PaymentScreenState extends State<PaymentScreen> {
       Future<void> sendFiscal() async {
         if (!fiscal) return;
         final error = await _sendToKassa();
+        if (kSaasMode) await FiscalFailed.done(widget.session.id);
         if (error != null) {
           // Счёт закрыт, а чека у ККТ нет — это нарушение 54-ФЗ, его нельзя
           // прятать в снекбар, который кассир не заметит.
           unawaited(_fs.markFiscalFailed(widget.session.id, error).catchError((Object _) {}));
-          if (mounted) await _showFiscalFailed(error);
+          final id = widget.session.id;
+          var kept = kSaasMode && FiscalFailed.list.value.any((e) => e.sessionId == id);
+          if (kSaasMode && !kept && kassaService.isAvailable) {
+            await FiscalFailed.remind(id, widget.session.tableName, _due, error);
+            kept = true;
+          }
+          if (mounted) await _showFiscalFailed(error, kept: kept);
         }
       }
 
@@ -990,8 +1161,17 @@ class _PaymentScreenState extends State<PaymentScreen> {
         await printPaper();
         await sendFiscal();
       }
+      // Экран закроется раньше, чем кассир отсчитает сдачу, — напоминаем.
+      if (kSaasMode && mounted && change > 0.004) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Сдача гостю: ${rub(change)}',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          duration: const Duration(seconds: 6),
+        ));
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
+      if (kSaasMode && !paid) await FiscalFailed.done(widget.session.id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('Не удалось провести оплату: ${humanError(e, lower: true)}'),
@@ -1381,6 +1561,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
         if (r.success || r.queued) {
           sent.add(part);
           if (parts.length > 1) _fiscalSentParts[part.entity] = part;
+        } else {
+          await FiscalFailed.keep(part, r.errorMessage ?? 'без описания',
+              sessionId: widget.session.id, table: widget.session.tableName);
         }
       }
       if (results.isEmpty) results.add(const FiscalReceiptResult.success());
@@ -1422,14 +1605,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return null;
   }
 
-  Future<void> _showFiscalFailed(String error) {
+  Future<void> _showFiscalFailed(String error, {bool kept = false}) {
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: const Text('Фискальный чек не пробит'),
         content: Text('Оплата записана, счёт закрыт, но чек на кассе не пробит: $error.\n\n'
-            'Пробейте чек на ККТ вручную на ту же сумму и теми же способами оплаты.'),
+            '${kept ? 'Устраните причину и пробейте его снова: чек остался в красной строке «Не пробит кассовый чек» в зале.' : 'Пробейте чек на ККТ вручную на ту же сумму и теми же способами оплаты.'}'),
         actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
       ),
     );
@@ -1460,8 +1643,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: BackButton(onPressed: () => Navigator.of(context).maybePop(false)),
-        title: const Text('Назад'),
+        title: Text(kSaasMode ? 'Оплата · ${widget.session.tableName}' : 'Назад'),
       ),
+      bottomNavigationBar: kSaasMode ? _payBar() : null,
       body: SafeArea(
         child: SingleChildScrollView(
           // На планшете — колонка по центру, а не суммы на весь экран.
@@ -1485,8 +1669,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     'бонусы гостю не начисляются, в выручку и отчёты не попадает. Деньги с гостя не берите.',
                   ),
                 ),
-              Text('К оплате: ${_fmt(_due)} ${AppConstants.currencySymbol}',
-                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w500)),
+              if (kSaasMode) ...[
+                Text('К оплате', style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(rub(_due),
+                      key: const ValueKey('pay-due'),
+                      style: const TextStyle(
+                          fontSize: 38, fontWeight: FontWeight.w700, height: 1.15, fontFeatures: [FontFeature.tabularFigures()])),
+                ),
+              ] else
+                Text('К оплате: ${_fmt(_due)} ${AppConstants.currencySymbol}',
+                    style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w500)),
               if (_guestPaid > 0.004)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
@@ -1497,6 +1692,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
                         : 'Гость оплатил по СБП со стола: ${_fmt(_guestPaid)} ${AppConstants.currencySymbol} — '
                             'сумма уже в «Оплате с терминала»',
                     style: TextStyle(color: AppColors.success, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              if (kSaasMode && _guestPaid - _due > 0.004)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Гость заплатил больше счёта на ${_fmt(toKop(_guestPaid - _due))} ${AppConstants.currencySymbol} — '
+                    'верните разницу в кабинете банка',
+                    style: TextStyle(color: AppColors.warning, fontWeight: FontWeight.w600),
                   ),
                 ),
               if (_tipsTotal > 0)
@@ -1518,6 +1722,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   ),
                 ),
               const SizedBox(height: 16),
+              if (kSaasMode) ...[..._moneyBlock(), const SizedBox(height: 12)],
               if (!_closeWithoutPayment && !_training) ...[
                 BonusRedeemPanel(
                   sessionId: widget.session.id,
@@ -1531,6 +1736,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       // Пересобираем поле "наличными": гость доплачивает
                       // уже уменьшенную сумму. Полученный безнал остаётся
                       // в «Оплате с терминала».
+                      if (_chosen != null) {
+                        _spread(_chosen!);
+                        return;
+                      }
                       final got = _terminalReceived;
                       _cash.controller.text = _fmt(_due > got ? _due - got : 0);
                       for (final m in _methods) {
@@ -1540,132 +1749,25 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   },
                 ),
                 const SizedBox(height: 12),
-                const Divider(height: 28),
+                if (kSaasMode) const SizedBox(height: 4) else const Divider(height: 28),
               ],
               if (kassa2Active && !_closeWithoutPayment) _entitiesNote(),
               if (!_closeWithoutPayment) _tipsSection(),
               if (_walletOn && !_closeWithoutPayment) _walletSection(),
-              for (final m in _methods)
-                if (!(m == _depM && !_showDep) && !(m == _debtM && !_showDebt)) ...[
-                  _amountField(
-                    m,
-                    enabled: !_closeWithoutPayment,
-                    trailing: m == _terminal ? _terminalPayButton() : null,
-                  ),
-                  if (m == _agg && _aggregators.length > 1 && !_closeWithoutPayment) _aggregatorChips(),
-                ],
-              if (_quickAmounts.isNotEmpty && !_closeWithoutPayment)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 4),
-                  child: Wrap(
-                    runSpacing: 4,
-                    children: _quickAmounts.map((v) {
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            shape: const StadiumBorder(),
-                            backgroundColor: AppColors.isLight ? AppColors.surface : null,
-                            side: BorderSide(color: AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.textMuted),
-                          ),
-                          onPressed: () => _applyQuick(v),
-                          child: Text(_fmt(v)),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              if (!_closeWithoutPayment && _diff.abs() >= 0.01)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 4),
-                  child: Text(
-                    _diff > 0
-                        ? 'Не хватает ${_fmt(_diff)} ${AppConstants.currencySymbol}'
-                        : _change > 0
-                            ? 'Сдача ${_fmt(_change)} ${AppConstants.currencySymbol}'
-                            : 'Переплата ${_fmt(-_diff)} ${AppConstants.currencySymbol} — сдачу можно дать только из наличных',
-                    style: TextStyle(
-                      color: _diff > 0 || _change == 0 ? AppColors.danger : AppColors.success,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              if (!_closeWithoutPayment && !_tipsCovered && _diff.abs() < 0.01)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 4),
-                  child: Text(
-                    _aggAmount > 0.004
-                        ? 'Чаевые нельзя провести через агрегатор или «за счёт заведения» — '
-                            'гость платит их наличными или картой'
-                        : 'Чаевые нельзя провести «за счёт заведения» — их платит гость',
-                    style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
-                  ),
-                ),
-              if (_terminalShort)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 4),
-                  child: Text(
-                    'Безналом уже получено ${_fmt(_terminalReceived)} ${AppConstants.currencySymbol} — '
-                    'в «Оплате с терминала» не может быть меньше',
-                    style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
-                  ),
-                ),
-              if (_walletProblem != null && !_closeWithoutPayment)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 4),
-                  child: Text(
-                    _walletProblem!,
-                    style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
-                  ),
-                ),
-              if (_aggProblem != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 4),
-                  child: Text(
-                    _aggProblem!,
-                    style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
-                  ),
-                ),
+              if (!kSaasMode) ..._moneyBlock(),
               // Быстрые суммы и «сдача» — сразу под полями оплаты, к которым
               // относятся; контакт для электронного чека — после них.
               _contactField(),
-              const Divider(height: 28),
-              // Переключение в «без оплаты» обязано вернуть уже списанные
-              // бонусы/сертификат: чек закрывается за счёт заведения, а не
-              // деньгами гостя, и они не должны сгореть.
-              _toggleRow('Закрыть без оплаты', _closeWithoutPayment, (v) async {
-                if (v && _terminalPending) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content:
-                          Text('С терминала уже списано ${_fmt(_terminalCharged)} ${AppConstants.currencySymbol} — '
-                              'закройте чек оплатой или верните деньги на терминале и откройте оплату заново')));
-                  return;
-                }
-                if (v && _hasPendingRedemptions) await _rollbackRedemptions();
-                if (mounted) setState(() => _closeWithoutPayment = v);
-              }),
-              _toggleRow('Распечатать чек', _printReceipt,
-                  (v) => _flip(ReceiptToggles.printed, v, false, () => _printReceipt = v)),
-              if (_printReceipt && _mixedCheck)
-                Padding(
-                  padding: const EdgeInsets.only(left: 16),
-                  child: _toggleRow('Кальяны — отдельным чеком', _splitHookah,
-                      (v) => _flip(ReceiptToggles.splitHookah, v, printHookahSeparately, () => _splitHookah = v),
-                      hint: _splitHookah ? 'Два чека: «Кальяны» и «Кухня и бар»' : 'Всё одним общим чеком'),
-                ),
-              if (!_training)
-                _toggleRow(
-                    'Распечатать фискальный чек',
-                    _printFiscalReceipt,
-                    (v) => _flip(ReceiptToggles.fiscal, v, kassaService.isAvailable, () => _printFiscalReceipt = v),
-                    hint: _aggIssuesReceipt && _printFiscalReceipt
-                        ? 'Касса чек не пробьёт: его пробивает агрегатор (${_aggChoice!.label})'
-                        // Выбор запоминается — пусть будет видно, что чеки не идут.
-                        : kSaasMode && !_printFiscalReceipt && kassaService.isAvailable && !_closeWithoutPayment
-                            ? 'Выключен: кассовые чеки не пробиваются, пока не включите'
-                            : null),
+              if (kSaasMode) const SizedBox(height: 4) else const Divider(height: 28),
+              if (!kSaasMode) ...[_noPayToggle(), ..._checkToggles()],
+              if (kSaasMode) ...[
+                _toggleCard(_checkToggles()),
+                const SizedBox(height: 12),
+                _toggleCard([_noPayToggle()]),
+              ],
               const SizedBox(height: 20),
-              SizedBox(
+              if (!kSaasMode)
+                SizedBox(
                 height: 52,
                 width: double.infinity,
                 child: FilledButton(
@@ -1783,6 +1885,342 @@ class _PaymentScreenState extends State<PaymentScreen> {
               onSelected: (_) => setState(() => _aggId = a.id),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _toggleCard(List<Widget> rows) => Container(
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.border),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
+        child: Column(children: rows),
+      );
+
+  /// Чеки: бумажный, раздельный, кассовый.
+  List<Widget> _checkToggles() => [
+      _toggleRow('Распечатать чек', _printReceipt,
+          (v) => _flip(ReceiptToggles.printed, v, false, () => _printReceipt = v)),
+      if (_printReceipt && _mixedCheck)
+        Padding(
+          padding: const EdgeInsets.only(left: 16),
+          child: _toggleRow('Кальяны — отдельным чеком', _splitHookah,
+              (v) => _flip(ReceiptToggles.splitHookah, v, printHookahSeparately, () => _splitHookah = v),
+              hint: _splitHookah ? 'Два чека: «Кальяны» и «Кухня и бар»' : 'Всё одним общим чеком'),
+        ),
+      if (!_training)
+        _toggleRow(
+            'Распечатать фискальный чек',
+            _printFiscalReceipt,
+            (v) => _flip(ReceiptToggles.fiscal, v, kassaService.isAvailable, () => _printFiscalReceipt = v),
+            hint: _aggIssuesReceipt && _printFiscalReceipt
+                ? 'Касса чек не пробьёт: его пробивает агрегатор (${_aggChoice!.label})'
+                // Выбор запоминается — пусть будет видно, что чеки не идут.
+                : kSaasMode && !_printFiscalReceipt && kassaService.isAvailable && !_closeWithoutPayment
+                    ? 'Выключен: кассовые чеки не пробиваются, пока не включите'
+                    : _autoCharge > 0
+                        ? '«Оплатить» само отправит на терминал ${rub(_autoCharge)}'
+                            '${_tipsSplit.terminal > 0.004 ? ' (вместе с чаевыми)' : ''} и пробьёт кассовый чек'
+                        : null),
+      ];
+
+  // Переключение в «без оплаты» обязано вернуть уже списанные
+  // бонусы/сертификат: чек закрывается за счёт заведения, а не
+  // деньгами гостя, и они не должны сгореть.
+  Widget _noPayToggle() => _toggleRow('Закрыть без оплаты', _closeWithoutPayment, (v) async {
+        if (v && _terminalPending) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content:
+                  Text('С терминала уже списано ${_fmt(_terminalCharged)} ${AppConstants.currencySymbol} — '
+                      'закройте чек оплатой или верните деньги на терминале и откройте оплату заново')));
+          return;
+        }
+        if (v && _hasPendingRedemptions) await _rollbackRedemptions();
+        if (mounted) setState(() => _closeWithoutPayment = v);
+      });
+
+  /// Способы оплаты, суммы и что с ними не так.
+  List<Widget> _moneyBlock() => [
+      if (kSaasMode && !_closeWithoutPayment) ..._methodPicker(),
+      for (final m in _showFields ? _methods : const <_PaymentMethod>[])
+        if (!(m == _depM && !_showDep) && !(m == _debtM && !_showDebt)) ...[
+          _amountField(
+            m,
+            enabled: !_closeWithoutPayment,
+            trailing: m == _terminal ? _terminalPayButton() : null,
+          ),
+          if (m == _agg && _aggregators.length > 1 && !_closeWithoutPayment) _aggregatorChips(),
+        ],
+      if (kSaasMode && !_closeWithoutPayment && _cash.parse() > 0.004) _cashGrid(),
+      if (!kSaasMode && _quickAmounts.isNotEmpty && !_closeWithoutPayment)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Wrap(
+            runSpacing: 4,
+            children: _quickAmounts.map((v) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    backgroundColor: AppColors.isLight ? AppColors.surface : null,
+                    side: BorderSide(color: AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.textMuted),
+                  ),
+                  onPressed: () => _applyQuick(v),
+                  child: Text(_fmt(v)),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      if (!kSaasMode && !_closeWithoutPayment && _diff.abs() >= 0.01)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Text(
+            _diff > 0
+                ? 'Не хватает ${_fmt(_diff)} ${AppConstants.currencySymbol}'
+                : _change > 0
+                    ? 'Сдача ${_fmt(_change)} ${AppConstants.currencySymbol}'
+                    : 'Переплата ${_fmt(-_diff)} ${AppConstants.currencySymbol} — сдачу можно дать только из наличных',
+            style: TextStyle(
+              color: _diff > 0 || _change == 0 ? AppColors.danger : AppColors.success,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      if (!_closeWithoutPayment && !_tipsCovered && _diff.abs() < 0.01)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Text(
+            _aggAmount > 0.004
+                ? 'Чаевые нельзя провести через агрегатор или «за счёт заведения» — '
+                    'гость платит их наличными или картой'
+                : 'Чаевые нельзя провести «за счёт заведения» — их платит гость',
+            style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
+          ),
+        ),
+      if (_terminalShort)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Text(
+            'Безналом уже получено ${_fmt(_terminalReceived)} ${AppConstants.currencySymbol} — '
+            'в «Оплате с терминала» не может быть меньше',
+            style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
+          ),
+        ),
+      if (_walletProblem != null && !_closeWithoutPayment)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Text(
+            _walletProblem!,
+            style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
+          ),
+        ),
+      if (_aggProblem != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Text(
+            _aggProblem!,
+            style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ];
+
+  /// Чем платит гость — одним нажатием (SaaS): вся сумма встаёт на способ.
+  List<Widget> _methodPicker() {
+    final single = _single;
+    Widget tile(_PaymentMethod m, IconData icon, String label) {
+      final on = single == m && !_fieldsNeeded;
+      final color = on ? AppColors.accent : AppColors.textMuted;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: on,
+          child: Material(
+            color: on ? AppColors.wash(AppColors.accent, 0.14) : AppColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                  color: on ? AppColors.accent : (AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.border),
+                  width: on ? 1.8 : 1),
+            ),
+            child: InkWell(
+              key: ValueKey('pay-${m.label}'),
+              borderRadius: BorderRadius.circular(14),
+              onTap: _busy || _terminalBusy ? null : () => _choose(m),
+              child: SizedBox(
+                height: 72,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(icon, size: 24, color: color),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      // Подписи плиток — одного размера и при крупном шрифте.
+                      child: Text(label,
+                          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.1),
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                              color: on ? AppColors.textPrimary : AppColors.textMuted)),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final tiles = [
+      tile(_cash, Icons.payments_outlined, 'Наличные'),
+      tile(_card, Icons.credit_card, 'Картой'),
+      tile(_terminal, _qrTerminal ? Icons.qr_code_2 : Icons.point_of_sale_outlined, _qrTerminal ? 'QR / СБП' : 'Терминал'),
+      if (_aggregators.isNotEmpty) tile(_agg, Icons.delivery_dining_outlined, 'Агрегатор'),
+    ];
+    // Банк терминала попадает в отчёт только через кнопку терминала.
+    final left = toKop(_terminal.parse() - _terminalReceived);
+    final charge = !_showFields && single == _terminal && !_training && _autoCharge == 0 && left > 0.004;
+    return [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var i = 0; i < tiles.length; i++) ...[if (i > 0) const SizedBox(width: 8), tiles[i]],
+      ]),
+      const SizedBox(height: 8),
+      if (charge)
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          onPressed: _terminalBusy || _busy ? null : _payViaTerminal,
+          icon: _terminalBusy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : Icon(_qrTerminal ? Icons.qr_code_2 : Icons.point_of_sale_outlined, size: 20),
+          label: Text(_qrTerminal
+              ? 'Показать QR на ${rub(left)}'
+              : 'Провести ${rub(left)} на терминале'),
+        ),
+      if (_terminalCharged > 0.004)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text('Терминал провёл ${rub(_terminalCharged)}',
+              style: TextStyle(color: AppColors.success, fontWeight: FontWeight.w600)),
+        ),
+      if (!_fieldsNeeded)
+        TextButton.icon(
+          onPressed: () {
+            final open = !_fieldsOpen;
+            _flip(ReceiptToggles.fields, open, false, () => _fieldsOpen = open);
+          },
+          icon: Icon(_fieldsOpen ? Icons.expand_less : Icons.call_split_rounded, size: 18),
+          label: Text(_fieldsOpen ? 'Свернуть суммы' : 'Разделить оплату или другой способ'),
+        ),
+    ];
+  }
+
+  /// Сколько гость даёт наличными: ровно, купюрами или другая сумма.
+  Widget _cashGrid() {
+    final rest = toKop(_due - (_paidTotal - _cash.parse()));
+    if (rest <= 0.004) return const SizedBox.shrink();
+    final notes = _quickAmounts;
+    Widget chip(String label, bool on, VoidCallback tap) => OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(46),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            backgroundColor: on ? AppColors.wash(AppColors.success, 0.14) : AppColors.surface,
+            side: BorderSide(
+                color: on ? AppColors.success : (AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.border),
+                width: on ? 1.6 : 1),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          onPressed: tap,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label,
+                style: TextStyle(fontSize: 16, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: AppColors.textPrimary)),
+          ),
+        );
+    final given = _cash.parse();
+    final chips = [
+      chip('Без сдачи', (given - rest).abs() < 0.005, () => _applyQuick(rest)),
+      for (final v in notes) chip(rub(v).replaceAll(RegExp(r'\s?₽'), ''), (given - v).abs() < 0.005, () => _applyQuick(v)),
+      chip('Другая', given > rest + 0.004 && !notes.contains(given), _otherCash),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Гость даёт', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+        const SizedBox(height: 6),
+        LayoutBuilder(builder: (context, box) {
+          final cols = box.maxWidth >= 560 ? chips.length : 3;
+          final w = (box.maxWidth - 8 * (cols - 1)) / cols;
+          return Wrap(spacing: 8, runSpacing: 8, children: [for (final c in chips) SizedBox(width: w, child: c)]);
+        }),
+      ]),
+    );
+  }
+
+  /// Гость дал не круглую сумму — сразу поле с клавиатурой.
+  void _otherCash() {
+    setState(() {
+      _fieldsOpen = true;
+      _chosen = null;
+      _revealed.add(_cash);
+      _editingStarted.remove(_cash);
+      _onEditingTap(_cash);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _cash.focusNode.requestFocus();
+    });
+  }
+
+  /// Итог и «Оплатить» — всегда на виду, не ниже длинного экрана (SaaS).
+  Widget _payBar() {
+    final (String, Color, double)? status = _closeWithoutPayment
+        ? null
+        : _diff > 0.009
+            ? ('Не хватает ${rub(_diff)}', AppColors.danger, 15)
+            : _change > 0
+                ? ('Сдача ${rub(_change)}', AppColors.success, 20)
+                : _diff < -0.009
+                    ? ('Переплата ${rub(-_diff)} — сдача только из наличных', AppColors.danger, 15)
+                    : null;
+    return Material(
+      color: AppColors.surface,
+      shape: Border(top: BorderSide(color: AppColors.border)),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: centeredListPadding(context, maxWidth: 680, horizontal: 20, top: 10, bottom: 10),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (status != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(status.$1,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: status.$2, fontSize: status.$3, fontWeight: FontWeight.w700)),
+              ),
+            FilledButton(
+              key: const ValueKey('pay-button'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(54),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              onPressed: _canPay && !_busy && !_terminalBusy ? _pay : null,
+              child: _busy
+                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                          _closeWithoutPayment
+                              ? 'Закрыть без оплаты'
+                              : 'Оплатить ${rub(_due)}${_autoCharge > 0 ? (_qrTerminal ? ' по QR' : ' на терминале') : ''}',
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                    ),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -2027,7 +2465,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         children: [
           Expanded(child: Text(method.label, style: const TextStyle(fontSize: 16))),
           SizedBox(
-            width: 180,
+            width: kSaasMode ? 132 : 180,
             child: GestureDetector(
               // Перехватываем самый первый тап поверх поля, пока оно ещё
               // read-only: AbsorbPointer ниже не даёт этому тапу дойти до
@@ -2051,6 +2489,20 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   Widget _contactField() {
+    if (kSaasMode) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: TextField(
+          controller: _contactCtrl,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(
+            labelText: 'Электронный чек гостю',
+            hintText: 'телефон или почта, необязательно',
+            prefixIcon: Icon(Icons.forward_to_inbox_outlined),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(

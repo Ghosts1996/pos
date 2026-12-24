@@ -399,7 +399,10 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
             controller: scrollController,
             camera: s.closedAt != null ? CameraRecordButton(at: s.closedAt!) : null,
             actions: [
-              if (s.refunded)
+              // Отменённый заказ — не продажа: возвращать и исправлять нечего.
+              if (s.isCancelled)
+                const SizedBox.shrink()
+              else if (s.refunded)
                 Center(
                   child: Chip(
                     label: Text(s.reopenedTo.isNotEmpty ? 'Чек переоткрыт и исправлен' : 'Возврат оформлен'),
@@ -526,21 +529,28 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                       itemCount: sessions.length,
                       itemBuilder: (context, index) {
                         final s = sessions[index];
+                        final off = s.refunded || (kSaasMode && s.isCancelled);
                         return ListTile(
-                          leading: Icon(s.refunded ? Icons.undo : Icons.receipt_long,
-                              color: s.refunded ? AppColors.warning : null),
+                          leading: Icon(
+                              s.refunded
+                                  ? Icons.undo
+                                  : off
+                                      ? Icons.block
+                                      : Icons.receipt_long,
+                              color: s.refunded ? AppColors.warning : (off ? AppColors.textMuted : null)),
                           title: Text('${s.tableName} · ${s.employeeName}'),
                           subtitle: Text(
                             '${_formatDateTime(s.startTime)} — ${s.closedAt != null ? _formatDateTime(s.closedAt!) : ''}'
                             '${s.refunded ? (s.reopenedTo.isNotEmpty ? '  ·  переоткрыт' : '  ·  возврат оформлен') : ''}'
+                            '${kSaasMode && s.isCancelled ? '  ·  ${s.cancelLabel}' : ''}'
                             '${s.reopenedFrom.isNotEmpty ? '  ·  исправленный' : ''}',
                           ),
                           trailing: Text(
                             rub(s.totalWithDiscount),
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
-                              decoration: s.refunded ? TextDecoration.lineThrough : null,
-                              color: s.refunded ? AppColors.textMuted : null,
+                              decoration: off ? TextDecoration.lineThrough : null,
+                              color: off ? AppColors.textMuted : null,
                             ),
                           ),
                           onTap: () => _openDetails(s),

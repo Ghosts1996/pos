@@ -4,6 +4,7 @@ import '../models/fiscal_receipt.dart';
 import '../models/session_model.dart';
 import '../utils/human_error.dart';
 import 'firestore_service.dart';
+import 'fiscal_failed.dart';
 import 'fiscal_queue.dart';
 import 'kassa_service.dart';
 
@@ -28,6 +29,7 @@ Future<String?> sendFiscalRefund(SessionModel s, {FirestoreService? fs}) async {
         final result = await FiscalQueue.send(sale.asRefund());
         if (!result.success && !result.queued) {
           error ??= 'касса отклонила чек возврата: ${result.errorMessage ?? 'без описания'}';
+          await FiscalFailed.keep(sale.asRefund(), result.errorMessage ?? 'без описания', table: s.tableName);
         }
       }
     }

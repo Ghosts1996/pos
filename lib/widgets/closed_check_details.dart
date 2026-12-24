@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/client_models.dart';
 import '../models/session_model.dart';
+import '../services/app_scope.dart';
+import '../services/guest_link_service.dart';
 import '../services/people_directory.dart';
 import '../services/tips_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/courses.dart';
 import '../utils/money.dart';
 import '../utils/parse.dart';
+import '../utils/phone_utils.dart';
 import 'delivery_order_card.dart' show orderChannelLabel;
 
 /// «2 ч 10 мин», «45 мин».
@@ -20,12 +24,57 @@ String checkDurationText(Duration d) {
   return r == 0 ? '$h ч' : '$h ч $r мин';
 }
 
+/// «1 бонус», «3 бонуса», «145 бонусов».
+String bonusCountText(double v) {
+  final n = v.round();
+  final a = n % 10, b = n % 100;
+  final word = a == 1 && b != 11
+      ? 'бонус'
+      : a >= 2 && a <= 4 && (b < 10 || b >= 20)
+          ? 'бонуса'
+          : 'бонусов';
+  return '$n $word';
+}
+
 /// «1 гость», «3 гостя», «11 гостей».
 String guestsText(int n) {
   final a = n % 10, b = n % 100;
   if (a == 1 && b != 11) return '$n гость';
   if (a >= 2 && a <= 4 && (b < 10 || b >= 20)) return '$n гостя';
   return '$n гостей';
+}
+
+/// Гость с бонусной картой: кто он и что с его бонусами за этот чек.
+class CheckGuest {
+  final String name, phone;
+  final int visits;
+  final double balance, earned, spent;
+  const CheckGuest(
+      {this.name = '', this.phone = '', this.visits = 0, this.balance = 0, this.earned = 0, this.spent = 0});
+
+  static Future<CheckGuest?> load(String uid, String sessionId) async {
+    if (uid.isEmpty) return null;
+    final results = await Future.wait<Object?>([
+      GuestLinkService().profileOnce(uid),
+      People.instance.ensure([PdRef('guest', uid)]),
+      AppScope.loyaltyCol('bonusOperations')
+          .where('sessionId', isEqualTo: sessionId)
+          .get()
+          .then<Object?>((s) => [for (final d in s.docs) BonusOpView.fromMap(d.data())])
+          .catchError((Object _) => null),
+    ]).timeout(const Duration(seconds: 12));
+    final p = results[0] as ClientProfile?;
+    final ops = (results[2] as List<BonusOpView>?) ?? const <BonusOpView>[];
+    double sum(bool plus) => ops.where((o) => o.plus == plus).fold(0.0, (a, o) => a + o.bonuses);
+    return CheckGuest(
+      name: p?.name ?? Pd.guestName(uid),
+      phone: p?.phone ?? Pd.guestPhone(uid),
+      visits: p?.visits ?? 0,
+      balance: p?.bonusBalance ?? 0,
+      earned: sum(true),
+      spent: sum(false),
+    );
+  }
 }
 
 /// Подробности закрытого чека для «Истории чеков» (только SaaS): кто и
@@ -45,6 +94,9 @@ class ClosedCheckDetails extends StatefulWidget {
   /// Чаевые к чеку; null — подписка на базу (в тестах — готовый список).
   final List<TipModel>? tips;
 
+  /// Гость с бонусной картой; null — узнаём сами (в тестах — готовый).
+  final CheckGuest? guest;
+
   const ClosedCheckDetails({
     super.key,
     required this.session,
@@ -52,6 +104,7 @@ class ClosedCheckDetails extends StatefulWidget {
     this.camera,
     this.actions = const [],
     this.tips,
+    this.guest,
   });
 
   @override
@@ -61,10 +114,17 @@ class ClosedCheckDetails extends StatefulWidget {
 class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
   StreamSubscription<List<TipModel>>? _sub;
   List<TipModel> _tips = const [];
+  CheckGuest? _guest;
 
   @override
   void initState() {
     super.initState();
+    _guest = widget.guest;
+    if (_guest == null && widget.session.loyaltyClientUid.isNotEmpty) {
+      CheckGuest.load(widget.session.loyaltyClientUid, widget.session.id).then((g) {
+        if (mounted) setState(() => _guest = g);
+      }).catchError((Object _) {}); // нет связи — останется «с бонусной картой»
+    }
     if (widget.tips != null) {
       _tips = widget.tips!;
     } else {
@@ -94,11 +154,12 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
     final tipDocs = _tips.fold<double>(0, (a, t) => a + t.amount);
 
     final badges = <Widget>[
+      if (s.isCancelled) _badge('${s.cancelLabel[0].toUpperCase()}${s.cancelLabel.substring(1)}', AppColors.danger),
       if (s.training) _badge('Учебный', AppColors.warning),
       if (s.closedWithoutPayment) _badge('Без оплаты', AppColors.warning),
       if (s.refunded) _badge(s.reopenedTo.isNotEmpty ? 'Переоткрыт и исправлен' : 'Возврат', AppColors.danger),
       if (s.reopenedFrom.isNotEmpty) _badge('Исправленный чек', AppColors.brass),
-      if (!s.training && !s.closedWithoutPayment)
+      if (!s.training && !s.closedWithoutPayment && !s.isCancelled)
         s.fiscalReceiptPrinted
             ? _badge('Кассовый чек пробит', AppColors.success)
             : _badge('Кассовый чек не пробит', AppColors.textMuted),
@@ -120,11 +181,11 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
     final info = <(String, String)>[
       ('Официант', s.employeeName.isEmpty ? '—' : s.employeeName),
       ('Открыт', _dt(s.startTime)),
-      if (s.closedAt != null) ('Закрыт', _dt(s.closedAt!)),
-      if (s.closedAt != null) ('За столом', checkDurationText(s.closedAt!.difference(s.startTime))),
+      if (s.closedAt != null) (s.isCancelled ? 'Отменён' : 'Закрыт', _dt(s.closedAt!)),
+      if (s.closedAt != null && !s.isCancelled) ('За столом', checkDurationText(s.closedAt!.difference(s.startTime))),
       if (!s.isTakeaway && s.guests > 0) ('Гостей', guestsText(s.guests)),
       if (s.guestTag.trim().isNotEmpty) ('Подпись', s.guestTag.trim()),
-      if (s.loyaltyClientUid.isNotEmpty) ('Гость', 'с бонусной картой'),
+      if (s.loyaltyClientUid.isNotEmpty && _guest == null) ('Гость', 'с бонусной картой'),
       if (s.precheckAt != null) ('Предчек', _hm(s.precheckAt!)),
       if (s.refundedAt != null) (s.reopenedTo.isNotEmpty ? 'Переоткрыт' : 'Возврат', _dt(s.refundedAt!)),
       if (s.cancelReason.trim().isNotEmpty) ('Причина отмены', s.cancelReason.trim()),
@@ -183,6 +244,10 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
                   for (final t in _tips) _row(t.recipientLabel, rub(t.amount), muted: true),
                 ]),
               ],
+              if (_guest != null) ...[
+                const SizedBox(height: 12),
+                _guestCard(_guest!),
+              ],
               if (info.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 _section('Подробности', [for (final r in info) _row(r.$1, r.$2)]),
@@ -239,6 +304,19 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
       ]),
     );
   }
+
+  Widget _guestCard(CheckGuest g) => _section('Гость с бонусной картой', [
+        Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 4),
+          child: Text(g.name.trim().isEmpty ? 'Имя не указано' : g.name.trim(),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        ),
+        if (g.phone.trim().isNotEmpty) _row('Телефон', formatPhone(g.phone)),
+        if (g.earned >= 0.5) _row('Начислено за этот чек', '+${bonusCountText(g.earned)}'),
+        if (g.spent >= 0.5) _row('Списано за этот чек', '−${bonusCountText(g.spent)}'),
+        _row('Сейчас на карте', bonusCountText(g.balance)),
+        if (g.visits > 0) _row('Визитов', '${g.visits}'),
+      ]);
 
   Widget _itemRow(OrderItem i) {
     final who = i.by.keys.map((id) => Pd.staffName(id)).where((n) => n.trim().isNotEmpty).toSet().join(', ');

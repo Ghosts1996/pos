@@ -6,6 +6,7 @@ library;
 
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,6 +59,25 @@ void main() {
           paymentCash: 300, paymentTerminal: 1200).toMap(),
       'guestPaidTotal': 500, // пишет сервер после оплаты со стола
     });
+    await AppScope.loyaltyCol('clients').doc('g-1').set({'name': 'Анна Котова', 'phone': '79001112233', 'bonusBalance': 343, 'visits': 12});
+    for (final (id, type, sum) in [('bo-1', 'accrual', 43), ('bo-2', 'redeem', 200)]) {
+      await AppScope.loyaltyCol('bonusOperations').doc(id).set({'clientUid': 'g-1', 'sessionId': 'rf-2', 'type': type, 'amount': sum});
+    }
+    await AppScope.col('sessions').doc('rf-2').set(SessionModel(
+            id: 'rf-2', tableId: 'rf', tableName: 'VIP 2', employeeName: 'Анна', status: 'closed', loyaltyClientUid: 'g-1',
+            startTime: now.subtract(const Duration(hours: 1)), plannedEnd: now, closedAt: now.subtract(const Duration(seconds: 1)),
+            orderItems: [OrderItem(menuItemId: 'm', name: 'Стейк', price: 1450, qty: 1)], paymentCard: 1450)
+        .toMap());
+    await AppScope.col('sessions').doc('rf-2').update({'loyaltyClientUid': 'g-1'});
+    // Отменённая доставка и счёт, влитый в другой, — в истории, но не продажа.
+    for (final (id, name, why) in [('cancel-1', 'Доставка №7', 'Гость передумал'), ('cancel-2', 'Стол 9', 'Объединён с другим счётом')]) {
+      await AppScope.col('sessions').doc(id).set({
+        'tableId': 'x', 'tableName': name, 'employeeName': 'Анна', 'status': 'cancelled', 'cancelReason': why,
+        'startTime': Timestamp.fromDate(DateTime.now().subtract(const Duration(minutes: 20))),
+        'closedAt': Timestamp.fromDate(now.subtract(const Duration(seconds: 2))),
+        'orderItems': [if (id == 'cancel-1') {'menuItemId': 'm', 'name': 'Пицца', 'price': 700, 'qty': 1}],
+      });
+    }
     // Поток данных открываем здесь, с настоящими часами: открытый внутри
     // testWidgets, он оставил бы после теста свои таймеры.
     await AppScope.col('tables').snapshots().first;
@@ -98,6 +118,53 @@ void main() {
     expect(t.takeException(), isNull);
     final dir = Platform.environment['SHOTS'] ?? '';
     if (dir.isNotEmpty) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$dir/refund.png'));
+    await closeScreen(t);
+  });
+
+  testWidgets('отменённый заказ: помечен, без «Возврата» и «Переоткрыть»', (t) async {
+    await t.binding.setSurfaceSize(const Size(360, 700));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.current,
+      home: ReceiptsHistoryScreen(employee: Employee(id: 'e', name: 'Анна', pinCode: '', role: 'admin'), admin: true),
+    ));
+    final row = find.textContaining('Доставка №7');
+    await wait(t, () => row.evaluate().isNotEmpty, 'отменённый заказ в истории');
+    expect(find.textContaining('·  отменён'), findsOneWidget);
+    expect(find.textContaining('объединён с другим счётом'), findsOneWidget);
+    final dir = Platform.environment['SHOTS'] ?? '';
+    if (dir.isNotEmpty) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$dir/history_cancel.png'));
+    await t.tap(row.first);
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Отменён'), findsWidgets);
+    expect(find.text('Оформить возврат'), findsNothing);
+    expect(find.text('Переоткрыть чек'), findsNothing);
+    expect(find.text('Кассовый чек не пробит'), findsNothing);
+    expect(t.takeException(), isNull);
+    await closeScreen(t);
+  });
+
+  testWidgets('гость с бонусной картой — по имени, с бонусами за этот чек', (t) async {
+    await t.binding.setSurfaceSize(const Size(400, 1300));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.current,
+      home: ReceiptsHistoryScreen(employee: Employee(id: 'e', name: 'Анна', pinCode: '', role: 'admin'), admin: true),
+    ));
+    final row = find.textContaining('VIP 2');
+    await wait(t, () => row.evaluate().isNotEmpty, 'чек в истории');
+    await t.tap(row.first);
+    await t.pump(const Duration(seconds: 1));
+    await wait(t, () => find.text('Анна Котова').evaluate().isNotEmpty, 'имя гостя');
+    expect(find.text('+7 (900) 111-22-33'), findsOneWidget);
+    expect(find.text('+43 бонуса'), findsOneWidget);
+    expect(find.text('−200 бонусов'), findsOneWidget);
+    final dir = Platform.environment['SHOTS'] ?? '';
+    if (dir.isNotEmpty) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$dir/check_guest.png'));
+    expect(t.takeException(), isNull);
     await closeScreen(t);
   });
 }

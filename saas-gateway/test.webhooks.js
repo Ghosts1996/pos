@@ -163,11 +163,13 @@ test("сбой приёмника — повтор; проверка кнопк�
   failNext = 1;
   await set("tenants/w1/sessions/s2", { status: "closed", closedAt: T(Date.now()), orderItems: [{ name: "Чай", price: 100, qty: 1 }], paymentCash: 100 });
   await set("tenants/w1/sessions/s3", { status: "closed", closedAt: T(Date.now()), training: true, orderItems: [{ name: "Чай", price: 100, qty: 1 }] });
+  await set("tenants/w1/sessions/s4", { status: "cancelled", closedAt: T(Date.now()), orderType: "delivery", orderItems: [{ name: "Чай", price: 100, qty: 1 }] });
   const twice = await until(() => got.slice(before).filter((g) => g.json.data && g.json.data.id === "s2").length >= 2, 4000);
   assert.ok(twice, "после 500 — повтор");
   const ids = got.slice(before).filter((g) => g.json.data && g.json.data.id === "s2").map((g) => g.json.id);
   assert.equal(ids[0], ids[1], "повтор — то же событие (тот же id)");
   assert.ok(!got.some((g) => g.json.data && g.json.data.id === "s3"), "учебный чек стажёра не отправляется");
+  assert.ok(!got.some((g) => g.json.type === "order.closed" && g.json.data.id === "s4"), "отменённый заказ — не оплаченный чек");
   const hookId = (await call("/webhooks", me.idToken, { tenantId: "w1", action: "list" })).json.hooks[0].id;
   const t = await call("/webhooks", me.idToken, { tenantId: "w1", action: "test", hookId });
   assert.equal(t.status, 200);

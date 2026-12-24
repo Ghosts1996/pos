@@ -5,9 +5,9 @@ import '../models/menu_models.dart';
 import '../services/firestore_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/money.dart';
-import '../utils/table_label.dart';
 import '../build_info.dart';
 import 'cost_price.dart';
+import 'list_search_field.dart';
 import 'stock_picker.dart';
 import '../utils/recipe_math.dart';
 import '../utils/parse.dart';
@@ -31,10 +31,11 @@ Future<RecipeDraft?> openRecipeEditor(
   int portions = 1,
   double price = 0,
   InventoryItem? prepared,
+  String dishId = '',
 }) =>
     Navigator.of(context).push<RecipeDraft>(MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => _RecipeEditor(title: title, lines: lines, portions: portions, price: price, prepared: prepared),
+      builder: (_) => _RecipeEditor(title: title, lines: lines, portions: portions, price: price, prepared: prepared, dishId: dishId),
     ));
 
 class _RecipeEditor extends StatefulWidget {
@@ -43,7 +44,11 @@ class _RecipeEditor extends StatefulWidget {
   final int portions;
   final double price;
   final InventoryItem? prepared;
-  const _RecipeEditor({required this.title, required this.lines, required this.portions, required this.price, this.prepared});
+
+  /// Блюдо, чью техкарту правят, — себя в «Скопировать» не предлагаем.
+  final String dishId;
+  const _RecipeEditor(
+      {required this.title, required this.lines, required this.portions, required this.price, this.prepared, this.dishId = ''});
 
   @override
   State<_RecipeEditor> createState() => _RecipeEditorState();
@@ -78,184 +83,412 @@ class _RecipeEditorState extends State<_RecipeEditor> {
   void _save() {
     if (_isPrepared && _lines.isNotEmpty && _output <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Укажите, сколько ${widget.prepared!.unit.label} выходит по рецепту')));
+          SnackBar(content: Text('Укажите, сколько ${widget.prepared!.unit.label} выходит по техкарте')));
       return;
     }
     // «2,5 порции» раньше молча становилось одной: блюдо списывало продуктов
     // в два с половиной раза больше.
     if (!_isPrepared && !_portionsOk) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('На сколько порций рецепт — целое число: 1, 2, 10')));
+          .showSnackBar(const SnackBar(content: Text('На сколько порций техкарта — целое число: 1, 2, 10')));
       return;
     }
     Navigator.of(context).pop(RecipeDraft(lines: List.of(_lines), portions: _portions, output: _output));
   }
 
+  late final String _was = _sign();
+  String _sign() => '${_yieldCtrl.text.trim()}|${[for (final c in _lines) c.toMap()]}';
+
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        actions: [TextButton(onPressed: _save, child: const Text('Сохранить'))],
-      ),
-      floatingActionButton: StreamBuilder<List<InventoryItem>>(
-        stream: _stockStream,
-        builder: (context, snap) => FloatingActionButton.extended(
-          onPressed: () => _editLine(snap.data ?? const [], null),
-          icon: const Icon(Icons.add),
-          label: const Text('Продукт'),
-        ),
-      ),
-      body: StreamBuilder<List<InventoryItem>>(
-        stream: _stockStream,
-        builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final all = snap.data!;
-          final stock = {for (final i in all) i.id: i};
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                children: [
-                  _yieldField(),
-                  const SizedBox(height: 12),
-                  if (_lines.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Text(
-                        _isPrepared
-                            ? 'Добавьте продукты, из которых готовите заготовку, — с количеством на весь выход.'
-                            : 'Добавьте продукты, из которых состоит блюдо. При продаже они спишутся со склада.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textMuted),
-                      ),
-                    ),
-                  for (var i = 0; i < _lines.length; i++) _lineTile(i, stock, all),
-                  if (_lines.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    _summary(stock),
-                  ],
-                  const SizedBox(height: 16),
-                  Text(
-                    _isPrepared
-                        ? (widget.prepared!.expandsOnSale
-                            ? 'Заготовка «под заказ»: её не готовят заранее. Когда продаётся блюдо с ней, '
-                                'со склада спишутся эти продукты — в доле от выхода рецепта.'
-                            : 'Заготовку готовят заранее кнопкой «Приготовить» в её карточке: продукты спишутся, '
-                                'заготовка придёт на склад. Блюда, в рецепте которых она есть, списывают уже её. '
-                                'Готовите сразу под заказ — включите «Готовим под заказ» в карточке.')
-                        : 'Нетто — сколько продукта идёт в блюдо. Отход — сколько теряется при очистке и разделке: '
-                            'со склада спишется брутто. Не знаете отход — оставьте 0 и пишите вес брутто.',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+  void initState() {
+    super.initState();
+    _was; // что было при открытии
+  }
+
+  Future<void> _leave() async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Выйти без сохранения?'),
+        content: const Text('Изменения в техкарте пропадут.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Выйти')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Остаться')),
+        ],
       ),
     );
+    if (go == true && mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: _sign() == _was,
+        onPopInvokedWithResult: (did, _) {
+          if (!did) _leave();
+        },
+        child: StreamBuilder<List<InventoryItem>>(
+          stream: _stockStream,
+          builder: (context, snap) {
+            final all = snap.data;
+            final stock = {for (final i in all ?? const <InventoryItem>[]) i.id: i};
+            return Scaffold(
+              appBar: AppBar(
+                title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(_isPrepared ? 'Техкарта заготовки' : 'Техкарта',
+                      style: TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w400)),
+                ]),
+                actions: [
+                  if (!_isPrepared && _lines.isNotEmpty)
+                    IconButton(
+                        tooltip: 'Скопировать из другого блюда',
+                        icon: const Icon(Icons.copy_all_outlined),
+                        onPressed: () => _copyFrom(stock)),
+                ],
+              ),
+              bottomNavigationBar: _bottomBar(stock),
+              body: all == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                          children: _lines.isEmpty ? _empty(all, stock) : _filled(all, stock),
+                        ),
+                      ),
+                    ),
+            );
+          },
+        ),
+      );
+
+  List<Widget> _empty(List<InventoryItem> all, Map<String, InventoryItem> stock) => [
+        const SizedBox(height: 28),
+        Icon(Icons.restaurant_menu_rounded, size: 44, color: AppColors.brass),
+        const SizedBox(height: 16),
+        Text(_isPrepared ? 'Из чего готовите?' : 'Из чего состоит блюдо?',
+            textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        Text(
+          _isPrepared
+              ? 'Добавьте продукты с количеством на весь выход — касса посчитает цену заготовки.'
+              : 'Добавьте продукты и сколько их идёт. Продали блюдо — они спишутся со склада, '
+                  'а касса покажет себестоимость и прибыль.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.textMuted, height: 1.4),
+        ),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+          onPressed: () => _editLine(all, null),
+          icon: const Icon(Icons.add),
+          label: const Text('Добавить продукт'),
+        ),
+        if (!_isPrepared) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            onPressed: () => _copyFrom(stock),
+            icon: const Icon(Icons.copy_all_outlined),
+            label: const Text('Скопировать из другого блюда'),
+          ),
+        ],
+      ];
+
+  List<Widget> _filled(List<InventoryItem> all, Map<String, InventoryItem> stock) {
+    final costs = [for (final c in _lines) _lineCost(c, stock)];
+    final total = costs.fold(0.0, (a, c) => a + (c ?? 0));
+    final noCost = missingCostItems(_lines, stock);
+    return [
+      _yieldField(),
+      const SizedBox(height: 18),
+      Text('ПРОДУКТЫ · ${_lines.length}',
+          style: TextStyle(color: AppColors.textMuted, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
+      const SizedBox(height: 8),
+      for (var i = 0; i < _lines.length; i++) _lineTile(i, stock, all, costs[i], total),
+      const SizedBox(height: 2),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+        onPressed: () => _editLine(all, null),
+        icon: const Icon(Icons.add),
+        label: const Text('Добавить продукт'),
+      ),
+      if (noCost.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+              color: AppColors.wash(AppColors.warning, 0.12), borderRadius: BorderRadius.circular(16)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Чтобы посчитать себестоимость, укажите цену закупки:'),
+            const SizedBox(height: 6),
+            Wrap(spacing: 8, children: [
+              for (final i in noCost)
+                ActionChip(
+                  avatar: const Icon(Icons.edit_outlined, size: 16),
+                  label: Text(i.name),
+                  tooltip: 'Указать цену закупки',
+                  onPressed: () => showCostPriceDialog(context, i, service: _fs),
+                ),
+            ]),
+          ]),
+        ),
+      ],
+      const SizedBox(height: 16),
+      Text(
+        _isPrepared
+            ? (widget.prepared!.expandsOnSale
+                ? 'Заготовка «под заказ»: её не готовят заранее. Когда продаётся блюдо с ней, '
+                    'со склада спишутся эти продукты — в доле от выхода техкарты.'
+                : 'Заготовку готовят заранее кнопкой «Приготовить» в её карточке: продукты спишутся, '
+                    'заготовка придёт на склад. Блюда, в техкарте которых она есть, списывают уже её. '
+                    'Готовите сразу под заказ — включите «Готовим под заказ» в карточке.')
+            : 'Нетто — сколько продукта идёт в блюдо. Отход — сколько теряется при очистке и разделке: '
+                'со склада спишется брутто. Не знаете отход — оставьте 0 и пишите вес брутто.',
+        style: TextStyle(color: AppColors.textMuted, fontSize: 12.5, height: 1.4),
+      ),
+    ];
   }
 
   Widget _yieldField() {
     final unit = widget.prepared?.unit;
-    return TextField(
+    final field = TextField(
+      key: const ValueKey('recipe-yield'),
       controller: _yieldCtrl,
       keyboardType: TextInputType.numberWithOptions(decimal: _isPrepared),
+      textAlign: _isPrepared ? TextAlign.start : TextAlign.center,
       onChanged: (_) => setState(() {}),
       decoration: InputDecoration(
-        labelText: _isPrepared ? 'Выход по рецепту, ${unit!.label}' : 'Рецепт на сколько порций',
-        helperText: _isPrepared
-            ? 'Сколько заготовки получается из продуктов ниже'
-            : 'Техкарта на кастрюлю — укажите, сколько порций из неё выходит. На одну порцию — 1',
+        labelText: _isPrepared ? 'Выход по техкарте, ${unit!.label}' : null,
+        helperText: _isPrepared ? 'Сколько заготовки получается из продуктов ниже' : null,
       ),
+    );
+    if (_isPrepared) return field;
+    void step(int d) => setState(() => _yieldCtrl.text = '${(_portions + d).clamp(1, 10000)}');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+      decoration: BoxDecoration(
+          color: AppColors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.border)),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('На сколько порций', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 2),
+            Text(_portions > 1 ? 'количества ниже — на все $_portions' : 'готовите сразу много — впишите, сколько выходит',
+                style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+          ]),
+        ),
+        IconButton(
+            tooltip: 'Меньше порций',
+            onPressed: _portions > 1 ? () => step(-1) : null,
+            icon: const Icon(Icons.remove_circle_outline)),
+        SizedBox(width: 64, child: field),
+        IconButton(
+            tooltip: 'Больше порций', onPressed: () => step(1), icon: const Icon(Icons.add_circle_outline)),
+      ]),
     );
   }
 
-  Widget _lineTile(int i, Map<String, InventoryItem> stock, List<InventoryItem> all) {
+  /// Сколько стоит строка на весь рецепт; null — цены продукта нет.
+  double? _lineCost(MenuItemComponent c, Map<String, InventoryItem> stock) =>
+      MenuItem(id: '', categoryId: '', name: '', price: 0, components: [c]).costPrice(stock);
+
+  Widget _lineTile(int i, Map<String, InventoryItem> stock, List<InventoryItem> all, double? cost, double total) {
     final c = _lines[i];
     final inv = stock[c.inventoryItemId];
     final problems = recipeProblems([c], stock);
+    final muted = TextStyle(fontSize: 13, color: AppColors.textMuted);
+    final share = cost == null || total <= 0 ? 0.0 : cost / total;
     final parts = <String>[
-      'нетто ${c.weightUnit.formatWithLabel(c.weight)}',
-      if (c.lossPercent > 0) 'отход ${percentText(c.lossPercent)} % → брутто ${c.weightUnit.formatWithLabel(c.grossWeight)}',
+      if (c.lossPercent > 0)
+        'отход ${percentText(c.lossPercent)} % — спишется ${c.weightUnit.formatWithLabel(c.grossWeight)}',
       if (!_isPrepared && _portions > 1) 'на порцию ${c.weightUnit.formatWithLabel(c.grossWeight / _portions)}',
-      if (inv != null && inv.costPrice > 0) '≈ ${rub(inv.costOf(c.grossWeight, c.weightUnit) / (_isPrepared ? 1 : _portions))}${_isPrepared ? '' : ' за порцию'}',
     ];
-    return Card(
-      child: ListTile(
-        title: Text(inv?.name ?? 'Продукт удалён со склада'),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(parts.join(' · ')),
-            for (final p in problems) Text(p, style: TextStyle(color: AppColors.danger, fontSize: 12)),
-            if (kSaasMode && inv != null)
-              inv.isPrepared && (inv.expandsOnSale || inv.costPrice <= 0)
-                  ? Text('цена — по рецепту заготовки', style: TextStyle(color: AppColors.textMuted, fontSize: 12))
-                  : Transform.translate(
-                      offset: const Offset(-8, 0),
-                      child: CostPriceButton(item: inv, onTap: () => showCostPriceDialog(context, inv, service: _fs)),
-                    ),
-          ],
+    final byRecipe = inv != null && inv.isPrepared && (inv.expandsOnSale || inv.costPrice <= 0);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: problems.isEmpty ? AppColors.border : AppColors.wash(AppColors.danger, 0.6)),
         ),
-        onTap: () => _editLine(all, i),
-        trailing: IconButton(
-          tooltip: 'Убрать из рецепта',
-          icon: const Icon(Icons.delete_outline),
-          onPressed: () => setState(() => _lines.removeAt(i)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _editLine(all, i),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 4, 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const SizedBox(height: 4),
+                    Text(inv?.name ?? 'Продукт удалён со склада',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    if (parts.isNotEmpty) Text(parts.join(' · '), style: muted),
+                    for (final p in problems) Text(p, style: TextStyle(color: AppColors.danger, fontSize: 13)),
+                    if (byRecipe)
+                      Text('цена — по техкарте заготовки', style: muted)
+                    else if (inv != null)
+                      Transform.translate(
+                        offset: const Offset(-8, 0),
+                        child: CostPriceButton(item: inv, onTap: () => showCostPriceDialog(context, inv, service: _fs)),
+                      ),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Text(c.weightUnit.formatWithLabel(c.weight),
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    if (cost != null) Text(rub(cost / (_isPrepared ? 1 : _portions)), style: muted),
+                  ]),
+                ),
+                IconButton(
+                  tooltip: 'Убрать из техкарты',
+                  icon: Icon(Icons.close_rounded, size: 20, color: AppColors.textMuted),
+                  onPressed: () => _remove(i, inv?.name ?? 'Продукт'),
+                ),
+              ]),
+            ),
+            // Доля продукта в себестоимости: видно, что делает блюдо дорогим.
+            if (_lines.length > 1 && share > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                    widthFactor: share.clamp(0.02, 1.0), child: Container(height: 3, color: AppColors.brass)),
+              ),
+          ]),
         ),
       ),
     );
   }
 
-  Widget _summary(Map<String, InventoryItem> stock) {
-    final rows = <String>[];
-    final noCostItems = kSaasMode ? missingCostItems(_lines, stock) : const <InventoryItem>[];
-    final noCost = kSaasMode ? [for (final i in noCostItems) i.name] : missingCosts(_lines, stock);
-    if (_isPrepared) {
-      final draft = widget.prepared!.copyWith(recipe: _lines, recipeOutput: _output);
-      final cost = preparedCostPrice(draft, stock);
-      if (cost != null) rows.add('Себестоимость: ${rub(cost)} за ${draft.unit.priceUnit.label}');
-    } else {
-      final dish = MenuItem(id: '', categoryId: '', name: '', price: widget.price, components: _lines, recipePortions: _portions);
-      final cost = dish.costPrice(stock);
-      if (cost != null) {
-        final fc = widget.price > 0 ? cost / widget.price * 100 : null;
-        rows.add('Себестоимость порции: ${rub(cost)}${fc == null ? '' : ' · фудкост ${fc.toStringAsFixed(0)} %'}');
+  void _remove(int i, String name) {
+    final line = _lines[i];
+    setState(() => _lines.removeAt(i));
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text('«$name» убран'),
+        action: SnackBarAction(
+            label: 'Вернуть',
+            onPressed: () {
+              if (mounted) setState(() => _lines.insert(i.clamp(0, _lines.length), line));
+            }),
+      ));
+  }
+
+  /// Итог и «Сохранить» — всегда на виду.
+  Widget _bottomBar(Map<String, InventoryItem> stock) {
+    final facts = <(String, String, Color?)>[];
+    String? warn;
+    if (_lines.isNotEmpty && stock.isNotEmpty) {
+      if (_isPrepared) {
+        final draft = widget.prepared!.copyWith(recipe: _lines, recipeOutput: _output);
+        final cost = _output > 0 ? preparedCostPrice(draft, stock) : null;
+        if (cost != null) facts.add(('Себестоимость', '${rub(cost)} за ${draft.unit.priceUnit.label}', null));
+      } else {
+        final dish = MenuItem(
+            id: '', categoryId: '', name: '', price: widget.price, components: _lines, recipePortions: _portions);
+        final cost = dish.costPrice(stock);
+        if (cost != null) {
+          facts.add(('Себестоимость', rub(cost), null));
+          if (widget.price > 0) {
+            final fc = cost / widget.price * 100;
+            facts
+              ..add(('Фудкост', '${fc.toStringAsFixed(0)} %',
+                  fc.round() <= 30 ? AppColors.success : (fc.round() <= 35 ? AppColors.brass : AppColors.danger)))
+              ..add(('Прибыль', rub(widget.price - cost), widget.price < cost ? AppColors.danger : null));
+          }
+        }
+        final n = portionsAvailable(dish, stock);
+        if (n != null && n > 0) facts.add(('Хватит на', '$n', null));
+        if (n == 0) warn = 'По остаткам склада не хватает на порцию';
       }
-      final n = portionsAvailable(dish, stock);
-      if (n != null) rows.add(n > 0 ? 'По остаткам склада хватит на $n ${pluralRu(n, 'порцию', 'порции', 'порций')}' : 'По остаткам склада не хватает на порцию');
     }
-    if (noCostItems.isNotEmpty) {
-      rows.add('Чтобы посчитать себестоимость, укажите цену закупки:');
-    } else if (noCost.isNotEmpty) {
-      rows.add('Нет цены закупки: ${noCost.join(', ')} — себестоимость не посчитать');
-    }
-    if (rows.isEmpty) return const SizedBox.shrink();
-    return Card(
-      color: AppColors.surfaceElevated,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final r in rows) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(r)),
-            if (noCostItems.isNotEmpty)
-              Wrap(spacing: 8, children: [
-                for (final i in noCostItems)
-                  ActionChip(
-                    avatar: const Icon(Icons.edit_outlined, size: 16),
-                    label: Text(i.name),
-                    tooltip: 'Указать цену закупки',
-                    onPressed: () => showCostPriceDialog(context, i, service: _fs),
-                  ),
+    return Material(
+      color: AppColors.surface,
+      shape: Border(top: BorderSide(color: AppColors.border)),
+      child: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (facts.isNotEmpty) ...[
+                  // Четыре числа в ряд: крупный шрифт не должен их перекосить.
+                  MediaQuery.withClampedTextScaling(maxScaleFactor: 1.1, child: Row(children: [
+                    for (final (label, value, color) in facts)
+                      Expanded(
+                        child: Column(children: [
+                          FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(value,
+                                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: color))),
+                          FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(label, style: TextStyle(fontSize: 12, color: AppColors.textMuted))),
+                        ]),
+                      ),
+                  ])),
+                  const SizedBox(height: 10),
+                ],
+                if (warn != null) ...[
+                  Text(warn, textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: AppColors.warning)),
+                  const SizedBox(height: 8),
+                ],
+                FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                  onPressed: _lines.isEmpty && widget.lines.isEmpty ? null : _save,
+                  child: const Text('Сохранить'),
+                ),
               ]),
-          ],
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  /// Похожее блюдо уже посчитано («классический» → «премиум») — берём его
+  /// продукты и правим только отличия.
+  Future<void> _copyFrom(Map<String, InventoryItem> stock) async {
+    List<MenuItem> dishes;
+    try {
+      dishes = await _fs.menuItemsStream().first.timeout(const Duration(seconds: 10));
+    } catch (_) {
+      dishes = const [];
+    }
+    dishes = [
+      for (final m in dishes)
+        if (m.id != widget.dishId && m.linesFor(stock).isNotEmpty) m
+    ];
+    if (!mounted) return;
+    if (dishes.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Пока нет других блюд с техкартой — составьте первую')));
+      return;
+    }
+    final m = await showModalBottomSheet<MenuItem>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _CopySheet(dishes: dishes, stock: stock),
+    );
+    if (m == null || !mounted) return;
+    setState(() {
+      _lines
+        ..clear()
+        ..addAll(m.isComposite ? m.components : m.linesFor(stock));
+      _yieldCtrl.text = '${m.isComposite && m.recipePortions > 1 ? m.recipePortions : 1}';
+    });
   }
 
   /// Добавить или изменить строку рецепта.
@@ -284,6 +517,48 @@ class _RecipeEditorState extends State<_RecipeEditor> {
         .toList()
       ..sort((a, b) => a.name.compareTo(b.name));
     return pickStockProduct(context, list, used: used, service: _fs);
+  }
+}
+
+/// Откуда скопировать техкарту: блюда, у которых она уже есть.
+class _CopySheet extends StatefulWidget {
+  final List<MenuItem> dishes;
+  final Map<String, InventoryItem> stock;
+  const _CopySheet({required this.dishes, required this.stock});
+
+  @override
+  State<_CopySheet> createState() => _CopySheetState();
+}
+
+class _CopySheetState extends State<_CopySheet> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final found = [for (final m in widget.dishes) if (searchMatches(_q, [m.name])) m];
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Text('Скопировать техкарту', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+        ),
+        ListSearchField(hint: 'Найти блюдо', onChanged: (v) => setState(() => _q = v)),
+        Flexible(
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 16), children: [
+            for (final m in found)
+              ListTile(
+                title: Text(m.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                    [for (final l in m.linesFor(widget.stock)) widget.stock[l.inventoryItemId]?.name ?? '—'].join(', '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.pop(context, m),
+              ),
+          ]),
+        ),
+      ]),
+    );
   }
 }
 

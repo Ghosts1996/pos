@@ -778,7 +778,7 @@ const comparesWithOther = (text) => { const t = norm(text); return OTHER_POS.tes
 const CHIP_TEMPLATES = {
   "сколько стоит?": "price", "какой тариф мне подойдёт?": "plan-pick", "почему zalpos?": "why", "демо без регистрации": "demo",
   "как начать работу?": "start", "как создать заведение?": "start", "с чего начать настройку?": "start", "как поставить кассу?": "install-android",
-  "подключить онлайн-кассу": "kassa-which", "оплата картой и сбп": "acquiring", "склад и рецепты": "recipes", "принтеры и бегунки": "printers",
+  "подключить онлайн-кассу": "kassa-which", "оплата картой и сбп": "acquiring", "склад и рецепты": "recipes", "склад и техкарты": "recipes", "принтеры и бегунки": "printers",
   "как закрыть смену?": "close-shift", "как провести инвентаризацию?": "inventory", "забыли pin": "forgot-pin",
   "как поставить кассу на планшет?": "install-android", "как сменить логотип и цвета?": "branding", "как оплатить по счёту для ип?": "pay-legal",
   "как добавить сотрудника?": "staff-pin", "как подключить ии-помощника?": "ai-key", "как подключить telegram-бота?": "telegram-bot",

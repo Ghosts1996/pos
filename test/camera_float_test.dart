@@ -31,6 +31,12 @@ void main() {
     final y = splitCameraUrl('rtsp://admin:a%40b@10.0.0.5/stream1');
     expect([y.url, y.user, y.password], ['rtsp://10.0.0.5/stream1', 'admin', 'a@b']);
     expect(splitCameraUrl('rtsp://10.0.0.5/s').user, '');
+    // «@» в пути страницы — не логин.
+    const page = 'https://video.example.ru/@kafe/live?u=a@b.ru';
+    expect(splitCameraUrl(page).url, page);
+    expect(splitCameraUrl(page).user, '');
+    final z = splitCameraUrl('https://u:p@example.ru/live');
+    expect([z.url, z.user, z.password], ['https://example.ru/live', 'u', 'p']);
     expect(liveKindOf('rtsp://192.168.0.154:554/stream1'), 'rtsp');
   });
 

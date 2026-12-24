@@ -2202,7 +2202,7 @@ class FirestoreService {
               type: 'production',
               delta: output,
               resultingQty: prepared.quantity + output,
-              reason: 'Приготовили по рецепту',
+              reason: 'Приготовили по техкарте',
               employeeName: employeeName,
               createdAt: now,
             ).toMap()
@@ -2239,7 +2239,7 @@ class FirestoreService {
       delta: output,
       type: 'production',
       employeeName: employeeName,
-      reason: 'Приготовили по рецепту',
+      reason: 'Приготовили по техкарте',
       unitCost: cost ?? prepared.costPrice,
     );
     if (cost != null && (cost - prepared.costPrice).abs() > 0.005) {

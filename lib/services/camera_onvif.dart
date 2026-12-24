@@ -95,7 +95,9 @@ String withUserInfo(String url, String user, String password) {
 /// паролем: адрес — после последней «@» перед первым «/» адреса.
 ({String url, String user, String password}) splitCameraUrl(String raw) {
   final s = raw.trim();
-  final m = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*://)(.*)@([^@/?#\s]+)(.*)$').firstMatch(s);
+  // У страниц (https) «@» бывает и в пути — …/@kanal: логин только до первого «/».
+  final web = s.toLowerCase().startsWith('http');
+  final m = RegExp(web ? r'^(\w+://)([^/?#]*)@([^@/?#\s]+)(.*)$' : r'^([a-zA-Z][a-zA-Z0-9+.-]*://)(.*)@([^@/?#\s]+)(.*)$').firstMatch(s);
   if (m == null) return (url: s, user: '', password: '');
   final info = m[2]!;
   final cut = info.indexOf(':');

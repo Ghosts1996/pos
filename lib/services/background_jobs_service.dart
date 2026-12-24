@@ -4,7 +4,6 @@ import '../build_info.dart';
 import 'app_scope.dart';
 
 import '../models/reservation_model.dart';
-import 'birthday_service.dart';
 import 'firestore_service.dart';
 import 'venue_service.dart';
 import '../utils/table_label.dart';
@@ -15,7 +14,6 @@ import '../data/app_db.dart';
 ///
 ///  • авто-неявка: бронь без гостя переходит в «не пришёл» и не держит стол;
 ///  • склад по чекам, которые закрыли, а списать не успели (SaaS);
-///  • поздравления с днём рождения ([BirthdayService]).
 ///
 /// Чтобы несколько планшетов не сделали работу (и подарки) несколько раз,
 /// «дежурное» устройство выбирается замком meta/jobsLock, как у
@@ -66,13 +64,6 @@ class BackgroundJobsService {
       await _markNoShows();
       // Чеки, по которым склад списать не успели (выключили кассу, не было связи).
       if (kSaasMode) await FirestoreService().finishPendingStock();
-      await _runIfDue('birthday_greetings', const Duration(hours: 20), () async {
-        // Поздравляем днём, а не в четыре утра под закрытие.
-        final hour = DateTime.now().hour;
-        if (hour < 11 || hour > 21) return false;
-        await BirthdayService.instance.runDailyGreetings();
-        return true;
-      });
     } catch (_) {
       // Фоновые задания не должны ломать работу кассы.
     } finally {
@@ -152,27 +143,5 @@ class BackgroundJobsService {
     } catch (_) {
       return false;
     }
-  }
-
-  /// Выполнить задание, если с прошлого раза прошло достаточно времени.
-  /// Отметку ставим ТОЛЬКО когда задание реально отработало, иначе
-  /// «поздравления в 11 утра» отметились бы в 4 ночи и пропустили день.
-  Future<void> _runIfDue(
-    String jobId,
-    Duration interval,
-    Future<bool> Function() job,
-  ) async {
-    final ref = AppScope.col('jobRuns').doc(jobId);
-    final snap = await ref.get();
-    final ts = snap.data()?['lastRunAt'];
-    final last = ts is Timestamp ? ts.toDate() : DateTime(2000);
-    if (DateTime.now().difference(last) < interval) return;
-
-    final done = await job();
-    if (!done) return;
-    await ref.set(
-      {'lastRunAt': Timestamp.fromDate(DateTime.now())},
-      SetOptions(merge: true),
-    );
   }
 }

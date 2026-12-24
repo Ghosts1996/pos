@@ -1,6 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import '../../widgets/editor_parts.dart';
+import '../../utils/table_label.dart';
+import '../../services/birthday_service.dart';
+import '../../services/firestore_service.dart';
 import '../../build_info.dart';
 import '../../utils/promo_policy.dart';
 import '../../models/client_models.dart';
@@ -76,6 +80,129 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
     return ok == true;
   }
 
+  bool _accrualOff = false;
+  int _burnDays = 0; // 0 — бонусы не сгорают
+  double _birthday = 0; // 0 — подарка нет
+  int _birthdayDays = 0; // 0 — подарок не сгорает
+
+  void _read(Map<String, dynamic>? d) {
+    BirthdayService.apply(d);
+    ClientProfile.accrualOff = _accrualOff = d?['accrualOff'] == true;
+    _burnDays = (d?['bonusDays'] as num?)?.toInt() ?? 0;
+    _birthday = BirthdayService.giftBonus;
+    _birthdayDays = BirthdayService.giftDays;
+  }
+
+  /// Записать настройку сразу; не вышло — вернуть, как было.
+  Future<void> _put(Map<String, Object?> patch, VoidCallback change) async {
+    final was = (_accrualOff, _burnDays, _birthday, _birthdayDays);
+    setState(change);
+    try {
+      await FirestoreService.settled(_doc.set(patch, SetOptions(merge: true)));
+      ClientProfile.accrualOff = _accrualOff;
+      BirthdayService.giftBonus = _birthday;
+      BirthdayService.giftDays = _birthdayDays;
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _accrualOff = was.$1;
+        _burnDays = was.$2;
+        _birthday = was.$3;
+        _birthdayDays = was.$4;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Не удалось сохранить: ${humanError(e, lower: true)}')));
+    }
+  }
+
+  Future<int?> _askNumber(String title, String label, {required int value, required int min, required int max}) =>
+      showDialog<int>(
+          context: context, builder: (_) => _NumberDialog(title: title, label: label, value: value, min: min, max: max));
+
+  Future<void> _setBurn(bool on) async {
+    if (!on) return _put({'bonusDays': 0, 'bonusDaysAt': FieldValue.serverTimestamp()}, () => _burnDays = 0);
+    final v = await _askNumber('Когда сгорают бонусы', 'Дней без визита', value: _burnDays == 0 ? 180 : _burnDays, min: 14, max: 1095);
+    if (v == null) return;
+    // Срок идёт со дня включения: у давних гостей бонусы разом не сгорят.
+    await _put({'bonusDays': v, 'bonusDaysAt': FieldValue.serverTimestamp()}, () => _burnDays = v);
+  }
+
+  Future<void> _setBirthday(bool on) async {
+    if (!on) return _put({'birthdayBonus': 0}, () => _birthday = 0);
+    final v = await _askNumber('Подарок ко дню рождения', 'Сколько бонусов дарить',
+        value: _birthday > 0 ? _birthday.round() : 300, min: 1, max: BirthdayService.maxBonus.round());
+    if (v != null) await _put({'birthdayBonus': v}, () => _birthday = v.toDouble());
+  }
+
+  Future<void> _setGiftBurn(bool on) async {
+    if (!on) return _put({'birthdayDays': 0}, () => _birthdayDays = 0);
+    final v = await _askNumber('Срок подарка', 'Через сколько дней сгорает',
+        value: _birthdayDays == 0 ? 30 : _birthdayDays, min: 7, max: 365);
+    if (v != null) await _put({'birthdayDays': v}, () => _birthdayDays = v);
+  }
+
+  static String _days(int n) => '$n ${pluralRu(n, 'день', 'дня', 'дней')}';
+
+  Widget _toggle(String key, String title, String subtitle, bool value, ValueChanged<bool> onChanged) => SwitchListTile(
+        key: ValueKey(key),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        value: value,
+        onChanged: onChanged,
+        title: Text(title),
+        subtitle: Text(subtitle, style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+      );
+
+  Widget _row(Widget row) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: row);
+
+  List<Widget> _bonusSections() => [
+        EditorSection(title: 'Бонусы за визит', padding: const EdgeInsets.symmetric(vertical: 6), children: [
+          _toggle(
+              'loy-accrual',
+              'Начислять бонусы',
+              _accrualOff
+                  ? 'Выключено: новые бонусы не начисляются. Накопленные гости могут потратить.'
+                  : 'После оплаты гость получает процент своего уровня — уровни ниже.',
+              !_accrualOff,
+              (v) => _put({'accrualOff': !v}, () => _accrualOff = !v)),
+          _toggle(
+              'loy-burn',
+              'Бонусы сгорают',
+              _burnDays > 0
+                  ? 'Если гость не приходил ${_days(_burnDays)}. За неделю он увидит предупреждение в приложении.'
+                  : 'Выключено: бонусы хранятся без срока.',
+              _burnDays > 0,
+              _setBurn),
+          if (_burnDays > 0)
+            _row(EditorRow(label: 'Срок без визита', value: _days(_burnDays), last: true, onTap: () => _setBurn(true))),
+        ]),
+        EditorSection(title: 'День рождения', padding: const EdgeInsets.symmetric(vertical: 6), children: [
+          _toggle(
+              'loy-birthday',
+              'Дарить бонусы',
+              _birthday > 0
+                  ? 'За ${BirthdayService.daysBefore} дня до праздника — раз в год, гостю, который уже был у вас. Придёт уведомление '
+                      'в приложении, а в сам день — поздравление.'
+                  : 'Выключено. Гость получит бонусы и поздравление в приложении.',
+              _birthday > 0,
+              _setBirthday),
+          if (_birthday > 0) ...[
+            _row(EditorRow(label: 'Подарок', value: bonusesLabel(_birthday), onTap: () => _setBirthday(true))),
+            _toggle(
+                'loy-gift-burn',
+                'Подарок сгорает',
+                _birthdayDays > 0 ? 'Непотраченное сгорит через ${_days(_birthdayDays)}.' : 'Выключено: подарок без срока.',
+                _birthdayDays > 0,
+                _setGiftBurn),
+            if (_birthdayDays > 0)
+              _row(EditorRow(label: 'Срок подарка', value: _days(_birthdayDays), onTap: () => _setGiftBurn(true))),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: EditorHint('Дату гость один раз вписывает в профиле приложения. Со слов гостя — вы: Админ → «Гости», меню гостя → «День рождения».'),
+            ),
+          ],
+        ]),
+      ];
+
   bool _loading = true;
   bool _saving = false;
   String? _error;
@@ -116,7 +243,12 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
     try {
       final snap = await _doc.get();
       PromoPolicy.apply(snap.data());
-      if (mounted) setState(() => _excludeTobacco = PromoPolicy.excludeTobacco);
+      if (mounted) {
+        setState(() {
+          _excludeTobacco = PromoPolicy.excludeTobacco;
+          _read(snap.data());
+        });
+      }
       final raw = snap.data()?['tiers'];
       if (raw is List) {
         for (final item in raw) {
@@ -220,6 +352,7 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
                       style: TextStyle(fontSize: 12, color: _excludeTobacco ? AppColors.textMuted : AppColors.warning),
                     ),
                   ),
+                  if (kSaasMode) ...[const SizedBox(height: 12), ..._bonusSections()],
                   const SizedBox(height: 16),
                   for (final r in _rows) ...[
                     Text(r.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
@@ -264,4 +397,52 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
       ),
     );
   }
+}
+
+class _NumberDialog extends StatefulWidget {
+  final String title, label;
+  final int value, min, max;
+  const _NumberDialog(
+      {required this.title, required this.label, required this.value, required this.min, required this.max});
+
+  @override
+  State<_NumberDialog> createState() => _NumberDialogState();
+}
+
+class _NumberDialogState extends State<_NumberDialog> {
+  late final _ctrl = TextEditingController(text: '${widget.value}');
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _ok() {
+    final v = int.tryParse(_ctrl.text.replaceAll(RegExp(r'\s'), ''));
+    if (v == null || v < widget.min || v > widget.max) {
+      setState(() => _error = 'Число от ${widget.min} до ${widget.max}');
+      return;
+    }
+    Navigator.pop(context, v);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
+        title: Text(widget.title),
+        content: TextField(
+          controller: _ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+              labelText: widget.label, helperText: 'От ${widget.min} до ${widget.max}', errorText: _error),
+          onSubmitted: (_) => _ok(),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+          FilledButton(onPressed: _ok, child: const Text('Сохранить')),
+        ],
+      );
 }

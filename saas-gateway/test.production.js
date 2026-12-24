@@ -208,7 +208,8 @@ async function handler() {
   assert.strictEqual(res2.json.status, "done");
   assert.strictEqual(res2.json.doc.lines[0].name, "Молоко 3,2%");
   r = await call(owner.idToken, { tenantId: "inv1", action: "result", job }, { complete, vendorOf });
-  assert.strictEqual(r.status, 404, "результат отдаётся один раз");
+  assert.equal(r.status, 200, "ответ потерялся по дороге — повтор получает тот же");
+  assert.equal(r.json.status, "done");
   r = await call(owner.idToken, { tenantId: "inv1", action: "start", pages: [page] }, { complete: async () => "нет", vendorOf });
   for (let i = 0; i < 50; i++) {
     res2 = await call(owner.idToken, { tenantId: "inv1", action: "result", job: r.json.job }, { complete, vendorOf });

@@ -745,7 +745,7 @@ test("ФНС: не самозанятый — запрос и выплата н�
   const r = await h.call(h.partners.handlePayoutRequest, { ...anna, body: {} });
   assert.match(admins[admins.length - 1], /ФНС: самозанятый на сегодня/);
   const lp = await h.call(h.partners.handleAdminList, { uid: "sa" });
-  assert.strictEqual(lp.partners[0].request.purpose, "Вознаграждение по договору № ANNAPETROVA-2026 об оказании услуг по привлечению клиентов за октябрь 2026 г. НДС не облагается");
+  assert.strictEqual(lp.partners[0].request.purpose, "Оплата информационно-консультационных услуг по договору № ANNAPETROVA-2026 за октябрь 2026 г. НДС не облагается");
   // Ко дню перевода статус потерян — нельзя.
   h.tick(11 * 60 * 1000);
   h.npd.status = false;

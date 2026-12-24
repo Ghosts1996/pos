@@ -441,7 +441,7 @@ class _StockRow extends StatelessWidget {
     final value = i.quantity > 0 ? i.costOf(i.quantity, i.unit) : 0.0;
     final sub = [
       if (off) 'отключён',
-      if (i.expandsOnSale) 'под заказ: списываются продукты рецепта' else if (i.isPrepared) 'заготовка',
+      if (i.expandsOnSale) 'под заказ: списываются продукты техкарты' else if (i.isPrepared) 'заготовка',
       if (i.costPrice > 0) '${i.costPrice % 1 == 0 ? rub(i.costPrice) : '${numText(i.costPrice)} ₽'}/${i.unit.priceUnit.label}' else if (!i.isPrepared && !off) 'нет цены закупки',
       if (value >= 1) 'на ${rub(value.roundToDouble())}',
     ].join(' · ');

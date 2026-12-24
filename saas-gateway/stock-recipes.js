@@ -121,19 +121,19 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
 
   /** Строки из запроса, сверенные со складом. */
   function readLines(src, stock) {
-    if (!Array.isArray(src)) throw bad("Не указаны строки рецепта");
-    if (src.length > MAX_LINES) throw bad(`В рецепте — до ${MAX_LINES} продуктов`);
+    if (!Array.isArray(src)) throw bad("Не указаны строки техкарты");
+    if (src.length > MAX_LINES) throw bad(`В техкарте — до ${MAX_LINES} продуктов`);
     return src.map((l) => {
       const itemId = idOf(l && l.itemId);
       const it = stock[itemId];
-      if (!it) throw new HttpError(409, "Один из продуктов рецепта уже удалили со склада — уберите его и сохраните ещё раз");
+      if (!it) throw new HttpError(409, "Один из продуктов техкарты уже удалили со склада — уберите его и сохраните ещё раз");
       const name = String(it.name || "Продукт");
       const qty = numberOf(l.qty);
       if (qty === null || !(qty > 0)) throw bad(`«${name}»: укажите количество больше нуля`);
       if (qty > 1e6) throw bad(`«${name}»: слишком большое количество — проверьте единицу`);
       const unit = l.unit === undefined || l.unit === "" ? unitOf(it.unit) : l.unit;
       if (!Object.prototype.hasOwnProperty.call(UNIT_LABEL, unit)) throw bad(`«${name}»: выберите единицу`);
-      if (familyOf(unit) !== familyOf(unitOf(it.unit))) throw bad(`«${name}» на складе в «${UNIT_LABEL[unitOf(it.unit)]}» — в рецепте нельзя указать «${UNIT_LABEL[unit]}»`);
+      if (familyOf(unit) !== familyOf(unitOf(it.unit))) throw bad(`«${name}» на складе в «${UNIT_LABEL[unitOf(it.unit)]}» — в техкарте нельзя указать «${UNIT_LABEL[unit]}»`);
       const loss = l.loss === undefined || l.loss === null || l.loss === "" ? 0 : numberOf(l.loss);
       if (loss === null || loss < 0 || loss > 95) throw bad(`«${name}»: отход — от 0 до 95 %`);
       return { itemId, qty: r6(qty), unit, loss: r2(loss) };
@@ -141,7 +141,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
   }
 
   const toDb = (lines) => lines.map((l) => ({ inventoryItemId: l.itemId, weight: l.qty, weightUnit: l.unit, ...(l.loss > 0 ? { lossPercent: l.loss } : {}) }));
-  const changed = () => new HttpError(409, "Этот рецепт уже изменили — на кассе или в другом окне. Откройте его заново, чтобы не потерять чужую правку");
+  const changed = () => new HttpError(409, "Эту техкарту уже изменили — на кассе или в другом окне. Откройте его заново, чтобы не потерять чужую правку");
   const revCheck = (body, now) => { if (typeof body.rev === "string" && body.rev && body.rev !== revOf(now)) throw changed(); };
 
   async function saveDish(tid, uid, body) {
@@ -149,7 +149,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
     const { stock } = await loadAll(tid);
     const lines = readLines(body.lines, stock);
     const portions = body.portions === undefined || body.portions === "" ? 1 : numberOf(body.portions);
-    if (portions === null || !Number.isInteger(portions) || portions < 1 || portions > 10000) throw bad("На сколько порций рецепт — целое число от 1 до 10 000");
+    if (portions === null || !Number.isInteger(portions) || portions < 1 || portions > 10000) throw bad("На сколько порций техкарта — целое число от 1 до 10 000");
     const ref = tenant(tid).collection("menuItems").doc(id);
     const was = await db().runTransaction(async (tx) => {
       const snap = await tx.get(ref);
@@ -182,12 +182,12 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
     if (!own) throw new HttpError(404, "Заготовка не найдена — возможно, её уже удалили");
     const lines = readLines(body.lines, stock);
     for (const l of lines) {
-      if (l.itemId === id) throw bad("Заготовка не может входить в свой рецепт");
+      if (l.itemId === id) throw bad("Заготовка не может входить в свою техкарту");
       if (contains(l.itemId, id, stock)) throw bad(`«${stock[l.itemId].name}» сама готовится из «${own.name}» — получился бы круг`);
     }
     const unit = unitOf(own.unit);
     const output = lines.length ? numberOf(body.output) : 0;
-    if (lines.length && (output === null || !(output > 0) || output > 1e6)) throw bad(`Сколько получается по рецепту — число больше нуля, в «${UNIT_LABEL[unit]}»`);
+    if (lines.length && (output === null || !(output > 0) || output > 1e6)) throw bad(`Сколько получается по техкарте — число больше нуля, в «${UNIT_LABEL[unit]}»`);
     const toOrder = lines.length > 0 && (body.madeToOrder === undefined ? own.madeToOrder === true : body.madeToOrder === true);
     const ref = itemsCol(tid).doc(id);
     const was = await db().runTransaction(async (tx) => {
@@ -197,7 +197,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
       const before = preparedRecipe(it);
       revCheck(body, before);
       if (toOrder && !before.madeToOrder && num(it.quantity) > EPS && body.force !== true) {
-        throw new HttpError(409, `На складе ещё ${qtyText(num(it.quantity), unit)}. «Под заказ» списывает продукты рецепта, а этот остаток останется лежать — потом его нужно будет списать`);
+        throw new HttpError(409, `На складе ещё ${qtyText(num(it.quantity), unit)}. «Под заказ» списывает продукты техкарты, а этот остаток останется лежать — потом его нужно будет списать`);
       }
       tx.update(ref, { recipe: toDb(lines), recipeOutput: output, madeToOrder: toOrder, updatedAt: ts() });
       return { name: String(it.name || ""), before };
@@ -212,7 +212,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
     if (qty === null || !(qty > 0) || qty > 1e6) throw bad("Сколько приготовили — число больше нуля");
     const { stock } = await loadAll(tid);
     if (!stock[itemId]) throw new HttpError(404, "Заготовка не найдена — возможно, её уже удалили");
-    if (!isPrepared(stock[itemId])) throw new HttpError(409, "У этой позиции нет рецепта");
+    if (!isPrepared(stock[itemId])) throw new HttpError(409, "У этой позиции нет техкарты");
     const move = opRef(tid, body);
     const res = await db().runTransaction(async (tx) => {
       if ((await tx.get(move)).exists) return { already: true };
@@ -221,13 +221,13 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
       const live = { ...stock };
       for (const id of [itemId, ...ids]) {
         const snap = await tx.get(itemsCol(tid).doc(id));
-        if (!snap.exists) throw new HttpError(409, "Рецепт или склад только что изменили — откройте заготовку заново");
+        if (!snap.exists) throw new HttpError(409, "Техкарта или склад только что изменили — откройте заготовку заново");
         live[id] = snap.data() || {};
       }
       const top = live[itemId];
-      if (!isPrepared(top)) throw new HttpError(409, "Рецепт только что убрали — откройте заготовку заново");
+      if (!isPrepared(top)) throw new HttpError(409, "Техкарту только что убрали — откройте заготовку заново");
       const draws = productionDraws(itemId, qty, live);
-      if (Object.keys(draws).some((id) => !live[id] || !ids.includes(id))) throw new HttpError(409, "Рецепт только что изменили — откройте заготовку заново");
+      if (Object.keys(draws).some((id) => !live[id] || !ids.includes(id))) throw new HttpError(409, "Техкарту только что изменили — откройте заготовку заново");
       const unit = unitOf(top.unit);
       const short = Object.entries(draws).filter(([id, need]) => num(live[id].quantity) < need - EPS)
         .map(([id, need]) => `${live[id].name}: нужно ${qtyText(need, live[id].unit)}, есть ${qtyText(num(live[id].quantity), live[id].unit)}`);
@@ -249,7 +249,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
       tx.update(itemsCol(tid).doc(itemId), { quantity: after, ...(Math.abs(cost - old) > 0.005 ? { costPrice: cost } : {}), updatedAt: ts() });
       const unitCost = batch > 0 ? batch : old;
       tx.set(move, moveDoc(uid, itemId, top, {
-        type: "production", delta: r6(qty), resultingQty: after, reason: "Приготовили по рецепту", ...(unitCost > 0 ? { unitCost: r4(unitCost) } : {}),
+        type: "production", delta: r6(qty), resultingQty: after, reason: "Приготовили по техкарте", ...(unitCost > 0 ? { unitCost: r4(unitCost) } : {}),
       }));
       return { quantity: after, costPrice: cost, used: Object.keys(draws) };
     });

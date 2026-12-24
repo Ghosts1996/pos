@@ -349,7 +349,7 @@ function createOpenApi(deps) {
   }
 
   /** Страница документов коллекции за период по полю [field], по возрастанию (время, id). */
-  async function pageByTime(colPath, field, range, cursor, map) {
+  async function pageByTime(colPath, field, range, cursor, map, keep = () => true) {
     const startMs = cursor ? Math.max(range.from, cursor.t) : range.from;
     const after = (t, id) => !cursor || t > cursor.t || (t === cursor.t && id > cursor.id);
     for (let limit = PAGE + 1; ; limit *= 4) {
@@ -375,7 +375,7 @@ function createOpenApi(deps) {
       const page = rows.slice(0, PAGE);
       const more = rows.length > PAGE || truncated;
       const last = page[page.length - 1];
-      return { data: page.map((r) => map(r.id, r.d)), next: more && last ? encodeCursor(last.t, last.id) : null };
+      return { data: page.filter((r) => keep(r.d)).map((r) => map(r.id, r.d)), next: more && last ? encodeCursor(last.t, last.id) : null };
     }
   }
 
@@ -411,7 +411,9 @@ function createOpenApi(deps) {
     async sales(tid, tenant, query) {
       const range = parseRange(query, await venueTz(tid), HttpError, now);
       const cursor = decodeCursor(query.get("cursor"), HttpError);
-      return pageByTime(`tenants/${tid}/sessions`, "closedAt", range, cursor, checkOut);
+      return pageByTime(`tenants/${tid}/sessions`, "closedAt", range, cursor, checkOut,
+        // Отменённая доставка и счёт, влитый в другой, — не продажа.
+        (d) => d.status !== "cancelled");
     },
     // Для 1С: розничные продажи по дням (номенклатура, количество, сумма со
     // скидкой, ставка НДС), оплаты по дням, номенклатура — как листы «1С» в

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/fiscal_receipt.dart';
+import 'fiscal_failed.dart';
 import 'kassa_service.dart';
 import 'net_status.dart';
 
@@ -16,7 +17,6 @@ class FiscalQueue {
   FiscalQueue._();
 
   static const _key = 'fiscal_queue_v1';
-  static const _failedKey = 'fiscal_failed_v1';
 
   /// Сколько чеков ждут отправки — для плашки на экране зала.
   static final ValueNotifier<int> pending = ValueNotifier(0);
@@ -27,6 +27,7 @@ class FiscalQueue {
   static void start() {
     if (_timer != null) return;
     unawaited(_load().then((q) => pending.value = q.length));
+    unawaited(FiscalFailed.start());
     NetStatus.online.addListener(() {
       if (NetStatus.online.value) unawaited(flush());
     });
@@ -50,10 +51,10 @@ class FiscalQueue {
     return result;
   }
 
-  static Future<List<Map<String, dynamic>>> _load([String key = _key]) async {
+  static Future<List<Map<String, dynamic>>> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(key);
+      final raw = prefs.getString(_key);
       if (raw == null) return [];
       return [for (final e in jsonDecode(raw) as List) Map<String, dynamic>.from(e as Map)];
     } catch (_) {
@@ -61,10 +62,10 @@ class FiscalQueue {
     }
   }
 
-  static Future<void> _save(List<Map<String, dynamic>> q, [String key = _key]) async {
+  static Future<void> _save(List<Map<String, dynamic>> q) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(key, jsonEncode(q));
-    if (key == _key) pending.value = q.length;
+    await prefs.setString(_key, jsonEncode(q));
+    pending.value = q.length;
   }
 
   static Future<void> enqueue(FiscalReceipt receipt) async {
@@ -73,10 +74,6 @@ class FiscalQueue {
     q.add({'receipt': receipt.toJson(), 'queuedAt': DateTime.now().toIso8601String()});
     await _save(q);
   }
-
-  /// Чеки, которые касса отклонила при повторной отправке (ошибка в данных,
-  /// а не связь) — их нужно пробить вручную.
-  static Future<List<Map<String, dynamic>>> failed() => _load(_failedKey);
 
   static Future<void> flush() async {
     if (_flushing) return;
@@ -99,11 +96,8 @@ class FiscalQueue {
         q = await _load();
         q.removeWhere((e) => (e['receipt'] as Map?)?['receiptId'] == receipt.receiptId);
         await _save(q);
-        if (!result.success) {
-          final f = await _load(_failedKey);
-          f.add({...entry, 'error': result.errorMessage, 'failedAt': DateTime.now().toIso8601String()});
-          await _save(f.length > 50 ? f.sublist(f.length - 50) : f, _failedKey);
-        }
+        // Касса отклонила (ошибка в данных, а не связь) — сам не пробьётся.
+        if (!result.success) await FiscalFailed.fromQueue(receipt, result.errorMessage ?? 'без описания');
       }
     } catch (_) {
       // Следующая попытка — по таймеру или при возврате связи.

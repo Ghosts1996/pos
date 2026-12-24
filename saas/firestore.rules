@@ -147,8 +147,10 @@ service cloud.firestore {
         !('promo' in d) && !('winbackAt' in d) && !('winbackSpent' in d) && !('winbackTries' in d) &&
         !('depositBalance' in d) && !('debtBalance' in d) && !('debtLimit' in d) && !('debtSince' in d) && !('walletAt' in d) &&
         !('referralRewarded' in d) && !('referralsCount' in d) && !('birthdayGreetedYear' in d) && !('bonusAccruedFor' in d) &&
+        !('birthdayGift' in d) && !('birthdayWishedYear' in d) && !('bonusBurnAt' in d) &&
         !('anonymized' in d) && !('anonymizedAt' in d) &&
         d.get('referredBy', '') in ['', null] &&
+        guestBirthdayOk(d) &&
         guestVisitTimeOk(d);
     }
     // Кто пригласил — один раз и только до первого визита, не сам себя.
@@ -157,6 +159,13 @@ service cloud.firestore {
       return d.get('referredBy', '') == o.get('referredBy', '') ||
         (o.get('referredBy', '') in ['', null] && o.get('visits', 0) == 0 &&
          d.referredBy is string && d.referredBy.size() <= 128 && d.referredBy != request.auth.uid);
+    }
+    // День рождения гость вписывает один раз (подарок — раз в год): менять
+    // дату потом может только персонал.
+    function guestBirthdayOk(d) {
+      return !('birthdayDay' in d) && !('birthdayMonth' in d) ||
+        (d.birthdayDay is int && d.birthdayDay >= 1 && d.birthdayDay <= 31 &&
+         d.birthdayMonth is int && d.birthdayMonth >= 1 && d.birthdayMonth <= 12);
     }
     // «Последний визит» веб-версия гостя ставит при посадке за стол — только
     // «сейчас» (±сутки на сбитые часы телефона). Иначе гость ставил себе дату
@@ -176,8 +185,11 @@ service cloud.firestore {
                  'adsConsent', 'adsConsentAt', 'adsConsentEdition', 'promo', 'winbackAt', 'winbackSpent', 'winbackTries',
                  'depositBalance', 'debtBalance', 'debtLimit', 'debtSince', 'walletAt',
                  'referralRewarded', 'referralsCount', 'birthdayGreetedYear', 'bonusAccruedFor',
+                 'birthdayGift', 'birthdayWishedYear', 'bonusBurnAt',
                  'anonymized', 'anonymizedAt']) &&
         guestReferralOk(request.resource.data, resource.data) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['birthdayDay', 'birthdayMonth']) ||
+         (!('birthdayMonth' in resource.data) && guestBirthdayOk(request.resource.data))) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastVisitAt']) ||
          guestVisitTimeOk(request.resource.data));
     }

@@ -448,7 +448,7 @@ export function guideArticles(guide) {
   const list = [];
   for (const sec of guide) {
     for (const it of sec.items || []) {
-      let slug = slugify(it.title) || `${sec.id}-${list.length + 1}`;
+      let slug = slugify(it.url || it.title) || `${sec.id}-${list.length + 1}`;
       if (used.has(slug)) slug = `${slug}-${sec.id}`;
       used.add(slug);
       list.push({ sec, it, slug });

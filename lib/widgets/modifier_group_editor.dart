@@ -336,7 +336,7 @@ class _OptionDialogState extends State<_OptionDialog> {
                 last: true,
                 onTap: _pickDish,
               ),
-              const EditorHint('Спишется рецепт этого блюда. Так собирают комбо и бизнес-ланч: группы «Первое», «Второе», «Напиток».',
+              const EditorHint('Спишется техкарта этого блюда. Так собирают комбо и бизнес-ланч: группы «Первое», «Второе», «Напиток».',
                   padding: EdgeInsets.zero),
             ],
             if (_error != null) EditorHint(_error!, color: AppColors.danger),

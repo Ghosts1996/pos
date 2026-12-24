@@ -32,7 +32,7 @@ https://pii.zalpos.ru/saas/api/v1/<метод>
 | `GET /menu` | `categories` (id, name, order, kind, parentId, `serve` — часы подачи {from, to — минуты от полуночи, days — 1…7}, если раздел подают не весь день) и `items` (id, categoryId, name, price, available, description, weight, weightUnit, imageUrl, vat) |
 | `GET /stoplist` | позиции, которые сейчас недоступны: id, name |
 | `GET /stock` | остатки склада: id, name, category, unit, quantity, minQuantity, costPrice, active |
-| `GET /sales?from=…&to=…` | закрытые чеки за период |
+| `GET /sales?from=…&to=…` | закрытые чеки за период (отменённых заказов и объединённых счетов нет) |
 | `GET /shifts?from=…&to=…` | закрытые смены с цифрами Z-отчёта |
 | `GET /accounting?from=…&to=…[&basis=fiscal]` | продажи для 1С по дням (см. ниже) — одним ответом, без страниц; `basis=fiscal` — только чеки, пробитые на кассе (54-ФЗ), и возвраты по ним |
 

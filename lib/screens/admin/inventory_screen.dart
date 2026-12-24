@@ -103,7 +103,7 @@ class InventoryScreen extends StatelessWidget {
             unselectedLabelStyle: kSaasMode ? const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, letterSpacing: -0.1) : null,
             tabs: const [
               Tab(text: 'Остатки'),
-              Tab(text: 'Рецепты'),
+              Tab(text: 'Техкарты'),
               Tab(text: 'Инвентаризация'),
             ],
           ),
@@ -406,7 +406,7 @@ class _ItemTile extends StatelessWidget {
       title: Text(item.name, style: TextStyle(color: dimmed ? AppColors.textMuted : null)),
       subtitle: Text(
         [
-          if (item.expandsOnSale) 'заготовка под заказ — списываются продукты рецепта' else if (item.isPrepared) 'заготовка',
+          if (item.expandsOnSale) 'заготовка под заказ — списываются продукты техкарты' else if (item.isPrepared) 'заготовка',
           if (item.minQuantity > 0) 'мин. ${item.unit.formatWithLabel(item.minQuantity)}',
           if (item.costPrice > 0)
             '${item.costPrice.toStringAsFixed(0)} ₽/${item.unit.priceUnit.label}',

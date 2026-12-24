@@ -1035,10 +1035,10 @@ X.itemForm = ({ stock = false, tobacco = false } = {}) => X.scr('Новая по
   <div style="margin-top:8px">${field('Цена', { type: 'iprice', val: stock ? '1 200 ₽' : '', style: 'height:48px' })}</div>
   ${stock ? '<div class="gx-hide" data-mark="gram" style="font-size:12px;margin:5px 2px 0">Себестоимость 96 ₽ · <b style="color:var(--ok)">фудкост 8 %</b></div>' : ''}
   ${itemSec('Списание со склада')}
-  ${stock ? `<div class="gx-show" data-mark="prod">${itemSeg(['Не списывать', 'Продукт', 'Рецепт'], 0)}
+  ${stock ? `<div class="gx-show" data-mark="prod">${itemSeg(['Не списывать', 'Продукт', 'Техкарта'], 0)}
     <div class="gx-card" style="display:flex;align-items:center;gap:8px;padding:8px 6px 8px 12px;margin-top:8px;border-color:transparent"><span class="gx-brass">${ic('spark', 16)}</span><span style="flex:1;font-size:12px;line-height:1.3">На складе есть «Смесь для микса» · остаток 2,4 кг</span>${btn('Привязать', { kind: 'text', tap: 'prod' })}</div></div>
-  <div class="gx-alt" data-mark="prod">${itemSeg(['Не списывать', 'Продукт', 'Рецепт'], 1)}<div style="height:4px"></div>${itemRow('остаток 2,4 кг · 4 800 ₽/кг', 'Смесь для микса', { last: true })}
-    ${field('Списывать за порцию, г', { type: 'gram', style: 'height:46px' })}<div class="gx-hide" data-mark="gram" style="font-size:12px;margin:5px 2px 0">Остатка хватит на 120 порций</div></div>` : itemSeg(['Не списывать', 'Продукт', 'Рецепт'], 0)}
+  <div class="gx-alt" data-mark="prod">${itemSeg(['Не списывать', 'Продукт', 'Техкарта'], 1)}<div style="height:4px"></div>${itemRow('остаток 2,4 кг · 4 800 ₽/кг', 'Смесь для микса', { last: true })}
+    ${field('Списывать за порцию, г', { type: 'gram', style: 'height:46px' })}<div class="gx-hide" data-mark="gram" style="font-size:12px;margin:5px 2px 0">Остатка хватит на 120 порций</div></div>` : itemSeg(['Не списывать', 'Продукт', 'Техкарта'], 0)}
   ${tobacco ? `${itemSec('Ограничения')}${switchRow('Позиция 18+', 'Без скидок и бонусов, гость видит только за столом', { tap: 'tob', mark: 'tob' })}` : ''}`,
   { bottom: btn('Сохранить', { icon: 'check', tap: 'save' }) });
 X.itemMore = ({ pct = false } = {}) => X.scr('Позиция меню', `
@@ -1679,13 +1679,13 @@ Z.upd = () => web('Склад', `<h3>Склад · Приход по накла�
     <div style="margin-top:10px">${wBtn('Провести приход', { tap: 'post' })}<span class="gx-hide" data-mark="post" style="margin-left:10px;font-size:13px">${N.ok('Остатки выросли, средняя цена пересчитана')}</span></div></div>`)}`, {});
 
 // Касса: техкарта и заготовка.
-Z.recipe = () => X.scr('Рецепт · Паста карбонара', `${X.h('Продукты (нетто)')}
+Z.recipe = () => X.scr('Техкарта · Паста карбонара', `${X.h('Продукты (нетто)')}
   ${X.line('Спагетти', '120 г')}${X.line('Бекон', '60 г')}${X.line('Сливки 33%', '80 мл')}<div class="gx-unfold" data-mark="add">${X.line('Пармезан · отход 10%', '30 г')}</div>
   ${btn('Продукт', { kind: 'ghost sm', icon: 'plus', tap: 'add', style: 'margin:8px 0' })}
   ${X.card(`${X.line('Себестоимость порции', '<span class="gx-show" data-mark="add">168 ₽</span><span class="gx-alt" data-mark="add">214 ₽</span>', { b: true })}${X.line('Фудкост', '<span class="gx-show" data-mark="add">24 %</span><span class="gx-alt" data-mark="add">31 %</span>')}${X.line('Хватит по остаткам', '42 порции', { mu: true })}`)}`,
   { bottom: btn('Сохранить', { tap: 'save', style: 'width:100%' }) });
-Z.prep = () => X.scr('Бульон куриный', `${X.card(`<div class="gx-mu" style="font-size:12px">Заготовка · готовим сами по рецепту</div>${X.line('Остаток', '<span class="gx-show" data-mark="ok">2 л</span><span class="gx-alt" data-mark="ok">11,5 л</span>', { b: true })}`)}
-  ${X.h('Рецепт на 10 л')}${X.line('Курица', '3 кг')}${X.line('Морковь · отход 20%', '0,5 кг')}${X.line('Лук', '0,4 кг')}${X.line('Вода', '12 л')}`,
+Z.prep = () => X.scr('Бульон куриный', `${X.card(`<div class="gx-mu" style="font-size:12px">Заготовка · готовим сами по техкарте</div>${X.line('Остаток', '<span class="gx-show" data-mark="ok">2 л</span><span class="gx-alt" data-mark="ok">11,5 л</span>', { b: true })}`)}
+  ${X.h('Техкарта на 10 л')}${X.line('Курица', '3 кг')}${X.line('Морковь · отход 20%', '0,5 кг')}${X.line('Лук', '0,4 кг')}${X.line('Вода', '12 л')}`,
   { bottom: btn('Приготовить', { tap: 'cook', style: 'width:100%' }) });
 Z.prepDialog = dialog('Приготовить', `${field('Сколько получилось, л', { type: 'out', focus: true })}<div class="gx-mu" style="font-size:12px;margin-top:8px">Продукты спишутся пропорционально, себестоимость пересчитается.</div>`,
   `${btn('Отмена', { kind: 'text' })}${btn('Готово', { kind: 'sm', tap: 'ok' })}`);
@@ -1875,7 +1875,7 @@ Z.stockCard = () => web('Склад', `<h3>Молоко 3,2 %</h3><div class="gx
   <div style="font-size:13px;margin:4px 0 8px">Станет <b>20 л</b>, цена закупки <b>87,6 ₽/л</b> — средняя с тем, что уже лежит</div>
   ${wBtn('Оприходовать', { tap: 'ok' })}<div class="gx-hide" data-mark="ok" style="font-size:13px;margin-top:8px">${N.ok('Приход проведён. Снова в продаже: Капучино')}</div>`)}`);
 // Кабинет: рецепты блюд и редактор состава.
-Z.recipeWebList = () => web('Склад', `<h3>Рецепты и заготовки</h3>${N.card('Кофе', `
+Z.recipeWebList = () => web('Склад', `<h3>Техкарты и заготовки</h3>${N.card('Кофе', `
   ${Z.row('Капучино', '2 продукта · хватит на 66', '39 ₽ · 16 %')}${Z.row('Раф ванильный', '4 продукта · хватит на 41', '68 ₽ · 21 %')}${Z.row('Латте', '1 продукт · хватит на 62', Z.red('16 ₽ · 6 %'), 'latte')}`)}`);
 Z.recipeWebEdit = () => web('Склад', `<h3>Латте</h3><div class="gx-cols wide2">
   <div class="gx-web-card" style="padding:10px 12px;margin:0"><div class="gx-mu" style="font-size:12px">Себестоимость порции</div><b style="font-size:20px"><span class="gx-show" data-mark="beans">16 ₽</span><span class="gx-alt" data-mark="beans">43 ₽</span></b><div class="gx-mu" style="font-size:12px"><span class="gx-show" data-mark="beans">фудкост 6 %</span><span class="gx-alt" data-mark="beans">фудкост 15 %</span></div></div>
@@ -1883,7 +1883,7 @@ Z.recipeWebEdit = () => web('Склад', `<h3>Латте</h3><div class="gx-col
   ${N.card('Состав', `${Z.row('Молоко 3,2 %', 'на складе 12,4 л', '200 мл · 16 ₽')}<div class="gx-unfold" data-mark="beans" style="--max:60px">${Z.row('Зерно', 'на складе 1 кг', '18 г · 27 ₽')}</div>
   ${wField('Добавить продукт', { type: 'find', ph: 'начните писать название' })}
   <div class="gx-show" data-mark="beans" style="margin:4px 0 8px">${Z.row('Зерно', '1 кг · 1 500 ₽/кг', 'Enter', 'pick')}</div>
-  ${wBtn('Сохранить', { tap: 'ok' })}<div class="gx-hide" data-mark="ok" style="font-size:13px;margin-top:8px">${N.ok('Рецепт сохранён — касса уже знает')}</div>`)}`);
+  ${wBtn('Сохранить', { tap: 'ok' })}<div class="gx-hide" data-mark="ok" style="font-size:13px;margin-top:8px">${N.ok('Техкарта сохранена — касса уже знает')}</div>`)}`);
 // Касса: цена закупки продукта и себестоимость блюда.
 Z.costPrice = () => X.scr('Масло сливочное', `${X.card(`<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div class="gx-mu" style="font-size:12px">Цена закупки</div>
     <b style="font-size:18px"><span class="gx-show" data-mark="ok">9 000 ₽ за кг</span><span class="gx-alt" data-mark="ok">900 ₽ за кг</span></b></div>${btn('Изменить', { kind: 'sm', tap: 'edit' })}</div>`)}
@@ -1957,10 +1957,10 @@ export const SCENES = {
     ],
   },
   'recipe-web': {
-    label: 'Рецепты в кабинете', device: 'web',
+    label: 'Техкарты в кабинете', device: 'web',
     frames: [
-      { screen: Z.recipeWebList(), cap: '«Склад» → «Рецепты и заготовки»: себестоимость и фудкост каждого блюда. У латте 6 % — в рецепте забыли зерно.', acts: [{ wait: 900 }, { tap: 'latte' }, { wait: 500 }] },
-      { screen: Z.recipeWebEdit(), enter: 'push', cap: 'Пишете название — продукт в рецепте. Себестоимость и фудкост меняются на глазах.', acts: [{ wait: 700 }, { type: 'find', text: 'зерно' }, { wait: 400 }, { tap: 'pick', mark: 'beans' }, { wait: 1100 }, { tap: 'ok', mark: 'ok' }, { wait: 1600 }] },
+      { screen: Z.recipeWebList(), cap: '«Склад» → «Техкарты и заготовки»: себестоимость и фудкост каждого блюда. У латте 6 % — в техкарте забыли зерно.', acts: [{ wait: 900 }, { tap: 'latte' }, { wait: 500 }] },
+      { screen: Z.recipeWebEdit(), enter: 'push', cap: 'Пишете название — продукт в техкарте. Себестоимость и фудкост меняются на глазах.', acts: [{ wait: 700 }, { type: 'find', text: 'зерно' }, { wait: 400 }, { tap: 'pick', mark: 'beans' }, { wait: 1100 }, { tap: 'ok', mark: 'ok' }, { wait: 1600 }] },
     ],
   },
   'cost-price': {
@@ -2983,18 +2983,18 @@ export const SCENES = {
     ],
   },
   recipe: {
-    label: 'Рецепт (техкарта)',
+    label: 'Техкарта',
     frames: [
-      { screen: Z.recipe(), cap: 'Админ → «Склад» → «Рецепты» → блюдо. «Продукт» — сколько идёт в порцию (нетто) и отход при обработке.', acts: [{ wait: 500 }, { tap: 'add', mark: 'add' }, { wait: 900 }] },
+      { screen: Z.recipe(), cap: 'Админ → «Склад» → «Техкарты» → блюдо. «Продукт» — сколько идёт в порцию (нетто) и отход при обработке.', acts: [{ wait: 500 }, { tap: 'add', mark: 'add' }, { wait: 900 }] },
       { screen: Z.recipe(), cap: 'Внизу — себестоимость, фудкост и на сколько порций хватит остатков. «Сохранить» — продажа будет списывать склад.', acts: [{ mark: 'add' }, { wait: 900 }, { tap: 'save' }, { wait: 800 }] },
     ],
   },
   prep: {
     label: 'Заготовки',
     frames: [
-      { screen: Z.prep(), cap: 'Заготовка — продукт склада со своим рецептом. Сварили — «Приготовить».', acts: [{ wait: 700 }, { tap: 'cook' }] },
+      { screen: Z.prep(), cap: 'Заготовка — продукт склада со своей техкартой. Сварили — «Приготовить».', acts: [{ wait: 700 }, { tap: 'cook' }] },
       { screen: Z.prep(), over: { kind: 'dialog', html: Z.prepDialog }, cap: 'Впишите, сколько получилось: продукты спишутся пропорционально, заготовка придёт на склад.', acts: [{ type: 'out', text: '9,5' }, { tap: 'ok' }] },
-      { screen: Z.prep(), cap: 'В рецепте блюда укажите заготовку как продукт: «Бульон куриный — 300 мл».', acts: [{ mark: 'ok' }, { wait: 1600 }] },
+      { screen: Z.prep(), cap: 'В техкарте блюда укажите заготовку как продукт: «Бульон куриный — 300 мл».', acts: [{ mark: 'ok' }, { wait: 1600 }] },
     ],
   },
   writeoff: {

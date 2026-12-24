@@ -134,6 +134,27 @@ const UPD = `<?xml version="1.0" encoding="utf-8"?>
   await p.waitForSelector(".zd-overlay");
   await p.click(".zd-overlay .zd-cancel");
   assert.equal((await inv("cola").get()).data().quantity, 30);
+
+  // Накладная по фото — «долгим ответом»: номер задания сразу, результат потом;
+  // один опрос теряется по дороге — кабинет спрашивает снова.
+  if (require("child_process").spawnSync("which", ["tesseract"]).status === 0) {
+    process.env.ZAL_OCR = "1";
+    const asks = [];
+    await p.route("**/invoiceImportAi", async (route) => {
+      const b = JSON.parse(route.request().postData() || "{}");
+      asks.push(b.bgResult ? "result" : b.bg ? "start" : "plain");
+      if (asks.filter((x) => x === "result").length === 1 && b.bgResult) return route.abort();
+      return route.continue();
+    });
+    await p.reload();
+    await p.waitForSelector("#f-upd-photo", { state: "attached" });
+    await p.setInputFiles("#f-upd-photo", path.join(__dirname, "test-fixtures", "ocr", "invoice.jpg"));
+    await p.waitForSelector("#f-upd-post", { timeout: 60000 });
+    assert.equal(asks[0], "start");
+    assert.ok(asks.filter((x) => x === "result").length >= 2 && !asks.includes("plain"), asks.join(","));
+    assert.ok((await p.$$(".f-upd-choice")).length >= 2, "строки накладной на экране");
+    if (shots) await p.screenshot({ path: path.join(shots, "photo.png") });
+  }
   assert.deepEqual(errs, []);
   await browser.close();
   say("e2e-upd-cabinet: ок");

@@ -339,6 +339,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
           const SizedBox(height: 12),
           if (_profile == null) ...[
             Row(
+              crossAxisAlignment: AppScope.isSaasMode ? CrossAxisAlignment.start : CrossAxisAlignment.center,
               children: [
                 Expanded(
                   child: TextField(
@@ -351,14 +352,15 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
                     },
                     decoration: InputDecoration(
                       labelText: 'Телефон гостя',
-                      helperText: AppScope.isSaasMode ? 'Можно последние 4 цифры' : null,
+                      helperText: AppScope.isSaasMode ? 'или последние 4 цифры' : null,
+                      helperMaxLines: 2,
                       isDense: true,
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 OutlinedButton(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                  style: OutlinedButton.styleFrom(minimumSize: Size(0, AppScope.isSaasMode ? 66 : 44)),
                   onPressed: _busy ? null : _findByPhone,
                   child: const Text('Найти'),
                 ),

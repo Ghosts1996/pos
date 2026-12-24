@@ -235,7 +235,7 @@ function createWebhooks(deps) {
         saveCursor(tid, { [cursorField]: maxAt, sent: cur.sent });
       }, onErr(name)));
     };
-    watchDone("order.closed", "sessions", "closedAt", "orders", checkOut, (d) => d.training !== true);
+    watchDone("order.closed", "sessions", "closedAt", "orders", checkOut, (d) => d.training !== true && d.status !== "cancelled");
     watchDone("order.refunded", "sessions", "refundedAt", "refunds", checkOut, (d) => d.training !== true && d.refunded === true);
     watchDone("shift.closed", "shifts", "closedAt", "shifts", shiftOut, (d) => d.status === "closed");
 

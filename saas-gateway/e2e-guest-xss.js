@@ -79,6 +79,7 @@ http.createServer((req, res) => {
   const ALL = [1, 2, 3, 4, 5, 6, 7];
   await set("tenants/tx/happyHours/h1", { title: X("happy"), weekdays: ALL, fromMinutes: 0, toMinutes: 1440, discountPercent: 20, categoryIds: ["c1"], active: true, confirmed: true });
   await set("tenants/tx/happyHours/h2", { title: "Старая", weekdays: ALL, fromMinutes: 0, toMinutes: 1440, discountPercent: 70, categoryIds: [], active: true });
+  await set("tenants/tx/settings/loyalty", { birthdayBonus: 300 });
   await set("tenants/tx/settings/serviceCharge", { enabled: true, percent: 10, title: X("svc") });
 
   const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP *.localhost 127.0.0.1"] });
@@ -150,6 +151,42 @@ http.createServer((req, res) => {
   const note = (await page.innerText("#happyNote")).replace(/\s+/g, " ");
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   if (!/^100 ₽$/.test(outside) || !/^100 ₽ 80 ₽$/.test(inside) || !/до 24:00: −20 %/.test(note)) errors.push(`СЧАСТЛИВЫЕ ЧАСЫ ${JSON.stringify([outside, inside, note])}`);
+
+  // Сроки бонусов и поздравление именинника.
+  const soon = T(now + 5 * 86400000), dd = new Date(now + 5 * 86400000);
+  const ruDay = [dd.getDate(), dd.getMonth() + 1].map((x) => String(x).padStart(2, "0")).join(".") + "." + dd.getFullYear();
+  for (const d of (await store.collection("tenants/tx/clients").get()).docs) {
+    await d.ref.update({ bonusBalance: 300, bonusBurnAt: soon, birthdayGift: { amount: 300, at: T(now), until: soon },
+      promo: { id: "birthday-gift-2026", title: "С наступающим днём рождения!", text: "Поздравляем и дарим вам бонусы.", bonus: 300, until: soon } });
+  }
+  await page.evaluate(() => { location.hash = "#/"; });
+  await page.waitForTimeout(1200);
+  const homeText = await page.evaluate(() => document.body.innerText);
+  if (process.env.SHOT_HOME) await page.screenshot({ path: process.env.SHOT_HOME });
+  for (const x of ["С наступающим днём рождения!", `Подарок ко дню рождения действует до ${ruDay}`, `Бонусы сгорят ${ruDay}`]) {
+    if (!homeText.replace(/\u00a0/g, " ").includes(x)) errors.push("НЕТ НА ГЛАВНОЙ: " + x);
+  }
+
+  // День рождения: заведение дарит бонусы — гость вписывает дату, один раз.
+  await page.evaluate(() => { location.hash = "#/profile"; });
+  await page.waitForSelector("#bdSave");
+  for (const c of await page.$$("[data-consent]")) await c.check();
+  await page.fill("#pName", "Анна");
+  await page.click("#pSave");
+  await page.waitForTimeout(1200);
+  if (process.env.SHOT_BD) { await page.$eval("#bdCard", (e) => e.scrollIntoView({ block: "center" })); await page.screenshot({ path: process.env.SHOT_BD }); }
+  await page.selectOption("#bdDay", "31");
+  await page.selectOption("#bdMonth", "4");
+  await page.click("#bdSave");
+  await page.waitForTimeout(300);
+  await page.selectOption("#bdDay", "7");
+  await page.click("#bdSave");
+  await page.waitForTimeout(1500);
+  const me = (await store.collection("tenants/tx/clients").get()).docs[0].data();
+  const shown = await page.evaluate(() => document.body.innerText);
+  if (me.birthdayDay !== 7 || me.birthdayMonth !== 4 || !/День рождения: 07\.04/.test(shown) || await page.$("#bdSave")) {
+    errors.push(`ДЕНЬ РОЖДЕНИЯ ${JSON.stringify([me.birthdayDay, me.birthdayMonth, /07\.04/.test(shown)])}`);
+  }
 
   const pwn = await page.evaluate(() => window.__pwn || null);
   const text = (await page.evaluate(() => document.body.innerText)).slice(0, 500);

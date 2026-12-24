@@ -210,6 +210,7 @@ test("чеки: суммы и оплаты есть, имён, телефоно�
   const key = (await h.keys(OWNER, { action: "create", name: "k" })).body.key;
   await h.store.doc(`tenants/${TID}/sessions/s1`).set(sessionDoc(Date.UTC(2026, 10, 5, 15)));
   await h.store.doc(`tenants/${TID}/sessions/open`).set({ status: "active", closedAt: null, orderItems: [] });
+  await h.store.doc(`tenants/${TID}/sessions/cancelled`).set(sessionDoc(Date.UTC(2026, 10, 5, 16), { status: "cancelled", paymentCash: 0, paymentTerminal: 0 }));
   const r = await h.get("/api/v1/sales?from=2026-11-05&to=2026-11-05", key);
   assert.strictEqual(r.code, 200, JSON.stringify(r.body));
   assert.strictEqual(r.body.data.length, 1);

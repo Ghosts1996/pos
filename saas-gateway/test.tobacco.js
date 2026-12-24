@@ -151,7 +151,7 @@ const ok = async (name, fn) => { await fn(); n++; console.log(`✓ ${name}`); };
     const done = tob2.scanResult("t9", { job });
     assert.equal(done.status, "done");
     assert.equal(done.items[0].name, "Мангомания");
-    assert.throws(() => tob2.scanResult("t9", { job }), (e) => e.status === 404); // выдаётся один раз
+    assert.deepEqual(tob2.scanResult("t9", { job }), done, "ответ потерялся по дороге — повтор получает тот же");
     // Ошибка ИИ — честный «failed» с текстом, а не «нет связи».
     const r2 = {};
     await tob2.handle({ uid: "u-emp", body: { tenantId: "t9", action: "scanStart", page: { mediaType: "image/gif", data: "QUJD" } } }, r2);

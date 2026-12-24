@@ -46,7 +46,7 @@ class _DishSheetState extends State<_DishSheet> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Text('Касса разложит его на продукты по рецепту.', style: TextStyle(fontSize: 13.5, color: AppColors.textMuted)),
+            child: Text('Касса разложит его на продукты по техкарте.', style: TextStyle(fontSize: 13.5, color: AppColors.textMuted)),
           ),
           ListSearchField(hint: 'Найти блюдо или напиток', onChanged: (v) => setState(() => _q = v)),
           Expanded(

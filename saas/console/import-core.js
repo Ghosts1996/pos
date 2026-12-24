@@ -68,7 +68,7 @@ export const KINDS = {
       F('amount', 'Количество', ['количество', 'кол во', 'брутто', 'нетто', 'вес', 'расход', 'норма', 'норма закладки', 'amount', 'qty', 'amount in', 'amount out', 'structure brutto', 'structure netto', 'gross', 'net', 'quantity']),
       F('unit', 'Единица', ['ед', 'ед изм', 'единица', 'единица измерения', 'unit', 'structure unit', 'measure unit']),
       F('loss', 'Отход, %', ['отход', 'отход %', 'процент отхода', 'потери', 'отходы', 'loss']),
-      F('portions', 'Порций в рецепте', ['порций', 'кол во порций', 'выход порций', 'на порций', 'portions']),
+      F('portions', 'Порций в техкарте', ['порций', 'порций в рецепте', 'кол во порций', 'выход порций', 'на порций', 'portions']),
       // Выход заготовки (полуфабриката): сколько её получается из продуктов строки.
       F('output', 'Выход заготовки', ['выход', 'выход заготовки', 'выход полуфабриката', 'assembled amount', 'yield', 'output']),
       F('what', 'Блюдо или заготовка', ['блюдо или заготовка', 'что это'], X),
@@ -990,7 +990,7 @@ export function planImport(kind, items, existing = {}, { update = false } = {}) 
         const sum = d.lines.reduce((a, l) => { const v = convertUnit(l.amount, l.unit, d.prepUnit); return v == null || a == null ? null : a + v; }, 0);
         d.output = sum && sum > 0 ? Math.round(sum * 1000) / 1000 : 1;
       }
-      if (d.hadRecipe && !update) plan.skip.push({ ...d, why: 'у блюда уже есть рецепт' });
+      if (d.hadRecipe && !update) plan.skip.push({ ...d, why: 'у блюда уже есть техкарта' });
       else (d.hadRecipe ? plan.update : plan.create).push(d);
     }
   } else if (kind === 'staff') {

@@ -203,7 +203,7 @@ class _StockPickerState extends State<_StockPicker> {
         subtitle: Text([
           if (i.category.isNotEmpty) i.category,
           stockLine(i),
-          if (widget.used.contains(i.id)) 'уже в рецепте',
+          if (widget.used.contains(i.id)) 'уже в техкарте',
         ].join(' · ')),
         onTap: () => _done(i),
       );
@@ -489,7 +489,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   /// Что выйдет из выбранной единицы: штуки или порции.
   String get _unitNote => switch (_unit) {
         InventoryUnit.pcs => 'Продаёте целиком: банка, бутылка, пачка — считаем штуками.',
-        InventoryUnit.l || InventoryUnit.ml => 'Наливаете порциями — списывать будем по рецепту: 50 мл, 0,5 л.',
+        InventoryUnit.l || InventoryUnit.ml => 'Наливаете порциями — списывать будем по техкарте: 50 мл, 0,5 л.',
         _ => '',
       };
 

@@ -279,6 +279,11 @@ class GuestLinkService {
         throw StateError('Устройство с ID $newUid не найдено — попросите гостя '
             'открыть приложение и профиль ещё раз');
       }
+      // Старый профиль — свежий: пока искали, бонусы могли потратить. И
+      // деньги уходят с него этой же записью: перенос оборвался — повтор
+      // ничего не удвоит.
+      final was = (await tx.get(oldRef)).data() ?? const <String, dynamic>{};
+      double money(Map<String, dynamic> d, String k) => ((d[k] as num?) ?? 0).toDouble();
       final newData = newSnap.data()!;
       final newBonus = (newData['bonusBalance'] ?? 0).toDouble();
       final newSpent = (newData['totalSpent'] ?? 0).toDouble();
@@ -289,11 +294,25 @@ class GuestLinkService {
       tx.set(newRef, {
         if (Pd.mirror) 'phone': normalized,
         if (Pd.mirror) 'name': mergedName,
-        'bonusBalance': old.bonusBalance + newBonus,
-        'totalSpent': old.totalSpent + newSpent,
-        'visits': old.visits + newVisits,
+        'bonusBalance': money(was, 'bonusBalance') + newBonus,
+        'totalSpent': money(was, 'totalSpent') + newSpent,
+        'visits': money(was, 'visits').toInt() + newVisits,
         if (old.discountCardId.isNotEmpty) 'discountCardId': old.discountCardId,
         if (old.discountPercent > 0) 'discountPercent': old.discountPercent,
+        // Депозит — деньги гостя, долг — деньги заведения.
+        for (final k in const ['depositBalance', 'debtBalance'])
+          if (money(was, k).abs() > 0.004) k: toKop(money(was, k) + money(newData, k)),
+        if (was['debtSince'] != null && money(was, 'debtBalance') > 0.004) 'debtSince': was['debtSince'],
+        for (final k in const ['debtLimit', 'birthdayDay', 'birthdayMonth', 'birthdayGreetedYear', 'birthdayGift'])
+          if (was[k] != null && newData[k] == null) k: was[k],
+      }, SetOptions(merge: true));
+      tx.set(oldRef, {
+        'bonusBalance': 0,
+        'totalSpent': 0,
+        'visits': 0,
+        for (final k in const ['depositBalance', 'debtBalance'])
+          if (was[k] != null) k: 0,
+        'mergedInto': newUid,
       }, SetOptions(merge: true));
     });
 
@@ -304,14 +323,16 @@ class GuestLinkService {
     // а у постоянного гостя за пару лет операций бывает и больше — такой
     // батч отклонялся целиком, и объединение профилей падало с ошибкой,
     // уже успев слить балансы транзакцией выше.
-    final ops = await AppScope.loyaltyCol('bonusOperations').where('clientUid', isEqualTo: old.uid).get();
     const chunkSize = 400;
-    for (var i = 0; i < ops.docs.length; i += chunkSize) {
-      final batch = _db.batch();
-      for (final d in ops.docs.skip(i).take(chunkSize)) {
-        batch.update(d.reference, {'clientUid': newUid});
+    for (final name in ['bonusOperations', if (kSaasMode) 'walletOps']) {
+      final ops = await AppScope.loyaltyCol(name).where('clientUid', isEqualTo: old.uid).get();
+      for (var i = 0; i < ops.docs.length; i += chunkSize) {
+        final batch = _db.batch();
+        for (final d in ops.docs.skip(i).take(chunkSize)) {
+          batch.update(d.reference, {'clientUid': newUid});
+        }
+        await batch.commit();
       }
-      await batch.commit();
     }
 
     // Переносим и историю визитов. Она лежит подколлекцией внутри профиля,
@@ -1041,6 +1062,8 @@ class GuestLinkService {
     final spent = billTotal > 0 ? billTotal : paidAmount;
     if (spent <= 0 && paidAmount <= 0) return;
 
+    // Настройку могли поменять на другой кассе: проценты и «начислять ли».
+    if (kSaasMode) await loadLoyaltyTierSettings().timeout(const Duration(seconds: 4), onTimeout: () {});
     final ref = _clients.doc(clientUid);
     var bonus = 0.0;
     var counted = false;
@@ -1065,6 +1088,7 @@ class GuestLinkService {
         'totalSpent': profile.totalSpent + spent,
         'visits': profile.visits + 1,
         'bonusAccruedFor': sessionId,
+        if (data['bonusBurnAt'] != null) 'bonusBurnAt': FieldValue.delete(),
         'activeSessionId': '',
         'activeTableId': '',
         if (AppScope.chainId != null) 'activeTenantId': '',

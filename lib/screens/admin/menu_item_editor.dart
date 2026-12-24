@@ -363,10 +363,11 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
     final name = _name.text.trim();
     final r = await openRecipeEditor(
       context,
-      title: name.isEmpty ? 'Рецепт' : 'Рецепт: $name',
+      title: name.isEmpty ? 'Новое блюдо' : name,
       lines: _components,
       portions: _portions,
       price: parsePrice(_price.text) ?? 0,
+      dishId: _was.id,
     );
     if (r == null || !mounted) return;
     _changed(() {
@@ -469,7 +470,7 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
         e['stock'] = 'Впишите, сколько списывать';
       }
     } else if (_link == _Link.recipe && _components.isEmpty) {
-      e['stock'] = 'Добавьте продукты в рецепт или выберите «Не списывать»';
+      e['stock'] = 'Добавьте продукты в техкарту или выберите «Не списывать»';
     }
     if (_link != _Link.one && parsePrice(_yield.text) == null) e['yield'] = 'Только число';
     if (_bonusKind != _Bonus.none) {
@@ -846,7 +847,7 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
           items: const [
             ChoiceBarItem(_Link.none, 'Не списывать'),
             ChoiceBarItem(_Link.one, 'Продукт'),
-            ChoiceBarItem(_Link.recipe, 'Рецепт'),
+            ChoiceBarItem(_Link.recipe, 'Техкарта'),
           ],
           value: _link,
           onChanged: (v) => _changed(() => _link = v),
@@ -865,7 +866,7 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
     final like = _name.text.trim().isEmpty ? const <InventoryItem>[] : suggestStock(_name.text, _active, limit: 1);
     return [
       if (like.isEmpty)
-        const EditorHint('Остатки при продаже не изменятся. Продаёте готовый товар — выберите «Продукт», готовите сами — «Рецепт».')
+        const EditorHint('Остатки при продаже не изменятся. Продаёте готовый товар — выберите «Продукт», готовите сами — «Техкарта».')
       else
         EditorTip(
           text: 'На складе есть «${like.first.name}» · ${stockLine(like.first)}',
@@ -965,14 +966,14 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
       if (_components.length > show)
         EditorHint('и ещё ${_components.length - show}', padding: const EdgeInsets.symmetric(vertical: 4)),
       if (_components.isNotEmpty && _portions > 1)
-        EditorHint('Рецепт записан на $_portions ${pluralRu(_portions, 'порцию', 'порции', 'порций')}', padding: const EdgeInsets.only(top: 2)),
+        EditorHint('Техкарта записана на $_portions ${pluralRu(_portions, 'порцию', 'порции', 'порций')}', padding: const EdgeInsets.only(top: 2)),
       for (final p in problems) EditorHint(p, color: AppColors.danger, padding: const EdgeInsets.only(top: 4)),
       const SizedBox(height: 10),
       OutlinedButton.icon(
         style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
         onPressed: _openRecipe,
         icon: const Icon(Icons.receipt_long_outlined, size: 20),
-        label: Text(_components.isEmpty ? 'Составить рецепт' : 'Открыть рецепт'),
+        label: Text(_components.isEmpty ? 'Составить техкарту' : 'Открыть техкарту'),
       ),
     ];
   }

@@ -408,6 +408,31 @@ test("клиент платит сам: дилеру 30 % с первой опл
   assert.strictEqual(await h.dealers.onDirectPayment({ invId: 105, kind: "tenant", id: "t1", amount: 2790 }), null, "режим «баланс» — процента нет");
 });
 
+test("одновременно: две оплаты клиентов, «Перевёл» и «Отозвать», повтор пополнения", async () => {
+  const h = harness();
+  await setup(h);
+  await h.store.collection("partners").doc("D1").set({ dealerMode: "direct", dealerTermsAcceptedAt: T(h.now()), dealerBalance: 5000, dealerLegal: { inn: "7707083893", account: "40702810000000000001" } }, { merge: true });
+  await h.store.collection("tenants").doc("t9").set({ name: "Второе", dealerId: "D1", dealerDirect: true });
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+  await Promise.all([
+    h.dealers.onDirectPayment({ invId: 301, kind: "tenant", id: "t1", amount: 1000 }),
+    h.dealers.onDirectPayment({ invId: 302, kind: "tenant", id: "t9", amount: 1000 }),
+  ]);
+  const d1 = async () => (await h.store.collection("partners").doc("D1").get()).data();
+  const paid = (await h.store.collection("dealerCommissions").get()).docs.reduce((n, x) => n + x.data().commission, 0);
+  assert.ok(paid > 0);
+  assert.strictEqual((await d1()).dealerEarned, paid, "к выплате — оба начисления");
+  await assert.rejects(h.adminCall({ action: "commissionsPaid", id: "D1", sum: paid / 2 }), /доплатите разницу/);
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).commissions.accrued, paid, "непереведённое осталось к выплате");
+  assert.strictEqual((await h.adminCall({ action: "commissionsPaid", id: "D1", sum: paid })).paid, paid);
+  const { id } = await h.dealer({ action: "refundRequest", amount: 2000 });
+  assert.strictEqual((await d1()).dealerBalance, 3000);
+  const r = await Promise.allSettled([h.adminCall({ action: "refundPaid", id }), h.dealer({ action: "refundCancel", id })]);
+  assert.strictEqual(r.filter((x) => x.status === "fulfilled").length, 1, "закрыли один раз");
+  const st = (await h.store.collection("dealerRefunds").doc(id).get()).data().status;
+  assert.strictEqual((await d1()).dealerBalance, st === "paid" ? 3000 : 5000, st);
+});
+
 test("сотрудник дилера: свой процент с первой оплаты и с продлений (и при оплате клиентом напрямую)", async () => {
   const h = harness();
   await setup(h);

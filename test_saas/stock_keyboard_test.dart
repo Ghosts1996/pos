@@ -199,10 +199,10 @@ void main() {
           checkFocused(t, size, kb, 'Приготовить', problems);
           await closeDialog();
 
-          step = "find.text('Рецепт').first";
-          await t.ensureVisible(find.text('Рецепт').first);
+          step = "find.text('Техкарта').first";
+          await t.ensureVisible(find.text('Техкарта').first);
           await settle(t);
-          await t.tap(find.text('Рецепт').first);
+          await t.tap(find.text('Техкарта').first);
           await settle(t);
           step = 'find.byType(TextField).first';
           await t.tap(find.byType(TextField).first);
@@ -211,8 +211,10 @@ void main() {
           checkFocused(t, size, kb, 'Рецепт: количество', problems);
           keyboard(false);
           await settle(t);
-          step = "find.text('Продукт').last";
-          await t.tap(find.text('Продукт').last);
+          step = "find.text('Добавить продукт').last";
+          await t.ensureVisible(find.text('Добавить продукт').last);
+          await settle(t);
+          await t.tap(find.text('Добавить продукт').last);
           await settle(t);
           keyboard(true);
           await settle(t);
@@ -241,7 +243,7 @@ void main() {
     }
   }
 
-  testWidgets('поиск на складе: «Остатки» и «Рецепты» — набрать слово, а не листать', (t) async {
+  testWidgets('поиск на складе: «Остатки» и «Техкарты» — набрать слово, а не листать', (t) async {
     expect(searchMatches('мук пшен', ['Мука пшеничная', 'Бакалея']), isTrue);
     expect(searchMatches('ёж', ['Ежевика']), isTrue);
     expect(searchMatches('мука соль', ['Мука пшеничная']), isFalse);
