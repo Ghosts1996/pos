@@ -425,6 +425,7 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
   async function handleCommit(req, res) {
     const auth = await authOf(req);
     const body = await parseJsonBody(req);
+    if (!Array.isArray(body.writes)) return sendJson(res, 400, { error: "Нет списка записей", code: "invalid-argument" });
     // Слишком глубокая вложенность — отказ сразу (и без карантина: это не чек).
     if (tooDeep(body.writes, MAX_DEPTH + 4)) return sendJson(res, 400, { error: "Слишком глубокая вложенность данных", code: "invalid-argument" });
     // Заведение не оплачено или устройство сверх тарифа — записи не

@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'server_clock.dart';
+import 'signed_lease.dart';
 
 /// «Аренда без связи» кассы (только SaaS): касса работает без интернета, но
 /// не бесконечно. Иначе подписку можно было бы не продлевать, просто
@@ -16,6 +17,11 @@ import 'server_clock.dart';
 /// * перевод часов назад не помогает: «сейчас» — не раньше самого позднего
 ///   времени, которое касса уже видела ([_maxSeen], хранится в памяти
 ///   устройства).
+///
+/// Когда в приложение вписан открытый ключ сервера ([kLeaseKeys]), решает
+/// аренда с подписью сервера ([SignedLease]): даты в памяти устройства можно
+/// поправить, подпись — нет. Без интернета и без подписанной аренды касса
+/// работает [unsignedGrace] с запуска — на случай испорченной памяти.
 class OfflineLease {
   OfflineLease._();
 
@@ -24,6 +30,25 @@ class OfflineLease {
 
   /// За сколько до остановки предупреждать.
   static const warnBefore = Duration(days: 3);
+
+  static const unsignedGrace = Duration(hours: 12);
+  static final Stopwatch _uptime = Stopwatch()..start();
+
+  static List<String> _keys = kLeaseKeys;
+  static SignedLease? _signed;
+  static SignedLease? get signed => _signed;
+  static bool get usesSigned => _keys.isNotEmpty;
+
+  /// Новая аренда с сервера; false — подпись не сошлась, прежняя остаётся.
+  static Future<bool> acceptSigned(String token, {String uid = ''}) async {
+    final l = SignedLease.parse(token, tenantId: _tenant, uid: uid, keys: _keys);
+    if (l == null) return false;
+    _signed = l;
+    try {
+      await (await SharedPreferences.getInstance()).setString(_key('signed'), token);
+    } catch (_) {}
+    return true;
+  }
 
   static String _tenant = '';
   static DateTime? _lastContact;
@@ -43,6 +68,7 @@ class OfflineLease {
   static Future<void> load(String tenantId) async {
     _tenant = tenantId;
     _lastContact = _paidUntil = _maxSeen = null;
+    _signed = null;
     try {
       final p = await SharedPreferences.getInstance();
       DateTime? read(String n) {
@@ -53,6 +79,7 @@ class OfflineLease {
       _lastContact = read('contact');
       _paidUntil = read('paid');
       _maxSeen = read('seen');
+      if (usesSigned) _signed = SignedLease.parse(p.getString(_key('signed')), tenantId: tenantId, keys: _keys);
     } catch (_) {}
     _lastContact ??= now();
     _maxSeen ??= _lastContact;
@@ -68,6 +95,8 @@ class OfflineLease {
     var t = DateTime.now().toUtc();
     final seen = _maxSeen;
     if (seen != null && seen.isAfter(t)) t = seen;
+    final signedAt = _signed?.at;
+    if (signedAt != null && signedAt.isAfter(t)) t = signedAt;
     return t;
   }
 
@@ -90,6 +119,7 @@ class OfflineLease {
   static String? expiredReason([DateTime? at]) {
     final n = at ?? now();
     if (_maxSeen == null || n.isAfter(_maxSeen!)) _maxSeen = n;
+    if (usesSigned) return _signedReason(n);
     final contact = _lastContact;
     if (contact == null) return null;
     final paid = _paidUntil;
@@ -104,16 +134,42 @@ class OfflineLease {
     return null;
   }
 
+  static String? _signedReason(DateTime n) {
+    // Сервер отвечал в этом запуске: оплачено ли, он скажет сам.
+    if (ServerClock.synced) return null;
+    final l = _signed;
+    if (l == null) {
+      return _uptime.elapsed <= unsignedGrace
+          ? null
+          : 'Касса давно не была на связи с сервером. Подключите её к интернету — она проверит оплату и откроется сама.';
+    }
+    if (!n.isAfter(l.until)) return null;
+    final paid = l.paidUntil;
+    return paid != null && !l.until.isAfter(paid.add(graceAfterPaid)) && l.until.isBefore(l.at.add(maxOffline))
+        ? 'Оплаченный срок закончился ${_d(paid)}, а касса с тех пор не была на связи. '
+            'Подключите её к интернету — касса сама проверит оплату и откроется.'
+        : 'Касса не была на связи с сервером с ${_d(l.at)} — больше ${maxOffline.inDays} дней. '
+            'Подключите её к интернету: чеки передадутся, касса откроется сама.';
+  }
+
   /// Предупреждение заранее (за [warnBefore] до остановки); null — рано.
   static String? warning([DateTime? at]) {
     final n = at ?? now();
     final contact = _lastContact;
-    if (contact == null || expiredReason(n) != null) return null;
-    DateTime stop = contact.add(maxOffline);
-    final paid = _paidUntil;
-    if (paid != null && !contact.isAfter(paid)) {
-      final p = paid.add(graceAfterPaid);
-      if (p.isBefore(stop)) stop = p;
+    if (expiredReason(n) != null) return null;
+    DateTime stop;
+    if (usesSigned) {
+      final l = _signed;
+      if (l == null || ServerClock.synced) return null;
+      stop = l.until;
+    } else {
+      if (contact == null) return null;
+      stop = contact.add(maxOffline);
+      final paid = _paidUntil;
+      if (paid != null && !contact.isAfter(paid)) {
+        final p = paid.add(graceAfterPaid);
+        if (p.isBefore(stop)) stop = p;
+      }
     }
     final left = stop.difference(n);
     if (left > warnBefore) return null;
@@ -145,8 +201,10 @@ class OfflineLease {
   }
 
   /// Для тестов.
-  static void debugSet({String tenant = 't', DateTime? lastContact, DateTime? paidUntil, DateTime? maxSeen}) {
+  static void debugSet({String tenant = 't', DateTime? lastContact, DateTime? paidUntil, DateTime? maxSeen, List<String>? keys}) {
     _tenant = tenant;
+    _keys = keys ?? kLeaseKeys;
+    _signed = null;
     _lastContact = lastContact?.toUtc();
     _paidUntil = paidUntil?.toUtc();
     _maxSeen = maxSeen?.toUtc();

@@ -17314,6 +17314,41 @@ function watchAdminPartners() {
 
 // ---------- ПАНЕЛЬ ПЛАТФОРМЫ (СУПЕР-АДМИН) ----------
 
+/** Панель → «Заведения» → «Работа без оплаты»: кого закроет строгий режим (saas-gateway/pay-access.js). */
+async function loadAdminPayGate(action = 'get') {
+  const box = $('f-adm-paygate');
+  if (!box) return;
+  let d;
+  try { d = (await callSaasGateway('adminPayGate', { action })).data; } catch (e) {
+    box.innerHTML = `<b>Работа без оплаты</b><div class="small" style="color:var(--danger);margin-top:6px">${esc(e.message || 'Не загрузилось')}</div>`;
+    return;
+  }
+  const el = $('f-adm-paygate');
+  if (!el) return;
+  const line = (n, text) => (n ? `<li><b>${n}</b> — ${text}</li>` : '');
+  const found = [
+    line(d.noStatus, `без отметки об оплате${d.fromSubscription ? ` (у ${d.fromSubscription} её возьмём из подписки)` : ''}`),
+    line(d.noChain, 'числятся в сети, которой нет'),
+    line(d.noSubscription, 'без подписки'),
+    line(d.subscriptionEnded, 'подписка закончилась, а заведение открыто'),
+    line(d.noEndDate, 'подписка без даты окончания — сама не закроется'),
+  ].join('');
+  el.innerHTML = `<div class="row" style="justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+      <b>Работа без оплаты</b><span class="badge">${d.strict ? 'строгий режим включён' : 'только записываем'}</span></div>
+    <p class="small muted" style="margin:6px 0">Живых заведений: ${d.venues}, работают: ${d.working}. Кто не оплатил, закрыт и сейчас. Строгий режим закрывает и тех, у кого сервер не нашёл отметки об оплате.</p>
+    ${found ? `<ul class="small" style="margin:0 0 8px;padding-left:18px;line-height:1.6">${found}</ul>` : '<p class="small" style="margin:0 0 8px">Заведений с непонятной оплатой нет.</p>'}
+    ${d.strict ? '' : `<p class="small" style="margin:0 0 8px"><b>Закроется, если включить: ${d.willClose}</b></p>`}
+    ${(d.list || []).length ? `<details class="small" style="margin-bottom:8px"><summary>Показать какие (${d.list.length})</summary>${d.list.map((v) => `<div style="padding:6px 0;border-top:1px solid var(--border)">${esc(v.name || v.id)} — ${esc(v.why)}</div>`).join('')}</details>` : ''}
+    <button class="btn-ghost" id="f-paygate-btn">${d.strict ? 'Вернуть «только записывать»' : 'Включить строгий режим'}</button>`;
+  $('f-paygate-btn').onclick = async () => {
+    if (!d.strict && !(await uiConfirm(d.willClose
+      ? `Закроется заведений: ${d.willClose}. Их касса и кабинет попросят оплату. Включить?`
+      : 'Сейчас никто не закроется: правило сработает только на новые случаи. Включить?'))) return;
+    await loadAdminPayGate(d.strict ? 'disable' : 'enable');
+    toast(d.strict ? 'Режим «только записывать»' : 'Строгий режим включён');
+  };
+}
+
 /** Панель → «Заведения» → «Нам доверяют»: кто разрешил показ; «Убрать» — по заявлению владельца (оферта п. 7.13, 30 дней). */
 async function loadAdminShowcase() {
   const box = $('f-adm-showcase');
@@ -17506,6 +17541,7 @@ function screenSuperAdmin() {
         </div>
         <p class="small muted" style="margin:-6px 0 14px">Демо удаляются сами через 3 дня. Удалённые заведения — без данных: их можно убрать из списка совсем.</p>
         <div id="admin-body"><div class="spinner"></div></div>
+        <div class="card" id="f-adm-paygate" style="margin-top:14px"><b>Работа без оплаты</b><div class="small muted" style="margin-top:6px">Загрузка…</div></div>
         <div class="card" id="f-adm-showcase" style="margin-top:14px"><b>«Нам доверяют» на сайте</b><div class="small muted" style="margin-top:6px">Загрузка…</div></div>
       </div>
 
@@ -19020,6 +19056,7 @@ function watchAllTenants() {
   $('f-tenant-show-demo').onchange = draw;
   $('f-tenant-show-deleted').onchange = draw;
   loadAdminShowcase();
+  loadAdminPayGate();
   $('f-tenant-purge-demos').onclick = async () => {
     if (!(await uiConfirm('Удалить все демо-заведения сейчас? Демо, созданные за последний час, останутся — ими могут пользоваться прямо сейчас.'))) return;
     try {

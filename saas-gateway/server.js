@@ -96,6 +96,8 @@ const { INVOICE_AI_PROMPT, invoiceFromAi } = require("./invoice-ai");
 const invoiceOcr = require("./invoice-ocr");
 const menuOcr = require("./menu-ocr");
 const { createAggregators } = require("./aggregators");
+const { createKassaLease } = require("./kassa-lease");
+const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, cleanVenueId, statusProblem, venueProblem } = require("./pay-access");
 const { createGuestBonuses } = require("./guest-bonuses");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -296,6 +298,14 @@ async function parseJsonBody(req, maxBytes) {
   // Вложенность глубже 48 уровней — не данные, а попытка уронить разбор
   // (рекурсивные проверки и JSON.stringify дальше по коду).
   if (jsonTooDeep(body, 48)) throw new HttpError(400, "Слишком глубокая вложенность данных");
+  // Номер заведения и сети — к одному виду здесь, один раз: иначе проверка
+  // оплаты и обработчик понимали бы его по-разному.
+  for (const k of ["tenantId", "chainId"]) {
+    if (body[k] === undefined || body[k] === null) continue;
+    const id = cleanVenueId(body[k]);
+    if (id === null) throw new HttpError(400, k === "chainId" ? "Не указана сеть" : "Не указано заведение");
+    body[k] = id;
+  }
   return body;
 }
 
@@ -579,6 +589,7 @@ async function handleAdminInbox(req, res) {
 /** Колокольчик панели. Обращения — из базы поддержки (supportRouter): после
  *  переезда поддержки в свой файл старая копия в основной базе не меняется,
  *  и закрытое обращение висело бы в колокольчике вечно. */
+let payReport = { at: 0, rows: [] };
 async function adminInboxItems() {
   const safe = async (fn) => { try { return await fn(); } catch (_) { return []; } };
   const docs = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -604,6 +615,12 @@ async function adminInboxItems() {
     title: `Счета дилеров ждут оплаты: ${dInv.length}`, hint: "Пришли деньги — нажмите «Оплата пришла»" });
   if (bInv.length) items.push({ kind: "bankInvoices", tab: "overview", anchor: "admin-bank-invoices", count: bInv.length,
     title: `Счета ИП и организаций ждут оплаты: ${bInv.length}`, hint: "Деньги на счёте — «Оплата получена»" });
+  // Отчёт читает все заведения — для колокольчика хватает раза в 10 минут.
+  if (Date.now() - payReport.at > 600000) payReport = { at: Date.now(), rows: await safe(async () => [await payAccess.report()]) };
+  const gate = payReport.rows;
+  const odd = gate[0] && !gate[0].strict ? gate[0].list.length : 0;
+  if (odd) items.push({ kind: "payGate", tab: "tenants", anchor: "f-adm-paygate", count: odd,
+    title: `Работают без понятной оплаты: ${odd}`, hint: `Строгий режим закроет ${gate[0].willClose} — посмотрите и включите` });
   return items;
 }
 
@@ -640,6 +657,8 @@ async function requireTenantRole(tenantId, uid, allowedRoles) {
   if (!memberDoc.exists || member.status !== "active" || !allowedRoles.includes(member.role)) {
     throw new HttpError(403, "Недостаточно прав в этом заведении");
   }
+  const paid = payAccess.ctx.getStore();
+  if (paid) await requireOperational("t", tenantId, paid.route, paid.isNew);
 }
 
 async function requireChainRole(chainId, uid, allowedRoles) {
@@ -648,6 +667,8 @@ async function requireChainRole(chainId, uid, allowedRoles) {
   if (!memberDoc.exists || member.status !== "active" || !allowedRoles.includes(member.role)) {
     throw new HttpError(403, "Недостаточно прав в этой сети заведений");
   }
+  const paid = payAccess.ctx.getStore();
+  if (paid) await requireOperational("c", chainId, paid.route, paid.isNew);
 }
 
 const CHAIN_ROLE_RANK = { employee: 1, manager: 2, admin: 3, owner: 4 };
@@ -1105,8 +1126,31 @@ const DEFAULT_TRIAL_PLAN_ID = "standard";
  * бесплатных дней (иначе «новое заведение каждые 7 дней» = касса даром).
  * Демо, удалённые до конца пробного срока и оплаченные не считаются.
  */
-async function trialAlreadyUsed(uid) {
+async function trialAlreadyUsed(uid, email = "") {
   if (!uid) return false;
+  if (await trialUsedBy(uid)) return true;
+  // Та же почта в другом написании (ivan+1@…, точки у Gmail) — тот же человек.
+  const same = email ? mailboxOf(email) : "";
+  if (!same) return false;
+  const owners = await db().collection("tenantMembers").where("role", "==", "owner").get();
+  const others = new Set(owners.docs.map((d) => d.data()).filter((m) => m.userId !== uid && m.email && mailboxOf(m.email) === same).map((m) => m.userId));
+  for (const other of others) {
+    if (!(await trialUsedBy(other))) continue;
+    if (await payAccess.isStrict()) return true;
+    payAccess.note("repeat-trial", "/createTenant", uid);
+  }
+  return false;
+}
+/** Ящик без пометок: «+метка» и, у Gmail, точки письмо не различают. */
+function mailboxOf(email) {
+  const [name, host] = String(email || "").trim().toLowerCase().split("@");
+  if (!name || !host) return "";
+  const box = name.split("+")[0];
+  if (["gmail.com", "googlemail.com"].includes(host)) return `${box.replace(/\./g, "")}@gmail.com`;
+  if (["yandex.ru", "ya.ru", "yandex.com", "yandex.by", "yandex.kz"].includes(host)) return `${box.replace(/\./g, "-")}@yandex.ru`;
+  return `${box}@${host}`;
+}
+async function trialUsedBy(uid) {
   const firestore = db();
   const nowMs = Date.now();
   for (const col of ["tenants", "chains"]) {
@@ -1152,7 +1196,7 @@ async function createTenantRecordsNow({ name, slug, chainId = null, uid, email =
   // У точки сети своего тарифа нет, биллинг — на chains/{chainId}; «start» —
   // заглушка, возможности точки считаются по тарифу сети.
   const planSnap = await firestore.collection("plans").doc(resolvedPlanId).get();
-  const trialDays = !chainId && await trialAlreadyUsed(uid) ? 0 : Number(planSnap.data()?.trialDays) || 7;
+  const trialDays = !chainId && await trialAlreadyUsed(uid, email) ? 0 : Number(planSnap.data()?.trialDays) || 7;
 
   const batch = firestore.batch();
   batch.set(tenantRef, {
@@ -1369,7 +1413,7 @@ async function handleCreateChain(req, res) {
     if (requestedSnap.exists && requestedSnap.data().isChainPlan) resolvedPlanId = planId.trim();
   }
   const planSnap = await firestore.collection("plans").doc(resolvedPlanId).get();
-  const trialDays = await trialAlreadyUsed(uid) ? 0 : Number(planSnap.data()?.trialDays) || 7;
+  const trialDays = await trialAlreadyUsed(uid, decoded.email) ? 0 : Number(planSnap.data()?.trialDays) || 7;
 
   const batch = firestore.batch();
   batch.set(chainRef, {
@@ -1449,7 +1493,7 @@ async function handleConvertTenantToChain(req, res) {
   const firestore = db();
   const tenantRef = firestore.collection("tenants").doc(tenantId);
   const tenantSnap = await tenantRef.get();
-  if (!tenantSnap.exists) throw new HttpError(404, "Заведение не найдено");
+  if (!tenantSnap.exists || tenantSnap.data().status === "deleted") throw new HttpError(404, "Заведение не найдено");
   const tenant = tenantSnap.data();
   if (tenant.chainId) throw new HttpError(409, "Заведение уже состоит в сети");
 
@@ -1478,7 +1522,7 @@ async function handleConvertTenantToChain(req, res) {
     if (q.newEndMs) carriedEnd = admin.firestore.Timestamp.fromMillis(q.newEndMs);
   }
   // Подписки у заведения быть не может только при сбое — тогда даём пробный период.
-  const trialDays = oldSub ? 0 : (Number((await firestore.collection("plans").doc(resolvedPlanId).get()).data()?.trialDays) || 7);
+  const trialDays = oldSub || await trialAlreadyUsed(uid, decoded.email) ? 0 : (Number((await firestore.collection("plans").doc(resolvedPlanId).get()).data()?.trialDays) || 7);
 
   const branding = brandingSnap.exists ? brandingSnap.data() : {
     appName: name.trim(), shortName: name.trim().slice(0, 12),
@@ -1492,7 +1536,7 @@ async function handleConvertTenantToChain(req, res) {
 
   const batch = firestore.batch();
   batch.set(chainRef, {
-    name: name.trim(), slug, status: tenant.status === "deleted" ? "trial" : (tenant.status || "trial"),
+    name: name.trim(), slug, status: tenant.status || (oldSub && oldSub.status) || "trial",
     planId: resolvedPlanId, ownerUserId: uid, createdAt: now, updatedAt: now,
     ...venueData.referralOf(tenant), // «Приведи коллегу»: код и бонусы — вместе с подпиской
     // Заведение дилера переходит в сеть — сеть тоже оплачивает дилер.
@@ -2610,6 +2654,7 @@ async function handleMarkBankInvoicePaid(req, res) {
     provider: "bank",
     status: "succeeded",
     tenantId: inv.tenantId, chainId: inv.chainId, planId: inv.planId,
+    paidPoints: Number(inv.locationCount) || 0,
     billingPeriod: normalizeBillingPeriod(inv.billingPeriod),
     amount: Number(inv.amount) || 0,
     purpose: "subscription",
@@ -2939,6 +2984,13 @@ async function handleRobokassaResult(req, res) {
     return sendPlain(res, 200, `OK${invId}`);
   }
 
+  // «Тестовая» оплата настоящего счёта: денег не было, срок не продлеваем.
+  if (String(p.IsTest || "") === "1" && inv.test !== true && !c.test) {
+    await writeAuditLog({ tenantId: inv.tenantId, actorId: null, action: "billingTestForReal", metadata: { invId } });
+    billingAlarm(`Счёт ${invId}: пришло тестовое уведомление на настоящий счёт — срок не продлён.`);
+    return sendPlain(res, 200, `OK${invId}`);
+  }
+
   await settleRobokassaInvoice(invId, inv, p);
   sendPlain(res, 200, `OK${invId}`);
 }
@@ -2972,6 +3024,7 @@ async function settleRobokassaInvoice(invId, inv, p = {}) {
   // Оплатил без галочки — прежнее согласие на автосписания больше не действует.
   const noAutoRenew = !parent && inv.purpose === "subscription" && inv.recurring === false;
   await applySubscriptionPayment({
+    paidPoints: Number(inv.locationCount) || 0,
     eventId: `robokassa_${invId}`,
     provider: "robokassa",
     status: "succeeded",
@@ -3086,7 +3139,7 @@ const applySubscriptionPayment = (opts) => withKeyLock(`payment:${opts.eventId}`
  * продлевает подписку дважды. [extra] — поля провайдера для автопродления
  * (robokassaParentInvId — родительский платёж Робокассы).
  */
-async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId, chainId, planId, billingPeriod, amount, purpose, test = false, extra = {} }) {
+async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId, chainId, planId, billingPeriod, amount, purpose, test = false, extra = {}, paidPoints = 0 }) {
   const billingId = chainId || tenantId;
   const paymentId = eventId;
   const firestore = db();
@@ -3128,6 +3181,12 @@ async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId
     const plansCol = firestore.collection("plans");
     // Сеть сравниваем по месячной цене за все её точки, а не за первую.
     const points = chainId ? Math.max(1, await countChainLocations(chainId)) : 1;
+    // Счёт выставили на N точек, а к оплате их стало больше — срок короче в
+    // той же доле: иначе точки, добавленные даром в пробный период, работали
+    // бы по счёту за одну.
+    const plan = (await plansCol.doc(planId).get()).data() || {};
+    const fullPrice = chainId && paidPoints > 0 && points > paidPoints ? chainPriceForPeriod(plan, billingPeriod, points) : 0;
+    const share = fullPrice > 0 ? Math.min(1, chainPriceForPeriod(plan, billingPeriod, paidPoints) / fullPrice) : 1;
     const monthlyOf = (p) => (chainId ? chainPriceForPeriod(p, "monthly", points) : planPriceForPeriod(p, "monthly"));
     await firestore.runTransaction(async (tx) => {
       const cur = (await tx.get(subRef)).data() || {};
@@ -3158,7 +3217,7 @@ async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId
         provider,
         externalSubscriptionId: paymentId,
         currentPeriodStart: admin.firestore.FieldValue.serverTimestamp(),
-        currentPeriodEnd: admin.firestore.Timestamp.fromMillis(base + periodDays * 86400000),
+        currentPeriodEnd: admin.firestore.Timestamp.fromMillis(Math.round(base + periodDays * 86400000 * share)),
         // Начало срока — бесплатные дни из пробного периода (не за деньги).
         freeUntil: freeMs > 0 ? admin.firestore.Timestamp.fromMillis(now + freeMs) : null,
         cancelAtPeriodEnd: false,
@@ -3185,7 +3244,7 @@ async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId
     }, { merge: true });
     await syncCapabilities(chainId ? { chainId } : { tenantId })
       .catch((e) => console.error(`saas-gateway: возможности тарифа ${billingId}:`, e.message || e));
-    await writeAuditLog({ tenantId, actorId: null, action: "subscriptionPaid", metadata: { paymentId, planId, chainId, ...(test ? { test: true } : {}) } });
+    await writeAuditLog({ tenantId, actorId: null, action: "subscriptionPaid", metadata: { paymentId, planId, chainId, ...(test ? { test: true } : {}), ...(share < 1 ? { paidPoints, points } : {}) } });
     // Письмо владельцу «Оплата получена» с реквизитами (не кассовый чек — его шлёт платёжный сервис).
     if (!test && Number(amount) > 0 && ["robokassa", "bank"].includes(provider)) {
       sendPaymentReceipt({ billingId, isChain: !!chainId, planId, billingPeriod, amount, provider, paymentId })
@@ -11424,7 +11483,6 @@ const shield = createShield({
  */
 const WRITE_GATE_TTL_MS = 30 * 1000;
 const writeGateDevices = new Map();
-const OPERATIONAL = new Set(["trial", "active"]);
 const GUEST_COLLECTIONS = new Set(["guestOrders", "waiterCalls", "reviews", "tips", "waitlist", "clients", "reservations", "giftCardClaims", "sessionClaims", "adsConsents"]);
 const GUEST_DOC_MAX = 32 * 1024;
 
@@ -11510,6 +11568,7 @@ function isStaffUid(store, uid, paths = []) {
   return [...places].every((p) => (store.raw(p) || {}).status === "active");
 }
 
+const KASSA_ONLY = /^tenants\/[^/]+\/(sessions|shifts|cashOps|staffShifts)\//;
 async function dataWriteGate(store, auth, writes, req = null) {
   if (!auth || !auth.uid || !Array.isArray(writes)) return null;
   if (req) {
@@ -11540,13 +11599,20 @@ async function dataWriteGate(store, auth, writes, req = null) {
   for (const tid of tenants) {
     const t = store.raw(`tenants/${tid}`);
     if (!t) continue;
-    const chain = t.chainId ? store.raw(`chains/${t.chainId}`) : null;
-    const off = (x) => x && x.status && !OPERATIONAL.has(x.status);
-    if (off(t) || off(chain)) {
+    const trouble = venueProblem(t, t.chainId ? store.raw(`chains/${t.chainId}`) : null);
+    const strict = (store.raw("platformStatus/payGate") || {}).strict === true;
+    if (trouble && !strict && trouble[0] === "!") payAccess.note(trouble.slice(1), "db", tid);
+    if (trouble && (strict || trouble[0] !== "!")) {
       return { status: 402, code: "subscription-blocked", error: "Касса заблокирована: подписка заведения не оплачена. Владелец оплачивает её в кабинете — после оплаты всё, что сохранено на кассе, отправится само" };
     }
     const mine = store.raw(`tenants/${tid}/devices/${auth.uid}`);
-    if (!mine) continue;
+    if (!mine) {
+      // Чеки и смены пишет только подключённая касса. Без записи в
+      // «Устройствах» она не попала бы в лимит тарифа.
+      if (!writes.some((w) => KASSA_ONLY.test(String((w && w.path) || ""))) || !(store.raw(`tenantMembers/${tid}_${auth.uid}`) || {}).role) continue;
+      if (!strict) { payAccess.note("no-device", "db", tid); continue; }
+      return { status: 403, code: "device-disabled", error: "Касса не подключена к заведению: подключите её кодом из кабинета («Устройства»). Записи сохранены на кассе и уйдут после подключения" };
+    }
     const max = Math.max(0, Math.floor(Number((store.raw(`tenants/${tid}/public/features`) || {}).maxDevices) || 0));
     const inactive = (d) => d.status === "disabled" || d.status === "removed";
     // Отключённая касса записи не теряет: они ждут в очереди устройства и
@@ -12259,6 +12325,12 @@ const board = createBoard({ isOperational: (tid) => venueOperational("t", String
 // Подарки именинникам и срок бонусов (guest-bonuses.js).
 const guestBonuses = createGuestBonuses({ db, admin, isOperational: (tid) => venueOperational("t", String(tid || "")) });
 
+// Работа кассы без интернета — до даты с подписью сервера (kassa-lease.js).
+const kassaLease = createKassaLease({
+  db, verifyAuth, parseJsonBody, sendJson, HttpError, secret: () => tgSecretKey(),
+  isOperational: (tid) => venueOperational("t", tid, "/kassaLease"),
+});
+
 const guestMarketing = createGuestMarketing({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, requireChainRole, writeAuditLog, clientIp,
 });
@@ -12461,64 +12533,91 @@ async function handlePublicMenu(req, res) {
 // без проверки неоплаченное заведение пользовалось бы киоском, доставкой,
 // агрегаторами, ИИ, отчётами и сборкой приложений. Оплата, вход, выгрузка
 // своих данных, удаление, поддержка и уже начатые оплаты гостей — открыты.
-const PAID_ROUTES = new Set([
-  "/telegramSetup", "/telegramLinkCode", "/telegramAccess", "/telegramNotify", "/telegramJoinChain",
-  "/maxSetup", "/maxLinkCode", "/maxAccess", "/maxNotify", "/maxJoinChain",
-  "/guestPayStart", "/guestBookingPay", "/kassaPayStart", "/guestDeliveryOrder", "/guestDeliveryQuote",
-  "/courierAdminList", "/courierAdminSave", "/courierAdminWelcome", "/courierAdminEnable", "/courierAdminCash", "/courierAdminAssign", "/courierAdminRates", "/courierAdminReport",
-  "/deliverySettings", "/deliverySettingsSave", "/deliveryVenuePos", "/deliveryMenuSave", "/deliveryServices", "/deliveryServicesSave",
-  "/deliveryExtQuote", "/deliveryExtCall", "/deliveryExtApprove",
-  "/createBuildJob", "/rolloutApps", "/dataMigrate", "/inviteTenantMember",
-  "/apiKeys", "/webhooks", "/guestReviews", "/guestWallet", "/foodcost", "/stock", "/productHint", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiReport",
-  "/mercury", "/edo", "/onec", "/accountingMail", "/finance", "/taxes", "/bankStatement", "/ledger", "/connectors", "/antifraud", "/vision",
-  "/advisor", "/chainOps", "/aggregatorLink", "/boardLink", "/kioskLink", "/telephonyLink", "/guestSegments", "/guestCampaign",
-  "/aiProxy", "/guestMenuTranslate", "/menuImportAi", "/invoiceImportAi",
-  "/uploadMenuImage", "/uploadBrandingLogo", "/uploadBrandingIcon",
-]);
+// Пометка каждого адреса и причины — pay-access.js.
+const PAID_ROUTES = new Set([...ROUTE_ACCESS].filter(([, g]) => g === "paid").map(([r]) => r));
+const NEW_PAID_ROUTES = new Set([...ROUTE_ACCESS].filter(([, g]) => g === "new").map(([r]) => r));
 // Загрузки файлов: тело — не JSON, заведение — в адресе.
 // Снимки, PDF, выписки и разборы — тела до 16 МБ (точный предел — у обработчика); остальное — до 1 МБ.
 const BIG_BODY_ROUTES = new Set(["/bankStatement", "/menuImportAi", "/invoiceImportAi", "/hallImport", "/tobaccoShelf", "/barShelf", "/aiProxy", "/aiReport", "/dataMigrate"]);
 const PAID_QUERY_ROUTES = new Set(["/uploadMenuImage", "/uploadBrandingLogo", "/uploadBrandingIcon"]);
-const operationalCache = new Map(); // "t:<id>" | "c:<id>" → { at, ok }
+const operationalCache = new Map(); // "t:<id>" | "c:<id>" → { at, problem }
+var payAccess = createPayAccess({ db, admin });
 
-/** Заведение (и его сеть) с действующей подпиской? Кэш 30 с. Нет такого — не блокируем (ответит обработчик). */
-async function venueOperational(kind, id) {
+/** Почему заведение или сеть не работает (statusProblem в pay-access.js);
+ *  "" — работает или такого нет (ответит обработчик). Кэш 30 с. */
+async function venueTrouble(kind, rawId) {
+  const id = cleanVenueId(rawId);
+  if (!id) return id === null ? "unpaid" : "";
   const key = `${kind}:${id}`;
   const hit = operationalCache.get(key);
-  if (hit && Date.now() - hit.at < 30000) return hit.ok;
-  let ok = true;
-  const snap = await db().collection(kind === "c" ? "chains" : "tenants").doc(id).get().catch(() => null);
-  const d = snap && snap.exists ? snap.data() || {} : null;
-  if (d && d.status && !OPERATIONAL.has(d.status)) ok = false;
-  if (ok && d && kind === "t" && d.chainId) ok = await venueOperational("c", String(d.chainId));
-  operationalCache.set(key, { at: Date.now(), ok });
+  if (hit && Date.now() - hit.at < 30000) return hit.problem;
+  const get = async (col, x) => { const d = await db().collection(col).doc(x).get(); return d.exists ? d.data() || {} : null; };
+  let problem = "";
+  if (kind === "c") problem = statusProblem(await get("chains", id));
+  else {
+    const t = await get("tenants", id);
+    problem = venueProblem(t, t && t.chainId ? await get("chains", String(t.chainId)) : null);
+  }
+  operationalCache.set(key, { at: Date.now(), problem });
   if (operationalCache.size > 5000) operationalCache.delete(operationalCache.keys().next().value);
-  return ok;
+  return problem;
+}
+
+/** Заведение (и его сеть) с действующей подпиской? */
+async function venueOperational(kind, id, route = "key") {
+  return !(await payAccess.closed(await venueTrouble(kind, id), route, String(id || "").trim()));
 }
 const SUB_BLOCKED = "Подписка заведения не оплачена — эта возможность откроется после оплаты в кабинете («Оплата»)";
 function blockedError() { const e = new HttpError(402, SUB_BLOCKED); e.code = "SUBSCRIPTION_BLOCKED"; return e; }
-async function requireOperational(tid) {
-  if (typeof tid === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(tid) && !(await venueOperational("t", tid))) throw blockedError();
+
+/** Закрыть платный адрес, если заведение или сеть не оплачены. */
+async function requireOperational(kind, id, route, isNew = false) {
+  if (!id) return;
+  const problem = await venueTrouble(kind, id);
+  if (!problem) return;
+  // Адрес стал платным недавно: до строгого режима только записываем.
+  if (await payAccess.closed(isNew && problem[0] !== "!" ? "!new-route" : problem, route, id)) throw blockedError();
 }
 
-/** Обёртка платного адреса: сначала оплата заведения или сети, потом обработчик. */
+/** Обёртка платного адреса: сначала оплата заведения или сети, потом
+ *  обработчик. Внутри обработчика оплату ещё раз проверяет requireTenantRole —
+ *  по тому номеру, который он на самом деле использует. */
 function paidRouteGate(urlPath, handler) {
+  const isNew = NEW_PAID_ROUTES.has(urlPath);
   return async (req, res) => {
-    let tid = "";
-    let cid = "";
-    if (PAID_QUERY_ROUTES.has(urlPath)) {
-      try { tid = new URL(req.url || "/", "http://x").searchParams.get("tenantId") || ""; } catch (_) { tid = ""; }
-    } else {
+    const ids = [];
+    let q = null;
+    try { q = new URL(req.url || "/", "http://x").searchParams; } catch (_) { q = null; }
+    for (const [k, name] of [["t", "tenantId"], ["c", "chainId"]]) {
+      for (const v of q ? q.getAll(name) : []) ids.push([k, v]);
+    }
+    if (!PAID_QUERY_ROUTES.has(urlPath) && req.method === "POST") {
       req._zalBody = await readBody(req, BIG_BODY_ROUTES.has(urlPath) ? 16 * 1048576 : 1048576);
       let b = {};
       try { b = JSON.parse(req._zalBody || "{}") || {}; } catch (_) { b = {}; }
-      tid = typeof b.tenantId === "string" ? b.tenantId : "";
-      cid = typeof b.chainId === "string" ? b.chainId : "";
+      ids.push(["t", b.tenantId], ["c", b.chainId]);
     }
-    await requireOperational(tid);
-    if (cid && /^[A-Za-z0-9_-]{1,64}$/.test(cid) && !(await venueOperational("c", cid))) throw blockedError();
-    return handler(req, res);
+    for (const [k, v] of ids) {
+      const id = cleanVenueId(v);
+      if (id === null) throw new HttpError(400, k === "c" ? "Не указана сеть" : "Не указано заведение");
+      await requireOperational(k, id, urlPath, isNew);
+    }
+    return payAccess.ctx.run({ route: urlPath, isNew }, () => handler(req, res));
   };
+}
+
+/** Панель: сколько заведений работает без понятной оплаты; строгий режим. */
+async function handleAdminPayGate(req, res) {
+  const decoded = await verifyAuth(req);
+  await requireSuperAdmin(decoded);
+  const { action } = await parseJsonBody(req);
+  if (action === "enable" || action === "disable") {
+    const filled = await payAccess.setStrict(action === "enable", decoded.uid);
+    operationalCache.clear();
+    payReport = { at: 0, rows: [] };
+    await writeAuditLog({ tenantId: null, actorId: decoded.uid, action: "payGateMode", metadata: { strict: action === "enable", filled } });
+  }
+  sendJson(res, 200, await payAccess.report());
 }
 
 const ROUTES = {
@@ -12643,6 +12742,7 @@ const ROUTES = {
   "/venueShowcase": showcase.handle,
   "/adminShowcase": showcase.handleAdmin,
   "/adminInbox": handleAdminInbox,
+  "/adminPayGate": handleAdminPayGate,
   "/convertTenantToChain": handleConvertTenantToChain,
   "/inviteTenantMember": handleInviteTenantMember,
   "/createBuildJob": handleCreateBuildJob,
@@ -12683,6 +12783,7 @@ const ROUTES = {
   "/vision": (req, res) => vision.handle(req, res),
   "/advisor": (req, res) => advisor.handle(req, res),
   "/chainOps": (req, res) => chainOps.handle(req, res),
+  "/kassaLease": (req, res) => kassaLease.handle(req, res),
   "/pinPepper": (req, res) => pinPepper.handle(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
@@ -12858,6 +12959,7 @@ function routeRequest(req, res) {
   if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
   // «Нам доверяют»: название и логотип заведений, которые сами это разрешили.
   if (req.method === "GET" && urlPath === "/publicShowcase") return runHandler(showcase.handlePublic, req, res);
+  if (req.method === "GET" && urlPath === "/kassaLeaseKey") return kassaLease.handleKey(req, res);
   if (req.method === "POST" && urlPath === "/clientError") return handleClientError(req, res);
   if (req.method === "GET" && urlPath === "/downloadBuild") return runHandler(handleDownloadBuild, req, res);
   // Файлы приложений. HEAD — тоже: менеджеры загрузок, антивирусы и мессенджеры
@@ -12887,7 +12989,7 @@ function routeRequest(req, res) {
   if (req.method === "GET" && urlPath === "/supportFile") return runHandler(handleSupportFile, req, res);
   // Статические данные заведения (меню, сотрудники, профиль) — кешируются 5 мин.
   if (req.method === "GET" && urlPath === "/tenantStaticData") return runHandler(handleTenantStaticData, req, res);
-  if (req.method === "GET" && urlPath === "/publicMenu") return runHandler(handlePublicMenu, req, res);
+  if (req.method === "GET" && urlPath === "/publicMenu") return runHandler(paidRouteGate("/publicMenu", handlePublicMenu), req, res);
   if (req.method === "GET" && urlPath === "/partnerOptOut") return runHandler(partners.handleOptOut, req, res);
   if (req.method === "GET" && urlPath === "/db/status") return handleDataStatus(req, res);
   if (req.method === "GET" && urlPath === "/auth/status") return runHandler(handleAuthStatus, req, res);
@@ -12987,7 +13089,7 @@ function routeRequest(req, res) {
 
   const handler = Object.prototype.hasOwnProperty.call(ROUTES, urlPath) ? ROUTES[urlPath] : null;
   if (!handler) return sendJson(res, 404, { error: "адрес не найден" });
-  runHandler(PAID_ROUTES.has(urlPath) ? paidRouteGate(urlPath, handler) : handler, req, res);
+  runHandler(PAID_ROUTES.has(urlPath) || NEW_PAID_ROUTES.has(urlPath) ? paidRouteGate(urlPath, handler) : handler, req, res);
 }
 
 scheduleDemoCleanup();

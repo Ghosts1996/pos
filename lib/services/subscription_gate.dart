@@ -15,6 +15,8 @@ import '../models/tenant_models.dart';
 import '../data/app_db.dart';
 import '../data/local_engine.dart' as engine show onServerContact;
 import '../data/offline_lease.dart';
+import 'app_auth.dart';
+import 'gateway_api.dart';
 
 class SubscriptionGate {
   SubscriptionGate._();
@@ -40,6 +42,26 @@ class SubscriptionGate {
     if (s == null) return null;
     if (s.status == 'trial') return s.trialEndsAt ?? s.currentPeriodEnd;
     return s.currentPeriodEnd ?? s.trialEndsAt;
+  }
+
+  static DateTime? _leaseTriedAt;
+  static DateTime? _leasePaid;
+
+  /// Свежая аренда с подписью сервера: раз в 6 часов и сразу, когда изменился
+  /// оплаченный срок. Не вышло — попробуем через 5 минут, прежняя действует.
+  static Future<void> _refreshLease() async {
+    if (!OfflineLease.usesSigned) return;
+    final now = DateTime.now(), tried = _leaseTriedAt, paid = OfflineLease.paidUntil;
+    final fresh = OfflineLease.signed != null && _leasePaid == paid;
+    if (tried != null && now.difference(tried).abs() < (fresh ? const Duration(hours: 6) : const Duration(minutes: 5))) return;
+    _leaseTriedAt = now;
+    try {
+      final r = await GatewayApi.post('kassaLease');
+      if (await OfflineLease.acceptSigned('${r['lease'] ?? ''}', uid: AppAuth.instance.currentUser?.uid ?? '')) {
+        _leasePaid = paid;
+        _recompute();
+      }
+    } catch (_) {}
   }
 
   static TenantStatus _tenantStatus = TenantStatus.active;
@@ -123,6 +145,7 @@ class SubscriptionGate {
     if (!kSaasMode) return;
     final was = leaseReason.value != null || leaseWarning.value != null;
     OfflineLease.noteContact();
+    unawaited(_refreshLease());
     if (was) _recompute();
   }
 
@@ -130,6 +153,7 @@ class SubscriptionGate {
   /// при смене заведения (переприсоединении устройства) и в тестах.
   static void stop() {
     _leaseTimer?.cancel();
+    _leaseTriedAt = null;
     _leaseTimer = null;
     leaseReason.value = null;
     leaseWarning.value = null;
