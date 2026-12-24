@@ -270,6 +270,7 @@ class _AuditTabState extends State<_AuditTab> {
   static const _saasLabels = {
     ..._labels,
     'check_reopened': 'Чек открыт заново',
+    'checks_merged': 'Счета объединены',
     'staff_shift_closed_manually': 'Смена закрыта вручную',
     'staff_shift_added': 'Смена добавлена вручную',
     'staff_shift_edited': 'Смена исправлена',

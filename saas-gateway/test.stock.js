@@ -278,6 +278,24 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { con
     assert.equal((await item(long.itemId)).name.length, 120);
   });
 
+  await test("списание заготовки «под заказ» — уходят продукты её рецепта, одной записью", async () => {
+    const inv = (id) => T.collection("inventoryItems").doc(id);
+    await inv("cr").set({ name: "Сливки", unit: "l", quantity: 2, costPrice: 400 });
+    await inv("sg").set({ name: "Сахар п/ф", unit: "kg", quantity: 0.1, costPrice: 90 });
+    await inv("crs").set({ name: "Крем", unit: "l", quantity: 0, madeToOrder: true, recipeOutput: 1,
+      recipe: [{ inventoryItemId: "cr", weight: 800, weightUnit: "ml" }, { inventoryItemId: "sg", weight: 100, weightUnit: "g" }] });
+    const opId = op();
+    const short = await call("owner", { action: "writeoff", itemId: "crs", qty: "2", reason: "Порча", opId });
+    assert.equal(short.code, 409);
+    assert.match(short.body.error, /Не хватает продуктов: Сахар п\/ф/);
+    assert.equal((await item("cr")).quantity, 2, "ничего не списано наполовину");
+    const r = await ok({ action: "writeoff", itemId: "crs", qty: "500", unit: "ml", reason: "Порча", opId });
+    assert.equal(r.parts.length, 2);
+    await ok({ action: "writeoff", itemId: "crs", qty: "500", unit: "ml", reason: "Порча", opId });
+    assert.deepEqual([(await item("cr")).quantity, (await item("sg")).quantity, (await item("crs")).quantity], [1.6, 0.05, 0], "повтор не задвоил, у крема минуса нет");
+    assert.match((await moves("cr"))[0].reason, /^Порча — Крем, 0,5 л$/);
+    for (const id of ["cr", "sg", "crs"]) await inv(id).delete();
+  });
   await test("штрихкоды: несколько у продукта, чужой не берём, количество в упаковке уходит с кодом", async () => {
     assert.deepEqual(codesFrom("4601234567893, 14601234567890;04601234567893"), ["04601234567893", "14601234567890"]);
     // одинаково с кассой — те же пары в test/stock_codes_test.dart

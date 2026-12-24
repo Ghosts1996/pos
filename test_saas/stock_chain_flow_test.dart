@@ -129,6 +129,8 @@ void main() {
     use(LocalEngine(baseUrl: _url, storageDir: tmp, auth: _TestAuth()));
     engine.start();
     AppScope.enterTenant('tenantA');
+    // База общая с другими файлами: их недосписанные чеки доводим заранее.
+    while (await fs.finishPendingStock() > 0) {}
     cola33 = await product('Кола 0,33', InventoryUnit.pcs, _cola33);
     cola50 = await product('Кола 0,5', InventoryUnit.pcs, _cola50);
     whisky = await product('Виски Стаффорд 0,7 л', InventoryUnit.l, _whisky);

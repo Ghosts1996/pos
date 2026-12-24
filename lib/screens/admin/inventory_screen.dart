@@ -7,6 +7,7 @@ import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import 'inventory_item_detail_screen.dart';
 import 'inventory_count_screen.dart';
+import 'purchase_screen.dart';
 import 'recipes_tab.dart';
 import 'stock_home.dart';
 import '../../utils/adaptive.dart';
@@ -27,6 +28,10 @@ class InventoryScreen extends StatelessWidget {
   /// Заказ поставщику: всё, что ниже порога «мало на складе», с количеством
   /// до двойного порога. Текст копируется — отправить поставщику в чат.
   Future<void> _showOrderList(BuildContext context) async {
+    if (kSaasMode) {
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PurchaseScreen()));
+      return;
+    }
     final items = await FirestoreService().inventoryItemsStream().first;
     final low = items.where((i) => i.active && i.isLow).toList()..sort((a, b) => a.name.compareTo(b.name));
     if (!context.mounted) return;

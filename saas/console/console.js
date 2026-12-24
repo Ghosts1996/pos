@@ -2196,8 +2196,8 @@ function foodcostBoxHtml(tenantId, canEdit) {
 
     <div class="card">
       <b>Заявка на закупку</b>
-      <p class="small muted" style="margin:4px 0 8px">По расходу за 14 дней и остаткам: чего не хватит на выбранное число дней
-        и что ниже минимума. Количество округлено вверх.</p>
+      <p class="small muted" style="margin:4px 0 8px">Чего не хватает на блюда меню, что ниже порога «мало» и чего не хватит на выбранное число дней
+        по расходу за две недели. Вместо заготовок — продукты для них. Количество округлено вверх.</p>
       <label class="small" style="display:flex;gap:8px;align-items:center;margin-bottom:8px">Запас на
         <select id="f-fc-cover" style="width:auto" ${dis}>${[1, 2, 3, 5, 7, 10, 14].map((d) => `<option value="${d}" ${d === c.coverDays ? 'selected' : ''}>${d} ${pluralDays(d)}</option>`).join('')}</select></label>
       ${st.order.length ? `

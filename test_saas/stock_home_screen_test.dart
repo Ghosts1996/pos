@@ -18,6 +18,7 @@ import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/inventory_models.dart';
+import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/screens/admin/inventory_item_detail_screen.dart';
 import 'package:hookah_pos/screens/admin/inventory_screen.dart';
 import 'package:hookah_pos/screens/admin/receiving_screen.dart';
@@ -307,6 +308,53 @@ void main() {
     expect({for (final m in off) m['itemId']: m['delta']}, {ids['cola']: -3, ids['gin']: -0.7});
     expect(off.map((m) => m['reason']).toSet(), {'Бой / брак: уронили ящик'});
     expect(off.map((m) => m['actId']).toSet().length, 1);
+    await close(t);
+  });
+
+  testWidgets('списание блюда и заготовки «под заказ» — продуктами по рецепту', (t) async {
+    final fs = FirestoreService();
+    late String milk, sauce;
+    await t.runAsync(() async {
+      milk = await fs.addInventoryItem(InventoryItem(id: '', name: 'Сливки 20 %', category: 'Молочное', unit: InventoryUnit.l, quantity: 3, costPrice: 400));
+      sauce = await fs.addInventoryItem(InventoryItem(
+          id: '', name: 'Соус сливочный', category: 'Заготовки', unit: InventoryUnit.l, madeToOrder: true, recipeOutput: 1,
+          recipe: [MenuItemComponent(inventoryItemId: milk, weight: 900, weightUnit: InventoryUnit.ml)]));
+      await db.doc('tenants/tenantA/menuItems/wo-pasta').set(MenuItem(
+          id: 'wo-pasta', categoryId: 'c', name: 'Паста сливочная', price: 590,
+          components: [MenuItemComponent(inventoryItemId: sauce, weight: 200, weightUnit: InventoryUnit.ml)]).toMap());
+      await engine.waitForPendingWrites().timeout(const Duration(seconds: 10));
+    });
+    await show(t, WriteOffScreen(employeeName: 'Анна'));
+    await wait(t, () => find.byKey(const Key('writeoff-dish')).evaluate().isNotEmpty, 'списание');
+    await t.ensureVisible(find.byKey(const Key('writeoff-dish')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('writeoff-dish')));
+    await wait(t, () => find.byKey(const Key('dish-wo-pasta')).evaluate().isNotEmpty, 'меню');
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('dish-wo-pasta')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('dish-portions')), '2');
+    await t.tap(find.byKey(const Key('dish-ok')));
+    // 2 порции × 200 мл соуса × 0,9 = 360 мл сливок.
+    await wait(t, () => find.text('3 → 2,64 л').evaluate().isNotEmpty, 'сливки по рецепту соуса');
+    expect(find.text('Паста сливочная ×2'), findsOneWidget, reason: 'в комментарии — что за блюдо');
+    await shot(t, 'spisanie_dish');
+    await t.ensureVisible(find.byKey(const Key('writeoff-post')));
+    await t.tap(find.byKey(const Key('writeoff-post')));
+    double? q;
+    for (var n = 0; n < 60 && q != 2.64; n++) {
+      await t.pump(const Duration(milliseconds: 200));
+      q = await t.runAsync(() async =>
+          ((await db.doc('tenants/tenantA/inventoryItems/$milk').get(const GetOptions(source: Source.server))).data()!['quantity'] as num).toDouble());
+    }
+    expect(q, 2.64);
+    final s = await t.runAsync(() async => (await db.doc('tenants/tenantA/inventoryItems/$sauce').get(const GetOptions(source: Source.server))).data()!['quantity']);
+    expect(s, 0, reason: 'у соуса минуса нет');
+    // Касса дочитывает свои ответы: её таймеры должны успеть закончиться.
+    for (var n = 0; n < 12; n++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await t.pump(const Duration(milliseconds: 40));
+    }
     await close(t);
   });
 

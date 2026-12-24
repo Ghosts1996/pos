@@ -146,7 +146,10 @@ class ServiceCharge {
   /// позиции изменились.
   static bool syncItems(List<OrderItem> items, Map<String, dynamic> data) {
     if (!kSaasMode) return false;
-    final guests = data['guests'] is num ? (data['guests'] as num).toInt() : 0;
+    // Счёт разделили — порог «от N гостей» считаем по всей компании.
+    int count(Object? v) => v is num ? v.toInt() : 0;
+    final own = count(data['guests']), company = count(data['companyGuests']);
+    final guests = company > own ? company : own;
     final want = appliesTo(
       orderType: (data['orderType'] ?? '').toString(),
       serviceOff: data['serviceOff'] == true,

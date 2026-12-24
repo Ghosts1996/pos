@@ -217,6 +217,10 @@ class MenuItem {
   final double price;
   final bool available;
 
+  /// В стоп-лист блюдо поставила касса — кончились продукты. Только для
+  /// чтения: меняет это сама касса вместе с остатками.
+  final bool stoppedByStock;
+
   /// Фото блюда/позиции — используется в карточке позиции меню и, при
   /// желании, как фото по умолчанию для категории.
   final String imageUrl;
@@ -303,6 +307,7 @@ class MenuItem {
     required this.name,
     required this.price,
     this.available = true,
+    this.stoppedByStock = false,
     this.imageUrl = '',
     this.weight = 0,
     this.weightUnit = InventoryUnit.g,
@@ -434,6 +439,7 @@ class MenuItem {
       name: data['name'] ?? '',
       price: (data['price'] ?? 0).toDouble(),
       available: data['available'] ?? true,
+      stoppedByStock: '${data['autoStoppedBy'] ?? ''}'.isNotEmpty,
       imageUrl: data['imageUrl'] ?? '',
       weight: (data['weight'] as num?)?.toDouble() ?? 0,
       weightUnit: InventoryUnitX.fromName(data['weightUnit'] as String?),
@@ -530,6 +536,7 @@ class MenuItem {
         name: name ?? this.name,
         price: price ?? this.price,
         available: available ?? this.available,
+        stoppedByStock: stoppedByStock,
         imageUrl: imageUrl ?? this.imageUrl,
         weight: weight ?? this.weight,
         weightUnit: weightUnit ?? this.weightUnit,

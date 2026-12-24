@@ -15,8 +15,10 @@ import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
+import '../../utils/recipe_math.dart';
 import '../../utils/scan_code.dart';
 import '../../utils/table_label.dart' show pluralRu;
+import '../../widgets/dish_picker.dart';
 import '../../widgets/editor_parts.dart';
 import '../../widgets/scan_note_bar.dart';
 import '../../widgets/scan_resolver.dart';
@@ -83,6 +85,10 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
       if (found == null || found.qty == null || !mounted) return null;
       final item = _stock![found.item.id] ?? found.item;
       _stock!.putIfAbsent(item.id, () => item);
+      if (item.expandsOnSale) {
+        setState(() => _addParts(flattenStock(item.id, found.qty!, _stock!)));
+        return ScanNote('${item.name}: продукты по рецепту');
+      }
       final line = _doc.add(item, found.qty!, code: code);
       if (line == null) return const ScanNote('Эта упаковка уже в списке', ok: false);
       setState(() {});
@@ -99,7 +105,39 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
     if (p == null || !mounted) return;
     final qty = await _askQty(p, 0);
     if (qty == null || qty <= 0 || !mounted) return;
-    setState(() => _doc.add(p, qty));
+    // Заготовку «под заказ» на складе не держат — уходят продукты её рецепта.
+    setState(() => p.expandsOnSale ? _addParts(flattenStock(p.id, qty, _stock!)) : _doc.add(p, qty));
+  }
+
+  void _addParts(Map<String, double> parts) => parts.forEach((id, q) {
+        final item = _stock![id];
+        if (item != null && q > 0) _doc.add(item, q);
+      });
+
+  /// Блюдо целиком: уронили тарелку, накормили персонал.
+  Future<void> _pickDish() async {
+    try {
+      final menu = await _fs.menuItemsStream().first.timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      final got = await pickDish(context, [for (final m in menu) if (!m.hourly) m]);
+      if (got == null || !mounted) return;
+      final (dish, n) = got;
+      final parts = await _fs.dishParts(dish, n);
+      if (!mounted) return;
+      if (parts.isEmpty) {
+        showNote(ScanNote('У «${dish.name}» нет рецепта — списывать нечего. Заполните его: Склад → «Рецепты»', ok: false));
+        return;
+      }
+      final what = '${dish.name} ${dish.byWeight ? '${numText(n)} кг' : '×${numText(n)}'}';
+      setState(() {
+        _addParts(parts);
+        // В журнале останется, что это было за блюдо.
+        _comment.text = [if (_comment.text.trim().isNotEmpty) _comment.text.trim(), what].join(', ');
+      });
+      showNote(ScanNote('$what — продуктов: ${parts.length}'));
+    } catch (e) {
+      if (mounted) showNote(ScanNote(humanError(e), ok: false));
+    }
   }
 
   Future<double?> _askQty(InventoryItem item, double now) =>
@@ -266,6 +304,8 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
               icon: const Icon(Icons.add_rounded, size: 20),
               label: const Text('Добавить продукт'),
             ),
+            const SizedBox(height: 10),
+            _dishButton(),
             if (_doc.excise.isNotEmpty) ...[const SizedBox(height: 20), _egais()],
           ],
         ],
@@ -308,7 +348,17 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
           icon: const Icon(Icons.search_rounded, size: 20),
           label: const Text('Выбрать со склада'),
         ),
+        const SizedBox(height: 10),
+        _dishButton(),
       ]);
+
+  Widget _dishButton() => OutlinedButton.icon(
+        key: const Key('writeoff-dish'),
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+        onPressed: _pickDish,
+        icon: const Icon(Icons.restaurant_rounded, size: 20),
+        label: const Text('Блюдо из меню'),
+      );
 
   Widget _line(WriteOffLine l) {
     final item = _stock![l.itemId];

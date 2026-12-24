@@ -552,7 +552,10 @@ class OrderItem {
     // Ждущие кнопки «На кухню» уходят последними.
     final liveLeft = qty - ready - draft;
     final draftOut = (n - readyOut) - liveLeft > 0 ? (n - readyOut) - liveLeft : 0;
-    OrderItem part(int q, Map<String, int> b, int r, int sn, int a, int sv, int d) => OrderItem(
+    // Почасовая строка: унесли часть часов — они уже посчитаны и стоят, а
+    // время дальше идёт в исходном счёте, без унесённых часов. Иначе касса
+    // досчитала бы полный срок в обоих счетах.
+    OrderItem part(int q, Map<String, int> b, int r, int sn, int a, int sv, int d, {required bool out}) => OrderItem(
         menuItemId: menuItemId,
         name: name,
         price: price,
@@ -562,7 +565,7 @@ class OrderItem {
         by: b,
         note: note,
         ready: r,
-        since: since,
+        since: out || !hourly ? since : since?.add(Duration(hours: n)),
         sent: sn,
         mods: mods,
         hold: hold,
@@ -572,12 +575,12 @@ class OrderItem {
         readyAt: readyAt,
         servedAt: servedAt,
         kitchenReady: kitchenReady,
-        hourly: hourly,
+        hourly: hourly && !out,
         draft: d);
     return (
-      part(n, taken, readyOut, sentOut, acceptedOut, servedOut, draftOut),
+      part(n, taken, readyOut, sentOut, acceptedOut, servedOut, draftOut, out: true),
       part(qty - n, kept, ready - readyOut, sent - sentOut, accepted - acceptedOut, served - servedOut,
-          draft - draftOut),
+          draft - draftOut, out: false),
     );
   }
 

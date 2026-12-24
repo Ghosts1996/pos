@@ -9,6 +9,8 @@ import 'signals/signal_hub.dart';
 import '../utils/courses.dart';
 import '../utils/weighed.dart';
 import '../utils/time_cafe.dart';
+import '../utils/bill_merge.dart';
+import '../utils/money.dart';
 import '../utils/table_deposit.dart';
 import 'wallet_service.dart';
 import '../utils/service_charge.dart';
@@ -63,6 +65,9 @@ import '../data/local_firestore.dart';
 import '../data/server_clock.dart';
 import '../utils/stock_expiry.dart';
 import '../utils/stock_processing.dart';
+
+/// На сколько частей можно разделить счёт одного стола (SaaS).
+const kMaxSplitChecks = 12;
 
 /// Единая точка доступа к Firestore. Простая, без лишней абстракции.
 class FirestoreService {
@@ -446,7 +451,20 @@ class FirestoreService {
       final toName = (toData?['name'] as String?) ?? '';
       toIds.add(sessionId);
 
-      tx.update(sessionRef, {'tableId': toTableId, 'tableName': toName});
+      List<OrderItem>? items;
+      if (kSaasMode && (session['orderType'] ?? '').toString().isEmpty) {
+        final list = _openCheckItems(session);
+        final price = (toData?['hourlyPrice'] as num?)?.toDouble() ?? 0;
+        if (HourlyLines.moved(list, toName: toName, toPrice: price)) {
+          ServiceCharge.syncItems(list, session);
+          items = list;
+        }
+      }
+      tx.update(sessionRef, {
+        'tableId': toTableId,
+        'tableName': toName,
+        if (items != null) 'orderItems': items.map((e) => e.toMap()).toList(),
+      });
       tx.update(fromRef, {
         'activeSessionIds': fromIds,
         'status': fromIds.isEmpty ? 'free' : 'occupied',
@@ -716,7 +734,9 @@ class FirestoreService {
       if (kSaasMode) tdata = await _withoutStaleChecks(tx, tdata, keep: sessionId);
       final ids = ((tdata['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList();
       final maxOpen = (tdata['maxOpenSessions'] as num?)?.toInt() ?? 2;
-      if (ids.length >= maxOpen) throw TableFullException(maxOpen);
+      // Лимит стола — для чужих компаний. Свой счёт делим и сверх него.
+      final limit = kSaasMode && maxOpen < kMaxSplitChecks ? kMaxSplitChecks : maxOpen;
+      if (ids.length >= limit) throw TableFullException(limit);
 
       final left = Map<String, int>.from(moveQty);
       final keep = <OrderItem>[];
@@ -735,6 +755,20 @@ class FirestoreService {
         }
       }
       if (moved.isEmpty) throw StateError('Нечего переносить — заказ уже изменился');
+      final raw = fromSnap.data()!;
+      if (kSaasMode) {
+        // Процент и депозит стола у каждого счёта свои — их посчитает касса.
+        moved.removeWhere((i) => ServiceCharge.isLine(i) || TableDeposit.isLine(i));
+        if (moved.isEmpty) throw StateError('Эта строка считается сама — выберите блюда или напитки');
+        // Гость уже заплатил онлайн: в его счёте должно остаться на эту сумму.
+        double sum(List<OrderItem> l) => billAfterDiscount(
+            total: l.fold(0.0, (a, i) => a + i.total), promoBase: PromoPolicy.promoBase(l), percent: from.discountPercent);
+        final paid = from.guestPaidTotal;
+        if (paid > 0.004 && sum(from.orderItems) > paid - 0.004 && sum(keep) < paid - 0.004) {
+          throw StateError('Гость уже оплатил онлайн ${rub(paid)} — '
+              'оставьте в этом счёте позиций не меньше чем на эту сумму');
+        }
+      }
 
       final split = SessionModel(
         id: newRef.id,
@@ -748,8 +782,21 @@ class FirestoreService {
         discountCardId: from.discountCardId,
         discountPercent: from.discountPercent,
         orderItems: moved,
+        training: kSaasMode && from.training,
       );
-      tx.set(newRef, split.toMap());
+      final part = split.toMap();
+      if (kSaasMode) {
+        // Компания та же: учебный счёт остаётся учебным, отказ от процента —
+        // отказом, депозит стола — один на всех (см. syncTableDepositLine).
+        part['splitFrom'] = (raw['splitFrom'] ?? '').toString().isEmpty ? sessionId : raw['splitFrom'];
+        if (from.serviceOff) part['serviceOff'] = true;
+        final company = raw['companyGuests'] is num ? raw['companyGuests'] : from.guests;
+        if (company is num && company > 0) part['companyGuests'] = company;
+        ServiceCharge.syncItems(moved, part);
+        ServiceCharge.syncItems(keep, raw);
+        part['orderItems'] = moved.map((e) => e.toMap()).toList();
+      }
+      tx.set(newRef, part);
       tx.update(fromRef, {'orderItems': keep.map((e) => e.toMap()).toList()});
       ids.add(newRef.id);
       tx.update(tableRef, {'activeSessionIds': ids, 'status': 'occupied'});
@@ -757,6 +804,72 @@ class FirestoreService {
 
     await syncTableBusyUntil(tableId);
     return newRef.id;
+  }
+
+  /// Присоединить к счёту [intoId] другой открытый счёт [fromId] (SaaS): все
+  /// его позиции переходят сюда, а сам он закрывается пустым. Одной
+  /// транзакцией: ни потерять, ни задвоить позиции нельзя.
+  Future<void> mergeSessions({required String intoId, required String fromId, String employeeName = ''}) async {
+    _requireOnline('Объединить счета');
+    final intoRef = AppScope.col('sessions').doc(intoId), fromRef = AppScope.col('sessions').doc(fromId);
+    var fromTable = '', intoTable = '', fromName = '';
+    var moved = 0.0;
+    await _db.runTransaction((tx) async {
+      final intoSnap = await tx.get(intoRef), fromSnap = await tx.get(fromRef);
+      if (!intoSnap.exists || !fromSnap.exists) throw StateError('Счёт не найден — возможно, его уже закрыли');
+      final into = SessionModel.fromDoc(intoSnap), from = SessionModel.fromDoc(fromSnap);
+      final problem = BillMerge.problem(into, from);
+      if (problem != null) throw StateError(problem);
+      fromTable = from.tableId;
+      intoTable = into.tableId;
+      fromName = from.tableName;
+      moved = from.totalWithDiscount;
+      final tableRef = AppScope.col('tables').doc(from.tableId);
+      final table = from.tableId.isEmpty ? null : (await tx.get(tableRef)).data();
+
+      final same = into.tableId == from.tableId;
+      final items = BillMerge.items(into.orderItems, from.orderItems, sameTable: same);
+      final raw = {...intoSnap.data()!};
+      // Гостей складываем, только если это не часть того же счёта: там
+      // компания уже посчитана целиком.
+      String rootOf(DocumentSnapshot<Map<String, dynamic>> d) {
+        final r = (d.data()?['splitFrom'] ?? '').toString();
+        return r.isEmpty ? d.id : r;
+      }
+
+      final guests = rootOf(intoSnap) == rootOf(fromSnap)
+          ? (into.guests > from.guests ? into.guests : from.guests)
+          : into.guests + from.guests;
+      if (guests > 0) raw['guests'] = guests.clamp(0, 99);
+      ServiceCharge.syncItems(items, raw);
+      tx.update(intoRef, {
+        'orderItems': items.map((e) => e.toMap()).toList(),
+        if (guests > 0) 'guests': guests.clamp(0, 99),
+      });
+      tx.update(fromRef, {
+        'status': 'cancelled',
+        'closedAt': Timestamp.fromDate(DateTime.now()),
+        'cancelReason': 'Объединён с другим счётом',
+        'mergedInto': intoId,
+        'orderItems': const <Object>[],
+      });
+      if (table != null) {
+        final ids = [for (final e in asList(table['activeSessionIds'])) if ('$e' != fromId) '$e'];
+        tx.update(tableRef, {'activeSessionIds': ids, 'status': ids.isEmpty ? 'free' : 'occupied'});
+      }
+    });
+    // Чаевые, которые гость уже попросил добавить к счёту, едут следом.
+    try {
+      final tips = await AppScope.col('tips').where('sessionId', isEqualTo: fromId).get();
+      for (final d in tips.docs) {
+        if (d.data()['status'] == 'pending') await d.reference.update({'sessionId': intoId});
+      }
+    } catch (_) {}
+    await _releaseGuests(fromId);
+    await syncTableBusyUntil(fromTable);
+    if (intoTable != fromTable) await syncTableBusyUntil(intoTable);
+    unawaited(AuditLogService.instance.log(
+        action: 'checks_merged', employeeName: employeeName, sessionId: intoId, tableName: fromName, amount: moved));
   }
 
   /// Ключ строки заказа для [splitOffItems].
@@ -1239,6 +1352,29 @@ class FirestoreService {
 
   /// Депозит стола (SaaS): перед оплатой поставить/убрать строку недобора.
   /// Возвращает депозит стола (0 — нет депозита или функция выключена).
+  /// Сколько та же компания заказала в других частях разделённого счёта:
+  /// депозит стола один на всех, а не на каждую часть.
+  Future<double> _spentByCompany(String sessionId, String splitFrom) async {
+    final root = splitFrom.isEmpty ? sessionId : splitFrom;
+    final parts = (await AppScope.col('sessions').where('splitFrom', isEqualTo: root).get()).docs.toList();
+    final docs = <String, Map<String, dynamic>>{for (final d in parts) d.id: d.data()};
+    if (root != sessionId && docs.isNotEmpty) {
+      final first = await AppScope.col('sessions').doc(root).get();
+      if (first.exists) docs[root] = first.data()!;
+    }
+    var sum = 0.0;
+    docs.forEach((id, d) {
+      if (id == sessionId || d['refunded'] == true || !const ['active', 'closed'].contains(d['status'])) return;
+      final items = [for (final i in asList(d['orderItems'])) OrderItem.fromMap(Map<String, dynamic>.from(i as Map))];
+      sum += TableDeposit.orderedOf(items, clampPercent(d['discountPercent']));
+      // Недобор, который эта часть уже оплатила.
+      for (final i in items) {
+        if (TableDeposit.isLine(i)) sum += i.total;
+      }
+    });
+    return toKop(sum);
+  }
+
   Future<double> syncTableDepositLine(String sessionId, String tableId) async {
     if (!kSaasMode || !WalletSettings.tableDepositOn || tableId.isEmpty) return 0;
     double deposit = 0;
@@ -1250,8 +1386,12 @@ class FirestoreService {
     // Скидка чека уменьшает зачтённую сумму: депозит — это сколько гость платит.
     var disc = 0.0;
     try {
-      disc =
-          ((await AppScope.col('sessions').doc(sessionId).get()).data()?['discountPercent'] as num?)?.toDouble() ?? 0;
+      final data = (await AppScope.col('sessions').doc(sessionId).get()).data() ?? const {};
+      disc = clampPercent(data['discountPercent']);
+      if (deposit > 0) {
+        final spent = await _spentByCompany(sessionId, (data['splitFrom'] ?? '').toString());
+        deposit = deposit > spent ? toKop(deposit - spent) : 0;
+      }
     } catch (_) {}
     await _editCheckItems(
         sessionId,
@@ -1600,6 +1740,17 @@ class FirestoreService {
     } catch (_) {
       // Подсказка гостю о занятости — не повод не списать склад ниже.
     }
+    await _releaseGuests(sessionId);
+
+    // 4. Списываем склад по позициям заказа (игнорируем ошибки, чтобы не
+    //    блокировать оплату при временных сбоях сети или ненастроенных связях)
+    if (!alreadyClosed && orderItems.isNotEmpty) {
+      await _deductInventoryForSale(orderItems, employeeName);
+    }
+  }
+
+  /// Счёта больше нет: снимаем закрепление за гостем.
+  Future<void> _releaseGuests(String sessionId) async {
     try {
       await AppScope.col('sessionClaims').doc(sessionId).delete();
     } catch (_) {
@@ -1620,12 +1771,6 @@ class FirestoreService {
       }
     } catch (_) {
       // Не критично: приложение гостя видит, что чек закрыт.
-    }
-
-    // 4. Списываем склад по позициям заказа (игнорируем ошибки, чтобы не
-    //    блокировать оплату при временных сбоях сети или ненастроенных связях)
-    if (!alreadyClosed && orderItems.isNotEmpty) {
-      await _deductInventoryForSale(orderItems, employeeName);
     }
   }
 
@@ -1653,6 +1798,15 @@ class FirestoreService {
     final stock = await _stockByIds(invIds);
     // Вложенные техкарты (SaaS): продукты заготовок «под заказ».
     return (menu, kSaasMode ? await withNestedStock(stock, _stockByIds) : stock);
+  }
+
+  /// Продукты на [portions] порций блюда (весового — на столько же кг), в
+  /// единицах склада: списать уронённую тарелку или обед персонала. Пусто —
+  /// рецепта нет. Считается так же, как списание проданного.
+  Future<Map<String, double>> dishParts(MenuItem dish, double portions) async {
+    final one = [OrderItem(menuItemId: dish.id, name: dish.name, price: dish.price, qty: 1)];
+    final (menu, stock) = await _recipeDataFor(one);
+    return {for (final d in saleDraws(one, menu, stock).values) d.inventoryItemId: tidy(d.qty * portions)};
   }
 
   Future<Map<String, InventoryItem>> _stockByIds(Set<String> ids) async {
@@ -2312,6 +2466,7 @@ class FirestoreService {
       rethrow;
     }
     final now = DateTime.now();
+    final old = kSaasMode ? (await AppScope.col('sessions').doc(s.id).get()).data() ?? const {} : const {};
     await AppScope.col('sessions').doc(newId).update({
       'orderItems': ReopenCheck.items(s.orderItems).map((e) => e.toMap()).toList(),
       'discountCardId': s.discountCardId,
@@ -2320,6 +2475,13 @@ class FirestoreService {
       'startTime': Timestamp.fromDate(s.startTime),
       'plannedEnd': Timestamp.fromDate(s.plannedEnd.isAfter(now) ? s.plannedEnd : now.add(const Duration(minutes: 30))),
       'reopenedFrom': s.id,
+      if (kSaasMode) ...{
+        if (s.training) 'training': true,
+        if (s.serviceOff) 'serviceOff': true,
+        if (s.guests > 0) 'guests': s.guests,
+        if (old['splitFrom'] != null) 'splitFrom': old['splitFrom'],
+        if (old['companyGuests'] != null) 'companyGuests': old['companyGuests'],
+      },
       if (uid.isNotEmpty) 'loyaltyClientUid': uid,
     });
     await AppScope.col('sessions').doc(s.id).update({

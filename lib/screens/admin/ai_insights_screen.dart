@@ -17,6 +17,7 @@ import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../widgets/ai_assistant_sheet.dart';
 import '../../widgets/ai_rich_text.dart';
+import 'purchase_screen.dart';
 
 /// Вид разбора: что считает ИИ, подпись, значок.
 class _Kind {
@@ -61,6 +62,9 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
   String? _preparing; // вид, для которого касса сейчас собирает данные
   String? _error;
   String? _errorKind;
+
+  /// Разбор не вышел, потому что этот помощник выключен.
+  String? _offAgent;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
   List<Map<String, dynamic>> _reports = const [];
   bool _loaded = false;
@@ -150,11 +154,23 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
   }
 
   Future<void> _create(_Kind kind) async {
+    if (kSaasMode && !AiSettingsStore.instance.current.isReady) {
+      // Без ИИ заявку на закупку считает сама касса.
+      if (kind.id == 'restock') return _openPlan();
+      setState(() {
+        _selected = kind.id;
+        _error = 'ИИ не подключён: Админ → «Настройки ИИ» → вставьте ключ.';
+        _errorKind = kind.id;
+        _offAgent = null;
+      });
+      return;
+    }
     if (kind.id == 'vision') return _createVision(kind);
     setState(() {
       _selected = kind.id;
       _preparing = kind.id;
       _error = null;
+      _offAgent = null;
     });
     try {
       // Сбор данных за период — не дольше минуты (без связи база отвечала
@@ -162,7 +178,10 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
       final p = await _ai.reportPrompt(kind.id, from: _range.start, to: _range.end).timeout(
           const Duration(seconds: 60),
           onTimeout: () => throw StateError('Данные за период собираются слишком долго — проверьте связь и попробуйте ещё раз'));
-      if (!p.agentEnabled) throw StateError('Агент «${p.agentTitle}» выключен в «Настройках ИИ»');
+      if (!p.agentEnabled) {
+        setState(() => _offAgent = p.agentId);
+        throw StateError('Помощник «${p.agentTitle}» выключен');
+      }
       if (_server) {
         await GatewayApi.post('aiReport', {
           'action': 'start',
@@ -185,6 +204,23 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
       if (mounted) setState(() => _preparing = null);
       if (mounted) setState(() => _localBusy = false);
     }
+  }
+
+  Future<void> _openPlan() =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PurchaseScreen()));
+
+  /// Включить помощника и сразу сделать разбор — не искать его в настройках.
+  Future<void> _enableAgent(_Kind kind) async {
+    final id = _offAgent;
+    if (id == null) return;
+    try {
+      final store = AiSettingsStore.instance, now = store.current;
+      await store.save(now.copyWith(agents: {...now.agents, id: true}));
+    } catch (e) {
+      if (mounted) setState(() => _error = humanError(e));
+      return;
+    }
+    if (mounted) await _create(kind);
   }
 
   Future<String> _runLocal(String kind) => switch (kind) {
@@ -334,7 +370,17 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
   Widget _resultCard() {
     final kind = _kinds.firstWhere((k) => k.id == _selected, orElse: () => _kinds.first);
     if (_error != null && _errorKind == kind.id) {
-      return _panel(kind, Text(_error!, style: TextStyle(color: AppColors.danger)), action: 'Попробовать снова');
+      return _panel(
+          kind,
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_error!, style: TextStyle(color: AppColors.danger)),
+            if (_offAgent != null) ...[
+              const SizedBox(height: 12),
+              FilledButton(
+                  key: const Key('ai-agent-on'), onPressed: () => _enableAgent(kind), child: const Text('Включить и сделать разбор')),
+            ],
+          ]),
+          action: _offAgent != null ? null : 'Попробовать снова');
     }
     if (!_server) {
       if (_localBusy) return _panel(kind, _waiting('Считаю и анализирую…'));
@@ -420,6 +466,15 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
             ),
             const SizedBox(height: 8),
             child,
+            if (kSaasMode && kind.id == 'restock') ...[
+              const SizedBox(height: 10),
+              TextButton.icon(
+                key: const Key('ai-plan-plain'),
+                onPressed: _openPlan,
+                icon: const Icon(Icons.checklist_rounded, size: 18),
+                label: const Text('Открыть список «Что заказать»'),
+              ),
+            ],
             if (action != null) ...[
               const SizedBox(height: 12),
               OutlinedButton.icon(

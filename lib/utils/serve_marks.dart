@@ -22,7 +22,7 @@ class ServeMarks {
       !ServiceCharge.isLine(i) &&
       !TableDeposit.isLine(i) &&
       i.menuItemId != TimeCafe.lineId &&
-      i.menuItemId != HourlyLines.cabinLineId &&
+      !HourlyLines.isCabin(i) &&
       i.menuItemId != kDeliveryFeeItemId;
 
   /// Сколько штук подано и сколько всего подавать.

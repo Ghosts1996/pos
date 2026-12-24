@@ -20,7 +20,7 @@ class ServeMark extends StatelessWidget {
   final double width;
   const ServeMark({super.key, required this.item, this.onTap, this.width = 48});
 
-  static const double _d = 28;
+  static const double _d = 26;
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +66,7 @@ class ServeMark extends StatelessWidget {
                     line: line,
                     dashed: off,
                     green: AppColors.success,
-                    tick: AppColors.surface,
+                    tick: AppColors.onAccent,
                   ),
                   child: SizedBox.square(
                     dimension: _d,
@@ -107,7 +107,7 @@ class _MarkPainter extends CustomPainter {
     final r = size.width / 2 - 1.2;
     final ring = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
+      ..strokeWidth = 1.6
       ..color = line;
     if (fill < 1) {
       if (dashed) {
@@ -152,7 +152,7 @@ class _MarkPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 2.6
+        ..strokeWidth = 2.2
         ..color = tick,
     );
   }
@@ -162,7 +162,7 @@ class _MarkPainter extends CustomPainter {
       o.fill != fill || o.part != part || o.line != line || o.green != green || o.dashed != dashed || o.tick != tick;
 }
 
-/// Полоска под заголовком «Заказ»: «Подано 2 из 5» и «Подать всё».
+/// Под заголовком «Заказ»: «Подано 2 из 5», «Подать всё» и отрезки по порциям.
 class ServeProgress extends StatelessWidget {
   final List<OrderItem> items;
   final VoidCallback? onAll;
@@ -173,57 +173,63 @@ class ServeProgress extends StatelessWidget {
     final p = ServeMarks.progress(items);
     if (p.total == 0) return const SizedBox.shrink();
     final done = p.served >= p.total;
-    final color = done ? AppColors.success : AppColors.textPrimary;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 40,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
             child: Row(
               children: [
-                Icon(done ? Icons.done_all : Icons.room_service_outlined,
-                    size: 18, color: done ? AppColors.success : AppColors.textMuted),
-                const SizedBox(width: 8),
+                if (done) ...[
+                  Icon(Icons.check_circle_rounded, size: 18, color: AppColors.success),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
-                  child: Text(
-                    done ? 'Всё подано' : 'Подано ${p.served} из ${p.total}',
+                  child: Text.rich(
+                    done
+                        ? const TextSpan(text: 'Всё подано')
+                        : TextSpan(children: [
+                            TextSpan(text: 'Подано ', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w500)),
+                            TextSpan(text: '${p.served} из ${p.total}'),
+                          ]),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: color,
+                      color: AppColors.textPrimary,
+                      fontSize: 15,
                       fontWeight: FontWeight.w600,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
                 if (!done && onAll != null)
-                  TextButton.icon(
+                  OutlinedButton.icon(
                     key: const Key('serve-all'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.success,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textPrimary,
+                      side: BorderSide(color: AppColors.border),
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.fromLTRB(12, 0, 16, 0),
                       minimumSize: const Size(0, 40),
                     ),
                     onPressed: onAll,
-                    icon: const Icon(Icons.done_all, size: 18),
+                    icon: Icon(Icons.done_all_rounded, size: 18, color: AppColors.success),
                     label: const Text('Подать всё'),
                   ),
               ],
             ),
           ),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(end: p.total == 0 ? 0 : p.served / p.total),
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutCubic,
-              builder: (_, v, __) => LinearProgressIndicator(
-                value: v,
-                minHeight: 4,
-                color: AppColors.success,
-                backgroundColor: AppColors.border,
+          const SizedBox(height: 8),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: p.served.toDouble()),
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            builder: (_, v, __) => SizedBox(
+              height: 4,
+              child: CustomPaint(
+                painter: _SegmentsPainter(served: v, total: p.total, on: AppColors.success, off: AppColors.border),
               ),
             ),
           ),
@@ -231,6 +237,33 @@ class ServeProgress extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Полоска по порциям: на каждую — свой отрезок. Порций много — сплошная:
+/// отрезки мельче пальца ничего не скажут.
+class _SegmentsPainter extends CustomPainter {
+  final double served;
+  final int total;
+  final Color on, off;
+  const _SegmentsPainter({required this.served, required this.total, required this.on, required this.off});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = total <= 12 ? total : 1;
+    const gap = 4.0;
+    final w = (size.width - gap * (n - 1)) / n;
+    final done = n == 1 ? served / total : served;
+    void bar(double x, double width, Color c) =>
+        canvas.drawRRect(RRect.fromLTRBR(x, 0, x + width, size.height, const Radius.circular(2)), Paint()..color = c);
+    for (var k = 0; k < n; k++) {
+      final x = k * (w + gap), part = (done - k).clamp(0.0, 1.0);
+      bar(x, w, off);
+      if (part > 0) bar(x, w * part, on);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SegmentsPainter o) => o.served != served || o.total != total || o.on != on || o.off != off;
 }
 
 /// «Кухня ещё не отметила „Готово“» — вдруг нажали не ту строку. Возвращает

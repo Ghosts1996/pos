@@ -107,6 +107,10 @@ const expandsOnSale = (it) => !!it && it.madeToOrder === true && isPrepared(it);
 /** Сколько каждого продукта склада нужно на порцию (в единицах склада);
  *  заготовки «под заказ» раскрываются до продуктов — как в кассе. */
 function needsOf(m, stock) {
+  return expandLines(perPortion(m, stock), stock);
+}
+/** Строки [{id, weight, unit}] → продукты склада с раскрытыми заготовками «под заказ». */
+function expandLines(lines, stock) {
   const needs = {};
   const add = (id, amount, unit, depth, path) => {
     const it = stock[id];
@@ -123,7 +127,7 @@ function needsOf(m, stock) {
     }
     needs[id] = (needs[id] || 0) + convert(amount, unit, unitOf(it.unit));
   };
-  for (const l of perPortion(m, stock)) add(l.id, l.weight, l.unit, 0, new Set());
+  for (const l of lines) add(l.id, l.weight, l.unit, 0, new Set());
   return needs;
 }
 
@@ -468,6 +472,8 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     const reason = clip(body.reason, 300);
     if (!reason) throw bad("Укажите причину списания");
     const move = opRef(tid, body);
+    const seen = (await itemsCol(tid).doc(itemId).get()).data();
+    if (expandsOnSale(seen)) return writeoffParts(tid, uid, body, itemId, seen, reason, move);
     const res = await db().runTransaction(async (tx) => {
       if ((await tx.get(move)).exists) return { already: true };
       const { ref, item } = await getItem(tx, tid, itemId);
@@ -482,6 +488,34 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       return { quantity: after };
     });
     return { ...res, itemId, stop: res.already ? { on: [], off: [] } : await stopAfter(tid, [itemId]) };
+  }
+
+  /**
+   * Заготовка «под заказ» своего остатка не имеет: испортили литр соуса —
+   * уходят продукты на литр соуса, одной записью.
+   */
+  async function writeoffParts(tid, uid, body, itemId, made, reason, move) {
+    const { stock } = await loadAll(tid);
+    const qty = inStockUnit(body, made);
+    const parts = Object.entries(expandLines([{ id: itemId, weight: qty, unit: unitOf(made.unit) }], stock)).filter(([, q]) => r6(q) > 0);
+    if (!parts.length) throw new HttpError(409, `У «${clip(made.name, 80)}» в рецепте нет продуктов — списывать нечего`);
+    const res = await db().runTransaction(async (tx) => {
+      if ((await tx.get(move)).exists) return { already: true };
+      const rows = [];
+      for (const [id, q] of parts) rows.push({ ...(await getItem(tx, tid, id)), id, q: r6(q) });
+      const short = rows.filter((r) => r.q > Math.max(0, num(r.item.quantity)) + EPS);
+      if (short.length && body.force !== true) {
+        throw new HttpError(409, `Не хватает продуктов: ${short.map((r) => `${clip(r.item.name, 60)} — есть ${qtyText(num(r.item.quantity), unitOf(r.item.unit))}, нужно ${qtyText(r.q, unitOf(r.item.unit))}`).join("; ")}`);
+      }
+      rows.forEach((r, k) => {
+        const after = r6(num(r.item.quantity) - r.q);
+        tx.update(r.ref, { quantity: after, updatedAt: ts() });
+        tx.set(k ? movesCol(tid).doc(`${move.id}_${k}`) : move,
+          moveDoc(uid, r.id, r.item, { type: "writeoff", delta: -r.q, resultingQty: after, reason: `${reason} — ${clip(made.name, 80)}, ${qtyText(qty, unitOf(made.unit))}` }));
+      });
+      return { parts: rows.map((r) => ({ name: String(r.item.name || ""), qty: r.q, unit: unitOf(r.item.unit) })) };
+    });
+    return { ...res, itemId, stop: res.already ? { on: [], off: [] } : await stopAfter(tid, parts.map(([id]) => id)) };
   }
 
   async function count(tid, uid, body) {

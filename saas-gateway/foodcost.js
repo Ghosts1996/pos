@@ -186,32 +186,95 @@ function alertText(list, { venue = "Заведение", label = "" } = {}) {
 }
 
 /**
- * Заявка на закупку. stock — {id: item}, used — {id: расход за HISTORY_DAYS
- * дней, в единицах позиции}. → [{id, name, unit, quantity, perDay, daysLeft, order, why}]
+ * Заявка на закупку — те же правила, что в кассе (lib/utils/purchase_plan.dart):
+ * чего не хватает на блюда меню, что ниже порога «мало» и чего не хватит на
+ * coverDays по расходу. Заготовки не покупают — в заявку идут их продукты.
+ * stock — {id: item}, used — {id: расход за days дней, в единицах позиции},
+ * menu — {id: блюдо}. → [{id, name, unit, quantity, perDay, daysLeft, order, dishes, why}]
  */
-function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HISTORY_DAYS } = {}) {
-  const out = [];
+const MIN_PORTIONS = 10;
+function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HISTORY_DAYS, menu = {} } = {}) {
+  const need = {};
+  const dishes = {};
+  const have = (it) => Math.max(0, num(it.quantity));
+  const want = (id, q) => { need[id] = Math.max(need[id] || 0, q); };
+  for (const m of Object.values(menu)) {
+    // Сняли с продажи сами — под это блюдо не докупаем.
+    if (m.archived === true || (m.available === false && !m.autoStoppedBy)) continue;
+    const share = m.byWeight === true ? 0.01 : 1;
+    const by = {};
+    for (const l of perPortion(m, stock)) {
+      const it = stock[l.id];
+      if (!it) continue;
+      const parts = it.madeToOrder === true && isPrepared(it) ? unfold(l.id, l.weight, l.unit, stock) : [{ id: l.id, amount: l.weight, unit: l.unit }];
+      for (const f of parts) by[f.id] = (by[f.id] || 0) + convert(f.amount, f.unit, unitOf(stock[f.id].unit));
+    }
+    for (const [id, q] of Object.entries(by)) {
+      if (stock[id].active === false || num(stock[id].quantity) >= q * share - 1e-6) continue;
+      (dishes[id] = dishes[id] || []).push(String(m.name || ""));
+      want(id, q * (m.byWeight === true ? 1 : MIN_PORTIONS));
+    }
+  }
   for (const [id, it] of Object.entries(stock)) {
-    if (it.active === false) continue;
-    const q = Math.max(0, num(it.quantity));
+    if (it.active === false || (it.madeToOrder === true && isPrepared(it))) continue;
     const perDay = num(used[id]) / days;
+    if (perDay > 0) want(id, perDay * coverDays);
     const min = num(it.minQuantity);
-    const need = Math.max(perDay * coverDays, min);
-    if (need <= 0 || q >= need) continue;
+    if (min > 0 && num(it.quantity) <= min) want(id, min * 2);
+  }
+  // Заготовку готовят: докупаем продукты её рецепта.
+  const extra = {};
+  const cook = (id, q, depth, names) => {
+    const it = stock[id];
+    if (!(q > 0) || depth > MAX_DEPTH) return;
+    const k = q / num(it.recipeOutput);
+    for (const c of it.recipe) {
+      const sid = String((c && c.inventoryItemId) || "");
+      const sub = stock[sid];
+      if (!sub || sid === id || !(num(c.weight) > 0)) continue;
+      const part = convert(gross(c), unitOf(c.weightUnit), unitOf(sub.unit)) * k;
+      if (isPrepared(sub)) { cook(sid, sub.madeToOrder === true ? part : part - have(sub), depth + 1, names); continue; }
+      extra[sid] = (extra[sid] || 0) + part;
+      if (have(sub) < part - 1e-6) (dishes[sid] = dishes[sid] || []).push(...names);
+    }
+  };
+  for (const id of Object.keys(need)) if (isPrepared(stock[id])) cook(id, need[id] - have(stock[id]), 0, dishes[id] || []);
+  for (const [id, q] of Object.entries(extra)) want(id, q);
+
+  const out = [];
+  for (const [id, target] of Object.entries(need)) {
+    const it = stock[id];
+    if (isPrepared(it) || it.active === false) continue;
+    const q = have(it);
+    const raw = target - q;
+    if (raw <= 1e-6) continue;
+    const perDay = num(used[id]) / days;
     const unit = unitOf(it.unit);
     // Округляем заказ вверх до удобного: штуки — до целых, г/мл — до 100, кг/л — до 0,5.
-    const raw = Math.max(need - q, 0);
     const step = unit === "pcs" ? 1 : unit === "g" || unit === "ml" ? 100 : 0.5;
-    const order = Math.ceil(raw / step) * step;
-    if (order <= 0) continue;
+    const order = Math.ceil(raw / step - 1e-9) * step;
+    const min = num(it.minQuantity);
+    const names = [...new Set(dishes[id] || [])];
     out.push({
       id, name: String(it.name || ""), unit, quantity: round2(q), perDay: round2(perDay),
       daysLeft: perDay > 0 ? Math.floor(q / perDay) : null, order: round2(order),
-      cost: num(it.costPrice) > 0 ? round2(costOf(it, order, unit)) : null,
-      why: q <= min && min > 0 ? "ниже минимума" : `хватит на ${perDay > 0 ? Math.floor(q / perDay) : 0} дн.`,
+      cost: num(it.costPrice) > 0 ? round2(costOf(it, order, unit)) : null, dishes: names,
+      why: names.length ? `в стопе: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` и ещё ${names.length - 3}` : ""}`
+        : q <= min && min > 0 ? "ниже минимума" : `хватит на ${perDay > 0 ? Math.floor(q / perDay) : 0} дн.`,
     });
   }
-  return out.sort((a, b) => (a.daysLeft ?? 99) - (b.daysLeft ?? 99) || a.name.localeCompare(b.name, "ru"));
+  return out.sort((a, b) => (b.dishes.length > 0) - (a.dishes.length > 0) || (a.daysLeft ?? 99) - (b.daysLeft ?? 99) || a.name.localeCompare(b.name, "ru"));
+}
+
+/** Заготовка «под заказ» → продукты её рецепта на любую глубину. */
+function unfold(id, amount, unit, stock, depth = 0, path = new Set()) {
+  const it = stock[id];
+  if (!it) return [];
+  if (!(it.madeToOrder === true && isPrepared(it)) || depth >= MAX_DEPTH || path.has(id)) return [{ id, amount, unit }];
+  const k = convert(amount, unit, unitOf(it.unit)) / num(it.recipeOutput);
+  const next = new Set(path).add(id);
+  return it.recipe.filter((c) => c && c.inventoryItemId && num(c.weight) > 0 && String(c.inventoryItemId) !== id)
+    .flatMap((c) => unfold(String(c.inventoryItemId), gross(c) * k, unitOf(c.weightUnit), stock, depth + 1, next));
 }
 
 function orderText(list, { venue = "Заведение", label = "", coverDays = DEFAULTS.coverDays } = {}) {
@@ -268,12 +331,21 @@ function createFoodcost(deps) {
     const since = Timestamp.fromMillis(now() - HISTORY_DAYS * DAY);
     const snap = await tenant(tid).collection("inventoryMovements").where("createdAt", ">=", since).get();
     const used = {};
+    let first = 0;
     for (const d of snap.docs) {
       const m = d.data() || {};
       if (!["writeoff", "production", "processing"].includes(m.type) || !(num(m.delta) < 0) || !m.itemId || !fifo.isLive(m)) continue;
       used[m.itemId] = (used[m.itemId] || 0) - fifo.deltaIn(m, unitOf((stock[m.itemId] || m).unit));
+      const at = typeof m.createdAt?.toMillis === "function" ? m.createdAt.toMillis() : 0;
+      if (at && (!first || at < first)) first = at;
     }
-    return used;
+    // У нового заведения неделя продаж — это неделя, а не две.
+    return { used, days: first ? Math.min(HISTORY_DAYS, Math.max(2, (now() - first) / DAY)) : HISTORY_DAYS };
+  }
+
+  async function orderOf(tid, menu, stock, cfg) {
+    const { used, days } = await usage(tid, stock);
+    return purchaseList(stock, used, { coverDays: cfg.coverDays, days, menu });
   }
 
   /** Проверка одной точки: сигналы о подорожании. Возвращает число блюд в сигнале. */
@@ -338,8 +410,8 @@ function createFoodcost(deps) {
     const st = (await stateRef(tid).get()).data() || {};
     if (st.orderDay === day) return false;
     await stateRef(tid).set({ orderDay: day }, { merge: true });
-    const { stock } = await load(tid);
-    const text = orderText(purchaseList(stock, await usage(tid, stock), cfg), { venue, label, coverDays: cfg.coverDays });
+    const { menu, stock } = await load(tid);
+    const text = orderText(await orderOf(tid, menu, stock, cfg), { venue, label, coverDays: cfg.coverDays });
     if (text) await ownerAlert(tid, text);
     return !!text;
   }
@@ -412,7 +484,7 @@ function createFoodcost(deps) {
         noPrice.set(l.id, x);
       }
     }
-    const order = purchaseList(stock, await usage(tid, stock), cfg);
+    const order = await orderOf(tid, menu, stock, cfg);
     sendJson(res, 200, {
       settings: cfg, dishes: costs, withRecipe, uncosted: withRecipe - costs.length,
       noPrice: [...noPrice.values()].sort((a, b) => b.dishes - a.dishes || a.name.localeCompare(b.name, "ru")).slice(0, 60),
@@ -425,7 +497,7 @@ function createFoodcost(deps) {
   async function snapshot(tid) {
     const cfg = await settingsOf(tid);
     const { menu, stock } = await load(tid);
-    return { cfg, menu, stock, costs: menuCosts(menu, stock), order: purchaseList(stock, await usage(tid, stock), cfg) };
+    return { cfg, menu, stock, costs: menuCosts(menu, stock), order: await orderOf(tid, menu, stock, cfg) };
   }
 
   return { handle, checkTenant, dailyOrder, runAll, settingsOf, snapshot, checkExpiry, expiringOf };

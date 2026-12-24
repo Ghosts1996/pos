@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../build_info.dart';
 import '../app_scope.dart';
+import '../purchase_service.dart';
 import '../../models/client_models.dart';
 import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
@@ -188,7 +190,29 @@ class AiContextService {
 
   /// Что закупить: продукты ниже минимума и сколько взять, чтобы
   /// остаток стал двойным минимумом; с ценой закупки — примерная сумма.
+  /// Заявку считает касса (стопы, порог, расход) — ИИ только объясняет её.
+  Future<String> purchasePlan({int days = 7}) async {
+    final p = (await PurchaseData.load()).plan(days);
+    if (p.lines.isEmpty) return 'Докупать нечего: продуктов хватает на все блюда и на $days дн. по расходу.';
+    final buf = StringBuffer('Заявка на $days дн. (посчитала касса, количества не менять):\n');
+    for (final l in p.lines.take(80)) {
+      buf.writeln('- ${l.item.name}: осталось ${_amount(l.item.quantity, l.item.unit)}'
+          '${l.perDay > 0 ? ', расход ${_amount(l.perDay, l.item.unit)} в день' : ''}'
+          '${l.daysLeft != null ? ', хватит на ${l.daysLeft} дн.' : ''} → взять ${l.amountText}'
+          '${l.cost > 0 ? ' ≈ ${money(l.cost)}' : ''}'
+          '${l.supplier.isEmpty ? '' : ', поставщик ${l.supplier}'}'
+          '${l.dishes.isEmpty ? '' : '; без него не продать: ${l.dishes.take(5).join(', ')}'}');
+    }
+    if (p.cook.isNotEmpty) {
+      buf.writeln('Приготовить заготовки: ${p.cook.map((c) => '${c.$1.name} ${_amount(c.$2, c.$1.unit)}').join(', ')}.');
+    }
+    if (p.stopped.isNotEmpty) buf.writeln('Сейчас не продать (${p.stopped.length}): ${p.stopped.take(30).join(', ')}.');
+    if (p.cost > 0) buf.writeln('Примерно на ${money(p.cost)} по последним ценам закупки.');
+    return buf.toString();
+  }
+
   Future<String> reorderList() async {
+    if (kSaasMode) return purchasePlan(days: 3);
     final items = (await _stockMap()).values.where((i) => i.active && i.minQuantity > 0 && i.quantity <= i.minQuantity).toList()
       ..sort((a, b) => (a.quantity / a.minQuantity).compareTo(b.quantity / b.minQuantity));
     if (items.isEmpty) return 'Всё выше минимума — закупать срочно нечего.';

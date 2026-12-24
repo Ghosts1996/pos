@@ -36,6 +36,7 @@ import '../../utils/table_label.dart';
 import '../../services/venue_service.dart';
 import '../../utils/human_error.dart';
 import '../../utils/service_charge.dart';
+import '../../utils/table_deposit.dart';
 import '../../widgets/table_ai_tips_bar.dart';
 import '../../widgets/serve_mark.dart';
 import '../../widgets/table_tips_card.dart';
@@ -251,6 +252,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       builder: (_) => SplitBillScreen(session: session, table: t, employee: widget.employee),
     ));
     if (newId == null || !mounted) return;
+    if (newId == session.id) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Счета объединены')));
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: const Text('Счёт разделён — создан отдельный чек'),
       action: SnackBarAction(
@@ -412,7 +417,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     if (kSaasMode && WalletSettings.tableDepositOn && !session.isTakeaway) {
       try {
         tableDeposit = await _fs.syncTableDepositLine(session.id, session.tableId);
-        if (tableDeposit > 0) {
+        if (tableDeposit > 0 || session.orderItems.any(TableDeposit.isLine)) {
           final fresh = await _fs.sessionStream(session.id).first.timeout(const Duration(seconds: 6));
           if (fresh != null) session = fresh;
         }
@@ -621,6 +626,14 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// неприметная ссылка «+ пожелание».
   Widget _noteLink(String sessionId, OrderItem i) {
     final has = i.note.isNotEmpty;
+    if (kSaasMode) {
+      return _LineChip(
+        icon: has ? Icons.edit_note_rounded : Icons.add_rounded,
+        text: has ? i.note : 'пожелание',
+        color: has ? AppColors.brass : null,
+        onTap: () => _editNote(sessionId, i),
+      );
+    }
     return InkWell(
       borderRadius: BorderRadius.circular(6),
       onTap: () => _editNote(sessionId, i),
@@ -682,9 +695,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   Widget _courseLink(String sessionId, OrderItem i, {bool short = false}) {
     final c = i.course >= 2 ? i.course : (i.hold ? 2 : 0);
     final waiting = i.hold;
-    final color = waiting ? AppColors.warning : AppColors.textMuted;
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
+    return _LineChip(
+      icon: waiting ? Icons.pause_circle_filled : Icons.layers_outlined,
+      text: c >= 2 ? (waiting ? '${courseLabel(c)} · ждёт' : courseLabel(c)) : (short ? 'курс' : 'курс подачи'),
+      color: waiting ? AppColors.warning : null,
       onTap: () async {
         try {
           await _fs.setOrderItemCourse(sessionId, i.lineId, nextCourseTap(c));
@@ -692,15 +706,6 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           _showError('Не удалось изменить курс: ${humanError(e, lower: true)}');
         }
       },
-      child: Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 2),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(waiting ? Icons.pause_circle_filled : Icons.layers_outlined, size: 16, color: color),
-          const SizedBox(width: 4),
-          Text(c >= 2 ? (waiting ? '${courseLabel(c)} · ждёт' : courseLabel(c)) : (short ? 'курс' : 'курс подачи'),
-              style: TextStyle(fontSize: 13, color: color, fontWeight: waiting ? FontWeight.w600 : FontWeight.normal)),
-        ]),
-      ),
     );
   }
 
@@ -1311,7 +1316,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final split = _TableAction(
       icon: Icons.call_split_rounded,
       label: 'Разделить',
-      hint: 'счёт на части',
+      hint: kSaasMode ? 'или объединить' : 'счёт на части',
       // Кто кальяны не ведёт, у того «Перезабивки» нет — главное место
       // занимает раздел счёта.
       accent: !canRefill,
@@ -1540,7 +1545,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             ),
           ],
         );
-    if (marks && i.served >= i.qty) return tag(Icons.done_all, ServeMarks.label(i), AppColors.success);
+    // Галочка уже стоит в кружке слева — второй раз не рисуем.
+    if (marks && i.served >= i.qty) {
+      return Text(ServeMarks.label(i),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: AppColors.success, fontSize: 13, fontWeight: FontWeight.w500));
+    }
     if (i.draft > 0) {
       return tag(Icons.outbox_outlined, i.draft < i.qty ? 'ещё ${i.draft} не отправлено' : 'не отправлено на кухню',
           AppColors.brass);
@@ -1652,6 +1663,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     required bool stacked,
     ServeMark? mark,
   }) {
+    final given = mark != null && i.served >= i.qty;
+    // «300 ₽ × 1» повторяет сумму справа — пишем, только когда порций больше.
+    final plain = kSaasMode && !svc && !hr && i.qty == 1;
     final about = Text(
         svc
             ? 'от суммы счёта · нажмите, если гость отказался'
@@ -1661,7 +1675,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(color: AppColors.textMuted, fontSize: 13));
-    final state = svc ? null : _kitchenState(i, kds: kds, marks: mark != null);
+    final known = svc ? null : _kitchenState(i, kds: kds, marks: mark != null);
+    final state = known is SizedBox ? null : known;
     final stepper = i.menuItemId.isEmpty || svc
         ? null
         : _QtyStepper(
@@ -1670,7 +1685,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             onPlus: () => _changeQty(session, i, 1),
           );
     final total = Text(_money(i.total),
-        textAlign: TextAlign.right, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600));
+        textAlign: TextAlign.right,
+        style: TextStyle(
+            fontSize: 15, fontWeight: FontWeight.w600, color: given ? AppColors.textMuted : AppColors.textPrimary));
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1683,14 +1700,16 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 13, color: AppColors.brass)),
-        const SizedBox(height: 2),
+        if (!plain || state != null) const SizedBox(height: 2),
         if (stacked)
           Wrap(
             spacing: 8,
             runSpacing: 2,
             crossAxisAlignment: WrapCrossAlignment.center,
-            children: [about, if (state != null) state],
+            children: [if (!plain) about, if (state != null) state],
           )
+        else if (plain)
+          state ?? const SizedBox.shrink()
         else
           Row(
             children: [
@@ -1719,9 +1738,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               label: Text(i.toServe > 1 ? 'Подано ×${i.toServe}' : 'Подано'),
             ),
           ),
-        if (i.menuItemId.isNotEmpty && !svc)
+        // Уже у гостя — пожелание повару писать поздно; написанное видно.
+        if (i.menuItemId.isNotEmpty && !svc && !(given && i.note.isEmpty))
           Wrap(
-            spacing: 14,
+            spacing: kSaasMode ? 6 : 14,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _noteLink(session.id, i),
@@ -1777,13 +1797,26 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         onTap: svc ? () => _serviceLineTap(session) : (hr ? () => _hourlyTap(session, i) : null),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
-          // Подано — строка зелёная, готово и ждёт на раздаче — латунная.
-          color: given
-              ? AppColors.success.withValues(alpha: AppColors.isLight ? 0.10 : 0.13)
-              : mark && i.toServe > 0
-                  ? AppColors.brass.withValues(alpha: 0.10)
-                  : AppColors.surface.withValues(alpha: 0),
-          padding: EdgeInsets.fromLTRB(mark ? (narrow ? 4 : 6) : 14, 10, narrow && marks ? 10 : 14, 10),
+          // Подано — зелёная черта и лёгкий тон, готово и ждёт на раздаче —
+          // латунные: видно с одного взгляда, а текст читается спокойно.
+          decoration: BoxDecoration(
+            color: given
+                ? AppColors.success.withValues(alpha: 0.07)
+                : mark && i.toServe > 0
+                    ? AppColors.brass.withValues(alpha: 0.09)
+                    : AppColors.surface.withValues(alpha: 0),
+            border: Border(
+              left: BorderSide(
+                width: 3,
+                color: given
+                    ? AppColors.success
+                    : mark && i.toServe > 0
+                        ? AppColors.brass
+                        : AppColors.surface.withValues(alpha: 0),
+              ),
+            ),
+          ),
+          padding: EdgeInsets.fromLTRB(mark ? (narrow ? 3 : 5) : 11, 12, narrow && marks ? 10 : 14, 12),
           child: _orderLine(session, i,
               svc: svc,
               hr: hr,
@@ -2058,59 +2091,118 @@ class _ActionGrid extends StatelessWidget {
       // плитки ниже и без подсказки — заказ стола виден сразу (SaaS).
       final compact = kSaasMode && MediaQuery.sizeOf(context).height < 720;
       final w = (box.maxWidth - gap * (cols - 1)) / cols;
+      // SaaS: неполный последний ряд растягиваем — без пустого угла; широкая
+      // плитка — в одну строку, поэтому и ниже остальных.
+      final rest = kSaasMode ? actions.length % cols : 0;
       return Wrap(
         spacing: gap,
         runSpacing: gap,
         children: [
-          for (final a in actions)
-            SizedBox(
-              width: w,
-              child: Material(
-                color: a.accent ? AppColors.primary : AppColors.surface,
-                borderRadius: BorderRadius.circular(16),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: a.onTap,
-                  child: Container(
-                    constraints: BoxConstraints(minHeight: compact ? 58 : 88),
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 8 : 12),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: a.accent ? AppColors.primary : AppColors.border),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        // Заметная плитка залита цветом кнопки — и надпись на
-                        // ней светлая в обеих темах (в светлой чёрный текст
-                        // на тёмной плитке не читался).
-                        Icon(a.icon, size: compact ? 22 : 26, color: a.accent ? AppColors.onAccent : AppColors.textPrimary),
-                        SizedBox(height: compact ? 4 : 6),
-                        Text(a.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: a.accent ? AppColors.onAccent : AppColors.textPrimary)),
-                        if (a.hint != null && !compact)
-                          Text(a.hint!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: a.accent ? AppColors.onAccent.withValues(alpha: 0.8) : AppColors.textMuted)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          for (final (k, a) in actions.indexed)
+            if (k >= actions.length - rest)
+              _tile(a, (box.maxWidth - gap * (rest - 1)) / rest - .01, compact, flat: true)
+            else
+              _tile(a, w, compact),
         ],
       );
     });
+  }
+
+  Widget _tile(_TableAction a, double w, bool compact, {bool flat = false}) {
+    // Заметная плитка залита цветом кнопки — и надпись на ней светлая в обеих
+    // темах (в светлой чёрный текст на тёмной плитке не читался).
+    final fg = a.accent ? AppColors.onAccent : AppColors.textPrimary;
+    final icon = Icon(a.icon, size: compact || flat ? 22 : 26, color: fg);
+    final align = flat ? TextAlign.start : TextAlign.center;
+    final label = Text(a.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: align,
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: fg));
+    final hint = a.hint == null || compact
+        ? null
+        : Text(a.hint!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align,
+            style: TextStyle(fontSize: 11, color: a.accent ? AppColors.onAccent.withValues(alpha: 0.8) : AppColors.textMuted));
+    return SizedBox(
+      width: w,
+      child: Material(
+        color: a.accent ? AppColors.primary : AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: a.onTap,
+          child: Container(
+            constraints: BoxConstraints(minHeight: compact ? 58 : (flat ? 60 : 88)),
+            padding: EdgeInsets.symmetric(horizontal: flat ? 14 : 8, vertical: compact ? 8 : (flat ? 10 : 12)),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: a.accent ? AppColors.primary : AppColors.border),
+            ),
+            child: flat
+                ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    icon,
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [label, if (hint != null) hint],
+                      ),
+                    ),
+                  ])
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [icon, SizedBox(height: compact ? 4 : 6), label, if (hint != null) hint],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Тихая кнопка под строкой заказа: «+ пожелание», «курс». С [color] —
+/// заполнено: видно сразу.
+class _LineChip extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Color? color;
+  final VoidCallback onTap;
+  const _LineChip({required this.icon, required this.text, required this.onTap, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? AppColors.textMuted;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      // Поле нажатия больше самой пилюли.
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: color == null ? AppColors.background.withValues(alpha: AppColors.isLight ? .6 : .55) : AppColors.wash(color!, .14),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 11, 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 15, color: c),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(text,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, height: 1.25, color: c, fontWeight: color == null ? FontWeight.w500 : FontWeight.w600)),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -2144,7 +2236,8 @@ class _QtyStepper extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(left: 8),
       decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
+        color: kSaasMode ? null : AppColors.surfaceElevated,
+        border: kSaasMode ? Border.all(color: AppColors.border) : null,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(

@@ -138,6 +138,35 @@ class HourlyLines {
         hourly: true,
       ));
 
+  static bool isCabin(OrderItem i) => i.menuItemId.startsWith(cabinLineId);
+
+  /// Остановленное время прежней кабинки — со своим кодом: в счёте может
+  /// идти время новой, и «Остановить» не должно их путать.
+  static OrderItem archived(OrderItem i, List<OrderItem> items) {
+    var n = 1;
+    while (items.any((x) => x.menuItemId == '${cabinLineId}_$n')) {
+      n++;
+    }
+    return OrderItem.fromMap({...i.toMap(), 'menuItemId': '${cabinLineId}_$n'});
+  }
+
+  /// Гости пересели: время прежней кабинки останавливается, а если новый
+  /// стол — тоже кабинка, начинает идти её время. true — позиции изменились.
+  static bool moved(List<OrderItem> items, {required String toName, required double toPrice, DateTime? at}) {
+    var changed = false;
+    final k = items.indexWhere((i) => i.menuItemId == cabinLineId);
+    if (k >= 0) {
+      stop(items, cabinLineId, at: at);
+      items[k] = archived(items[k], items);
+      changed = true;
+    }
+    if (cabinApplies(hourlyPrice: toPrice)) {
+      items.insert(0, cabinLine(toName, toPrice, since: at));
+      changed = true;
+    }
+    return changed;
+  }
+
   /// Нужна ли строка времени новому счёту этого стола.
   static bool cabinApplies({required double hourlyPrice, String orderType = ''}) =>
       kSaasMode && HourlySettings.enabled && hourlyPrice > 0 && orderType.isEmpty;

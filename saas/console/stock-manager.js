@@ -436,8 +436,10 @@ export function createStockManager(deps) {
         if (n === null) return fail('Укажите количество — число больше нуля');
         if (!val('reason')) return fail('Выберите или впишите причину');
         const left = num(it.quantity) - convert(n, val('unit') || it.unit, it.unit);
-        if (left < -1e-6 && !(await confirm(`На складе ${fmt(it.quantity)} ${UNIT[it.unit]}. После списания остаток станет ${fmt(left)} ${UNIT[it.unit]}.`, { title: 'Списать в минус?', ok: 'Списать' }))) return undefined;
-        body = { action: 'writeoff', qty: val('qty'), unit: val('unit') || it.unit, reason: val('reason'), force: left < -1e-6 };
+        // Заготовка «под заказ»: своего остатка нет, спишутся продукты её рецепта.
+        const byRecipe = it.madeToOrder === true && Array.isArray(it.recipe) && it.recipe.length > 0;
+        if (!byRecipe && left < -1e-6 && !(await confirm(`На складе ${fmt(it.quantity)} ${UNIT[it.unit]}. После списания остаток станет ${fmt(left)} ${UNIT[it.unit]}.`, { title: 'Списать в минус?', ok: 'Списать' }))) return undefined;
+        body = { action: 'writeoff', qty: val('qty'), unit: val('unit') || it.unit, reason: val('reason'), force: !byRecipe && left < -1e-6 };
       } else if (st.form === 'count') {
         const n = need('qty', true);
         if (n === null) return fail('Остаток — число от нуля');
@@ -460,7 +462,10 @@ export function createStockManager(deps) {
       F.querySelector('.stk-ok').disabled = true;
       F.querySelector('.stk-ok').setAttribute('aria-busy', 'true');
       try {
-        const r = await call({ itemId: id, opId: st.opId, ...body });
+        const r = await call({ itemId: id, opId: st.opId, ...body }).catch(async (e) => {
+          if (!/^Не хватает продуктов/.test(e?.message || '') || !(await confirm(e.message, { title: 'Списать в минус?', ok: 'Списать' }))) throw e;
+          return call({ itemId: id, opId: st.opId, ...body, force: true });
+        });
         const done = { receipt: 'Приход проведён', writeoff: 'Списано', count: 'Остаток исправлен', price: 'Цена закупки сохранена', edit: 'Сохранено', fix: 'Приход исправлен' }[st.form];
         toast(`${done}${stopText(r.stop)}`);
         st.busy = false;

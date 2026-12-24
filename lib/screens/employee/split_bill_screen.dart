@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
 
+import '../../build_info.dart';
 import '../../models/employee.dart';
 import '../../models/session_model.dart';
 import '../../models/table_model.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/bill_merge.dart';
 import '../../utils/bill_split.dart';
+import '../../utils/hall_layout.dart' show naturalCompare;
+import '../../utils/human_error.dart';
 import '../../utils/table_label.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
+import '../../utils/promo_policy.dart';
+import '../../utils/service_charge.dart';
+import '../../utils/table_deposit.dart';
 
 /// «Разделить счёт» — компания платит не одним чеком.
 ///
@@ -16,9 +23,11 @@ import '../../utils/parse.dart';
 ///  • «Поровну» — сколько с каждого, если делят на N человек (с честным
 ///    распределением остатка, чтобы доли сходились со счётом до копейки);
 ///  • «По позициям» — выбранные позиции уходят в отдельный чек за тем же
-///    столом, и его закрывают своей оплатой.
+///    столом, и его закрывают своей оплатой;
+///  • «Объединить» (SaaS) — наоборот: другой открытый счёт вливается в этот.
 ///
-/// Возвращает id нового чека, если позиции перенесли.
+/// Возвращает id нового чека, если позиции перенесли, или id этого же —
+/// если к нему присоединили другой.
 class SplitBillScreen extends StatefulWidget {
   final SessionModel session;
   final TableModel table;
@@ -31,7 +40,7 @@ class SplitBillScreen extends StatefulWidget {
 
 class _SplitBillScreenState extends State<SplitBillScreen> {
   final _fs = FirestoreService();
-  bool _byItems = false;
+  int _mode = 0; // 0 — поровну, 1 — по позициям, 2 — объединить
   int _people = 2;
 
   /// Сколько штук каждой строки переносим в новый чек (по индексу строки).
@@ -40,7 +49,14 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
   bool _busy = false;
 
   SessionModel get s => widget.session;
-  double get _k => 1 - s.discountPercent / 100;
+
+  /// Процент за обслуживание и депозит стола касса считает у каждого счёта сама.
+  bool _auto(OrderItem i) => kSaasMode && (ServiceCharge.isLine(i) || TableDeposit.isLine(i));
+
+  double _sumOf(List<OrderItem> items) => billAfterDiscount(
+      total: items.fold(0.0, (a, i) => a + i.total), promoBase: PromoPolicy.promoBase(items), percent: s.discountPercent);
+
+  late final Stream<List<SessionModel>> _open = _fs.openChecksStream();
 
   @override
   void dispose() {
@@ -51,7 +67,7 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Разделить счёт')),
+      appBar: AppBar(title: Text(_mode == 2 ? 'Объединить счета' : 'Разделить счёт')),
       body: LayoutBuilder(builder: (context, box) {
         final side = box.maxWidth > 632 ? (box.maxWidth - 600) / 2 : 16.0;
         return Column(
@@ -60,22 +76,26 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
               padding: EdgeInsets.fromLTRB(side, 12, side, 4),
               child: SizedBox(
                 width: double.infinity,
-                child: SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, icon: Icon(Icons.groups_outlined), label: Text('Поровну')),
-                    ButtonSegment(value: true, icon: Icon(Icons.checklist_rounded), label: Text('По позициям')),
+                child: SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(value: 0, label: _tab('Поровну')),
+                    ButtonSegment(value: 1, label: _tab('По позициям')),
+                    if (kSaasMode) ButtonSegment(value: 2, label: _tab('Объединить')),
                   ],
-                  selected: {_byItems},
-                  onSelectionChanged: (v) => setState(() => _byItems = v.first),
+                  selected: {_mode},
+                  onSelectionChanged: (v) => setState(() => _mode = v.first),
                 ),
               ),
             ),
-            Expanded(child: _byItems ? _itemsMode(side) : _evenMode(side)),
+            Expanded(child: _mode == 0 ? _evenMode(side) : (_mode == 1 ? _itemsMode(side) : _mergeMode(side))),
           ],
         );
       }),
     );
   }
+
+  Widget _tab(String text) => FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1));
 
   // ---------- ПОРОВНУ ----------
 
@@ -148,17 +168,28 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
   // ---------- ПО ПОЗИЦИЯМ ----------
 
   Widget _itemsMode(double side) {
-    final full = widget.table.activeSessionIds.length >= widget.table.maxOpenSessions;
+    final max = widget.table.maxOpenSessions;
+    // Части своего счёта — та же компания: лимит стола им не мешает.
+    final limit = kSaasMode && max < kMaxSplitChecks ? kMaxSplitChecks : max;
+    final full = widget.table.activeSessionIds.length >= limit;
     final items = s.orderItems;
-    var movedSum = 0.0;
-    var movedCount = 0;
+    final out = <OrderItem>[], keep = <OrderItem>[];
+    var movedCount = 0, all = 0;
     for (var i = 0; i < items.length; i++) {
+      if (_auto(items[i])) continue;
       final m = _move[i] ?? 0;
-      movedSum += items[i].price * m * _k;
+      all += items[i].qty;
       movedCount += m;
+      if (m <= 0) {
+        keep.add(items[i]);
+        continue;
+      }
+      final (a, b) = items[i].split(m);
+      out.add(a);
+      if (b != null) keep.add(b);
     }
-    final leftSum = s.totalWithDiscount - movedSum;
-    final everything = items.isNotEmpty && movedCount == items.fold<int>(0, (a, i) => a + i.qty);
+    final movedSum = _sumOf(out), leftSum = _sumOf(keep);
+    final everything = all > 0 && movedCount == all;
 
     return Column(
       children: [
@@ -177,10 +208,11 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
                 ),
                 child: Column(
                   children: [
-                    for (var i = 0; i < items.length; i++) ...[
-                      if (i > 0) Divider(height: 1, color: AppColors.border),
-                      _itemRow(i),
-                    ],
+                    for (var i = 0; i < items.length; i++)
+                      if (!_auto(items[i])) ...[
+                        if (i > 0) Divider(height: 1, color: AppColors.border),
+                        _itemRow(i),
+                      ],
                   ],
                 ),
               ),
@@ -195,8 +227,8 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
               ),
               if (full)
                 Text(
-                  'За столом уже ${widget.table.activeSessionIds.length} из ${widget.table.maxOpenSessions} '
-                  '${pluralRu(widget.table.maxOpenSessions, 'чека', 'чеков', 'чеков')} — '
+                  'За столом уже ${widget.table.activeSessionIds.length} из $limit '
+                  '${pluralRu(limit, 'чека', 'чеков', 'чеков')} — '
                   'сначала закройте один или увеличьте лимит стола в «Карте зала».',
                   style: TextStyle(color: AppColors.warning),
                 ),
@@ -304,6 +336,102 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
       _snack(e.message);
     } catch (_) {
       _snack('Не удалось разделить счёт — проверьте интернет');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ---------- ОБЪЕДИНИТЬ ----------
+
+  Widget _mergeMode(double side) => StreamBuilder<List<SessionModel>>(
+        stream: _open,
+        builder: (context, snap) {
+          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          final list = [for (final o in snap.data!) if (o.id != s.id && !o.isTakeaway) o]
+            ..sort((a, b) {
+              final here = (b.tableId == s.tableId ? 1 : 0) - (a.tableId == s.tableId ? 1 : 0);
+              return here != 0 ? here : naturalCompare(a.tableName, b.tableName);
+            });
+          return ListView(
+            padding: EdgeInsets.fromLTRB(side, 16, side, 24),
+            children: [
+              Text(
+                list.isEmpty
+                    ? 'Других открытых счетов за столами сейчас нет.'
+                    : 'Какой счёт присоединить к этому? Все его позиции перейдут сюда, а он закроется.',
+                style: TextStyle(color: AppColors.textMuted, height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              if (list.isNotEmpty)
+                Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Column(children: [
+                    for (final (k, o) in list.indexed) ...[
+                      if (k > 0) Divider(height: 1, color: AppColors.border),
+                      _mergeRow(o),
+                    ],
+                  ]),
+                ),
+            ],
+          );
+        },
+      );
+
+  Widget _mergeRow(SessionModel o) {
+    final problem = BillMerge.problem(s, o);
+    final n = o.orderItems.where((i) => !_auto(i)).fold<int>(0, (a, i) => a + i.qty);
+    final title = [tableLabel(o.tableName), if (o.guestTag.isNotEmpty) o.guestTag].join(' · ');
+    return InkWell(
+      key: Key('merge-${o.id}'),
+      onTap: _busy || problem != null ? null : () => _merge(o, title),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  style: TextStyle(
+                      fontSize: 15.5, fontWeight: FontWeight.w600, color: problem == null ? null : AppColors.textMuted)),
+              const SizedBox(height: 3),
+              Text(problem ?? '$n ${pluralRu(n, 'позиция', 'позиции', 'позиций')}',
+                  style: TextStyle(fontSize: 13, height: 1.35, color: AppColors.textMuted)),
+            ]),
+          ),
+          const SizedBox(width: 12),
+          Text(rub(o.totalWithDiscount),
+              style: TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w700, color: problem == null ? null : AppColors.textMuted)),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _merge(SessionModel o, String title) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Объединить счета?'),
+        content: Text('Всё из счёта «$title» перейдёт в этот. '
+            '${o.tableId == s.tableId ? 'За столом останется один общий счёт.' : 'Гости и заказ — теперь за столом «${s.tableName}».'}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(key: const Key('merge-ok'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Объединить')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _fs.mergeSessions(intoId: s.id, fromId: o.id, employeeName: widget.employee.name);
+      if (mounted) Navigator.of(context).pop(s.id);
+    } catch (e) {
+      _snack(humanError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

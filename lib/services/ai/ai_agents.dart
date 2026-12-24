@@ -568,11 +568,11 @@ class AiService {
         agent = AiAgents.inventory;
         final now = DateTime.now();
         final parts = await Future.wait([
-          _ctx.stockSnapshot(),
+          kSaasMode ? _ctx.purchasePlan() : _ctx.stockSnapshot(),
           _ctx.salesSnapshot(from: now.subtract(const Duration(days: 14)), to: now),
         ]);
-        question = 'Составь заявку на закупку на 7 дней вперёд по расходу за 14 дней.';
-        data = 'ОСТАТКИ:\n${parts[0]}\n\nПРОДАЖИ ЗА 14 ДНЕЙ:\n${parts[1]}';
+        question = kSaasMode ? _restockQuestion : 'Составь заявку на закупку на 7 дней вперёд по расходу за 14 дней.';
+        data = '${kSaasMode ? 'ЗАЯВКА КАССЫ' : 'ОСТАТКИ'}:\n${parts[0]}\n\nПРОДАЖИ ЗА 14 ДНЕЙ:\n${parts[1]}';
       case 'reviews':
         agent = AiAgents.quality;
         question = 'Собери сводку по отзывам и что чинить в первую очередь.';
@@ -597,6 +597,7 @@ class AiService {
     final venue = await _soon(VenueService.instance.aiKnowledgeCached());
     return AiReportPrompt(
       agentEnabled: agent.enabled,
+      agentId: agent.id,
       agentTitle: agent.title,
       heavy: agent.heavy,
       system: [
@@ -748,16 +749,20 @@ class AiService {
     );
   }
 
+  static const _restockQuestion = 'Касса уже посчитала заявку на 7 дней. Оформи её для закупщика: сначала то, '
+      'без чего блюда стоят в стопе, дальше по срочности, по поставщикам. Количества бери из заявки, свои не придумывай. '
+      'Отдельно — что странно (минус на складе, резкий расход) и что стоит проверить.';
+
   Future<String> restockPlan({int days = 14}) async {
     final to = DateTime.now();
     final parts = await Future.wait([
-      _ctx.stockSnapshot(),
+      kSaasMode ? _ctx.purchasePlan() : _ctx.stockSnapshot(),
       _ctx.salesSnapshot(from: to.subtract(Duration(days: days)), to: to),
     ]);
     return ask(
       AiAgents.inventory,
-      'Составь заявку на закупку на 7 дней вперёд по расходу за $days дней.',
-      extraContext: 'ОСТАТКИ:\n${parts[0]}\n\nПРОДАЖИ ЗА $days ДНЕЙ:\n${parts[1]}',
+      kSaasMode ? _restockQuestion : 'Составь заявку на закупку на 7 дней вперёд по расходу за $days дней.',
+      extraContext: '${kSaasMode ? 'ЗАЯВКА КАССЫ' : 'ОСТАТКИ'}:\n${parts[0]}\n\nПРОДАЖИ ЗА $days ДНЕЙ:\n${parts[1]}',
     );
   }
 
@@ -1207,8 +1212,11 @@ class AiReportPrompt {
   final List<String> system;
   final String user;
   final Map<String, String> aliases;
+  final String agentId;
+
   const AiReportPrompt({
     required this.agentEnabled,
+    required this.agentId,
     required this.agentTitle,
     required this.heavy,
     required this.system,

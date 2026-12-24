@@ -140,10 +140,32 @@ test("заявка на закупку: расход за 14 дней и мин�
   const list = fc.purchaseList(stock, used, { coverDays: 3 });
   const by = Object.fromEntries(list.map((x) => [x.id, x]));
   assert.equal(by.beef.order, 1, "нужно 3 кг, есть 2 → 1 кг");
-  assert.equal(by.milk.order, 1, "нужно max(1,5; 1) = 1,5 л, есть 0,5 → 1 л");
+  // Ниже порога берём до двойного, как в кассе: до порога — и продукт остался бы в «мало».
+  assert.equal(by.milk.order, 1.5, "нужно max(1,5; 1 × 2) = 2 л, есть 0,5 → 1,5 л");
   assert.ok(!by.beet, "свёклы 5 кг хватает (нужно 1 кг минимум)");
   assert.ok(!by.cup, "стаканы без расхода и минимума — не заказываем");
   assert.match(fc.orderText(list, { venue: "Кафе" }), /Говядина — 1 кг/);
+});
+
+test("заявка на закупку: блюда в стопе — все недостающие продукты, без порога и расхода", () => {
+  const st = {
+    cream: { name: "Сливки", unit: "l", quantity: 0 }, pasta: { name: "Паста", unit: "kg", quantity: 0.05 },
+    tom: { name: "Томаты", unit: "kg", quantity: -2 },
+    sauce: { name: "Соус", unit: "l", quantity: 0, recipeOutput: 1, recipe: [{ inventoryItemId: "tom", weight: 2, weightUnit: "kg" }] },
+    foam: { name: "Пена", unit: "ml", quantity: 0, madeToOrder: true, recipeOutput: 100, recipe: [{ inventoryItemId: "cream", weight: 100, weightUnit: "ml" }] },
+    oyster: { name: "Устрицы", unit: "pcs", quantity: 0 },
+  };
+  const c = (id, weight, weightUnit) => ({ inventoryItemId: id, weight, weightUnit });
+  const mn = {
+    a: { name: "Карбонара", available: false, autoStoppedBy: "cream", components: [c("cream", 100, "ml"), c("pasta", 120, "g")] },
+    b: { name: "Паста с соусом", components: [c("sauce", 100, "ml")] },
+    d: { name: "Капучино", components: [c("foam", 150, "ml")] },
+    e: { name: "Устрицы на льду", available: false, components: [c("oyster", 6, "pcs")] },
+  };
+  const list = fc.purchaseList(st, {}, { menu: mn });
+  assert.deepEqual(Object.fromEntries(list.map((x) => [x.name, x.order])), { Паста: 1.5, Сливки: 1.5, Томаты: 2 }, "заготовку не покупают, снятое руками не докупаем");
+  assert.match(list.find((x) => x.id === "cream").why, /^в стопе: Карбонара, Капучино$/);
+  assert.deepEqual(list.find((x) => x.id === "tom").dishes, ["Паста с соусом"]);
 });
 
 test("кабинет: сводка и настройки; сторож шлёт один раз; чужому — 403", async () => {

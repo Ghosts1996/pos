@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/employee.dart';
 import '../../models/inventory_models.dart';
+import '../../models/menu_models.dart';
 import '../../services/app_scope.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
@@ -9,6 +10,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
+import '../../utils/recipe_math.dart';
 import '../../utils/stock_expiry.dart';
 import '../../utils/table_label.dart' show pluralRu;
 import '../../widgets/empty_state_card.dart';
@@ -53,6 +55,7 @@ class _StockHomeState extends State<StockHome> {
   late final Stream<List<InventoryItem>> _stock = _fs.inventoryItemsStream();
   late final Future<List<(InventoryItem, ExpiringBatch)>> _expiring =
       (widget.loadExpiring ?? _fs.expiringStock)().catchError((Object _) => <(InventoryItem, ExpiringBatch)>[]);
+  late final Stream<List<MenuItem>> _menu = _fs.menuItemsStream();
   StockFilter _filter = StockFilter.all;
   String _q = '';
 
@@ -117,6 +120,7 @@ class _StockHomeState extends State<StockHome> {
         if (!searching) ...[
           SliverToBoxAdapter(child: _Summary(items: [for (final i in all) if (i.active) i])),
           SliverToBoxAdapter(child: _actions(all)),
+          SliverToBoxAdapter(child: _OrderRow(all: all, menu: _menu, onTap: widget.onOrder)),
         ],
         SliverToBoxAdapter(
           child: Row(children: [
@@ -224,7 +228,7 @@ class _StockHomeState extends State<StockHome> {
         key: const Key('stock-more'),
         icon: Icons.more_horiz_rounded,
         title: 'Ещё',
-        text: 'Разделка, заказ, перенос',
+        text: AppScope.chainId == null ? 'Новый продукт, разделка' : 'Разделка, перемещение',
         onTap: () => _more(all),
       ),
     ];
@@ -277,11 +281,67 @@ class _StockHomeState extends State<StockHome> {
           if (AppScope.chainId != null)
             row(ctx, 'move', Icons.swap_horiz_rounded, 'Перемещение', 'В другую точку сети',
                 () => _go(ChainTransferScreen(employee: widget.employee))),
-          row(ctx, 'order', Icons.local_shipping_outlined, 'Что заказать', 'Список для поставщика: всё, чего мало', widget.onOrder),
         ]),
       ),
     );
   }
+}
+
+/// «Что заказать»: сразу видно, сколько продуктов кончается и сколько блюд
+/// из-за них не продать.
+class _OrderRow extends StatelessWidget {
+  final List<InventoryItem> all;
+  final Stream<List<MenuItem>> menu;
+  final VoidCallback onTap;
+  const _OrderRow({required this.all, required this.menu, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<MenuItem>>(
+        stream: menu,
+        builder: (context, snap) {
+          final stock = {for (final i in all) i.id: i};
+          final low = all.where((i) => i.active && i.isLow).length;
+          final dishes = (snap.data ?? const <MenuItem>[])
+              .where((m) => (m.available || m.stoppedByStock) && shortProduct(m, stock, trackedOnly: true) != null)
+              .length;
+          final alarm = low > 0 || dishes > 0;
+          final text = [
+            if (dishes > 0) 'не хватает на $dishes ${pluralRu(dishes, 'блюдо', 'блюда', 'блюд')}',
+            if (low > 0) 'заканчивается: $low',
+            if (!alarm) 'Касса соберёт список по расходу',
+          ].join(' · ');
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: Material(
+              color: alarm ? AppColors.wash(AppColors.warning, .11) : AppColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: alarm ? BorderSide.none : BorderSide(color: AppColors.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const Key('stock-order'),
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+                  child: Row(children: [
+                    Icon(Icons.local_shipping_outlined, size: 26, color: alarm ? AppColors.warning : AppColors.accent),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('Что заказать', style: TextStyle(fontSize: 16.5, height: 1.2, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 2),
+                        Text(text[0].toUpperCase() + text.substring(1),
+                            style: TextStyle(fontSize: 13, height: 1.3, color: AppColors.textMuted)),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          );
+        },
+      );
 }
 
 /// На какую сумму лежит товар.
