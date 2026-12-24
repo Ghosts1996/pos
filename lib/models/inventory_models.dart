@@ -104,7 +104,8 @@ extension InventoryUnitX on InventoryUnit {
     return s;
   }
 
-  String formatWithLabel(double value) => '${format(value)} $label';
+  /// Для показа: «9,8 кг» — с запятой, как в накладной.
+  String formatWithLabel(double value) => '${format(value).replaceAll('.', ',')} $label';
 
   /// Масса с массой, объём с объёмом, штуки со штуками. Остальные пары
   /// не переводятся: «50 г» яйца со склада в штуках списало бы 50 шт.

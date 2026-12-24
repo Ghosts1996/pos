@@ -65,66 +65,72 @@ class InventoryItemDetailScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        item.category.isEmpty ? 'Без категории' : item.category,
-                                        style: TextStyle(color: AppColors.textMuted),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(children: [
+                            Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          item.category.isEmpty ? 'Без категории' : item.category,
+                                          style: TextStyle(color: AppColors.textMuted),
+                                        ),
+                                      ),
+                                      Flexible(
+                                        flex: 2,
+                                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                          Flexible(
+                                            child: FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              child: Text(
+                                                item.active ? 'Отслеживается' : 'Отключена',
+                                                style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                                              ),
+                                            ),
+                                          ),
+                                          Switch(
+                                            value: item.active,
+                                            onChanged: (v) => fs.setInventoryItemActive(item.id, v),
+                                          ),
+                                        ]),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    item.unit.formatWithLabel(item.quantity),
+                                    style: TextStyle(
+                                      fontSize: 36,
+                                      fontWeight: FontWeight.w800,
+                                      color: item.isLow ? AppColors.danger : AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  if (item.isLow)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.warning_amber_rounded, size: 16, color: AppColors.warning),
+                                          const SizedBox(width: 6),
+                                          Text('Мало на складе (порог ${item.unit.formatWithLabel(item.minQuantity)})',
+                                              style: TextStyle(color: AppColors.warning, fontSize: 13)),
+                                        ],
                                       ),
                                     ),
-                                    Row(
-                                      children: [
-                                        Text(
-                                          item.active ? 'Отслеживается' : 'Отключена',
-                                          style: TextStyle(color: AppColors.textMuted, fontSize: 13),
-                                        ),
-                                        Switch(
-                                          value: item.active,
-                                          onChanged: (v) => fs.setInventoryItemActive(item.id, v),
-                                        ),
-                                      ],
-                                    ),
+                                  if (item.note.isNotEmpty) ...[
+                                    const SizedBox(height: 12),
+                                    Text(item.note, style: TextStyle(color: AppColors.textMuted)),
                                   ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  item.unit.formatWithLabel(item.quantity),
-                                  style: TextStyle(
-                                    fontSize: 36,
-                                    fontWeight: FontWeight.w800,
-                                    color: item.isLow ? AppColors.danger : AppColors.textPrimary,
-                                  ),
-                                ),
-                                if (item.isLow)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.warning_amber_rounded, size: 16, color: AppColors.warning),
-                                        const SizedBox(width: 6),
-                                        Text('Мало на складе (порог ${item.unit.formatWithLabel(item.minQuantity)})',
-                                            style: TextStyle(color: AppColors.warning, fontSize: 13)),
-                                      ],
-                                    ),
-                                  ),
-                                if (item.note.isNotEmpty) ...[
-                                  const SizedBox(height: 12),
-                                  Text(item.note, style: TextStyle(color: AppColors.textMuted)),
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
+                            if (kSaasMode) _CostRow(item: item, employee: employee),
+                          ]),
                         ),
-                        if (kSaasMode) ...[
-                          const SizedBox(height: 10),
-                          _CostCard(item: item, employee: employee),
-                        ],
                         const SizedBox(height: 16),
                         Row(
                           children: [
@@ -581,57 +587,57 @@ class InventoryItemDetailScreen extends StatelessWidget {
   }
 }
 
-/// Цена закупки продукта (SaaS): видно сразу под остатком, правится одним
-/// нажатием. Заготовка «под заказ» считается по рецепту — её не правят.
-class _CostCard extends StatelessWidget {
+/// Цена закупки продукта (SaaS): строкой в карточке остатка, правится
+/// нажатием в любое место строки. Заготовка «под заказ» считается по рецепту —
+/// её не правят.
+class _CostRow extends StatelessWidget {
   final InventoryItem item;
   final Employee employee;
-  const _CostCard({required this.item, required this.employee});
+  const _CostRow({required this.item, required this.employee});
 
   @override
   Widget build(BuildContext context) {
     final byRecipe = item.expandsOnSale;
     final none = !byRecipe && item.costPrice <= 0;
-    void edit() => showCostPriceDialog(context, item, employeeName: employee.name);
-    final muted = TextStyle(color: AppColors.textMuted, fontSize: 13);
-    return Card(
+    return Column(
       key: const Key('inv-cost-card'),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: byRecipe ? null : edit,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
-          child: Row(children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Цена закупки', style: muted),
-                const SizedBox(height: 2),
-                Text(
-                  byRecipe
-                      ? 'по рецепту'
-                      : none
-                          ? 'не указана'
-                          : '${numText(item.costPrice)} ₽ ${perUnitText(item.unit)}',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: none ? AppColors.warning : null),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Divider(height: 1, color: AppColors.border),
+        InkWell(
+          key: const Key('inv-cost-edit'),
+          onTap: byRecipe ? null : () => showCostPriceDialog(context, item, employeeName: employee.name),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 50),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 16, 6),
+              child: Row(children: [
+                Text('Цена закупки', style: TextStyle(color: AppColors.textMuted)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        byRecipe ? 'по рецепту' : none ? 'не указана' : costPriceText(item),
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: none ? AppColors.warning : null),
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  byRecipe
-                      ? 'Считается из цен продуктов рецепта'
-                      : none
-                          ? 'Без неё не посчитать себестоимость блюд'
-                          : 'По ней считается себестоимость блюд',
-                  style: muted,
-                ),
+                if (!byRecipe) ...[
+                  const SizedBox(width: 10),
+                  Tooltip(
+                    message: none ? 'Указать цену закупки' : 'Изменить цену закупки',
+                    child: Icon(Icons.edit_outlined, size: 20, color: AppColors.accent),
+                  ),
+                ],
               ]),
             ),
-            if (!byRecipe) ...[
-              const SizedBox(width: 10),
-              OutlinedButton(key: const Key('inv-cost-edit'), onPressed: edit, child: Text(none ? 'Указать' : 'Изменить')),
-            ],
-          ]),
+          ),
         ),
-      ),
+      ],
     );
   }
 }

@@ -260,9 +260,11 @@ void main() {
           itemId: id, itemName: 'Масло', unit: InventoryUnit.kg, delta: -0.2, type: 'writeoff', employeeName: emp.name, reason: 'Продажа: Стол 4');
     });
     await show(t, InventoryItemDetailScreen(itemId: id, employee: emp));
-    expect(find.text('900 ₽ за килограмм'), findsOneWidget);
+    Finder price(String v) => find.descendant(of: find.byKey(const Key('inv-cost-card')), matching: find.text(v));
+    expect(price('900 ₽/кг'), findsOneWidget);
+    expect(t.getSize(find.byKey(const Key('inv-cost-edit'))).height, inInclusiveRange(48, 56), reason: 'одной строкой, но палец попадает');
     expect(find.textContaining('Приход · +6 кг'), findsOneWidget);
-    expect(find.textContaining('900 ₽/кг'), findsOneWidget);
+    expect(find.textContaining('900 ₽/кг'), findsNWidgets(2), reason: 'в карточке и у прихода');
     expect(find.textContaining('Списание · '), findsNothing, reason: 'продажи скрыты');
     await shot(t, 'cost-card');
     await t.tap(find.byKey(const Key('inv-cost-edit')));
@@ -278,7 +280,7 @@ void main() {
     await t.tap(find.byKey(const Key('cost-price-save')));
     await until(t, () async => (await item(id)).costPrice == 950.5, 'цена в базе');
     await settle(t, 8);
-    expect(find.text('950,5 ₽ за килограмм'), findsOneWidget);
+    expect(price('950,5 ₽/кг'), findsOneWidget);
     await until(t, () async => (await moves(id)).firstWhere((m) => m.type == 'receipt').unitCost == 950.5, 'цена прихода');
     await close(t);
   });
@@ -292,6 +294,7 @@ void main() {
     });
     await show(t, InventoryItemDetailScreen(itemId: id, employee: emp), size: const Size(360, 640), scale: 1.6);
     expect(t.takeException(), isNull);
+    await shot(t, 'cost-row-360');
     await t.scrollUntilVisible(find.byIcon(Icons.more_vert), 150, scrollable: find.byType(Scrollable).first);
     await t.ensureVisible(find.byIcon(Icons.more_vert));
     await settle(t, 3);
