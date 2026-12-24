@@ -15,6 +15,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { remoteSaleBanned, priceItems, openNow, localNow } = require("./guest-delivery");
+const { createOnce } = require("./once");
 
 const KEY_RE = /^[A-Za-z0-9]{24}$/;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -41,6 +42,7 @@ function createKiosk(deps) {
   const tenant = (tid) => db().collection("tenants").doc(tid);
   const settingsRef = (tid) => tenant(tid).collection("settings").doc("kiosk");
   const hits = new Map();
+  const once = createOnce({ now });
 
   async function current(tid) {
     const d = (await settingsRef(tid).get()).data() || {};
@@ -109,10 +111,15 @@ function createKiosk(deps) {
     };
   }
 
+  /** rid — номер корзины: ответ не дошёл и гость нажал ещё раз — тот же заказ. */
   async function order(key, body) {
     const v = await venueByKey(key);
     if (!v) throw new HttpError(404, "Киоск не найден — откройте новую ссылку из кабинета");
-    const { tid, t } = v;
+    const rid = /^[A-Za-z0-9]{8,40}$/.test(String((body && body.rid) || "")) ? body.rid : "";
+    return rid ? once(`${v.tid}|${rid}`, () => place(v, body)) : place(v, body || {});
+  }
+
+  async function place({ tid, t }, body) {
     const h = hits.get(tid) || { n: 0, reset: now() + 3600e3 };
     if (h.reset <= now()) { h.n = 0; h.reset = now() + 3600e3; }
     if (++h.n > PER_HOUR) throw new HttpError(429, "Слишком много заказов — подойдите на кассу");

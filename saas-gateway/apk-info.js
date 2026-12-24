@@ -111,6 +111,42 @@ function apkVersion(buf) {
   return manifestInfo(m);
 }
 
+/** Версия APK с диска: читаем только оглавление архива и манифест, а не все
+ *  90 МБ. Файл залит не до конца — оглавления в хвосте нет, будет ошибка. */
+function apkVersionAt(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const size = fs.fstatSync(fd).size;
+    const read = (at, len) => {
+      const b = Buffer.alloc(Math.max(0, Math.min(len, size - at)));
+      let n = 0;
+      while (n < b.length) {
+        const k = fs.readSync(fd, b, n, b.length - n, at + n);
+        if (!k) break;
+        n += k;
+      }
+      return b;
+    };
+    const tail = read(Math.max(0, size - 22 - 65535), 22 + 65535);
+    const e = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+    if (e < 0 || e + 22 > tail.length) throw new Error("не zip");
+    const dir = read(tail.readUInt32LE(e + 16), tail.readUInt32LE(e + 12));
+    for (let p = 0; p + 46 <= dir.length && dir.readUInt32LE(p) === 0x02014b50;) {
+      const nlen = dir.readUInt16LE(p + 28);
+      if (dir.toString("utf8", p + 46, p + 46 + nlen) === "AndroidManifest.xml") {
+        const local = read(dir.readUInt32LE(p + 42), 30);
+        if (local.length < 30 || local.readUInt32LE(0) !== 0x04034b50) throw new Error("битый zip");
+        const data = read(dir.readUInt32LE(p + 42) + 30 + local.readUInt16LE(26) + local.readUInt16LE(28), dir.readUInt32LE(p + 20));
+        return manifestInfo(dir.readUInt16LE(p + 10) === 8 ? zlib.inflateRawSync(data) : data);
+      }
+      p += 46 + nlen + dir.readUInt16LE(p + 30) + dir.readUInt16LE(p + 32);
+    }
+    throw new Error("нет AndroidManifest.xml");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** То же по пути, с памятью по времени изменения и размеру: файл читается раз на сборку. */
 function createApkInfo(file) {
   let memo = null;
@@ -130,4 +166,4 @@ function createApkInfo(file) {
   };
 }
 
-module.exports = { apkVersion, createApkInfo, zipEntry, manifestInfo };
+module.exports = { apkVersion, apkVersionAt, createApkInfo, zipEntry, manifestInfo };

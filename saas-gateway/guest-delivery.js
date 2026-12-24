@@ -24,6 +24,7 @@
 /** Каналы заказа из ссылки «?from=…» (кабинет → «Заказ с сайта и соцсетей»). */
 const ORDER_CHANNELS = ["site", "maps", "vk", "tg", "qr"];
 const flow = require("./delivery-flow");
+const { createOnce, fingerprint } = require("./once");
 const pricing = require("./delivery-pricing");
 const { sellerReady } = require("./guest-pay");
 
@@ -183,11 +184,20 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
     return { tenant, client };
   }
 
+  const once = createOnce();
+
+  /** Ответ не дошёл до телефона и гость нажал «Оформить» ещё раз — тот же
+   *  заказ с тем же номером, а не второй. Отменил и заказал снова — новый. */
   async function handleCreate(req, res) {
     const decoded = await verifyAuth(req);
     const body = await parseJsonBody(req);
+    checkTenantId(body.tenantId);
+    const alive = async (r) => ((await tenantRef(body.tenantId).collection("sessions").doc(r.sessionId).get()).data() || {}).status === "active";
+    sendJson(res, 200, await once(fingerprint(decoded.uid, body), () => create(req, decoded, body), alive));
+  }
+
+  async function create(req, decoded, body) {
     const { tenantId } = body;
-    checkTenantId(tenantId);
     const t = tenantRef(tenantId);
     const { tenant } = await guestOf(tenantId, decoded.uid);
 
@@ -417,7 +427,7 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
         createdAt: nowTs,
       });
     });
-    sendJson(res, 200, {
+    return {
       sessionId,
       orderNo: String(orderNo),
       total: round2(total + fee),
@@ -425,7 +435,7 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
       deliveryFee: fee,
       ...(delivery ? { etaMin: delivery.etaMin } : {}),
       skipped: priced.banned,
-    });
+    };
   }
 
   /** Гость отменяет свой заказ, пока его не подтвердили и не оплатили. */

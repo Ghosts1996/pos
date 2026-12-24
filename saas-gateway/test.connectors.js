@@ -217,6 +217,14 @@ const settle = () => new Promise((r) => setTimeout(r, 60));
   await settle();
   r = await inbound(`${skud.url}?card=00123456&dir=in`, { method: "GET" });
   assert.equal(r.body.known, true);
+  // Карту передали другому — отвязали от сотрудника.
+  r = await call("owner", { action: "access", id: skudId });
+  const [codeHash] = Object.keys(r.body.mapping);
+  assert.equal(r.body.mapping[codeHash], "e1");
+  assert.equal((await call("owner", { action: "map", id: skudId, codeHash, employeeId: "" })).code, 200);
+  await settle();
+  assert.deepEqual((await call("owner", { action: "access", id: skudId })).body.mapping, {}, "карта больше ничья");
+  assert.equal((await inbound(`${skud.url}?card=00123456&dir=out`, { method: "GET" })).body.known, false);
 
   // ---- Отель: заезд/выезд и начисления на номер.
   r = await call("owner", { action: "create", preset: "bnovo", config: { url: `http://127.0.0.1:${port}/bnovo`, credential: "bn-key" } });

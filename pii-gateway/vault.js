@@ -178,7 +178,9 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
       }
     }
     const t = await tenantOf(tenantId);
-    if (!t.exists) throw new VaultError(404, "заведение не найдено");
+    // Стереть данные заведения сервер платформы может и после удаления
+    // самого заведения: справочник был недоступен — повторяет позже.
+    if (!t.exists && !(internal && body.kind === "pii_purge")) throw new VaultError(404, "заведение не найдено");
     const staff = internal || (await isStaff(tenantId, uid));
     return { tenantId, chainId: t.chainId, storeKey: t.chainId ? `chain:${t.chainId}` : tenantId, uid, staff, internal };
   }
@@ -444,7 +446,8 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     if (k === "staff") {
       await query(`UPDATE staff_profiles SET name = '', phone = '', updated_at = now() WHERE tenant_id = $1 AND employee_id = $2`, [a.tenantId, id]);
     } else if (k === "guest") {
-      await query(`UPDATE guest_profiles SET name = '', phone = '', updated_at = now() WHERE tenant_id = $1 AND uid = $2`, [a.storeKey, id]);
+      // У точки сети прежняя запись могла остаться под ключом самой точки.
+      await query(`UPDATE guest_profiles SET name = '', phone = '', updated_at = now() WHERE tenant_id = ANY($1) AND uid = $2`, [[a.storeKey, a.tenantId], id]);
       await markGuestPhone(a, id, false);
     } else if (CONTACT_KINDS.includes(k)) {
       await query(
@@ -548,7 +551,8 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     };
     await del("DELETE FROM staff_profiles WHERE tenant_id = $1", a.tenantId);
     await del("DELETE FROM contact_records WHERE tenant_id = $1", a.tenantId);
-    const guestKeys = [a.tenantId, ...(body.chain === true && a.chainId ? [`chain:${a.chainId}`] : [])];
+    const chainId = a.chainId || (typeof body.chainId === "string" && TENANT_RE.test(body.chainId) ? body.chainId : "");
+    const guestKeys = [a.tenantId, ...(body.chain === true && chainId ? [`chain:${chainId}`] : [])];
     for (const key of guestKeys) {
       await del("DELETE FROM guest_profiles WHERE tenant_id = $1", key);
       await del("DELETE FROM guest_consents WHERE tenant_id = $1", key);
@@ -556,7 +560,71 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     return { ok: true, removed };
   }
 
+  /**
+   * Заведение перевели в сеть или обратно — у его гостей сменился ключ
+   * справочника (tenantId ↔ chain:<id>), и без переезда касса видела бы их
+   * без имён и телефонов. Только для сервера платформы:
+   *   { tenantId, chainId, to: "chain" | "tenant", keep, erased, move }
+   * Если гость есть под обоими ключами — берём более свежую запись, пустое
+   * дополняем из второй. erased — кто просил удалить свои данные: пусто
+   * остаётся под обоими ключами. keep — прежние строки оставить на месте.
+   * move: false — только применить erased (длинный список шлют частями).
+   */
+  async function piiRekey(a, body) {
+    if (!a.internal) throw new VaultError(403, "только для сервера платформы");
+    if (typeof body.chainId !== "string" || !TENANT_RE.test(body.chainId)) throw new VaultError(400, "некорректный chainId");
+    if (body.to !== "chain" && body.to !== "tenant") throw new VaultError(400, "to: chain или tenant");
+    const chainKey = `chain:${body.chainId}`;
+    const [from, to] = body.to === "chain" ? [a.tenantId, chainKey] : [chainKey, a.tenantId];
+    tenantCache.delete(a.tenantId); // сеть заведения сменилась — не ждём полминуты
+    const erased = (Array.isArray(body.erased) ? body.erased : []).filter((x) => typeof x === "string" && ID_RE.test(x)).slice(0, 2000);
+    if (erased.length) {
+      await query(
+        `UPDATE guest_profiles SET name = '', phone = '', updated_at = now()
+         WHERE tenant_id = ANY($1) AND uid = ANY($2) AND (name <> '' OR phone <> '')`,
+        [[from, to], erased]
+      );
+    }
+    if (body.move === false) return { ok: true, moved: 0 };
+    const r = await query(
+      `INSERT INTO guest_profiles (tenant_id, uid, name, phone, updated_at)
+       SELECT $2, s.uid,
+              CASE WHEN t.uid IS NULL OR s.updated_at >= t.updated_at THEN COALESCE(NULLIF(s.name, ''), t.name, '')
+                   ELSE COALESCE(NULLIF(t.name, ''), s.name) END,
+              CASE WHEN t.uid IS NULL OR s.updated_at >= t.updated_at THEN COALESCE(NULLIF(s.phone, ''), t.phone, '')
+                   ELSE COALESCE(NULLIF(t.phone, ''), s.phone) END,
+              now()
+         FROM guest_profiles s
+         LEFT JOIN guest_profiles t ON t.tenant_id = $2 AND t.uid = s.uid
+        WHERE s.tenant_id = $1
+       ON CONFLICT (tenant_id, uid) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, updated_at = now()
+       RETURNING uid`,
+      [from, to]
+    );
+    // Согласия гостей — доказательство: копия под новым ключом.
+    await query(
+      `INSERT INTO guest_consents (tenant_id, uid, edition, pd_consent_at, xborder_consent_at, withdrawn_at, ip, user_agent, created_at)
+       SELECT $2, uid, edition, pd_consent_at, xborder_consent_at, withdrawn_at, ip, user_agent, created_at
+         FROM guest_consents WHERE tenant_id = $1
+       ON CONFLICT (tenant_id, uid, edition) DO NOTHING`,
+      [from, to]
+    );
+    if (body.keep !== true) {
+      const uids = r.rows.map((x) => x.uid);
+      for (let i = 0; i < uids.length; i += 5000) {
+        await query("DELETE FROM guest_profiles WHERE tenant_id = $1 AND uid = ANY($2)", [from, uids.slice(i, i + 5000)]);
+      }
+      await query(
+        `DELETE FROM guest_consents c WHERE c.tenant_id = $1
+           AND EXISTS (SELECT 1 FROM guest_consents n WHERE n.tenant_id = $2 AND n.uid = c.uid AND n.edition = c.edition)`,
+        [from, to]
+      );
+    }
+    return { ok: true, moved: r.rows.length };
+  }
+
   const OPS = {
+    pii_rekey: piiRekey,
     pii_purge: piiPurge,
     pii_seed: piiSeed,
     pii_sync: piiSync,

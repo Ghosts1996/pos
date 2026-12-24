@@ -127,8 +127,13 @@ function createVenueReferral(deps) {
       const invited = (await tx.get(invitedRef)).data() || {};
       const rb = invited.referredBy;
       if (!rb || !rb.billingId || invited.referralRewardedAt) return null;
-      const referrerRef = billingDoc(!!rb.isChain, rb.billingId);
-      const subRef = db().collection("subscriptions").doc(rb.billingId);
+      // Пригласивший мог с тех пор перейти в сеть или обратно — где он сейчас,
+      // знает сам код.
+      const code = cleanCode(rb.code);
+      const at = (code && (await tx.get(codes().doc(code))).data()) || rb;
+      const to = at.billingId ? { billingId: String(at.billingId), isChain: !!at.isChain } : { billingId: rb.billingId, isChain: !!rb.isChain };
+      const referrerRef = billingDoc(to.isChain, to.billingId);
+      const subRef = db().collection("subscriptions").doc(to.billingId);
       const [referrerSnap, subSnap] = await Promise.all([tx.get(referrerRef), tx.get(subRef)]);
       const referrer = referrerSnap.data() || {};
       const months = Number(referrer.referralMonths) || 0;
@@ -141,7 +146,7 @@ function createVenueReferral(deps) {
       tx.set(subRef, upd, { merge: true });
       tx.set(referrerRef, { referralMonths: months + 1 }, { merge: true });
       tx.set(invitedRef, { referralRewardedAt: stamp }, { merge: true });
-      return { referrer: rb.billingId, referrerIsChain: !!rb.isChain, how: Object.keys(upd).join(",") };
+      return { referrer: to.billingId, referrerIsChain: to.isChain, how: Object.keys(upd).join(",") };
     });
     if (result) {
       await writeAuditLog({ tenantId: result.referrerIsChain ? null : result.referrer, actorId: null, action: "venueReferralBonus",

@@ -89,6 +89,14 @@ function req(method, p, { token, body, headers = {} } = {}) {
     assert.equal(orders[0].items.length, 1, "пиво не попало в заказ");
     assert.equal(orders[0].items[0].price, 280);
 
+    // Связь оборвалась, гость нажал «Оформить» ещё раз: корзина та же — заказ один.
+    const send = (rid, qty = 1) => req("POST", "/kiosk/order", { headers: { "X-Kiosk-Key": key }, body: { rid, here: false, items: [{ menuItemId: "latte", qty, mods: ["Обычное"] }] } });
+    const twice = await Promise.all([send("cart0001aa"), send("cart0001aa")]);
+    twice.push(await send("cart0001aa"));
+    assert.deepEqual(twice.map((x) => x.json.orderNo), ["53", "53", "53"]);
+    assert.equal((await send("cart0002bb")).json.orderNo, "54", "следующий гость с таким же кофе — свой заказ");
+    assert.equal((await store.collection("tenants/k1/sessions").get()).docs.length, 3);
+
     assert.equal((await req("POST", "/kiosk/order", { headers: { "X-Kiosk-Key": "x".repeat(24) }, body: { items: [{ menuItemId: "latte", qty: 1, mods: ["Обычное"] }] } })).status, 404);
     await set("tenants/k1/meta/venueProfile", { deliveryEnabled: false });
     assert.equal((await req("POST", "/kiosk/order", { headers: { "X-Kiosk-Key": key }, body: { items: [{ menuItemId: "latte", qty: 1, mods: ["Обычное"] }] } })).status, 409, "выключены заказы с собой");

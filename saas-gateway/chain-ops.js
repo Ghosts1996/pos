@@ -153,7 +153,9 @@ function createChainOps(deps) {
     return result;
   }
 
-  async function transfer(chainId, from, to, lines, note, uid, points) {
+  /** opId — номер перемещения от экрана: ответ не дошёл и нажали ещё раз —
+   *  второй раз не списываем. */
+  async function transfer(chainId, from, to, lines, note, uid, points, opId = "") {
     const srcName = points.find((p) => p.id === from)?.name || from;
     const dstName = points.find((p) => p.id === to)?.name || to;
     const ids = [...new Set(lines.map((l) => l.itemId))];
@@ -164,7 +166,8 @@ function createChainOps(deps) {
     const dst = (await tenant(to).collection("inventoryItems").get()).docs;
     const dstByName = new Map(dst.map((d) => [key(d.data().name), { id: d.id, data: d.data() }]));
     const at = admin.firestore.Timestamp.now();
-    const actId = `tr_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const actId = `tr_${opId || Date.now().toString(36) + Math.random().toString(36).slice(2, 6)}`;
+    const first = tenant(from).collection("inventoryMovements").doc(actId);
     const ops = [];
     const out = [];
     for (const l of lines) {
@@ -198,7 +201,8 @@ function createChainOps(deps) {
       const newCost = cost > 0 ? r2(dqP > 0 && dc > 0 ? (dqP * dc + inP * cost) / (dqP + inP) : cost) : dc;
       const base = { itemName: name, type: "transfer", createdAt: at, actId, employeeId: uid, chainId };
       ops.push((b) => b.update(tenant(from).collection("inventoryItems").doc(l.itemId), { quantity: inc(-qty), updatedAt: ts() }));
-      ops.push((b) => b.set(tenant(from).collection("inventoryMovements").doc(), {
+      const move = out.length ? tenant(from).collection("inventoryMovements").doc() : first;
+      ops.push((b) => b.set(move, {
         ...base, unit: srcU, itemId: l.itemId, delta: -qty, resultingQty: r3(num(s.quantity) - qty),
         reason: `Перемещение в «${dstName}»${note ? `: ${note}` : ""}`, transferTo: to,
         ...(cost > 0 ? { unitCost: cost } : {}),
@@ -216,9 +220,13 @@ function createChainOps(deps) {
       out.push({ name, qty, unit: srcU, sum: r2(convertQty(qty, srcU, priceUnit(srcU)) * cost), created: !!d.created });
     }
     if (ops.length > 400) throw new HttpError(400, `За один раз — не больше ${MAX_TRANSFER_LINES} строк`);
-    // Одна пачка: перемещение целиком или никак.
-    await commit(ops);
-    return { actId, lines: out, total: r2(out.reduce((a, x) => a + x.sum, 0)) };
+    // Одна запись: перемещение целиком или никак, и только один раз.
+    const again = await db().runTransaction(async (tx) => {
+      if ((await tx.get(first)).exists) return true;
+      for (const op of ops) op(tx);
+      return false;
+    });
+    return { actId, lines: out, total: r2(out.reduce((a, x) => a + x.sum, 0)), ...(again ? { again } : {}) };
   }
 
   async function handle(req, res) {
@@ -278,7 +286,8 @@ function createChainOps(deps) {
       const lines = raw.map((l) => ({ itemId: String(l?.itemId || ""), qty: num(l?.qty) }));
       if (lines.some((l) => !ID_RE.test(l.itemId) || !(l.qty > 0) || l.qty > 1e6)) throw new HttpError(400, "Количество — больше нуля");
       const note = String(body.note || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120);
-      return sendJson(res, 200, { ok: true, ...(await transfer(chainId, from, to, lines, note, decoded.uid, points)) });
+      const opId = /^[A-Za-z0-9]{8,40}$/.test(String(body.opId || "")) ? body.opId : "";
+      return sendJson(res, 200, { ok: true, ...(await transfer(chainId, from, to, lines, note, decoded.uid, points, opId)) });
     }
     throw new HttpError(400, "Неизвестное действие");
   }

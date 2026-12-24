@@ -358,6 +358,51 @@ const test = (name, fn) => tests.push([name, fn]);
     assert.equal((await staff({ tenantId: "t1", kind: "pii_lookup", refs })).status, 200);
   });
 
+  test("перевод в сеть и обратно: имена и телефоны гостей переезжают, удалённые не воскресают", async () => {
+    docs["tenants/mv"] = { chainId: "" };
+    docs["tenantMembers/mv_boss"] = { status: "active", role: "owner" };
+    const boss = as("boss");
+    const put = (body) => boss({ tenantId: "mv", kind: "pii_put", items: [{ k: "guest", ...body }] });
+    await put({ id: "m1", fields: { name: "Анна", phone: "+7 900 000-00-01" } });
+    await put({ id: "m2", fields: { name: "Борис", phone: "+7 900 000-00-02" } });
+    await put({ id: "m3", fields: { name: "Удалён", phone: "+7 900 000-00-03" } });
+    await pool.query("INSERT INTO guest_consents (tenant_id, uid, edition, ip) VALUES ('mv', 'm1', '9', '203.0.113.1')");
+    const look = async (ids) => Object.fromEntries((await boss({ tenantId: "mv", kind: "pii_lookup", refs: ids.map((id) => ({ k: "guest", id })) })).json.guests.map((g) => [g.id, `${g.name}|${g.phone}`]));
+    // Перевели в сеть: без переезда гостей не видно.
+    docs["tenants/mv"] = { chainId: "cmv" };
+    assert.deepEqual(await look(["m1", "m2"]), {});
+    // После перевода Борис сменил имя, а телефон остался под старым ключом.
+    await put({ id: "m2", fields: { name: "Борис Новый" } });
+    assert.equal((await boss({ tenantId: "mv", kind: "pii_rekey", chainId: "cmv", to: "chain" })).status, 403, "только сервер");
+    for (const bad of [{ chainId: "../x", to: "chain" }, { chainId: "cmv", to: "up" }]) {
+      assert.equal((await internal({ tenantId: "mv", kind: "pii_rekey", ...bad })).status, 400);
+    }
+    // Лечение прошлых переводов: копия, прежние строки на месте; m3 просил удалить данные.
+    await internal({ tenantId: "mv", kind: "pii_rekey", chainId: "cmv", to: "chain", erased: ["m3"], move: false });
+    let r = await internal({ tenantId: "mv", kind: "pii_rekey", chainId: "cmv", to: "chain", keep: true });
+    assert.deepEqual([r.status, r.json.moved], [200, 3]);
+    assert.deepEqual(await look(["m1", "m2", "m3"]), { m1: "Анна|79000000001", m2: "Борис Новый|79000000002", m3: "|" });
+    const left = async (key) => Number((await pool.query("SELECT count(*) FROM guest_profiles WHERE tenant_id = $1", [key])).rows[0].count);
+    assert.equal(await left("mv"), 3, "ничего не удалено");
+    // Повтор ничего не портит; удаление гостя стирает его под обоими ключами.
+    await internal({ tenantId: "mv", kind: "pii_rekey", chainId: "cmv", to: "chain", keep: true });
+    assert.equal((await look(["m2"])).m2, "Борис Новый|79000000002");
+    await boss({ tenantId: "mv", kind: "pii_erase", k: "guest", id: "m1" });
+    assert.equal((await pool.query("SELECT count(*) FROM guest_profiles WHERE uid = 'm1' AND name <> ''")).rows[0].count, "0");
+    // Касса узнаёт о переехавших при обычной синхронизации.
+    const sync = await boss({ tenantId: "mv", kind: "pii_sync", since: {} });
+    assert.ok(sync.json.guests.some((g) => g.id === "m2" && g.phone === "79000000002"));
+    // Обратно — в одно заведение: строки переезжают, под ключом сети пусто.
+    docs["tenants/mv"] = { chainId: "" };
+    r = await internal({ tenantId: "mv", kind: "pii_rekey", chainId: "cmv", to: "tenant" });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await look(["m1", "m2", "m3"]), { m1: "|", m2: "Борис Новый|79000000002", m3: "|" });
+    assert.equal(await left("chain:cmv"), 0);
+    assert.equal((await pool.query("SELECT ip FROM guest_consents WHERE tenant_id = 'mv' AND uid = 'm1'")).rows[0].ip, "203.0.113.1", "согласие на месте");
+    // Соседнее заведение не тронуто.
+    assert.equal(await left("t1") > 0, true);
+  });
+
   test("сброс демо: стирает только сервер, общих гостей сети — вместе с последней точкой", async () => {
     let r = await internal({ tenantId: "t2", kind: "pii_put", items: [
       { k: "staff", id: "e-demo", fields: { name: "Демо-сотрудник" } },

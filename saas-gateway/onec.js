@@ -23,9 +23,8 @@
 // персональных данных гостей нет (те же цифры, что листы «1С» для бухгалтера).
 // Сеть: только внешний адрес https, соединение на проверенный IP (как у вебхуков).
 
-const http = require("http");
-const https = require("https");
-const { checkUrl, resolvePublic } = require("./webhooks");
+const { checkUrl } = require("./webhooks");
+const { safeRequest } = require("./net-guard");
 const { accountingJson, venueTz, localParts } = require("./accounting-mail");
 const { midnightIn } = require("./open-api");
 
@@ -130,47 +129,33 @@ function createOnec(deps) {
   async function call(cfg, method, path, body) {
     const root = odataRoot(cfg.url, { allowHttp });
     if (typeof root === "string") throw new HttpError(400, root);
-    const u = new URL(`${root.href}/${path}`);
-    let addr;
-    try {
-      addr = await resolvePublic(u.hostname, { allowPrivate });
-    } catch (e) {
-      throw new HttpError(400, `Адрес базы 1С не подходит: ${e.message}`);
-    }
-    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const auth = Buffer.from(`${cfg.login || ""}:${cfg.password || ""}`, "utf8").toString("base64");
-    const mod = u.protocol === "http:" ? http : https;
-    return new Promise((resolve, reject) => {
-      const req = mod.request({
-        method, hostname: u.hostname, port: u.port || (u.protocol === "http:" ? 80 : 443), path: `${u.pathname}${u.search}`,
+    let r;
+    try {
+      r = await safeRequest(`${root.href}/${path}`, {
+        method, allowPrivate, timeoutMs: TIMEOUT_MS, maxBody: MAX_BODY,
+        body: body === undefined ? null : JSON.stringify(body),
         headers: {
           Authorization: `Basic ${auth}`, Accept: "application/json", "User-Agent": "ZalPOS-1C/1",
-          ...(data ? { "Content-Type": "application/json; charset=utf-8", "Content-Length": data.length } : {}),
+          ...(body === undefined ? {} : { "Content-Type": "application/json; charset=utf-8" }),
         },
-        lookup: (_h, _o, cb) => cb(null, addr.address, addr.family),
-        timeout: TIMEOUT_MS,
-      }, (res) => {
-        const chunks = [];
-        let n = 0;
-        res.on("data", (c) => { n += c.length; if (n > MAX_BODY) { res.destroy(); reject(new HttpError(502, "1С прислала слишком большой ответ")); return; } chunks.push(c); });
-        res.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          if (res.statusCode === 401) return reject(new HttpError(400, "1С не приняла логин или пароль — проверьте пользователя 1С"));
-          if (res.statusCode === 403) return reject(new HttpError(400, "У пользователя 1С нет прав или объект не включён в «Состав стандартного интерфейса OData»"));
-          if (res.statusCode === 404) return reject(new HttpError(400, "По этому адресу нет OData 1С — проверьте адрес публикации базы"));
-          if (res.statusCode >= 400) {
-            let msg = "";
-            try { const j = JSON.parse(text); msg = (j["odata.error"] && j["odata.error"].message && j["odata.error"].message.value) || ""; } catch (_) { msg = text.replace(/<[^>]+>/g, " ").trim(); }
-            return reject(new HttpError(502, `1С ответила ошибкой ${res.statusCode}${msg ? `: ${String(msg).slice(0, 200)}` : ""}`));
-          }
-          resolve(text);
-        });
       });
-      req.on("timeout", () => req.destroy(new Error("timeout")));
-      req.on("error", (e) => reject(new HttpError(502, e.message === "timeout" ? "1С не ответила за 30 секунд" : "Нет связи с базой 1С — проверьте адрес и что база опубликована")));
-      if (data) req.write(data);
-      req.end();
-    });
+    } catch (e) {
+      if (e.tooBig) throw new HttpError(502, "1С прислала слишком большой ответ");
+      if (e.timeout) throw new HttpError(502, "1С не ответила за 30 секунд");
+      if (/внутреннюю сеть|не найден|ENOTFOUND|EAI_AGAIN/.test(e.message)) throw new HttpError(400, `Адрес базы 1С не подходит: ${e.message}`);
+      throw new HttpError(502, "Нет связи с базой 1С — проверьте адрес и что база опубликована");
+    }
+    const text = r.body.toString("utf8");
+    if (r.status === 401) throw new HttpError(400, "1С не приняла логин или пароль — проверьте пользователя 1С");
+    if (r.status === 403) throw new HttpError(400, "У пользователя 1С нет прав или объект не включён в «Состав стандартного интерфейса OData»");
+    if (r.status === 404) throw new HttpError(400, "По этому адресу нет OData 1С — проверьте адрес публикации базы");
+    if (r.status >= 400) {
+      let msg = "";
+      try { const j = JSON.parse(text); msg = (j["odata.error"] && j["odata.error"].message && j["odata.error"].message.value) || ""; } catch (_) { msg = text.replace(/<[^>]+>/g, " ").trim(); }
+      throw new HttpError(502, `1С ответила ошибкой ${r.status}${msg ? `: ${String(msg).slice(0, 200)}` : ""}`);
+    }
+    return text;
   }
   const json = async (cfg, method, path, body) => {
     const t = await call(cfg, method, path, body);

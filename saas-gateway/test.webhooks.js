@@ -47,13 +47,20 @@ function call(p, token, body) {
 // Приёмник: запоминает запросы; failNext — сколько следующих ответить 500.
 const got = [];
 let failNext = 0;
+let holdMs = 0; // сколько приёмник «думает»
+let inWork = 0;
+let maxInWork = 0;
 const recv = http.createServer((req, res) => {
   let raw = "";
+  maxInWork = Math.max(maxInWork, ++inWork);
   req.on("data", (c) => (raw += c));
-  req.on("end", () => {
+  req.on("end", async () => {
     got.push({ headers: req.headers, body: raw, json: JSON.parse(raw) });
-    if (failNext > 0) { failNext--; res.statusCode = 500; return res.end("fail"); }
-    res.end("ok");
+    const fail = failNext > 0 && failNext--;
+    if (holdMs) await wait(holdMs);
+    inWork--;
+    if (fail) { res.statusCode = 500; return res.end("fail"); }
+    return res.end("ok");
   });
 });
 
@@ -69,11 +76,42 @@ test("адреса: только внешние https, внутренние се
   assert.ok(wh.checkUrl("https://hooks.albato.ru/abc") instanceof URL);
   assert.equal(typeof wh.checkUrl("https://user:pw@example.ru/"), "string");
   assert.equal(typeof wh.checkUrl("https://localhost/"), "string");
-  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.5", "172.20.1.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1", "::ffff:10.0.0.1", "0.0.0.0"]) {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.5", "172.20.1.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1", "::ffff:10.0.0.1", "0.0.0.0",
+    // Тот же 127.0.0.1, записанный иначе: шестнадцатеричный хвост, NAT64, 6to4.
+    "::ffff:7f00:1", "::ffff:a9fe:a9fe", "::7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::", "[::1]", "fe80::1%eth0", "не адрес", ""]) {
     assert.ok(wh.privateIp(ip), ip);
   }
   for (const ip of ["45.87.245.63", "77.88.55.88", "2a02:6b8::2:242"]) assert.ok(!wh.privateIp(ip), ip);
   await assert.rejects(wh.resolvePublic("127.0.0.1"), /внутреннюю сеть/);
+  await assert.rejects(wh.resolvePublic(new URL("https://[::ffff:127.0.0.1]/x").hostname), /внутреннюю сеть/);
+});
+
+test("чужой сервер оборвал ответ, «капает» по байту или шлёт гигабайты — отправка не виснет", async () => {
+  const { safeRequest } = require("./net-guard");
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/half") { res.writeHead(200, { "Content-Length": 1000 }); res.write("полови"); return setTimeout(() => res.destroy(), 30); }
+    if (req.url === "/drip") { res.writeHead(200); const t = setInterval(() => res.write("."), 40); return res.on("close", () => clearInterval(t)); }
+    if (req.url === "/silent") return undefined;
+    if (req.url === "/big") { res.writeHead(200); const t = setInterval(() => res.write("x".repeat(65536)), 1); return res.on("close", () => clearInterval(t)); }
+    if (req.url === "/away") { res.writeHead(307, { Location: "http://127.0.0.1:1/secret" }); return res.end(); }
+    res.writeHead(200);
+    return res.end("ок");
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const at = (p) => `http://127.0.0.1:${srv.address().port}${p}`;
+  const o = { allowPrivate: true, timeoutMs: 300, totalMs: 600, maxBody: 200000 };
+  assert.equal((await safeRequest(at("/"), o)).body.toString(), "ок");
+  await assert.rejects(safeRequest(at("/half"), o));
+  await assert.rejects(safeRequest(at("/drip"), o), (e) => e.timeout === true, "весь ответ — тоже со сроком");
+  await assert.rejects(safeRequest(at("/silent"), o), (e) => e.timeout === true);
+  await assert.rejects(safeRequest(at("/big"), o), (e) => e.tooBig === true);
+  assert.equal((await safeRequest(at("/big"), { ...o, cut: true })).status, 200, "вебхуку нужен только код ответа");
+  assert.equal((await safeRequest(at("/away"), o)).status, 307, "переадресации не выполняем");
+  await assert.rejects(safeRequest(at("/"), { ...o, allowPrivate: false }), /внутреннюю сеть/);
+  const r = await wh.post(at("/half"), "{}", {}, { allowPrivate: true, timeoutMs: 300 });
+  assert.deepEqual([r.status, typeof r.error], [0, "string"]);
+  srv.closeAllConnections();
+  srv.close();
 });
 
 test("подключение: секрет один раз, чек закрыт → подписанное событие без ПДн", async () => {
@@ -135,6 +173,70 @@ test("сбой приёмника — повтор; проверка кнопк�
   assert.equal(t.status, 200);
   assert.equal(t.json.result.status, 200);
   assert.ok(got.some((g) => g.json.type === "ping"));
+});
+
+test("чек без связи, часы кассы отстают, возврат давнего чека — ничего не теряется", async () => {
+  const H = 3600e3;
+  const closed = (id, ago, more = {}) => set(`tenants/w1/sessions/${id}`, { status: "closed", closedAt: T(Date.now() - ago), orderItems: [{ name: "Чай", price: 100, qty: 1 }], paymentCash: 100, ...more });
+  const events = (id, type = "order.closed") => got.filter((g) => g.json.type === type && g.json.data.id === id).length;
+  const hookId = (await call("/webhooks", me.idToken, { tenantId: "w1", action: "list" })).json.hooks[0].id;
+  await call("/webhooks", me.idToken, { tenantId: "w1", action: "update", hookId, events: ["order.closed", "order.refunded", "shift.closed"] });
+  await wait(100);
+  await closed("fast", -5 * 60e3); // касса с часами на 5 минут вперёд
+  assert.ok(await until(() => events("fast")));
+  await closed("behind", 2 * 60e3); // вторая касса — часы отстают
+  await closed("offline", 5 * H); // закрыт без связи пять часов назад
+  await closed("trip", 9 * 24 * H); // касса была без связи девять дней
+  await set("tenants/w1/shifts/late", { status: "closed", closedAt: T(Date.now() - 4 * H) });
+  for (const id of ["behind", "offline", "trip"]) assert.ok(await until(() => events(id)), `чек ${id} ушёл`);
+  assert.ok(await until(() => events("late", "shift.closed")), "смена без связи — тоже");
+  // Правка после закрытия (кассовый чек пробит) — не новое закрытие.
+  await doc("tenants/w1/sessions/offline").set({ fiscalReceiptPrinted: true }, { merge: true });
+  await closed("old", 40 * 24 * H, { refunded: true, refundedAt: T(Date.now() - H) });
+  assert.ok(await until(() => events("old", "order.refunded")), "возврат давнего чека");
+  await wait(300);
+  assert.equal(events("old"), 0, "само закрытие сорок дней назад — не новость");
+  for (const id of ["fast", "behind", "offline", "trip"]) assert.equal(events(id), 1, `чек ${id} — один раз`);
+});
+
+test("сервер перезапустили, пока событие ждало повтора, — дойдёт после запуска; прошлое не повторяется", async () => {
+  const hooks = server.webhooks;
+  const closed = (id) => set(`tenants/w1/sessions/${id}`, { status: "closed", closedAt: T(Date.now()), orderItems: [{ name: "Чай", price: 100, qty: 1 }], paymentCash: 100 });
+  const of = (id) => got.filter((g) => g.json.data && g.json.data.id === id);
+  const queue = async () => (await store.collection("webhookQueue").get()).docs.map((d) => d.data());
+  failNext = 1;
+  await closed("wait1");
+  assert.ok(await until(async () => of("wait1").length === 1 && (await queue()).length === 1, 2000), "ждёт повтора в базе");
+  assert.equal((await queue())[0].tenantId, "w1");
+  hooks.stop();
+  // Ещё один — в пути в ту самую секунду, когда сервер останавливают.
+  hooks.start();
+  await wait(100);
+  holdMs = 400;
+  await closed("wait2");
+  assert.ok(await until(() => of("wait2").length === 1, 2000));
+  hooks.stop();
+  assert.equal((await queue()).length, 2, "в очереди и в пути — оба в базе");
+  holdMs = 0;
+  await wait(500); // «в пути» всё-таки дошёл — из очереди убран
+  assert.equal((await queue()).length, 1);
+  const before = got.length;
+  hooks.start();
+  assert.ok(await until(() => of("wait1").length === 2, 4000), "дошло после запуска");
+  assert.equal(of("wait1")[0].json.id, of("wait1")[1].json.id, "тот же id события");
+  await wait(300);
+  assert.equal((await queue()).length, 0);
+  assert.deepEqual(got.slice(before).map((g) => g.json.data.id), ["wait1"], "прошлые чеки заново не ушли");
+});
+
+test("касса вернулась в сеть с сотней чеков — приёмнику не больше четырёх разом", async () => {
+  holdMs = 15;
+  maxInWork = 0;
+  for (let i = 0; i < 100; i++) set(`tenants/w1/sessions/many${i}`, { status: "closed", closedAt: T(Date.now() - i * 60e3), orderItems: [], paymentCash: 1 });
+  const ids = () => new Set(got.map((g) => g.json.data && g.json.data.id).filter((x) => /^many/.test(x || "")));
+  assert.ok(await until(() => ids().size === 100, 8000), `дошли ${ids().size} из 100`);
+  assert.ok(maxInWork <= 4, `разом ${maxInWork}`);
+  holdMs = 0;
 });
 
 test("отзывы: сводка, ссылки на карты, событие review.created без имени и телефона", async () => {

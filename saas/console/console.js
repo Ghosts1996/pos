@@ -2321,8 +2321,26 @@ function fifoBoxHtml(tenantId) {
     </div>`;
 }
 
+/** Номер действия: ответ не дошёл и нажали ещё раз — сервер не проведёт
+ *  его второй раз. Другое содержимое — другой номер. */
+function opIdFor(store, content) {
+  const sig = JSON.stringify(content);
+  if (store.opFor !== sig) {
+    store.opFor = sig;
+    store.opId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return store.opId;
+}
+
 // Сеть: общее меню на точки и перемещение товара между точками (/chainOps).
-const chainOpsCache = new Map(); // tenantId → { open, from, to, stock, lines, busy, msg, err }
+const chainOpsCache = new Map(); // tenantId → { open, from, to, stock, q, lines, busy, msg, err }
+const chainOpsRows = (stock, lines, q) => {
+  const words = String(q || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean);
+  const hit = (x) => { const n = String(x.name).toLowerCase().replace(/ё/g, 'е'); return words.every((w) => n.includes(w)); };
+  let left = 100;
+  // Выбранное видно всегда — и когда ищут уже другой продукт.
+  return stock.filter((x) => lines[x.id] || (hit(x) && left-- > 0));
+};
 function chainOpsBoxHtml(tenantId, chainId, points) {
   const st = chainOpsCache.get(tenantId) || {};
   const head = '<h2>Сеть: общее меню и перемещения</h2>';
@@ -2348,10 +2366,11 @@ function chainOpsBoxHtml(tenantId, chainId, points) {
       <select id="f-chops-dst" style="width:auto">${others.map((p) => `<option value="${esc(p.id)}" ${p.id === to ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       <input id="f-chops-note" placeholder="Комментарий" maxlength="120" value="${esc(st.note || '')}" style="flex:1;min-width:140px"></div>
     ${st.stock === undefined ? '<p class="small muted">Загружаю склад…</p>' : !stock.length ? '<p class="small muted">На складе этой точки пока нет продуктов.</p>' : `
+    <input id="f-chops-q" type="search" placeholder="Найти продукт" value="${esc(st.q || '')}" style="margin-top:8px">
     <div class="table-wrap" style="max-height:340px;overflow:auto;margin-top:8px"><table><thead><tr><th>Продукт</th><th>Остаток</th><th>Переместить</th></tr></thead><tbody>
-      ${stock.slice(0, 300).map((x) => `<tr><td>${esc(x.name)}</td><td style="white-space:nowrap">${Number(x.quantity).toLocaleString('ru-RU')} ${U[x.unit] || ''}</td>
-        <td><input type="number" min="0" step="any" inputmode="decimal" data-chops-qty="${esc(x.id)}" value="${lines[x.id] || ''}" style="width:96px"> ${U[x.unit] || ''}</td></tr>`).join('')}
-    </tbody></table></div>`}
+      ${chainOpsRows(stock, lines, st.q).map((x) => `<tr><td>${esc(x.name)}</td><td style="white-space:nowrap">${Number(x.quantity).toLocaleString('ru-RU')} ${U[x.unit] || ''}</td>
+        <td><input type="text" inputmode="decimal" autocomplete="off" data-chops-qty="${esc(x.id)}" value="${lines[x.id] ? String(lines[x.id]).replace('.', ',') : ''}" style="width:96px"> ${U[x.unit] || ''}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Ничего не нашлось</td></tr>'}
+    </tbody></table></div>${stock.length > 100 && !st.q ? '<p class="small muted" style="margin:6px 0 0">Показаны первые 100 — остальные найдите по названию.</p>' : ''}`}
     <button class="btn" id="f-chops-go" style="width:auto;margin-top:8px" ${st.busy || !n ? 'disabled' : ''}>${n ? `Переместить ${n} поз.` : 'Укажите количество'}</button>
     ${st.msg ? `<p class="small" style="color:var(--success, #1f7a4d)">${esc(st.msg)}</p>` : ''}
     ${st.err ? `<p class="small" style="color:var(--danger)">${esc(st.err)}</p>` : ''}
@@ -2374,8 +2393,9 @@ function bindChainOps(tenantId, chainId, redraw) {
   if ($('f-chops-prices')) $('f-chops-prices').onchange = (e) => chainOpsCache.set(tenantId, { ...st(), copyPrices: e.target.checked });
   if ($('f-chops-dst')) $('f-chops-dst').onchange = (e) => chainOpsCache.set(tenantId, { ...st(), to: e.target.value });
   if ($('f-chops-note')) $('f-chops-note').oninput = (e) => chainOpsCache.set(tenantId, { ...st(), note: e.target.value });
+  if ($('f-chops-q')) $('f-chops-q').oninput = (e) => set({ q: e.target.value });
   document.querySelectorAll('[data-chops-qty]').forEach((i) => { i.onchange = () => {
-    const lines = { ...(st().lines || {}) }; const v = Number(String(i.value).replace(',', '.'));
+    const lines = { ...(st().lines || {}) }; const v = Number(String(i.value).replace(/[\s\u00a0]/g, '').replace(',', '.'));
     if (v > 0) lines[i.dataset.chopsQty] = v; else delete lines[i.dataset.chopsQty];
     set({ lines, msg: '', err: '' });
   }; });
@@ -2393,10 +2413,12 @@ function bindChainOps(tenantId, chainId, redraw) {
     const s = st(); const lines = Object.entries(s.lines || {}).map(([itemId, qty]) => ({ itemId, qty }));
     const to = s.to || ($('f-chops-dst') && $('f-chops-dst').value);
     if (!lines.length || !to) return;
-    set({ busy: true, err: '', msg: '' });
+    const op = s.op || {};
+    const opId = opIdFor(op, [to, lines, s.note || '']);
+    set({ busy: true, err: '', msg: '', op });
     try {
-      const d = (await callSaasGateway('chainOps', { chainId, action: 'transfer', from: tenantId, to, lines, note: s.note || '' })).data;
-      set({ busy: false, lines: {}, msg: `Перемещено ${d.lines.length} поз. на ${Number(d.total).toLocaleString('ru-RU')} ₽` });
+      const d = (await callSaasGateway('chainOps', { chainId, action: 'transfer', from: tenantId, to, lines, note: s.note || '', opId })).data;
+      set({ busy: false, lines: {}, op: null, msg: `Перемещено ${d.lines.length} поз. на ${Number(d.total).toLocaleString('ru-RU')} ₽` });
       loadStock();
     } catch (e) { set({ busy: false, err: e.message || 'Перемещение не прошло' }); }
   };
@@ -16174,6 +16196,7 @@ function screenDealer() {
       document.getElementById('dl-q-plan')?.addEventListener('change', quote);
       document.getElementById('dl-q-per')?.addEventListener('change', quote);
     }, 30);
+    const op = {};
     const ok = await uiDialog({
       title: auto ? `Автопродление · ${x.name}` : `Продлить · ${x.name}`,
       text: auto ? 'За 2 дня до конца срока подписка продлится сама — с вашего баланса по вашей цене. Не хватит баланса — напомним в боте.' : 'Сумма спишется с баланса, срок продлится сразу.',
@@ -16185,7 +16208,7 @@ function screenDealer() {
           const off = document.getElementById('dl-q-off')?.checked;
           await callSaasGateway('dealer', { action: 'autoRenew', kind, id, on: !off, planId, billingPeriod });
         } else {
-          await callSaasGateway('dealer', { action: 'renew', kind, id, planId, billingPeriod });
+          await callSaasGateway('dealer', { action: 'renew', kind, id, planId, billingPeriod, opId: opIdFor(op, [planId, billingPeriod]) });
         }
         return null;
       },

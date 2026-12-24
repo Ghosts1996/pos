@@ -30,6 +30,7 @@
 
 const crypto = require("crypto");
 const docs = require("./dealer-contract");
+const { createOnce, fingerprint } = require("./once");
 
 const DAY_MS = 24 * 3600 * 1000;
 const MIN_TOPUP = 1000;
@@ -132,6 +133,7 @@ function createDealers(deps) {
     platformLegal = async () => ({}), writeAuditLog = async () => {}, now = () => Date.now(),
   } = deps;
   const ts = (ms) => admin.firestore.Timestamp.fromMillis(ms);
+  const once = createOnce();
   const col = (n) => store().collection(n);
   const partnersCol = () => col("partners");
   const opsCol = () => col("dealerOps");
@@ -634,8 +636,10 @@ function createDealers(deps) {
     if (action === "quote") return sendJson(res, 200, await quote(dealer, body));
     if (action === "renew") {
       active(); termsOk();
-      const r = await renew(dealer, { kind: body.kind, id: body.id, planId: body.planId, billingPeriod: body.billingPeriod, by: decoded.uid });
-      return sendJson(res, 200, r);
+      const go = () => renew(dealer, { kind: body.kind, id: body.id, planId: body.planId, billingPeriod: body.billingPeriod, by: decoded.uid });
+      // Ответ не дошёл и нажали «Продлить» ещё раз в том же окне — второй раз не списываем.
+      const opId = /^[A-Za-z0-9]{8,40}$/.test(String(body.opId || "")) ? body.opId : "";
+      return sendJson(res, 200, opId ? await once(fingerprint(dealer.id, opId, body.kind, body.id, body.planId, body.billingPeriod), go) : await go());
     }
     if (action === "autoRenew") {
       const { ref } = await targetOf(dealer.id, body.kind, body.id);
@@ -1051,7 +1055,7 @@ function createDealers(deps) {
       const keys = Object.keys(newState);
       if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete newState[k];
       if (JSON.stringify(newState) !== JSON.stringify(state)) {
-        await partnersCol().doc(dealer.id).set({ dealerAlerts: newState }, { merge: true }).catch(() => {});
+        await partnersCol().doc(dealer.id).update({ dealerAlerts: newState }).catch(() => {});
       }
     }
   }

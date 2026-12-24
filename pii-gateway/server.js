@@ -595,7 +595,9 @@ async function forgetGuest(fdb, tenantId, uid) {
   const db = getPool();
   const erase = (table, cond, params, blank) => db.query(`UPDATE ${table} SET ${blank}, updated_at = now() WHERE ${cond}`, params);
   try {
-    await erase("guest_profiles", "tenant_id = $1 AND uid = $2", [storeKey, uid], "name = '', phone = ''");
+    // Все ключи гостя: общий у сети и прежние — у самих точек (до перевода в сеть).
+    const keys = [...new Set([storeKey, ...tenantIds])];
+    await erase("guest_profiles", "tenant_id = ANY($1) AND uid = $2", [keys, uid], "name = '', phone = ''");
     // Заказы доставки из приложения записаны токеном гостя (created_by) —
     // вместе с ними уходят адрес, пожелания и подпись чека.
     await erase("contact_records", where, args, "name = '', phone = '', address = '', extra = '{}'::jsonb");
@@ -604,8 +606,8 @@ async function forgetGuest(fdb, tenantId, uid) {
     await db
       .query(
         `UPDATE guest_consents SET withdrawn_at = now(), ip = '', user_agent = ''
-         WHERE tenant_id = $1 AND uid = $2 AND withdrawn_at IS NULL`,
-        [storeKey, uid]
+         WHERE tenant_id = ANY($1) AND uid = $2 AND withdrawn_at IS NULL`,
+        [keys, uid]
       )
       .catch((e) => console.error(`guest_consent_withdraw ${tenantId}/${uid}: ${e?.code || ""}`));
   } catch (e) {

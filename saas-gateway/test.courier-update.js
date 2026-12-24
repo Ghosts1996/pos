@@ -11,7 +11,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const zlib = require("zlib");
-const { apkVersion, createApkInfo, manifestInfo } = require("./apk-info");
+const { apkVersion, apkVersionAt, createApkInfo, manifestInfo } = require("./apk-info");
 const { createCourierWeb } = require("./courier-web");
 
 let n = 0;
@@ -43,6 +43,9 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "zc-upd-"));
 const apkFile = path.join(tmp, "courier.apk");
 fs.writeFileSync(apkFile, zipOf("AndroidManifest.xml", axml));
 assert.equal(apkVersion(fs.readFileSync(apkFile)).versionCode, 3);
+assert.deepEqual(apkVersionAt(apkFile), manifestInfo(axml), "с диска — то же, не читая файл целиком");
+fs.writeFileSync(path.join(tmp, "part.apk"), fs.readFileSync(apkFile).subarray(0, -30));
+assert.throws(() => apkVersionAt(path.join(tmp, "part.apk")), "залит не до конца");
 const info = createApkInfo(apkFile);
 const first = info();
 assert.equal(first.versionCode, 3);
