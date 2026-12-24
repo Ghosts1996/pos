@@ -172,18 +172,26 @@ class TableTile extends StatelessWidget {
         final timer = TimerDisplay(plannedEnd: (plannedEnd ?? table.busyUntil)!, startTime: startTime, fontSize: 13);
         lines.add(kSaasMode ? _TimerSlot(fontSize: 13, child: timer) : timer);
       } else {
-        lines.add(Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-          const SizedBox(width: 5),
-          Text(
-            state == TableState.reserved ? 'Бронь ${hhmm(reservation!.startTime)}' : state.label,
-            style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600),
-          ),
-        ]));
+        // Крупный шрифт телефона: «Бронь 21:00» и сумма уменьшаются, а не
+        // вылезают за край плитки и не рвутся на две строки.
+        lines.add(FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+            const SizedBox(width: 5),
+            Text(
+              state == TableState.reserved ? 'Бронь ${hhmm(reservation!.startTime)}' : state.label,
+              style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600),
+            ),
+          ]),
+        ));
       }
       if (busy && billTotal != null && billTotal! > 0) {
-        lines.add(Text(formatKopecks((billTotal! * 100).round()),
-            style: TextStyle(color: AppColors.textPrimary, fontSize: 12, fontWeight: FontWeight.w700)));
+        lines.add(FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(formatKopecks((billTotal! * 100).round()),
+              maxLines: 1, style: TextStyle(color: AppColors.textPrimary, fontSize: 12, fontWeight: FontWeight.w700)),
+        ));
       }
     }
 

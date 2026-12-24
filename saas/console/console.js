@@ -1538,8 +1538,22 @@ function bindDeliveryTab(tenantId, redraw) {
       const on = b.dataset.on === '1';
       if (!on && !(await uiConfirm(`Заблокировать курьера №${c.no} · ${c.name}? Он сразу выйдет из приложения, а заказы, которые он ещё не забрал, снова станут свободными. Место в лимите тарифа освободится.`))) return;
       b.disabled = true;
-      if (await call('courierAdminEnable', { courierId: c.id, enabled: on }, on ? 'Курьер снова активен — он может войти по почте' : 'Курьер заблокирован')) loadList(true);
-      else b.disabled = false;
+      const send = (force) => callSaasGateway('courierAdminEnable', { tenantId, courierId: c.id, enabled: on, ...(force ? { force: true } : {}) });
+      try {
+        try {
+          await send(false);
+        } catch (e) {
+          if (e.code !== 'COURIER_BUSY') throw e;
+          const text = `${e.message}. Если телефон потерян или курьер больше не работает, заказы можно забрать у него сейчас: открытые снова станут свободными.`;
+          if (!(await uiConfirm(text, { title: 'Заблокировать и забрать заказы?', ok: 'Забрать и заблокировать', danger: true }))) { b.disabled = false; return; }
+          await send(true);
+        }
+        toast(on ? 'Курьер снова активен — он может войти по почте' : 'Курьер заблокирован');
+        loadList(true);
+      } catch (e) {
+        toast(e.message || 'Не получилось');
+        b.disabled = false;
+      }
     };
   });
   document.querySelectorAll('.f-dl-forget').forEach((b) => {
@@ -2160,7 +2174,7 @@ function foodcostBoxHtml(tenantId, canEdit) {
       <p class="small" style="margin-top:0;line-height:1.55">Себестоимость порции по техкарте и ценам закупки — как в кассе.
         Нажмите на блюдо, чтобы увидеть, из чего она складывается, и исправить цену продукта. Блюдо подорожало и стало
         дороже порога — владельцу придёт сигнал в бот заведения с причиной.</p>
-      ${st.withRecipe ? '' : '<p class="small muted">Пока ни у одного блюда нет техкарты или привязки к складу — заполните их в кассе: Админ → Меню → блюдо → «Состав».</p>'}
+      ${st.withRecipe ? '' : '<p class="small muted">Пока ни у одного блюда нет рецепта. Добавьте его выше, в «Рецептах и заготовках», — себестоимость и фудкост посчитаются сами.</p>'}
       ${st.uncosted > 0 ? `<p class="small" style="margin-bottom:4px">У ${fmtInt(st.uncosted)} ${plural(st.uncosted, 'блюда', 'блюд', 'блюд')} с техкартой не посчитать себестоимость: у продуктов нет цены закупки.${(st.noPrice || []).length ? ` ${canEdit ? 'Нажмите и впишите' : 'Нужна цена'}:` : ''}</p>
         ${(st.noPrice || []).length ? `<div class="fc-noprice">${st.noPrice.slice(0, 30).map((x) => (canEdit ? `<button type="button" data-fc-price="${esc(x.id)}">${esc(x.name)}</button>` : `<span class="chip">${esc(x.name)}</span>`)).join('')}</div>` : ''}` : ''}
       ${st.dishes.length ? `
@@ -2172,7 +2186,7 @@ function foodcostBoxHtml(tenantId, canEdit) {
             ${st.open === d.id ? `<tr><td colspan="4"><div class="fc-lines">${d.lines.map((l) => `<div class="fc-line"><span>${esc(l.name)}</span><span class="num muted">${fcQty(l)}</span>
               ${canEdit && !l.gone ? `<button type="button" class="stk-price" data-fc-price="${esc(l.id)}" title="Исправить цену закупки">${l.price > 0 ? `${l.price.toLocaleString('ru-RU')} ₽/${FC_PRICE_UNIT[l.unit] || 'шт'}` : 'нет цены'}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>` : `<span class="num">${l.price > 0 ? `${l.price.toLocaleString('ru-RU')} ₽/${FC_PRICE_UNIT[l.unit] || 'шт'}` : 'нет цены'}</span>`}
               <b class="num">${l.cost === null ? '—' : `${l.cost.toLocaleString('ru-RU')} ₽`}</b></div>`).join('')}
-              <p class="small muted" style="margin:6px 0 0">На одну порцию, с отходом. Количество продуктов — в техкарте: касса → Админ → Склад → Рецепты.</p></div></td></tr>` : ''}`).join('')}
+              <p class="small muted" style="margin:6px 0 0">На одну порцию, с отходом. <button type="button" class="btn-link" data-fc-recipe="${esc(d.id)}">${canEdit ? 'Изменить рецепт' : 'Открыть рецепт'}</button></p></div></td></tr>` : ''}`).join('')}
         </tbody></table></div>` : ''}
       <label class="small" style="display:flex;gap:8px;align-items:center;margin:12px 0 6px">
         <input type="checkbox" id="f-fc-alerts" style="width:auto" ${c.alerts ? 'checked' : ''} ${dis}>
@@ -2203,7 +2217,7 @@ function foodcostBoxHtml(tenantId, canEdit) {
     </div>`;
 }
 
-function bindFoodcostBox(tenantId, redraw, editPrice = null) {
+function bindFoodcostBox(tenantId, redraw, editPrice = null, openRecipe = null) {
   const load = async (body = { action: 'summary' }) => {
     try {
       foodcostCache.set(tenantId, (await callSaasGateway('foodcost', { tenantId, ...body })).data);
@@ -2221,6 +2235,7 @@ function bindFoodcostBox(tenantId, redraw, editPrice = null) {
   const st = foodcostCache.get(tenantId);
   document.querySelectorAll('[data-fc-dish]').forEach((b) => { b.onclick = () => { st.open = st.open === b.dataset.fcDish ? '' : b.dataset.fcDish; redraw(); }; });
   document.querySelectorAll('[data-fc-price]').forEach((b) => { b.onclick = () => { if (editPrice) editPrice(b.dataset.fcPrice); }; });
+  document.querySelectorAll('[data-fc-recipe]').forEach((b) => { b.onclick = () => { if (openRecipe) openRecipe(b.dataset.fcRecipe); }; });
   if ($('f-fc-copy') && st && st.order) {
     $('f-fc-copy').onclick = () => {
       const U = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
@@ -8427,17 +8442,28 @@ function watchDashboardData(tenantId) {
   // Склад кабинета: остатки (живые) и приход по накладной УПД.
   let stockItems = null;
   let stockWatching = false;
-  // Остатки, карточка продукта и пересчёт — stock-manager.js, пишет сервер (/stock).
+  // Остатки, карточка продукта и пересчёт — stock-manager.js, рецепты и
+  // заготовки — recipe-manager.js; пишет сервер (/stock).
   let stockMgr = null;
+  let recipeMgr = null;
   let stockMgrError = '';
   const loadStockMgr = async () => {
     if (stockMgr) return;
-    const { createStockManager } = await import('./stock-manager.js');
-    stockMgr = stockMgr || createStockManager({
-      esc, toast, confirm: uiConfirm, storeKey: `zalposStockCount_${tenantId}`,
+    const [{ createStockManager }, { createRecipeManager }] = await Promise.all([import('./stock-manager.js'), import('./recipe-manager.js')]);
+    if (stockMgr) return;
+    const redraw = () => { if (activeTab === 'stock') draw(); };
+    const shared = {
+      esc, toast, confirm: uiConfirm, redraw,
       call: async (body) => (await callSaasGateway('stock', { tenantId, ...body })).data,
-      redraw: () => { if (activeTab === 'stock') draw(); },
-      onStock: () => { if (fifoCache.get(tenantId)) fifoCache.delete(tenantId); reloadFoodcost(tenantId, () => { if (activeTab === 'stock') draw(); }); },
+    };
+    const onStock = () => { if (fifoCache.get(tenantId)) fifoCache.delete(tenantId); reloadFoodcost(tenantId, redraw); };
+    recipeMgr = createRecipeManager({
+      ...shared, onSaved: onStock, openItem: (id, form) => stockMgr.open(id, form),
+      threshold: () => ((foodcostCache.get(tenantId) || {}).settings || {}).threshold || 35,
+    });
+    stockMgr = createStockManager({
+      ...shared, onStock, storeKey: `zalposStockCount_${tenantId}`,
+      openDish: (id) => recipeMgr.openDish(id), openRecipe: (id) => recipeMgr.openPrepared(id),
       who: (m) => (m.byId ? staffNames.get(m.byId) || empName((employees || []).find((e) => e.id === m.byId)) || m.who || 'сотрудник' : whoName(m.who)),
       zones: (x) => {
         if (!hasZones(x)) return '';
@@ -10470,12 +10496,13 @@ function watchDashboardData(tenantId) {
       return `
         <h2>Склад</h2>
         ${stockItems && stockItems.length ? `<nav class="set-toc" aria-label="Разделы склада">${[
-          ['f-stk-box', 'Остатки'], ['f-upd-sec', 'Приход по накладной'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
+          ['f-stk-box', 'Остатки'], ['f-rcp-box', 'Рецепты'], ['f-upd-sec', 'Приход по накладной'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
           ['f-fc-sec', 'Фудкост и закупка'], ['f-fifo-sec', 'Партии и сроки'], ['f-srep-sec', 'Отчёты'],
           ...(tenant && tenant.chainId && canPost ? [['f-chops-sec', 'Сеть']] : []), ['f-merc-sec', 'Меркурий'],
         ].map(([id, label]) => `<button type="button" class="set-chip" data-stk-go="${id}">${label}</button>`).join('')}</nav>` : ''}
         <div id="f-stk-box">${stockMgrError ? `<div class="card"><p class="small" style="color:var(--danger);margin-top:0">${esc(stockMgrError)}</p><button class="btn btn-ghost" id="f-stk-retry" style="width:auto">Повторить</button></div>`
           : stockItems === null || !stockMgr ? '<div class="card"><div class="spinner"></div></div>' : stockMgr.html(stockItems, { canEdit: canPost })}</div>
+        <div id="f-rcp-box">${stockItems && recipeMgr ? recipeMgr.html(stockItems, { canEdit: canPost }) : ''}</div>
         <div id="f-upd-sec">${updCard()}</div>
         ${items.length ? moveCard() : ''}
         ${items.length ? `<div id="f-proc-sec">${procCard()}</div>` : ''}
@@ -10595,8 +10622,9 @@ function watchDashboardData(tenantId) {
         b.onclick = () => { const el = $(b.dataset.stkGo); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
       });
       if ($('f-stk-retry')) $('f-stk-retry').onclick = () => { stockMgrError = ''; draw(); };
-      if (stockMgr && stockItems !== null) stockMgr.bind($('f-stk-box'));
-      bindFoodcostBox(tenantId, draw, stockMgr && (role === 'owner' || role === 'admin') ? (id) => stockMgr.open(id, 'price') : null);
+      if (stockMgr && stockItems !== null) { stockMgr.bind($('f-stk-box')); recipeMgr.bind($('f-rcp-box')); }
+      bindFoodcostBox(tenantId, draw, stockMgr && (role === 'owner' || role === 'admin') ? (id) => stockMgr.open(id, 'price') : null,
+        recipeMgr ? (id) => recipeMgr.openDish(id) : null);
       bindFifoBox(tenantId, draw);
       bindStockReport(tenantId, tenant?.name, generalSettings?.timezone || 'Europe/Moscow');
       if (tenant && tenant.chainId && (role === 'owner' || role === 'admin')) bindChainOps(tenantId, tenant.chainId, draw);

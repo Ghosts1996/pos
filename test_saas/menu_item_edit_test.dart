@@ -155,6 +155,26 @@ void main() {
     await close(t);
   });
 
+  test('рецепт из склада не стирает граммовку, которую видит гость', () async {
+    final fs = FirestoreService();
+    Future<Map<String, dynamic>> item(String id) async => (await AppScope.col('menuItems').doc(id).get()).data()!;
+    // Составное блюдо: 180 г в меню у гостя.
+    await fs.updateMenuItemRecipe('edt-c', [MenuItemComponent(inventoryItemId: 'x', weight: 70, weightUnit: InventoryUnit.g)], 2);
+    var m = await item('edt-c');
+    expect([m['weight'], m['recipePortions'], (m['components'] as List).single['weight']], [180, 2, 70]);
+    // Привязка к одному продукту стала рецептом: списывает только рецепт.
+    final ref = AppScope.col('menuItems').doc('edt-link');
+    await ref.set(MenuItem(id: 'edt-link', categoryId: 'edt-bar', name: 'Джин 50 мл', price: 350, inventoryItemId: 'gin', weight: 50, weightUnit: InventoryUnit.ml).toMap());
+    await fs.updateMenuItemRecipe('edt-link', [MenuItemComponent(inventoryItemId: 'gin', weight: 40, weightUnit: InventoryUnit.ml)], 1);
+    m = await item('edt-link');
+    expect([m['weight'], m['inventoryItemId']], [50, '']);
+    expect(MenuItem.fromMap({'id': 'edt-link', ...m}).perPortion.single.weight, 40);
+    await fs.updateMenuItemRecipe('edt-link', const [], 1);
+    expect(MenuItem.fromMap({'id': 'edt-link', ...await item('edt-link')}).hasAnyInventoryLink, isFalse, reason: 'пустой рецепт — склад не списывает');
+    await ref.delete();
+    await fs.updateMenuItemRecipe('edt-c', [MenuItemComponent(inventoryItemId: 'x', weight: 50, weightUnit: InventoryUnit.g)], 1);
+  });
+
   test('сняли «Почасовая оплата» — в базе её больше нет', () async {
     final ref = AppScope.col('menuItems').doc('edt-h');
     final item = MenuItem.fromDoc(await ref.get());

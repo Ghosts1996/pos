@@ -1807,6 +1807,16 @@ Z.stockCard = () => web('Склад', `<h3>Молоко 3,2 %</h3><div class="gx
   ${N.card('Приход', `<div class="gx-cols wide2">${wField('Количество, л', { type: 'qty', ph: '0' })}${wField('Цена за литр, ₽', { type: 'price', ph: '80' })}</div>
   <div style="font-size:13px;margin:4px 0 8px">Станет <b>20 л</b>, цена закупки <b>87,6 ₽/л</b> — средняя с тем, что уже лежит</div>
   ${wBtn('Оприходовать', { tap: 'ok' })}<div class="gx-hide" data-mark="ok" style="font-size:13px;margin-top:8px">${N.ok('Приход проведён. Снова в продаже: Капучино')}</div>`)}`);
+// Кабинет: рецепты блюд и редактор состава.
+Z.recipeWebList = () => web('Склад', `<h3>Рецепты и заготовки</h3>${N.card('Кофе', `
+  ${Z.row('Капучино', '2 продукта · хватит на 66', '39 ₽ · 16 %')}${Z.row('Раф ванильный', '4 продукта · хватит на 41', '68 ₽ · 21 %')}${Z.row('Латте', '1 продукт · хватит на 62', Z.red('16 ₽ · 6 %'), 'latte')}`)}`);
+Z.recipeWebEdit = () => web('Склад', `<h3>Латте</h3><div class="gx-cols wide2">
+  <div class="gx-web-card" style="padding:10px 12px;margin:0"><div class="gx-mu" style="font-size:12px">Себестоимость порции</div><b style="font-size:20px"><span class="gx-show" data-mark="beans">16 ₽</span><span class="gx-alt" data-mark="beans">43 ₽</span></b><div class="gx-mu" style="font-size:12px"><span class="gx-show" data-mark="beans">фудкост 6 %</span><span class="gx-alt" data-mark="beans">фудкост 15 %</span></div></div>
+  <div class="gx-web-card" style="padding:10px 12px;margin:0"><div class="gx-mu" style="font-size:12px">Продуктов хватит на</div><b style="font-size:20px"><span class="gx-show" data-mark="beans">62 порции</span><span class="gx-alt" data-mark="beans">55 порций</span></b><div class="gx-mu" style="font-size:12px">первым кончится: <span class="gx-show" data-mark="beans">Молоко</span><span class="gx-alt" data-mark="beans">Зерно</span></div></div></div>
+  ${N.card('Состав', `${Z.row('Молоко 3,2 %', 'на складе 12,4 л', '200 мл · 16 ₽')}<div class="gx-unfold" data-mark="beans" style="--max:60px">${Z.row('Зерно', 'на складе 1 кг', '18 г · 27 ₽')}</div>
+  ${wField('Добавить продукт', { type: 'find', ph: 'начните писать название' })}
+  <div class="gx-show" data-mark="beans" style="margin:4px 0 8px">${Z.row('Зерно', '1 кг · 1 500 ₽/кг', 'Enter', 'pick')}</div>
+  ${wBtn('Сохранить', { tap: 'ok' })}<div class="gx-hide" data-mark="ok" style="font-size:13px;margin-top:8px">${N.ok('Рецепт сохранён — касса уже знает')}</div>`)}`);
 // Касса: цена закупки продукта и себестоимость блюда.
 Z.costPrice = () => X.scr('Масло сливочное', `${X.card(`<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div class="gx-mu" style="font-size:12px">Цена закупки</div>
     <b style="font-size:18px"><span class="gx-show" data-mark="ok">9 000 ₽ за кг</span><span class="gx-alt" data-mark="ok">900 ₽ за кг</span></b></div>${btn('Изменить', { kind: 'sm', tap: 'edit' })}</div>`)}
@@ -1877,6 +1887,13 @@ export const SCENES = {
     frames: [
       { screen: Z.stockWeb(), cap: '«Склад» → «Остатки»: поиск, фильтры «Мало» и «Без цены». Нажмите на продукт.', acts: [{ wait: 900 }, { tap: 'milk' }, { wait: 500 }] },
       { screen: Z.stockCard(), enter: 'push', cap: '«Приход»: количество и цена. Сразу видно, каким станет остаток и средняя цена закупки.', acts: [{ wait: 700 }, { type: 'qty', text: '7,6' }, { type: 'price', text: '100' }, { wait: 500 }, { tap: 'ok', mark: 'ok' }, { wait: 1700 }] },
+    ],
+  },
+  'recipe-web': {
+    label: 'Рецепты в кабинете', device: 'web',
+    frames: [
+      { screen: Z.recipeWebList(), cap: '«Склад» → «Рецепты и заготовки»: себестоимость и фудкост каждого блюда. У латте 6 % — в рецепте забыли зерно.', acts: [{ wait: 900 }, { tap: 'latte' }, { wait: 500 }] },
+      { screen: Z.recipeWebEdit(), enter: 'push', cap: 'Пишете название — продукт в рецепте. Себестоимость и фудкост меняются на глазах.', acts: [{ wait: 700 }, { type: 'find', text: 'зерно' }, { wait: 400 }, { tap: 'pick', mark: 'beans' }, { wait: 1100 }, { tap: 'ok', mark: 'ok' }, { wait: 1600 }] },
     ],
   },
   'cost-price': {

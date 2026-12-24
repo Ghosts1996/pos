@@ -7,8 +7,12 @@
 // Модуль не знает о кабинете: всё нужное приходит параметрами (esc, call,
 // confirm, toast), поэтому его проверяет e2e-stock-cabinet.js отдельно.
 
-export const UNIT = { g: 'г', kg: 'кг', ml: 'мл', l: 'л', pcs: 'шт' };
-export const PRICE_UNIT = { g: 'кг', kg: 'кг', ml: 'л', l: 'л', pcs: 'шт' };
+import {
+  UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, convert, plural, newOp, searchWords, searchHay,
+  ICON, field, stopText, keepLock, mountSheet,
+} from './stock-ui.js';
+
+export { UNIT, PRICE_UNIT, parseNum, fmt, rub };
 const PER = { g: 'за килограмм', kg: 'за килограмм', ml: 'за литр', l: 'за литр', pcs: 'за штуку' };
 const FAMILY = { g: ['kg', 'g'], kg: ['kg', 'g'], ml: ['l', 'ml'], l: ['l', 'ml'], pcs: ['pcs'] };
 const FULL_UNIT = { g: 'Граммы (г)', kg: 'Килограммы (кг)', ml: 'Миллилитры (мл)', l: 'Литры (л)', pcs: 'Штуки (шт)' };
@@ -16,25 +20,6 @@ const REASONS = ['Порча / истёк срок', 'Бой / брак', 'Пи�
 const TYPE = { receipt: 'Приход', writeoff: 'Списание', count: 'Инвентаризация', production: 'Заготовка', refund: 'Возврат', transfer: 'Перемещение', processing: 'Разделка', correction: 'Корректировка' };
 const CANCELLED = { receipt: 'отменён', count: 'отменена', correction: 'отменена' };
 const ROWS = 40;
-
-const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const inPrice = (q, u) => (u === 'g' || u === 'ml' ? q / 1000 : q);
-
-/** Число из поля: «1 250,5» → 1250.5; не число — null. */
-export function parseNum(v) {
-  const s = String(v ?? '').replace(/[\s\u00a0\u202f₽]/g, '').replace(',', '.');
-  return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) && Math.abs(Number(s)) <= 1e9 ? Number(s) : null;
-}
-export const fmt = (n, digits = 3) => num(n).toLocaleString('ru-RU', { maximumFractionDigits: digits }).replace('-', '−');
-export const rub = (n) => `${fmt(n, 2)} ₽`;
-/** Для поля ввода: без пробелов, с запятой. */
-const fieldNum = (n) => String(Math.round(num(n) * 1000) / 1000).replace('.', ',');
-const convert = (v, from, to) => {
-  if (from === to) return v;
-  if ((from === 'g' && to === 'kg') || (from === 'ml' && to === 'l')) return v / 1000;
-  if ((from === 'kg' && to === 'g') || (from === 'l' && to === 'ml')) return v * 1000;
-  return v;
-};
 
 /** Средняя цена закупки после прихода — то же правило, что на сервере. */
 export function averagePrice(item, addQty, price) {
@@ -61,12 +46,12 @@ export const VIEWS = [
 ];
 
 export function filterItems(items, { q = '', view = 'all' } = {}) {
-  const words = String(q).toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean);
+  const words = searchWords(q);
   const test = (VIEWS.find((v) => v[0] === view) || VIEWS[0])[2];
   return items.filter((x) => (view === 'off') === (x.active === false))
     .filter(test)
     .filter((x) => {
-      const hay = `${x.name || ''} ${x.category || ''} ${x.gtin || ''}`.toLowerCase().replace(/ё/g, 'е');
+      const hay = searchHay(x.name || '', x.category || '', x.gtin || '');
       return words.every((w) => hay.includes(w));
     })
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
@@ -80,16 +65,6 @@ export function stockTotals(items) {
   };
 }
 
-const plural = (n, one, few, many) => {
-  const a = Math.abs(n) % 100;
-  const b = a % 10;
-  return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many;
-};
-const newOp = () => {
-  const a = new Uint8Array(12);
-  (globalThis.crypto || window.crypto).getRandomValues(a);
-  return [...a].map((x) => x.toString(16).padStart(2, '0')).join('');
-};
 const when = (ms) => {
   const d = new Date(ms);
   const p = (n) => String(n).padStart(2, '0');
@@ -98,29 +73,15 @@ const when = (ms) => {
 };
 const ymdRu = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
 
-const ICON = {
-  pen: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
-  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
-  minus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>',
-  scale: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>',
-  ruble: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20V4h5a4.5 4.5 0 0 1 0 9H6M6 16.5h8"/></svg>',
-  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-};
-
 /**
  * deps: { esc, call(body) → данные, confirm(text, opts) → bool, toast(text),
  *   canEdit, storeKey, redraw(), onStock() — остатки или цены изменились,
- *   who(move) → «кто», zones(item) → html или '' }.
+ *   who(move) → «кто», zones(item) → html или '',
+ *   openDish(id), openRecipe(id) — рецепт блюда или заготовки (recipe-manager.js) }.
  */
 export function createStockManager(deps) {
   const { esc, call, toast, storeKey } = deps;
-  // Окно вопроса, закрываясь, возвращает странице прокрутку — а карточка под
-  // ним ещё открыта.
-  const confirm = async (text, opts) => {
-    const r = await deps.confirm(text, opts);
-    if (document.querySelector('.stk-overlay:not(.closing)')) document.documentElement.classList.add('zd-open');
-    return r;
-  };
+  const confirm = keepLock(deps.confirm);
   let items = [];
   let canEdit = !!deps.canEdit;
   let q = '';
@@ -265,7 +226,10 @@ export function createStockManager(deps) {
     const $ = (id) => root.querySelector(`#${id}`);
     const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
     const search = $('stk-q');
-    if (search) search.oninput = () => { q = search.value; redraw(); };
+    if (search) {
+      if (search.value !== q) search.value = q; // перерисовка вернула прежний текст, а поиск уже сброшен
+      search.oninput = () => { q = search.value; redraw(); };
+    }
     root.querySelectorAll('.stk-chips [data-view]').forEach((b) => { b.onclick = () => { view = b.dataset.view; all = false; redraw(); }; });
     on('stk-more', () => { all = true; redraw(); });
     on('stk-new', () => openNew());
@@ -308,50 +272,6 @@ export function createStockManager(deps) {
     if (sheet) sheet.live();
   }
 
-  // ------------------------------------------------------ окно карточки
-  function mountSheet(cls, label) {
-    const prev = document.activeElement;
-    const wrap = document.createElement('div');
-    wrap.className = 'zd-overlay stk-overlay';
-    wrap.innerHTML = `<div class="zd-card stk-sheet ${cls}" role="dialog" aria-modal="true" aria-label="${esc(label)}"></div>`;
-    document.body.appendChild(wrap);
-    document.documentElement.classList.add('zd-open');
-    const card = wrap.firstElementChild;
-    const vv = window.visualViewport;
-    const fit = () => {
-      if (!vv) return;
-      wrap.style.top = `${Math.max(0, vv.offsetTop)}px`;
-      wrap.style.height = `${vv.height}px`;
-      wrap.style.bottom = 'auto';
-    };
-    if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit(); }
-    let ask = null;
-    const close = () => {
-      if (vv) { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); }
-      document.removeEventListener('keydown', key, true);
-      wrap.classList.add('closing');
-      document.documentElement.classList.remove('zd-open');
-      setTimeout(() => wrap.remove(), 160);
-      sheet = null;
-      try { if (prev && prev.isConnected) prev.focus({ preventScroll: true }); } catch (_) { /* элемента уже нет */ }
-    };
-    const tryClose = async () => { if (!ask || await ask()) close(); };
-    const top = () => { const o = document.querySelectorAll('.zd-overlay:not(.closing)'); return o[o.length - 1] === wrap; };
-    const key = (e) => {
-      if (!top()) return;
-      if (e.key === 'Escape') { e.preventDefault(); tryClose(); return; }
-      if (e.key !== 'Tab') return;
-      const f = [...card.querySelectorAll('button,input,select,textarea,a[href]')].filter((x) => !x.disabled && x.offsetParent !== null);
-      if (!f.length) return;
-      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
-    };
-    document.addEventListener('keydown', key, true);
-    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) tryClose(); });
-    requestAnimationFrame(() => wrap.classList.add('open'));
-    return { wrap, card, close, tryClose, guard: (fn) => { ask = fn; } };
-  }
-
-  const field = (label, inner, hint = '', cls = '') => `<label class="stk-f ${cls}"><span>${label}</span>${inner}${hint ? `<small>${hint}</small>` : ''}</label>`;
   const unitSelect = (name, unit) => (FAMILY[unit].length > 1 ? `<select name="${name}" aria-label="Единица">${FAMILY[unit].map((u) => `<option value="${u}" ${u === unit ? 'selected' : ''}>${UNIT[u]}</option>`).join('')}</select>` : `<i>${UNIT[unit]}</i>`);
   const datalist = (id, values) => `<datalist id="${id}">${[...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru')).slice(0, 200).map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`;
   const categories = () => items.map((x) => String(x.category || ''));
@@ -368,7 +288,7 @@ export function createStockManager(deps) {
     if (sheet) sheet.shut();
     const live = () => items.find((x) => x.id === id) || null;
     if (!live()) return;
-    const w = mountSheet('', live().name || 'Продукт');
+    const w = mountSheet({ label: live().name || 'Продукт', onClose: () => { sheet = null; } });
     const st = { data: null, error: '', tab: 'main', form: '', arg: null, busy: false, opId: '', dirty: false };
     w.card.innerHTML = `<div class="stk-top"><div class="stk-title"></div><button type="button" class="stk-x" aria-label="Закрыть">${ICON.close}</button></div>
       <div class="stk-tiles"></div><div class="stk-acts"></div><form class="stk-form" hidden novalidate></form><div class="stk-body"></div>`;
@@ -555,12 +475,12 @@ export function createStockManager(deps) {
       if (st.error) { b.innerHTML = `<p class="small bad">${esc(st.error)}</p><button type="button" class="btn btn-ghost stk-retry">Повторить</button>`; b.querySelector('.stk-retry').onclick = load; return; }
       if (!st.data) { b.innerHTML = '<div class="spinner"></div>'; return; }
       const d = st.data;
-      const uses = [...(d.dishes || []).map((m) => `<span title="${m.cost === null ? 'себестоимость не посчитать' : `себестоимость ${rub(m.cost)}`}">${esc(m.name)}${m.cost === null ? '' : ` <i>${rub(m.cost)}${m.pct === null ? '' : ` · ${fmt(m.pct, 0)} %`}</i>`}</span>`), ...(d.prepared || []).map((m) => `<span>${esc(m.name)} <i>заготовка</i></span>`)];
-      b.innerHTML = `${uses.length ? `<h3>Где используется</h3><div class="stk-uses${st.allUses ? ' open' : ''}">${uses.join('')}</div>${uses.length > 6 && !st.allUses ? `<button type="button" class="btn-link stk-uses-all">Показать все ${uses.length}</button>` : ''}<p class="small muted" style="margin:6px 0 0">Рядом — себестоимость порции и её доля в цене.</p>` : ''}
+      const uses = [...(d.dishes || []).map((m) => `<button type="button" data-dish="${esc(m.id)}" title="Открыть рецепт">${esc(m.name)}${m.cost === null ? '' : ` <i>${rub(m.cost)}${m.pct === null ? '' : ` · ${fmt(m.pct, 0)} %`}</i>`}</button>`), ...(d.prepared || []).map((m) => `<button type="button" data-prep="${esc(m.id)}" title="Открыть рецепт">${esc(m.name)} <i>заготовка</i></button>`)];
+      b.innerHTML = `${uses.length ? `<h3>Где используется</h3><div class="stk-uses${st.allUses ? ' open' : ''}">${uses.join('')}</div>${uses.length > 6 && !st.allUses ? `<button type="button" class="btn-link stk-uses-all">Показать все ${uses.length}</button>` : ''}<p class="small muted" style="margin:6px 0 0">Рядом — себестоимость порции и её доля в цене. Нажмите, чтобы открыть рецепт.</p>` : ''}
         <div class="stk-hist-head"><h3>История</h3><div class="stk-chips"><button type="button" data-tab="main" class="${st.tab === 'main' ? 'on' : ''}">Без продаж</button><button type="button" data-tab="all" class="${st.tab === 'all' ? 'on' : ''}">Всё</button></div></div>
         ${d.moves.length ? `<ul class="stk-hist">${d.moves.map(moveHtml).join('')}</ul>` : '<p class="small muted" style="margin:4px 0 0">Движений пока не было.</p>'}
         ${d.more ? '<button type="button" class="btn btn-ghost stk-older">Показать раньше</button>' : ''}
-        ${canEdit ? `<div class="stk-foot"><button type="button" class="btn-link" data-do="edit">Изменить карточку</button><button type="button" class="btn-link" data-do="active">${it.active === false ? 'Включить' : 'Выключить'}</button><button type="button" class="btn-link danger" data-do="remove">Удалить</button></div>` : ''}`;
+        ${canEdit ? `<div class="stk-foot"><button type="button" class="btn-link" data-do="edit">Изменить карточку</button><button type="button" class="btn-link" data-do="recipe">${isPrepared(it) ? 'Рецепт заготовки' : 'Готовим сами — добавить рецепт'}</button><button type="button" class="btn-link" data-do="active">${it.active === false ? 'Включить' : 'Выключить'}</button><button type="button" class="btn-link danger" data-do="remove">Удалить</button></div>` : ''}`;
       const on = (c, fn) => b.querySelectorAll(c).forEach((n) => { n.onclick = () => fn(n); });
       on('.stk-uses-all', () => { st.allUses = true; drawBody(); });
       on('[data-tab]', (n) => { if (st.tab === n.dataset.tab) return; st.tab = n.dataset.tab; st.data = { ...st.data, moves: [], more: false }; load(); });
@@ -577,7 +497,9 @@ export function createStockManager(deps) {
       });
       on('[data-fix]', (n) => showForm('fix', d.moves.find((m) => m.id === n.dataset.fix)));
       on('[data-cancel]', (n) => cancelMove(d.moves.find((m) => m.id === n.dataset.cancel)));
-      on('[data-do]', (n) => ({ edit: () => showForm('edit'), active: toggleActive, remove: removeItem })[n.dataset.do]());
+      on('[data-do]', (n) => ({ edit: () => showForm('edit'), active: toggleActive, remove: removeItem, recipe: () => deps.openRecipe(id) })[n.dataset.do]());
+      on('[data-dish]', (n) => deps.openDish(n.dataset.dish));
+      on('[data-prep]', (n) => deps.openRecipe(n.dataset.prep));
     };
 
     async function cancelMove(m) {
@@ -641,16 +563,10 @@ export function createStockManager(deps) {
     load();
   }
 
-  const stopText = (stop) => {
-    if (!stop) return '';
-    const some = (l) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ` и ещё ${l.length - 3}` : ''}`;
-    return `${stop.on && stop.on.length ? `. Снова в продаже: ${some(stop.on)}` : ''}${stop.off && stop.off.length ? `. В стоп-листе: ${some(stop.off)}` : ''}`;
-  };
-
   // --------------------------------------------------- новый продукт
   function openNew(name = '') {
     if (sheet) sheet.shut();
-    const w = mountSheet('', 'Новый продукт');
+    const w = mountSheet({ label: 'Новый продукт' });
     const opId = newOp();
     let dirty = false;
     let busy = false;

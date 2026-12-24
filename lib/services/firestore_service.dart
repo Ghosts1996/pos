@@ -1921,13 +1921,13 @@ class FirestoreService {
 
   /// Сохранить только рецепт блюда (из вкладки «Рецепты» склада). Простая
   /// привязка к одному товару заменяется рецептом: пустой рецепт — блюдо
-  /// больше не списывает склад.
+  /// больше не списывает склад. Выход порции (weight) не трогаем: его видит
+  /// гость, а без inventoryItemId на списание он не влияет.
   Future<void> updateMenuItemRecipe(String id, List<MenuItemComponent> components, int portions) =>
       AppScope.col('menuItems').doc(id).update({
         'components': components.map((c) => c.toMap()).toList(),
         'recipePortions': portions < 1 ? 1 : portions,
         'inventoryItemId': '',
-        'weight': 0,
       });
 
   /// Сохранить рецепт заготовки.

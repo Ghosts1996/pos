@@ -735,6 +735,81 @@ test("курьер сам удаляет свои данные и отзывае
   await assert.rejects(call(w.api.handleRequestCode, { email: "self@example.ru", consent_accepted: true }), (e) => e.status === 404 && e.code === "COURIER_NOT_FOUND");
 });
 
+test("курьер пропал посреди доставки: заведение забирает заказы и отключает его", async () => {
+  const w = world();
+  await seed(w);
+  const c = await hire(w);
+  const d = await hire(w);
+  for (const [s, over] of [["s1", {}], ["s2", {}], ["s3", {}], ["s4", {}]]) await w.set(`tenants/A/sessions/${s}`, order({ orderNo: Number(s[1]) * 10, ...over }));
+  for (const s of ["s1", "s2", "s3", "s4"]) await act(w, c.token, "take", "A", s);
+  for (const s of ["s2", "s3", "s4"]) await act(w, c.token, "pickup", "A", s);
+  await act(w, c.token, "fail", "A", "s4", { reason: "no_answer" });
+  // s3 заведение само закрыло на кассе — курьер так и числится в пути.
+  await w.db.doc("tenants/A/sessions/s3").update({ status: "closed", deliveryStatus: "done", deliveryOpen: false });
+  const off = (extra = {}) => call(w.api.handleAdminEnable, { tenantId: "A", courierId: c.id, enabled: false, ...extra }, { uid: "owner" });
+  await assert.rejects(off(), (e) => e.code === "COURIER_BUSY" && /№20, №30, №40/.test(e.message));
+  await assert.rejects(off({ force: "yes" }), (e) => e.code === "COURIER_BUSY", "только явное согласие");
+  await off({ force: true });
+  const s = async (id) => (await w.db.doc(`tenants/A/sessions/${id}`).get()).data();
+  for (const id of ["s1", "s2", "s3", "s4"]) assert.equal((await s(id)).courierId, undefined, id);
+  assert.deepEqual([(await s("s2")).courierStage, (await s("s4")).courierStage, (await s("s3")).courierStage], ["returned", "returned", undefined]);
+  assert.equal((await s("s3")).deliveryStatus, "done", "закрытый чек не тронут");
+  const me = (await w.db.doc(`couriers/${c.id}`).get()).data();
+  assert.deepEqual([me.enabled, me.onShift, Object.keys(me.active || {}).length], [false, false, 0]);
+  await assert.rejects(call(w.api.handleState, {}, asCourier(c.token)), (e) => e.status === 401);
+  assert.equal(w.events.filter((e) => /заказ у него забрали/.test(e.text)).length, 2, "сигнал — только об открытых");
+  // Заказ снова можно отдать другому.
+  assert.deepEqual((await state(w, d.token)).free.map((x) => x.s).sort(), ["s1", "s2", "s4"]);
+  await act(w, d.token, "take", "A", "s2");
+  assert.equal((await s("s2")).courierId, d.id);
+});
+
+test("мусор в шагах курьера: чужие слова вместо причины, бесконечная сумма", async () => {
+  const w = world();
+  await seed(w);
+  const c = await hire(w);
+  await w.set("tenants/A/sessions/s1", order());
+  await act(w, c.token, "take", "A", "s1");
+  await act(w, c.token, "pickup", "A", "s1");
+  for (const reason of ["constructor", "__proto__", "toString", {}, ["other"], 5]) {
+    await assert.rejects(act(w, c.token, "fail", "A", "s1", { reason }), (e) => e.status === 400 && /причину/.test(e.message), String(reason));
+  }
+  await act(w, c.token, "deliver", "A", "s1", { method: "cash", received: Infinity });
+  const p = (await w.db.doc("tenants/A/sessions/s1").get()).data().courierPayment;
+  assert.ok(Number.isFinite(p.received) && Number.isFinite(p.change) && p.amount === 750, JSON.stringify(p));
+});
+
+test("заведение перевели в сеть и обратно: курьеры и ставки переезжают, номера не повторяются", async () => {
+  const w = world();
+  await seed(w);
+  const a = await hire(w, { name: "Пётр Первый", email: "p1@example.ru" });
+  const b = await hire(w, { name: "Иван Второй", email: "p2@example.ru" });
+  await call(w.api.handleAdminRates, { tenantId: "A", ratePerTrip: 150, ratePerKm: 25, dispatch: "manual" }, { uid: "owner" });
+  await w.set("tenants/A/sessions/s1", order({ courierStage: undefined }));
+  // В сети N уже есть курьеры: №1 и человек с той же почтой, что у второго.
+  const n1 = await hire(w, { tenantId: "N1", uid: "chainowner", name: "Сетевой Курьер", email: "p2@example.ru", shift: false });
+  assert.equal(n1.no, 1);
+  await w.db.doc("tenants/A").update({ chainId: "N" });
+  assert.equal(await w.api.moveRoot("t_A", "c_N", "A"), 2);
+  assert.equal(await w.api.moveRoot("t_A", "c_N", "A"), 0, "повтор ничего не делает");
+  const get = async (id) => (await w.db.doc(`couriers/${id}`).get()).data();
+  const [pa, pb] = [await get(a.id), await get(b.id)];
+  assert.deepEqual([pa.root, pa.points, pa.enabled], ["c_N", ["A"], true]);
+  assert.deepEqual([pb.root, pb.points, pb.enabled], ["c_N", ["A"], false], "у одного человека не бывает двух входов");
+  assert.equal(new Set([n1.no, pa.no, pb.no]).size, 3, `номера разные: ${[n1.no, pa.no, pb.no]}`);
+  const st = (await w.db.doc("courierSettings/c_N").get()).data();
+  assert.deepEqual([st.ratePerTrip, st.ratePerKm, st.dispatch], [150, 25, "manual"]);
+  assert.ok(st.lastNo >= 3);
+  assert.equal((await w.db.doc("courierSettings/t_A").get()).exists, false);
+  assert.equal((await call(w.api.handleState, {}, asCourier(a.token))).status, 200, "вход прежний — заново входить не нужно");
+  assert.equal((await hire(w, { tenantId: "N1", uid: "chainowner", email: "new@example.ru", shift: false })).no, st.lastNo + 1);
+  // Обратно: одно заведение — курьеры без списка точек.
+  await w.db.doc("tenants/A").update({ chainId: "" });
+  await w.api.moveRoot("c_N", "t_A", "A");
+  assert.deepEqual([(await get(a.id)).root, (await get(a.id)).points], ["t_A", []]);
+  assert.equal((await call(w.api.handleAdminList, { tenantId: "A" }, { uid: "owner" })).body.couriers.some((x) => x.id === a.id), true);
+});
+
 test("отключение курьера: вход закрыт, незабранные заказы свободны; в пути — сначала вручить", async () => {
   const w = world();
   await seed(w);
@@ -744,7 +819,7 @@ test("отключение курьера: вход закрыт, незабра
   await act(w, c.token, "take", "A", "s1");
   await act(w, c.token, "take", "A", "s2");
   await act(w, c.token, "pickup", "A", "s2");
-  await assert.rejects(call(w.api.handleAdminEnable, { tenantId: "A", courierId: c.id, enabled: false }, { uid: "owner" }), (e) => e.status === 409 && /в пути: 1/.test(e.message));
+  await assert.rejects(call(w.api.handleAdminEnable, { tenantId: "A", courierId: c.id, enabled: false }, { uid: "owner" }), (e) => e.status === 409 && e.code === "COURIER_BUSY" && /в пути: №12/.test(e.message));
   await act(w, c.token, "deliver", "A", "s2", { method: "cash", received: 750 });
   await assert.rejects(call(w.api.handleAdminForget, { tenantId: "A", courierId: c.id }, { uid: "owner" }), (e) => e.status === 409 && /отключите/.test(e.message));
   await call(w.api.handleAdminEnable, { tenantId: "A", courierId: c.id, enabled: false }, { uid: "owner" });

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hookah_pos/utils/hall_layout.dart';
 import 'package:hookah_pos/utils/hourly.dart';
 import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/models/reservation_model.dart';
@@ -76,6 +77,51 @@ void main() {
         expect(find.textContaining('12 850'), findsOneWidget);
         expect(find.textContaining('Бронь · Игорь'), findsOneWidget);
       }
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  // Плитка на схеме зала: подпись «Бронь 21:00» и сумма при крупном шрифте
+  // вылезали за край маленького стола (нашлось после полуночи: бронь «через
+  // час» попадала в тест экранов только ночью).
+  for (final scale in [1.0, 1.3, 1.6]) {
+    testWidgets('плитка на схеме: все формы и состояния без переполнения, шрифт ×$scale', (t) async {
+      await t.binding.setSurfaceSize(const Size(1400, 1500));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      TableModel shaped(String id, String shape, {bool busy = false}) =>
+          TableModel(id: id, name: 'Стол 12', x: 0, y: 0, seats: 8, shape: shape, activeSessionIds: busy ? ['s$id'] : const []);
+      final soon = ReservationModel(
+          id: 'r', guestName: 'Игорь', phone: '', guestsCount: 6, startTime: now.add(const Duration(minutes: 40)), createdAt: now);
+      await t.pumpWidget(MaterialApp(
+        theme: ThemeData(fontFamily: 'Onest'),
+        home: MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: Scaffold(
+            body: Wrap(spacing: 16, runSpacing: 16, children: [
+              for (final shape in kTableShapes) ...[
+                TableTile(table: shaped('f$shape', shape)),
+                TableTile(table: shaped('r$shape', shape), reservation: soon),
+                TableTile(
+                    table: shaped('b$shape', shape, busy: true),
+                    startTime: now.subtract(const Duration(minutes: 70)),
+                    plannedEnd: now.add(const Duration(minutes: 50)),
+                    guestTag: 'Анна Сергеевна',
+                    billTotal: 128540.5,
+                    checkCount: 2),
+                TableTile(
+                    table: shaped('o$shape', shape, busy: true),
+                    startTime: now.subtract(const Duration(minutes: 200)),
+                    plannedEnd: now.subtract(const Duration(minutes: 5)),
+                    billTotal: 3100,
+                    hasCall: true),
+              ],
+            ]),
+          ),
+        ),
+      ));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(t.takeException(), isNull);
+      expect(find.textContaining('Бронь '), findsNWidgets(kTableShapes.length));
       await t.pumpWidget(const SizedBox());
     });
   }

@@ -20,6 +20,8 @@
 //   move     {moveId, price, supplier, expiresAt, setPrice} — исправить приход;
 //   cancel   {moveId, force}    — отменить приход, списание или корректировку;
 //   remove   {itemId}           — удалить (если продукт есть в техкартах — нет);
+//   recipes, recipe, produce    — рецепты блюд и заготовок, «Приготовить»
+//              (stock-recipes.js);
 //   sync     {itemIds}          — стоп-лист по остаткам после прихода накладной.
 //
 // Меняют владелец и администратор, управляющий смотрит. Каждое изменение
@@ -29,6 +31,7 @@
 
 const { perPortion, portionCost, convert } = require("./foodcost");
 const { ymdOf } = require("./stock-fifo");
+const { createRecipes } = require("./stock-recipes");
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const PAGE = 40;
@@ -214,11 +217,13 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
   }
 
   /** Стоп-лист по новым остаткам; { on: [названия], off: [названия] }. */
-  async function syncStop(tid, ids) {
+  /** onlyBack — только вернуть блюда в продажу: правка рецепта с меню их не
+   *  снимает (рецепты заводят, когда остатков на складе ещё нет). */
+  async function syncStop(tid, ids, { onlyBack = false } = {}) {
     const list = [...new Set(ids)].filter(Boolean);
     if (!list.length) return { on: [], off: [] };
     const { menu, stock } = await loadAll(tid);
-    const changes = stopChanges(menu, stock, list.filter((id) => stock[id]));
+    const changes = stopChanges(menu, stock, list.filter((id) => stock[id])).filter((c) => !onlyBack || !c.off);
     for (let i = 0; i < changes.length; i += 300) {
       const batch = db().batch();
       for (const c of changes.slice(i, i + 300)) {
@@ -231,7 +236,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     return { on: changes.filter((c) => c.on).map((c) => c.name), off: changes.filter((c) => c.off).map((c) => c.name) };
   }
   // Склад уже изменён: сбой стоп-листа не должен показать «не проведено».
-  const stopAfter = (tid, ids) => syncStop(tid, ids).catch((e) => {
+  const stopAfter = (tid, ids, opts) => syncStop(tid, ids, opts).catch((e) => {
     console.warn(`stock: стоп-лист ${tid}: ${e.message}`);
     return { on: [], off: [] };
   });
@@ -575,15 +580,17 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     return { itemId };
   }
 
+  const recipes = createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, stopAfter, audit, opRef, moveDoc, ts, FieldValue, idOf, numberOf, averageCost, needsOf });
+
   async function handle(req, res) {
     const decoded = await verifyAuth(req);
     const body = await parseJsonBody(req);
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw bad("Не указано заведение");
     const action = String(body.action || "card");
-    if (action === "card") {
+    if (action === "card" || action === "recipes") {
       await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager"]);
-      sendJson(res, 200, await card(tid, body));
+      sendJson(res, 200, action === "card" ? await card(tid, body) : await recipes.list(tid));
       return;
     }
     await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
@@ -591,6 +598,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       create: () => create(tid, decoded.uid, body), edit: () => edit(tid, body), receipt: () => receipt(tid, decoded.uid, body),
       writeoff: () => writeoff(tid, decoded.uid, body), count: () => count(tid, decoded.uid, body), price: () => price(tid, decoded.uid, body),
       move: () => fixMove(tid, decoded.uid, body), cancel: () => cancel(tid, decoded.uid, body), remove: () => remove(tid, decoded.uid, body),
+      recipe: () => recipes.save(tid, decoded.uid, body), produce: () => recipes.produce(tid, decoded.uid, body),
       sync: async () => ({ stop: await syncStop(tid, (Array.isArray(body.itemIds) ? body.itemIds : []).filter((x) => typeof x === "string" && ID_RE.test(x)).slice(0, 1000)) }),
     };
     if (!Object.prototype.hasOwnProperty.call(run, action)) throw bad("Неизвестное действие");

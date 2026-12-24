@@ -2,34 +2,15 @@
 /**
  * Проверка склада кабинета в браузере (Playwright): остатки, карточка
  * продукта (приход, списание, остаток, цена, история, отмена), новый продукт,
- * пересчёт. Модуль stock-manager.js и стили — настоящие, окна вопросов — из
- * console.js, ответы — настоящий stock.js на своей базе (local-db).
+ * пересчёт. Стенд — e2e-stock-stand.js.
  * Не входит в npm test (нужен браузер):
  *   NODE_PATH=<firebase-admin>:<playwright> node e2e-stock-cabinet.js [--shots папка]
  */
-const http = require("http");
-const fs = require("fs");
-const path = require("path");
 const assert = require("assert/strict");
-const { chromium } = require("playwright");
-const admin = require("firebase-admin");
-const { createLocalDb } = require("./local-db");
-const { HttpError } = require("./test-helpers");
-const { createStock } = require("./stock");
-
-const shotsDir = (() => { const i = process.argv.indexOf("--shots"); return i > 0 ? process.argv[i + 1] : ""; })();
-const web = path.join(__dirname, "..", "saas", "console");
+const { startStand } = require("./e2e-stock-stand");
 
 async function main() {
-  const db = createLocalDb({ admin });
-  const stock = createStock({
-    db: () => db, admin, HttpError, verifyAuth: async () => ({ uid: "owner" }), parseJsonBody: (req) => Promise.resolve(req.body || {}),
-    sendJson: (res, status, body) => { res.status = status; res.body = body; }, requireTenantRole: async () => {},
-  });
-  const T = db.collection("tenants").doc("S1");
-  const I = T.collection("inventoryItems");
-  const M = T.collection("inventoryMovements");
-  const ago = (min) => admin.firestore.Timestamp.fromMillis(Date.now() - min * 60000);
+  const { I, T, open, shot, noSide, lastToast, errors, stop } = await startStand(async ({ T, I, M, ago }) => {
   const seed = {
     milk: { name: "Молоко 3,2 %", unit: "l", quantity: 12.4, costPrice: 80, minQuantity: 5, category: "Молочка" },
     beans: { name: "Зерно кофе «Бразилия Сантос» средней обжарки", unit: "kg", quantity: 1.25, costPrice: 1500, minQuantity: 2, category: "Кофе" },
@@ -44,75 +25,9 @@ async function main() {
   await T.collection("menuItems").doc("cap").set({ name: "Капучино", price: 250, available: true, components: [{ inventoryItemId: "milk", weight: 150, weightUnit: "ml" }, { inventoryItemId: "beans", weight: 18, weightUnit: "g" }] });
   await M.doc("r1").set({ itemId: "milk", itemName: "Молоко", unit: "l", type: "receipt", delta: 10, resultingQty: 13, unitCost: 80, prevCost: 75, supplier: "Молочный двор", reason: "Накладная № 15", createdAt: ago(600), expiresAt: "2027-01-05" });
   for (let i = 0; i < 60; i++) await M.doc(`s${i}`).set({ itemId: "milk", unit: "l", type: "writeoff", delta: -0.15, resultingQty: 12.4, reason: "Продажа: Стол 4", createdAt: ago(i + 1) });
-
-  const consoleJs = fs.readFileSync(path.join(web, "console.js"), "utf8");
-  const pick = (a, b) => { const i = consoleJs.indexOf(a); const j = consoleJs.indexOf(b, i); assert.ok(i > 0 && j > i, a); return consoleJs.slice(i, j); };
-  const pageJs = `import { createStockManager } from '/stock-manager.js';
-const $ = (id) => document.getElementById(id);
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-window.toasts = [];
-${pick("function uiDialog({", "/** Повторный ввод пароля")}
-${pick("function renderKeepingInputs(root, html) {", "\n}\n")}
-}
-let items = [];
-const root = $('f-stk-box');
-const canEdit = new URLSearchParams(location.search).get('ro') !== '1';
-const draw = () => { renderKeepingInputs(root, mgr.html(items, { canEdit })); mgr.bind(root); };
-const pull = async () => { items = await (await fetch('/items')).json(); draw(); };
-const mgr = createStockManager({
-  esc, confirm: uiConfirm, toast: (m) => window.toasts.push(m), storeKey: 'cnt', redraw: draw, onStock: pull,
-  call: async (body) => {
-    const r = await fetch('/gw/stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tenantId: 'S1', ...body }) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error);
-    return j;
-  },
-});
-window.mgr = mgr; window.pull = pull;
-pull();`;
-  const css = fs.readFileSync(path.join(web, "console.css"), "utf8");
-  const page0 = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head>
-<body><div class="dash"><main style="padding:16px;max-width:980px;margin:0 auto"><h2>Склад</h2><div id="f-stk-box"></div></main></div><script type="module" src="/page.js"></script></body></html>`;
-  const srv = http.createServer(async (req, res) => {
-    const url = req.url.split("?")[0];
-    const send = (code, type, body) => { res.writeHead(code, { "Content-Type": type }); res.end(body); };
-    if (url === "/") return send(200, "text/html; charset=utf-8", page0);
-    if (url === "/page.js") return send(200, "text/javascript; charset=utf-8", pageJs);
-    if (url === "/stock-manager.js") return send(200, "text/javascript; charset=utf-8", fs.readFileSync(path.join(web, "stock-manager.js")));
-    if (url === "/items") return send(200, "application/json", JSON.stringify((await I.get()).docs.map((d) => ({ id: d.id, ...d.data() }))));
-    if (url === "/gw/stock") {
-      let raw = "";
-      for await (const c of req) raw += c;
-      const r = {};
-      try { await stock.handle({ body: JSON.parse(raw) }, r); return send(r.status, "application/json", JSON.stringify(r.body)); } catch (e) { return send(e.status || 500, "application/json", JSON.stringify({ error: e.message })); }
-    }
-    return send(404, "text/plain", "");
   });
-  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${srv.address().port}/`;
-  const browser = await chromium.launch();
-  const errors = [];
-  const open = async (w, h, { dark = false, ro = false } = {}) => {
-    const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: dark ? "dark" : "light", hasTouch: w < 700 });
-    const page = await ctx.newPage();
-    page.on("pageerror", (e) => errors.push(String(e)));
-    page.on("console", (m) => { if (m.type() === "error" && !/404/.test(m.text())) errors.push(m.text()); });
-    await page.goto(base + (ro ? "?ro=1" : ""));
-    if (dark) await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await page.waitForSelector(".stk-row[data-open]");
-    return page;
-  };
-  const shot = async (page, name) => { if (shotsDir) { await page.waitForTimeout(220); await page.screenshot({ path: path.join(shotsDir, `${name}.png`) }); } };
-  const noSide = async (page, what) => {
-    const over = await page.evaluate(() => {
-      const w = document.documentElement.clientWidth;
-      const s = document.querySelector(".stk-sheet");
-      return [document.documentElement.scrollWidth - w, s ? s.scrollWidth - s.clientWidth : 0];
-    });
-    assert.ok(over[0] <= 0 && over[1] <= 0, `${what}: прокрутка вбок ${over}`);
-  };
+  const M = T.collection("inventoryMovements");
   const item = async (id) => (await I.doc(id).get()).data();
-  const lastToast = (page) => page.evaluate(() => window.toasts[window.toasts.length - 1] || "");
   const row = (page, name) => page.locator(".stk-row[data-open]", { hasText: name }).first();
   const act = (page, k) => page.click(`.stk-acts [data-act="${k}"]`);
   const save = async (page) => { await page.click(".stk-ok"); await page.waitForSelector(".stk-form", { state: "hidden" }); };
@@ -321,8 +236,7 @@ pull();`;
     assert.deepEqual(errors, [], "ошибок в браузере нет");
     console.log("e2e-stock-cabinet: ок");
   } finally {
-    await browser.close();
-    srv.close();
+    await stop();
   }
 }
 main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

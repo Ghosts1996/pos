@@ -788,6 +788,41 @@ function createCourier({
     return snap.docs.length;
   }
 
+  /**
+   * Заведение перевели в сеть или обратно — его курьеры и настройки доставки
+   * переезжают к новому корню (t_<заведение> ↔ c_<сеть>): иначе курьеры
+   * работают, а в кабинете их не видно. В сети курьер остаётся при своей точке.
+   * Номер занят — новый; почта уже у другого курьера сети — переезжает
+   * отключённым, чтобы у одного человека не было двух входов.
+   */
+  async function moveRoot(from, to, tenantId) {
+    const list = (await couriersCol().where("root", "==", from).get()).docs;
+    const src = (await settingsRef(from).get()).data();
+    if (!list.length && !src) return 0;
+    const there = (await couriersCol().where("root", "==", to).get()).docs.map((d) => d.data() || {});
+    const dst = (await settingsRef(to).get()).data() || {};
+    const used = new Set(there.map((c) => Number(c.no) || 0));
+    const mails = new Set(there.filter((c) => c.email && !c.forgottenAt).map((c) => c.email));
+    let last = Math.max(0, Math.trunc(Number(dst.lastNo)) || 0, Math.trunc(Number((src || {}).lastNo)) || 0, ...used, ...list.map((d) => Number((d.data() || {}).no) || 0));
+    for (const d of list) {
+      const c = d.data() || {};
+      const only = Array.isArray(c.points) ? c.points : [];
+      const twin = !!c.email && !c.forgottenAt && mails.has(c.email);
+      const no = used.has(Number(c.no)) ? ++last : Number(c.no) || ++last;
+      used.add(no);
+      if (c.email && !c.forgottenAt) mails.add(c.email);
+      await d.ref.update({
+        root: to, no, points: to.startsWith("c_") ? (only.length ? only : [tenantId]) : [], updatedAt: ts(),
+        ...(twin ? { enabled: false, onShift: false, tokenHash: del(), tokenAt: del() } : {}),
+      });
+    }
+    // Ставки и раздача заказов: что уже задано в новом месте — важнее.
+    await settingsRef(to).set({ ...(src || {}), ...dst, lastNo: last });
+    await settingsRef(from).delete();
+    cache.clear();
+    return list.length;
+  }
+
   async function handleLogout(req, res) {
     const c = await courierByToken(req, { unpaidOk: true });
     if (c.onShift && Object.keys(c.active || {}).length) throw new HttpError(409, "Сначала завершите заказы и смену");
@@ -1189,7 +1224,7 @@ function createCourier({
             if (method === "qr") throw new HttpError(409, "Банк ещё не подтвердил оплату по QR — подождите или выберите другой способ");
             if (method !== "cash" && method !== "card") throw new HttpError(400, "Выберите, как гость оплатил");
             if (!allowed[method]) throw new HttpError(409, `Заведение не принимает оплату ${METHOD_LABEL[method]} при доставке`);
-            received = method === "cash" ? round2(Number(args.received) || due) : due;
+            received = method === "cash" ? round2(Math.min(Number(args.received) || due, 1e6)) : due;
             if (received + 0.005 < due) throw new HttpError(409, `Получено меньше суммы заказа: нужно ${rubText(due)}`);
           } else if (Number(x.guestPaidTotal) > 0) {
             method = "qr_or_online";
@@ -1215,7 +1250,7 @@ function createCourier({
           if (!mine) throw notMine();
           if (stage === "failed") return;
           if (stage !== "onWay" && stage !== "arrived") throw new HttpError(409, "Сначала заберите заказ");
-          const reason = FAIL_REASONS[args.reason] ? args.reason : "";
+          const reason = typeof args.reason === "string" && Object.prototype.hasOwnProperty.call(FAIL_REASONS, args.reason) ? args.reason : "";
           if (!reason) throw new HttpError(400, "Выберите причину");
           const note = clean(args.note, 200);
           if (reason === "other" && note.length < 3) throw new HttpError(400, "Опишите причину в двух словах");
@@ -1681,8 +1716,14 @@ function createCourier({
     if (body.enabled === false) {
       const busy = await activeOf(c);
       const held = busy.filter((b) => b.x.courierStage !== "toVenue");
-      if (held.length) throw new HttpError(409, `У курьера заказы в пути: ${held.length}. Отключить можно, когда он их вручит или вернёт`);
-      for (const b of busy) await systemRelease(c, b.t, b.s, `↩️ Курьер №${c.no} отключён — заказ снова свободен`);
+      // Телефон потерян или курьер ушёл посреди доставки — его всё равно можно
+      // отключить: заведение решает и забирает заказы (force).
+      if (held.length && body.force !== true) {
+        const list = held.map((b) => `№${b.x.orderNo || "—"}`).slice(0, 5).join(", ");
+        throw Object.assign(new HttpError(409, `У курьера заказы в пути: ${list}${held.length > 5 ? ` и ещё ${held.length - 5}` : ""}. Лучше дождаться, пока он их вручит или вернёт`), { code: "COURIER_BUSY" });
+      }
+      for (const b of held) await takeBack(c, b.t, b.s);
+      for (const b of busy.filter((x) => !held.includes(x))) await systemRelease(c, b.t, b.s, `↩️ Курьер №${c.no} отключён — заказ снова свободен`);
       if (c.tokenHash) forget(`tok:${c.tokenHash}`);
       await couriersCol().doc(c.id).update({
         enabled: false, tokenHash: del(), tokenAt: del(), updatedAt: ts(),
@@ -1732,6 +1773,26 @@ function createCourier({
     await releaseTrip(c.id, t, s, "released");
     await hooks.event(t, s, note).catch(() => {});
     return true;
+  }
+
+  /** Заведение забирает заказ у отключаемого курьера, который уже в пути:
+   *  открытый — снова свободен («вернули»), закрытый — просто снимается. */
+  async function takeBack(c, t, s) {
+    const ref = tenantRef(t).collection("sessions").doc(s);
+    let kind = "";
+    await db().runTransaction(async (tx) => {
+      kind = "";
+      const x = (await tx.get(ref)).data();
+      if (!x || x.courierId !== c.id || !ACTIVE_STAGES.includes(x.courierStage)) return;
+      const st = flow.normalize("delivery", x.deliveryStatus);
+      kind = x.status === "closed" || st === "done" || st === "cancelled" ? "over" : "free";
+      tx.update(ref, { ...clearCourierPatch(), ...(kind === "free" ? { courierStage: "returned", courierStageAt: ts() } : {}) });
+    });
+    if (!kind) return;
+    forget(`open:${t}`);
+    await publishCourierContact(t, s, c, true);
+    await releaseTrip(c.id, t, s, kind === "free" ? "returned" : "cancelled");
+    if (kind === "free") await hooks.event(t, s, `↩️ Курьер №${c.no} отключён, заказ у него забрали — назначьте другого и проверьте, где сейчас посылка`).catch(() => {});
   }
 
   /** Курьер сдал наличные в точке. */
@@ -1895,7 +1956,7 @@ function createCourier({
     handleAdminList, handleAdminSave, handleAdminWelcome, handleAdminEnable, handleAdminCash, handleAdminAssign,
     handleAdminRates, handleAdminReport, handleAdminForget,
     // Telegram, сторож, тесты
-    onShiftFor, assignFromBot, sweep, start, act, stateOf, purgeRoot, purgeLegacyFree, slotsOf, fixDemoVenues, fixDemoVenue, learnVenuePos,
+    onShiftFor, assignFromBot, sweep, start, act, stateOf, purgeRoot, moveRoot, purgeLegacyFree, slotsOf, fixDemoVenues, fixDemoVenue, learnVenuePos,
     setHooks: (h) => { hooks = { ...hooks, ...h }; },
     forgetCache: () => cache.clear(),
   };
