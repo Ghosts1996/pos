@@ -10,6 +10,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
+import '../../utils/table_label.dart' show pluralRu;
 import '../../models/inventory_models.dart';
 import '../../utils/adaptive.dart';
 import '../../services/people_directory.dart';
@@ -280,6 +281,7 @@ class _AuditTabState extends State<_AuditTab> {
     'stock_price_changed': 'Исправлена цена закупки',
     'stock_move_cancelled': 'Отменено движение склада',
     'stock_item_deleted': 'Удалён продукт склада',
+    'recipe_changed': 'Изменён рецепт',
   };
 
   static String _title(Object? action) {
@@ -329,6 +331,11 @@ class _AuditTabState extends State<_AuditTab> {
         final what = switch (details['type']) { 'receipt' => 'приход ', 'writeoff' => 'списание ', _ => '' };
         final q = details['qty'];
         return '\n${details['item'] ?? ''}${q is num ? ': $what${u.formatWithLabel(q.toDouble())}' : ''}';
+      case 'recipe_changed':
+        final n = (details['lines'] as num?)?.toInt() ?? 0;
+        final was = (details['was'] as num?)?.toInt() ?? 0;
+        String products(int v) => '$v ${pluralRu(v, 'продукт', 'продукта', 'продуктов')}';
+        return '\n${details['item'] ?? ''}: ${n == 0 ? 'рецепт убран' : was == 0 ? 'новый, ${products(n)}' : was == n ? products(n) : 'было $was, стало ${products(n)}'}';
       case 'pay_terms_changed':
         return '\n${who.isEmpty ? '' : '$who: '}${details['change'] ?? ''}';
       default:

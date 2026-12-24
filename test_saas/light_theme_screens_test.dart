@@ -293,6 +293,14 @@ void main() {
       'data': {'rating': 4, 'comment': 'Вкусно, но долго ждали', 'tableName': 'Стол 2', 'employeeName': emp.name, 'clientUid': 'g'},
       'times': {'createdAt': DateTime.now().millisecondsSinceEpoch},
     }));
+    await http.post(Uri.parse('$_url/__seed'), body: jsonEncode({
+      'path': 'tenants/tenantA/auditLog/lt-recipe',
+      'data': {
+        'action': 'recipe_changed', 'employeeName': 'Кабинет', 'sessionId': '', 'tableName': '', 'amount': 0,
+        'details': {'kind': 'dish', 'itemId': 'lt-x', 'item': 'Томатный суп', 'lines': 6, 'was': 5},
+      },
+      'times': {'createdAt': DateTime.now().millisecondsSinceEpoch + 60000},
+    }));
     await AppScope.col('barShelf').doc('lt-b1').set({'name': 'Beefeater', 'brand': 'Beefeater', 'kind': 'gin', 'style': '', 'inStock': true, 'homemade': false, 'note': ''});
     await AppScope.col('barShelf').doc('lt-b2').set({'name': 'Campari', 'brand': 'Campari', 'kind': 'campari', 'style': '', 'inStock': true, 'homemade': false, 'note': ''});
     session = await fs.sessionStream(main).where((s) => s != null && s.orderItems.length >= 4).map((s) => s!).first.timeout(const Duration(seconds: 15));
@@ -351,7 +359,8 @@ void main() {
     'зарплата': (() => PayrollScreen(actor: emp), null),
     'афиша': (() => const StoriesEditorScreen(), null),
     'отзывы': (() => const ReviewsScreen(), null),
-    'журнал': (() => const ActivityLogScreen(), null),
+    'сводки ИИ': (() => const ActivityLogScreen(), null),
+    'журнал': (() => const ActivityLogScreen(), (t) async => t.tap(find.text('Журнал кассы'))),
     'редактор зала': (() => const FloorPlanEditorScreen(), null),
     'кеги': (() => KegsScreen(employee: emp), null),
     'разделить счёт': (() => SplitBillScreen(session: session, table: t2, employee: emp), null),
@@ -395,6 +404,7 @@ void main() {
           await settle(10);
         }
         expect(find.byType(Scaffold), findsWidgets);
+        if (e.key == 'журнал') expect(find.textContaining('Томатный суп: было 5, стало 6 продуктов'), findsOneWidget, reason: 'правка рецепта из кабинета видна в журнале');
         // Подписи читаются: обычный текст ≥ 4.5:1, крупный ≥ 3:1 (WCAG AA).
         final faint = await _faintTexts(t);
         if (_shots != null) {
