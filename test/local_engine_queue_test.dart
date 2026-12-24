@@ -145,6 +145,33 @@ void main() {
     expect(engine.unsent.value, 0);
   });
 
+  test('диск медленный, питание пропало: решённая сервером правка не ложится поверх новой', () async {
+    await engine.load();
+    final ref = LocalFirestore(engine).doc('tenants/a/sessions/check');
+    final open = ref.set({'status': 'открыт'});
+    // Очередь с первой правкой — такой её файл и останется на медленном диске.
+    final stale = [
+      for (final b in engine.pending) {'key': b.key, 'writes': [for (final w in b.writes) w.toWire()]},
+    ];
+    await open;
+    await ref.set({'status': 'закрыт'});
+    await until(() => File('${tmp.path}/cache.log').readAsStringSync().contains('закрыт'));
+
+    final off = Directory('${tmp.path}/off')..createSync();
+    File('${tmp.path}/cache.log').copySync('${off.path}/cache.log');
+    final waiting = {'key': 'ещё-не-отправлена', 'writes': [{'op': 'set', 'path': 'tenants/a/sessions/later', 'data': {'status': 'ждёт'}}]};
+    File('${off.path}/pending.json').writeAsStringSync(jsonEncode([...stale, waiting]));
+    final again = LocalEngine(baseUrl: 'http://127.0.0.1:9', storageDir: off, auth: _Auth());
+    addTearDown(again.dispose);
+    await again.load();
+    final db = LocalFirestore(again);
+    Future<Object?> status(String id) async =>
+        (await db.doc('tenants/a/sessions/$id').get(const GetOptions(source: Source.cache))).data()?['status'];
+    expect(await status('check'), 'закрыт');
+    expect(await status('later'), 'ждёт', reason: 'неотправленное из очереди не пропало');
+    expect(again.pending.map((b) => b.key), ['ещё-не-отправлена']);
+  });
+
   test('файл очереди испорчен — не затирается, лежит рядом для поддержки', () async {
     File('${tmp.path}/pending.json').writeAsStringSync('[{"key":"a","writes":[{"op":"set"');
     await engine.load();

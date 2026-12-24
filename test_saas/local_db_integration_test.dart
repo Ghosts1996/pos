@@ -179,7 +179,7 @@ void main() {
   test('сервер принял запись и тут же выключили питание: без связи она на месте', () async {
     final dir = Directory('${tmp.path}/power')..createSync();
     final a = open('ownerA', dir: dir);
-    final ref = a.doc('tenants/tenantA/tables/power');
+    final ref = a.doc('tenants/tenantA/tables/power${DateTime.now().microsecondsSinceEpoch}');
     await ref.set({'name': 'До', 'status': 'free'}).timeout(const Duration(seconds: 20));
     await a.engine.flushToDisk();
     await ref.update({'name': 'После'}).timeout(const Duration(seconds: 20));
