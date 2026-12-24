@@ -115,11 +115,15 @@ test("Яндекс: цена, вызов (адреса, квартира, точ
   assert.deepEqual(cp.body.route_points[0].coordinates, [37.6108, 55.7579], "координаты — долгота, широта");
   assert.equal(cp.headers.Authorization, "Bearer y0_POINTTOKEN_1234567890");
 
+  // Яндекс заявку создал, а ответ не дошёл: повтор — с тем же номером запроса,
+  // и Яндекс вернёт ту же заявку.
+  await assert.rejects(call(w.api.handleCall, { tenantId: "t1", sessionId: "s1", provider: "yandex", quoted: 289 }), (e) => e.status === 502);
   w.replies.push([/claims\/create/, 200, { id: "c".repeat(32), version: 1, status: "new" }]);
   const r = await call(w.api.handleCall, { tenantId: "t1", sessionId: "s1", provider: "yandex", quoted: 289 });
   assert.equal(r.status, 200);
   const create = w.calls.find((c) => /claims\/create/.test(c.url));
   assert.match(create.url, /request_id=[0-9a-f-]{36}/);
+  assert.equal(new Set(w.calls.filter((c) => /claims\/create/.test(c.url)).map((c) => c.url)).size, 1);
   const [src, dst] = create.body.route_points;
   assert.deepEqual([src.type, src.contact.phone, src.address.fullname], ["source", "+74951234567", "Москва, ул. Тверская, 7"]);
   assert.deepEqual([dst.type, dst.contact.name, dst.contact.phone, dst.address.fullname, dst.address.sflat, dst.address.porch, dst.address.sfloor, dst.address.door_code],
@@ -231,6 +235,8 @@ test("Достависта: цена, заказ, курьер забрал и �
   assert.equal(calc.headers["X-DV-Auth-Token"], "DVTOKEN0123456789ABCDEF");
   assert.equal(calc.body.points[1].address, "Москва, ул. Арбат, 24");
   assert.match(calc.body.points[1].note, /кв\.\/офис 7, подъезд 1, этаж 3, домофон 7К, Позвоните/);
+  await assert.rejects(call(w.api.handleCall, { tenantId: "t1", sessionId: "s1", provider: "dostavista", quoted: 350 }),
+    /Достависта не ответила\. Заказ №12 мог создаться/, "платный заказ мог уйти — предупреждаем");
   w.replies.push([/create-order/, 200, { is_successful: true, order: { order_id: 555, status: "new", payment_amount: "350.00", points: [{}, { tracking_url: "https://dostavista.ru/track/555" }] } }]);
   await call(w.api.handleCall, { tenantId: "t1", sessionId: "s1", provider: "dostavista", quoted: 350 });
   let s = await session(w);

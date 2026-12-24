@@ -167,6 +167,21 @@ test("гонка: 5 продлений разом при балансе на 2 �
   assert.strictEqual(h.applied.length, 2);
 });
 
+test("ответ не дошёл, «Продлить» нажали ещё раз в том же окне — деньги сняты один раз", async () => {
+  const h = harness();
+  await setup(h);
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+  await h.dealer({ action: "acceptTerms", accept: true });
+  await h.adminCall({ action: "adjust", id: "D1", amount: 30000, note: "тест" });
+  const renew = (opId, billingPeriod = "monthly") => h.dealer({ action: "renew", kind: "tenant", id: "t1", planId: "biz", billingPeriod, opId });
+  const same = [...await Promise.all([renew("window001"), renew("window001")]), await renew("window001")];
+  assert.strictEqual(new Set(same.map((r) => r.opId)).size, 1);
+  assert.strictEqual(h.applied.length, 1);
+  await renew("window001", "semiannual");
+  await renew("window002");
+  assert.strictEqual(h.applied.length, 3, "другой период и новое окно — отдельные продления");
+});
+
 test("сбой продления — деньги возвращаются на баланс", async () => {
   const h = harness();
   await setup(h);

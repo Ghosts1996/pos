@@ -32,10 +32,9 @@
 // читает только сервер.
 
 const crypto = require("crypto");
-const http = require("http");
-const https = require("https");
 const { cleanCameras, fillPattern, CAMERA_VENDORS, cleanPreroll, PREROLLS } = require("./antifraud");
-const { resolvePublic, checkUrl, sign, post: postSigned } = require("./webhooks");
+const { checkUrl, sign, post: postSigned } = require("./webhooks");
+const { safeRequest } = require("./net-guard");
 
 const PREROLL_MS = 7000;
 // Версия схемы настроек Vision (см. migrate): /health показывает её после переноса.
@@ -450,33 +449,12 @@ function parseInbound(j, now = Date.now()) {
 
 const TIMEOUT_MS = 15000;
 /** GET JSON с проверкой адреса (не во внутреннюю сеть) и таймаутом. */
-async function getJson(urlStr, { allowPrivate = false, insecure = false, headers = {} } = {}) {
-  const u = new URL(urlStr);
-  const addr = await resolvePublic(u.hostname, { allowPrivate });
-  const mod = u.protocol === "http:" ? http : https;
-  return new Promise((resolve, reject) => {
-    const req = mod.request({
-      method: "GET", hostname: u.hostname, port: u.port || (u.protocol === "http:" ? 80 : 443), path: `${u.pathname}${u.search}`,
-      headers: { Accept: "application/json", "User-Agent": "ZalPOS-Vision/1", ...headers },
-      lookup: (_h, _o, cb) => cb(null, addr.address, addr.family),
-      timeout: TIMEOUT_MS,
-      // У серверов TRASSIR SDK по умолчанию свой (самоподписанный) сертификат.
-      ...(insecure ? { rejectUnauthorized: false } : {}),
-    }, (res) => {
-      const chunks = [];
-      let n = 0;
-      res.on("data", (c) => { n += c.length; if (n > 2e6) res.destroy(new Error("слишком большой ответ")); else chunks.push(c); });
-      res.on("end", () => {
-        let json = null;
-        try { json = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch (_) {}
-        resolve({ status: res.statusCode, json });
-      });
-      res.on("error", reject);
-    });
-    req.on("timeout", () => req.destroy(new Error(`нет ответа за ${TIMEOUT_MS / 1000} с`)));
-    req.on("error", reject);
-    req.end();
-  });
+async function getJson(url, { allowPrivate = false, insecure = false, headers = {} } = {}) {
+  // У серверов TRASSIR SDK по умолчанию свой (самоподписанный) сертификат.
+  const r = await safeRequest(url, { allowPrivate, insecure, timeoutMs: TIMEOUT_MS, headers: { Accept: "application/json", "User-Agent": "ZalPOS-Vision/1", ...headers } });
+  let json = null;
+  try { json = JSON.parse(r.body.toString("utf8")); } catch (_) { /* не JSON — разберёт вызывающий */ }
+  return { status: r.status, json };
 }
 
 /**

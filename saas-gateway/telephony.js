@@ -206,7 +206,9 @@ function createTelephony(deps) {
     const rf = pii && pii.enabled();
     const guest = test ? null : await guestOf(tid, t, ev.phone).catch(() => null);
     if (rf) {
-      await pii.put(tid, [{ k: "call", id, fields: { phone: ev.phone } }]);
+      // Справочник перезапускается — звонок всё равно показываем: по последним
+      // цифрам и карточке гостя кассир поймёт, кто звонит.
+      await pii.put(tid, [{ k: "call", id, fields: { phone: ev.phone } }]).catch((e) => console.error(`телефония ${tid}: номер не записан:`, e.message || e));
     }
     await col.doc(id).set({
       at: Timestamp.fromMillis(now()),
@@ -241,7 +243,7 @@ function createTelephony(deps) {
     const url = new URL(`http://x${req.url}`);
     const query = Object.fromEntries(url.searchParams);
     const ok = (text = "ok") => {
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       res.end(text);
     };
     // «Новофон»/Zadarma проверяют адрес: вернуть zd_echo как есть.

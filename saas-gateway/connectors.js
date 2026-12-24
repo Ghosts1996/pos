@@ -27,6 +27,7 @@
 
 const crypto = require("crypto");
 const { CATALOG, CATEGORIES, presetOf } = require("./connectors-catalog");
+const { createOutbox } = require("./outbox");
 
 const MAX_PER_TENANT = 10;
 const MAX_FAILS = 20;
@@ -153,8 +154,10 @@ function createConnectors(deps) {
   const byKey = new Map(); // sha256(ключ) → id
   const hits = new Map();
   const runtime = new Map(); // id → {fails, recent}
-  const timers = new Set();
-  let stopped = false;
+  const outbox = createOutbox({ db, admin, name: "connectorQueue", retryMs, now, send: async ({ to, event, attempt }) => {
+    const r = await deliver({ id: to }, event, attempt);
+    return !r ? "drop" : r.status >= 200 && r.status < 300 ? "ok" : "retry";
+  } });
 
   const active = (c) => c && c.active !== false && !c.deleted;
   const ofTenant = (tid) => [...conns.values()].filter((c) => c.tenantId === tid && active(c));
@@ -182,8 +185,8 @@ function createConnectors(deps) {
     return h;
   }
 
+  /** Одна отправка. → запись для журнала или null: коннектор удалён, выключен. */
   async function deliver(c0, event, attempt = 0) {
-    if (stopped) return null;
     const c = conns.get(c0.id);
     if (!active(c) || !c.url) return null;
     let body;
@@ -210,12 +213,7 @@ function createConnectors(deps) {
       let host = "";
       try { host = new URL(c.url).hostname; } catch (_) {}
       await ownerAlert(c.tenantId, `⚠️ Коннектор «${c.name}» (${host}) выключен: ${MAX_FAILS} неудачных отправок подряд. Проверьте адрес и ключ в Кабинет · «Настройки» → «Коннекторы».`).catch(() => {});
-      return rec;
-    }
-    if (!ok && event.type !== "ping" && attempt < retryMs.length) {
-      const t = setTimeout(() => { timers.delete(t); deliver(c, event, attempt + 1); }, retryMs[attempt]);
-      if (t.unref) t.unref();
-      timers.add(t);
+      return null;
     }
     return rec;
   }
@@ -225,14 +223,14 @@ function createConnectors(deps) {
     const list = ofTenant(tid).filter((c) => sending(c) && (c.events || []).includes(event.type));
     if (!list.length) return 0;
     const ev = enrich(event);
-    for (const c of list) deliver(c, ev).catch((e) => console.error("connectors deliver:", e.message || e));
+    for (const c of list) outbox.push(c.id, tid, ev);
     return list.length;
   }
 
   async function emitOwn(tid, type, data) {
     const event = { id: `evt_${randomToken(20)}`, type, createdAt: new Date(now()).toISOString(), venueId: tid, data };
     const list = ofTenant(tid).filter((c) => sending(c) && (c.events || []).includes(type));
-    await Promise.all(list.map((c) => deliver(c, event)));
+    await Promise.all(list.map((c) => outbox.push(c.id, tid, event)));
     return list.length;
   }
 
@@ -309,8 +307,9 @@ function createConnectors(deps) {
   // ---- загрузка
 
   let unsub = null;
+  let queued = false; // повторы — когда уже известны сами коннекторы
   function start() {
-    stopped = false;
+    queued = false;
     unsub = col().onSnapshot((snap) => {
       for (const ch of snap.docChanges()) {
         const old = conns.get(ch.doc.id);
@@ -321,13 +320,12 @@ function createConnectors(deps) {
         if (d.inKeyHash && !d.deleted) byKey.set(d.inKeyHash, ch.doc.id);
       }
       if (webhooks && webhooks.syncWatchers) webhooks.syncWatchers();
+      if (!queued) { queued = true; outbox.start().catch((e) => console.error("connectors queue:", e.message || e)); }
     }, (e) => console.error("connectors:", e.message || e));
   }
   function stop() {
-    stopped = true;
     if (unsub) unsub();
-    for (const t of timers) clearTimeout(t);
-    timers.clear();
+    outbox.stop();
   }
 
   // ---- приём данных
@@ -551,8 +549,9 @@ function createConnectors(deps) {
         Object.assign(doc, ni.patch);
         inbound = { url: `${publicBase}/api/v1/connect/${ni.key}`, secret: ni.secret };
       }
+      if (webhooks && webhooks.startFromNow && doc.events && doc.events.length) await webhooks.startFromNow(tid);
       const ref = await col().add(doc);
-      await writeAuditLog(tid, { action: "connector_created", by: decoded.uid, preset: preset.id }).catch(() => {});
+      await writeAuditLog({ tenantId: tid, actorId: decoded.uid, action: "connectorCreated", metadata: { connectorId: ref.id, preset: preset.id } }).catch(() => {});
       return sendJson(res, 200, { ok: true, id: ref.id, inbound, signingSecret: (preset.mode === "out" || preset.mode === "both") ? signKey : null, connectors: await list() });
     }
     const c = await own(tid, body.id);
@@ -570,7 +569,7 @@ function createConnectors(deps) {
     }
     if (action === "delete") {
       await col().doc(c.id).set({ deleted: true, active: false, inKeyHash: null, inKeyMask: null, deletedAt: Timestamp.fromMillis(now()) }, { merge: true });
-      await writeAuditLog(tid, { action: "connector_deleted", by: decoded.uid, preset: c.preset }).catch(() => {});
+      await writeAuditLog({ tenantId: tid, actorId: decoded.uid, action: "connectorDeleted", metadata: { connectorId: c.id, preset: c.preset } }).catch(() => {});
       return sendJson(res, 200, { ok: true, connectors: await list() });
     }
     if (action === "test") {
@@ -597,7 +596,8 @@ function createConnectors(deps) {
       const mapping = { ...(c.mapping || {}) };
       if (emp) mapping[codeHash] = emp; else delete mapping[codeHash];
       if (Object.keys(mapping).length > 500) throw new HttpError(400, "Слишком много карт");
-      await col().doc(c.id).set({ mapping }, { merge: true });
+      // Поле целиком: «merge» дописал бы карты к прежним и не убрал отвязанную.
+      await col().doc(c.id).update({ mapping });
       // Проходы этой карты за 30 дней — сразу на сотрудника.
       const snap = await tenant(tid).collection("accessEvents").where("codeHash", "==", codeHash).get();
       const batch = db().batch();

@@ -32,7 +32,7 @@ const crypto = require("crypto");
 const dns = require("dns");
 const fs = require("fs");
 const https = require("https");
-const net = require("net");
+const { privateIp } = require("./net-guard");
 const path = require("path");
 const tls = require("tls");
 
@@ -82,21 +82,6 @@ try {
 const BANK_CA = RU_ROOT ? [...tls.rootCertificates, RU_ROOT] : undefined;
 
 class BankUnreachable extends Error {}
-
-/** Адрес из внутренней сети (localhost, 10/8, 192.168/16, fc00::/7 …). */
-function privateIp(ip) {
-  const v = String(ip || "").toLowerCase();
-  if (v.startsWith("::ffff:")) return privateIp(v.slice(7));
-  if (net.isIPv4(v)) {
-    const [a, b] = v.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-      (a === 198 && (b === 18 || b === 19));
-  }
-  if (net.isIPv6(v)) return v === "::" || v === "::1" || /^f[cd]/.test(v) || /^fe[89ab]/.test(v);
-  return true;
-}
 
 /**
  * Адрес API «другого банка на шлюзе RBS» — его вписывает владелец, поэтому

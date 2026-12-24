@@ -308,18 +308,15 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     return matches(docs.get(p), [field, op, value]);
   }
 
-  function run(spec) {
-    const filters = spec.filters || [];
-    let list = candidates(spec).filter((p) => docs.get(p) !== undefined && filters.every((f) => matchesDoc(p, f)));
+  /** Порядок выдачи: поля сортировки, сравнение и сортируется ли она вообще. */
+  function orderOf(spec) {
     let orders = spec.orders || [];
     // Поле с неравенством без orderBy — сортировка по нему (как в Firestore).
     if (!orders.length) {
-      const ineq = filters.find(([, op]) => ["<", "<=", ">", ">=", "!=", "not-in"].includes(op));
+      const ineq = (spec.filters || []).find(([, op]) => ["<", "<=", ">", ">=", "!=", "not-in"].includes(op));
       if (ineq) orders = [[ineq[0], "asc"]];
     }
-    // В Firestore документы без поля orderBy в выборку не попадают.
-    for (const [field] of orders) if (!isDocId(field)) list = list.filter((p) => fieldOf(docs.get(p), field) !== undefined);
-    const sortable = orders.length || spec.start || spec.end || spec.group;
+    const sortable = !!(orders.length || spec.start || spec.end || spec.group);
     const full = [...orders];
     if (sortable && !orders.some(([f]) => isDocId(f))) full.push(["__name__", orders.length ? orders[orders.length - 1][1] : "asc"]);
     const cmpPaths = (a, b) => {
@@ -329,6 +326,22 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
       }
       return 0;
     };
+    return { orders, sortable, full, cmpPaths };
+  }
+
+  /** Документ есть и подходит под коллекцию и условия (без сортировки и лимита). */
+  function fitsSpec(p, spec) {
+    const c = parentOf(p);
+    if (spec.group ? lastSeg(c) !== spec.col : c !== spec.col) return false;
+    return docs.get(p) !== undefined && (spec.filters || []).every((f) => matchesDoc(p, f));
+  }
+
+  function run(spec) {
+    const filters = spec.filters || [];
+    let list = candidates(spec).filter((p) => docs.get(p) !== undefined && filters.every((f) => matchesDoc(p, f)));
+    const { orders, sortable, full, cmpPaths } = orderOf(spec);
+    // В Firestore документы без поля orderBy в выборку не попадают.
+    for (const [field] of orders) if (!isDocId(field)) list = list.filter((p) => fieldOf(docs.get(p), field) !== undefined);
     // Без orderBy и курсоров — в порядке создания: сообщения с одинаковой
     // меткой времени (до миллисекунды) не перемешиваются.
     if (sortable) list.sort(cmpPaths);
@@ -421,6 +434,53 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     return run(l.query);
   }
 
+  // Выдачу без предела и курсоров обновляем по изменившимся документам: вся
+  // история чеков (десятки тысяч) не перебирается на каждое нажатие в счёте.
+  const byChanges = (q) => !q.start && !q.end && !q.offset && !Number.isFinite(q.limit);
+
+  function emitChanges(l, paths) {
+    const { orders, sortable, cmpPaths } = l.order || (l.order = orderOf(l.query));
+    const now_ = [];
+    const gone = [];
+    try {
+      for (const p of paths) {
+        const was = l.seen.has(p);
+        const fits = fitsSpec(p, l.query) && orders.every(([f]) => isDocId(f) || fieldOf(docs.get(p), f) !== undefined);
+        if (fits) {
+          const ver = versions.get(p) || 0;
+          if (was && l.seen.get(p) === ver) continue;
+          now_.push({ p, type: was ? "modified" : "added" });
+          l.seen.set(p, ver);
+        } else if (was) {
+          gone.push({ p, type: "removed" });
+          l.seen.delete(p);
+        }
+      }
+      if (sortable) now_.sort((a, b) => cmpPaths(a.p, b.p));
+    } catch (e) {
+      if (l.onErr) l.onErr(e);
+      return;
+    }
+    if (!now_.length && !gone.length) return;
+    const changes = [...now_, ...gone].map(({ p, type }) => ({ type, doc: docSnap(p) }));
+    // Весь список нужен слушателям редко — считаем, когда его спросили.
+    let list = null;
+    const all = () => (list || (list = run(l.query).map(docSnap)));
+    const size = l.seen.size;
+    try {
+      l.next({
+        get docs() { return all(); },
+        size,
+        empty: size === 0,
+        forEach: (fn) => all().forEach(fn),
+        readTime: Timestamp.fromMillis(now()),
+        docChanges: () => changes,
+      });
+    } catch (e) {
+      console.error(`local-db: обработчик слежения: ${e && e.stack ? e.stack : e}`);
+    }
+  }
+
   function emit(l, initial) {
     let ids;
     try {
@@ -440,6 +500,7 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     for (const p of prev.keys()) if (!seen.has(p)) changes.push({ type: "removed", doc: docSnap(p), oldIndex: prevOrder.indexOf(p), newIndex: -1 });
     const reordered = !changes.length && prevOrder.join("\n") !== ids.join("\n");
     l.seen = seen;
+    l.ready = true;
     if (!initial && !changes.length && !reordered) return;
     try {
       if (l.doc) l.next(docSnap(l.doc));
@@ -469,7 +530,13 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     for (const l of [...listeners]) {
       if (!l.live) continue;
       const hit = l.doc ? paths.includes(l.doc) : l.query.group ? groups.has(l.query.col) : cols.has(l.query.col);
-      if (hit) emit(l, false);
+      // Первая выдача ещё впереди — в ней и так будет всё.
+      if (!hit || !l.ready) continue;
+      if (l.doc) { emit(l, false); continue; }
+      const mine = paths.filter((p) => l.seen.has(p) || fitsSpec(p, l.query));
+      if (!mine.length) continue;
+      if (byChanges(l.query)) emitChanges(l, mine);
+      else emit(l, false);
     }
   }
 
@@ -695,12 +762,7 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     raw: (p) => docs.get(p),
     runSpec: (spec) => run(spec),
     /** Документ есть и подходит под коллекцию и условия запроса (без сортировки и лимита). */
-    matchesSpec: (p, spec) => {
-      const c = p.slice(0, p.lastIndexOf("/"));
-      if (spec.group ? lastSeg(c) !== spec.col : c !== spec.col) return false;
-      if (docs.get(p) === undefined) return false;
-      return (spec.filters || []).every((f) => matchesDoc(p, f));
-    },
+    matchesSpec: fitsSpec,
     snap: (p) => docSnap(p),
     query,
     write,

@@ -176,6 +176,26 @@ async function main() {
   const bad = await request("GET", `${up.json.url}&from=99`);
   check("чужой патч — 404", bad.status === 404);
 
+  // Отчёт сборки потерялся (сервер перезапускался в эту секунду): файл на месте
+  // и не растёт — сервер принимает его сам. Недокачанный и свежий — ждёт.
+  const rdir = path.join(buildsDir, "tR");
+  fs.mkdirSync(rdir, { recursive: true });
+  const real = zip([
+    { name: "classes.dex", method: 8, data: crypto.randomBytes(200000) },
+    { name: "AndroidManifest.xml", method: 8, data: fs.readFileSync(path.join(__dirname, "test-fixtures", "courier-manifest.axml")) },
+    { name: "assets/font.ttf", method: 0, data: crypto.randomBytes(90000) },
+  ]);
+  const lost = [["r1", real, "android", 5], ["r2", real.subarray(0, -30), "android", 5], ["r3", real, "android", 1], ["r4", real, "windows", 5]];
+  for (const [id, bytes, platform, minutes] of lost) {
+    await set(`buildJobs/${id}`, { tenantId: "tR", type: id === "r2" ? "guest" : "pos", platform, status: "queued", createdAt: T(now - 600000) });
+    fs.writeFileSync(path.join(rdir, `${id}.apk`), bytes);
+    fs.utimesSync(path.join(rdir, `${id}.apk`), new Date(), new Date(Date.now() - minutes * 60000));
+  }
+  check("потерянный отчёт — файл принят один", (await server.recoverLostBuilds()) === 1);
+  const got = await Promise.all(lost.map(([id]) => get(`buildJobs/${id}`)));
+  check("версия — из самого APK", got[0].status === "success" && got[0].buildNumber === 3 && !!got[0].completedAt, JSON.stringify(got[0]));
+  check("недокачанный, свежий и для Windows — ждут отчёта", got.slice(1).every((j) => j.status === "queued"), JSON.stringify(got.slice(1).map((j) => j.status)));
+
   // Следующие сборки: патчи от трёх прошлых версий, старше — файл удаляется.
   const variant = (n) => {
     const b = Buffer.from(v2);

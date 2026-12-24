@@ -233,8 +233,31 @@ test("не гость заведения — нельзя; больше двух
   await assert.rejects(call(api.handleCreate, order()), (e) => e.status === 403, "приложение гостя не в тарифе");
   store.set("tenants/t1", { ...store.get("tenants/t1"), guestAppOff: false });
   await call(api.handleCreate, order());
-  await call(api.handleCreate, order());
-  await assert.rejects(call(api.handleCreate, order()), (e) => e.status === 429);
+  await call(api.handleCreate, order({ comment: "второй" }));
+  await assert.rejects(call(api.handleCreate, order({ comment: "третий" })), (e) => e.status === 429);
+});
+
+test("ответ не дошёл, гость нажал ещё раз — заказ один; отменил и заказал снова — новый", async () => {
+  const { api, store } = setup();
+  const sessions = () => [...store.keys()].filter((k) => k.startsWith("tenants/t1/sessions/"));
+  const made = await Promise.all([1, 2, 3].map(() => call(api.handleCreate, order())));
+  made.push(await call(api.handleCreate, order()));
+  assert.equal(sessions().length, 1, "нажали четыре раза — на кухне один заказ");
+  assert.equal(new Set(made.map((r) => r.body.orderNo)).size, 1, "и номер один");
+  assert.deepEqual(store.get("tenants/t1/tables/takeaway").activeSessionIds.length, 1);
+  // Исправил адрес — это уже другой заказ.
+  const other = await call(api.handleCreate, order({ comment: "другой подъезд" }));
+  assert.notEqual(other.body.sessionId, made[0].body.sessionId);
+  await call(api.handleCancel, { tenantId: "t1", sessionId: made[0].body.sessionId });
+  const again = await call(api.handleCreate, order());
+  assert.notEqual(again.body.sessionId, made[0].body.sessionId, "отменённый не возвращаем");
+});
+
+test("не получилось с первого раза — повтор работает", async () => {
+  const { api, store } = setup();
+  await assert.rejects(call(api.handleCreate, order(), { piiDown: true }), (e) => e.status === 503);
+  assert.equal((await call(api.handleCreate, order())).status, 200);
+  assert.equal([...store.keys()].filter((k) => k.startsWith("tenants/t1/sessions/")).length, 1);
 });
 
 test("отмена гостем: пока «новый» и не оплачен; потом — только звонком", async () => {

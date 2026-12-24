@@ -1109,6 +1109,37 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     revokedTokens.delete(tokB);
   }
 
+  // Заведение удалили. Бот сети, подключённый в удалённой точке, переезжает к
+  // живой — вместе с людьми, карточками и тем же секретом; последней точки не
+  // стало (или заведение одно) — бот отключается, ключ и список людей стёрты.
+  {
+    const tokN = "987987:" + "n".repeat(35);
+    store.set("tenants/N1", { name: "Север 1", chainId: "ch9", timezone: "Europe/Moscow" });
+    store.set("tenants/N2", { name: "Север 2", chainId: "ch9", timezone: "Europe/Moscow" });
+    await tg.handleSetup(mkReq({ tenantId: "N1", token: tokN }), mkRes());
+    Object.assign(store.get("telegramBots/N1"), { allowed: [{ id: 501, name: "Хозяин", role: "owner" }], ownerChats: [{ id: 501, title: "Хозяин" }] });
+    store.set("telegramBots/N1/cards/s1", { chat: 501, msg: 7 });
+    const was = { ...store.get("telegramBots/N1") };
+    await tick();
+    store.set("tenants/N1", { ...store.get("tenants/N1"), status: "deleted" });
+    assert.equal(await tg.forgetVenue("N1", { chainAlive: true }), "N2");
+    await tick();
+    const now = store.get("telegramBots/N2");
+    assert.equal(store.get("telegramBots/N1"), undefined);
+    assert.equal(store.get("telegramBots/N1/cards/s1"), undefined);
+    assert.deepEqual([now.tokenEnc, now.hookSecret, now.allowed], [was.tokenEnc, was.hookSecret, was.allowed]);
+    assert.deepEqual(store.get("telegramBots/N2/cards/s1"), { chat: 501, msg: 7 });
+    const hook = sent.filter((x) => x.token === tokN && x.method === "setWebhook").pop();
+    assert.ok(hook.body.url.endsWith("/tgHook/N2"), hook.body.url);
+    const rh = mkRes();
+    await tg.handleHook(mkReq({ message: { chat: { id: 501, type: "private" }, from: { id: 501 }, text: "/menu" } }, { "x-telegram-bot-api-secret-token": was.hookSecret }), rh, "N2");
+    assert.equal(rh.code, 200, "бот отвечает на новом адресе");
+    assert.equal(await tg.forgetVenue("N1", { chainAlive: true }), "", "второй раз делать нечего");
+    assert.equal(await tg.forgetVenue("N2", { chainAlive: false }), "off");
+    assert.equal(store.get("telegramBots/N2"), undefined);
+    assert.ok(sent.some((x) => x.token === tokN && x.method === "deleteWebhook"), "вебхук снят");
+  }
+
   console.log("SIM OK");
   process.exit(0);
 })().catch((e) => { console.error("SIM FAIL", e); process.exit(1); });

@@ -6,6 +6,10 @@
   var cart = []; // {id, name, price, qty, mods:[]}
   var here = null;
   var idle = null;
+  // Номер корзины: нажали ещё раз после обрыва связи — тот же заказ, а не
+  // второй. Изменили корзину или начали новую — номер другой.
+  var rid = ''; var ridFor = '';
+  function newRid() { var s = ''; while (s.length < 20) s += Math.random().toString(36).slice(2); return s.slice(0, 20); }
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function rub(n) { return Math.round(Number(n) || 0).toLocaleString('ru-RU') + ' ₽'; }
@@ -20,7 +24,7 @@
     x.onerror = x.ontimeout = function () { cb('Нет связи — подойдите на кассу'); };
     x.send(body ? JSON.stringify(body) : null);
   }
-  function reset() { cart = []; here = null; closeAll(); draw(); window.scrollTo(0, 0); }
+  function reset() { cart = []; here = null; ridFor = ''; closeAll(); draw(); window.scrollTo(0, 0); }
   function touch() { clearTimeout(idle); if (cart.length) idle = setTimeout(reset, 120000); }
   function closeAll() { $('sheet').hidden = true; $('screen').hidden = true; }
   function count() { return cart.reduce(function (a, l) { return a + l.qty; }, 0); }
@@ -88,7 +92,9 @@
     $('cBack').onclick = function () { $('sheet').hidden = true; };
     $('cSend').onclick = function () {
       $('cSend').disabled = true;
-      api('POST', 'order', { here: here, items: cart.map(function (l) { return { menuItemId: l.id, qty: l.qty, mods: l.mods }; }) }, function (err, r) {
+      var sig = JSON.stringify([here, cart]);
+      if (sig !== ridFor) { rid = newRid(); ridFor = sig; }
+      api('POST', 'order', { rid: rid, here: here, items: cart.map(function (l) { return { menuItemId: l.id, qty: l.qty, mods: l.mods }; }) }, function (err, r) {
         if (err) { toast(err); $('cSend').disabled = false; if (/больше нет в меню/.test(err)) load(); return; }
         $('sheet').hidden = true;
         $('screen').innerHTML = '<div><div class="note" style="font-size:22px;color:var(--text)">Ваш заказ</div><div class="no">№ ' + esc(r.orderNo) + '</div>'

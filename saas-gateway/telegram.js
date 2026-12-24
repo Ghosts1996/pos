@@ -1264,6 +1264,32 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     await ref.delete();
   }
 
+  /**
+   * Данные заведения стёрты — бот ему больше не нужен: отключаем вебхук,
+   * убираем ключ, список людей и карточки. Бот сети, подключённый в
+   * удалённой точке, работает для остальных — переезжает к одной из них.
+   */
+  async function forgetVenue(tenantId, { chainAlive = false } = {}) {
+    const d = (await botsCol().doc(tenantId).get()).data();
+    if (!d) return "";
+    const chainId = chainAlive ? String(d.chainId || ((await tenantRef(tenantId).get()).data() || {}).chainId || "") : "";
+    const points = chainId ? (await chainPoints(chainId)).filter((p) => p.id !== tenantId) : [];
+    if (points.length && !(await chainBotHolders(points)).length) {
+      const heir = points.map((p) => p.id).sort()[0];
+      await api(decrypt(secretKey(), d.tokenEnc), "setWebhook", {
+        url: hookUrl(heir), secret_token: d.hookSecret, allowed_updates: ["message", "callback_query"],
+      });
+      const to = botsCol().doc(heir);
+      for (const c of (await botsCol().doc(tenantId).collection("cards").get()).docs) await to.collection("cards").doc(c.id).set(c.data());
+      await to.set({ ...d, hookUrl: hookUrl(heir) });
+      for (const c of (await botsCol().doc(tenantId).collection("cards").get()).docs) await c.ref.delete();
+      await botsCol().doc(tenantId).delete();
+      return heir;
+    }
+    await unlinkBot(tenantId, d);
+    return "off";
+  }
+
   async function handleUnlink(req, res) {
     const { botId, cfg: d } = await guard(req);
     if (d) await unlinkBot(botId, d);
@@ -3469,7 +3495,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
   }
 
   return {
-    handleSetup, handleStatus, handleLinkCode, handleAccess, handleNotify, handleUnlink, handleJoinChain, handleAddress, handleBooking, handleWho, handleMoment, handleHook,
+    handleSetup, handleStatus, handleLinkCode, handleAccess, handleNotify, handleUnlink, forgetVenue, handleJoinChain, handleAddress, handleBooking, handleWho, handleMoment, handleHook,
     handleCourierPage, handleCourierPing, start,
     deliveryEvent, ownerAlert, courierMoved, setCourierApi: (api_) => { courierApi = api_; },
     // Кабинет сохранил настройки доставки — бот берёт их сразу, а не через минуту.

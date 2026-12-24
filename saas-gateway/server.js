@@ -47,8 +47,10 @@ const requisites = require("./requisites");
 const aiKeys = require("./ai-keys");
 const { createGuestDelivery } = require("./guest-delivery");
 const { createCourier, DEMO_VENUE_POS } = require("./courier");
+const { createVenueData } = require("./venue-data");
+const { privateIp } = require("./net-guard");
 const { createCourierWeb } = require("./courier-web");
-const { createApkInfo } = require("./apk-info");
+const { createApkInfo, apkVersionAt } = require("./apk-info");
 const { createMap } = require("./map");
 const deliveryPricing = require("./delivery-pricing");
 const { createDeliveryAdmin } = require("./delivery-admin");
@@ -153,8 +155,8 @@ const RESERVED_SLUGS = new Set([
   "autoconfig", "autodiscover", "dns-check",
 ]);
 
-// Все вложенные коллекции заведения — для удаления демо (purgeDemoTenant).
-// Держать в синхроне с saas/firestore.rules.
+// Вложенные коллекции заведения — чтобы резервная копия нашла и пустые у первых
+// заведений. Удаление данных берёт список у самой базы (listCollections).
 const TENANT_SUBCOLLECTIONS = [
   "aiActions", "aiJobs", "aiLogs", "aiUsage", "auditLog", "bonusOperations",
   "branding", "cashOps", "clients", "devices", "discountCards", "employees",
@@ -165,6 +167,9 @@ const TENANT_SUBCOLLECTIONS = [
   "reviews", "sessionClaims", "sessions", "settings", "shifts", "staffNotes",
   "staffSchedule", "staffShifts", "stories", "tableKeys", "tables", "tips", "usage",
   "waiterCalls", "waitlist", "guestPayments", "kassaPayments", "contactReceipts",
+  "aiKnowledge", "aiReports", "aiStaffUsage", "barShelf", "tobaccoShelf", "trainingResults", "camLinks",
+  "egaisBottles", "walletOps", "accessEvents", "antifraudSettings", "bankOps", "finExpenses", "finSettings",
+  "fraudEvents", "ledgerEntries", "ledgerSettings", "pmsRooms", "taxSettings",
 ];
 
 // Демо-заведения создаются анонимно и живут 3 дня с момента запуска демо
@@ -1486,6 +1491,7 @@ async function handleConvertTenantToChain(req, res) {
   batch.set(chainRef, {
     name: name.trim(), slug, status: tenant.status === "deleted" ? "trial" : (tenant.status || "trial"),
     planId: resolvedPlanId, ownerUserId: uid, createdAt: now, updatedAt: now,
+    ...venueData.referralOf(tenant), // «Приведи коллегу»: код и бонусы — вместе с подпиской
     // Заведение дилера переходит в сеть — сеть тоже оплачивает дилер.
     ...(tenant.dealerId ? { dealerId: tenant.dealerId, dealerName: tenant.dealerName || "", dealerStaffId: tenant.dealerStaffId || null, dealerContact: tenant.dealerContact || null, dealerDirect: tenant.dealerDirect === true } : {}),
   });
@@ -1520,9 +1526,10 @@ async function handleConvertTenantToChain(req, res) {
   }
   // Как у новой точки сети: реальный тариф теперь в chains/{chainId}.
   batch.update(tenantRef, {
-    chainId, status: "active", subscriptionStatus: "active", planId: "start", updatedAt: now,
+    chainId, status: "active", subscriptionStatus: "active", planId: "start", updatedAt: now, ...venueData.referralOff(tenant),
   });
   await batch.commit();
+  await venueData.repointReferral(tenant.vrefCode, chainId, true).catch((e) => console.error("venue-referral:", e.message || e));
   await syncCapabilities({ chainId }).catch((e) => console.error(`saas-gateway: возможности тарифа сети ${chainId}:`, e.message || e));
 
   // Весь персонал, не только владелец, должен видеть общую лояльность сети.
@@ -1532,11 +1539,8 @@ async function handleConvertTenantToChain(req, res) {
     return syncChainMembership(chainId, m.userId, m.role, m.status);
   }));
 
-  // branding уже скопирован выше одним документом.
-  for (const colName of CHAIN_SUBCOLLECTIONS) {
-    if (colName === "branding") continue;
-    await migrateCollectionDocs(firestore, tenantRef.collection(colName), chainRef.collection(colName));
-  }
+  // Гости с бонусами, их имена в справочнике, курьеры, «Вернуть гостя».
+  await venueData.move({ tenantId, chainId, to: "chain" });
 
   await writeAuditLog({
     tenantId, actorId: uid, action: "tenantConvertedToChain", metadata: { chainId, slug },
@@ -1611,7 +1615,9 @@ async function handleConvertChainToSingle(req, res) {
   if (chainSub) batch.set(subRef.doc(chainId), { status: "superseded", supersededByTenantId: tenantId, updatedAt: now }, { merge: true });
   batch.set(chainRef, { status: "dissolved", dissolvedAt: now, updatedAt: now }, { merge: true });
   const chainDoc = (await chainRef.get()).data() || {};
+  batch.set(chainRef, venueData.referralOff(chainDoc), { merge: true });
   batch.update(tenantRef, {
+    ...venueData.referralOf(chainDoc),
     chainId: admin.firestore.FieldValue.delete(), planId: planSnap.id,
     status: tenant.status === "suspended" ? "suspended" : status, subscriptionStatus: status, updatedAt: now,
     // Сеть дилера стала одним заведением — оплачивает по-прежнему дилер.
@@ -1619,10 +1625,10 @@ async function handleConvertChainToSingle(req, res) {
   });
   await batch.commit();
 
-  // Гости, бонусы и брендинг сети — обратно в заведение.
-  for (const colName of CHAIN_SUBCOLLECTIONS) {
-    await migrateCollectionDocs(firestore, chainRef.collection(colName), tenantRef.collection(colName));
-  }
+  await venueData.repointReferral(chainDoc.vrefCode, tenantId, false).catch((e) => console.error("venue-referral:", e.message || e));
+
+  // Гости, бонусы, брендинг, имена в справочнике и курьеры — обратно в заведение.
+  await venueData.move({ tenantId, chainId, to: "tenant" });
   const members = await firestore.collection("chainMembers").where("chainId", "==", chainId).get();
   await Promise.all(members.docs.map((d) => d.ref.set({ status: "removed", updatedAt: now }, { merge: true })));
   await syncCapabilities({ tenantId }).catch((e) => console.error(`saas-gateway: возможности тарифа ${tenantId}:`, e.message || e));
@@ -1690,24 +1696,29 @@ async function handleInviteTenantMember(req, res) {
 
 /** Переносит документы коллекции вместе с вложенными коллекциями
  *  (например, clients/{uid}/visits) и удаляет исходные. Пачками по 400 —
- *  лимит batch в Firestore 500 операций. */
-async function migrateCollectionDocs(firestore, srcCol, destCol) {
-  const snap = await srcCol.get();
-  if (snap.empty) return;
+ *  лимит batch в Firestore 500 операций. onlyMissing — то, что на новом месте
+ *  уже есть, не трогаем (исходное тоже остаётся). */
+async function migrateCollectionDocs(firestore, srcCol, destCol, { onlyMissing = false } = {}) {
+  let docs = (await srcCol.get()).docs;
+  if (onlyMissing && docs.length) {
+    const have = new Set((await destCol.get()).docs.map((d) => d.id));
+    docs = docs.filter((d) => !have.has(d.id));
+  }
+  if (!docs.length) return;
   const BATCH_CHUNK = 400;
-  for (let i = 0; i < snap.docs.length; i += BATCH_CHUNK) {
-    const chunk = snap.docs.slice(i, i + BATCH_CHUNK);
+  for (let i = 0; i < docs.length; i += BATCH_CHUNK) {
+    const chunk = docs.slice(i, i + BATCH_CHUNK);
     const writeBatch = firestore.batch();
     chunk.forEach((d) => writeBatch.set(destCol.doc(d.id), d.data()));
     await writeBatch.commit();
   }
-  for (const d of snap.docs) {
+  for (const d of docs) {
     for (const sub of await d.ref.listCollections()) {
-      await migrateCollectionDocs(firestore, sub, destCol.doc(d.id).collection(sub.id));
+      await migrateCollectionDocs(firestore, sub, destCol.doc(d.id).collection(sub.id), { onlyMissing });
     }
   }
-  for (let i = 0; i < snap.docs.length; i += BATCH_CHUNK) {
-    const chunk = snap.docs.slice(i, i + BATCH_CHUNK);
+  for (let i = 0; i < docs.length; i += BATCH_CHUNK) {
+    const chunk = docs.slice(i, i + BATCH_CHUNK);
     const deleteBatch = firestore.batch();
     chunk.forEach((d) => deleteBatch.delete(d.ref));
     await deleteBatch.commit();
@@ -3233,13 +3244,12 @@ async function markPastDue(id, subRef, isChain = false) {
  *  заведения (status: deleted) и подписка (cancelled) остаются для истории,
  *  в отличие от демо. skipSubscription — для точки сети: своей подписки у
  *  неё нет, подписку сети отменяет purgeChainData. */
-async function purgeTenantData(tenantId, { skipSubscription = false, reason = "grace_period_expired" } = {}) {
+async function purgeTenantData(tenantId, { skipSubscription = false, reason = "grace_period_expired", lastPoint = false } = {}) {
   const firestore = db();
   const tenantRef = firestore.collection("tenants").doc(tenantId);
+  const chainId = ((await tenantRef.get()).data() || {}).chainId || null;
 
-  for (const name of TENANT_SUBCOLLECTIONS) {
-    await firestore.recursiveDelete(tenantRef.collection(name));
-  }
+  for (const col of await tenantRef.listCollections()) await firestore.recursiveDelete(col);
 
   const members = await firestore.collection("tenantMembers").where("tenantId", "==", tenantId).get();
   if (!members.empty) {
@@ -3257,26 +3267,43 @@ async function purgeTenantData(tenantId, { skipSubscription = false, reason = "g
     tenantId, actorId: null, action: "tenantDataPurged",
     metadata: { reason, ...(reason === "grace_period_expired" ? { graceDays: GRACE_PERIOD_DAYS } : {}) },
   });
+  // Имена и телефоны в справочнике, курьеры, боты, ключи подключений.
+  await venueData.purge({ tenantId, chainId, lastPoint });
+}
+
+/** Строка акта об уничтожении персональных данных заведения. */
+const destroyedVenue = (title) => ({
+  subject: `Персональные данные гостей, сотрудников и курьеров заведения «${title}»`,
+  categories: [...GUEST_PD_CATEGORIES, "имена и телефоны сотрудников", "данные курьеров заведения"],
+  processor: `Заведение «${title}» (Заказчик Платформы)`,
+});
+
+/** Есть ли у заведения чьи-то персональные данные (гости или сотрудники). */
+async function venueHasPeople(tenantId, chainId) {
+  const root = chainId ? db().collection("chains").doc(chainId) : db().collection("tenants").doc(tenantId);
+  const t = db().collection("tenants").doc(tenantId);
+  const found = await Promise.all([root.collection("clients").limit(1).get(), t.collection("employees").limit(1).get(), t.collection("reservations").limit(1).get()]);
+  return found.some((s) => !s.empty);
 }
 
 // Коллекции сети верхнего уровня (chains/{chainId}/...) — аналог
 // TENANT_SUBCOLLECTIONS, но для общей лояльности сети (см. saas/firestore.rules).
-const CHAIN_SUBCOLLECTIONS = ["branding", "clients", "phoneIndex", "referralCodes", "bonusOperations"];
+const CHAIN_SUBCOLLECTIONS = ["branding", "clients", "phoneIndex", "referralCodes", "bonusOperations", "walletOps"];
 
 /** Удаляет сеть после льготного периода: точки, общую лояльность и
  *  членство. Документ сети и подписка остаются для истории. */
 async function purgeChainData(chainId) {
   const firestore = db();
-  const locations = await firestore.collection("tenants").where("chainId", "==", chainId).get();
-  for (const tenantDoc of locations.docs) {
-    if (tenantDoc.data().status === "deleted") continue;
-    await purgeTenantData(tenantDoc.id, { skipSubscription: true });
+  const locations = (await firestore.collection("tenants").where("chainId", "==", chainId).get()).docs;
+  const alive = locations.filter((d) => d.data().status !== "deleted");
+  for (const tenantDoc of alive) {
+    await purgeTenantData(tenantDoc.id, { skipSubscription: true, lastPoint: tenantDoc === alive[alive.length - 1] });
   }
+  // Точки удалили раньше — общее у сети стираем отдельно.
+  if (!alive.length && locations.length) await venueData.purge({ tenantId: locations[0].id, chainId, lastPoint: true });
 
   const chainRef = firestore.collection("chains").doc(chainId);
-  for (const name of CHAIN_SUBCOLLECTIONS) {
-    await firestore.recursiveDelete(chainRef.collection(name));
-  }
+  for (const col of await chainRef.listCollections()) await firestore.recursiveDelete(col);
 
   const members = await firestore.collection("chainMembers").where("chainId", "==", chainId).get();
   if (!members.empty) {
@@ -3469,6 +3496,7 @@ async function runEnforceGracePeriod() {
     .where("pastDueSince", "<=", deadline)
     .get();
   const recentInvoices = admin.firestore.Timestamp.fromMillis(now - 30 * 86400000);
+  const destroyed = [];
   for (const subDoc of overdue.docs) {
     // Удаление сети идёт долго: подписку могли оплатить, пока стирали
     // предыдущую. Перед удалением — свежий статус.
@@ -3493,13 +3521,21 @@ async function runEnforceGracePeriod() {
       continue;
     }
     if (subDoc.data().chainId) {
+      for (const p of (await firestore.collection("tenants").where("chainId", "==", subDoc.id).get()).docs) {
+        const d = p.data() || {};
+        if (d.status !== "deleted" && await venueHasPeople(p.id, subDoc.id)) destroyed.push(destroyedVenue(String(d.name || p.id).trim()));
+      }
       await purgeChainData(subDoc.id);
       console.log(`saas-gateway: данные сети ${subDoc.id} стёрты по истечении льготного периода`);
     } else {
+      const d = (await firestore.collection("tenants").doc(subDoc.id).get()).data() || {};
+      if (await venueHasPeople(subDoc.id, null)) destroyed.push(destroyedVenue(String(d.name || subDoc.id).trim()));
       await purgeTenantData(subDoc.id);
       console.log(`saas-gateway: данные заведения ${subDoc.id} стёрты по истечении льготного периода`);
     }
   }
+  // Один акт на все заведения этого прогона (приказ Роскомнадзора № 179).
+  await legalPapers.destruction(destroyed, { reason: `Истёк срок хранения данных после окончания подписки (${GRACE_PERIOD_DAYS} дней)` });
 }
 
 /**
@@ -3707,14 +3743,18 @@ async function handleCompleteBuildJob(req, res) {
     throw new HttpError(400, "bad request");
   }
 
-  const jobRef = db().collection("buildJobs").doc(jobId);
-  const jobDoc = await jobRef.get();
+  const jobDoc = await db().collection("buildJobs").doc(jobId).get();
   if (!jobDoc.exists) throw new HttpError(404, "job not found");
+  await finishBuildJob(jobDoc, { status, downloadPath, runUrl, errorMessage, buildNumber: body.buildNumber });
+  sendJson(res, 200, { ok: true });
+}
 
+/** Сборка закончилась: отметка, старые файлы, очередь раскатки. */
+async function finishBuildJob(jobDoc, { status, downloadPath = null, runUrl = null, errorMessage = "", ...rest }) {
   // Номер запуска workflow — это versionCode APK: по нему приложение видит
   // новую версию (handleAppUpdate).
-  const buildNumber = Number(body.buildNumber);
-  await jobRef.update({
+  const buildNumber = Number(rest.buildNumber);
+  await jobDoc.ref.update({
     status,
     completedAt: admin.firestore.FieldValue.serverTimestamp(),
     downloadPath: status === "success" ? (downloadPath || null) : null,
@@ -3733,7 +3773,35 @@ async function handleCompleteBuildJob(req, res) {
       .set({ appBuild: { sha: "failed" } }, { merge: true })
       .catch(() => {});
   }
-  sendJson(res, 200, { ok: true });
+}
+
+/**
+ * Сборка залила APK, а её отчёт не дошёл — сервер в эту секунду перезапускался
+ * с обновлением. Раньше она оставалась «в очереди», и касса заведения не
+ * обновлялась до следующей ночи. Файл на месте и давно не растёт — принимаем
+ * его сами: номер версии записан в самом APK. (У установщика для Windows его
+ * не узнать — там ждём отчёта, как раньше.)
+ */
+const BUILD_REPORT_LOST_MS = 3 * 60 * 1000;
+async function recoverLostBuilds(nowMs = Date.now()) {
+  let n = 0;
+  for (const d of (await db().collection("buildJobs").where("status", "==", "queued").get()).docs) {
+    const job = d.data() || {};
+    if ((job.platform || "android") !== "android" || !job.tenantId) continue;
+    const file = path.join(TENANT_BUILDS_DIR, String(job.tenantId), `${d.id}.apk`);
+    try {
+      const st = await fs.promises.stat(file);
+      if (nowMs - st.mtimeMs < BUILD_REPORT_LOST_MS) continue;
+      const { versionCode } = apkVersionAt(file);
+      if (!(versionCode > 0)) continue;
+      await finishBuildJob(d, { status: "success", buildNumber: versionCode, downloadPath: `tenant-builds/${job.tenantId}/${d.id}.apk` });
+      console.log(`saas-gateway: сборка ${d.id} (${job.tenantId}, ${versionCode}) — отчёт не дошёл, файл принят`);
+      n++;
+    } catch (e) {
+      if (e.code !== "ENOENT") console.error(`saas-gateway: сборка ${d.id} без отчёта: ${e.message || e}`);
+    }
+  }
+  return n;
 }
 
 // ------------------------------------------- хранение сборок на диске
@@ -4403,7 +4471,7 @@ async function runAppRolloutTick() {
 }
 
 function scheduleAppRollout() {
-  setInterval(runAppRolloutTick, 60 * 1000);
+  setInterval(() => recoverLostBuilds().catch((e) => console.error("saas-gateway: сборки без отчёта:", e.message || e)).then(runAppRolloutTick), 60 * 1000);
 }
 
 // ----------------------------------------------------- downloadBuild
@@ -6311,20 +6379,11 @@ async function purgeDemoTenant(tenantId) {
   const firestore = db();
   const tenantRef = firestore.collection("tenants").doc(tenantId);
   const chainId = (await tenantRef.get()).data()?.chainId || null;
-  // Имена и телефоны, которые вводили в демо, — в справочнике в РФ:
-  // стираем их там, пока заведение ещё есть (по нему справочник проверяет
-  // запрос). У последней точки демо-сети — и общих гостей сети.
-  if (pii.enabled()) {
-    const points = chainId ? await firestore.collection("tenants").where("chainId", "==", chainId).limit(2).get() : null;
-    const lastPoint = !!chainId && points.docs.every((d) => d.id === tenantId);
-    await pii.call({ tenantId, kind: "pii_purge", ...(lastPoint ? { chain: true } : {}) }).catch((e) => {
-      console.error(`saas-gateway: справочник демо ${tenantId} не стёрт:`, e.message || e);
-    });
-  }
-  for (const name of TENANT_SUBCOLLECTIONS) {
-    await firestore.recursiveDelete(tenantRef.collection(name));
-  }
-  await courier.purgeRoot(`t_${tenantId}`).catch(() => {});
+  // Имена и телефоны, которые вводили в демо, — в справочнике в РФ, курьеры и
+  // подключения — отдельно. У последней точки демо-сети — и общее у сети.
+  const points = chainId ? await firestore.collection("tenants").where("chainId", "==", chainId).limit(2).get() : null;
+  await venueData.purge({ tenantId, chainId, lastPoint: !!chainId && points.docs.every((d) => d.id === tenantId) });
+  for (const col of await tenantRef.listCollections()) await firestore.recursiveDelete(col);
   await tenantRef.delete();
   await firestore.collection("subscriptions").doc(tenantId).delete().catch(() => {});
   await removeTenantUploads(tenantId);
@@ -6335,12 +6394,9 @@ async function purgeDemoTenant(tenantId) {
     const chain = (await chainRef.get()).data();
     const left = await firestore.collection("tenants").where("chainId", "==", chainId).limit(1).get();
     if (chain?.demo === true && left.empty) {
-      for (const name of CHAIN_SUBCOLLECTIONS) {
-        await firestore.recursiveDelete(chainRef.collection(name));
-      }
+      for (const col of await chainRef.listCollections()) await firestore.recursiveDelete(col);
       const members = await firestore.collection("chainMembers").where("chainId", "==", chainId).get();
       for (const d of members.docs) await d.ref.delete();
-      await courier.purgeRoot(`c_${chainId}`).catch(() => {});
       await chainRef.delete();
       await firestore.collection("subscriptions").doc(chainId).delete().catch(() => {});
     }
@@ -6564,29 +6620,12 @@ async function handleAdminDeleteTenant(req, res) {
   } else {
     const backup = await backupBeforeDelete(tenantId);
     const chainId = data.chainId || null;
-    // Имена и телефоны гостей — в справочнике в РФ: стереть, пока заведение есть.
-    if (pii.enabled()) {
-      const points = chainId ? await firestore.collection("tenants").where("chainId", "==", chainId).get() : null;
-      const lastPoint = !!chainId && points.docs.every((d) => d.id === tenantId || (d.data() || {}).status === "deleted");
-      await pii.call({ tenantId, kind: "pii_purge", ...(lastPoint ? { chain: true } : {}) }).catch((e) => {
-        console.error(`saas-gateway: справочник ${tenantId} не стёрт:`, e.message || e);
-      });
-    }
-    await purgeTenantData(tenantId, { skipSubscription: !!chainId, reason: "deleted_by_super_admin" });
-    await courier.purgeRoot(`t_${tenantId}`).catch(() => {});
-    if (chainId) {
-      const left = (await firestore.collection("tenants").where("chainId", "==", chainId).get()).docs
-        .filter((d) => (d.data() || {}).status !== "deleted");
-      if (!left.length) {
-        await purgeChainData(chainId);
-        await courier.purgeRoot(`c_${chainId}`).catch(() => {});
-      }
-    }
-    legalPapers.destruction([{
-      subject: `Персональные данные гостей, сотрудников и курьеров заведения «${String(data.name || tenantId).trim()}»`,
-      categories: [...GUEST_PD_CATEGORIES, "имена и телефоны сотрудников", "данные курьеров заведения"],
-      processor: `Заведение «${String(data.name || tenantId).trim()}» (Заказчик Платформы)`,
-    }], { reason: "Удаление заведения с Платформы по решению Исполнителя" });
+    const others = chainId ? (await firestore.collection("tenants").where("chainId", "==", chainId).get()).docs
+      .filter((d) => d.id !== tenantId && (d.data() || {}).status !== "deleted") : [];
+    const lastPoint = !!chainId && !others.length;
+    await purgeTenantData(tenantId, { skipSubscription: !!chainId, reason: "deleted_by_super_admin", lastPoint });
+    if (lastPoint) await purgeChainData(chainId);
+    legalPapers.destruction([destroyedVenue(String(data.name || tenantId).trim())], { reason: "Удаление заведения с Платформы по решению Исполнителя" });
     await writeAuditLog({ tenantId, actorId: decoded.uid, action: "tenantDeletedBySuperAdmin", metadata: { backup: backup.file, docs: backup.docs } });
     await writeSecurityEvent(req, decoded, "tenantDeletedBySuperAdmin", { tenantId, metadata: label });
     return sendJson(res, 200, { ok: true, backup: backup.file, docs: backup.docs });
@@ -9168,24 +9207,6 @@ function resolveAiVendor(settings, secrets, slot) {
   };
 }
 
-/** Адрес из IPv4/IPv6, который нельзя отдавать в руки владельца заведения:
- *  loopback, частные сети, link-local (метаданные облака), CGNAT,
- *  multicast и служебные диапазоны. */
-function isPrivateAddress(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-      (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
-  }
-  const v6 = ip.toLowerCase();
-  if (v6 === "::" || v6 === "::1") return true;
-  const mapped = v6.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateAddress(mapped[1]);
-  return /^(fc|fd|fe8|fe9|fea|feb|ff)/.test(v6);
-}
-
 /** Адрес провайдера ИИ задаёт владелец заведения — сервер не должен по его
  *  команде ходить во внутреннюю сеть (127.0.0.1, соседние сервисы,
  *  метаданные облака) и отдавать ответ обратно (SSRF). Только https и
@@ -9208,7 +9229,7 @@ async function assertPublicAiUrl(raw) {
   } catch (_) {
     throw new HttpError(502, "Адрес провайдера ИИ не найден — проверьте его в настройках ИИ");
   }
-  if (!addresses.length || addresses.some(isPrivateAddress)) {
+  if (!addresses.length || addresses.some(privateIp)) {
     throw new HttpError(400, "Адрес провайдера ИИ должен быть внешним сервисом, а не внутренним адресом");
   }
 }
@@ -10600,6 +10621,23 @@ const courier = createCourier({
   guestPay,
 });
 courier.setHooks({ event: telegram.deliveryEvent, moved: telegram.courierMoved });
+// Перевод заведения в сеть и обратно, удаление данных: всё, что лежит не под
+// документом заведения (справочник в РФ, курьеры, боты, ключи), — venue-data.js.
+const venueData = createVenueData({
+  db, admin, pii, courier,
+  bots: { forget: (t, opts) => Promise.all([tgBot.forgetVenue(t, opts), maxBot.forgetVenue(t, opts)]) },
+  migrate: async ({ tenantId, chainId, to, onlyMissing = false }) => {
+    const firestore = db();
+    const t = firestore.collection("tenants").doc(tenantId);
+    const c = firestore.collection("chains").doc(chainId);
+    for (const name of CHAIN_SUBCOLLECTIONS) {
+      // Брендинг сети задан при переводе — копия заведения его не меняет.
+      if (to === "chain" && name === "branding") continue;
+      const [from, dest] = to === "chain" ? [t, c] : [c, t];
+      await migrateCollectionDocs(firestore, from.collection(name), dest.collection(name), { onlyMissing });
+    }
+  },
+});
 telegram.setCourierApi(courier);
 // Версия APK курьера на сервере — для «Проверить обновления» в приложении.
 const courierApkInfo = createApkInfo(path.join(TENANT_BUILDS_DIR, PUBLIC_DEMO_DIR, "courier.apk"));
@@ -12866,6 +12904,7 @@ scheduleMenuPopularity();
 scheduleDailyJob("authSweep", 24 * 3600 * 1000, sweepAuth, 45 * 60 * 1000);
 scheduleDailyJob("deliveryPiiRetention", 24 * 3600 * 1000, runDeliveryPiiRetention, 40 * 60 * 1000);
 // Каждый час: у кого из заведений сейчас день — тем «Вернуть гостя».
+scheduleDailyJob("venueData", 60 * 60 * 1000, () => venueData.runAll(), 4 * 60 * 1000);
 scheduleDailyJob("guestWinback", 60 * 60 * 1000, () => guestMarketing.runAll(), 12 * 60 * 1000);
 // Каждый час: подорожавшие блюда и вечерняя заявка на закупку (по настройке).
 scheduleDailyJob("foodcostWatch", 60 * 60 * 1000, () => foodcost.runAll(), 17 * 60 * 1000);
@@ -12986,4 +13025,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter });
+Object.assign(module.exports, { encryptBuildInvite, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, venueData, runEnforceGracePeriod, recoverLostBuilds });

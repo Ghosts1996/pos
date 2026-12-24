@@ -81,6 +81,17 @@ const T = (t) => store.collection("tenants").doc(t);
   assert.equal((await call("kassa", { tenantId: "a", action: "menuSync", chainId: "ch1", from: "a", to: ["b"] })).code, 403);
   assert.equal((await call("kassa", { tenantId: "a", action: "transfer", from: "b", to: "a", lines: [{ itemId: "m2", qty: 1 }] })).code, 403);
   assert.equal((await call("kassa", { tenantId: "a", chainId: "ch2", action: "points" })).code, 403, "чужая сеть в запросе");
+  // Ответ не дошёл, нажали ещё раз (и дважды разом) — переместили один раз.
+  const qtyOf = async (t, id) => (await T(t).collection("inventoryItems").doc(id).get()).data().quantity;
+  const wasA = await qtyOf("a", "milk");
+  const send = (opId) => call("owner", { chainId: "ch1", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: 0.5 }], opId });
+  const same = [...await Promise.all([send("op00000001"), send("op00000001")]), await send("op00000001")];
+  assert.deepEqual(same.map((x) => x.code), [200, 200, 200]);
+  assert.equal(same.filter((x) => x.body.again).length, 2);
+  assert.equal(await qtyOf("a", "milk"), wasA - 0.5);
+  await send("op00000002");
+  assert.equal(await qtyOf("a", "milk"), wasA - 1, "другое перемещение — другое");
+  await T("a").collection("inventoryItems").doc("milk").update({ quantity: wasA });
   const kt = await call("kassa", { tenantId: "a", action: "transfer", from: "a", to: "b", lines: [{ itemId: "milk", qty: 1 }] });
   assert.equal(kt.code, 200, JSON.stringify(kt.body));
   assert.equal((await T("a").collection("inventoryItems").doc("milk").get()).data().quantity, 14);

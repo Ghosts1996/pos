@@ -150,7 +150,7 @@ function createDeliveryServices({
         signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
       });
     } catch (e) {
-      throw new HttpError(502, "Служба доставки не отвечает — попробуйте через минуту");
+      throw Object.assign(new HttpError(502, "Служба доставки не отвечает — попробуйте через минуту"), { noAnswer: true });
     }
     let json = {};
     try { json = await res.json(); } catch (_) { json = {}; }
@@ -257,7 +257,7 @@ function createDeliveryServices({
   async function createClaim(provider, creds, o) {
     if (provider === "yandex") {
       const a = splitAddress(o.contact.address);
-      const j = await Y.call(creds.token, `claims/create?request_id=${crypto.randomUUID()}`, {
+      const claim = {
         items: [{
           extra_id: o.no, pickup_point: 1, dropoff_point: 2, title: `Заказ №${o.no}`,
           cost_value: o.total.toFixed(2), cost_currency: "RUB", quantity: 1,
@@ -284,11 +284,24 @@ function createDeliveryServices({
         emergency_contact: { name: o.venue.name, phone: `+${o.venue.phone}` },
         comment: `Еда, заказ №${o.no}. Хрупкое, не переворачивать.`,
         skip_door_to_door: false,
-      });
+      };
+      // Номер запроса — из самого заказа: ответ не дошёл и нажали ещё раз —
+      // Яндекс вернёт ту же заявку, а не создаст вторую. Прежний вызов
+      // закончился (курьер отменён) или сменился адрес — номер другой.
+      const h = crypto.createHash("sha256").update(JSON.stringify([o.ref.path, (o.s.ext && o.s.ext.id) || "", claim])).digest("hex");
+      const requestId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+      const j = await Y.call(creds.token, `claims/create?request_id=${requestId}`, claim);
       if (!j.id) throw new HttpError(502, "Яндекс Доставка не создала заявку");
       return { id: String(j.id), version: Number(j.version) || 1, status: String(j.status || "new") };
     }
-    const j = await D.call(creds.token, "create-order", dvBody(o));
+    let j;
+    try {
+      j = await D.call(creds.token, "create-order", dvBody(o));
+    } catch (e) {
+      // Заказ у Достависты создаётся сразу и платный: не ответила — он мог уйти.
+      if (e.noAnswer) throw new HttpError(502, `Достависта не ответила. Заказ №${o.no} мог создаться — посмотрите в её кабинете, прежде чем вызывать ещё раз`);
+      throw e;
+    }
     const order = j.order || {};
     if (!order.order_id) throw new HttpError(502, "Достависта не создала заказ");
     const track = (order.points || []).map((p) => p.tracking_url).filter(Boolean).pop() || "";

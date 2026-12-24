@@ -83,7 +83,7 @@ function createStaffSchedule({ db, telegram }) {
       const hh = `${String(Math.floor(sm / 60)).padStart(2, "0")}:${String(sm % 60).padStart(2, "0")}`;
       await telegram.ownerAlert(tid, `⏰ ${t.name || "Заведение"}: сотрудник по графику со смены с ${hh} не отметил её начало на кассе. Кто именно — кабинет → «Команда» → «График смен».`);
     }
-    await stateRef.set({ alerted }, { merge: true });
+    await stateRef.set({ alerted });
     return list.length;
   }
 

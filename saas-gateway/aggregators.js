@@ -84,27 +84,54 @@ function yandexComposition(cats, items) {
   };
 }
 
-/** Строки заказа агрегатора → [{ menuItemId, qty, mods: [названия] }]. */
-function linesOf(items, menuMap) {
+const list = (v) => (Array.isArray(v) ? v : []);
+
+/**
+ * Строки заказа агрегатора → [{ menuItemId, qty, mods: [названия] }].
+ * lost — что не узнали (позиция или добавка), doubt — добавка с другим именем:
+ * кассир увидит это в заказе, а не узнает от гостя, которому не довезли соус.
+ */
+function linesOf(items, menuMap, lost = [], doubt = []) {
   const out = [];
-  for (const it of Array.isArray(items) ? items : []) {
+  for (const it of list(items)) {
     if (!it || typeof it !== "object") continue;
     const id = String(it.id ?? it.itemId ?? it.external_id ?? it.externalId ?? it.sku ?? it.product_id ?? "").trim();
     const qty = Math.floor(Number(it.quantity ?? it.qty ?? it.amount ?? 1));
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !(qty >= 1)) continue;
+    const title = String(it.name || id || "позиция").slice(0, 60);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !(qty >= 1)) {
+      lost.push(`${title}${qty > 1 ? ` ×${qty}` : ""}`);
+      continue;
+    }
     const m = menuMap[id] || {};
+    const groups = list(m.modifierGroups);
+    const names = new Set(groups.flatMap((g) => list(g && g.options).map((o) => String(o.name || ""))));
     const mods = [];
-    for (const md of [...(it.modifications || []), ...(it.modifiers || []), ...(it.options || [])]) {
-      const mid = String((md && (md.id ?? md.external_id)) || "");
-      const [, gi, oi] = mid.split("~");
-      const g = (m.modifierGroups || [])[Number(gi)];
-      const o = g && (g.options || [])[Number(oi)];
-      const name = o ? o.name : md && md.name;
-      if (name) mods.push(String(name));
+    for (const md of [...list(it.modifications), ...list(it.modifiers), ...list(it.options)]) {
+      const [, gi, oi] = String((md && (md.id ?? md.external_id)) || "").split("~");
+      const o = list((groups[Number(gi)] || {}).options)[Number(oi)];
+      // Номер добавки — её место в списке: после правки меню на нём может
+      // стоять другая. Название из заказа надёжнее; не сошлось — по номеру,
+      // но кассир проверит.
+      const said = String((md && md.name) || "").trim();
+      if (said && names.has(said)) mods.push(said);
+      else if (o) {
+        mods.push(String(o.name));
+        if (said) doubt.push(`${title}: в заказе «${said.slice(0, 60)}», в чеке «${o.name}»`);
+      } else if (said) lost.push(`${title}: ${said.slice(0, 60)}`);
     }
     out.push({ menuItemId: id, qty, mods, name: String(it.name || "") });
   }
   return out;
+}
+
+/** Тело запроса агрегатора: не объект — как пустое (ответим понятной ошибкой). */
+function parse(raw) {
+  try {
+    const b = JSON.parse(raw || "{}");
+    return b && typeof b === "object" && !Array.isArray(b) ? b : {};
+  } catch (_) {
+    return {};
+  }
 }
 
 function createAggregators(deps) {
@@ -204,7 +231,9 @@ function createAggregators(deps) {
     const seen = await extRef.get();
     if (seen.exists) return { orderId: seen.data().sessionId, dup: true };
     const { catMap, menuMap } = await menuOf(tid);
-    const lines = linesOf(items, menuMap);
+    const lost = [];
+    const doubt = [];
+    const lines = linesOf(items, menuMap, lost, doubt);
     if (!lines.length) throw new HttpError(400, "В заказе нет позиций из меню заведения");
     if (lines.length > MAX_LINES) throw new HttpError(400, "Слишком много позиций");
     let priced;
@@ -214,13 +243,21 @@ function createAggregators(deps) {
     const sellItems = priced.items.filter((i) => (catMap[(menuMap[i.menuItemId] || {}).categoryId] || {}).kind !== "hookah");
     if (!sellItems.length) throw new HttpError(409, "Этих позиций нет в продаже через агрегатор");
     const ourTotal = round2(sellItems.reduce((a, i) => a + i.price * i.qty, 0));
+    // Не вошло: не нашли в меню или нельзя продавать на вынос.
+    const inOrder = new Set(sellItems.map((i) => i.menuItemId));
+    for (const l of lines) if (!inOrder.has(l.menuItemId)) lost.push(`${String((menuMap[l.menuItemId] || {}).name || l.name || "позиция").slice(0, 60)} ×${l.qty}`);
     const name = NAMES[source];
     const label = `${name} · ${ext.slice(-8)}`;
     const sessionRef = tf.collection("sessions").doc();
     const tableRef = tf.collection("tables").doc(TAKEAWAY_TABLE);
     const counterRef = tf.collection("settings").doc("orderCounter");
     const nowTs = Timestamp.fromMillis(now());
-    const note = scrubText(String(comment || "")).replace(/\s+/g, " ").trim().slice(0, 300);
+    const said = scrubText(String(comment || "")).replace(/\s+/g, " ").trim().slice(0, 300);
+    const brief = (l) => [...new Set(l)].join("; ").slice(0, 300);
+    const note = [
+      lost.length ? `⚠️ Нет в этом чеке, свяжитесь с ${name === "Купер" ? "Купером" : "Яндекс Едой"}: ${brief(lost)}` : "",
+      doubt.length ? `⚠️ Проверьте добавки — ${brief(doubt)}` : "", said,
+    ].filter(Boolean).join(" · ");
     let orderNo = 0;
     await db().runTransaction(async (tx) => {
       const dup = await tx.get(extRef);
@@ -260,15 +297,35 @@ function createAggregators(deps) {
     return s.exists && ["yandex_eda", "kuper"].includes(s.data().source) ? s : null;
   }
 
+  const signal = (v, s, comment) => tenant(v.tid).collection("waiterCalls").add({
+    tableId: TAKEAWAY_TABLE, tableName: s.data().tableName || "", sessionId: s.id, clientUid: "", guestName: "", type: "order",
+    comment: scrubText(comment).slice(0, 400), status: "new", createdAt: Timestamp.fromMillis(now()),
+  });
+
   async function cancel(v, s, by, reason) {
     const d = s.data();
-    if (d.deliveryStatus === "cancelled") return;
-    await s.ref.update({ deliveryStatus: "cancelled", cancelledBy: by, cancelReason: scrubText(String(reason || "")).slice(0, 200) });
-    await tenant(v.tid).collection("waiterCalls").add({
-      tableId: TAKEAWAY_TABLE, tableName: d.tableName || "", sessionId: s.id, clientUid: "", guestName: "", type: "order",
-      comment: `${NAMES[d.source]} отменила заказ №${d.orderNo || ""}${reason ? `: ${String(reason).slice(0, 120)}` : ""} — не готовьте его`,
-      status: "new", createdAt: Timestamp.fromMillis(now()),
+    if (d.deliveryStatus === "cancelled" || d.aggregatorCancelledAt) return;
+    const why = reason ? `: ${String(reason).slice(0, 120)}` : "";
+    // Чек уже закрыт — деньги проведены: его не меняем, возврат оформит кассир.
+    const closed = d.status !== "active";
+    await s.ref.update({
+      aggregatorCancelledAt: Timestamp.fromMillis(now()), cancelReason: scrubText(String(reason || "")).slice(0, 200),
+      ...(closed ? {} : { deliveryStatus: "cancelled", cancelledBy: by }),
     });
+    await signal(v, s, `${NAMES[d.source]} отменила заказ №${d.orderNo || ""}${why} — ${closed ? "чек уже закрыт, оформите возврат" : "не готовьте его"}`);
+  }
+
+  /** Агрегатор изменил состав: чек сами не трогаем (блюда уже могут готовить) —
+   *  кассир видит новый состав и правит. */
+  async function changed(v, s, items) {
+    const { menuMap } = await menuOf(v.tid);
+    const lost = [];
+    const lines = linesOf(items, menuMap, lost);
+    const text = [...lines.map((l) => `${(menuMap[l.menuItemId] || {}).name || l.name || "позиция"} ×${l.qty}${l.mods.length ? ` (${l.mods.join(", ")})` : ""}`), ...lost].join("; ");
+    const mark = crypto.createHash("sha1").update(text).digest("hex").slice(0, 16);
+    if (!text || s.data().aggregatorItems === mark) return; // то же самое ещё раз
+    await s.ref.update({ aggregatorItems: mark });
+    await signal(v, s, `${NAMES[s.data().source]} изменила заказ №${s.data().orderNo || ""}. Теперь: ${text}. Сверьте с чеком`);
   }
 
   // ------------------------------------------------ Яндекс Еда
@@ -302,7 +359,7 @@ function createAggregators(deps) {
       return json(200, { items: sellable.filter((m) => m.available === false).map((m) => ({ itemId: m.id, stock: 0 })), modifiers: [] });
     }
     if (parts[0] === "order" && parts.length === 1 && req.method === "POST") {
-      const body = JSON.parse((await readBody(req, 262144)) || "{}");
+      const body = parse(await readBody(req, 262144));
       const pay = body.paymentInfo || {};
       const di = body.deliveryInfo || {};
       try {
@@ -327,11 +384,15 @@ function createAggregators(deps) {
           items: [], status: YANDEX_STATUS[d.deliveryStatus] || "NEW" });
       }
       if (!parts[2] && req.method === "DELETE") {
-        const body = JSON.parse((await readBody(req, 65536)) || "{}");
+        const body = parse(await readBody(req, 65536));
         await cancel(v, s, "yandex", body.comment || body.reason || "");
         return json(200, { result: "OK" });
       }
-      if (!parts[2] && req.method === "PUT") return json(200, { result: "OK" }); // правку состава кассир сверит сам
+      if (!parts[2] && req.method === "PUT") {
+        const body = parse(await readBody(req, 262144));
+        if (Array.isArray(body.items)) await changed(v, s, body.items);
+        return json(200, { result: "OK" });
+      }
     }
     return json(404, [{ code: 404, description: "not found" }]);
   }
@@ -357,8 +418,8 @@ function createAggregators(deps) {
       return json(200, { id: parts[1], status: s.data().deliveryStatus || "new" });
     }
     if (req.method === "POST") {
-      const b = JSON.parse((await readBody(req, 262144)) || "{}");
-      const o = b.order || b.data || b.payload || b;
+      const b = parse(await readBody(req, 262144));
+      const o = [b.order, b.data, b.payload].find((x) => x && typeof x === "object") || b;
       const event = String(b.event || b.event_type || b.type || o.status || "").toLowerCase();
       const ext = o.id ?? o.order_id ?? o.orderId ?? o.number ?? o.uuid;
       if (/cancel/.test(event)) {
