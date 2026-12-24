@@ -40,8 +40,11 @@ export function menuAbc(sessions, menuItems = []) {
   // служебные — не в счёт).
   const soldIds = new Set(items.map((i) => i.menuItemId).filter(Boolean));
   const soldNames = new Set(items.map((i) => i.name.toLowerCase()));
+  // Блюдо из комбо продаётся внутри комбо — отдельной строкой его в чеке нет.
+  const inCombo = new Set((menuItems || []).flatMap((m) => (Array.isArray(m?.modifierGroups) ? m.modifierGroups : [])
+    .flatMap((g) => (Array.isArray(g?.options) ? g.options : []).map((o) => o?.menuItemId).filter(Boolean))));
   const unsold = (menuItems || [])
-    .filter((m) => m && m.id && m.available !== false && !String(m.id).startsWith('zalpos_'))
+    .filter((m) => m && m.id && !inCombo.has(m.id) && m.available !== false && !String(m.id).startsWith('zalpos_'))
     .filter((m) => !soldIds.has(m.id) && !soldNames.has(String(m.name || '').trim().toLowerCase()))
     .map((m) => ({ id: m.id, name: String(m.name || '').trim() || 'Без названия' }))
     .sort((a, b) => a.name.localeCompare(b.name, 'ru'));

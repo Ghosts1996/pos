@@ -5,6 +5,7 @@ import '../models/shift_model.dart';
 import '../models/session_model.dart';
 import 'shift_open_dialog.dart';
 import '../screens/login_screen.dart';
+import '../screens/employee/journals_screen.dart';
 import '../screens/employee/floor_plan_screen.dart';
 import '../screens/employee/x_report_screen.dart';
 import '../screens/employee/cash_screen.dart';
@@ -597,6 +598,14 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         tint: stockTint,
         onTap: () => _goIf(StaffPerms.stock, InventoryCountEntryScreen(employee: widget.employee)),
       ),
+      if (kSaasMode && profile.showJournals)
+        _item(
+          icon: Icons.checklist_rounded,
+          title: 'Журналы и чек-листы',
+          subtitle: 'Осмотр смены, холодильники, открытие и закрытие',
+          tint: stockTint,
+          onTap: () => _go(JournalsScreen(employee: widget.employee)),
+        ),
       // Кальянная: табак на полке и подбор миксов (без ИИ). Выключается в
       // «Профиле заведения».
       if (kSaasMode &&

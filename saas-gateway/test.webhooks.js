@@ -248,7 +248,8 @@ test("отзывы: сводка, ссылки на карты, событие r
   assert.equal(rv.cleanMapLink(""), "");
   const low = rv.lowReviewAlert({ rating: 2, table: "5", waiter: "Анна", text: "Холодный суп" }, { venue: "Кафе" });
   assert.match(low, /Низкая оценка 2 из 5/);
-  assert.match(low, /Стол «5», обслуживал Анна/);
+  assert.match(low, /Стол «5»/);
+  assert.doesNotMatch(low, /Анна/, "имя официанта в мессенджер не уходит");
   assert.equal(rv.lowReviewAlert({ rating: 4 }), null);
 
   const hookId = (await call("/webhooks", me.idToken, { tenantId: "w1", action: "list" })).json.hooks[0].id;

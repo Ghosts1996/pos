@@ -107,10 +107,11 @@ class InvoicePhotoService {
       'manual' => ' (вручную)',
       'scan' => ' (сканером)',
       'egais' => ' ЕГАИС',
+      'order' => ' по заказу',
       _ => ' (по фото)',
     };
     final from = doc.supplier.isEmpty ? '' : ', ${doc.supplier}';
-    if (doc.number.isEmpty && doc.date.isEmpty && const {'scan', 'manual'}.contains(doc.via)) return 'Приход$how$from';
+    if (doc.number.isEmpty && doc.date.isEmpty && const {'scan', 'manual', 'order'}.contains(doc.via)) return 'Приход$how$from';
     return 'Накладная$how № ${doc.number.isEmpty ? '—' : doc.number} от ${doc.date.isEmpty ? '—' : doc.date}$from';
   }
 

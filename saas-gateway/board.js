@@ -47,6 +47,13 @@ function orderLabel(id, orderNo) {
  */
 function boardState(s, t = Date.now()) {
   if (!s || s.status === "cancelled" || s.deliveryStatus === "cancelled" || s.training === true) return null;
+  // Кухня без экрана: «Готов» и «Выдан» нажимают на карточке заказа, строки
+  // чека об этом не знают — раньше такой заказ «готовился» на табло 4 часа.
+  if (s.deliveryStatus === "done") return null;
+  if (s.deliveryStatus === "ready") {
+    const at = toMs(s.deliveryStatusAt);
+    return at && t - at > READY_KEEP_MS ? null : "ready";
+  }
   const items = (Array.isArray(s.orderItems) ? s.orderItems : []).filter((i) => n(i.sent) > 0 && i.hold !== true);
   if (!items.length) return null;
   if (items.some((i) => n(i.ready) < n(i.sent))) return "cooking";

@@ -64,8 +64,9 @@ const t = store.collection("tenants").doc(TID);
     steak: { name: "Стейк", price: 300, components: [{ inventoryItemId: "beef", weight: 300, weightUnit: "g" }] }, // 270 ₽ → 90% — проверить техкарту
     bread: { name: "Хлеб", price: 100, components: [{ inventoryItemId: "flour", weight: 100, weightUnit: "g" }] }, // 6 ₽ → 6%
     soup: { name: "Суп дня", price: 250, components: [{ inventoryItemId: "salt", weight: 5, weightUnit: "g" }] }, // нет цены соли
-    tea: { name: "Чай", price: 150 },
+    tea: { name: "Чай", price: 150, modifierGroups: [{ name: "Первое", options: [{ name: "Борщ", menuItemId: "inside" }] }] },
     old: { name: "Морс клюквенный", price: 120 },
+    inside: { name: "Борщ из комбо", price: 300 },
     gone: { name: "Сезонный салат", price: 390, available: false },
   };
   for (const [id, m] of Object.entries(menu)) await t.collection("menuItems").doc(id).set(m);
@@ -74,7 +75,7 @@ const t = store.collection("tenants").doc(TID);
     await t.collection("sessions").doc(`s${i}`).set({ status: "closed", closedAt: ts(clock - (i % 7 + 1) * DAY),
       orderItems: ["pasta", "steak", "bread", "soup", "tea"].map((id) => ({ menuItemId: id, qty: 1, price: menu[id].price })) });
   }
-  await t.collection("sessions").doc("old1").set({ status: "closed", closedAt: ts(clock - 45 * DAY), orderItems: [{ menuItemId: "old", qty: 2, price: 120 }] });
+  await t.collection("sessions").doc("old1").set({ status: "closed", closedAt: ts(clock - 45 * DAY), orderItems: [{ menuItemId: "old", qty: 2, price: 120 }, { menuItemId: "inside", qty: 1, price: 300 }] });
   // Мука уходит быстро — закупка.
   for (let i = 0; i < 10; i++) await t.collection("inventoryMovements").doc(`mv${i}`).set({ itemId: "flour", type: "writeoff", delta: -300, reason: "Продажа", createdAt: ts(clock - i * DAY) });
   // Подозрительное — закрытие без оплаты.

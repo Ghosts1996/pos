@@ -48,9 +48,9 @@ function reviewOut(id, r, session) {
 function lowReviewAlert(review, { venue = "Заведение", label = "" } = {}) {
   if (!review || review.rating > LOW) return null;
   const head = `⭐ Низкая оценка ${review.rating} из 5 — ${label || venue}`;
-  const where = [review.table ? `стол «${review.table}»` : "", review.waiter ? `обслуживал ${review.waiter}` : ""].filter(Boolean).join(", ");
-  return [head, where ? where[0].toUpperCase() + where.slice(1) : "", review.text ? `«${review.text.slice(0, 600)}»` : "Без комментария.",
-    "Гость, возможно, ещё в зале — подойдите к нему. Все отзывы — в кабинете: «Гости» → «Отзывы»."].filter(Boolean).join("\n");
+  // Без имени официанта: сообщение уходит в мессенджер. Кто обслуживал — в кабинете.
+  return [head, review.table ? `Стол «${review.table}»` : "", review.text ? `«${review.text.slice(0, 600)}»` : "Без комментария.",
+    "Гость, возможно, ещё в зале — подойдите к нему. Кто обслуживал и все отзывы — в кабинете: «Гости» → «Отзывы»."].filter(Boolean).join("\n");
 }
 
 function createReviews(deps) {

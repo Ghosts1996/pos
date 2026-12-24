@@ -22,6 +22,7 @@ import { savingsEstimate } from './savings.js';
 import { buildAccountingSheets, buildStockReportSheets, buildXlsx, unfiscalized } from './accounting-export.js';
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
+import { bindJournals } from './journals.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
 
@@ -7028,8 +7029,10 @@ function applyLegalMode(status) {
     const ed15 = new Date('2026-12-14T00:00:00+03:00');
     // № 16 (19 декабря 2026 г.) — оферта п. 7.11: «Налоги и календарь», банковская выписка, КУДиР, строки деклараций.
     const ed16 = new Date('2026-12-19T00:00:00+03:00');
-    const num = Date.now() >= ed16.getTime() ? 16 : Date.now() >= ed15.getTime() ? 15 : Date.now() >= ed14.getTime() ? 14 : Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
-    const top = num >= 16 ? ed16 : num >= 15 ? ed15 : num >= 14 ? ed14 : num >= 12 ? ed12 : base;
+    // № 17 (24 декабря 2026 г.) — работники заведений: отметка о допуске к работе в гигиеническом журнале (политика, раздел 2).
+    const ed17 = new Date('2026-12-24T00:00:00+03:00');
+    const num = Date.now() >= ed17.getTime() ? 17 : Date.now() >= ed16.getTime() ? 16 : Date.now() >= ed15.getTime() ? 15 : Date.now() >= ed14.getTime() ? 14 : Date.now() >= ed13.getTime() ? 13 : Date.now() >= ed12.getTime() ? 12 : base === ed7 ? 10 : 11;
+    const top = num >= 17 ? ed17 : num >= 16 ? ed16 : num >= 15 ? ed15 : num >= 14 ? ed14 : num >= 12 ? ed12 : base;
     const from = since > top ? since : top;
     LEGAL_EDITION = `Редакция № ${num} от ${from.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow' })}`;
   }
@@ -7228,7 +7231,7 @@ function screenLegalPrivacy() {
       ])}
       ${legalSection('2. Субъекты и состав данных', [
         '<b>Пользователи личного кабинета</b> (владельцы и представители заведений): email, имя, роль, сведения об оплатах, журнал действий в кабинете; при оплате по счёту — ФИО индивидуального предпринимателя или наименование организации, ИНН и КПП плательщика.',
-        '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен и график, сведения для расчёта зарплаты; журнал действий в кассе (отмены, скидки, возвраты, открытие денежного ящика и т. п. — кто и когда) и оценка риска таких действий; если заведение подключило систему контроля доступа — время проходов и отпечаток кода пропуска с четырьмя последними знаками (без фото и биометрии).',
+        '<b>Работники заведений</b>: имя, должность, PIN-код входа в кассу (в защищённом виде), время смен и график, сведения для расчёта зарплаты; если заведение ведёт электронный гигиенический журнал — отметка о допуске к работе по итогам ежедневного осмотра (допущен или отстранён, без диагноза и причины); журнал действий в кассе (отмены, скидки, возвраты, открытие денежного ящика и т. п. — кто и когда) и оценка риска таких действий; если заведение подключило систему контроля доступа — время проходов и отпечаток кода пропуска с четырьмя последними знаками (без фото и биометрии).',
         '<b>Курьеры заведений</b> (по поручению заведения, которое их подключило; самостоятельной регистрации курьеров нет): имя, адрес электронной почты, номер телефона, вид транспорта — их вносит заведение; местоположение телефона — только пока курьер на смене в приложении курьера; поездки (время, километры, результат), принятые у Гостей суммы и способ оплаты; модель устройства и IP-адрес при входе; сведения о согласии (дата и время, IP-адрес, адрес почты, редакция условий). Курьер входит по адресу почты и одноразовому коду и при входе подписывает согласие простой электронной подписью (ст. 5 Федерального закона № 63-ФЗ, ч. 4 ст. 9 Федерального закона № 152-ФЗ); условия для курьеров — в приложении курьера. Последняя точка курьера стирается в конце смены, в заказе — после вручения; в истории поездок остаются только километры, без координат. Оператор данных курьера — заведение, которое его подключило; платформа обрабатывает их только по его поручению. Курьер может сам удалить свои данные и отозвать согласие кнопкой «Удалить мои данные и отозвать согласие» в профиле приложения курьера; то же может сделать заведение — имя, почта, телефон, устройство и запись о согласии стираются, в истории поездок остаётся только номер курьера.',
         '<b>Менеджеры партнёрской программы</b>: email, имя, налоговый статус, реквизиты для выплат (номер телефона для СБП, банк, ФИО, ИНН), ссылки на чеки из приложения «Мой налог», сведения о начислениях и выплатах, идентификатор аккаунта в мессенджере (если менеджер подключил чат-бота).',
         '<b>Дилеры</b> (индивидуальные предприниматели и представители организаций, продающие доступ к Платформе по дилерскому договору): email, название или ФИО предпринимателя, ИНН, ОГРН/ОГРНИП, КПП, адрес, банковские реквизиты, ФИО и должность подписанта, телефон и почта для документов, сведения о балансе, счетах, продлениях, возвратах аванса и чеках, сведения о заключении договора в кабинете (дата и время, IP-адрес, браузер — доказательство простой электронной подписи), идентификатор аккаунта в мессенджере (если дилер подключил чат-бота). Цель — заключение и исполнение дилерского договора, выставление счетов, актов и чеков (п. 5 ч. 1 ст. 6 152-ФЗ). Дилер видит у своих заведений только название, тариф и сроки подписки — без данных владельцев, Гостей и работников. Телефон и почту для связи, которые дилер сам указал в кабинете как «Контакты для ваших клиентов», видят владельцы его заведений; дилер может убрать их в любой момент. Имена сотрудников дилера, которых он добавил в кабинет для отдельных ссылок и отчёта, Оператор хранит по поручению дилера (ч. 3 ст. 6 152-ФЗ); дилер — оператор этих данных.',
@@ -9733,6 +9736,9 @@ function watchDashboardData(tenantId) {
       <h2>График смен</h2>
       <div class="card sched-card" id="f-sched"><div class="small muted">Загрузка графика…</div></div>
 
+      <h2>Журналы для проверки</h2>
+      <div class="card" id="f-journals"><div class="small muted">Загрузка журналов…</div></div>
+
       <h2>Сотрудники кассы (вход по PIN)</h2>
       <div class="card">
         <p class="small muted">Отдельно от доступа к ЭТОЙ веб-панели выше:
@@ -10805,6 +10811,9 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'settings') bindBookingPrepayCard(tenantId);
     if (activeTab === 'branding') bindShowcaseCard(tenantId);
     if (activeTab === 'team') bindStaffSchedule(tenantId, employees || [], canManage, (e) => empName(e) || (rfMode() ? '…' : ''));
+    if (activeTab === 'team') bindJournalsCard(tenantId, tenant?.name || '', generalSettings?.timezone || 'Europe/Moscow',
+      (id) => { const e = (employees || []).find((x) => x.id === id); return e ? empName(e) : ''; },
+      (id) => { const e = (employees || []).find((x) => x.id === id); return e ? (POSITION_LABELS[e.position] || '').replace(/\s*\(.*/, '') || (e.role === 'admin' ? 'Администратор' : '') : ''; });
     if (activeTab === 'team') bindStaffTraining();
     if (activeTab === 'team' && $('f-af-box')) bindAntifraudBox(tenantId, draw);
     if (activeTab === 'team' && $('f-vf-box')) bindVisionFeed(tenantId, draw);
@@ -14030,13 +14039,14 @@ function financeBoxHtml(tenantId) {
         ${line(`Себестоимость продаж`, p.cogs, { minus: true, hint: `по партиям склада${p.foodcost != null ? ` · фудкост ${String(p.foodcost).replace('.', ',')}%` : ''}` })}
         ${line('<b>Валовая прибыль</b>', p.gross, { cls: 'fin-sub' })}
         ${line('Потери склада', p.losses, { minus: true, hint: 'порча, бой, питание персонала' })}
+        ${p.comp ? line('Угощения', p.comp, { minus: true, hint: 'счета «за счёт заведения» — денег за них не пришло' }) : ''}
         ${line('Зарплата', p.salary, { minus: true, hint: 'выплаты и авансы в кассе' })}
         ${line(`Комиссия банка`, p.acquiring, { minus: true, hint: `${String(p.acquiringPct).replace('.', ',')}% от оплат картой и онлайн` })}
         ${cats.map(([k, v]) => line(esc(k), v, { minus: true })).join('')}
         ${line('<b>Прибыль</b>', p.profit, { cls: 'fin-total' })}
       </tbody></table></div>
       ${d.noPrices ? `<p class="small muted">У ${fmtInt(d.noPrices)} позиций склада в приходах не было цены — себестоимость по цене закупки позиции.</p>` : ''}
-      ${p.comp || p.debt ? `<p class="small muted">${p.comp ? `За счёт заведения: ${rub(p.comp)}. ` : ''}${p.debt ? `Отдано в долг: ${rub(p.debt)} — в выручке, деньги ещё не пришли.` : ''}</p>` : ''}
+      ${p.debt ? `<p class="small muted">${p.debt ? `Отдано в долг: ${rub(p.debt)} — в выручке, деньги ещё не пришли.` : ''}</p>` : ''}
       <label class="small fin-acq">Комиссия банка за эквайринг, %
         <input id="f-fin-acq" type="number" min="0" max="10" step="0.1" value="${esc(String(d.settings.acquiringPct || 0))}" style="width:84px">
         <button type="button" class="btn btn-ghost" id="f-fin-acq-save" style="width:auto">Сохранить</button></label>
@@ -14672,6 +14682,31 @@ function bindBookingPrepayCard(tenantId) {
 /** График смен: неделя по сотрудникам, ввод «10-22», рядом — факт по
  *  отметкам на кассе (опоздал, не вышел, ушёл раньше). Неделю помним. */
 const schedState = { week: 0 };
+/** «Журналы для проверки»: бланки за месяц (journals.js). */
+function bindJournalsCard(tenantId, venue, tz, nameOf, postOf) {
+  const col = (name) => collection(state.db, 'tenants', tenantId, name);
+  return bindJournals($('f-journals'), {
+    esc, buildXlsx, saveBlob, venue, tz, nameOf, postOf,
+    load: async (month) => {
+      const [y, m] = month.split('-').map(Number);
+      const from = Timestamp.fromDate(new Date(Date.UTC(y, m - 1, 1) - 14 * 3600e3));
+      const to = Timestamp.fromDate(new Date(Date.UTC(y, m, 1) + 12 * 3600e3));
+      const [days, setup, receipts] = await Promise.all([
+        getDocs(query(col('journalDays'), where('day', '>=', `${month}-01`), where('day', '<=', `${month}-31`))),
+        getDoc(doc(state.db, 'tenants', tenantId, 'settings', 'journals')),
+        getDocs(query(col('inventoryMovements'), where('type', '==', 'receipt'), where('createdAt', '>=', from), where('createdAt', '<', to))).catch(() => ({ docs: [] })),
+      ]);
+      const monthOf = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit' }).format(d).slice(0, 7);
+      return {
+        days: Object.fromEntries(days.docs.map((d) => [d.id, d.data()])),
+        setup: setup.exists() ? setup.data() : {},
+        receipts: receipts.docs.map((d) => d.data()).filter((r) => r.createdAt && monthOf(r.createdAt.toDate()) === month)
+          .map((r) => ({ ...r, at: r.createdAt.toMillis() })),
+      };
+    },
+  });
+}
+
 async function bindStaffSchedule(tenantId, employees, canManage, nameOf) {
   const box = $('f-sched');
   if (!box) return;

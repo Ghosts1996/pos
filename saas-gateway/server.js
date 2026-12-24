@@ -69,6 +69,7 @@ const { createReviews } = require("./reviews");
 const { createFoodcost } = require("./foodcost");
 const { createStock } = require("./stock");
 const { createStaffSchedule } = require("./staff-schedule");
+const { createJournals } = require("./journals");
 const { createWallet } = require("./wallet");
 const { createHallImport } = require("./hall-import");
 const { createTobacco } = require("./tobacco");
@@ -170,7 +171,7 @@ const TENANT_SUBCOLLECTIONS = [
   "waiterCalls", "waitlist", "guestPayments", "kassaPayments", "contactReceipts",
   "aiKnowledge", "aiReports", "aiStaffUsage", "barShelf", "tobaccoShelf", "trainingResults", "camLinks",
   "egaisBottles", "walletOps", "accessEvents", "antifraudSettings", "bankOps", "finExpenses", "finSettings",
-  "fraudEvents", "ledgerEntries", "ledgerSettings", "pmsRooms", "taxSettings",
+  "purchaseOrders", "journalDays", "fraudEvents", "ledgerEntries", "ledgerSettings", "pmsRooms", "taxSettings",
 ];
 
 // Демо-заведения создаются анонимно и живут 3 дня с момента запуска демо
@@ -12007,6 +12008,14 @@ if (require.main === module) {
   const tickSchedule = () => staffSchedule.runAll().catch((e) => console.error("saas-gateway: график смен:", e.message || e));
   setTimeout(tickSchedule, 3 * 60 * 1000).unref();
   setInterval(tickSchedule, 5 * 60 * 1000).unref();
+}
+
+// Журналы смены: к 15:00 не отмечены осмотр или холодильники — владельцу в бот (journals.js).
+const journals = createJournals({ db, ownerAlert: (tid, text) => telegram.ownerAlert(tid, text) });
+if (require.main === module) {
+  const tickJournals = () => journals.runAll().catch((e) => console.error("saas-gateway: журналы:", e.message || e));
+  setTimeout(tickJournals, 6 * 60 * 1000).unref();
+  setInterval(tickJournals, 20 * 60 * 1000).unref();
 }
 
 // Депозиты и долги гостей: сводка для кабинета и напоминание о старых долгах (wallet.js).

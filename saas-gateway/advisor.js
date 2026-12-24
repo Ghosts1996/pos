@@ -78,9 +78,13 @@ function lastSales(sessions) {
 function quietItems(menu, sales, now) {
   const edge = now - QUIET_DAYS * DAY;
   const recentChecks = sales.recentChecks || 0;
+  // Блюдо — вариант в комбо: само по себе в чеке не видно, а продаётся; убрать
+  // его в стоп-лист — сломать комбо.
+  const inCombo = new Set(Object.values(menu).flatMap((m) => (m && Array.isArray(m.modifierGroups) ? m.modifierGroups : [])
+    .flatMap((g) => (g && Array.isArray(g.options) ? g.options : []).map((o) => o && o.menuItemId).filter(Boolean))));
   const out = [];
   for (const [id, m] of Object.entries(menu)) {
-    if (!m || id.startsWith("zalpos_") || m.available === false || m.archived === true || !(num(m.price) > 0)) continue;
+    if (!m || inCombo.has(id) || id.startsWith("zalpos_") || m.available === false || m.archived === true || !(num(m.price) > 0)) continue;
     const last = sales.last[id];
     if (last) {
       if (last < edge) out.push({ id, name: String(m.name || ""), lastAt: last });
@@ -153,7 +157,7 @@ function buildCards(facts, { now = Date.now(), hidden = {} } = {}) {
       });
     }
 
-    const urgent = fc.order.filter((x) => x.why === "ниже минимума" || (x.daysLeft != null && x.daysLeft <= 1));
+    const urgent = fc.order.filter((x) => (x.dishes || []).length || x.why === "ниже минимума" || (x.daysLeft != null && x.daysLeft <= 1));
     if (urgent.length) {
       const names = urgent.slice(0, 4).map((x) => `${x.name} (${x.why})`).join(", ");
       const total = fc.order.reduce((s, x) => s + (x.cost || 0), 0);

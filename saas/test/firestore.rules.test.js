@@ -2464,6 +2464,39 @@ describe("Подписи на схеме зала", () => {
   });
 });
 
+describe("Заказы поставщикам (purchaseOrders)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+  });
+
+  it("персонал пишет и закрывает; гость и чужое заведение не видят", async () => {
+    const ref = doc(ctxFor("ownerA"), "tenants/tenantA/purchaseOrders/o1");
+    await assertSucceeds(setDoc(ref, { supplier: "Молочная база", status: "sent", lines: [] }));
+    await assertSucceeds(updateDoc(ref, { status: "received" }));
+    await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/purchaseOrders/o1")));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/purchaseOrders/o1")));
+    await assertFails(setDoc(doc(ctxFor("ownerB"), "tenants/tenantA/purchaseOrders/o2"), { status: "sent" }));
+  });
+});
+
+describe("Журналы смены (journalDays)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+  });
+
+  it("персонал отмечает; удалить день нельзя; гость и чужое заведение не видят", async () => {
+    const ref = doc(ctxFor("ownerA"), "tenants/tenantA/journalDays/2026-12-24");
+    await assertSucceeds(setDoc(ref, { day: "2026-12-24", health: { e1: { ok: true, at: 1 } } }));
+    await assertSucceeds(setDoc(ref, { day: "2026-12-24", temps: { cold1: { t: 4, at: 2 } } }, { merge: true }));
+    await assertFails(setDoc(ref, { day: "2026-12-24", diagnosis: "x" }, { merge: true }));
+    await assertFails(setDoc(doc(ctxFor("ownerA"), "tenants/tenantA/journalDays/today"), { day: "today" }));
+    await assertFails(deleteDoc(ref));
+    await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/journalDays/2026-12-24")));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/journalDays/2026-12-24")));
+    await assertFails(setDoc(doc(ctxFor("ownerB"), "tenants/tenantA/journalDays/2026-12-25"), { day: "2026-12-25" }));
+  });
+});
+
 describe("Бутылки ЕГАИС (egaisBottles)", () => {
   beforeEach(async () => {
     await seedTwoTenants();

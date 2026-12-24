@@ -75,6 +75,9 @@ class VenueProfile {
   /// «Кеги на кране» и «Табак и миксы». null — владелец не трогал:
   /// кеги показываем бару, табак — заведению с кальянами.
   final bool? kegsEnabled;
+
+  /// «Журналы и чек-листы» в меню персонала; null — включены.
+  final bool? journalsEnabled;
   final bool? tobaccoShelfEnabled;
   /// «Барная полка» (бутылки, коктейли, вино к блюду, «Библия бармена»):
   /// null — по умолчанию включена.
@@ -177,6 +180,7 @@ class VenueProfile {
     this.referralInviterBonus = 300,
     this.referralInviteeBonus = 200,
     this.kegsEnabled,
+    this.journalsEnabled,
     this.tobaccoShelfEnabled,
     this.barShelfEnabled,
     this.serveMarksEnabled,
@@ -222,6 +226,7 @@ class VenueProfile {
       referralInviterBonus: _bonusOr(data['referralInviterBonus'], 300),
       referralInviteeBonus: _bonusOr(data['referralInviteeBonus'], 200),
       kegsEnabled: data['kegsEnabled'] is bool ? data['kegsEnabled'] as bool : null,
+      journalsEnabled: data['journalsEnabled'] is bool ? data['journalsEnabled'] as bool : null,
       tobaccoShelfEnabled: data['tobaccoShelfEnabled'] is bool ? data['tobaccoShelfEnabled'] as bool : null,
       barShelfEnabled: data['barShelfEnabled'] is bool ? data['barShelfEnabled'] as bool : null,
       serveMarksEnabled: data['serveMarksEnabled'] is bool ? data['serveMarksEnabled'] as bool : null,
@@ -265,6 +270,7 @@ class VenueProfile {
           'referralInviterBonus': referralInviterBonus,
           'referralInviteeBonus': referralInviteeBonus,
           if (kegsEnabled != null) 'kegsEnabled': kegsEnabled,
+          if (journalsEnabled != null) 'journalsEnabled': journalsEnabled,
           if (tobaccoShelfEnabled != null) 'tobaccoShelfEnabled': tobaccoShelfEnabled,
           if (barShelfEnabled != null) 'barShelfEnabled': barShelfEnabled,
           if (serveMarksEnabled != null) 'serveMarksEnabled': serveMarksEnabled,
@@ -278,6 +284,8 @@ class VenueProfile {
       };
 
   VenueTerms get terms => VenueTerms(venueType, withHookah: hookahEnabled);
+
+  bool get showJournals => journalsEnabled ?? true;
 
   /// «Кеги на кране» в меню персонала: по выбору владельца, иначе — у бара.
   bool get showKegs => kegsEnabled ?? venueType == VenueTerms.bar;
@@ -320,6 +328,7 @@ class VenueProfile {
     double? referralInviterBonus,
     double? referralInviteeBonus,
     bool? kegsEnabled,
+    bool? journalsEnabled,
     bool? tobaccoShelfEnabled,
     bool? barShelfEnabled,
     bool? serveMarksEnabled,
@@ -351,6 +360,7 @@ class VenueProfile {
         referralInviterBonus: referralInviterBonus ?? this.referralInviterBonus,
         referralInviteeBonus: referralInviteeBonus ?? this.referralInviteeBonus,
         kegsEnabled: kegsEnabled ?? this.kegsEnabled,
+        journalsEnabled: journalsEnabled ?? this.journalsEnabled,
         tobaccoShelfEnabled: tobaccoShelfEnabled ?? this.tobaccoShelfEnabled,
         barShelfEnabled: barShelfEnabled ?? this.barShelfEnabled,
         serveMarksEnabled: serveMarksEnabled ?? this.serveMarksEnabled,

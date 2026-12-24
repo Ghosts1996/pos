@@ -86,6 +86,9 @@ void main() {
     final use = PurchaseData.usageOf(
         [mv(-2000, 4), mv(-2, 1, unit: 'kg'), mv(-900, 1, off: true), mv(5000, 2, type: 'receipt')], {'a': _i('a', 'Мука', InventoryUnit.kg, 1)}, now);
     expect(use['a'], 1, reason: '4 кг за 4 дня, а не за 14');
+    // Чек открыли заново: продукт вернулся на склад и списался второй раз.
+    final again = PurchaseData.usageOf([mv(-4000, 4), mv(4000, 3, type: 'refund'), mv(-4000, 3)], {'a': _i('a', 'Мука', InventoryUnit.kg, 1)}, now);
+    expect(again['a'], 1);
   });
 
   test('поставщик — последний; текст заказа', () {

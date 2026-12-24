@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/inventory_models.dart';
+import '../../models/purchase_order.dart';
 import '../../services/printer_service.dart';
 import '../../services/purchase_service.dart';
 import '../../services/venue_service.dart';
@@ -19,13 +20,15 @@ import '../../utils/purchase_plan.dart';
 import '../../utils/table_label.dart' show pluralRu;
 import '../../widgets/editor_parts.dart';
 import '../../widgets/empty_state_card.dart';
+import 'receiving_screen.dart';
 
 /// «Что заказать» (SaaS): касса сама собирает заявку — по блюдам в стопе, по
 /// порогу «мало на складе» и по расходу. ИИ для этого не нужен.
 class PurchaseScreen extends StatefulWidget {
   /// Тесты подменяют данные.
   final Future<PurchaseData> Function()? load;
-  const PurchaseScreen({super.key, this.load});
+  final List<String> Function(List<PurchaseLine>)? place;
+  const PurchaseScreen({super.key, this.load, this.place});
 
   @override
   State<PurchaseScreen> createState() => _PurchaseScreenState();
@@ -63,6 +66,45 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
     }
   }
 
+  /// Список заказов в пути поменялся — заявку пересчитываем сразу, на месте.
+  void _apply(List<PurchaseOrder> orders) {
+    final d = _data!;
+    final t = PurchaseOrder.track(orders, d.receipts, d.stock, DateTime.now());
+    setState(() {
+      _data = d.withOrders(orders, t.onWay);
+      _plan = _data!.plan(_days);
+      _qty.clear();
+    });
+  }
+
+  void _drop(Set<String> ids, {String status = 'cancelled'}) {
+    for (final id in ids) {
+      unawaited(PurchaseData.setOrderStatus(id, status).catchError((Object _) {}));
+    }
+    if (mounted) _apply([for (final o in _data!.orders) if (!ids.contains(o.id)) o]);
+  }
+
+  /// Привезли: открываем приход, уже заполненный по заказу.
+  Future<void> _receive(PurchaseOrder o) async {
+    final ok = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => ReceivingScreen(doc: o.toInvoice(_data!.stock))));
+    if (ok != true || !mounted) return;
+    unawaited(PurchaseData.setOrderStatus(o.id, 'received').catchError((Object _) {}));
+    await _load();
+  }
+
+  Future<void> _openOrder(PurchaseOrder o) async {
+    final what = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _OrderSheet(order: o),
+    );
+    if (!mounted) return;
+    if (what == 'receive') await _receive(o);
+    if (what == 'cancel') _drop({o.id});
+  }
+
   double _q(PurchaseLine l) => _qty[l.item.id] ?? l.order;
   double _cost(PurchaseLine l) => l.item.costPrice > 0 ? l.item.costOf(_q(l), l.item.unit) : 0;
   List<PurchaseLine> get _chosen => [
@@ -78,6 +120,25 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
   /// Отправить: на Android — окно «Поделиться», на Windows — в буфер обмена.
   Future<void> _send(List<PurchaseLine> lines) async {
     final text = PurchasePlan.text(lines, venue: _venue);
+    // Отправленное помним «в пути»: второй сотрудник не закажет то же самое.
+    void remember(String how) {
+      final ids = (widget.place ?? PurchaseData.placeOrders)(lines);
+      final now = DateTime.now();
+      final groups = <String, List<PurchaseLine>>{};
+      for (final l in lines) {
+        (groups[l.supplier] ??= []).add(l);
+      }
+      _apply([
+        for (final (k, own) in groups.values.indexed) PurchaseOrder.of(own, id: ids[k], at: now),
+        ..._data!.orders,
+      ]);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text(how),
+        action: SnackBarAction(label: 'Не отправили', onPressed: () => _drop(ids.toSet())),
+      ));
+    }
+
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       try {
         await AndroidIntent(
@@ -85,13 +146,14 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
           type: 'text/plain',
           arguments: {'android.intent.extra.TEXT': text},
         ).launchChooser('Отправить заказ');
+        if (mounted) remember('Записали как заказанное — ждём поставку');
         return;
       } catch (_) {
         // Не открылось — заказ всё равно не теряем.
       }
     }
     await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) _say('Заказ скопирован — вставьте его в чат с поставщиком');
+    if (mounted) remember('Заказ скопирован — вставьте его в чат с поставщиком');
   }
 
   Future<void> _print() async {
@@ -115,8 +177,17 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
   }
 
   Future<void> _edit(PurchaseLine l) async {
-    final v = await showDialog<double>(context: context, builder: (_) => _QtyDialog(item: l.item, value: _q(l)));
-    if (v == null || !mounted) return;
+    final known = {..._data!.suppliers.values.where((s) => s.isNotEmpty)}.toList()..sort();
+    final r = await showDialog<(double, String)>(
+        context: context,
+        builder: (_) => _QtyDialog(item: l.item, value: _q(l), supplier: l.supplier, known: known));
+    if (r == null || !mounted) return;
+    final (v, who) = r;
+    if (who != l.supplier) {
+      unawaited(PurchaseData.setSupplier(l.item.id, who).catchError((Object _) {}));
+      _data = _data!.withSupplier(l.item.id, who);
+      _plan = _data!.plan(_days);
+    }
     setState(() {
       if (v <= 0) {
         _skip.add(l.item.id);
@@ -176,6 +247,13 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
       children: [
         if (_plan.stopped.isNotEmpty) ...[_stopped(), const SizedBox(height: 18)],
+        if (_data!.orders.isNotEmpty)
+          EditorSection(title: 'В пути', padding: EdgeInsets.zero, children: [
+            for (final (k, o) in _data!.orders.indexed) ...[
+              if (k > 0) Divider(height: 1, color: AppColors.border),
+              _orderRow(o),
+            ],
+          ]),
         Text('ЗАПАС НА', style: AppFonts.overline),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -197,7 +275,9 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
           EmptyStateCard(
             icon: Icons.check_circle_outline_rounded,
             title: 'Докупать нечего',
-            text: _data!.perDay.isEmpty
+            text: _data!.onWay.isNotEmpty
+                ? 'Всё нужное уже заказано и в пути.'
+                : _data!.perDay.isEmpty
                 ? 'Продуктов хватает на все блюда. Когда пойдут продажи, касса посчитает и запас по расходу.'
                 : 'Продуктов хватает на ${pluralRu(_days, 'ближайший', 'ближайшие', 'ближайшие')} '
                     '$_days ${pluralRu(_days, 'день', 'дня', 'дней')}.',
@@ -229,6 +309,39 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
             const EditorHint('Это заготовки: их не покупают. Продукты для них уже в списке выше.'),
           ]),
       ],
+    );
+  }
+
+  Widget _orderRow(PurchaseOrder o) {
+    final late = o.staleAt(DateTime.now());
+    final n = o.lines.length;
+    return InkWell(
+      key: Key('order-${o.id}'),
+      onTap: () => _openOrder(o),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(o.supplier.isEmpty ? 'Заказ' : o.supplier,
+                  style: const TextStyle(fontSize: 15.5, height: 1.25, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text('$n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')} · ${orderedAgo(o.createdAt, DateTime.now())}',
+                  style: TextStyle(fontSize: 13, height: 1.35, color: AppColors.textMuted)),
+              if (late)
+                Text('Давно не приезжает — продукты снова в заявке',
+                    style: TextStyle(fontSize: 13, height: 1.35, color: AppColors.warning)),
+            ]),
+          ),
+          const SizedBox(width: 12),
+          OutlinedButton(
+            key: Key('receive-${o.id}'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 16)),
+            onPressed: () => _receive(o),
+            child: const Text('Принять'),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -381,10 +494,59 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
   }
 }
 
+/// «сегодня», «вчера», «3 дня назад» — когда отправили заказ.
+@visibleForTesting
+String orderedAgo(DateTime at, DateTime now) {
+  final d = DateUtils.dateOnly(now).difference(DateUtils.dateOnly(at)).inHours / 24;
+  final n = d.round();
+  if (n <= 0) return 'заказали сегодня';
+  if (n == 1) return 'заказали вчера';
+  return 'заказали $n ${pluralRu(n, 'день', 'дня', 'дней')} назад';
+}
+
+class _OrderSheet extends StatelessWidget {
+  final PurchaseOrder order;
+  const _OrderSheet({required this.order});
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(order.supplier.isEmpty ? 'Заказ' : order.supplier,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text(orderedAgo(order.createdAt, DateTime.now()), style: TextStyle(color: AppColors.textMuted)),
+          const SizedBox(height: 12),
+          for (final l in order.lines)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Text(l.name, style: const TextStyle(fontSize: 15))),
+                const SizedBox(width: 12),
+                Text(l.unit.formatWithLabel(l.qty),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, fontFeatures: AppFonts.tabular)),
+              ]),
+            ),
+          const SizedBox(height: 16),
+          FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              onPressed: () => Navigator.pop(context, 'receive'),
+              child: const Text('Привезли — принять')),
+          const SizedBox(height: 4),
+          TextButton(
+              key: const Key('order-cancel'),
+              onPressed: () => Navigator.pop(context, 'cancel'),
+              child: const Text('Отменить заказ')),
+        ]),
+      );
+}
+
 class _QtyDialog extends StatefulWidget {
   final InventoryItem item;
   final double value;
-  const _QtyDialog({required this.item, required this.value});
+  final String supplier;
+  final List<String> known;
+  const _QtyDialog({required this.item, required this.value, this.supplier = '', this.known = const []});
 
   @override
   State<_QtyDialog> createState() => _QtyDialogState();
@@ -393,32 +555,57 @@ class _QtyDialog extends StatefulWidget {
 class _QtyDialogState extends State<_QtyDialog> {
   late final _c = TextEditingController(text: exactText(widget.value))
     ..selection = TextSelection(baseOffset: 0, extentOffset: exactText(widget.value).length);
+  late final _who = TextEditingController(text: widget.supplier);
   String? _error;
 
   @override
   void dispose() {
     _c.dispose();
+    _who.dispose();
     super.dispose();
+  }
+
+  /// Поставщики, у которых уже брали: по первым буквам, до четырёх.
+  List<String> get _offers {
+    final q = _who.text.trim().toLowerCase();
+    return [for (final s in widget.known) if (s.toLowerCase() != q && s.toLowerCase().contains(q)) s].take(4).toList();
   }
 
   void _ok() {
     final v = parseNumber(_c.text);
     if (v == null || v < 0) return setState(() => _error = 'Впишите число');
-    Navigator.pop(context, v);
+    Navigator.pop(context, (v, _who.text.trim()));
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
         scrollable: true,
         title: Text(widget.item.name),
-        content: TextField(
-          key: const Key('purchase-qty'),
-          controller: _c,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(labelText: 'Сколько заказать, ${widget.item.unit.label}', errorText: _error),
-          onSubmitted: (_) => _ok(),
-        ),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            key: const Key('purchase-qty'),
+            controller: _c,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: 'Сколько заказать, ${widget.item.unit.label}', errorText: _error),
+            onSubmitted: (_) => _ok(),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('purchase-supplier'),
+            controller: _who,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(labelText: 'У кого берёте', hintText: 'Поставщик'),
+            onChanged: (_) => setState(() {}),
+          ),
+          if (_offers.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final s in _offers)
+                ActionChip(label: Text(s, overflow: TextOverflow.ellipsis), onPressed: () => setState(() => _who.text = s)),
+            ]),
+          ],
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
           FilledButton(key: const Key('purchase-qty-ok'), onPressed: _ok, child: const Text('Готово')),

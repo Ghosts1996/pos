@@ -193,7 +193,7 @@ function alertText(list, { venue = "Заведение", label = "" } = {}) {
  * menu — {id: блюдо}. → [{id, name, unit, quantity, perDay, daysLeft, order, dishes, why}]
  */
 const MIN_PORTIONS = 10;
-function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HISTORY_DAYS, menu = {} } = {}) {
+function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HISTORY_DAYS, menu = {}, onWay = {} } = {}) {
   const need = {};
   const dishes = {};
   const have = (it) => Math.max(0, num(it.quantity));
@@ -246,7 +246,7 @@ function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HIST
     const it = stock[id];
     if (isPrepared(it) || it.active === false) continue;
     const q = have(it);
-    const raw = target - q;
+    const raw = target - q - num(onWay[id]); // заказанное и ещё не приехавшее второй раз не просим
     if (raw <= 1e-6) continue;
     const perDay = num(used[id]) / days;
     const unit = unitOf(it.unit);
@@ -264,6 +264,39 @@ function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HIST
     });
   }
   return out.sort((a, b) => (b.dishes.length > 0) - (a.dishes.length > 0) || (a.daysLeft ?? 99) - (b.daysLeft ?? 99) || a.name.localeCompare(b.name, "ru"));
+}
+
+/**
+ * Сколько ещё едет по заказам поставщикам (purchaseOrders, их пишет касса) —
+ * те же правила, что PurchaseOrder.track в кассе: приходы закрывают сначала
+ * старые заказы, недовес до 10 % — приехало, дольше 10 дней не ждём.
+ */
+const ORDER_WAIT_DAYS = 10;
+function orderedOnWay(orders, moves, stock, now) {
+  const ms = (t) => (typeof t?.toMillis === "function" ? t.toMillis() : 0);
+  const came = {};
+  for (const m of moves) {
+    if (m.type !== "receipt" || !(num(m.delta) > 0) || !stock[m.itemId] || !fifo.isLive(m)) continue;
+    (came[m.itemId] = came[m.itemId] || []).push({ at: ms(m.createdAt), q: fifo.deltaIn(m, unitOf(stock[m.itemId].unit)) });
+  }
+  const out = {};
+  for (const o of orders.filter((x) => x && x.status === "sent").sort((a, b) => ms(a.createdAt) - ms(b.createdAt))) {
+    const at = ms(o.createdAt);
+    for (const l of Array.isArray(o.lines) ? o.lines : []) {
+      const it = stock[l && l.itemId];
+      if (!it) continue;
+      const want = convert(num(l.qty), unitOf(l.unit), unitOf(it.unit));
+      let need = want;
+      for (const r of came[l.itemId] || []) {
+        if (r.at < at || r.q <= 0 || need <= 1e-9) continue;
+        const take = Math.min(r.q, need);
+        need -= take;
+        r.q -= take;
+      }
+      if (need > want * 0.1 && now - at < ORDER_WAIT_DAYS * DAY) out[l.itemId] = (out[l.itemId] || 0) + need;
+    }
+  }
+  return out;
 }
 
 /** Заготовка «под заказ» → продукты её рецепта на любую глубину. */
@@ -334,18 +367,23 @@ function createFoodcost(deps) {
     let first = 0;
     for (const d of snap.docs) {
       const m = d.data() || {};
-      if (!["writeoff", "production", "processing"].includes(m.type) || !(num(m.delta) < 0) || !m.itemId || !fifo.isLive(m)) continue;
+      // «refund» — чек вернули или открыли заново: этого расхода не было.
+      const back = m.type === "refund" && num(m.delta) > 0;
+      if (!back && (!["writeoff", "production", "processing"].includes(m.type) || !(num(m.delta) < 0))) continue;
+      if (!m.itemId || !fifo.isLive(m)) continue;
       used[m.itemId] = (used[m.itemId] || 0) - fifo.deltaIn(m, unitOf((stock[m.itemId] || m).unit));
       const at = typeof m.createdAt?.toMillis === "function" ? m.createdAt.toMillis() : 0;
       if (at && (!first || at < first)) first = at;
     }
     // У нового заведения неделя продаж — это неделя, а не две.
-    return { used, days: first ? Math.min(HISTORY_DAYS, Math.max(2, (now() - first) / DAY)) : HISTORY_DAYS };
+    for (const id of Object.keys(used)) used[id] = Math.max(0, used[id]);
+    return { used, moves: snap.docs.map((d) => d.data() || {}), days: first ? Math.min(HISTORY_DAYS, Math.max(2, (now() - first) / DAY)) : HISTORY_DAYS };
   }
 
   async function orderOf(tid, menu, stock, cfg) {
-    const { used, days } = await usage(tid, stock);
-    return purchaseList(stock, used, { coverDays: cfg.coverDays, days, menu });
+    const { used, days, moves } = await usage(tid, stock);
+    const orders = await tenant(tid).collection("purchaseOrders").where("status", "==", "sent").get().then((s) => s.docs.map((d) => d.data() || {}), () => []);
+    return purchaseList(stock, used, { coverDays: cfg.coverDays, days, menu, onWay: orderedOnWay(orders, moves, stock, now()) });
   }
 
   /** Проверка одной точки: сигналы о подорожании. Возвращает число блюд в сигнале. */
@@ -503,4 +541,4 @@ function createFoodcost(deps) {
   return { handle, checkTenant, dailyOrder, runAll, settingsOf, snapshot, checkExpiry, expiringOf };
 }
 
-module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, portionLines, menuCosts, costAlerts, alertText, purchaseList, orderText, expiryText, DEFAULTS };
+module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, portionLines, menuCosts, costAlerts, alertText, purchaseList, orderedOnWay, orderText, expiryText, DEFAULTS };

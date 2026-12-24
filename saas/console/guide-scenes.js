@@ -1844,6 +1844,16 @@ const serveLine = (m, name, sum, time) => `<div style="display:flex;align-items:
 Z.serveMark = () => X.scr('Бар 4', `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:13.5px"><span class="gx-show" data-mark="s1">Подано 0 из 3</span><span class="gx-alt" data-mark="s1"><span class="gx-show" data-mark="all">Подано 1 из 3</span><span class="gx-alt" data-mark="all">Всё подано</span></span></b>${btn('Подать всё', { kind: 'sm', tap: 'all' })}</div>
   ${serveLine('s1', 'Картофель фри', '230 ₽', '21:15')}${serveLine('all', 'Стейк рибай', '2 890 ₽', '21:22')}${serveLine('all', 'Лимонад облепиховый', '690 ₽', '21:22')}`, {});
 
+// Касса: журналы смены; кабинет: бланк за месяц.
+const jrPick = (tap, name) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)"><b style="flex:1;font-size:13.5px">${name}</b><span class="gx-show" data-mark="${tap}">${btn('Допущен', { kind: 'sm', tap })}</span><span class="gx-alt" data-mark="${tap}" style="color:#4F9E6E;font-weight:700;font-size:13px">✓ Допущен · 10:05</span></div>`;
+Z.journals = () => X.scr('Журналы и чек-листы', `<div style="font-size:18px;font-weight:700">24 декабря</div>
+  <div class="gx-mu" style="font-size:12.5px;margin-bottom:8px"><span class="gx-show" data-mark="t1">Отмечено 7 из 10</span><span class="gx-alt" data-mark="t1">Всё отмечено</span></div>
+  ${X.card(`<div class="gx-mu" style="font-size:12px">Осмотр сотрудников</div>${jrPick('p1', 'Анна')}${jrPick('p2', 'Борис')}`)}
+  ${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:6px">Температура</div><div style="display:flex;align-items:center;gap:8px"><div style="flex:1"><b style="font-size:13.5px">Холодильник кухни</b><div class="gx-mu" style="font-size:12px">норма от +2 до +6 °C</div></div><span class="gx-show" data-mark="t1">${btn('Вписать', { kind: 'sm', tap: 't1' })}</span><b class="gx-alt" data-mark="t1" style="font-size:16px">+4 °C</b></div>`)}`, {});
+Z.journalsWeb = () => web('Команда', `<h3>Журналы для проверки</h3>${N.card('Гигиенический журнал · декабрь 2026', `
+  ${Z.row('24.12.2026 · Анна', 'Официант', 'допущен')}${Z.row('24.12.2026 · Борис', 'Повар', 'допущен')}${Z.row('23.12.2026 · Вера', 'Повар', 'отстранён')}
+  <div style="margin-top:10px">${wBtn('Напечатать', { tap: 'print' })}</div><div class="gx-hide" data-mark="print" style="font-size:13px;margin-top:8px">${N.ok('Лист A4 готов — осталось подписать')}</div>`)}`);
+
 // Кабинет: остатки, карточка продукта и приход.
 Z.stockWeb = () => web('Склад', `<h3>Остатки</h3>${N.card('84 продукта на 214 380 ₽', `
   ${Z.row('Молоко 3,2 %', 'Молочка', '12,4 л · 80 ₽/л', 'milk')}${Z.row('Зерно', 'Кофе', Z.red('1,2 кг · мало'))}${Z.row('Картофель', 'Овощи', '38 кг · 45 ₽/кг')}`)}`);
@@ -2653,6 +2663,13 @@ export const SCENES = {
     frames: [
       { screen: X.aggr(), cap: 'Админ → «Интеграции» → «Агрегаторы доставки». Включите своих и впишите комиссию по договору.', acts: [{ tap: 'ya', mark: 'ya' }, { type: 'com', text: '25' }, { wait: 500 }] },
       { screen: X.payAggr(), enter: 'push', cap: 'Заказ пришёл — заведите его как обычно, а при оплате нажмите на поле агрегатора: туда встанет вся сумма. В наличные он не попадёт.', acts: [{ wait: 500 }, { tap: 'ya', mark: 'ya' }, { wait: 500 }, { tap: 'pay' }] },
+    ],
+  },
+  journals: {
+    label: 'Журналы и чек-листы смены',
+    frames: [
+      { screen: Z.journals(), cap: 'Меню сотрудника → «Журналы и чек-листы». Осмотр — одно нажатие на человека, температура — цифра с термометра.', acts: [{ wait: 900 }, { tap: 'p1', mark: 'p1' }, { wait: 400 }, { tap: 'p2', mark: 'p2' }, { wait: 500 }, { tap: 't1', mark: 't1' }, { wait: 1200 }] },
+      { screen: Z.journalsWeb(), enter: 'fade', cap: 'Пришла проверка: кабинет → «Команда» → «Журналы для проверки» → «Напечатать». Бланк за месяц уже заполнен.', acts: [{ wait: 1100 }, { tap: 'print', mark: 'print' }, { wait: 1500 }] },
     ],
   },
   'staff-schedule': {

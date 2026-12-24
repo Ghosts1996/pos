@@ -168,11 +168,13 @@ class VenueFacts {
     final sold = _byItem(now.where(_ok).toList());
     final rows = <(MenuItem, int, double, double)>[]; // блюдо, шт, прибыль с порции, фудкост %
     final noCost = <String>[], idle = <String>[];
+    // Блюдо из комбо продаётся внутри комбо — отдельной строкой его в чеке нет.
+    final inCombo = {for (final m in menu) for (final g in m.modifierGroups) for (final o in g.options) if (o.menuItemId.isNotEmpty) o.menuItemId};
     for (final m in menu) {
       if (m.price <= 0 || m.byWeight || m.hourly) continue;
       final q = sold[m.id]?.$2 ?? 0;
       if (q == 0) {
-        if (m.available) idle.add(m.name);
+        if (m.available && !inCombo.contains(m.id)) idle.add(m.name);
         continue;
       }
       final c = m.costPrice(stock);

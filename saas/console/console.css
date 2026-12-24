@@ -2024,6 +2024,34 @@ html.zd-open { overflow: hidden; }
 .prepay-grid { display: grid; grid-template-columns: 1fr; gap: 0 12px; margin-top: 10px; }
 @media (min-width: 640px) { .prepay-grid { grid-template-columns: repeat(3, 1fr); } }
 
+/* Журналы для проверки: вкладки бланков, таблица, печать листа. */
+.jr-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+.jr-tab { width: auto; min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+.jr-tab[aria-selected="true"] { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+@media (pointer: coarse) { .jr-tab { min-height: 44px; } }
+.jr-scroll { max-height: 460px; overflow: auto; }
+.jr-table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.jr-table th { position: sticky; top: 0; background: var(--surface, var(--card, inherit)); text-align: left; vertical-align: bottom; font-size: 12px; font-weight: 600; color: var(--text-muted, #8a8a8a); padding: 8px; border-bottom: 1px solid var(--border); }
+.jr-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.jr-table.dense th, .jr-table.dense td { padding: 7px 5px; white-space: nowrap; }
+.jr-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.jr-empty { padding: 14px 0; }
+.jr-print { display: none; }
+@media print {
+  body.jr-printing > *:not(.jr-print) { display: none !important; }
+  body.jr-printing .jr-print, body.jr-printing .jr-print * { visibility: visible; }
+  body.jr-printing .jr-print { display: block; color: #000; background: #fff; font: 10pt/1.35 Onest, Arial, sans-serif; }
+  .jr-print h1 { font: 600 14pt/1.3 Onest, Arial, sans-serif; margin: 0 0 2mm; color: #000; }
+  .jr-print p { margin: 0 0 4mm; color: #000; }
+  .jr-print .jr-table { min-width: 0; font-size: 8.5pt; }
+  .jr-print .jr-table.dense { font-size: 6.6pt; }
+  .jr-print th, .jr-print td { position: static; border: .3mm solid #000 !important; color: #000 !important; background: #fff !important; padding: 1mm 1.2mm !important; white-space: normal !important; }
+  .jr-print .dense th, .jr-print .dense td { padding: .8mm .5mm !important; }
+  .jr-print thead { display: table-header-group; }
+  .jr-print tr { break-inside: avoid; height: 6mm; }
+  .jr-print .jr-sign { margin-top: 8mm; }
+}
+
 /* График смен: неделя по сотрудникам, на телефоне — прокрутка вбок внутри карточки. */
 .sched-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .sched-head b { flex: 1 1 auto; text-align: center; }

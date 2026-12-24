@@ -1387,6 +1387,20 @@ service cloud.firestore {
     match /tenants/{tenantId}/kegs/{doc} {
       allow read, write: if isStaff(tenantId);
     }
+    // Заказы поставщикам (касса, «Что заказать»): отправлен, приехал, отменён.
+    match /tenants/{tenantId}/purchaseOrders/{doc} {
+      allow read, write: if isStaff(tenantId);
+    }
+    // Журналы и чек-листы смены (касса): день — документ ГГГГ-ММ-ДД. Записи
+    // работников — по номерам, без имён и диагнозов. Удалить день нельзя:
+    // журнал показывают проверке.
+    match /tenants/{tenantId}/journalDays/{day} {
+      allow read: if isStaff(tenantId);
+      allow create, update: if isStaff(tenantId) && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['day', 'health', 'temps', 'fryer', 'dishes', 'open', 'close'])
+        && request.resource.data.day == day;
+      allow delete: if false;
+    }
     // Бутылки ЕГАИС по акцизным маркам (касса, egais_bottles.dart):
     // записываются при приёмке накладной, списываются при вскрытии.
     // Удалять нельзя — это след: какая марка, когда и кем списана.

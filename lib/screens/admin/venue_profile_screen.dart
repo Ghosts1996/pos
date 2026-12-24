@@ -37,6 +37,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
   final _refInvitee = TextEditingController();
   bool _referralEnabled = true;
   bool _kegs = false;
+  bool _journals = true;
   bool _tobaccoShelf = true;
   bool _barShelf = true;
   bool _serveMarks = true;
@@ -113,6 +114,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
     _tipsTeamEnabled = p.tipsTeamEnabled;
     _referralEnabled = p.referralEnabled;
     _kegs = p.showKegs;
+    _journals = p.showJournals;
     _tobaccoShelf = p.tobaccoShelfEnabled ?? true;
     _barShelf = p.showBarShelf;
     _serveMarks = p.showServeMarks;
@@ -197,6 +199,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       tipsTeamEnabled: _tipsTeamEnabled,
       referralEnabled: _referralEnabled,
       kegsEnabled: kSaasMode ? _kegs : null,
+      journalsEnabled: kSaasMode ? _journals : null,
       tobaccoShelfEnabled: kSaasMode ? _tobaccoShelf : null,
       barShelfEnabled: kSaasMode ? _barShelf : null,
       serveMarksEnabled: kSaasMode ? _serveMarks : null,
@@ -345,6 +348,19 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 subtitle: Text(
                   'Раздел «Кеги на кране» в меню персонала: подключение кеги по коду «Честного знака» '
                   'и остаток. Нет разливного — оставьте выключенным.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+            if (kSaasMode)
+              SwitchListTile(
+                key: const Key('journals-enabled'),
+                contentPadding: EdgeInsets.zero,
+                value: _journals,
+                onChanged: (v) => setState(() => _journals = v),
+                title: const Text('Журналы и чек-листы смены'),
+                subtitle: Text(
+                  'Осмотр сотрудников, температура холодильников, фритюр, проба блюд, открытие и закрытие смены. '
+                  'Бланки за месяц — в кабинете, «Команда».',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),

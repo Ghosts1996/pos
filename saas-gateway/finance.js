@@ -118,7 +118,9 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
   const losses = r2(fifoRep.totals.loss);
   const netRevenue = r2(revenue - refunded);
   const gross = r2(netRevenue - cogs);
-  const profit = r2(gross - losses - salary - acquiring - expTotal);
+  // Угощение — в выручке по цене меню, но денег за него не пришло: расход, как и
+  // в «Бухгалтерии» (Дт 44 Кт 90.01).
+  const profit = r2(gross - losses - comp - salary - acquiring - expTotal);
   const purchases = r2(receipts);
   const inflow = r2(cash + card + online + aggregator + cashIn);
   const outflow = r2(purchases + salary + cashPayouts + cashRefunds + expTotal + acquiring);

@@ -16,7 +16,9 @@ import 'package:hookah_pos/models/inventory_models.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
+import 'package:hookah_pos/services/invoice_photo_service.dart';
 import 'package:hookah_pos/services/purchase_service.dart';
+import 'package:hookah_pos/utils/purchase_plan.dart';
 
 class _TestAuth implements EngineAuth {
   @override
@@ -66,6 +68,32 @@ void main() {
     await engine.waitForPendingWrites().timeout(const Duration(seconds: 10));
     final after = (await PurchaseData.load()).plan(3);
     expect(after.lines.where((l) => l.item.id == cream), isEmpty);
+  });
+
+  test('заказали — второй раз не просим; приняли по заказу — остаток, поставщик и заказ закрыт', () async {
+    final fs = FirestoreService();
+    final gin = await fs.addInventoryItem(InventoryItem(
+        id: '', name: 'Джин заказной 0,7 л', category: '', unit: InventoryUnit.ml, quantity: 100, minQuantity: 700, costPrice: 2000));
+    await PurchaseData.setSupplier(gin, 'Винный склад');
+    await engine.waitForPendingWrites().timeout(const Duration(seconds: 10));
+    PurchaseLine? of(PurchaseData d) => d.plan(3).lines.where((l) => l.item.id == gin).firstOrNull;
+    var d = await PurchaseData.load();
+    final line = of(d)!;
+    expect([line.order, line.pack, line.supplier], [1400, 700, 'Винный склад']);
+    final id = PurchaseData.placeOrders([line]).single;
+    await engine.waitForPendingWrites().timeout(const Duration(seconds: 10));
+    d = await PurchaseData.load();
+    expect(of(d), isNull, reason: 'две бутылки уже едут');
+    final order = d.orders.singleWhere((o) => o.id == id);
+    final doc = order.toInvoice(d.stock);
+    expect([doc.lines.single.qty, doc.lines.single.unit, doc.lines.single.price], [2, InventoryUnit.pcs, 1400]);
+    await InvoicePhotoService.post(doc, d.stock, employeeName: 'Анна');
+    await engine.waitForPendingWrites().timeout(const Duration(seconds: 10));
+    d = await PurchaseData.load();
+    expect(d.stock[gin]!.quantity, 1500);
+    expect(d.orders.where((o) => o.id == id), isEmpty, reason: 'приехал — в пути его нет');
+    await engine.waitForPendingWrites().timeout(const Duration(seconds: 10));
+    expect((await AppScope.col('purchaseOrders').doc(id).get()).data()?['status'], 'received');
   });
 
 }

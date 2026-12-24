@@ -12,8 +12,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:hookah_pos/models/inventory_models.dart';
 import 'package:hookah_pos/models/menu_models.dart';
+import 'package:hookah_pos/models/purchase_order.dart';
 import 'package:hookah_pos/screens/admin/purchase_screen.dart';
 import 'package:hookah_pos/services/purchase_service.dart';
+import 'package:hookah_pos/utils/purchase_plan.dart';
 import 'package:hookah_pos/theme/app_colors.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 
@@ -57,6 +59,14 @@ void main() {
       MenuItem(id: '3', categoryId: '', name: 'Паста помодоро', price: 490, components: [_c('sauce', 100, InventoryUnit.ml)]),
     ],
     perDay: {'beef': 0.8, 'gin': 0.35, 'cola': 9},
+    orders: [
+      PurchaseOrder(id: 'o1', supplier: 'ООО «Молочная база»', createdAt: DateTime.now().subtract(const Duration(days: 1)), lines: const [
+        PurchaseOrderLine(itemId: 'cola', name: 'Кола 0,33', unit: InventoryUnit.pcs, qty: 12),
+      ]),
+      PurchaseOrder(id: 'o2', createdAt: DateTime.now().subtract(const Duration(days: 12)), lines: const [
+        PurchaseOrderLine(itemId: 'gin', name: 'Джин', unit: InventoryUnit.l, qty: 0.7, pack: 0.7),
+      ]),
+    ],
     suppliers: {'cream': 'Молочная база', 'beef': 'ИП Мясников', 'gin': 'Винный склад', 'cola': 'Винный склад'},
   );
 
@@ -95,11 +105,15 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     String? copied;
+    var placed = <PurchaseLine>[];
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
       if (c.method == 'Clipboard.setData') copied = (c.arguments as Map)['text'] as String;
       return null;
     });
-    await t.pumpWidget(MaterialApp(theme: AppTheme.current, home: PurchaseScreen(load: () async => data)));
+    await t.pumpWidget(MaterialApp(theme: AppTheme.current, home: PurchaseScreen(load: () async => data, place: (l) {
+      placed = l;
+      return ['n1', 'n2', 'n3', 'n4', 'n5'];
+    })));
     await t.pumpAndSettle();
     expect(find.text('Отправить заказ · 6'), findsOneWidget);
     await t.tap(find.bySemanticsLabel('Заказать Кола 0,33'));
@@ -114,6 +128,15 @@ void main() {
     expect(copied, contains('Джин лондонский сухой 0,7 л — 1 уп. по 0,7 л'));
     expect(copied, isNot(contains('Кола')));
     expect(copied, isNot(contains('Соус')), reason: 'заготовку не покупают');
+    // Отправленное ушло из заявки: ждём поставку. «Не отправили» — вернулось.
+    expect(placed.length, 5);
+    expect(find.byKey(const Key('order-n1')), findsOneWidget);
+    expect(find.byKey(const Key('purchase-beef')), findsNothing);
+    expect(find.text('Отправить заказ · 1'), findsNothing, reason: 'Колу сняли с заказа сами');
+    await t.tap(find.text('Не отправили'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('order-n1')), findsNothing);
+    expect(find.byKey(const Key('purchase-beef')), findsOneWidget);
     await t.tap(find.byKey(const Key('purchase-days-14')));
     await t.pumpAndSettle();
     expect(find.text('7 уп. по 0,7 л'), findsOneWidget, reason: '0,35 × 14 − 0,4');

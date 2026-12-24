@@ -13,6 +13,7 @@ const sessions = [
 const menu = [
   { id: 'm1', name: 'Кальян' }, { id: 'm5', name: 'Пирог' }, { id: 'm6', name: 'Старое', available: false },
   { id: 'zalpos_delivery', name: 'Доставка' }, { id: 'm7', name: 'Свободная позиция' },
+  { id: 'm8', name: 'Борщ из комбо' }, { id: 'm3', name: 'Чай', modifierGroups: [{ name: 'Первое', options: [{ name: 'Борщ', menuItemId: 'm8' }] }] },
 ];
 const r = menuAbc(sessions, menu);
 // 6000 + 1000 + 300 + 100 + 50 = 7450

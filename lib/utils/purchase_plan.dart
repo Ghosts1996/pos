@@ -73,6 +73,7 @@ class PurchasePlan {
     required Iterable<MenuItem> menu,
     Map<String, double> perDay = const {},
     Map<String, String> suppliers = const {},
+    Map<String, double> onWay = const {},
     int days = 3,
   }) {
     final need = <String, double>{}; // сколько должно лежать
@@ -145,7 +146,8 @@ class PurchasePlan {
       if (made.contains(id)) return;
       final i = stock[id]!;
       // Минус на складе — ошибка учёта, а не долг поставщику: считаем от нуля.
-      final gap = target - math.max(0.0, i.quantity);
+      // То, что уже заказали и ждём, второй раз не заказываем.
+      final gap = target - math.max(0.0, i.quantity) - (onWay[id] ?? 0);
       if (!i.active || gap <= 1e-6) return;
       final pack = packOf(i);
       lines.add(PurchaseLine(

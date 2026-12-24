@@ -43,6 +43,11 @@ test("состояние заказа по строкам", () => {
   assert.equal(boardState({ orderItems: [item({ sent: 1 })] }, t), "cooking");
   assert.equal(boardState({ orderItems: [item({ sent: 1, ready: 1, readyAt: t })] }, t), "ready");
   assert.equal(boardState({ orderItems: [item({ sent: 1, ready: 1, served: 1, readyAt: t })] }, t), null, "выдан — пропадает");
+  const card = (st, ago = 0) => ({ deliveryStatus: st, deliveryStatusAt: t - ago, orderItems: [item({ sent: 1 })] });
+  assert.equal(boardState(card("cooking"), t), "cooking");
+  assert.equal(boardState(card("ready"), t), "ready", "кухня без экрана: «Готов» нажали на карточке заказа");
+  assert.equal(boardState(card("ready", 3 * 3600e3), t), null);
+  assert.equal(boardState(card("done"), t), null, "«Выдан» — с табло пропадает");
   assert.equal(boardState({ orderItems: [item({})] }, t), null, "не отправлен на кухню — не показываем");
   assert.equal(boardState({ orderItems: [item({ sent: 1, ready: 1, readyAt: t - 3600e3 })] }, t), null, "готов давно — убираем");
   assert.equal(boardState({ status: "cancelled", orderItems: [item({ sent: 1 })] }, t), null);

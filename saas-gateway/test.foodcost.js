@@ -124,6 +124,25 @@ test("FIFO: расход из самой старой партии, потери
   assert.equal(rep.totals.fifoValue, 2500);
 });
 
+test("себестоимость продаж: выключенный и удалённый продукт, возврат и переоткрытый чек", () => {
+  const fifo = require("./stock-fifo");
+  const now = Date.UTC(2026, 11, 20);
+  const at = (d) => now - d * 86400000;
+  const opts = { now, from: now - 30 * 86400000, to: now };
+  const m = (itemId, type, delta, d, x = {}) => ({ itemId, type, delta, unit: "pcs", createdAt: at(d), ...x });
+  const moves = [
+    m("off", "receipt", 10, 20, { unitCost: 100 }), m("off", "writeoff", -4, 10, { reason: "Продажа: Чай" }),
+    m("del", "receipt", 5, 20, { unitCost: 60 }), m("del", "writeoff", -5, 9, { reason: "Продажа: Сок" }),
+    m("on", "receipt", 10, 20, { unitCost: 50 }), m("on", "writeoff", -2, 8, { reason: "Продажа: Кофе" }),
+    m("on", "refund", 2, 7, { reason: "Чек открыт заново" }), m("on", "writeoff", -2, 6, { reason: "Продажа: Кофе" }),
+  ];
+  const stock = { off: { name: "Чай", unit: "pcs", active: false, quantity: 6 }, on: { name: "Кофе", unit: "pcs", quantity: 8, costPrice: 50 } };
+  const r = fifo.fifoReport(stock, moves, opts);
+  assert.equal(r.items.length, 1, "в остатках — только действующий");
+  assert.equal(r.totals.sale, 400 + 300 + 100);
+  assert.equal(fifo.outKind({ type: "writeoff", reason: "Отмена возврата" }), "sale");
+});
+
 test("сигнал: подорожало и выше порога — с причиной; не подорожало — тишина", () => {
   const prev = { dishes: { borsch: { cost: 120, pct: 30 }, latte: { cost: 22, pct: 11 } }, prices: { beef: 450, beet: 50 } };
   const a = fc.costAlerts(fc.menuCosts(menu, stock), prev, stock, { threshold: 35 });
@@ -168,6 +187,27 @@ test("заявка на закупку: блюда в стопе — все не
   assert.deepEqual(list.find((x) => x.id === "tom").dishes, ["Паста с соусом"]);
 });
 
+test("заказанное поставщику второй раз не просим", () => {
+  const now = Date.UTC(2026, 11, 24);
+  const at = (d) => T(now - d * DAY);
+  const st = { milk: { name: "Молоко", unit: "l", quantity: 0 }, beef: { name: "Говядина", unit: "g", quantity: 0 } };
+  const line = (itemId, qty, unit) => ({ itemId, qty, unit });
+  const orders = [
+    { status: "sent", createdAt: at(1), lines: [line("milk", 10, "l")] },
+    { status: "sent", createdAt: at(3), lines: [line("milk", 5, "l"), line("beef", 5, "kg")] },
+    { status: "sent", createdAt: at(12), lines: [line("milk", 100, "l")] },
+    { status: "cancelled", createdAt: at(1), lines: [line("milk", 7, "l")] },
+  ];
+  const come = (itemId, delta, unit, d, extra) => ({ itemId, delta, unit, type: "receipt", createdAt: at(d), ...extra });
+  const moves = [come("milk", 8, "l", 0), come("milk", 50, "l", 13), come("milk", 9, "l", 0, { cancelled: true }), come("beef", 4600, "g", 0)];
+  const recent = orders.filter((o) => o.createdAt.toMillis() > now - 10 * DAY);
+  assert.deepEqual(fc.orderedOnWay(recent, moves, st, now), { milk: 7 }, "приход закрыл старый заказ; недовес говядины — приехала");
+  assert.deepEqual(fc.orderedOnWay([orders[2]], [], st, now), {}, "12 дней не едет — больше не ждём");
+  assert.deepEqual(fc.orderedOnWay([orders[3]], [], st, now), {});
+  const list = (onWay) => fc.purchaseList(st, { milk: 28 }, { coverDays: 5, days: 14, onWay }).map((x) => x.order);
+  assert.deepEqual([list({}), list({ milk: 7 }), list({ milk: 10 })], [[10], [3], []]);
+});
+
 test("кабинет: сводка и настройки; сторож шлёт один раз; чужому — 403", async () => {
   const sign = async (email) => (await call("/auth/signup", null, { email, password: "secret-123456" })).json;
   const me = await sign("owner-fc@test.ru");
@@ -183,6 +223,10 @@ test("кабинет: сводка и настройки; сторож шлёт 
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(r.json.dishes.length, 3);
   assert.ok(r.json.order.some((x) => x.id === "beef"), "говядина в заявке (приход не считается расходом)");
+  await set("tenants/f1/purchaseOrders/o1", { status: "sent", createdAt: T(Date.now()), lines: [{ itemId: "beef", qty: 5000, unit: "kg" }] });
+  r = await call("/foodcost", me.idToken, { tenantId: "f1" });
+  assert.ok(!r.json.order.some((x) => x.id === "beef"), "говядину уже заказали на кассе — в заявке её нет");
+  await doc("tenants/f1/purchaseOrders/o1").delete();
   r = await call("/foodcost", me.idToken, { tenantId: "f1", action: "settings", settings: { threshold: 35, coverDays: 5, orderDaily: true, orderHour: 16 } });
   assert.equal(r.json.settings.coverDays, 5);
   assert.equal(r.json.settings.orderDaily, true);

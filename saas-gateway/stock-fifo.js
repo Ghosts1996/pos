@@ -62,7 +62,8 @@ const expiryEnd = (ymd) => Date.parse(`${ymd}T23:59:59+03:00`);
 /** Продажа или потеря: по строке журнала. */
 function outKind(m) {
   if (m.type === "production" || m.type === "processing" || /^Заготовка:/.test(String(m.reason || ""))) return "production";
-  if (/^Продажа/.test(String(m.reason || ""))) return "sale";
+  // «Отмена возврата» снова списывает то, что вернули на склад, — это продажа.
+  if (/^(Продажа|Отмена возврата)/.test(String(m.reason || ""))) return "sale";
   if (m.type === "count" || m.type === "correction") return "count";
   return "loss";
 }
@@ -95,6 +96,12 @@ function fifoItem(item, moves, { now = Date.now(), from = now - 30 * DAY, to = n
       const own = num(m.unitCost);
       const cost = own > 0 ? own : m.type === "receipt" ? avg || lastCost : lastCost || avg;
       if (own > 0) lastCost = own;
+      // Чек вернули или открыли заново — продукты снова на складе, и продажи не
+      // было: иначе у переоткрытого чека себестоимость считалась дважды.
+      if (m.type === "refund" && m.at >= from && m.at <= to) {
+        spent.sale -= toPriceUnit(m.delta, unit) * cost;
+        spentQty.sale -= m.delta;
+      }
       batches.push({
         at: m.at, qty: m.delta, left: m.delta, cost,
         source: m.type === "receipt" ? (m.supplier || m.reason || "Приход") : m.type === "refund" ? "Возврат на склад"
@@ -167,21 +174,30 @@ function fifoReport(stock, moves, opts = {}) {
     (byItem[m.itemId] = byItem[m.itemId] || []).push(m);
   }
   const items = [];
+  // Продукт выключили или удалили — его остатка в списке нет, но то, что уже
+  // продали, стоило денег: без него прибыль за прошлые дни «вырастала» бы сама.
+  const gone = [];
   for (const [id, it] of Object.entries(stock)) {
-    if (!it || it.active === false) continue;
-    items.push(fifoItem({ ...it, id }, byItem[id] || [], opts));
+    if (!it) continue;
+    (it.active === false ? gone : items).push(fifoItem({ ...it, id }, byItem[id] || [], opts));
+  }
+  for (const [id, list] of Object.entries(byItem)) {
+    if (stock[id]) continue;
+    const unit = (list.find((m) => m.unit) || {}).unit;
+    gone.push(fifoItem({ id, name: String((list.find((m) => m.itemName) || {}).itemName || ""), unit, quantity: 0 }, list, opts));
   }
   items.sort((a, b) => b.fifoValue - a.fifoValue);
-  const sum = (f) => round2(items.reduce((s, x) => s + f(x), 0));
+  const sum = (f, list = items) => round2(list.reduce((s, x) => s + f(x), 0));
+  const all = [...items, ...gone];
   return {
     items,
     totals: {
       fifoValue: sum((x) => x.fifoValue),
       avgValue: sum((x) => x.avgValue),
-      sale: sum((x) => x.spent.sale),
-      loss: sum((x) => x.spent.loss),
-      production: sum((x) => x.spent.production),
-      count: sum((x) => x.spent.count),
+      sale: sum((x) => x.spent.sale, all),
+      loss: sum((x) => x.spent.loss, all),
+      production: sum((x) => x.spent.production, all),
+      count: sum((x) => x.spent.count, all),
       stale: items.filter((x) => x.oldestDays != null && x.oldestDays >= (opts.staleDays || 30) && x.qty > 0).length,
       expiring: items.filter((x) => x.expiresHours != null && x.expiresHours <= EXPIRY_WARN_HOURS).length,
     },

@@ -59,7 +59,8 @@ void main() {
     };
     final t = VenueFacts.menu(
       days: 28, stock: stock,
-      menu: [m('star', 600, p: 'p'), m('horse', 500, p: 'q'), m('riddle', 900, p: 'p'), m('idle', 300, p: 'p'), m('unknown', 200), m('off', 300, p: 'p', on: false)],
+      menu: [m('star', 600, p: 'p'), m('horse', 500, p: 'q'), m('riddle', 900, p: 'p'), m('idle', 300, p: 'p'), m('unknown', 200), m('off', 300, p: 'p', on: false), m('inside', 300, p: 'p'),
+        MenuItem(id: 'combo', categoryId: '', name: 'Обед', price: 400, available: false, modifierGroups: [ModifierGroup(name: 'Первое', options: [ModifierOption(name: 'Борщ', menuItemId: 'inside')])])],
       now: [_s(DateTime(2026, 12, 18), {'star': (600, 50), 'horse': (500, 40), 'riddle': (900, 3), 'unknown': (200, 5)})],
     );
     expect(t, contains('ЗВЁЗДЫ — берут часто, прибыль высокая (1): Блюдо star 600, 50 шт, 500, 17%'));
