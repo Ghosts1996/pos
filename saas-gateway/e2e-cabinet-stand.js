@@ -17,7 +17,7 @@ const WEB = PORT + 1;
 const PII = PORT + 2;
 Object.assign(process.env, {
   PORT: String(PORT), DATA_BACKEND: "local", AUTH_BACKEND: "own", DATA_DB_FILE: path.join(dir, "data.sqlite"), AUTH_DB_FILE: path.join(dir, "auth.json"),
-  SUPPORT_DB_FILE: path.join(dir, "support-db.json"), BACKUP_DIR: path.join(dir, "backups"), REJECTED_DIR: path.join(dir, "rejected"),
+  SUPPORT_DB_FILE: path.join(dir, "support-db.json"), PARTNERS_DB_FILE: path.join(dir, "partners-db.json"), BACKUP_DIR: path.join(dir, "backups"), REJECTED_DIR: path.join(dir, "rejected"),
   SUPER_ADMINS_CACHE: path.join(dir, "sa.json"), TOBACCO_STATE_DIR: dir, BRANDING_UPLOADS_DIR: path.join(dir, "brand"), DATA_AUTO_MIGRATE: "0",
   GITHUB_PAT: "", ZAL_OCR: "0", PII_GATEWAY_URL: `http://127.0.0.1:${PII}/`, TELEGRAM_SECRET_KEY: crypto.randomBytes(24).toString("hex"),
 });

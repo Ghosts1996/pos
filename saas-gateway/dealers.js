@@ -42,7 +42,7 @@ const MAX_DISCOUNT = 70;
 const PERIODS = ["monthly", "semiannual", "yearly"];
 const PERIOD_LABEL = { monthly: "1 месяц", semiannual: "6 месяцев", yearly: "12 месяцев" };
 const AUTO_RENEW_BEFORE_MS = 2 * DAY_MS;
-const DEALER_TERMS_EDITION = "Редакция № 1 от 11 декабря 2026 г.";
+const DEALER_TERMS_EDITION = "Редакция № 2 от 25 декабря 2026 г.";
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -69,6 +69,17 @@ function innOk(inn) {
 }
 
 /** Реквизиты дилера из кабинета: только известные поля, проверка форматов. */
+/** Чего не хватает в реквизитах, чтобы в договоре было видно, кто его заключает. */
+function legalGaps(l) {
+  const x = l || {};
+  const ooo = x.type === "ooo";
+  return [
+    ["name", ooo ? "название организации" : "ФИО предпринимателя"], ["inn", "ИНН"], ["ogrn", ooo ? "ОГРН" : "ОГРНИП"],
+    ...(ooo ? [["kpp", "КПП"], ["signer", "кто подписывает"]] : []),
+    ["address", "адрес"], ["account", "расчётный счёт"], ["bank", "банк"], ["bik", "БИК"],
+  ].filter(([k]) => !String(x[k] || "").trim()).map(([, name]) => name);
+}
+
 function cleanLegal(b = {}) {
   const type = b.type === "ooo" ? "ooo" : "ip";
   const digits = (v, n) => String(v || "").replace(/\D/g, "").slice(0, n);
@@ -567,6 +578,9 @@ function createDealers(deps) {
         name: dealer.name || "", title: dealerTitle(dealer), discountPct: Number(dealer.discountPct ?? DEFAULT_DISCOUNT),
         balance: round2(dealer.dealerBalance || 0), legal: dealer.dealerLegal || null, contractNumber: contractNumber(dealer),
         termsAcceptedAt: toMs(dealer.dealerTermsAcceptedAt) || null, termsEdition: DEALER_TERMS_EDITION, status: dealer.status,
+        // Принял прежнюю редакцию — кабинет попросит подтвердить новую (работу не останавливаем).
+        termsOutdated: !!dealer.dealerTermsAcceptedAt && dealer.dealerTermsEdition !== DEALER_TERMS_EDITION,
+        legalGaps: legalGaps(dealer.dealerLegal),
         clientContact: dealerContactOf(dealer),
         mode: modeOf(dealer), firstPct: pctOf(dealer, true), renewPct: pctOf(dealer, false),
       },
@@ -593,9 +607,14 @@ function createDealers(deps) {
     if (action === "guide") return sendJson(res, 200, { guide: require("./dealer-guide").DEALER_GUIDE });
     if (action === "acceptTerms") {
       if (body.accept !== true) throw err(400, "Отметьте, что принимаете условия");
+      // Договор без стороны не заключить: сначала реквизиты, потом акцепт.
+      const gaps = legalGaps(dealer.dealerLegal);
+      if (gaps.length) throw err(412, `Сначала заполните реквизиты: ${gaps.join(", ")}`);
       // Доказательство акцепта (простая электронная подпись): кто, когда, откуда.
       const ip = String((req.headers && (req.headers["x-real-ip"] || req.headers["x-forwarded-for"])) || "").split(",")[0].trim().slice(0, 45);
       await partnersCol().doc(dealer.id).set({
+        // Дата договора — первая; новую редакцию дилер подтверждает позже.
+        dealerContractAt: dealer.dealerContractAt || dealer.dealerTermsAcceptedAt || ts(now()),
         dealerTermsAcceptedAt: ts(now()), dealerTermsEdition: DEALER_TERMS_EDITION,
         dealerTermsIp: ip, dealerTermsEmail: String(decoded.email || dealer.email || "").slice(0, 120),
         dealerTermsUa: String((req.headers && req.headers["user-agent"]) || "").slice(0, 200),
@@ -728,7 +747,7 @@ function createDealers(deps) {
     const platform = (await platformLegal().catch(() => ({}))) || {};
     const number = contractNumber(dealer);
     if (body.doc === "contract") {
-      return { file: docs.buildDealerContract({ platform, dealer: { ...dealer, dealerTermsAcceptedAtMs: toMs(dealer.dealerTermsAcceptedAt) || 0 }, number, now: new Date(now()) }), name: `Договор_${number}.docx` };
+      return { file: docs.buildDealerContract({ platform, dealer: { ...dealer, dealerTermsAcceptedAtMs: toMs(dealer.dealerTermsAcceptedAt) || 0, dealerContractAtMs: toMs(dealer.dealerContractAt) || 0 }, number, now: new Date(now()) }), name: `Договор_${number}.docx` };
     }
     if (body.doc === "invoice") {
       const inv = (await invoicesCol().doc(String(body.id || "x")).get()).data();
@@ -1097,4 +1116,4 @@ function createDealers(deps) {
   };
 }
 
-module.exports = { createDealers, wholesale, cleanLegal, innOk, dealerTitle, DEFAULT_DISCOUNT, MAX_DISCOUNT, MIN_TOPUP, DEALER_TERMS_EDITION };
+module.exports = { createDealers, wholesale, cleanLegal, legalGaps, innOk, dealerTitle, DEFAULT_DISCOUNT, MAX_DISCOUNT, MIN_TOPUP, DEALER_TERMS_EDITION };

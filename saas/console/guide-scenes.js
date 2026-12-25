@@ -1536,15 +1536,15 @@ D.hero = (bal = '0 ₽', alt = '') => `<div style="background:#221E1A;color:#F3E
 D.tabs = (on) => `<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px">${['Заведения', 'Пригласить', 'Операции', 'Счета', 'Документы', 'Реквизиты'].map((t) => `<span style="padding:6px 10px;border-radius:9px;font-size:12.5px;${t === on ? 'background:var(--card, #fff);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)' : 'opacity:.7'}">${t}</span>`).join('')}</div>`;
 
 // 1. Условия и договор галочкой, реквизиты.
-D.start = () => D.page(`${N.card('Шаг 1 из 2 · Условия дилерской программы', `
+D.start = () => D.page(`${N.card('Шаг 1 из 2 · Ваши реквизиты', `<div class="gx-cols wide2">${wField('Название', { val: 'ООО «Касса-Сервис»' })}${wField('ИНН', { type: 'inn', ph: '10 или 12 цифр' })}</div>
+  ${wField('Расчётный счёт', { val: '40702 810 0 0000 0000001' })}<div style="margin-top:6px">${wBtn('Дальше — договор', { tap: 'save' })}</div>
+  <div class="gx-hide" data-mark="save" style="font-size:13px;margin-top:6px">${N.ok('Реквизиты сохранены')} · они уже в договоре</div>`)}
+  ${N.card('Шаг 2 из 2 · Условия дилерской программы', `
   ${N.mu('Вы продаёте доступ к ZalPOS заведениям от своего имени и по своей цене, а подписку продлеваете со своего баланса со скидкой 30% от цен сайта.')}
   <div style="margin:8px 0">${wBtn('Скачать договор', { ghost: true })}</div>
   ${wCheck('Принимаю условия и заключаю договор в электронной форме (простая электронная подпись)', 'acc')}
   <div style="margin-top:8px">${wBtn('Начать работу', { tap: 'go' })}</div>
-  <div class="gx-hide" data-mark="go" style="font-size:13px;margin-top:6px">${N.ok('Договор заключён')} · дата, время и адрес входа сохранены</div>`)}
-  ${N.card('Реквизиты', `<div class="gx-cols wide2">${wField('Название', { val: 'ООО «Касса-Сервис»' })}${wField('ИНН', { type: 'inn', ph: '10 или 12 цифр' })}</div>
-  ${wField('Расчётный счёт', { val: '40702 810 0 0000 0000001' })}<div style="margin-top:6px">${wBtn('Сохранить реквизиты', { tap: 'save' })}</div>
-  <div class="gx-hide" data-mark="save" style="font-size:13px;margin-top:6px">${N.ok('Реквизиты сохранены — можно выставлять счёт')}</div>`)}`);
+  <div class="gx-hide" data-mark="go" style="font-size:13px;margin-top:6px">${N.ok('Договор заключён')} · дата, время и адрес входа сохранены</div>`)}`);
 
 // 2. Пополнение баланса по счёту.
 D.topup = () => D.page(`${D.hero('0 ₽', 'paid')}
@@ -2806,7 +2806,7 @@ export const SCENES = {
   'dealer-start': {
     label: 'Дилер: договор и реквизиты', device: 'web',
     frames: [
-      { screen: D.start(), cap: 'Кабинет дилера: отметьте «Принимаю условия» — договор заключён без бумаги и подписи. Затем реквизиты.', acts: [{ tap: 'acc', mark: 'acc' }, { tap: 'go', mark: 'go' }, { wait: 600 }, { type: 'inn', text: '7707083893' }, { tap: 'save', mark: 'save' }, { wait: 900 }] },
+      { screen: D.start(), cap: 'Кабинет дилера: сначала реквизиты, затем «Принимаю условия» — договор заключён без бумаги и подписи.', acts: [{ type: 'inn', text: '7707083893' }, { tap: 'save', mark: 'save' }, { wait: 600 }, { tap: 'acc', mark: 'acc' }, { tap: 'go', mark: 'go' }, { wait: 900 }] },
     ],
   },
   'dealer-topup': {

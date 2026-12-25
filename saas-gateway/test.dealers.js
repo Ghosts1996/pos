@@ -64,7 +64,7 @@ function harness() {
 }
 
 async function setup(h, { discountPct = 30 } = {}) {
-  await h.store.collection("partners").doc("D1").set({ uid: "u_dealer", email: "d@d.ru", name: "Дилер", code: "DEAL1", kind: "dealer", discountPct, status: "active", percent: 0 });
+  await h.store.collection("partners").doc("D1").set({ uid: "u_dealer", email: "d@d.ru", name: "Дилер", code: "DEAL1", kind: "dealer", discountPct, status: "active", percent: 0, dealerLegal: legal });
   await h.store.collection("partners").doc("M1").set({ uid: "u_manager", email: "m@m.ru", name: "Менеджер", code: "MAN1", status: "active", percent: 20 });
   await h.store.collection("partnerClients").doc("owner1").set({ partnerId: "D1", ownerUid: "owner1" });
   await h.store.collection("partnerClients").doc("owner2").set({ partnerId: "M1", ownerUid: "owner2" });
@@ -102,9 +102,10 @@ test("путь дилера: условия → реквизиты → счёт 
   await setup(h);
   await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
   await assert.rejects(h.dealer({ action: "renew", kind: "tenant", id: "t1", planId: "biz", billingPeriod: "monthly" }), /условия/);
-  await h.dealer({ action: "acceptTerms", accept: true });
-  await assert.rejects(h.dealer({ action: "topup", amount: 5000 }), /реквизиты/);
+  await h.store.collection("partners").doc("D1").set({ dealerLegal: null }, { merge: true });
+  await assert.rejects(h.dealer({ action: "acceptTerms", accept: true }), /реквизиты/);
   await h.dealer({ action: "legal", legal });
+  await h.dealer({ action: "acceptTerms", accept: true });
   await assert.rejects(h.dealer({ action: "topup", amount: 500 }), /от 1/);
   await assert.rejects(h.dealer({ action: "topup", amount: NaN }), /от 1/);
   const inv = await h.dealer({ action: "topup", amount: 5000 });
@@ -333,6 +334,33 @@ test("возврат остатка: заявление снимает сумм�
   // Другой дилер не отзовёт чужое заявление.
   await h.store.collection("partners").doc("D2").set({ uid: "u_d2", kind: "dealer", status: "active", dealerBalance: 0, dealerTermsAcceptedAt: admin.firestore.Timestamp.fromMillis(h.now()) });
   await assert.rejects(h.call(h.dealers.handle, { uid: "u_d2", body: { action: "refundCancel", id: r2.id } }), /не найдено/);
+});
+
+test("без реквизитов договор не принять, прежняя редакция — подтвердить новую, дата договора первая", async () => {
+  const h = harness();
+  await setup(h);
+  const ref = h.store.collection("partners").doc("D1");
+  await ref.set({ dealerLegal: null }, { merge: true });
+  await assert.rejects(h.dealer({ action: "acceptTerms", accept: true }), /реквизиты: ФИО предпринимателя, ИНН, ОГРНИП, адрес/);
+  await h.dealer({ action: "legal", legal: { ...legal, account: "", kpp: "" } });
+  await assert.rejects(h.dealer({ action: "acceptTerms", accept: true }), /реквизиты: КПП, расчётный счёт/);
+  assert.deepStrictEqual((await h.dealer({ action: "dashboard" })).dealer.legalGaps, ["КПП", "расчётный счёт"]);
+  assert.ok(!(await ref.get()).data().dealerTermsAcceptedAt);
+  // Дилер, принявший первую редакцию, работает дальше, но видит просьбу подтвердить новую.
+  await h.dealer({ action: "legal", legal });
+  const first = T(h.now() - 14 * DAY);
+  await ref.set({ dealerTermsAcceptedAt: first, dealerTermsEdition: "Редакция № 1 от 11 декабря 2026 г." }, { merge: true });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.termsOutdated, true);
+  await h.dealer({ action: "acceptTerms", accept: true });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.termsOutdated, false);
+  const d = (await ref.get()).data();
+  assert.strictEqual(d.dealerContractAt.toMillis(), first.toMillis());
+  const { contractBlocks } = require("./dealer-contract");
+  const blocks = contractBlocks({ dealer: { ...d, dealerTermsAcceptedAtMs: d.dealerTermsAcceptedAt.toMillis(), dealerContractAtMs: first.toMillis() }, number: "ДЛ-1" });
+  assert.strictEqual(blocks[1].split[0], "Заключён в электронной форме");
+  assert.match(blocks[1].split[1], new RegExp(new Date(first.toMillis()).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }).replace(/\./g, "\\.")));
+  assert.match(blocks[0].h, /№ ДЛ-1 \nо предоставлении/, "между номером и «о» — пробел: иначе при копировании слипается");
+  assert.match(JSON.stringify(blocks), /Редакция № 2/);
 });
 
 test("договор заключается в кабинете: принятие условий сохраняет дату, IP и почту, договор их печатает", async () => {

@@ -16208,7 +16208,7 @@ const DEALER_STATUS = {
   past_due: ['закончилась', 'bad'], cancelled: ['отключена', 'off'],
 };
 
-function dealerLegalForm(l = {}) {
+function dealerLegalForm(l = {}, save = 'Сохранить реквизиты') {
   const v = (k) => esc(l[k] || '');
   const ooo = l.type === 'ooo';
   return `
@@ -16232,7 +16232,7 @@ function dealerLegalForm(l = {}) {
       <label class="field"><span>Почта для документов</span><input id="f-dl-email" type="email" maxlength="120" value="${v('email')}"></label>
       <label class="field"><span>Телефон</span><input id="f-dl-phone" type="tel" maxlength="30" value="${v('phone')}"></label>
     </div>
-    <button class="btn btn-primary" id="f-dl-legal-save" style="width:auto">Сохранить реквизиты</button>
+    <button class="btn btn-primary" id="f-dl-legal-save" style="width:auto">${esc(save)}</button>
     <p class="small muted" style="margin:10px 0 0">Реквизиты нужны для договора, счетов и актов. Хранятся на сервере в России.</p>`;
 }
 
@@ -16268,6 +16268,7 @@ function screenDealer() {
   let error = '';
   // Бот дилера открывает кабинет сразу на поддержке (…?tgapp=1&sup=1).
   let tab = new URLSearchParams(location.search).get('sup') === '1' ? 'support' : 'clients';
+  let editLegal = false; // до договора: вернулись исправить реквизиты
   // Поддержка дилеров: один диалог со специалистом (saas-gateway/support-bot.js,
   // тот же канал, что у менеджеров).
   const sup = { loaded: false, started: false, messages: [], waiting: false, error: '' };
@@ -16356,11 +16357,24 @@ function screenDealer() {
     const dl = d.dealer;
     const s = d.summary;
     const stopped = dl.status !== 'active';
-    if (!dl.termsAcceptedAt) {
+    // Сначала реквизиты: без них договор был бы без второй стороны.
+    if (!dl.termsAcceptedAt && (editLegal || (dl.legalGaps || []).length)) {
       screenEl().innerHTML = shell(`
         <div class="card pt-terms">
           <div class="pt-kicker">Шаг 1 из 2</div>
+          <h2 class="pt-h">Ваши реквизиты</h2>
+          <p class="small">Они встанут в договор, счета и акты. Дилером может быть ИП или организация; самозанятым перепродажа запрещена (422-ФЗ). После этого вы прочитаете договор и примете условия.</p>
+          ${dl.legal && dl.legalGaps.length ? `<p class="small"><b>Осталось указать:</b> ${esc(dl.legalGaps.join(', '))}.</p>` : ''}
+          ${dealerLegalForm(dl.legal || {}, 'Дальше — договор')}
+        </div>`);
+      return bind();
+    }
+    if (!dl.termsAcceptedAt) {
+      screenEl().innerHTML = shell(`
+        <div class="card pt-terms">
+          <div class="pt-kicker">Шаг 2 из 2</div>
           <h2 class="pt-h">Условия дилерской программы</h2>
+          <p class="small muted">Договор заключает: <b>${esc(dl.title || dl.legal?.name || '')}</b>, ИНН ${esc(dl.legal?.inn || '')} · <button type="button" class="pt-link-renew" id="f-dl-legal-edit" style="margin:0">Изменить реквизиты</button></p>
           <p class="small">Вы продаёте доступ к ZalPOS заведениям <b>от своего имени и по своей цене</b>, а подписку клиентам продлеваете со своего баланса со скидкой <b>${esc(String(dl.discountPct))}%</b> от цен на сайте.</p>
           <ul class="pt-list small">
             <li>Это сублицензионный договор (ст. 1238 ГК РФ): вы — ИП или организация, самозанятым перепродажа запрещена (422-ФЗ).</li>
@@ -16552,6 +16566,7 @@ function screenDealer() {
     };
     renderKeepingInputs(screenEl(), shell(`
       ${stopped ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Дилерская программа для вас приостановлена: продление и пополнение недоступны. Вопросы — администратору ZalPOS.</p></div>' : ''}
+      ${dl.termsOutdated ? `<div class="card sec-warn pt-warn"><p class="small" style="margin:0 0 8px"><b>Договор обновлён: ${esc(dl.termsEdition)}</b><br>Скидка и условия оплаты прежние. Уточнено: прежняя скидка действует до дня изменения, оплаченные подписки и баланс новая редакция не затрагивает, право выдавать сублицензии подтверждено письменно.</p><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" id="f-dl-contract" style="width:auto;margin:0">Скачать договор</button><button class="btn btn-primary" id="f-dl-reaccept" style="width:auto;margin:0">Принимаю новую редакцию</button></div></div>` : ''}
       ${needLegal ? '<div class="card sec-warn pt-warn"><p class="small" style="margin:0">Заполните реквизиты — без них не выставить счёт на пополнение и не собрать договор. Вкладка «Реквизиты».</p></div>' : ''}
       ${dl.mode === 'direct' ? (() => {
         const c = d.commissions || { list: [], accrued: 0, paid: 0 };
@@ -16655,10 +16670,18 @@ function screenDealer() {
     screenEl().querySelectorAll('#f-dl-contract').forEach((b) => {
       b.onclick = async () => { try { await downloadFromGateway('dealerDoc', { doc: 'contract' }, 'Договор.docx'); toast('Договор скачан'); } catch (e) { toast(`Не получилось: ${e?.message || e}`); } };
     });
+    if ($$('f-dl-legal-edit')) {
+      $$('f-dl-legal-edit').onclick = () => { editLegal = true; draw(); };
+    }
+    if ($$('f-dl-reaccept')) {
+      $$('f-dl-reaccept').onclick = async () => {
+        try { await callSaasGateway('dealer', { action: 'acceptTerms', accept: true }); toast('Новая редакция подтверждена'); await load(); } catch (e) { toast(`Не получилось: ${e?.message || e}`); }
+      };
+    }
     if ($$('f-dl-accept')) {
       $$('f-dl-accept').onclick = async () => {
         if (!$$('f-dl-terms').checked) { toast('Отметьте, что принимаете условия'); return; }
-        try { await callSaasGateway('dealer', { action: 'acceptTerms', accept: true }); tab = 'legal'; await load(); } catch (e) { toast(`Не получилось: ${e?.message || e}`); }
+        try { await callSaasGateway('dealer', { action: 'acceptTerms', accept: true }); tab = 'clients'; await load(); } catch (e) { toast(`Не получилось: ${e?.message || e}`); }
       };
     }
     if ($$('f-dl-copy')) $$('f-dl-copy').onclick = () => copyToClipboard($$('f-dl-link').value);
@@ -16760,6 +16783,7 @@ function screenDealer() {
             email: val('f-dl-email'), phone: val('f-dl-phone'),
           } });
           toast('Реквизиты сохранены');
+          editLegal = false;
           tab = 'clients';
           await load();
         } catch (e) { toast(`Не сохранено: ${e?.message || e}`); }
@@ -16787,16 +16811,16 @@ function screenDealer() {
 
 function screenDealerTerms() {
   screenEl().innerHTML = publicPageWrapHtml('Дилерская программа ZalPOS', `
-    <p class="small muted">Редакция № 1 от 11 декабря 2026 г.</p>
+    <p class="small muted">Редакция № 2 от 25 декабря 2026 г.</p>
     <div class="card">
       ${legalSection('1. Кто может стать дилером', [
         'Дилер — индивидуальный предприниматель или организация, которая сама продаёт заведениям общепита доступ к программе ZalPOS: от своего имени, по своей цене и со своими договорами. Самозанятые (налог на профессиональный доход) дилерами быть не могут — им запрещено перепродавать имущественные права (п. 2 ч. 2 ст. 4 Федерального закона № 422-ФЗ).',
-        'Дилера подключает администратор платформы. С дилером заключается сублицензионный (дилерский) договор о предоставлении права использования программы с правом выдачи сублицензий (ст. 1238 ГК РФ). Договор заключается в электронной форме: дилер принимает условия в своём кабинете (ст. 434, 438 ГК РФ), его действия в кабинете подписаны простой электронной подписью (ст. 6 Федерального закона № 63-ФЗ); бумага и квалифицированная подпись не нужны, но договор можно распечатать и подписать по желанию сторон.',
+        'Дилера подключает администратор платформы. С дилером заключается сублицензионный (дилерский) договор о предоставлении права использования программы с правом выдачи сублицензий (ст. 1238 ГК РФ). Договор заключается в электронной форме: дилер сначала указывает в кабинете свои реквизиты, затем принимает условия (ст. 434, 438 ГК РФ), его действия в кабинете подписаны простой электронной подписью (ст. 6 Федерального закона № 63-ФЗ); бумага и квалифицированная подпись не нужны, но договор можно распечатать и подписать по желанию сторон.',
       ])}
       ${legalSection('2. Как это работает', [
         'Дилер приглашает заведения по своей ссылке или на почту (только с согласия получателя — ст. 18 Федерального закона «О рекламе»). Заведение регистрируется само и принимает правила использования и политику обработки персональных данных. В кабинете заведения видно, что подписку оплачивает дилер.',
         'Дилер вносит аванс на баланс по счёту (от 1 000 ₽) безналичным переводом с расчётного счёта; баланс пополняется после поступления денег. Продление подписки заведению — в кабинете дилера: цена тарифа на сайте минус скидка дилера, сумма списывается с баланса, срок продлевается сразу. Можно включить автопродление — за 2 дня до конца срока.',
-        'Скидку дилера устанавливает договор (по умолчанию 30 %). Цену для заведения дилер определяет сам; ZalPOS цену дилера не контролирует.',
+        'Скидку дилера устанавливает договор (по умолчанию 30 %). Об изменении скидки или условий ZalPOS предупреждает не менее чем за 30 дней; до дня изменения действуют прежние, оплаченные периоды не пересчитываются. Цену для заведения дилер определяет сам; ZalPOS цену дилера не контролирует.',
         'Подключение и настройку программы, установку оборудования, перенос данных, обучение и поддержку заведения дилер оказывает сам, по своему договору и за свою плату. Эта плата полностью (100 %) принадлежит дилеру и его людям — ZalPOS её не берёт, доли с неё не получает и в расчётах не участвует.',
       ])}
       ${legalSection('3. Документы и расчёты', [
