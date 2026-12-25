@@ -15194,8 +15194,9 @@ function renderKeepingInputs(root, html) {
   const scrolls = [];
   root.querySelectorAll('.nav-drawer[id]').forEach((el) => { if (el.scrollTop) scrolls.push([el.id, el.scrollTop]); });
 
-  // Раскрытые списки (data-keep) при обновлении данных не закрываются.
-  const keep = (el) => `${el.dataset.keep}|${el.querySelector('summary')?.textContent.replace(/\d/g, '')}`;
+  // Раскрытые списки (data-keep) при обновлении данных не закрываются. Пробелы
+  // не сравниваем: в показанном заголовке они уже неразрывные, в новом — ещё нет.
+  const keep = (el) => `${el.dataset.keep}|${el.querySelector('summary')?.textContent.replace(/[\d\s]/g, '')}`;
   const openLists = new Set([...root.querySelectorAll('details[data-keep][open]')].map(keep));
 
   root.innerHTML = html;

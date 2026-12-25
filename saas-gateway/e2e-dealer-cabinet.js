@@ -144,7 +144,12 @@ const has = (page, text) => page.waitForFunction((t) => document.body.innerText.
   await fits(m, "выплаты в панели");
   await shot(m, "6-панель выплата");
   // Одну оплату клиенту вернули.
+  // Раскрытый список переживает обновление данных (после скачивания акта панель перечитывается).
+  await m.waitForTimeout(600);
   await m.evaluate(() => document.querySelectorAll("details").forEach((x) => { x.open = true; }));
+  assert.ok(await saved(m, () => m.click(".f-dlr-comact")) > 3000);
+  await m.waitForTimeout(900);
+  assert.ok(await m.locator(".f-dlr-comback").last().isVisible(), "список «Из чего сложилось» закрылся сам");
   await m.locator(".f-dlr-comback").last().click();
   await m.click(".zd-ok");
   await m.waitForFunction(() => /перевести 1.197/.test(document.body.innerText.replace(/\s/g, " ")));
