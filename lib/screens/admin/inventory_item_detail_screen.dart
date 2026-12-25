@@ -20,6 +20,7 @@ import '../../utils/stock_codes.dart';
 import '../../widgets/stock_codes_sheet.dart';
 import 'stock_scan.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Карточка одной позиции склада: текущий остаток, быстрые действия
 /// (приход / списание / ручная корректировка на точное значение),
@@ -39,10 +40,22 @@ class InventoryItemDetailScreen extends StatelessWidget {
         child: StreamBuilder<InventoryItem?>(
           stream: fs.inventoryItemStream(itemId),
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
             final item = snap.data;
             if (item == null) {
-              return const Center(child: Text('Позиция удалена'));
+              final waiting = snap.connectionState == ConnectionState.waiting;
+              return Column(children: [
+                AppBar(title: const Text('Продукт')),
+                Expanded(
+                  child: Center(
+                    child: waiting
+                        ? const CircularProgressIndicator()
+                        : const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text('Продукт не нашёлся: его удалили или нет связи с сервером.', textAlign: TextAlign.center),
+                          ),
+                  ),
+                ),
+              ]);
             }
             return HidScannerListener(
               enabled: kSaasMode,
@@ -811,9 +824,7 @@ class _MovesListState extends State<_MovesList> {
               onCancel: m.canCancel ? () => _cancel(m) : null,
             );
           }
-          if (!snap.hasData) {
-            return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-          }
+          if (!snap.hasData) return DataWait(snap.error, padding: const EdgeInsets.all(24));
           if (moves.isEmpty && !more) {
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),

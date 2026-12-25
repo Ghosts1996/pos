@@ -13,6 +13,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/parse.dart';
+import '../../widgets/load_failed_view.dart';
 
 /// Настройка порогов и процента кешбека программы лояльности гостя —
 /// те же 5 уровней (Бронза/Серебро/Золото/Платина/Алмаз), что показаны
@@ -204,6 +205,10 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
       ];
 
   bool _loading = true;
+
+  /// Настройки не пришли: форму не показываем — «Сохранить» записало бы
+  /// поверх настоящих значения по умолчанию.
+  Object? _loadError;
   bool _saving = false;
   String? _error;
 
@@ -262,7 +267,7 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
         }
       }
     } catch (e) {
-      _error = 'Не удалось загрузить: ${humanError(e, lower: true)}';
+      _loadError = e;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -317,6 +322,20 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final failed = _loadError;
+    if (failed != null) {
+      return LoadFailedScaffold(
+        title: 'Программа лояльности',
+        error: failed,
+        onRetry: () {
+          setState(() {
+            _loadError = null;
+            _loading = true;
+          });
+          _load();
+        },
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Программа лояльности')),
       body: CenteredBody(

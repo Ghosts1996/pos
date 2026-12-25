@@ -5,6 +5,7 @@ import '../../utils/constants.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/parse.dart';
+import '../../widgets/load_failed_view.dart';
 
 /// Длительность сеанса кальяна — у каждого заведения своя (час, два, без
 /// таймера). См. AppConstants.sessionMinutes/loadSessionDurationSettings.
@@ -18,6 +19,10 @@ class SessionSettingsScreen extends StatefulWidget {
 class _SessionSettingsScreenState extends State<SessionSettingsScreen> {
   final _doc = AppScope.col('settings').doc('sessionDuration');
   bool _loading = true;
+
+  /// Настройки не пришли: форму не показываем — «Сохранить» записало бы
+  /// поверх настоящих значения по умолчанию.
+  Object? _loadError;
   bool _saving = false;
   String? _error;
 
@@ -68,7 +73,7 @@ class _SessionSettingsScreenState extends State<SessionSettingsScreen> {
         });
       }
     } catch (e) {
-      _error = 'Не удалось загрузить: ${humanError(e, lower: true)}';
+      _loadError = e;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -111,6 +116,20 @@ class _SessionSettingsScreenState extends State<SessionSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final failed = _loadError;
+    if (failed != null) {
+      return LoadFailedScaffold(
+        title: 'Длительность сеанса',
+        error: failed,
+        onRetry: () {
+          setState(() {
+            _loadError = null;
+            _loading = true;
+          });
+          _load();
+        },
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Длительность сеанса')),
       body: CenteredBody(

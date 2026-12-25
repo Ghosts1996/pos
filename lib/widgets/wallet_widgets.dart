@@ -12,6 +12,7 @@ import '../services/wallet_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../utils/human_error.dart';
+import 'data_wait.dart';
 
 /// Карточки и окна «Депозиты и долги» кассы (SaaS). Стиль — как админка:
 /// бумага, тонкие рамки, крупные цифры антиквой, латунь для депозита и
@@ -423,7 +424,7 @@ class GuestWalletScreen extends StatelessWidget {
       body: StreamBuilder(
         stream: AppScope.loyaltyCol('clients').doc(uid).snapshots(),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return DataWait(snap.error);
           if (!snap.data!.exists) return const Center(child: Text('Гость не найден'));
           final g = ClientProfile.fromDoc(snap.data!);
           return _GuestWalletBody(guest: g, fallbackName: guestName);

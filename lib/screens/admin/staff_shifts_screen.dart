@@ -409,15 +409,18 @@ class _StaffShiftsScreenState extends State<StaffShiftsScreen> {
                 child: Row(
                   children: [
                     const Text('Сотрудник: '),
-                    DropdownButton<String?>(
-                      value: _employeeFilter,
-                      hint: const Text('Все'),
-                      items: [
-                        const DropdownMenuItem<String?>(value: null, child: Text('Все')),
-                        ..._employees
-                            .map((e) => DropdownMenuItem<String?>(value: e.id, child: Text(e.name))),
-                      ],
-                      onChanged: (v) => setState(() => _employeeFilter = v),
+                    Expanded(
+                      child: DropdownButton<String?>(
+                        isExpanded: true,
+                        value: _employeeFilter,
+                        hint: const Text('Все'),
+                        items: [
+                          const DropdownMenuItem<String?>(value: null, child: Text('Все')),
+                          for (final e in _employees)
+                            DropdownMenuItem<String?>(value: e.id, child: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (v) => setState(() => _employeeFilter = v),
+                      ),
                     ),
                   ],
                 ),

@@ -11,6 +11,7 @@ import '../../utils/hourly.dart';
 import '../../utils/money.dart';
 import '../../utils/sale_kind.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Почасовая оплата (SaaS): кабинки, караоке, бильярд, переговорная.
 /// Цена часа — у каждой позиции; запас минут — на всё заведение. Позиции
@@ -183,9 +184,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
                 return Text('Не удалось загрузить столы: ${humanError(snap.error!, lower: true)}',
                     style: TextStyle(color: AppColors.danger));
               }
-              if (!snap.hasData) {
-                return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-              }
+              if (!snap.hasData) return DataWait(snap.error, padding: const EdgeInsets.all(24));
               final tables = snap.data!;
               if (tables.isEmpty) {
                 return Text('Столов пока нет — добавьте их в «Схеме зала».', style: TextStyle(color: AppColors.textMuted));
@@ -262,9 +261,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
                 return Text('Не удалось загрузить позиции: ${humanError(snap.error!, lower: true)}',
                     style: TextStyle(color: AppColors.danger));
               }
-              if (!snap.hasData) {
-                return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-              }
+              if (!snap.hasData) return DataWait(snap.error, padding: const EdgeInsets.all(24));
               final items = snap.data!;
               if (items.isEmpty) {
                 return Container(

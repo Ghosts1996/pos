@@ -10,6 +10,7 @@ import 'employee_edit_screen.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/payroll_guard.dart';
+import '../../widgets/data_wait.dart';
 
 class EmployeesScreen extends StatefulWidget {
   /// Кто вошёл — им подписываются правки оплаты (см. PayrollGuard).
@@ -44,10 +45,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
         child: StreamBuilder<List<Employee>>(
           stream: _employees,
           builder: (context, snap) {
-            if (snap.hasError) {
-              return const Center(child: Text('Не удалось загрузить сотрудников — проверьте интернет'));
-            }
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             _all = snap.data!;
             final employees = [...snap.data!]
               ..sort((a, b) {

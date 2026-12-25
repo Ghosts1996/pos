@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import '../services/app_auth.dart';
 import '../utils/parse.dart' show tidyNum;
 import 'cache_store.dart';
+import 'missing_data.dart';
 import 'server_clock.dart';
 
 // Движок собственного сервера данных: кэш документов на устройстве, очередь
@@ -221,6 +222,12 @@ class QSpec {
       };
 
   late final String key = jsonEncode(toWire());
+
+  /// Нашлось в памяти устройства не всё? Пусто — неизвестно, есть ли документы
+  /// на сервере; отбор за период (отчёт, история) — в памяти лежит лишь то,
+  /// что касса видела раньше.
+  bool maybeIncomplete(List<String> paths) =>
+      paths.isEmpty || filters.any((f) => isTs(f.value) && f.op.startsWith('>'));
 
   bool inCollection(String docPath) {
     final parent = parentOf(docPath);
@@ -792,6 +799,9 @@ class LocalEngine {
   }
 
   @visibleForTesting
+  int get debugSubs => _subs.length;
+
+  @visibleForTesting
   void debugTouch(Iterable<String> paths) => paths.forEach(_docChanged);
 
   /// Сохранить всё сразу (приложение уходит в фон или закрывается).
@@ -1059,20 +1069,23 @@ class LocalEngine {
   Future<(DocView, bool fromCache)> getDoc(String path, String source) async {
     if (source == 'cache') return (_cachedDocOrThrow(path), true);
     if (source == 'default' && _syncedDocSub(path) != null) return (view(path), false);
-    if (source == 'default' && knownOffline) return (_cachedDocOrThrow(path), true);
+    if (source == 'default' && knownOffline) return (_cachedDocOrThrow(path, missing: true), true);
     try {
       final j = await post('/db/get', {'paths': [path]}, timeout: const Duration(seconds: 12));
       _absorbDocs(j['docs'] as List);
       return (view(path), false);
     } on _Offline {
       if (source == 'server') throw dbError('unavailable', 'Нет связи с сервером');
-      return (_cachedDocOrThrow(path), true);
+      return (_cachedDocOrThrow(path, missing: true), true);
     }
   }
 
-  DocView _cachedDocOrThrow(String path) {
+  DocView _cachedDocOrThrow(String path, {bool missing = false}) {
     final v = view(path);
-    if (!v.known) throw dbError('unavailable', 'Документа нет в памяти устройства, а связи с сервером нет');
+    if (!v.known) {
+      if (missing) MissingData.noteOnce();
+      throw dbError('unavailable', 'Документа нет в памяти устройства, а связи с сервером нет');
+    }
     return v;
   }
 
@@ -1082,15 +1095,24 @@ class LocalEngine {
     if (source == 'default' && live != null && live.synced && live.error == null && online.value) {
       return (evalQuery(q, live.membership), false);
     }
-    if (source == 'default' && knownOffline) return (evalQuery(q, live?.membership), true);
+    (List<String>, bool) cached() {
+      final paths = evalQuery(q, live?.membership);
+      if (live?.membership == null && q.maybeIncomplete(paths)) MissingData.noteOnce();
+      return (paths, true);
+    }
+
+    if (source == 'default' && knownOffline) return cached();
     try {
       final j = await post('/db/query', {'query': q.toWire()});
       final list = j['docs'] as List;
       _absorbDocs(list);
       return (evalQuery(q, [for (final d in list) (d as Map)['path'] as String]), false);
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') MissingData.deny(q.col);
+      rethrow;
     } on _Offline {
       if (source == 'server') throw dbError('unavailable', 'Нет связи с сервером');
-      return (evalQuery(q, live?.membership), true);
+      return cached();
     }
   }
 
@@ -1467,6 +1489,7 @@ class LocalEngine {
   void unlisten(Sub s, SubListener l) {
     s.listeners.remove(l);
     if (s.listeners.isNotEmpty) return;
+    MissingData.clear(s);
     // Экран перестроился — подписка вернётся через мгновение; не дёргаем сервер.
     s.dropTimer?.cancel();
     s.dropTimer = Timer(const Duration(seconds: 5), () {
@@ -1727,6 +1750,7 @@ class LocalEngine {
       }
     }
     if (j['initial'] == true || !s.synced) s.synced = true;
+    MissingData.clear(s);
     _notifySub(s);
   }
 

@@ -10,6 +10,7 @@ import '../../services/keg_service.dart';
 import '../../services/scanner_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
+import '../../widgets/data_wait.dart';
 
 /// Разливное пиво (SaaS): кеги на кране — остаток, какие позиции из какой
 /// кеги, «Поставить кегу на кран» и «Кега закончилась».
@@ -29,8 +30,7 @@ class KegsScreen extends StatelessWidget {
       body: StreamBuilder<List<Keg>>(
         stream: KegService.instance.onTapStream(),
         builder: (context, snap) {
-          if (snap.hasError) return Center(child: Text(humanError(snap.error)));
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return DataWait(snap.error);
           final kegs = snap.data!;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -266,7 +266,7 @@ class _ConnectKegScreenState extends State<ConnectKegScreen> {
               // Сначала — похожие на пиво и с объёмом в мл/л.
               bool beerish(MenuItem m) => portionLitersOf(m) > 0 || RegExp(r'пив|лагер|эль|стаут|сидр|beer', caseSensitive: false).hasMatch(m.name);
               final list = [...all.where(beerish), ...all.where((m) => !beerish(m))];
-              if (!snap.hasData) return const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()));
+              if (!snap.hasData) return DataWait(snap.error, padding: const EdgeInsets.all(16));
               return Column(children: [
                 for (final m in list.take(60))
                   _PortionRow(

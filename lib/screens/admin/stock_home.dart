@@ -23,6 +23,7 @@ import 'inventory_item_detail_screen.dart';
 import 'processing_screen.dart';
 import 'receiving_screen.dart';
 import 'writeoff_screen.dart';
+import '../../widgets/data_wait.dart';
 
 /// Что показать в списке.
 enum StockFilter {
@@ -89,7 +90,7 @@ class _StockHomeState extends State<StockHome> {
         builder: (context, exp) => StreamBuilder<List<InventoryItem>>(
           stream: _stock,
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             return CenteredBody(maxWidth: 900, child: _list(snap.data!, exp.data ?? const []));
           },
         ),

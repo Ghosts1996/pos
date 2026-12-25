@@ -32,6 +32,7 @@ import '../../widgets/table_checks_sheet.dart';
 import '../../widgets/table_tile.dart';
 import '../../widgets/takeaway_sheet.dart';
 import 'table_detail_screen.dart';
+import '../../widgets/data_wait.dart';
 
 /// Какие столы показывать.
 enum _HallFilter { all, free, busy, ending, reserved }
@@ -229,7 +230,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
                   return _message(Icons.cloud_off_outlined, 'Не удалось загрузить зал',
                       'Проверьте интернет — столы появятся, как только связь вернётся.');
                 }
-                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                if (!snap.hasData) return DataWait(snap.error);
                 final tables = snap.data!;
                 if (tables.isEmpty) {
                   return _message(Icons.table_restaurant_outlined, 'Столов пока нет',

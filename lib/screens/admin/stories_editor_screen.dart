@@ -14,6 +14,7 @@ import '../../build_info.dart';
 import '../../data/app_db.dart';
 import '../../utils/story_links.dart';
 import '../../widgets/story_link_field.dart';
+import '../../widgets/data_wait.dart';
 
 /// Лента заведения: карточки, которые видит гость в своём приложении.
 ///
@@ -55,7 +56,7 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
         child: StreamBuilder<QuerySnapshot>(
           stream: AppScope.col('stories').orderBy('createdAt', descending: true).snapshots(),
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             // Порядок ровно тот же, что видит гость в ленте: иначе
             // администратор переставляет карточки вслепую — у него они идут
             // по времени создания, а у гостя по полю order.

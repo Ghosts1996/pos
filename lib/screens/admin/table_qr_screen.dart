@@ -7,6 +7,7 @@ import '../../services/app_scope.dart';
 import '../../services/firestore_service.dart';
 import '../../services/table_key_service.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/data_wait.dart';
 
 /// QR-коды столов для печати.
 ///
@@ -185,7 +186,7 @@ class _TableQrScreenState extends State<TableQrScreen> {
                       stream: fs.tablesStream(),
                       builder: (context, snap) {
                         final keys = keysSnap.data ?? const <String, String>{};
-                        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                        if (!snap.hasData) return DataWait(snap.error);
                         final tables = snap.data!..sort((a, b) => a.name.compareTo(b.name));
                         if (tables.isEmpty) {
                           return Center(

@@ -11,6 +11,7 @@ import '../utils/human_error.dart';
 import '../utils/money.dart';
 import '../utils/revision.dart';
 import 'editor_parts.dart';
+import 'data_wait.dart';
 
 /// Ревизия: начать или продолжить и прошлые итоги. Одна на вкладку «Склад» и
 /// на меню сотрудника.
@@ -90,7 +91,7 @@ class _RevisionHomeState extends State<RevisionHome> {
               future: _past,
               builder: (context, h) {
                 if (h.hasError) return _muted('Не загрузились — проверьте интернет');
-                if (!h.hasData) return const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()));
+                if (!h.hasData) return DataWait(h.error, padding: const EdgeInsets.all(16));
                 final list = [for (final c in h.data!) if (c.status != 'in_progress') c];
                 if (list.isEmpty) return _muted('Здесь появятся итоги: недостача, излишки и кто считал');
                 return EditorSection(title: '', padding: EdgeInsets.zero, children: [

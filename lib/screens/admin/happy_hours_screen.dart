@@ -16,6 +16,7 @@ import '../../widgets/editor_parts.dart';
 import '../../widgets/empty_state_card.dart';
 import '../../widgets/happy_price_text.dart';
 import '../../widgets/save_bar.dart';
+import '../../widgets/data_wait.dart';
 
 /// «Счастливые часы» (SaaS): в тихое время выбранные разделы дешевле.
 class HappyHoursScreen extends StatefulWidget {
@@ -57,7 +58,7 @@ class _HappyHoursScreenState extends State<HappyHoursScreen> {
             body: StreamBuilder<List<HappyHour>>(
               stream: _hours,
               builder: (context, snap) {
-                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                if (!snap.hasData) return DataWait(snap.error);
                 final list = [...snap.data!]..sort((a, b) => a.fromMinutes.compareTo(b.fromMinutes));
                 return Center(
                   child: ConstrainedBox(

@@ -16,6 +16,7 @@ import '../../utils/parse.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/service_charge.dart';
 import '../../utils/table_deposit.dart';
+import '../../widgets/data_wait.dart';
 
 /// «Разделить счёт» — компания платит не одним чеком.
 ///
@@ -346,7 +347,7 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
   Widget _mergeMode(double side) => StreamBuilder<List<SessionModel>>(
         stream: _open,
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return DataWait(snap.error);
           final list = [for (final o in snap.data!) if (o.id != s.id && !o.isTakeaway) o]
             ..sort((a, b) {
               final here = (b.tableId == s.tableId ? 1 : 0) - (a.tableId == s.tableId ? 1 : 0);

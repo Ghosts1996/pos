@@ -15,6 +15,7 @@ import '../../services/signals/signal_settings.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../widgets/save_bar.dart';
+import '../../widgets/load_failed_view.dart';
 
 /// «Звонки и сигналы»: громкий сигнал кухни, вибрация официанту и на
 /// часы, Wi‑Fi реле со звонком или лампой, зуммер принтера и сигналы
@@ -30,6 +31,10 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
   final _doc = AppScope.col('settings').doc('integrations');
   late SignalSettings _s = signalSettings;
   bool _loading = true;
+
+  /// Настройки не пришли: форму не показываем — «Сохранить» записало бы
+  /// поверх настоящих значения по умолчанию.
+  Object? _loadError;
   bool _dirty = false;
   bool _saving = false;
   String? _lanResult;
@@ -46,7 +51,7 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
       final data = (await _doc.get()).data();
       if (mounted) setState(() => _s = SignalSettings.fromMap(data));
     } catch (e) {
-      _snack('Не удалось загрузить: ${humanError(e, lower: true)}');
+      if (mounted) setState(() => _loadError = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -80,6 +85,20 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final failed = _loadError;
+    if (failed != null) {
+      return LoadFailedScaffold(
+        title: 'Сигналы',
+        error: failed,
+        onRetry: () {
+          setState(() {
+            _loadError = null;
+            _loading = true;
+          });
+          _load();
+        },
+      );
+    }
     return PopScope(
       canPop: !_dirty,
       onPopInvokedWithResult: (didPop, _) async {

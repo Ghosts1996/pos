@@ -39,7 +39,8 @@ class FiscalQueue {
     // Регистратор в зале доступен и без интернета — его пробуем всегда.
     final kassa = kassaFor(receipt);
     final cloud = kassa is! LocalKkt;
-    if (cloud && !NetStatus.online.value) {
+    // Лежит только сервер ZalPOS — у онлайн-кассы свой, чек пробиваем.
+    if (cloud && !NetStatus.online.value && !NetStatus.serverOnly.value) {
       await enqueue(receipt);
       return const FiscalReceiptResult.queued();
     }

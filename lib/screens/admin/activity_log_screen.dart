@@ -18,6 +18,7 @@ import '../../widgets/ai_rich_text.dart';
 import '../../build_info.dart';
 import '../../widgets/empty_state_card.dart';
 import '../../widgets/camera_record_button.dart';
+import '../../widgets/data_wait.dart';
 
 /// Три ленты в одном экране:
 ///  • «Сводки ИИ» — что фоновые агенты нашли и предложили;
@@ -123,7 +124,7 @@ class _NotesTabState extends State<_NotesTab> {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: AiScheduler.instance.notesStream(),
       builder: (context, snap) {
-        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        if (!snap.hasData) return DataWait(snap.error);
         final docs = snap.data!.docs;
         if (docs.isEmpty) {
           return ListView(children: [
@@ -195,7 +196,7 @@ class _AiActionsTab extends StatelessWidget {
           .limit(150)
           .snapshots(),
       builder: (context, snap) {
-        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        if (!snap.hasData) return DataWait(snap.error);
         final docs = snap.data!.docs;
         if (docs.isEmpty && kSaasMode) {
           return const EmptyStateCard(
@@ -390,7 +391,7 @@ class _AuditTabState extends State<_AuditTab> {
           child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: AuditLogService.instance.stream(),
             builder: (context, snap) {
-              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+              if (!snap.hasData) return DataWait(snap.error);
               final docs = snap.data!.docs;
               if (docs.isEmpty) {
                 if (kSaasMode) {

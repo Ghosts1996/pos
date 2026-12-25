@@ -8,6 +8,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Подарочные сертификаты — коды на бонусы.
 ///
@@ -55,7 +56,7 @@ class _GiftCardsScreenState extends State<GiftCardsScreen> {
               child: StreamBuilder<List<GiftCard>>(
                 stream: _service.activeCardsStream(),
                 builder: (context, snap) {
-                  if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                  if (!snap.hasData) return DataWait(snap.error);
                   final cards = snap.data!;
                   if (cards.isEmpty) {
                     return Center(

@@ -4,8 +4,8 @@ import '../../models/client_models.dart';
 import '../../services/guest_link_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/phone_utils.dart';
-import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
+import '../../widgets/data_wait.dart';
 
 /// Отзывы гостей — кто, когда и что поставил.
 ///
@@ -64,12 +64,7 @@ class _ReviewsScreenState extends State<ReviewsScreen> {
         child: StreamBuilder<List<GuestReview>>(
           stream: _link.recentReviewsStream(limit: 100),
           builder: (context, snap) {
-            if (snap.hasError) {
-              return Center(child: Text('Ошибка: ${humanError(snap.error, lower: true)}'));
-            }
-            if (!snap.hasData) {
-              return const Center(child: CircularProgressIndicator());
-            }
+            if (!snap.hasData) return DataWait(snap.error);
 
             final all = snap.data!;
             final list = _onlyBelow == 0

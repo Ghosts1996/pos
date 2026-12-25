@@ -21,6 +21,7 @@ import '../../widgets/table_shape.dart';
 import '../../widgets/table_tile.dart';
 import '../../utils/human_error.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Редактор карты зала: зоны, расстановка столов перетаскиванием,
 /// добавление, переименование и удаление, стены помещения.
@@ -1434,10 +1435,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       body: StreamBuilder<List<TableModel>>(
         stream: _stream,
         builder: (context, snap) {
-          if (snap.hasError) {
-            return const Center(child: Text('Не удалось загрузить столы — проверьте интернет'));
-          }
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return DataWait(snap.error);
           _tables = snap.data!.map((t) {
             final m = _moved[t.id];
             if (m == null) return t;

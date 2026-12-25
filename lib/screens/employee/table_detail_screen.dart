@@ -47,6 +47,7 @@ import '../../utils/money.dart';
 import '../../utils/kitchen_slips.dart';
 import '../../utils/time_cafe.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 class TableDetailScreen extends StatefulWidget {
   final TableModel table;
@@ -2394,7 +2395,7 @@ class _MoveTableScreenSaasState extends State<_MoveTableScreenSaas> {
       body: StreamBuilder<List<TableModel>>(
         stream: _tables,
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return DataWait(snap.error);
           return StreamBuilder<List<ReservationModel>>(
             stream: _res,
             builder: (context, resSnap) {
@@ -2433,7 +2434,7 @@ class _MoveTableScreen extends StatelessWidget {
       body: StreamBuilder<List<TableModel>>(
         stream: fs.tablesStream(),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return DataWait(snap.error);
           final tables = snap.data!.where((t) => t.id != currentTable.id).toList()
             ..sort((a, b) => a.name.compareTo(b.name));
           if (tables.isEmpty) {

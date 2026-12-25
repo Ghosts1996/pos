@@ -11,6 +11,7 @@ import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../widgets/save_bar.dart';
 import '../../widgets/wallet_widgets.dart';
+import '../../widgets/data_wait.dart';
 
 /// Админ → «Депозиты и долги» (только SaaS): должники, депозиты гостей,
 /// депозит столов и настройки (документ settings/wallet).
@@ -289,6 +290,9 @@ class _WalletSettingsTab extends StatefulWidget {
 class _WalletSettingsTabState extends State<_WalletSettingsTab> {
   final _doc = AppScope.col('settings').doc('wallet');
   bool _loading = true;
+
+  /// Настройки не пришли: «Сохранить» записало бы поверх значения по умолчанию.
+  Object? _loadError;
   bool _saving = false;
   String? _error;
 
@@ -329,7 +333,7 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
         _limit.text = numText(WalletSettings.debtLimit);
       });
     } catch (e) {
-      _error = 'Не удалось загрузить: ${humanError(e, lower: true)}';
+      _loadError = e;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -399,7 +403,7 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading || _loadError != null) return DataWait(_loadError);
     return Column(children: [
       Expanded(child: _list()),
       SaveBar(onPressed: _save, saving: _saving),

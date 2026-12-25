@@ -12,6 +12,7 @@ import '../../utils/table_label.dart';
 import '../../utils/tech_card_guess.dart';
 import '../../widgets/list_search_field.dart';
 import '../../widgets/recipe_editor.dart';
+import '../../widgets/data_wait.dart';
 
 /// Фудкост выше этого — повод посмотреть цену (тот же порог по умолчанию,
 /// что у фудкост-сторожа на сервере).
@@ -93,14 +94,19 @@ class _RecipesTabState extends State<RecipesTab> {
           builder: (context, menu) => StreamBuilder<List<InventoryItem>>(
             stream: _stock,
             builder: (context, stock) {
-              if (!menu.hasData || !stock.hasData) return const Center(child: CircularProgressIndicator());
-              return _body(cats.data ?? const [], menu.data!, {for (final i in stock.data!) if (!i.ware) i.id: i});
+              if (!menu.hasData || !stock.hasData) return DataWait(menu.error ?? stock.error);
+              return _body(cats.data ?? const [], menu.data!, stock.data!);
             },
           ),
         ),
       );
 
-  Widget _body(List<MenuCategory> cats, List<MenuItem> items, Map<String, InventoryItem> stock) {
+  // Посчитанное — пока меню и склад те же: буква в поиске не пересчитывает всё.
+  Object? _forMenu, _forStock;
+  List<_Row> _rows = const [];
+
+  Widget _body(List<MenuCategory> cats, List<MenuItem> items, List<InventoryItem> all) {
+    final stock = {for (final i in all) if (!i.ware) i.id: i};
     if (items.isEmpty) {
       return Center(
         child: Padding(
@@ -110,7 +116,12 @@ class _RecipesTabState extends State<RecipesTab> {
         ),
       );
     }
-    final rows = [for (final m in items) _Row(m, stock)];
+    if (!identical(_forMenu, items) || !identical(_forStock, all)) {
+      _forMenu = items;
+      _forStock = all;
+      _rows = [for (final m in items) _Row(m, stock)];
+    }
+    final rows = _rows;
     final counts = {for (final f in _Filter.values) f: rows.where((r) => r.fits(f)).length};
     // Последнее такое блюдо исправили — фильтр возвращается ко всем сам.
     final filter = counts[_filter] == 0 ? _Filter.all : _filter;

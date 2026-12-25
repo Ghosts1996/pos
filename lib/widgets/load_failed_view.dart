@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
@@ -31,8 +33,9 @@ class LoadFailedScaffold extends StatelessWidget {
                     textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 Text(
-                  'Нет связи с сервером, а на этом устройстве настроек ещё нет. Проверьте интернет и повторите. '
-                  '(${humanError(error, lower: true)})',
+                  humanError(error) == humanError(TimeoutException('')) || humanError(error).startsWith('Нет связи')
+                      ? 'Нет связи с сервером, а на этом устройстве настроек ещё нет. Проверьте интернет и повторите.'
+                      : '${humanError(error)}.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textMuted),
                 ),

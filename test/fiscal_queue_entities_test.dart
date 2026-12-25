@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/models/fiscal_receipt.dart';
 import 'package:hookah_pos/services/fiscal_queue.dart';
 import 'package:hookah_pos/services/kassa_service.dart';
+import 'package:hookah_pos/services/net_status.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Kassa implements KassaService {
@@ -40,5 +41,24 @@ void main() {
     a.silent = false;
     await FiscalQueue.flush();
     expect([a.sent, FiscalQueue.pending.value], [['1', '3'], 0]);
+  });
+
+  test('лежит только сервер ZalPOS — чек идёт в онлайн-кассу; нет интернета — ждёт в очереди', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final a = _Kassa();
+    kassaService = a;
+    addTearDown(() {
+      kassaService = NoKassaService();
+      NetStatus.online.value = true;
+      NetStatus.serverOnly.value = false;
+    });
+    FiscalReceipt receipt(String id) => FiscalReceipt(receiptId: id, items: const [], payments: const []);
+    NetStatus.online.value = false;
+    expect((await FiscalQueue.send(receipt('1'))).queued, isTrue);
+    expect(a.sent, isEmpty);
+    NetStatus.serverOnly.value = true;
+    expect((await FiscalQueue.send(receipt('2'))).success, isTrue);
+    expect(a.sent, ['2']);
   });
 }

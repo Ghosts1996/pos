@@ -26,6 +26,7 @@ import '../../widgets/clock_ticker.dart';
 import '../../utils/courses.dart';
 import '../../utils/kitchen_voice.dart';
 import '../../widgets/ai_voice_input.dart';
+import '../../widgets/data_wait.dart';
 
 /// Что готовить: позиции открытых чеков всех столов по цехам — кухня, бар,
 /// кальяны. Путь позиции: новая → «Принять» (готовится) → «Готово» (ждёт
@@ -290,10 +291,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
       body: StreamBuilder<List<SessionModel>>(
         stream: _fs.openChecksStream(),
         builder: (context, snap) {
-          if (snap.hasError) {
-            return Center(child: Text('Не удалось загрузить заказы: ${humanError(snap.error, lower: true)}'));
-          }
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) return DataWait(snap.error);
           final checks = snap.data!;
           final tickets = KitchenScreen.ticketsFor(checks, _station);
           final serving = KitchenScreen.servingFor(checks, _station);

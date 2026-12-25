@@ -6,6 +6,7 @@ import '../../services/waitlist_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
+import '../../widgets/data_wait.dart';
 
 /// Лист ожидания: очередь гостей, когда все столы заняты.
 ///
@@ -37,7 +38,7 @@ class _WaitlistScreenState extends State<WaitlistScreen> {
         child: StreamBuilder<List<WaitlistEntry>>(
           stream: _service.openStream(),
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             final list = snap.data!;
             if (list.isEmpty) {
               return Center(

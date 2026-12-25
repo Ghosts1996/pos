@@ -12,6 +12,7 @@ import '../../utils/adaptive.dart';
 import '../../build_info.dart';
 import '../../widgets/wallet_widgets.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Справочник гостей приложения для администратора: уровень
 /// лояльности, кешбэк, число визитов, сумма трат и бонусный баланс —
@@ -311,9 +312,7 @@ class _GuestsScreenState extends State<GuestsScreen> {
               child: StreamBuilder<List<ClientProfile>>(
                 stream: _clients,
                 builder: (context, snap) {
-                  if (!snap.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
+                  if (!snap.hasData) return DataWait(snap.error);
                   var guests = snap.data!;
                   if (_query.isNotEmpty) {
                     guests = guests

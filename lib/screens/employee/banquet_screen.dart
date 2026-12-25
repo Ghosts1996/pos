@@ -12,6 +12,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Выбор стола: (начало, длительность) → стол или null.
 typedef BanquetTablePicker = Future<TableModel?> Function(DateTime start, int durationMinutes);
@@ -407,8 +408,7 @@ class _MenuPickerSheetState extends State<_MenuPickerSheet> {
             child: StreamBuilder<List<MenuItem>>(
               stream: FirestoreService().menuItemsStream(),
               builder: (ctx, snap) {
-                if (snap.hasError) return Center(child: Text(humanError(snap.error)));
-                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                if (!snap.hasData) return DataWait(snap.error);
                 final list = snap.data!
                     .where((m) => m.available && (_q.isEmpty || m.name.toLowerCase().contains(_q)))
                     .toList()

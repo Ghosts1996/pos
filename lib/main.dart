@@ -41,8 +41,10 @@ import 'utils/adaptive.dart';
 import 'utils/release_error_widget.dart';
 import 'utils/startup_log.dart';
 import 'widgets/app_update_banner.dart';
+import 'widgets/missing_data_frame.dart';
 import 'widgets/people_refresh.dart';
 import 'data/app_db.dart';
+import 'data/missing_data.dart';
 import 'services/app_auth.dart';
 import 'screens/saas_no_connection_screen.dart';
 import 'services/cam_relay.dart';
@@ -273,10 +275,13 @@ class HookahPosApp extends StatelessWidget {
     );
   }
 
+  static Widget _screens(Widget child) => kSaasMode ? MissingDataFrame(child: child) : child;
+
   Widget _app() {
     return MaterialApp(
       title: 'ZalPOS',
       navigatorKey: appNavigatorKey,
+      navigatorObservers: [if (kSaasMode) MissingData.observer],
       debugShowCheckedModeBanner: false,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
@@ -351,7 +356,7 @@ class HookahPosApp extends StatelessWidget {
                             : ValueListenableBuilder<DeviceLimitState?>(
                                 valueListenable: DeviceLimitGate.over,
                                 builder: (context, over, _) =>
-                                    over != null ? const DeviceLimitHost() : (child ?? const SizedBox.shrink()),
+                                    over != null ? const DeviceLimitHost() : _screens(child ?? const SizedBox.shrink()),
                               ),
                       ),
                     ),

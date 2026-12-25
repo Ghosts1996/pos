@@ -9,6 +9,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'local_engine.dart';
+import 'missing_data.dart';
 
 // Те же классы, что у cloud_firestore (FirebaseFirestore, DocumentReference,
 // Query, снимки, пачки, транзакции), но данные — на своём сервере через
@@ -302,6 +303,7 @@ class LocalDocRef implements DocumentReference<Map<String, dynamic>> {
         final err = sub.error;
         if (err != null) {
           closed = true;
+          if (err.code == 'permission-denied') MissingData.deny(path);
           c.addError(err);
           c.close();
           return;
@@ -310,6 +312,7 @@ class LocalDocRef implements DocumentReference<Map<String, dynamic>> {
         final fromCache = !sub.synced;
         // Из памяти — только если документ там есть (или уже ждали сервер).
         if (fromCache && !v.known && !fromTimer && lastStamp == null) return;
+        if (fromCache && !v.known) MissingData.note(sub);
         final stamp = '${v.stamp}|${v.exists}';
         if (lastStamp != null) {
           final syncFlip = lastFromCache == true && !fromCache;
@@ -429,6 +432,7 @@ class LocalQuery implements Query<Map<String, dynamic>> {
         final err = sub.error;
         if (err != null) {
           closed = true;
+          if (err.code == 'permission-denied') MissingData.deny(spec.col);
           c.addError(err);
           c.close();
           return;
@@ -438,6 +442,7 @@ class LocalQuery implements Query<Map<String, dynamic>> {
         sub.localPaths = paths.toSet();
         // Первый снимок из памяти — если там что-то есть (или сервер молчит).
         if (last == null && fromCache && paths.isEmpty && !fromTimer) return;
+        if (fromCache && sub.membership == null && spec.maybeIncomplete(paths)) MissingData.note(sub);
         final views = {for (final p in paths) p: _e.view(p)};
         final docs = [for (final p in paths) LocalQueryDocSnap(LocalDocRef(db, p), views[p]!, fromCache)];
         final changes = <DocumentChange<Map<String, dynamic>>>[];

@@ -26,6 +26,7 @@ import '../../utils/shift_crew.dart';
 import '../../widgets/shift_flow.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Экран хостес: брони на выбранный день в реальном времени.
 /// Сюда мгновенно прилетают брони из клиентского приложения
@@ -288,12 +289,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
     return StreamBuilder<List<ReservationModel>>(
         stream: _service.dayStream(_day),
         builder: (context, snap) {
-          if (snap.hasError) {
-            return Center(child: Text('Ошибка: ${humanError(snap.error, lower: true)}'));
-          }
-          if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
+          if (!snap.hasData) return DataWait(snap.error);
           final list = snap.data!;
           if (list.isEmpty) {
             if (kSaasMode) return _nearest();

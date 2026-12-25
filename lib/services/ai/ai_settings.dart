@@ -566,13 +566,14 @@ class AiSettingsStore {
   /// Прочитать настройки один раз (экран настроек). Ключи — если есть
   /// права (персонал); у гостя их нет, это не ошибка.
   Future<AiSettings> load() async {
+    // Нет связи — ошибка, а не «настроек нет»: иначе экран сохранил бы пустые.
     if (isChainShared) {
-      final chain = await _read(_chainDoc(_path));
+      final chain = (await _chainDoc(_path).get()).data();
       if (chain != null) {
         return AiSettings.fromMap(chain, secrets: _split ? await _read(_chainDoc(_secretsPath)) : null);
       }
     }
-    final own = await _read(AppScope.doc(_path));
+    final own = (await AppScope.doc(_path).get()).data();
     return AiSettings.fromMap(own, secrets: _split ? await _read(AppScope.doc(_secretsPath)) : null);
   }
 

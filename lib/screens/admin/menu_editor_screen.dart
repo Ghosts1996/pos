@@ -17,6 +17,7 @@ import '../../utils/promo_policy.dart';
 import '../../utils/adaptive.dart';
 import '../../widgets/menu_photo.dart';
 import 'menu_item_editor.dart';
+import '../../widgets/data_wait.dart';
 
 /// Админ-редактор меню: категории, позиции и загрузка фото для них.
 /// Фото загружается через системный выбор (галерея/камера) и хранится в
@@ -86,7 +87,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
         child: StreamBuilder<List<MenuCategory>>(
           stream: _categories,
           builder: (context, catSnap) {
-            if (!catSnap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!catSnap.hasData) return DataWait(catSnap.error);
             final categories = catSnap.data!;
             return StreamBuilder<List<MenuItem>>(
               stream: _items,

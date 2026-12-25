@@ -13,6 +13,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/human_error.dart';
 import 'bar_training_tab.dart';
+import '../../widgets/data_wait.dart';
 
 /// «Барная полка» (меню персонала, SaaS): бутылки на полке по фото и
 /// вручную, коктейли из того, что есть, и вино к блюдам стола. Подбор —
@@ -72,10 +73,7 @@ class _BarShelfScreenState extends State<BarShelfScreen> {
         body: StreamBuilder<List<BarItem>>(
           stream: _shelf$,
           builder: (context, snap) {
-            if (snap.hasError) {
-              return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(humanError(snap.error))));
-            }
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             final shelf = snap.data!;
             return TabBarView(children: [
               _ShelfTab(shelf: shelf, busy: _busy, onScan: _scan, onEdit: _edit),

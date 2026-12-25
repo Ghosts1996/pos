@@ -4,6 +4,7 @@ import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../widgets/list_search_field.dart';
+import '../../widgets/data_wait.dart';
 
 /// Остатки склада — только для просмотра. Сотрудник видит те же позиции
 /// и количества, что и админ на вкладке «Остатки», но без возможности
@@ -31,7 +32,7 @@ class _StockViewScreenState extends State<StockViewScreen> {
         child: StreamBuilder<List<InventoryItem>>(
           stream: _stock,
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             final all = snap.data!.where((i) => i.active).toList();
             if (all.isEmpty) {
               return Center(

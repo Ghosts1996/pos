@@ -11,6 +11,7 @@ import '../utils/human_error.dart';
 import '../utils/money.dart';
 import '../utils/parse.dart';
 import 'list_search_field.dart';
+import 'data_wait.dart';
 
 /// «Бой посуды»: что разбили и берём ли с гостя. [session] — счёт стола; без
 /// него (разбил сотрудник) — только списание.
@@ -119,7 +120,7 @@ class _WareBreakSheetState extends State<_WareBreakSheet> {
                   shrinkWrap: true,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   children: [
-                    if (!snap.hasData) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+                    if (!snap.hasData) DataWait(snap.error, padding: const EdgeInsets.all(24)),
                     if (snap.hasData && all.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(16),

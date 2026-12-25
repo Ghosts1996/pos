@@ -14,6 +14,7 @@ import '../../utils/adaptive.dart';
 import '../../services/scanner_service.dart';
 import 'stock_scan.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Склад — отдельный от меню раздел админки. Позиции полностью
 /// произвольные (заводит и убирает сам админ) и покрывают что угодно:
@@ -153,7 +154,7 @@ class _StockTabState extends State<_StockTab> {
         child: StreamBuilder<List<InventoryItem>>(
           stream: _stock,
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             final all = snap.data!;
             if (all.isEmpty) {
               return Center(

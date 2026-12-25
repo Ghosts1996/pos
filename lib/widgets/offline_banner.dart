@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/app_db.dart';
+import '../data/missing_data.dart';
 import '../services/fiscal_failed.dart';
 import '../services/fiscal_queue.dart';
 import '../services/net_status.dart';
@@ -16,7 +17,9 @@ class OfflineBanner extends StatelessWidget {
   const OfflineBanner({super.key});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) {
+    MissingData.mute(ModalRoute.of(context));
+    return ListenableBuilder(
         listenable: Listenable.merge([
           NetStatus.online,
           NetStatus.serverOnly,
@@ -71,6 +74,7 @@ class OfflineBanner extends StatelessWidget {
           return failed == 0 ? bar : Column(mainAxisSize: MainAxisSize.min, children: [bar, _FailedBar(failed)]);
         },
       );
+  }
 }
 
 class _RejectedBar extends StatelessWidget {

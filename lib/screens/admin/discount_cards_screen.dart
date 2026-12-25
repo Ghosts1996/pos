@@ -4,6 +4,7 @@ import '../../models/discount_card.dart';
 import '../../services/firestore_service.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 class DiscountCardsScreen extends StatelessWidget {
   const DiscountCardsScreen({super.key});
@@ -22,7 +23,7 @@ class DiscountCardsScreen extends StatelessWidget {
         child: StreamBuilder<List<DiscountCard>>(
           stream: fs.discountCardsStream(),
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             final cards = snap.data!;
             if (cards.isEmpty) return const Center(child: Text('Карт пока нет'));
             return ListView(

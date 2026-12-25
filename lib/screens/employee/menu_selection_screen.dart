@@ -32,6 +32,7 @@ import '../../widgets/voice_order_sheet.dart';
 import '../../widgets/modifier_picker_sheet.dart';
 import '../../widgets/scan_resolver.dart' show ScanProblem;
 import '../../widgets/void_item_dialog.dart';
+import '../../widgets/data_wait.dart';
 
 /// Выбор позиций меню для добавления в открытый счёт.
 ///
@@ -378,12 +379,12 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
         Expanded(child: StreamBuilder<List<MenuCategory>>(
         stream: _categories,
         builder: (context, catSnap) {
-          if (!catSnap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!catSnap.hasData) return DataWait(catSnap.error);
           final categories = catSnap.data!;
           return StreamBuilder<List<MenuItem>>(
             stream: _items,
             builder: (context, itemSnap) {
-              if (!itemSnap.hasData) return const Center(child: CircularProgressIndicator());
+              if (!itemSnap.hasData) return DataWait(itemSnap.error);
               final allAvailable = itemSnap.data!.where((i) => i.available).toList();
               _menuNow = allAvailable;
 

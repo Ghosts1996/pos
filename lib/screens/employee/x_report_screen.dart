@@ -62,7 +62,8 @@ class _XReportScreenState extends State<XReportScreen> {
   void _reloadShiftInfo() {
     setState(() {
       _currentShiftFuture = _fs.currentOpenShift();
-      _recentShiftsFuture = _fs.recentShifts();
+      // Ошибку покажет кнопка «Прошлые смены», а не журнал сбоев.
+      _recentShiftsFuture = _fs.recentShifts()..ignore();
     });
     _load();
   }
@@ -139,7 +140,17 @@ class _XReportScreenState extends State<XReportScreen> {
   }
 
   Future<void> _pickPastShift() async {
-    final shifts = await (_recentShiftsFuture ?? _fs.recentShifts());
+    final List<ShiftModel> shifts;
+    try {
+      shifts = await (_recentShiftsFuture ?? _fs.recentShifts());
+    } catch (e) {
+      _reloadShiftInfo();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Прошлые смены не загрузились: ${humanError(e, lower: true)}')));
+      }
+      return;
+    }
     final closedShifts = shifts.where((s) => !s.isOpen).toList();
     if (!mounted) return;
     if (closedShifts.isEmpty) {
@@ -265,19 +276,24 @@ class _XReportScreenState extends State<XReportScreen> {
                   StreamBuilder<List<Employee>>(
                     stream: _employees,
                     builder: (context, snap) {
-                      final names = <String>[
+                      // Без повторов: двух тёзок отчёт и так складывает по имени.
+                      final names = <String>{
                         'Все официанты',
                         ...(snap.data ?? [])
                             .where((e) => e.role == AppConstants.roleEmployee)
                             .map((e) => e.name),
-                      ];
+                      };
                       if (!names.contains(_employeeFilter)) _employeeFilter = 'Все официанты';
                       return DropdownButton<String>(
                         value: _employeeFilter,
                         underline: const SizedBox.shrink(),
                         items: names
                             .map((n) => DropdownMenuItem(
-                                value: n, child: Text(n, style: const TextStyle(fontSize: 13))))
+                                value: n,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.4),
+                                  child: Text(n, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                                )))
                             .toList(),
                         onChanged: (v) => setState(() => _employeeFilter = v ?? 'Все официанты'),
                       );

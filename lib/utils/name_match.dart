@@ -34,7 +34,16 @@ String _sound(String word) {
 /// Слово названия: как звучит и латиницей ли написано.
 typedef _Word = ({String sound, bool latin});
 
-List<_Word> _words(String s) => s
+// «Техкарты» сверяют каждое блюдо с каждым продуктом склада: разбирать одно
+// название сотни раз — секунды ожидания. Помним разобранное.
+final _known = <String, List<_Word>>{};
+
+List<_Word> _words(String s) {
+  if (_known.length > 5000) _known.clear();
+  return _known[s] ??= _split(s);
+}
+
+List<_Word> _split(String s) => s
     .toLowerCase()
     .replaceAll(RegExp(r'''["«»'’(),.;:%/\\+\-–—*×№!?]'''), ' ')
     .split(RegExp(r'\s+'))

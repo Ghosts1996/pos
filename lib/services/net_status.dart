@@ -47,7 +47,10 @@ class NetStatus {
     _probing = true;
     try {
       // Через VPN ответ идёт дольше — ждём 8 с (без SaaS — как раньше).
-      await http.head(Uri.parse(_probeUrl)).timeout(Duration(seconds: kSaasMode ? 8 : 4));
+      final r = await http.head(Uri.parse(_probeUrl)).timeout(Duration(seconds: kSaasMode ? 8 : 4));
+      // 502–504 отвечает не сервер ZalPOS, а дверь перед ним: сам он обновляется
+      // или лежит — данные не ходят, и касса должна работать как без связи.
+      if (kSaasMode && r.statusCode >= 500) throw http.ClientException('сервер не отвечает (${r.statusCode})');
       online.value = true;
       serverOnly.value = false;
     } catch (_) {

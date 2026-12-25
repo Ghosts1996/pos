@@ -9,6 +9,7 @@ import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
 import '../../widgets/save_bar.dart';
+import '../../widgets/load_failed_view.dart';
 
 /// Админский экран подключения ИИ: провайдер (Tooken Club, DarkAPI,
 /// Google Gemini или свой шлюз), ключи, модели, резервный провайдер,
@@ -40,6 +41,10 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   final _analyticsModel = TextEditingController();
 
   bool _loading = true;
+
+  /// Настройки не пришли: форму не показываем — «Сохранить» записало бы
+  /// поверх настоящих значения по умолчанию.
+  Object? _loadError;
   bool _saving = false;
   bool _obscureKey = true;
   String? _pingResult;
@@ -55,7 +60,12 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   }
 
   Future<void> _load() async {
-    _settings = await _store.load();
+    try {
+      _settings = await _store.load();
+    } catch (e) {
+      if (mounted) setState(() => _loadError = e);
+      return;
+    }
     _editing = _settings.vendor;
     _fillFields();
     if (mounted) setState(() => _loading = false);
@@ -185,6 +195,20 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final failed = _loadError;
+    if (failed != null) {
+      return LoadFailedScaffold(
+        title: 'Настройки ИИ',
+        error: failed,
+        onRetry: () {
+          setState(() {
+            _loadError = null;
+            _loading = true;
+          });
+          _load();
+        },
+      );
+    }
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }

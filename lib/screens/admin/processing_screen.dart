@@ -7,6 +7,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/stock_processing.dart';
 import '../../utils/parse.dart';
+import '../../widgets/data_wait.dart';
 
 /// Разделка и переработка (только SaaS): одно сырьё → несколько выходов.
 /// Касса · Админ · Склад → значок ножниц. Тот же акт, что в кабинете:
@@ -173,7 +174,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         child: StreamBuilder<List<InventoryItem>>(
           stream: _stock,
           builder: (context, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             final items = snap.data!.where((i) => i.active && !i.ware).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
             final byId = {for (final i in items) i.id: i};
             final raw = _rawId == null ? null : byId[_rawId];

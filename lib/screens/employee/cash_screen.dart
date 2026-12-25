@@ -14,6 +14,7 @@ import '../../widgets/cash_drawer_card.dart';
 import '../../widgets/shift_flow.dart';
 import '../../widgets/shift_open_dialog.dart';
 import '../../utils/adaptive.dart';
+import '../../widgets/data_wait.dart';
 
 /// «Касса» — наличные в ящике отдельно от X-отчёта: сколько должно лежать
 /// сейчас и из чего это складывается, инкассация, внесение и выплата,
@@ -313,7 +314,7 @@ class _CashScreenState extends State<CashScreen> {
                     style: TextStyle(color: AppColors.danger)),
               );
             }
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            if (!snap.hasData) return DataWait(snap.error);
             final sessions = snap.data![0] as List<SessionModel>;
             final ops = snap.data![1] as List<CashOp>;
             return ListView(

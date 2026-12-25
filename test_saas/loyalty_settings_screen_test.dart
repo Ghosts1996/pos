@@ -70,6 +70,14 @@ void main() {
         }
       }
 
+      // Запись уходит на сервер: под нагрузкой — дольше обычного.
+      Future<void> until(bool Function() ready) async {
+        for (var i = 0; i < 6 && !ready(); i++) {
+          await settle();
+        }
+        expect(ready(), isTrue);
+      }
+
       Future<Map<String, dynamic>> saved() async => (await tester.runAsync(() async => (await doc.get()).data()))!;
       Future<void> toggle(String key) async {
         final f = find.byKey(ValueKey(key));
@@ -116,13 +124,13 @@ void main() {
       }
 
       await toggle('loy-accrual');
-      expect(ClientProfile.accrualOff, isTrue);
+      await until(() => ClientProfile.accrualOff);
       await toggle('loy-birthday');
       await toggle('loy-burn');
       s = await saved();
       expect([s['accrualOff'], s['birthdayBonus'], s['bonusDays'], s['excludeTobaccoFromPromo']], [true, 0, 0, true]);
       await toggle('loy-accrual');
-      expect(ClientProfile.accrualOff, isFalse);
+      await until(() => !ClientProfile.accrualOff);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 70));

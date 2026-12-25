@@ -4,6 +4,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../utils/service_charge.dart';
+import '../../widgets/load_failed_view.dart';
 
 /// Админ → «Обслуживание»: процент за обслуживание в счёте зала (только
 /// SaaS, документ settings/serviceCharge, см. [ServiceCharge]).
@@ -17,6 +18,10 @@ class ServiceChargeSettingsScreen extends StatefulWidget {
 class _ServiceChargeSettingsScreenState extends State<ServiceChargeSettingsScreen> {
   final _doc = AppScope.col('settings').doc('serviceCharge');
   bool _loading = true;
+
+  /// Настройки не пришли: форму не показываем — «Сохранить» записало бы
+  /// поверх настоящих значения по умолчанию.
+  Object? _loadError;
   bool _saving = false;
   String? _error;
 
@@ -57,7 +62,7 @@ class _ServiceChargeSettingsScreenState extends State<ServiceChargeSettingsScree
         });
       }
     } catch (e) {
-      _error = 'Не удалось загрузить: ${humanError(e, lower: true)}';
+      _loadError = e;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -99,6 +104,20 @@ class _ServiceChargeSettingsScreenState extends State<ServiceChargeSettingsScree
 
   @override
   Widget build(BuildContext context) {
+    final failed = _loadError;
+    if (failed != null) {
+      return LoadFailedScaffold(
+        title: 'Обслуживание',
+        error: failed,
+        onRetry: () {
+          setState(() {
+            _loadError = null;
+            _loading = true;
+          });
+          _load();
+        },
+      );
+    }
     final pct = ServiceCharge.cleanPercent(_percent.text);
     final title = _title.text.trim().isEmpty ? 'Обслуживание' : _title.text.trim();
     String ex(double sum) => ServiceCharge.amountOf(sum, pct).toStringAsFixed(0);

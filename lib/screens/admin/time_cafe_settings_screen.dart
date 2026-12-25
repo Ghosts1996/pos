@@ -5,6 +5,7 @@ import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../utils/time_cafe.dart';
 import '../../utils/parse.dart';
+import '../../widgets/load_failed_view.dart';
 
 /// Админ → «Тайм-кафе»: оплата за время за столом (документ
 /// settings/timeCafe, см. [TimeCafe]). Таймер стола — отдельно, в
@@ -19,6 +20,10 @@ class TimeCafeSettingsScreen extends StatefulWidget {
 class _TimeCafeSettingsScreenState extends State<TimeCafeSettingsScreen> {
   final _doc = AppScope.col('settings').doc('timeCafe');
   bool _loading = true;
+
+  /// Настройки не пришли: форму не показываем — «Сохранить» записало бы
+  /// поверх настоящих значения по умолчанию.
+  Object? _loadError;
   bool _saving = false;
   String? _error;
 
@@ -63,7 +68,7 @@ class _TimeCafeSettingsScreenState extends State<TimeCafeSettingsScreen> {
         });
       }
     } catch (e) {
-      _error = 'Не удалось загрузить: ${humanError(e, lower: true)}';
+      _loadError = e;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -115,6 +120,20 @@ class _TimeCafeSettingsScreenState extends State<TimeCafeSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final failed = _loadError;
+    if (failed != null) {
+      return LoadFailedScaffold(
+        title: 'Тайм-кафе',
+        error: failed,
+        onRetry: () {
+          setState(() {
+            _loadError = null;
+            _loading = true;
+          });
+          _load();
+        },
+      );
+    }
     final price = _val(_price), first = _val(_first), stop = _val(_stop);
     String cost(int m) => TimeCafe.costPerGuest(Duration(minutes: m), price: price, first: first, round: _round, min: _min, stop: stop)
         .toStringAsFixed(0);
