@@ -49,6 +49,7 @@ export function createRecipeManager(deps) {
   let data = null; // { dishes, categories }
   let error = '';
   let loading = null;
+  let stale = false; // пока шла загрузка, попросили свежее
   let items = [];
   let stock = {};
   let canEdit = false;
@@ -63,9 +64,16 @@ export function createRecipeManager(deps) {
     error = '';
     loading = call({ action: 'recipes' })
       .then((r) => { data = r; }, (e) => { error = e?.message || 'Техкарты не загрузились'; })
-      .then(() => { loading = null; deps.redraw(); if (sheet) sheet.live(); });
+      .then(() => {
+        loading = null;
+        // Пока ждали ответ, данные успели поменяться: ответ уже старый.
+        if (stale) { stale = false; return load(); }
+        deps.redraw();
+        if (sheet) sheet.live();
+      });
     return loading;
   };
+  const reload = () => { if (loading) stale = true; return load(); };
 
   // -------------------------------------------------------------- список
   const catNames = () => {
@@ -566,5 +574,5 @@ export function createRecipeManager(deps) {
   const openPrepared = (id, make = false) => openEditor({ kind: 'prepared', id, make });
   const openNew = () => openEditor({ kind: 'prepared' });
 
-  return { html, bind, openDish, openPrepared, openNew, reload: load };
+  return { html, bind, openDish, openPrepared, openNew, reload };
 }

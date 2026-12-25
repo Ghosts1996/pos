@@ -79,7 +79,16 @@ void main() {
         expect(ready(), isTrue);
       }
 
-      Future<Map<String, dynamic>> saved() async => (await tester.runAsync(() async => (await doc.get()).data()))!;
+      // Время записи ставит сервер: ждём, пока он её подтвердит, — иначе в
+      // своей ещё не принятой записи на его месте пусто.
+      Future<Map<String, dynamic>> saved() async => (await tester.runAsync(() async {
+            for (var i = 0; i < 100; i++) {
+              final d = await doc.get();
+              if (!d.metadata.hasPendingWrites) return d.data();
+              await Future<void>.delayed(const Duration(milliseconds: 80));
+            }
+            return (await doc.get()).data();
+          }))!;
       Future<void> toggle(String key) async {
         final f = find.byKey(ValueKey(key));
         tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);

@@ -279,7 +279,9 @@ class _JournalsScreenState extends State<JournalsScreen> {
           IgnorePointer(child: Checkbox(value: done, onChanged: (_) {})),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              // Место под «17:15 · Алина» держим заранее: строка росла после
+              // отметки, список съезжал, и следующий быстрый тап снимал её.
+              padding: EdgeInsets.symmetric(vertical: 8 + (at.isEmpty ? MediaQuery.textScalerOf(context).scale(12.5) * .7 : 0)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(t.text, style: TextStyle(fontSize: 15.5, height: 1.3, color: done ? AppColors.textMuted : null)),
                 if (at.isNotEmpty) Text(at, style: _small),

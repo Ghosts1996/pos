@@ -3623,7 +3623,7 @@ body.su-open { overflow: hidden; }
 .vf-pre { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
 .vf-pre .af-seg button { min-width: 52px; }
 
-/* Видеообучение персонала («Команда») */
+/* Видеообучение: ролики с главами (training.js) */
 .train-card { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 18px; align-items: center; }
 .train-thumb { position: relative; display: block; padding: 0; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: #141210; cursor: pointer; aspect-ratio: 16 / 9; }
 .train-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .9; transition: transform .4s var(--ease, ease), opacity .3s; }
@@ -3632,11 +3632,24 @@ body.su-open { overflow: hidden; }
   background: linear-gradient(180deg, #D9B26F, #B8894A); box-shadow: 0 8px 24px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.35); }
 .train-play svg { width: 24px; height: 24px; fill: #1B1712; margin-left: 3px; }
 .train-len { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border-radius: 999px; background: rgba(20,18,16,.78); color: #F3E9D7; font-size: 12px; font-variant-numeric: tabular-nums; }
-.train-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.train-tags span { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
-.train-video { display: block; width: 100%; max-height: 70vh; border-radius: 12px; background: #000; margin-top: 4px; }
+.train-body h3 { margin: 0; }
+.train-body p { margin: 4px 0 12px; }
+.train-body .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.train-body .btn-row .btn { width: auto; flex: 0 1 auto; }
+.train-more { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 4px; }
+.train-more summary { cursor: pointer; padding: 10px 0; font-weight: 600; font-size: 14px; }
+.train-chapters { list-style: none; margin: 4px 0 0; padding: 0; columns: 2; column-gap: 24px; }
+.train-chapters li { break-inside: avoid; }
+.train-ch { display: flex; justify-content: flex-start; gap: 12px; width: 100%; min-height: 40px; align-items: center; padding: 8px 10px; border: 0; border-radius: 10px; background: none;
+  color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.train-ch span { flex: 0 0 42px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.train-ch:hover { background: rgba(200, 150, 90, .1); }
+.train-ch.on { background: rgba(200, 150, 90, .16); }
+.train-ch.on span { color: inherit; }
+.zd-card .train-chapters { max-height: 26vh; overflow: auto; margin-top: 12px; }
+.train-video { display: block; width: 100%; max-height: 44vh; border-radius: 12px; background: #000; margin-top: 4px; }
 .zd-card:has(.train-video) { width: min(960px, calc(100vw - 32px)); max-width: none; }
-@media (max-width: 640px) { .train-card { grid-template-columns: 1fr; } .train-tags { display: none; } }
+@media (max-width: 640px) { .train-card { grid-template-columns: 1fr; } .train-chapters { columns: 1; } .train-ch { min-height: 44px; } .train-body .btn-row .btn { flex: 1 1 100%; } }
 
 /* Налоги и календарь (taxBoxHtml) */
 .tax-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 10px 0; }

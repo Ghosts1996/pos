@@ -79,7 +79,7 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
     final problem = await printAcceptedOrder(s.id);
     if (problem != null && mounted) {
       showPrinterIssue(context, 'Не напечаталось: $problem',
-          detail: 'Заказ уже в чеке. Откройте его и нажмите кнопку отправки ещё раз');
+          detail: 'Заказ уже в чеке, на бумаге его ещё нет', retry: () => reprintSlips(s.id));
     }
   }
 

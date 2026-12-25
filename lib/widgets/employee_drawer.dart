@@ -702,7 +702,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
         StaffAccentCard(
           icon: Icons.auto_awesome,
           title: 'Ассистент зала',
-          subtitle: 'Спросить про столы, брони, остатки и миксы',
+          subtitle: 'Спросить про столы, брони${VenueService.instance.terms.isHookah ? ', остатки и миксы' : ' и остатки'}',
           onTap: _openAssistant,
         )
       else ...[

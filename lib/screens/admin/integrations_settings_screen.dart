@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../services/venue_service.dart';
 import '../../services/app_scope.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -78,6 +79,10 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   final _fsrarIdCtrl = TextEditingController();
   bool _egaisEnabled = false;
   List<EgaisIncomingDoc>? _egaisDocs;
+  /// Настройки кальянов — только заведениям, где их подают (или где принтер
+  /// кальянщика уже вписан): кафе и бару они ни к чему.
+  bool get _hookah => !kSaasMode || VenueService.instance.terms.isHookah || _hookahIpCtrl.text.trim().isNotEmpty;
+
   String _kassaType = 'none'; // none | atol_local | atol_cloud | orange_data | kkmserver | cloudkassir | dreamkas
   final _kassaBaseUrlCtrl = TextEditingController();
   final _kassaGroupCodeCtrl = TextEditingController();
@@ -1537,21 +1542,23 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
           ),
         if (kSaasMode) ..._saasPrinterExtras(),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _splitHookah,
-          onChanged: (v) => setState(() => _splitHookah = v),
-          title: const Text('Кальяны — отдельным чеком'),
-          subtitle: const Text('Два чека: «Кальяны» и «Кухня и бар». Кассир может переключить при оплате. '
-              'Что считается кальяном — по категории в «Меню».'),
-        ),
+        if (_hookah)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _splitHookah,
+            onChanged: (v) => setState(() => _splitHookah = v),
+            title: const Text('Кальяны — отдельным чеком'),
+            subtitle: const Text('Два чека: «Кальяны» и «Кухня и бар». Кассир может переключить при оплате. '
+                'Что считается кальяном — по категории в «Меню».'),
+          ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           value: _kitchenTickets,
           onChanged: (v) => setState(() => _kitchenTickets = v),
           title: const Text('Бегунки на кухню и бар'),
-          subtitle: const Text('Кнопка «На кухню» в счёте печатает новые позиции отдельно для кухни, '
-              'бара и кальянов. Не нужны, если на кухне есть экран «Кухня и бар».'),
+          subtitle: Text('Кнопка «На кухню» в счёте печатает новые позиции отдельно '
+              '${_hookah ? 'для кухни, бара и кальянов' : 'для кухни и бара'}. '
+              'Не нужны, если на кухне есть экран «Кухня и бар».'),
         ),
         if (kSaasMode)
           SwitchListTile(
@@ -1560,8 +1567,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             value: _kitchenByButton,
             onChanged: (v) => setState(() => _kitchenByButton = v),
             title: const Text('В цеха — только по кнопке официанта'),
-            subtitle: const Text('Официант набирает заказ, проверяет и нажимает кнопку отправки («На кухню», «В бар», '
-                '«Кальянщику»): только тогда позиции видит нужный цех и его принтер печатает бон. До этого позицию '
+            subtitle: Text('Официант набирает заказ, проверяет и нажимает кнопку отправки («На кухню», «В бар»'
+                '${_hookah ? ', «Кальянщику»' : ''}): только тогда позиции видит нужный цех и его принтер печатает бон. До этого позицию '
                 'можно убрать без отмены.'),
           ),
         if (_kitchenTickets) ...[
@@ -1593,22 +1600,23 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
               helperMaxLines: 2,
             ),
           ),
-          TextField(
-            controller: _hookahIpCtrl,
-            decoration: InputDecoration(
-              suffixIcon: kSaasMode && !kIsWeb ? _findButton(_hookahIpCtrl) : null,
-              labelText: 'Принтер кальянщика — IP (необязательно)',
-              hintText: '192.168.1.103',
-              helperText: 'Пусто — кальяны печатает принтер бара',
-              helperMaxLines: 2,
+          if (_hookah)
+            TextField(
+              controller: _hookahIpCtrl,
+              decoration: InputDecoration(
+                suffixIcon: kSaasMode && !kIsWeb ? _findButton(_hookahIpCtrl) : null,
+                labelText: 'Принтер кальянщика — IP (необязательно)',
+                hintText: '192.168.1.103',
+                helperText: 'Пусто — кальяны печатает принтер бара',
+                helperMaxLines: 2,
+              ),
             ),
-          ),
-          const Padding(
-            padding: EdgeInsets.only(top: 6),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
             child: Text(
               'Чеки гостям печатает чековый принтер выше — его ставят в зале. Что куда уходит, решает '
-              'категория блюда в «Меню»: кухня, бар или кальяны.',
-              style: TextStyle(fontSize: 12.5),
+              'категория блюда в «Меню»: ${_hookah ? 'кухня, бар или кальяны' : 'кухня или бар'}.',
+              style: const TextStyle(fontSize: 12.5),
             ),
           ),
           Align(
@@ -1871,13 +1879,14 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             _Choice<String>(
               compact: true,
               value: _kassaSno,
-              options: const [
-                _Opt('osn', 'ОСН'),
-                _Opt('usn_income', 'УСН доход'),
-                _Opt('usn_income_outcome', 'УСН доход − расход'),
-                _Opt('envd', 'ЕНВД'),
-                _Opt('esn', 'ЕСН'),
-                _Opt('patent', 'Патент'),
+              options: [
+                const _Opt('osn', 'ОСН'),
+                const _Opt('usn_income', 'УСН доход'),
+                const _Opt('usn_income_outcome', 'УСН доход − расход'),
+                // Отменён с 2021 года: виден только там, где его когда-то выбрали.
+                if (_kassaSno == 'envd') const _Opt('envd', 'ЕНВД (отменён)'),
+                const _Opt('esn', 'ЕСХН'),
+                const _Opt('patent', 'Патент'),
               ],
               onChanged: (v) => setState(() => _kassaSno = v),
             ),
@@ -1904,7 +1913,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                 title: const Text('Второе юрлицо'),
                 subtitle: Text(kassa2Active
                     ? '${kassa2Name.isEmpty ? 'Включено' : kassa2Name} · ${kassa2Kinds.map(SaleKind.label).join(', ')}'
-                    : 'Например, кальяны на другое ИП — чек разделится на две кассы'),
+                    : 'Например, ${_hookah ? 'кальяны' : 'бар'} на другое ИП — чек разделится на две кассы'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
                   await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SecondLegalEntityScreen()));

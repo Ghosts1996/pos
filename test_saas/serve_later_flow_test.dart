@@ -18,9 +18,12 @@ import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/screens/employee/table_detail_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
+import 'package:hookah_pos/services/kitchen_print.dart';
+import 'package:hookah_pos/services/printer_service.dart';
 import 'package:hookah_pos/theme/app_colors.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
+import 'package:hookah_pos/utils/kitchen_mode.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/close_screen.dart';
@@ -146,4 +149,87 @@ void main() {
       await closeScreen(t);
     });
   }
+
+  testWidgets('«Готовить» печатает бегунок на отложенное, а новое ждёт кнопки', (t) async {
+    final paper = <int>[];
+    final printer = (await t.runAsync(() => ServerSocket.bind('127.0.0.1', 9100)))!;
+    printer.listen((c) => c.listen(paper.addAll, onError: (_) {}));
+    printKitchenTickets = true;
+    kitchenByButton = true;
+    kitchenPrinterIp = '127.0.0.1';
+    addTearDown(() {
+      printer.close();
+      printKitchenTickets = false;
+      kitchenPrinterIp = '';
+    });
+    final fs = FirestoreService();
+    final id = (await t.runAsync(() async {
+      final id = await fs.openSession(table: table, employeeName: emp.name, guests: 2);
+      for (final (i, n) in ['Борщ', 'Стейк'].indexed) {
+        await fs.addOrderItem(id, MenuItem(id: 'ltr-${i + 1}', categoryId: 'ltr-hot', name: n, price: 500));
+      }
+      return id;
+    }))!;
+    await show(t, TableDetailScreen(table: table, employee: emp, sessionId: id), 1);
+    await t.scrollUntilVisible(find.text('Стейк'), 200, scrollable: find.byType(Scrollable).first);
+    await settle(t);
+    Future<void> press(Finder f) async {
+      await t.ensureVisible(f);
+      await t.pump(const Duration(milliseconds: 300));
+      await t.tap(f);
+      await settle(t);
+    }
+
+    await press(find.text('подать позже').last);
+    expect(paper, isEmpty);
+    await press(find.text('Готовить'));
+    await settle(t);
+    expect(paper, isNotEmpty, reason: 'кухня без экрана узнаёт о блюде только с бумаги');
+    final s = (await t.runAsync(() => fs.sessionStream(id).firstWhere((s) => s!.orderItems.any((i) => i.sent > 0)).timeout(const Duration(seconds: 8))))!;
+    expect(s.orderItems.firstWhere((i) => i.name == 'Стейк').unsent, 0, reason: 'бегунок напечатан');
+    expect(s.orderItems.firstWhere((i) => i.name == 'Борщ').draft, 1, reason: 'новое ждёт «На кухню»');
+    await closeScreen(t);
+  });
+
+  testWidgets('принтер кухни молчал: «Напечатать ещё раз» допечатывает один раз', (t) async {
+    printKitchenTickets = true;
+    kitchenByButton = true;
+    kitchenPrinterIp = '127.0.0.1'; // принтера ещё нет — соединение не примут
+    addTearDown(() {
+      printKitchenTickets = false;
+      kitchenPrinterIp = '';
+    });
+    final fs = FirestoreService();
+    final other = TableModel(id: 'ltr-t2', name: 'Веранда 13', x: 0.6, y: 0.4);
+    final id = (await t.runAsync(() async {
+      await fs.addTable(other);
+      final id = await fs.openSession(table: other, employeeName: emp.name, guests: 2);
+      await fs.addOrderItem(id, MenuItem(id: 'ltr-1', categoryId: 'ltr-hot', name: 'Борщ', price: 500));
+      return id;
+    }))!;
+    await show(t, TableDetailScreen(table: other, employee: emp, sessionId: id), 1);
+    await t.scrollUntilVisible(find.text('На кухню'), 200, scrollable: find.byType(Scrollable).first);
+    await settle(t);
+    await t.tap(find.text('На кухню'));
+    await settle(t);
+    expect(find.textContaining('Не напечаталось'), findsWidgets);
+    final paper = <int>[];
+    var jobs = 0;
+    final printer = (await t.runAsync(() => ServerSocket.bind('127.0.0.1', 9100)))!;
+    addTearDown(printer.close);
+    printer.listen((c) {
+      jobs++;
+      c.listen(paper.addAll, onError: (_) {});
+    });
+    await t.tap(find.text('Что делать'));
+    await settle(t);
+    await t.tap(find.text('Напечатать ещё раз'));
+    await settle(t);
+    await settle(t);
+    expect(paper, isNotEmpty);
+    expect(jobs, 1);
+    await t.runAsync(() => reprintSlips(id));
+    expect(jobs, 1, reason: 'напечатанное второй раз не выходит');
+    await closeScreen(t);
+  });
 }

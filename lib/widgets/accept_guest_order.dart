@@ -40,5 +40,5 @@ Future<void> acceptOrderAndPrint(BuildContext context, GuestOrder order, Employe
   final under = nav?.context;
   if (problem == null || under == null || !under.mounted) return;
   showPrinterIssue(under, 'Не напечаталось: $problem',
-      detail: 'Заказ уже в счёте. Откройте стол и нажмите кнопку отправки ещё раз');
+      detail: 'Заказ уже в счёте, на бумаге его ещё нет', retry: () => reprintSlips(order.sessionId));
 }

@@ -816,8 +816,20 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       _showError('Не удалось подать: ${humanError(e, lower: true)}');
       return;
     }
+    // SaaS: «Готовить» — уже команда официанта, вторая кнопка не нужна. Кухня
+    // без экрана узнаёт о блюде только с бумаги: бегунок печатаем сразу. То,
+    // что ждёт «На кухню», остаётся ждать (см. OrderItem.unsent).
+    if (kSaasMode && fired >= 2 && printKitchenTickets && mounted) {
+      final fresh = await _fs
+          .sessionStream(session.id)
+          .firstWhere((s) => s == null || !s.orderItems.any((i) => i.hold && courseOf(i) <= fired))
+          .timeout(const Duration(seconds: 8))
+          .catchError((_) => null);
+      if (!mounted) return;
+      if (fresh != null && printableSlips(fresh).isNotEmpty) return _printTickets(fresh);
+    }
     // Бегунки сразу — если так настроено в «Интеграциях».
-    if (printKitchenTickets && printKitchenAuto && !kitchenByButton && mounted) {
+    if (!kSaasMode && printKitchenTickets && printKitchenAuto && mounted) {
       final fresh = await _fs.sessionStream(session.id).first;
       if (fresh != null && mounted) await _sendToKitchen(fresh, auto: true);
     } else if (mounted) {
@@ -933,6 +945,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       }
       session = fresh;
     }
+    await _printTickets(session, auto: auto);
+  }
+
+  /// Печать бегунков на то, что уже в работе; что вышло — сообщением.
+  Future<void> _printTickets(SessionModel session, {bool auto = false}) async {
     final slips = printableSlips(session);
     if (slips.isEmpty) return;
     setState(() => _sending = true);
@@ -958,7 +975,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           ? 'Бегунок напечатан: $ok'
           : '${ok.isEmpty ? '' : 'Напечатано: $ok. '}Не напечаталось: ${failed.join(', ')} — нажмите кнопку отправки ещё раз.';
       if (kSaasMode && failed.isNotEmpty) {
-        showPrinterIssue(context, 'Не напечаталось: ${failed.join(', ')}', detail: 'Нажмите кнопку отправки ещё раз');
+        final id = session.id;
+        showPrinterIssue(context, 'Не напечаталось: ${failed.join(', ')}',
+            detail: 'Заказ сохранён, на бумаге его ещё нет', retry: () => reprintSlips(id));
       } else {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
       }

@@ -122,8 +122,10 @@ void main() {
       }
 
       if (scale == 1.0) {
-        await t.tap(find.byKey(const Key('task-open-o1')));
+        final row = find.byKey(const Key('task-open-o1')), before = t.getSize(row).height;
+        await t.tap(row);
         await wait(t, () => find.textContaining('Отмечено 1 из').evaluate().isNotEmpty, 'счёт отметок');
+        expect(t.getSize(row).height, closeTo(before, 1), reason: 'список не съезжает: следующий быстрый тап попадает в свою строку');
         // Смены и сотрудники приходят своей подпиской — чуть позже журнала.
         for (var n = 0; n < 30; n++) {
           await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));

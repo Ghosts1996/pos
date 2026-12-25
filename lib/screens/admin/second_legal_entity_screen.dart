@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../models/fiscal_receipt.dart';
 import '../../services/app_scope.dart';
 import '../../services/kassa_service.dart';
+import '../../services/venue_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/sale_kind.dart';
@@ -32,7 +33,10 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
   String _sno = 'usn_income';
   String _vat = 'none';
   String _apiVersion = 'v5';
-  final Set<String> _kinds = {SaleKind.hookah};
+  /// Кальянный цех — только там, где кальяны есть; кафе начинает с бара.
+  bool get _hookah => VenueService.instance.terms.isHookah || _kinds.contains(SaleKind.hookah);
+  final Set<String> _kinds = {VenueService.instance.terms.isHookah ? SaleKind.hookah : SaleKind.bar};
+  List<String> get _allKinds => [for (final k in SaleKind.all) if (k != SaleKind.hookah || _hookah) k];
   final _name = TextEditingController();
   final _baseUrl = TextEditingController();
   final _group = TextEditingController();
@@ -121,7 +125,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
       setState(() => _result = 'Отметьте цеха, которые пробиваются на второе юрлицо');
       return;
     }
-    if (_enabled && _kinds.length == SaleKind.all.length) {
+    if (_enabled && _kinds.length == _allKinds.length) {
       setState(() => _result = 'Все цеха на второе юрлицо — тогда это просто основная касса. Оставьте хотя бы один цех основному.');
       return;
     }
@@ -197,7 +201,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                   children: [
                     Text(
-                      'Если часть продаж оформлена на другое ИП или ООО (например, кальяны), '
+                      'Если часть продаж оформлена на другое ИП или ООО (например, ${_hookah ? 'кальяны' : 'бар'}), '
                       'касса сама разделит чек: позиции отмеченных цехов уйдут отдельным чеком на кассу '
                       'второго юрлица, оплата разделится в той же пропорции. Возврат — тоже двумя чеками.',
                       style: TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4),
@@ -211,11 +215,12 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
                     if (_enabled) ...[
                       TextField(
                         controller: _name,
-                        decoration: const InputDecoration(labelText: 'Название для себя', hintText: 'ИП Петров — кальяны'),
+                        decoration: InputDecoration(
+                            labelText: 'Название для себя', hintText: 'ИП Петров — ${_hookah ? 'кальяны' : 'бар'}'),
                       ),
                       _label('Какие цеха пробиваются на второе юрлицо'),
                       Wrap(spacing: 8, runSpacing: 8, children: [
-                        for (final k in SaleKind.all)
+                        for (final k in _allKinds)
                           FilterChip(
                             label: Text(SaleKind.label(k)),
                             selected: _kinds.contains(k),
@@ -276,7 +281,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
                         ('osn', 'ОСН'),
                         ('usn_income', 'УСН доход'),
                         ('usn_income_outcome', 'УСН доход − расход'),
-                        ('esn', 'ЕСН'),
+                        ('esn', 'ЕСХН'),
                         ('patent', 'Патент'),
                       ], _sno, (v) => _sno = v),
                       _label('Ставка НДС по умолчанию'),

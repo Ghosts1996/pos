@@ -12,10 +12,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/data/app_db.dart';
 import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
+import 'package:hookah_pos/models/venue_models.dart';
 import 'package:hookah_pos/screens/admin/cash_drawer_settings_screen.dart';
 import 'package:hookah_pos/screens/admin/integrations_settings_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/printer_service.dart';
+import 'package:hookah_pos/services/venue_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/harness_lock.dart';
@@ -129,6 +131,30 @@ void main() {
     expect(d2['printerPaper'], '80', reason: 'остальные настройки принтера не тронуты');
     expect(drawerOnCash, isTrue);
     // Снекбар «Сохранено» держит таймер — дожидаемся его.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 5));
+  });
+
+  testWidgets('кафе не видит настроек кальянов, лаунж — видит', (tester) async {
+    tester.view.physicalSize = const Size(1200, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final was = VenueService.instance.notifier.value;
+    addTearDown(() => VenueService.instance.notifier.value = was);
+    await tester.runAsync(() => AppScope.col('settings').doc('integrations').set({'printerType': 'network', 'printerIp': '192.168.1.50', 'printKitchenTickets': true}));
+    for (final (type, seen) in [('cafe', findsNothing), ('hookah', findsWidgets)]) {
+      VenueService.instance.notifier.value = VenueProfile.fromMap({'venueType': type});
+      expect(VenueService.instance.terms.isHookah, type == 'hookah');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(const MaterialApp(home: IntegrationsSettingsScreen()));
+      for (var i = 0; i < 40 && find.text('Чековый принтер').evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await tester.pump();
+      }
+      await tester.tap(find.text('Чековый принтер'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(RegExp('[Кк]альян')), seen, reason: type);
+    }
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 5));
   });

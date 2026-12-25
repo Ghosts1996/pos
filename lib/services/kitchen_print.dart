@@ -72,3 +72,10 @@ Future<String?> printAcceptedOrder(String sessionId) async {
     return 'бегунок';
   }
 }
+
+/// «Напечатать ещё раз» в окне «Что делать»: только то, что не вышло, —
+/// напечатанное уже отмечено отправленным и второй раз не выйдет.
+Future<void> reprintSlips(String sessionId) async {
+  final left = await printAcceptedOrder(sessionId);
+  if (left != null) throw 'Не напечаталось: $left. Проверьте принтер';
+}

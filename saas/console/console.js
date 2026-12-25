@@ -23,6 +23,7 @@ import { buildAccountingSheets, buildStockReportSheets, buildXlsx, unfiscalized 
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
 import { bindJournals } from './journals.js';
+import { bindTraining, trainingCardHtml } from './training.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
 
@@ -9282,6 +9283,7 @@ function watchDashboardData(tenantId) {
       ${!allStepsDone ? `
         <h2>Настройка заведения</h2>
         <div class="card">
+          <p class="small muted" style="margin:0 0 8px">Не знаете, с чего начать? <a href="#" data-train-open="admin">Посмотрите видео: настройка по шагам</a></p>
           ${checklistSteps.map((s) => `
             <div class="checklist-item${s.done ? ' done' : ''}">
               <div class="checklist-check">✓</div>
@@ -9837,7 +9839,8 @@ function watchDashboardData(tenantId) {
         ` : ''}
       </div>
 
-      ${staffTrainingCardHtml()}
+      ${trainingCardHtml('staff', { esc })}
+      ${trainingCardHtml('admin', { esc })}
 
       <h2>График смен</h2>
       <div class="card sched-card" id="f-sched"><div class="small muted">Загрузка графика…</div></div>
@@ -10318,6 +10321,8 @@ function watchDashboardData(tenantId) {
       return `
         <h2>Инструкция</h2>
         <p class="small muted guide-intro">Как настроить заведение и работать в кассе каждый день. Найдите нужное через поиск или выберите раздел.</p>
+        ${trainingCardHtml('admin', { esc })}
+        ${trainingCardHtml('staff', { esc })}
         ${guideBodyHtml(guideOpen, true)}
         <div class="card guide-share">
           <div class="small"><b>Ссылка для сотрудников</b> — инструкция открывается без входа в кабинет:</div>
@@ -10920,7 +10925,7 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'team') bindJournalsCard(tenantId, tenant?.name || '', generalSettings?.timezone || 'Europe/Moscow',
       (id) => { const e = (employees || []).find((x) => x.id === id); return e ? empName(e) : ''; },
       (id) => { const e = (employees || []).find((x) => x.id === id); return e ? (POSITION_LABELS[e.position] || '').replace(/\s*\(.*/, '') || (e.role === 'admin' ? 'Администратор' : '') : ''; });
-    if (activeTab === 'team') bindStaffTraining();
+    if (['team', 'guide', 'overview'].includes(activeTab)) bindTraining({ esc, uiDialog, toast });
     if (activeTab === 'team' && $('f-af-box')) bindAntifraudBox(tenantId, draw);
     if (activeTab === 'team' && $('f-vf-box')) bindVisionFeed(tenantId, draw);
     if (activeTab === 'guests') bindGuestsTab(tenantId, draw);
@@ -13480,48 +13485,6 @@ function bindVisionBox(tenantId, redraw) {
 }
 
 const vfState = new Map(); // tenantId → { days, severity, code, unreviewed, data, error, loading }
-
-// ---- Видеообучение персонала: ролик снят на настоящей кассе (демо-данные),
-// лежит на сайте (media/), открывается в окне и отправляется ссылкой.
-const STAFF_TRAINING_VIDEO = 'media/obuchenie-personala.mp4?v=6';
-const STAFF_TRAINING_CHAPTERS = ['Вход по PIN', 'Смена и меню', 'Зал и столы', 'Гости зовут', 'Открыть стол', 'Заказ из меню',
-  'Пожелания и курсы', 'Пересадка и раздельный счёт', 'Оплата, бонусы, чаевые', 'С собой и доставка', 'Очередь заказов',
-  'Кухня и бар', 'Брони и банкеты', 'Лист ожидания', 'X-отчёт и касса', 'История чеков', 'Склад и ревизия',
-  'Ассистент зала', 'Тема оформления', 'Барная полка', 'Коктейли и обучение бармена'];
-function staffTrainingCardHtml() {
-  return `<div class="card train-card" id="f-train">
-    <button type="button" class="train-thumb" id="f-train-play" aria-label="Смотреть видеообучение персонала">
-      <img src="media/obuchenie-personala.jpg" alt="" loading="lazy" width="320" height="180">
-      <span class="train-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z"/></svg></span>
-      <span class="train-len">10:29</span>
-    </button>
-    <div class="train-body">
-      <h3 style="margin:0">Видеообучение персонала</h3>
-      <p class="small muted" style="margin:4px 0 8px">Всё, что сотрудник делает на кассе: от входа по PIN до оплаты, X-отчёта, склада и барной полки — 21 короткая глава с озвучкой. Покажите новому сотруднику в первый день.</p>
-      <div class="train-tags">${STAFF_TRAINING_CHAPTERS.map((c) => `<span>${esc(c)}</span>`).join('')}</div>
-      <div class="btn-row" style="margin-top:10px">
-        <button type="button" class="btn btn-primary" id="f-train-open" style="width:auto">Смотреть</button>
-        <button type="button" class="btn btn-ghost" id="f-train-link" style="width:auto">Скопировать ссылку для сотрудника</button>
-      </div>
-    </div>
-  </div>`;
-}
-function bindStaffTraining() {
-  const url = new URL(STAFF_TRAINING_VIDEO, location.href).href;
-  const open = () => uiDialog({
-    title: 'Видеообучение персонала',
-    html: `<video class="train-video" src="${esc(url)}" poster="media/obuchenie-personala.jpg" controls playsinline preload="metadata" autoplay></video>`,
-    ok: 'Закрыть', cancel: '',
-  });
-  const play = document.getElementById('f-train-play');
-  const btn = document.getElementById('f-train-open');
-  if (play) play.onclick = open;
-  if (btn) btn.onclick = open;
-  const link = document.getElementById('f-train-link');
-  if (link) link.onclick = async () => {
-    try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована — отправьте её сотруднику'); } catch (_) { uiDialog({ title: 'Ссылка на видео', text: url, ok: 'Готово', cancel: '' }); }
-  };
-}
 
 function visionFeedHtml(tenantId, employees, nameOf) {
   const st = vfState.get(tenantId) || { days: 7 };

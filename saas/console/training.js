@@ -1,0 +1,144 @@
+// Видеообучение: ролики сняты на настоящей кассе и в настоящем кабинете
+// (вымышленное кафе), лежат на сайте (media/). Глава — нажатие, и ролик
+// открывается сразу на нужной теме. Главы и секунды — из сборки роликов.
+export const TRAINING = {
+  staff: {
+    title: 'Видеообучение персонала',
+    text: 'Всё, что сотрудник делает на кассе: от входа по PIN до оплаты, склада и барной полки. Покажите новому сотруднику в первый день.',
+    copy: 'Скопировать ссылку для сотрудника',
+    copied: 'Ссылка скопирована — отправьте её сотруднику',
+    video: 'media/obuchenie-personala.mp4?v=7',
+    poster: 'media/obuchenie-personala.jpg?v=7',
+    length: '9:06',
+    chapters: [
+      [12, 'Вход по PIN-коду'],
+      [29, 'Смена и меню сотрудника'],
+      [48, 'Зал и столы'],
+      [66, 'Гости зовут'],
+      [81, 'Открыть стол'],
+      [89, 'Заказ из меню'],
+      [109, 'Пожелания и «Подать позже»'],
+      [135, 'На кухню и «Подано»'],
+      [158, 'Время, пересадка, раздельный счёт'],
+      [192, 'Оплата, бонусы и чаевые'],
+      [222, 'С собой и доставка'],
+      [242, 'Очередь заказов'],
+      [254, 'Кухня и бар'],
+      [276, 'Брони и банкеты'],
+      [307, 'Лист ожидания'],
+      [322, 'X-отчёт и касса'],
+      [342, 'История чеков и возврат'],
+      [362, 'Остатки и ревизия'],
+      [384, 'Бой посуды и журналы'],
+      [409, 'Ассистент зала'],
+      [422, 'Тема оформления'],
+      [435, 'Барная полка'],
+      [469, 'Коктейли, вино и обучение бармена'],
+      [510, 'Если что-то пошло не так'],
+    ],
+  },
+  admin: {
+    title: 'Видео для администратора',
+    text: 'Как настроить ZalPOS с нуля: касса, меню, зал, оборудование, оплаты, доставка, боты, склад и бухгалтерия — что нажать и что вписать.',
+    copy: 'Скопировать ссылку',
+    copied: 'Ссылка скопирована',
+    video: 'media/nastroyka-administratora.mp4?v=1',
+    poster: 'media/nastroyka-administratora.jpg?v=1',
+    length: '11:27',
+    chapters: [
+      [14, 'С чего начать'],
+      [36, 'Подключить кассу'],
+      [61, 'Сотрудники и права'],
+      [83, 'Перенос данных'],
+      [108, 'Меню и карточка блюда'],
+      [135, 'Карта зала и коды столов'],
+      [155, 'Профиль заведения'],
+      [176, 'Подключение оборудования'],
+      [199, 'Чековый принтер'],
+      [223, 'Бегунки в цеха и облачная печать'],
+      [244, 'Денежный ящик, весы, сканер'],
+      [268, 'Онлайн-касса'],
+      [297, 'Второе юрлицо и терминал'],
+      [319, 'ЕГАИС и Честный знак'],
+      [344, 'Онлайн-оплата гостей'],
+      [364, 'Бонусы и скидки'],
+      [385, 'Доставка и курьеры'],
+      [405, 'Яндекс Еда и Купер'],
+      [425, 'Заказ и бронь с сайта'],
+      [442, 'Табло и киоск'],
+      [461, 'Телефония'],
+      [482, 'Боты в мессенджерах'],
+      [504, 'Видеоконтроль'],
+      [526, 'Склад и накладные'],
+      [549, 'Прибыль, налоги, 1С'],
+      [572, 'Другие программы'],
+      [595, 'ИИ-помощники'],
+      [616, 'Приложение для гостей'],
+      [635, 'Контроль и отчёты'],
+      [657, 'Тариф и помощь'],
+    ],
+  },
+};
+
+const chaptersOf = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'глава' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? 'главы' : 'глав'}`;
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5Z"/></svg>';
+
+function chaptersHtml(id, esc) {
+  return `<ol class="train-chapters">${TRAINING[id].chapters.map(([sec, name]) =>
+    `<li><button type="button" class="train-ch" data-train="${id}" data-sec="${sec}"><span>${clock(sec)}</span>${esc(name)}</button></li>`).join('')}</ol>`;
+}
+
+/** Карточка ролика; open — список глав сразу раскрыт. */
+export function trainingCardHtml(id, { esc, open = false }) {
+  const v = TRAINING[id];
+  return `<div class="card train-card" data-train-card="${id}">
+    <button type="button" class="train-thumb" data-train="${id}" aria-label="Смотреть: ${esc(v.title)}">
+      <img src="${esc(v.poster)}" alt="" loading="lazy" width="320" height="180">
+      <span class="train-play" aria-hidden="true">${PLAY}</span>
+      <span class="train-len">${v.length}</span>
+    </button>
+    <div class="train-body">
+      <h3>${esc(v.title)}</h3>
+      <p class="small muted">${esc(v.text)}</p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" data-train="${id}">Смотреть</button>
+        <button type="button" class="btn btn-ghost" data-train-link="${id}">${esc(v.copy)}</button>
+      </div>
+    </div>
+    <details class="train-more" data-keep="train-${id}"${open ? ' open' : ''}><summary>Содержание: ${chaptersOf(v.chapters.length)}</summary>${chaptersHtml(id, esc)}</details>
+  </div>`;
+}
+
+/** Кнопки карточек на странице. */
+export function bindTraining({ esc, uiDialog, toast }) {
+  const play = (id, sec = 0) => {
+    const v = TRAINING[id];
+    const src = new URL(v.video, location.href).href;
+    const closed = uiDialog({
+      title: v.title,
+      html: `<video class="train-video" src="${esc(src)}#t=${sec}" poster="${esc(v.poster)}" controls playsinline preload="metadata" autoplay></video>${chaptersHtml(id, esc)}`,
+      ok: 'Закрыть', cancel: '',
+    });
+    const card = [...document.querySelectorAll('.zd-card')].pop();
+    const video = card.querySelector('video');
+    const items = [...card.querySelectorAll('.train-ch')];
+    const mark = () => {
+      const now = items.filter((b) => Number(b.dataset.sec) <= video.currentTime + 0.3).pop();
+      items.forEach((b) => b.classList.toggle('on', b === now));
+    };
+    items.forEach((b) => { b.onclick = () => { video.currentTime = Number(b.dataset.sec); video.play().catch(() => {}); video.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); mark(); }; });
+    video.addEventListener('timeupdate', mark);
+    mark();
+    return closed;
+  };
+  document.querySelectorAll('[data-train-card] [data-train]').forEach((b) => { b.onclick = () => play(b.dataset.train, Number(b.dataset.sec) || 0); });
+  document.querySelectorAll('[data-train-open]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); play(b.dataset.trainOpen); }; });
+  document.querySelectorAll('[data-train-link]').forEach((b) => {
+    b.onclick = async () => {
+      const v = TRAINING[b.dataset.trainLink];
+      const url = new URL(v.video, location.href).href;
+      try { await navigator.clipboard.writeText(url); toast(v.copied); } catch (_) { uiDialog({ title: 'Ссылка на видео', text: url, ok: 'Готово', cancel: '' }); }
+    };
+  });
+}
