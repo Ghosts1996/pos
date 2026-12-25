@@ -17,7 +17,12 @@
 //              продажи, прошедшие после этого, не теряются;
 //   price    {itemId, price, moveId} — цена закупки; moveId — исправить её и
 //              в этом приходе (прибыль считается по партиям);
-//   move     {moveId, price, supplier, expiresAt, setPrice} — исправить приход;
+//   move     {moveId, qty, price, supplier, expiresAt, setPrice, refit, force} — исправить
+//              приход; refit — пересчитать среднюю цену закупки, как если бы его
+//              сразу провели правильно (если с тех пор её не меняли);
+//   receipts {before}           — журнал поступлений: приходы накладными;
+//   docSupplier {moveIds, supplier}, cancelDoc {moveIds, force} — поставщик всей
+//              накладной, отменить её целиком;
 //   cancel   {moveId, force}    — отменить приход, списание или корректировку;
 //   remove   {itemId}           — удалить (если продукт есть в техкартах — нет);
 //   recipes, recipe, produce    — рецепты блюд и заготовок, «Приготовить»
@@ -35,6 +40,7 @@ const { createRecipes } = require("./stock-recipes");
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const PAGE = 40;
+const RECEIPTS = 400; // строк журнала поступлений за раз
 const MAIN_SCAN = 5000; // сколько последних строк просмотреть, чтобы найти приходы среди продаж
 const MAX_LINES = 400;
 const TX_LINES = 50;
@@ -204,12 +210,35 @@ const publicItem = (id, d) => ({
 });
 
 const publicMove = (id, m) => ({
-  id, type: String(m.type || ""), delta: num(m.delta), unit: unitOf(m.unit), left: m.resultingQty === undefined ? null : num(m.resultingQty),
+  id, itemId: String(m.itemId || ""), name: String(m.itemName || ""), type: String(m.type || ""), delta: num(m.delta), unit: unitOf(m.unit),
+  wasQty: m.wasQty === undefined ? null : num(m.wasQty), left: m.resultingQty === undefined ? null : num(m.resultingQty),
   reason: String(m.reason || ""), supplier: String(m.supplier || ""), unitCost: num(m.unitCost), expiresAt: ymdOf(m.expiresAt), at: ms(m.createdAt),
   who: String(m.employeeName || ""), byId: String(m.employeeId || ""), cancelled: m.cancelled === true, cancels: !!m.cancelOf,
   canCancel: isManual(m) && m.cancelled !== true && !m.cancelOf,
   canFix: m.type === "receipt" && num(m.delta) > 0 && m.cancelled !== true && !m.cancelOf,
 });
+
+/** Приход исправляют задним числом: сколько станет на складе и какой была бы
+ *  средняя цена закупки. Цену не трогаем, если после этого прихода её уже
+ *  меняли, — тогда costPrice не возвращаем. */
+function fixPlan(m, item, { qty, price }) {
+  const unit = unitOf(item.unit);
+  const mu = unitOf(m.unit);
+  const lot = { unit: mu, quantity: num(m.resultingQty) - num(m.delta), costPrice: num(m.prevCost) };
+  const was = averageCost(lot, num(m.delta), num(m.unitCost));
+  const next = averageCost(lot, qty, price);
+  const quantity = r6(num(item.quantity) + convert(qty - num(m.delta), mu, unit));
+  return { quantity, ...(next > 0 && Math.abs(was - num(item.costPrice)) < 0.006 && next !== num(item.costPrice) ? { costPrice: next } : {}) };
+}
+
+/** Одна накладная — строки с одним ключом, проведённые разом. */
+const docIdOf = (id, m) => (m.invoiceKey ? `${m.invoiceKey}@${ms(m.createdAt)}` : id);
+/** Поставщика поменяли — и в подписи «Накладная № 15 от …, ООО «Вода»». */
+const reasonFor = (reason, was, now) => {
+  const s = String(reason || "");
+  if (!was || !s.includes(was)) return s;
+  return now ? s.replace(was, () => now) : s.replace(`, ${was}`, "").replace(was, "").trim();
+};
 
 function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, onChange = () => {}, now = () => Date.now() }) {
   const Timestamp = admin.firestore.Timestamp;
@@ -614,24 +643,114 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     if (body.supplier !== undefined) patch.supplier = clip(body.supplier, 120);
     const exp = body.expiresAt === undefined ? null : expiry(body.expiresAt);
     if (exp !== null) patch.expiresAt = exp || FieldValue.delete();
-    if (!Object.keys(patch).length) throw bad("Нечего исправлять");
+    const newQty = body.qty === undefined || body.qty === null || body.qty === "" ? null : quantity(body.qty);
+    if (newQty === null && !Object.keys(patch).length) throw bad("Нечего исправлять");
     const res = await db().runTransaction(async (tx) => {
       const { ref, m } = await receiptOf(tx, tid, body.moveId);
       const item = await tx.get(itemsCol(tid).doc(String(m.itemId || "")));
-      tx.update(ref, patch);
-      const set = body.setPrice === true && patch.unitCost > 0 && item.exists;
-      if (set) tx.update(itemsCol(tid).doc(String(m.itemId)), { costPrice: patch.unitCost, updatedAt: ts() });
-      return { itemId: String(m.itemId || ""), name: String(m.itemName || ""), unit: unitOf(m.unit), from: num(m.unitCost), set };
+      const from = num(m.delta);
+      const to = newQty === null ? from : r6(newQty);
+      const out = { itemId: String(m.itemId || ""), name: String(m.itemName || ""), unit: unitOf(m.unit), from: num(m.unitCost), fromQty: from, toQty: to };
+      const move = { ...patch };
+      if (patch.supplier !== undefined) move.reason = reasonFor(m.reason, String(m.supplier || ""), patch.supplier);
+      const stock = {};
+      // Из журнала поступлений: остаток и средняя цена — как если бы приход
+      // сразу провели правильно.
+      if (to !== from || (body.refit === true && item.exists)) {
+        if (!item.exists) throw new HttpError(409, "Этого продукта уже нет на складе — исправить количество нельзя");
+        const plan = fixPlan(m, item.data() || {}, { qty: to, price: patch.unitCost === undefined ? num(m.unitCost) : patch.unitCost });
+        if (to < from && plan.quantity < -EPS && body.force !== true) {
+          throw new HttpError(409, `Остаток уйдёт в минус: ${qtyText(plan.quantity, unitOf(item.data().unit))} — часть прихода уже израсходована`);
+        }
+        if (to !== from) {
+          Object.assign(move, { delta: to, resultingQty: r6(num(m.resultingQty) + to - from), wasQty: m.wasQty === undefined ? from : num(m.wasQty), fixedAt: ts() });
+          stock.quantity = plan.quantity;
+        }
+        if (plan.costPrice !== undefined) stock.costPrice = plan.costPrice;
+        out.priceKept = plan.costPrice === undefined && patch.unitCost !== undefined && patch.unitCost !== num(m.unitCost);
+        Object.assign(out, { quantity: plan.quantity, costPrice: plan.costPrice === undefined ? num(item.data().costPrice) : plan.costPrice });
+      }
+      if (body.setPrice === true && patch.unitCost > 0 && item.exists) stock.costPrice = patch.unitCost;
+      tx.update(ref, move);
+      if (Object.keys(stock).length) tx.update(itemsCol(tid).doc(String(m.itemId)), { ...stock, updatedAt: ts() });
+      return out;
     });
     if (patch.unitCost !== undefined && patch.unitCost !== res.from) {
       await audit(tid, uid, "stock_price_changed", {
         itemId: res.itemId, item: res.name, unit: priceUnit(res.unit), from: res.from, to: patch.unitCost, receipt: true,
       });
     }
-    return { itemId: res.itemId };
+    if (res.toQty !== res.fromQty) {
+      await audit(tid, uid, "stock_receipt_fixed", { itemId: res.itemId, item: res.name, unit: res.unit, from: res.fromQty, to: res.toQty });
+      return { ...res, stop: await stopAfter(tid, [res.itemId]) };
+    }
+    return res;
   }
 
-  async function cancel(tid, uid, body) {
+  /** Журнал поступлений: приходы накладными, свежие сверху. */
+  async function receipts(tid, body) {
+    let q = movesCol(tid).where("type", "==", "receipt");
+    const before = num(body.before);
+    if (before > 0) q = q.where("createdAt", "<=", Timestamp.fromMillis(before));
+    const snap = await q.orderBy("createdAt", "desc").limit(RECEIPTS + 1).get();
+    const byId = new Map();
+    for (const d of snap.docs) {
+      const m = d.data() || {};
+      const id = docIdOf(d.id, m);
+      if (!byId.has(id)) byId.set(id, { id, at: ms(m.createdAt), supplier: String(m.supplier || ""), reason: String(m.reason || ""), who: String(m.employeeName || ""), byId: String(m.employeeId || ""), lines: [] });
+      byId.get(id).lines.push(publicMove(d.id, m));
+    }
+    const docs = [...byId.values()];
+    const more = snap.docs.length > RECEIPTS;
+    // Последняя накладная могла поместиться не целиком — её отдаст следующая страница.
+    if (more && docs.length > 1) docs.pop();
+    for (const x of docs) x.lines.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    return { docs, more, next: docs.length ? docs[docs.length - 1].at : 0 };
+  }
+
+  const lineIds = (body) => {
+    const ids = [...new Set(Array.isArray(body.moveIds) ? body.moveIds : [])];
+    if (!ids.length || ids.length > RECEIPTS) throw bad("Накладная не указана");
+    return ids.map((id) => idOf(id, "Приход"));
+  };
+
+  /** Поставщик у всей накладной. */
+  async function docSupplier(tid, uid, body) {
+    const ids = lineIds(body);
+    const supplier = clip(body.supplier, 120);
+    await db().runTransaction(async (tx) => {
+      const rows = [];
+      for (const id of ids) rows.push(await receiptOf(tx, tid, id));
+      for (const { ref, m } of rows) tx.update(ref, { supplier, reason: reasonFor(m.reason, String(m.supplier || ""), supplier) });
+    });
+    return { supplier };
+  }
+
+  /** Отменить накладную целиком: все её строки, которые ещё не отменили. */
+  async function cancelDoc(tid, uid, body) {
+    const ids = lineIds(body);
+    const rows = [];
+    for (const id of ids) {
+      const s = await movesCol(tid).doc(id).get();
+      if (s.exists && publicMove(id, s.data() || {}).canFix) rows.push({ id, m: s.data() });
+    }
+    const left = {};
+    for (const { m } of rows) {
+      const itemId = String(m.itemId || "");
+      if (!left[itemId]) { const it = await itemsCol(tid).doc(itemId).get(); left[itemId] = it.exists ? { unit: unitOf(it.data().unit), qty: num(it.data().quantity), name: String(it.data().name || "") } : null; }
+      if (left[itemId]) left[itemId].qty = r6(left[itemId].qty - convert(num(m.delta), unitOf(m.unit), left[itemId].unit));
+    }
+    const minus = Object.values(left).filter((x) => x && x.qty < -EPS);
+    if (minus.length && body.force !== true) {
+      throw new HttpError(409, `Остаток уйдёт в минус: ${minus.slice(0, 3).map((x) => `${x.name} ${qtyText(x.qty, x.unit)}`).join(", ")}${minus.length > 3 ? ` и ещё ${minus.length - 3}` : ""} — часть прихода уже израсходована`);
+    }
+    // Продукта уже нет — остаток возвращать некуда, такую строку пропускаем.
+    const live = rows.filter(({ m }) => left[String(m.itemId || "")]);
+    for (const { id } of live.reverse()) await cancel(tid, uid, { moveId: id, force: true }, { quiet: true });
+    return { cancelled: live.length, stop: live.length ? await stopAfter(tid, [...new Set(live.map(({ m }) => String(m.itemId)))]) : { on: [], off: [] } };
+  }
+
+  async function cancel(tid, uid, body, { quiet = false } = {}) {
     const moveId = idOf(body.moveId, "Движение");
     const ref = movesCol(tid).doc(moveId);
     const back = movesCol(tid).doc(`cancel_${moveId}`.slice(0, 128));
@@ -663,7 +782,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     });
     if (res.already) return res;
     await audit(tid, uid, "stock_move_cancelled", { itemId: res.itemId, item: res.name, type: res.type, qty: Math.abs(res.delta), unit: res.unit });
-    return { ...res, stop: await stopAfter(tid, [res.itemId]) };
+    return quiet ? res : { ...res, stop: await stopAfter(tid, [res.itemId]) };
   }
 
   async function remove(tid, uid, body) {
@@ -688,9 +807,9 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw bad("Не указано заведение");
     const action = String(body.action || "card");
-    if (action === "card" || action === "recipes") {
+    if (action === "card" || action === "recipes" || action === "receipts") {
       await requireTenantRole(tid, decoded.uid, ["owner", "admin", "manager"]);
-      sendJson(res, 200, action === "card" ? await card(tid, body) : await recipes.list(tid));
+      sendJson(res, 200, action === "card" ? await card(tid, body) : action === "receipts" ? await receipts(tid, body) : await recipes.list(tid));
       return;
     }
     await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
@@ -698,6 +817,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       create: () => create(tid, decoded.uid, body), edit: () => edit(tid, body), receipt: () => receipt(tid, decoded.uid, body),
       writeoff: () => writeoff(tid, decoded.uid, body), count: () => count(tid, decoded.uid, body), price: () => price(tid, decoded.uid, body),
       move: () => fixMove(tid, decoded.uid, body), cancel: () => cancel(tid, decoded.uid, body), remove: () => remove(tid, decoded.uid, body),
+      docSupplier: () => docSupplier(tid, decoded.uid, body), cancelDoc: () => cancelDoc(tid, decoded.uid, body),
       recipe: () => recipes.save(tid, decoded.uid, body), produce: () => recipes.produce(tid, decoded.uid, body),
       sync: async () => ({ stop: await syncStop(tid, (Array.isArray(body.itemIds) ? body.itemIds : []).filter((x) => typeof x === "string" && ID_RE.test(x)).slice(0, 1000)) }),
     };
@@ -710,4 +830,4 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
   return { handle, syncStop };
 }
 
-module.exports = { createStock, stopChanges, needsOf, minNeedsOf, usageOf, averageCost, numberOf, gtinOf, codesFrom, codesOf };
+module.exports = { createStock, fixPlan, stopChanges, needsOf, minNeedsOf, usageOf, averageCost, numberOf, gtinOf, codesFrom, codesOf };

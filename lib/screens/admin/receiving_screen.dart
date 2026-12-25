@@ -27,6 +27,7 @@ import '../../widgets/receiving_line.dart';
 import '../../widgets/scan_resolver.dart';
 import '../../widgets/stock_picker.dart';
 import 'egais_waybills_screen.dart';
+import 'receipts_journal_screen.dart';
 
 /// Приход товара (касса, только SaaS): Админ → Склад → «Приход товара».
 ///
@@ -500,6 +501,13 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
         appBar: AppBar(
           title: const Text('Приход товара'),
           actions: [
+            if (doc == null)
+              IconButton(
+                key: const Key('receive-journal'),
+                tooltip: 'Журнал поступлений',
+                icon: const Icon(Icons.receipt_long_outlined),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReceiptsJournalScreen())),
+              ),
             if (doc != null && !isWindowsApp)
               IconButton(
                 key: const Key('receive-camera'),
@@ -557,7 +565,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
-      decoration: BoxDecoration(color: AppColors.wash(color, .13), borderRadius: BorderRadius.circular(14)),
+      decoration: BoxDecoration(color: AppColors.wash(color, .13), borderRadius: BorderRadius.circular(18)),
       child: Row(children: [
         Icon(n.ok ? Icons.check_circle_rounded : Icons.error_rounded, size: 20, color: color),
         const SizedBox(width: 10),
@@ -575,7 +583,16 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
       children: [
         if (saved != null) _draftCard(saved.$1, saved.$2),
         _scanCard(),
-        const SizedBox(height: 20),
+        const SizedBox(height: 10),
+        // Без сканера и документа: продукт со склада руками, и без интернета.
+        FilledButton.icon(
+          key: const Key('receive-manual'),
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+          onPressed: _addLine,
+          icon: const Icon(Icons.add_rounded, size: 21),
+          label: const Text('Добавить продукт'),
+        ),
+        const SizedBox(height: 22),
         EditorSection(
           title: 'Из документа',
           padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -586,6 +603,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
               title: 'Фото накладной',
               text: 'Поставщик, товары и цены прочитаются сами, до 4 страниц',
               onTap: () => _photo(isWindowsApp ? ImageSource.gallery : ImageSource.camera),
+              last: isWindowsApp && activeEgaisService == null,
             ),
             if (!isWindowsApp)
               _SourceRow(
@@ -594,6 +612,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
                 title: 'Готовый снимок',
                 text: 'Накладную прислали в чат или на почту',
                 onTap: () => _photo(ImageSource.gallery),
+                last: activeEgaisService == null,
               ),
             if (activeEgaisService != null)
               _SourceRow(
@@ -603,15 +622,8 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
                 text: 'Алкоголь: примите накладную — и сразу на склад',
                 onTap: () => Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => EgaisWaybillsScreen(service: activeEgaisService!))),
+                last: true,
               ),
-            _SourceRow(
-              key: const Key('receive-manual'),
-              icon: Icons.edit_note_rounded,
-              title: 'Вписать вручную',
-              text: 'Выберите продукты со склада — работает и без интернета',
-              onTap: _addLine,
-              last: true,
-            ),
           ],
         ),
         if (_error != null) Text(_error!, style: TextStyle(height: 1.4, color: AppColors.danger)),
@@ -626,7 +638,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
 
   Widget _scanCard() => Material(
         color: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: AppColors.border)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: AppColors.border)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
           child: Column(
@@ -672,7 +684,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.fromLTRB(16, 14, 10, 8),
-      decoration: BoxDecoration(color: AppColors.wash(AppColors.brass, .13), borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: AppColors.wash(AppColors.brass, .13), borderRadius: BorderRadius.circular(20)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -725,27 +737,27 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      itemCount: doc.lines.length + 2,
+      itemCount: doc.lines.length + 1,
       itemBuilder: (_, i) {
         if (i == 0) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _headCard(doc),
+              const SizedBox(height: 10),
+              // Наверху: в длинной накладной кнопку под строками не найти.
+              FilledButton.icon(
+                key: const Key('receive-add'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                onPressed: _addLine,
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('Добавить продукт'),
+              ),
               if (_dup) EditorHint('Эта накладная уже проводилась — проверьте, не второй ли раз.', color: AppColors.danger),
               if (note.isNotEmpty) EditorHint(note),
               if (ups > 0) EditorHint('Подорожало больше чем на 5 %: $ups', color: AppColors.danger),
               const SizedBox(height: 12),
             ],
-          );
-        }
-        if (i == doc.lines.length + 1) {
-          return OutlinedButton.icon(
-            key: const Key('receive-add'),
-            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-            onPressed: _addLine,
-            icon: const Icon(Icons.add_rounded, size: 20),
-            label: const Text('Добавить продукт'),
           );
         }
         final line = doc.lines[i - 1];
@@ -768,7 +780,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     return Material(
       color: AppColors.surface,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: AppColors.border)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: AppColors.border)),
       child: InkWell(
         key: const Key('receive-head'),
         onTap: _editHead,
@@ -865,7 +877,7 @@ class _SourceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: DecoratedBox(
           decoration: BoxDecoration(border: last ? null : Border(bottom: BorderSide(color: AppColors.palette.divider))),

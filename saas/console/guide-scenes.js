@@ -1184,6 +1184,16 @@ X.stockScanIn = () => X.scr('Приход товара', `<div class="gx-unfold"
   <div class="gx-unfold" data-mark="s3">${X.card(`<b>Молоко 3,2 %</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">12 л · короб · годен до 09.01</div>`)}</div>
   <div class="gx-unfold" data-mark="s4">${X.card(`<b>Джин 0,7 л</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">2,1 л · 3 бутылки по марке</div>`)}</div>`,
   { bottom: btn('Провести приход · 3', { tap: 'post' }) });
+X.rcjList = () => X.scr('Журнал поступлений', `<div class="gx-unfold" data-mark="d1">${X.h('25.12.2026')}
+  <div data-tap="doc">${X.card(`${X.line('<b>ООО «Молочный дом»</b>', '<b>12 640 ₽</b>')}<div class="gx-mu" style="font-size:12.5px">Молоко, сливки, сыр и ещё 4</div>`)}</div>
+  ${X.card(`${X.line('<b>Кофейная компания</b>', '<b>9 900 ₽</b>')}<div class="gx-mu" style="font-size:12.5px">Кофе в зёрнах</div>`)}</div>
+  ${X.h('23.12.2026')}${X.card(`${X.line('<b>Овощная база</b>', '<b>6 180 ₽</b>')}<div class="gx-mu" style="font-size:12.5px">Томаты, огурцы, зелень</div>`)}`);
+X.rcjDoc = () => X.scr('Поступление', `${X.card(`<b style="font-size:16px">ООО «Молочный дом»</b><div class="gx-mu" style="font-size:12.5px;margin:3px 0 8px">25.12.2026 в 11:20, накладная № 418</div><b style="font-size:24px">12 640 ₽</b>`)}
+  <div data-tap="milk">${X.card(`${X.line('<b>Молоко 3,2 %</b>', '<b>9 000 ₽</b>')}<div class="gx-mu" style="font-size:12.5px">100 л по 90 ₽ за л</div>`)}</div>
+  ${X.card(`${X.line('<b>Сливки 20 %</b>', '<b>3 640 ₽</b>')}<div class="gx-mu" style="font-size:12.5px">14 л по 260 ₽ за л</div>`)}`);
+X.rcjFix = () => X.scr('Молоко 3,2 %', `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0">${field('Пришло, л', { type: 'qty', val: '' })}${field('Цена за л, ₽', { val: '90' })}</div>
+  <div class="gx-unfold" data-mark="ok"><div class="gx-card" style="padding:10px 12px;font-size:13.5px">${N.ok('Поступление исправлено')}<div class="gx-mu" style="font-size:12.5px;margin-top:3px">Остаток и средняя цена пересчитаны</div></div></div>`,
+  { bottom: btn('Сохранить', { tap: 'save' }) });
 X.stockScanOut = () => X.scr('Списание', `${X.h('Почему списываем')}<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${X.chips(['Порча / истёк срок', 'Бой / брак', 'Питание персонала', 'Угощение гостю'], 1)}</div>
   ${X.h('Что списываем')}<div class="gx-unfold" data-mark="w1">${X.card(`<b>Кола 0,33</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">3 шт</b><span class="gx-mu" style="font-size:12.5px">48 → 45 шт</span></div>`)}</div>
   <div class="gx-unfold" data-mark="w2">${X.card(`<b>Джин 0,7 л</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">0,7 л</b><span class="gx-mu" style="font-size:12.5px">2,1 → 1,4 л</span></div><div style="font-size:12px;margin-top:6px">${N.ok('Акт в ЕГАИС отправится сам')}</div>`)}</div>`,
@@ -2654,6 +2664,14 @@ export const SCENES = {
       { screen: X.stockHome(), cap: 'Главный экран склада: сумма, что заканчивается, и крупные кнопки. Нажмите «Приход».', acts: [{ wait: 1500 }, { tap: 'in' }] },
       { screen: X.stockScanIn(), enter: 'push', cap: 'Сканируйте упаковки подряд: касса узнаёт товар и считает. Незнакомый код спросит один раз.', acts: [{ wait: 600 }, { mark: 's1' }, { mark: 's2' }, { wait: 700 }, { mark: 's3' }, { wait: 700 }, { mark: 's4' }, { wait: 900 }, { tap: 'post' }] },
       { screen: X.stockScanOut(), enter: 'push', cap: 'Списание — так же: причина, скан, «было → станет». Остаток изменится после кнопки «Списать».', acts: [{ wait: 700 }, { mark: 'w1' }, { wait: 800 }, { mark: 'w2' }, { wait: 1300 }, { tap: 'post' }] },
+    ],
+  },
+  'receipts-journal': {
+    label: 'Журнал поступлений: найти приход и исправить ошибку',
+    frames: [
+      { screen: X.rcjList(), cap: 'Склад → «Ещё» → «Журнал поступлений»: что пришло, от кого и на какую сумму, по дням.', acts: [{ mark: 'd1' }, { wait: 1300 }, { tap: 'doc' }] },
+      { screen: X.rcjDoc(), enter: 'push', cap: 'Привезли 10 литров, а вписали 100. Нажмите на продукт.', acts: [{ wait: 1500 }, { tap: 'milk' }] },
+      { screen: X.rcjFix(), enter: 'push', cap: 'Впишите, сколько пришло на самом деле, — остаток и средняя цена закупки пересчитаются сами.', acts: [{ type: 'qty', text: '10' }, { wait: 500 }, { tap: 'save', mark: 'ok' }, { wait: 1700 }] },
     ],
   },
   'item-card': {

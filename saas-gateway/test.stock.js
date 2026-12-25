@@ -407,6 +407,81 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { con
     }
   });
 
+  await test("журнал поступлений: накладная одной записью, правка количества и цены, поставщик, отмена", async () => {
+    const day = admin.firestore.Timestamp.fromMillis(clock - 5 * 86400000);
+    const I = T.collection("inventoryItems");
+    const M = T.collection("inventoryMovements");
+    await I.doc("ap").set({ name: "Апельсины", unit: "kg", quantity: 2.358, costPrice: 180.76 });
+    await I.doc("an").set({ name: "Ананас", unit: "g", quantity: 5150, costPrice: 200 });
+    const doc = { type: "receipt", invoiceKey: "scan|77", supplier: "ИП Овощи", reason: "Приход (сканером), ИП Овощи", createdAt: day, employeeName: "Кассир" };
+    await M.doc("ja").set({ ...doc, itemId: "ap", itemName: "Апельсины", unit: "kg", delta: 1.288, resultingQty: 2.358, unitCost: 149, prevCost: 219 });
+    await M.doc("jb").set({ ...doc, itemId: "an", itemName: "Ананас", unit: "g", delta: 2350, resultingQty: 5150, unitCost: 229, prevCost: 188 });
+    const list = await ok({ action: "receipts" });
+    const d = list.docs.find((x) => x.supplier === "ИП Овощи");
+    assert.deepEqual([d.lines.length, d.lines.map((l) => l.name), d.at], [2, ["Ананас", "Апельсины"], day.toMillis()]);
+    assert.equal(list.more, false);
+
+    // Ошиблись в количестве: 12,88, а не 1,288. Средняя цена — как если бы сразу верно.
+    let r = await ok({ action: "move", moveId: "ja", qty: "12,88", refit: true });
+    assert.equal(r.quantity, 13.95);
+    assert.equal((await item("ap")).quantity, 13.95);
+    assert.equal((await item("ap")).costPrice, averageCost({ unit: "kg", quantity: 1.07, costPrice: 219 }, 12.88, 149));
+    let m = (await M.doc("ja").get()).data();
+    assert.deepEqual([m.delta, m.resultingQty, m.wasQty], [12.88, 13.95, 1.288]);
+    // Вторая правка помнит самое первое количество; цена и срок — вместе.
+    r = await ok({ action: "move", moveId: "ja", qty: 2, price: 100, expiresAt: "2027-01-05", refit: true });
+    m = (await M.doc("ja").get()).data();
+    assert.deepEqual([m.delta, m.unitCost, m.wasQty, m.expiresAt, r.priceKept], [2, 100, 1.288, "2027-01-05", false]);
+    assert.equal((await item("ap")).costPrice, averageCost({ unit: "kg", quantity: 1.07, costPrice: 219 }, 2, 100));
+
+    // Цену закупки с тех пор поменяли — её не трогаем, количество исправляем.
+    r = await ok({ action: "move", moveId: "jb", qty: 2000, price: 210, refit: true });
+    assert.equal(r.priceKept, true);
+    assert.deepEqual([(await item("an")).quantity, (await item("an")).costPrice], [4800, 200]);
+
+    // Часть уже продали: уменьшить до минуса — только с согласия.
+    await I.doc("an").update({ quantity: 500 });
+    await assert.rejects(() => ok({ action: "move", moveId: "jb", qty: 100, refit: true }), /минус/);
+    await ok({ action: "move", moveId: "jb", qty: 100, refit: true, force: true });
+    assert.equal((await item("an")).quantity, -1400);
+    for (const bad of [0, -3, "abc", 1e12]) await assert.rejects(() => ok({ action: "move", moveId: "jb", qty: bad, refit: true }), undefined, String(bad));
+
+    await ok({ action: "docSupplier", moveIds: ["ja", "jb"], supplier: "ООО «Фрукты»" });
+    m = (await M.doc("jb").get()).data();
+    assert.deepEqual([m.supplier, m.reason], ["ООО «Фрукты»", "Приход (сканером), ООО «Фрукты»"]);
+    await ok({ action: "docSupplier", moveIds: ["ja", "jb"], supplier: "" });
+    assert.equal((await M.doc("jb").get()).data().reason, "Приход (сканером)");
+
+    // Отмена накладной: обе строки, один раз; остатки — как до прихода.
+    await assert.rejects(() => ok({ action: "cancelDoc", moveIds: ["ja", "jb"] }), /минус/);
+    r = await ok({ action: "cancelDoc", moveIds: ["ja", "jb"], force: true });
+    assert.equal(r.cancelled, 2);
+    assert.deepEqual([(await item("ap")).quantity, (await item("ap")).costPrice, (await item("an")).quantity], [1.07, 219, -1500]);
+    assert.equal((await ok({ action: "cancelDoc", moveIds: ["ja", "jb"], force: true })).cancelled, 0);
+    await assert.rejects(() => ok({ action: "move", moveId: "ja", qty: 5, refit: true }), /нельзя/);
+    await assert.rejects(() => ok({ action: "cancelDoc", moveIds: [] }), /не указана/);
+    // Продажу приходом не исправить.
+    await M.doc("sale1").set({ itemId: "ap", unit: "kg", type: "writeoff", delta: -1, reason: "Продажа: Стол 1", createdAt: day });
+    await assert.rejects(() => ok({ action: "move", moveId: "sale1", qty: 5 }), /нельзя/);
+  });
+
+  await test("журнал поступлений: страницы — ни одна накладная не теряется и не режется", async () => {
+    const M = T.collection("inventoryMovements");
+    for (let n = 0; n < 9; n++) {
+      const at = admin.firestore.Timestamp.fromMillis(clock - (100 + n) * 86400000);
+      for (let i = 0; i < 100; i++) await M.doc(`pg${n}_${i}`).set({ itemId: "milk", itemName: "Молоко", unit: "l", type: "receipt", delta: 1, resultingQty: 1, invoiceKey: `k${n}`, supplier: `П${n}`, createdAt: at });
+    }
+    const got = new Map();
+    let before = 0;
+    for (let i = 0; i < 12; i++) {
+      const p = await ok({ action: "receipts", before });
+      for (const d of p.docs) got.set(d.id, d.lines.length);
+      if (!p.more) break;
+      before = p.next;
+    }
+    assert.deepEqual([...got].filter(([id]) => /^k\d@/.test(id)).map(([, n]) => n), Array(9).fill(100));
+  });
+
   await test("одновременные приходы и списания — ни одного не потеряно", async () => {
     await T.collection("inventoryItems").doc("race").set({ name: "Гонка", unit: "pcs", quantity: 0, costPrice: 10 });
     await Promise.all(Array.from({ length: 60 }, (_, i) => (i % 3 ? ok({ action: "receipt", itemId: "race", qty: 2, price: 10, opId: op() }) : ok({ action: "writeoff", itemId: "race", qty: 1, reason: "Бой", force: true, opId: op() }))));

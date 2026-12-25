@@ -88,7 +88,7 @@ class _NotesTabState extends State<_NotesTab> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: ready ? AppColors.border : AppColors.warning.withValues(alpha: 0.6)),
       ),
       child: Column(
@@ -151,7 +151,7 @@ class _NotesTabState extends State<_NotesTab> {
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(
                     color: warning ? AppColors.warning.withValues(alpha: 0.6) : AppColors.border),
               ),
@@ -283,6 +283,7 @@ class _AuditTabState extends State<_AuditTab> {
     'permission_override': 'Действие разрешил администратор',
     'stock_price_changed': 'Исправлена цена закупки',
     'stock_move_cancelled': 'Отменено движение склада',
+    'stock_receipt_fixed': 'Исправлен приход',
     'stock_item_deleted': 'Удалён продукт склада',
     'recipe_changed': 'Изменена техкарта',
   };
@@ -328,6 +329,10 @@ class _AuditTabState extends State<_AuditTab> {
         String rubles(Object? v) => v is num && v > 0 ? '${numText(v)} ₽' : 'не было';
         return '\n${details['item'] ?? ''}: ${rubles(details['from'])} → ${rubles(details['to'])} за $per'
             '${details['receipt'] == true ? ', и в приходе' : ''}';
+      case 'stock_receipt_fixed':
+        final u = InventoryUnitX.fromName('${details['unit'] ?? ''}');
+        String q(Object? v) => v is num ? u.formatWithLabel(v.toDouble()) : '';
+        return '\n${details['item'] ?? ''}: ${q(details['from'])} → ${q(details['to'])}';
       case 'stock_move_cancelled':
       case 'stock_item_deleted':
         final u = InventoryUnitX.fromName('${details['unit'] ?? ''}');

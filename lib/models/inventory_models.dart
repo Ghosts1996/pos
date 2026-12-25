@@ -419,6 +419,12 @@ class InventoryMovement {
   final bool cancelled;
   final String cancelOf;
 
+  /// Накладная, которой проведён приход; количество до исправления; средняя
+  /// цена закупки до прихода.
+  final String invoiceKey;
+  final double? wasQty;
+  final double prevCost;
+
   InventoryMovement({
     required this.id,
     required this.itemId,
@@ -436,6 +442,9 @@ class InventoryMovement {
     this.expiresAt = '',
     this.cancelled = false,
     this.cancelOf = '',
+    this.invoiceKey = '',
+    this.wasQty,
+    this.prevCost = 0,
   }) : _employeeName = employeeName;
 
   /// Списание по чеку — в истории его можно скрыть.
@@ -494,6 +503,9 @@ class InventoryMovement {
       expiresAt: (data['expiresAt'] ?? '').toString(),
       cancelled: data['cancelled'] == true,
       cancelOf: (data['cancelOf'] ?? '').toString(),
+      invoiceKey: (data['invoiceKey'] ?? '').toString(),
+      wasQty: (data['wasQty'] as num?)?.toDouble(),
+      prevCost: (data['prevCost'] as num?)?.toDouble() ?? 0,
     );
   }
 

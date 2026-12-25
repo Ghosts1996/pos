@@ -290,6 +290,14 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
           if (_doc.lines.isEmpty)
             _start()
           else ...[
+            OutlinedButton.icon(
+              key: const Key('writeoff-add'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+              onPressed: _pick,
+              icon: const Icon(Icons.add_rounded, size: 20),
+              label: const Text('Добавить продукт'),
+            ),
+            const SizedBox(height: 14),
             EditorSection(
               title: 'Что списываем',
               padding: EdgeInsets.zero,
@@ -299,13 +307,6 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
                   _line(l),
                 ],
               ],
-            ),
-            OutlinedButton.icon(
-              key: const Key('writeoff-add'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-              onPressed: _pick,
-              icon: const Icon(Icons.add_rounded, size: 20),
-              label: const Text('Добавить продукт'),
             ),
             const SizedBox(height: 10),
             _dishButton(),
@@ -396,7 +397,7 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
             if (!fixed) _round(Icons.remove_rounded, 'Меньше', () => change(l.qty - step)),
             InkWell(
               key: Key('writeoff-qty-${item.id}'),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(14),
               onTap: fixed
                   ? null
                   : () async {

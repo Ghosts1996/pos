@@ -8607,10 +8607,11 @@ function watchDashboardData(tenantId) {
   // заготовки — recipe-manager.js; пишет сервер (/stock).
   let stockMgr = null;
   let recipeMgr = null;
+  let receiptsLog = null; // журнал поступлений — receipts-journal.js
   let stockMgrError = '';
   const loadStockMgr = async () => {
     if (stockMgr) return;
-    const [{ createStockManager }, { createRecipeManager }] = await Promise.all([import('./stock-manager.js'), import('./recipe-manager.js')]);
+    const [{ createStockManager }, { createRecipeManager }, { createReceiptsJournal }] = await Promise.all([import('./stock-manager.js'), import('./recipe-manager.js'), import('./receipts-journal.js')]);
     if (stockMgr) return;
     const redraw = () => { if (activeTab === 'stock') draw(); };
     const shared = {
@@ -8618,15 +8619,21 @@ function watchDashboardData(tenantId) {
       call: async (body) => (await callSaasGateway('stock', { tenantId, ...body })).data,
     };
     const onStock = () => { if (fifoCache.get(tenantId)) fifoCache.delete(tenantId); reloadFoodcost(tenantId, redraw); };
+    const byWho = (m) => (m.byId ? staffNames.get(m.byId) || empName((employees || []).find((e) => e.id === m.byId)) || m.who || 'сотрудник' : whoName(m.who));
+    receiptsLog = createReceiptsJournal({
+      ...shared, onStock, who: byWho, canEdit: () => role === 'owner' || role === 'admin',
+      unitOf: (id) => ((stockItems || []).find((x) => x.id === id) || {}).unit,
+    });
+    const onManual = () => { onStock(); receiptsLog.reload(); };
     recipeMgr = createRecipeManager({
       ...shared, onSaved: onStock, openItem: (id, form) => stockMgr.open(id, form),
       threshold: () => ((foodcostCache.get(tenantId) || {}).settings || {}).threshold || 35,
     });
     stockMgr = createStockManager({
-      ...shared, onStock, storeKey: `zalposStockCount_${tenantId}`,
+      ...shared, onStock: onManual, storeKey: `zalposStockCount_${tenantId}`,
       hint: async (code) => Object.values((await callSaasGateway('productHint', { tenantId, codes: [code] })).data.items || {})[0] || null,
       openDish: (id) => recipeMgr.openDish(id), openRecipe: (id) => recipeMgr.openPrepared(id),
-      who: (m) => (m.byId ? staffNames.get(m.byId) || empName((employees || []).find((e) => e.id === m.byId)) || m.who || 'сотрудник' : whoName(m.who)),
+      who: byWho,
       zones: (x) => {
         if (!hasZones(x)) return '';
         const b = zoneBalances(x);
@@ -10829,7 +10836,7 @@ function watchDashboardData(tenantId) {
       return `
         <h2>Склад</h2>
         ${stockItems && stockItems.length ? `<nav class="set-toc" aria-label="Разделы склада">${[
-          ['f-stk-box', 'Остатки'], ['f-rcp-box', 'Техкарты'], ['f-upd-sec', 'Приход по накладной'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
+          ['f-stk-box', 'Остатки'], ['f-rcp-box', 'Техкарты'], ['f-upd-sec', 'Приход по накладной'], ['f-rcj-sec', 'Журнал поступлений'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
           ['f-fc-sec', 'Фудкост и закупка'], ['f-fifo-sec', 'Партии и сроки'], ['f-srep-sec', 'Отчёты'],
           ...(tenant && tenant.chainId && canPost ? [['f-chops-sec', 'Сеть']] : []), ['f-merc-sec', 'Меркурий'],
         ].map(([id, label]) => `<button type="button" class="set-chip" data-stk-go="${id}">${label}</button>`).join('')}</nav>` : ''}
@@ -10837,6 +10844,7 @@ function watchDashboardData(tenantId) {
           : stockItems === null || !stockMgr ? '<div class="card"><div class="spinner"></div></div>' : stockMgr.html(stockItems, { canEdit: canPost })}</div>
         <div id="f-rcp-box">${stockItems && recipeMgr ? recipeMgr.html(stockItems, { canEdit: canPost }) : ''}</div>
         <div id="f-upd-sec">${updCard()}</div>
+        <div id="f-rcj-sec">${receiptsLog && stockItems ? receiptsLog.html() : ''}</div>
         ${items.length ? moveCard() : ''}
         ${items.length ? `<div id="f-proc-sec">${procCard()}</div>` : ''}
         <div id="f-fc-sec">${foodcostBoxHtml(tenantId, canPost)}</div>
@@ -10958,7 +10966,7 @@ function watchDashboardData(tenantId) {
         b.onclick = () => { const el = $(b.dataset.stkGo); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
       });
       if ($('f-stk-retry')) $('f-stk-retry').onclick = () => { stockMgrError = ''; draw(); };
-      if (stockMgr && stockItems !== null) { stockMgr.bind($('f-stk-box')); recipeMgr.bind($('f-rcp-box')); }
+      if (stockMgr && stockItems !== null) { stockMgr.bind($('f-stk-box')); recipeMgr.bind($('f-rcp-box')); receiptsLog.bind($('f-rcj-sec')); }
       bindFoodcostBox(tenantId, draw, stockMgr && (role === 'owner' || role === 'admin') ? (id) => stockMgr.open(id, 'price') : null,
         recipeMgr ? (id) => recipeMgr.openDish(id) : null);
       bindFifoBox(tenantId, draw);
@@ -11343,6 +11351,7 @@ function watchDashboardData(tenantId) {
             await batch.commit();
           }
           syncStopList(ops.filter((o) => o.type === 'update').map((o) => o.ref.id));
+          if (receiptsLog) receiptsLog.reload();
           if (fifoCache.get(tenantId)) fifoCache.delete(tenantId);
           reloadFoodcost(tenantId, () => { if (activeTab === 'stock') draw(); });
           const edoIds = upd.docs.map((d) => d.edoId).filter(Boolean);
@@ -11719,7 +11728,7 @@ function watchDashboardData(tenantId) {
     if ($('f-copy-slug')) $('f-copy-slug').onclick = () => copyToClipboard(tenant.slug || '');
     if ($('f-tg-box')) bindTelegramBox(tenantId, draw);
     if ($('f-max-box')) bindMaxBox(tenantId, draw);
-    document.querySelectorAll('.set-chip').forEach((b) => {
+    document.querySelectorAll('.set-chip[data-goto]').forEach((b) => {
       b.onclick = () => { const g = document.getElementById(b.dataset.goto); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     });
     if ($('f-board-box')) bindBoardBox(tenantId, draw);

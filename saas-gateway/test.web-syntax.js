@@ -72,6 +72,22 @@ for (const f of files) {
     console.error("FAIL console.js: captureTelegramApp()/capturePartnerRef() вызваны до объявления констант — только в Promise.resolve().then(...)");
   }
 }
+// 25.12.2026: оглавление «Настроек» перехватывало нажатия у оглавления «Склада»
+// (тот же класс .set-chip) — кнопки «Перемещение», «Разделка»… не прокручивали.
+{
+  const consoleJs = fs.readFileSync(path.join(__dirname, "..", "saas", "console", "console.js"), "utf8");
+  checked++;
+  if (/querySelectorAll\(['"]\.set-chip['"]\)/.test(consoleJs)) {
+    failed++;
+    console.error("FAIL console.js: обработчик на все .set-chip сразу — у «Склада» свои кнопки data-stk-go, выбирайте .set-chip[data-goto]");
+  }
+  // Кнопка оглавления склада ведёт к карточке, которая есть в разделе.
+  const toc = consoleJs.slice(consoleJs.indexOf("['f-stk-box', 'Остатки']"), consoleJs.indexOf('data-stk-go="${id}"'));
+  for (const m of toc.matchAll(/\['([\w-]+)', '[^']+'\]/g)) {
+    checked++;
+    if (!consoleJs.includes(`id="${m[1]}"`)) { failed++; console.error(`FAIL console.js: оглавление склада ведёт к «${m[1]}», а такой карточки нет`); }
+  }
+}
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`web-syntax: ${checked - failed} passed, ${failed} failed`);
 if (failed) process.exit(1);

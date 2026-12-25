@@ -17,7 +17,7 @@ const { createStock } = require("./stock");
 
 const shotsDir = (() => { const i = process.argv.indexOf("--shots"); return i > 0 ? process.argv[i + 1] : ""; })();
 const web = path.join(__dirname, "..", "saas", "console");
-const MODULES = ["barcode-photo.js", "stock-manager.js", "recipe-manager.js", "recipe-math.js", "stock-ui.js"];
+const MODULES = ["barcode-photo.js", "stock-manager.js", "recipe-manager.js", "recipe-math.js", "stock-ui.js", "receipts-journal.js"];
 
 async function startStand(seed) {
   const db = createLocalDb({ admin });
@@ -33,6 +33,7 @@ async function startStand(seed) {
   const pick = (a, b) => { const i = consoleJs.indexOf(a); const j = consoleJs.indexOf(b, i); assert.ok(i > 0 && j > i, a); return consoleJs.slice(i, j); };
   const pageJs = `import { createStockManager } from '/stock-manager.js';
 import { createRecipeManager } from '/recipe-manager.js';
+import { createReceiptsJournal } from '/receipts-journal.js';
 const $ = (id) => document.getElementById(id);
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 window.toasts = [];
@@ -43,9 +44,10 @@ let items = [];
 const box = $('f-stk-box');
 const canEdit = new URLSearchParams(location.search).get('ro') !== '1';
 const draw = () => {
-  renderKeepingInputs(box, '<div id="stk">' + mgr.html(items, { canEdit }) + '</div><div id="rcp">' + rec.html(items, { canEdit }) + '</div>');
+  renderKeepingInputs(box, '<div id="stk">' + mgr.html(items, { canEdit }) + '</div><div id="rcp">' + rec.html(items, { canEdit }) + '</div><div id="rcj">' + log.html() + '</div>');
   mgr.bind($('stk'));
   rec.bind($('rcp'));
+  log.bind($('rcj'));
 };
 const pull = async () => { items = await (await fetch('/items')).json(); draw(); };
 const shared = {
@@ -59,7 +61,8 @@ const shared = {
 };
 const mgr = createStockManager({ ...shared, storeKey: 'cnt', hint: async (code) => (code === '4607001234562' ? { name: 'Сок яблочный 1 л', category: 'Напитки', unit: 'pcs' } : null), onStock: pull, openDish: (id) => rec.openDish(id), openRecipe: (id) => rec.openPrepared(id) });
 const rec = createRecipeManager({ ...shared, onSaved: pull, openItem: (id, form) => mgr.open(id, form), threshold: () => 35 });
-window.mgr = mgr; window.rec = rec; window.pull = pull;
+const log = createReceiptsJournal({ ...shared, onStock: pull, who: (d) => d.who, canEdit: () => canEdit, unitOf: (id) => (items.find((x) => x.id === id) || {}).unit });
+window.log = log; window.mgr = mgr; window.rec = rec; window.pull = pull;
 pull();`;
   const css = fs.readFileSync(path.join(web, "console.css"), "utf8");
   const page0 = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head>
