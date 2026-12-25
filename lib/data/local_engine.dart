@@ -1083,7 +1083,13 @@ class LocalEngine {
   DocView _cachedDocOrThrow(String path, {bool missing = false}) {
     final v = view(path);
     if (!v.known) {
-      if (missing) MissingData.noteOnce();
+      // Документа на сервере и правда нет — отметка снимется сама.
+      if (missing) {
+        _askAgain(() async {
+          await getDoc(path, 'server');
+          return !view(path).exists;
+        });
+      }
       throw dbError('unavailable', 'Документа нет в памяти устройства, а связи с сервером нет');
     }
     return v;
@@ -1097,7 +1103,12 @@ class LocalEngine {
     }
     (List<String>, bool) cached() {
       final paths = evalQuery(q, live?.membership);
-      if (live?.membership == null && q.maybeIncomplete(paths)) MissingData.noteOnce();
+      if (live?.membership == null && q.maybeIncomplete(paths)) {
+        // Сравниваем и содержимое: список тот же, а суммы в нём другие.
+        String seen(List<String> p) => [for (final x in p) '$x@${view(x).stamp}'].join('|');
+        final shown = seen(paths);
+        _askAgain(() async => seen((await getQuery(q, 'server')).$1) == shown);
+      }
       return (paths, true);
     }
 
@@ -1114,6 +1125,28 @@ class LocalEngine {
       if (source == 'server') throw dbError('unavailable', 'Нет связи с сервером');
       return cached();
     }
+  }
+
+  /// Разовый запрос не дошёл (сервер перезапускался, моргнула связь): как
+  /// только сервер ответит, переспрашиваем. Пришло то же, что уже показано, —
+  /// просить открыть экран заново незачем.
+  void _askAgain(Future<bool> Function() same) {
+    final note = MissingData.noteOnce();
+    if (note == null) return;
+    var tries = 0;
+    void ask() {
+      if (_disposed || tries++ > 5) return;
+      Timer(Duration(seconds: tries == 1 ? 2 : 10), () async {
+        if (_disposed) return;
+        try {
+          if (await same()) MissingData.settle(note);
+        } catch (_) {
+          ask();
+        }
+      });
+    }
+
+    ask();
   }
 
   // ---------------------------------------------------------- запись
@@ -1754,7 +1787,10 @@ class LocalEngine {
     _notifySub(s);
   }
 
+  bool _disposed = false;
+
   void dispose() {
+    _disposed = true;
     _closeStream();
     _authSub?.cancel();
     _refreshTimer?.cancel();

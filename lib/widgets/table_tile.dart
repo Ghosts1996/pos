@@ -211,6 +211,7 @@ class TableTile extends StatelessWidget {
         ? Row(mainAxisSize: MainAxisSize.min, children: [ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: title), for (final l in lines) Padding(padding: const EdgeInsets.only(left: 14), child: l)])
         : Column(mainAxisSize: MainAxisSize.min, children: [title, if (lines.isNotEmpty) const SizedBox(height: 1), ...lines]);
     final nextGuest = busy && reservation != null && !editorMode;
+    final who = editorMode || guestView ? '' : ((busy ? guestTag : state == TableState.reserved ? reservation?.guestName : null) ?? '').trim();
     final badge = hasCall
         ? _Badge(icon: Icons.notifications_active, color: art.call)
         : newOrder
@@ -227,6 +228,7 @@ class TableTile extends StatelessWidget {
       label: [
         table.name,
         editorMode ? seatsLabel(table.seats) : state.label,
+        if (who.isNotEmpty) who,
         if (hasCall) 'гость зовёт',
         if (newOrder) 'новый заказ от гостя',
         if (toServe > 0) 'готово к выдаче: $toServe',
@@ -267,13 +269,18 @@ class TableTile extends StatelessWidget {
             if (badge != null) Positioned(left: top.right - 17, top: top.top - 10, child: badge),
             if (checkCount > 1 && busy)
               Positioned(right: size.width - top.left - 17, top: top.top - 10, child: _Badge(text: '$checkCount', color: AppColors.surfaceElevated)),
-            // Гости ещё сидят, а на стол уже есть бронь — время видно сразу.
-            if (nextGuest)
+            // Внизу стола — кто за ним сидит (или кого ждём). Гости ещё сидят,
+            // а на стол уже есть бронь — её время видно сразу.
+            if (nextGuest || who.isNotEmpty)
               Positioned(
-                left: top.center.dx - 40,
-                width: 80,
-                top: top.bottom - 12,
-                child: Center(child: _Badge(icon: Icons.event, text: hhmm(reservation!.startTime), color: AppColors.palette.tableReserved)),
+                left: top.center.dx - 90,
+                width: 180,
+                top: top.bottom - 6,
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  if (who.isNotEmpty) Flexible(child: _NameTag(who, max: math.max(104.0, top.width - (nextGuest ? 50 : 0)))),
+                  if (who.isNotEmpty && nextGuest) const SizedBox(width: 3),
+                  if (nextGuest) _Badge(icon: Icons.event, text: hhmm(reservation!.startTime), color: AppColors.palette.tableReserved),
+                ]),
               ),
             if (onRotate != null && tableShapeRotates(table.shape)) _rotateButton(),
           ]),
@@ -460,6 +467,29 @@ class TableTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Подпись стола — кто за ним сидит.
+class _NameTag extends StatelessWidget {
+  final String name;
+  final double max;
+  const _NameTag(this.name, {required this.max});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        constraints: BoxConstraints(minHeight: 24, maxWidth: max),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceElevated,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: AppColors.palette.hallFloor, width: 2),
+        ),
+        child: Text(name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w700, height: 1.15, letterSpacing: -0.1)),
+      );
 }
 
 class _Badge extends StatelessWidget {

@@ -1430,7 +1430,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               showRefills: canRefill,
               unlimited: unlimited,
               onTime: () => _extend(session),
-              onGuests: () => _editGuests(session)),
+              onGuests: () => _editGuests(session),
+              onTag: () => _editGuestTag(session)),
                         // Кабинка (SaaS): цена часа есть, а время в счёте не идёт —
                         // стол сделали кабинкой, когда гости уже сидели.
                         if (kSaasMode &&
@@ -1982,9 +1983,9 @@ class _SessionStatusCard extends StatelessWidget {
   final SessionModel session;
   final bool showRefills;
   final bool unlimited;
-  final VoidCallback onGuests, onTime;
+  final VoidCallback onGuests, onTime, onTag;
   const _SessionStatusCard(
-      {required this.session, required this.showRefills, required this.unlimited, required this.onGuests, required this.onTime});
+      {required this.session, required this.showRefills, required this.unlimited, required this.onGuests, required this.onTime, required this.onTag});
 
   /// Гостей за столом: указанное при открытии, а у старых чеков — из
   /// строки тайм-кафе. 0 — не знаем.
@@ -2073,7 +2074,12 @@ class _SessionStatusCard extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              _InfoChip(icon: Icons.person_outline, text: session.employeeName.isEmpty ? '—' : session.employeeName),
+              // Кто за столом — первым и ярче: рядом стоит имя официанта, их путали.
+              if (kSaasMode && session.guestTag.trim().isNotEmpty)
+                _InfoChip(icon: Icons.local_offer_outlined, text: session.guestTag.trim(), strong: true, onTap: onTag),
+              _InfoChip(
+                  icon: Icons.person_outline,
+                  text: session.employeeName.isEmpty ? '—' : (kSaasMode ? 'официант ${session.employeeName}' : session.employeeName)),
               _InfoChip(
                 icon: Icons.group_outlined,
                 text: _guestsLabel,
@@ -2106,31 +2112,36 @@ class _InfoChip extends StatelessWidget {
   final String text;
   final Color color;
   final VoidCallback? onTap;
-  _InfoChip({required this.icon, required this.text, Color? color, this.onTap}) : color = color ?? AppColors.textMuted;
+
+  /// Главное в строке: светлый фон, как у выбранного.
+  final bool strong;
+  _InfoChip({required this.icon, required this.text, Color? color, this.onTap, this.strong = false}) : color = color ?? AppColors.textMuted;
 
   @override
   Widget build(BuildContext context) {
     final chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: AppColors.secondary.withValues(alpha: 0.7),
+        color: strong ? AppColors.palette.chipSelected : AppColors.secondary.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: color),
+          Icon(icon, size: 16, color: strong ? AppColors.palette.onChipSelected : color),
           const SizedBox(width: 6),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 180),
             child: Text(text,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: color == AppColors.textMuted ? AppColors.textPrimary : color, fontSize: 13)),
+                style: strong
+                    ? TextStyle(color: AppColors.palette.onChipSelected, fontSize: 14, fontWeight: FontWeight.w700)
+                    : TextStyle(color: color == AppColors.textMuted ? AppColors.textPrimary : color, fontSize: 13)),
           ),
           if (onTap != null) ...[
             const SizedBox(width: 4),
-            Icon(Icons.edit_outlined, size: 14, color: AppColors.textMuted),
+            Icon(Icons.edit_outlined, size: 14, color: strong ? AppColors.palette.onChipSelected : AppColors.textMuted),
           ],
         ],
       ),

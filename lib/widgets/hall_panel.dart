@@ -55,7 +55,10 @@ class HallTableInfo {
 
   bool get urgent => call || order || state == TableState.overdue || state == TableState.ending || toServe > 0;
 
-  /// Подпись под названием: гости, время, бронь.
+  /// Кто за столом: подпись счёта, у брони — имя гостя.
+  String get who => (state.isBusy ? session?.guestTag : reservation?.guestName)?.trim() ?? '';
+
+  /// Подпись под названием: гости, время, бронь. Имя — отдельно ([who]).
   String caption(DateTime now, {bool zone = false}) {
     final s = session;
     final parts = <String>[];
@@ -71,12 +74,10 @@ class HallTableInfo {
       } else if (s != null && s.guests > 0) {
         parts.add('${s.guests} ${pluralRu(s.guests, 'гость', 'гостя', 'гостей')}');
       }
-      if (s != null && s.guestTag.isNotEmpty) parts.add(s.guestTag);
     } else if (reservation != null) {
       final r = reservation!;
       parts.add('бронь ${hhmm(r.startTime)}');
       parts.add('${r.guestsCount} ${pluralRu(r.guestsCount, 'гость', 'гостя', 'гостей')}');
-      if (r.guestName.isNotEmpty) parts.add(r.guestName);
     } else {
       parts.add('свободен, ${seatsLabel(table.seats)}');
     }
@@ -141,24 +142,31 @@ class HallPanel extends StatelessWidget {
       onTap: i.state.isBusy ? onOpen : onStart,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(children: [
-          Expanded(
-            flex: 3,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(hallTitle(i.table.name),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(
+              flex: 3,
+              child: Text(hallTitle(i.table.name),
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: _title.copyWith(color: AppColors.textPrimary)),
-              const SizedBox(height: 3),
-              Text(i.caption(now),
-                  maxLines: wide ? 2 : 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: i.tone)),
+            ),
+            if (s != null && s.totalWithDiscount > 0) ...[
+              const SizedBox(width: 12),
+              Expanded(flex: 2, child: Align(alignment: Alignment.centerRight, child: _money(s.totalWithDiscount))),
+            ],
+            if (i.state.isBusy) Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+          ]),
+          const SizedBox(height: 3),
+          // Имя — первым и во всю ширину карточки: его не должно обрезать.
+          Text.rich(
+            TextSpan(children: [
+              if (i.who.isNotEmpty)
+                TextSpan(text: '${i.who}, ', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+              TextSpan(text: i.caption(now)),
             ]),
+            maxLines: wide ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: i.tone),
           ),
-          if (s != null && s.totalWithDiscount > 0) ...[
-            const SizedBox(width: 12),
-            Flexible(flex: 2, child: _money(s.totalWithDiscount)),
-          ],
-          if (i.state.isBusy) Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
         ]),
       ),
     );
@@ -634,7 +642,7 @@ class HallTableRow extends StatelessWidget {
     final count = lines.fold<int>(0, (a, l) => a + l.qty);
     return Semantics(
       button: true,
-      label: '${info.table.name}, ${info.state.label}${info.call ? ', гость зовёт' : ''}, ${info.caption(now)}',
+      label: '${info.table.name}, ${info.state.label}${info.call ? ', гость зовёт' : ''}${info.who.isEmpty ? '' : ', ${info.who}'}, ${info.caption(now)}',
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(

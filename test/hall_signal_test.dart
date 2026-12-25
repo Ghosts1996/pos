@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/models/reservation_model.dart';
+import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/utils/hall_layout.dart';
 import 'package:hookah_pos/widgets/hall_panel.dart';
@@ -57,5 +58,31 @@ void main() {
     final t = TableModel(id: 'a', name: 'Стол 1', seats: 4, status: 'occupied', x: 0, y: 0, activeSessionIds: const ['s']);
     await tester.pumpWidget(MaterialApp(home: Center(child: TableTile(table: t, newOrder: true, toServe: 2))));
     expect(find.bySemanticsLabel(RegExp('новый заказ от гостя, готово к выдаче: 2')), findsOneWidget);
+  }, skip: !kSaasMode);
+
+  testWidgets('имя гостя видно на столе и целиком в карточке стола', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final now = DateTime.now();
+    final t = TableModel(id: 'a', name: 'Стол 6', seats: 8, status: 'occupied', x: 0, y: 0, activeSessionIds: const ['s']);
+    final s = SessionModel(
+        id: 's', tableId: 'a', tableName: 'Стол 6', employeeId: 'e', employeeName: 'Константин', status: 'active', guestTag: 'Компания у окна', guests: 3,
+        startTime: now.subtract(const Duration(minutes: 45)), plannedEnd: now.subtract(const Duration(minutes: 25)));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(children: [
+          TableTile(table: t, guestTag: s.guestTag, plannedEnd: s.plannedEnd, startTime: s.startTime),
+          const Spacer(),
+          HallPanel(
+              info: HallTableInfo(table: t, session: s, state: TableState.overdue), all: const [], now: now, photos: const {}, wide: false,
+              onOpen: () {}, onMenu: () {}, onPay: () {}, onStart: () {}, onPick: (_) {}),
+        ]),
+      ),
+    ));
+    expect(find.text('Компания у окна'), findsOneWidget, reason: 'на столе');
+    expect(find.textContaining('Компания у окна, время вышло', findRichText: true), findsOneWidget, reason: 'в карточке — первым');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   }, skip: !kSaasMode);
 }

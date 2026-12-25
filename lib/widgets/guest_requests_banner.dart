@@ -79,13 +79,9 @@ class GuestRequestsBanner extends StatelessWidget {
                               minimumSize: const Size(0, 48),
                               padding: const EdgeInsets.symmetric(horizontal: 22),
                             ),
-                            // Один вызов — сразу к столу: вызов закрыт, счёт открыт.
-                            onPressed: only == null
-                                ? show
-                                : () {
-                                    service.closeCall(only.id, employee.name);
-                                    if (only.tableId.isNotEmpty) onOpenTable?.call(only.tableId, only.sessionId);
-                                  },
+                            // «Иду» — только отметка: экран остаётся, где был
+                            // (видео владельца 26.12.2026: счёт открывался сам).
+                            onPressed: only == null ? show : () => _going(context, service, only),
                             child: Text(only == null ? 'Показать' : 'Иду'),
                           ),
                         ]),
@@ -99,6 +95,16 @@ class GuestRequestsBanner extends StatelessWidget {
         );
       },
     );
+  }
+
+  void _going(BuildContext context, GuestLinkService service, WaiterCall c) {
+    final messenger = ScaffoldMessenger.of(context);
+    service.closeCall(c.id, employee.name).catchError((Object e) {
+      messenger.showSnackBar(SnackBar(content: Text(humanError(e))));
+    });
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text('${_place(c.tableName)}: отмечено, вы идёте'), duration: const Duration(seconds: 2)));
   }
 
   static String _place(String table) => table.trim().isEmpty ? 'Стол' : hallTitle(table);

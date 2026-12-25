@@ -6,6 +6,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -26,7 +27,9 @@ import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
+import 'package:hookah_pos/widgets/guest_requests_banner.dart';
 import 'package:hookah_pos/widgets/table_tile.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/close_screen.dart';
@@ -146,6 +149,37 @@ void main() {
     expect(scaffold.isDrawerOpen, isFalse);
     expect(find.text('Сейчас в зале'), findsOneWidget);
     await close(t);
+  });
+
+  // Видео владельца 26.12.2026: «Иду» закрывала вызов и сама открывала счёт.
+  testWidgets('вызов гостя: «Иду» только отмечает, счёт сам не открывается', (tester) async {
+    HttpOverrides.global = null;
+    var opened = 0;
+    final ref = AppScope.col('waiterCalls').doc('snk-call');
+    // Вызов создаёт гость — касса только закрывает, поэтому кладём мимо правил.
+    await tester.runAsync(() => http.post(Uri.parse('$_url/__seed'), body: jsonEncode({
+          'path': 'tenants/tenantA/waiterCalls/snk-call',
+          'data': {'tableId': table.id, 'tableName': table.name, 'sessionId': session.id, 'type': 'waiter', 'status': 'new'},
+        })));
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.current, home: Scaffold(body: Column(children: [GuestRequestsBanner(employee: emp, onOpenTable: (t, s) => opened++)]))));
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await settle();
+    await tester.tap(find.text('Иду'));
+    await settle();
+    expect(opened, 0);
+    expect(find.text('Иду'), findsNothing);
+    expect(find.textContaining('отмечено, вы идёте'), findsOneWidget);
+    final d = await tester.runAsync(ref.get);
+    expect(d!.data()!['status'], 'done');
+    expect(tester.takeException(), isNull);
+    await closeScreen(tester);
   });
 
   testWidgets('редактор зала: корзинка удаляет стол после подтверждения, «назад» закрывает панель', (t) async {

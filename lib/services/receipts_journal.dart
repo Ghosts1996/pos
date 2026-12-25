@@ -114,8 +114,10 @@ class ReceiptsJournal {
     var after = 0.0;
     var kept = false;
     await _db.runTransaction((tx) async {
-      final moveSnap = await tx.get(moveRef);
+      // Остаток — первым: другая касса исправила приход между двумя чтениями —
+      // увидим уже новую строку, а не «старый приход и новый остаток».
       final itemSnap = await tx.get(itemRef);
+      final moveSnap = await tx.get(moveRef);
       if (!moveSnap.exists) throw StateError('Этого прихода уже нет');
       was = InventoryMovement.fromDoc(moveSnap);
       if (!was.canFixPrice) throw StateError('Эту строку уже отменили');

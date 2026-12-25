@@ -44,11 +44,23 @@ class MissingData {
     if (had) _changed();
   }
 
-  /// Разовый запрос: сам он не повторится, экран нужно открыть заново.
-  static void noteOnce() {
-    if (_pages.isEmpty || _pages.last.once) return;
-    _pages.last.once = true;
+  /// Разовый запрос не прошёл, экран получил то, что нашлось в памяти. Движок
+  /// переспросит сам и, если на сервере то же самое, снимет отметку
+  /// ([settle]); иначе экран нужно открыть заново. null — отмечать нечего.
+  static Object? noteOnce() {
+    if (_pages.isEmpty) return null;
+    final note = Object();
+    _pages.last.once.add(note);
     _changed();
+    return note;
+  }
+
+  static void settle(Object note) {
+    var had = false;
+    for (final p in _pages) {
+      if (p.once.remove(note)) had = true;
+    }
+    if (had) _changed();
   }
 
   /// У экрана своя плашка «Нет интернета» (зал) — вторую не показываем.
@@ -64,7 +76,7 @@ class MissingData {
   /// На верхнем экране есть неполные данные: придут сами ([waiting]) или
   /// экран нужно открыть заново ([stale]).
   static bool get waiting => _pages.isNotEmpty && !_pages.last.muted && _pages.last.live.isNotEmpty;
-  static bool get stale => _pages.isNotEmpty && !_pages.last.muted && _pages.last.once;
+  static bool get stale => _pages.isNotEmpty && !_pages.last.muted && _pages.last.once.isNotEmpty;
 
   /// Верхний экран — для кнопки «Обновить» на плашке.
   static Route<dynamic>? get top => _pages.isEmpty ? null : _pages.last.route;
@@ -95,7 +107,7 @@ class _Page {
   final Route<dynamic> route;
   final Set<Object> live = {};
   bool denied = false;
-  bool once = false;
+  final Set<Object> once = {};
   bool muted = false;
   _Page(this.route);
 }
