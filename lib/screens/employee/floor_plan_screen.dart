@@ -57,6 +57,7 @@ class FloorPlanScreen extends StatefulWidget {
 class _FloorPlanScreenState extends State<FloorPlanScreen> {
   static const _viewKey = 'hall_view_mode_v1';
   String? _picked; // стол, чья карточка открыта
+  final _scaffold = GlobalKey<ScaffoldState>();
   final _fs = FirestoreService();
 
   // Стримы создаются один раз: StreamBuilder сравнивает стримы по ссылке, и
@@ -161,12 +162,26 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   // Зал — корневой экран кассы: под ним только заставка запуска, и
   // системная «Назад» уводила на пустой экран с логотипом.
   @override
-  Widget build(BuildContext context) => PopScope(canPop: false, child: _page(context));
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        // «Назад» закрывает то, что открыто поверх зала: меню или карточку стола.
+        onPopInvokedWithResult: (didPop, _) {
+          final scaffold = _scaffold.currentState;
+          if (didPop) return;
+          if (scaffold != null && scaffold.isDrawerOpen) {
+            scaffold.closeDrawer();
+          } else if (_picked != null) {
+            setState(() => _picked = null);
+          }
+        },
+        child: _page(context),
+      );
 
   Widget _page(BuildContext context) {
     final plan = _planMode ?? true;
     return AppBackdrop(
         child: Scaffold(
+      key: _scaffold,
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,

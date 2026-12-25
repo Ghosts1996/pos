@@ -18,12 +18,14 @@ import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
+import 'package:hookah_pos/screens/employee/floor_plan_screen.dart';
 import 'package:hookah_pos/screens/employee/menu_selection_screen.dart';
 import 'package:hookah_pos/screens/employee/table_detail_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
+import 'package:hookah_pos/widgets/table_tile.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/close_screen.dart';
@@ -121,6 +123,29 @@ void main() {
       await close(t);
     });
   }
+
+  testWidgets('зал: «назад» закрывает карточку стола и боковое меню, а не выходит', (t) async {
+    await show(t, FloorPlanScreen(employee: emp), 1);
+    expect(find.text('Сейчас в зале'), findsOneWidget);
+    await t.tap(find.byType(TableTile).first);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('hall-panel-main')), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.byKey(const Key('hall-panel-main')), findsNothing);
+    expect(find.text('Сейчас в зале'), findsOneWidget);
+    final scaffold = t.state<ScaffoldState>(find.byType(Scaffold).first);
+    scaffold.openDrawer();
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(scaffold.isDrawerOpen, isTrue);
+    await t.binding.handlePopRoute();
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(scaffold.isDrawerOpen, isFalse);
+    expect(find.text('Сейчас в зале'), findsOneWidget);
+    await close(t);
+  });
 
   testWidgets('меню: добавили блюдо — плашки нет, количество на карточке растёт', (t) async {
     await show(t, MenuSelectionScreen(session: session, employeeId: emp.id, employeeName: emp.name), 1);

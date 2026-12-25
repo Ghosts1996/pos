@@ -1488,12 +1488,17 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // «Назад» в режиме стен — выход из рисования (стена сохраняется), а не
-    // из редактора.
+    // «Назад» в режиме стен — выход из рисования (стена сохраняется), у
+    // выбранного стола — закрыть его панель, а не весь редактор.
     return PopScope(
-      canPop: !_wallMode,
+      canPop: !_wallMode && _selectedId == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _exitWallMode();
+        if (didPop) return;
+        if (_wallMode) {
+          _exitWallMode();
+        } else {
+          setState(() => _selectedId = null);
+        }
       },
       child: _scaffold(context),
     );
