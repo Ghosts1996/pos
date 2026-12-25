@@ -338,7 +338,7 @@ function createOnec(deps) {
     const body = await parseJsonBody(req);
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw new HttpError(400, "Не указано заведение");
-    await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
+    await requireTenantRole(tid, decoded.uid, ["owner", "admin", "accountant"]);
     const action = String(body.action || "status");
     if (action === "connect") {
       const root = odataRoot(body.url, { allowHttp });

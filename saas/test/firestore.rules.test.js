@@ -358,6 +358,42 @@ describe("Полный путь joinAsDevice() как реальный клие�
   });
 });
 
+describe("Бухгалтер", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "tenantMembers/tenantA_accA"), { tenantId: "tenantA", userId: "accA", role: "accountant", status: "active" });
+      for (const c of ["sessions", "inventoryMovements", "staffShifts", "payrollAdjustments", "menuItems", "inventoryItems", "clients", "employees", "devices", "reservations"]) await setDoc(doc(db, `tenants/tenantA/${c}/x1`), { a: 1 });
+      for (const c of ["general", "loyalty", "deviceInvite", "integrations"]) await setDoc(doc(db, `tenants/tenantA/settings/${c}`), { a: 1 });
+    });
+  });
+
+  it("читает чеки, приходы, смены и выплаты, но ничего не меняет", async () => {
+    const db = testEnv.authenticatedContext("accA").firestore();
+    for (const c of ["sessions", "inventoryMovements", "staffShifts", "payrollAdjustments", "menuItems"]) {
+      await assertSucceeds(getDoc(doc(db, `tenants/tenantA/${c}/x1`)));
+      await assertFails(setDoc(doc(db, `tenants/tenantA/${c}/x1`), { a: 2 }));
+    }
+  });
+
+  it("не видит гостей, карточки сотрудников, кассы, код подключения и ключи банка", async () => {
+    const db = testEnv.authenticatedContext("accA").firestore();
+    for (const c of ["clients", "employees", "devices", "reservations", "inventoryItems"]) await assertFails(getDoc(doc(db, `tenants/tenantA/${c}/x1`)));
+    for (const c of ["general", "loyalty"]) await assertSucceeds(getDoc(doc(db, `tenants/tenantA/settings/${c}`)));
+    for (const c of ["deviceInvite", "integrations"]) await assertFails(getDoc(doc(db, `tenants/tenantA/settings/${c}`)));
+  });
+
+  it("роль себе не повышает; владелец может выключить и удалить, но не сделать кассиром", async () => {
+    const own = testEnv.authenticatedContext("ownerA").firestore();
+    const me = testEnv.authenticatedContext("accA").firestore();
+    await assertFails(updateDoc(doc(me, "tenantMembers/tenantA_accA"), { role: "admin" }));
+    await assertFails(updateDoc(doc(own, "tenantMembers/tenantA_accA"), { role: "employee" }));
+    await assertSucceeds(updateDoc(doc(own, "tenantMembers/tenantA_accA"), { status: "inactive" }));
+    await assertSucceeds(deleteDoc(doc(own, "tenantMembers/tenantA_accA")));
+  });
+});
+
 describe("Ролевая модель внутри одного заведения", () => {
   beforeEach(async () => {
     await seedTwoTenants();

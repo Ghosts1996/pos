@@ -45,7 +45,7 @@ class TobaccoCan {
   factory TobaccoCan.fromMap(String id, Map<String, dynamic> m) {
     final name = '${m['name'] ?? ''}'.trim();
     final raw = (m['flavors'] is List) ? [for (final f in m['flavors'] as List) '$f'] : const <String>[];
-    final keys = [for (final f in raw) if (kFlavorByKey.containsKey(f)) f];
+    final keys = [for (final f in raw) if (kFlavorByKey.containsKey(f) || isRawFlavor(f)) f];
     // Марка к одному написанию; старые записи с линейкой вместо марки
     // («Terror» → Trofimoff's, линейка Terror) показываются правильно.
     final rawBrand = '${m['brand'] ?? ''}'.trim();

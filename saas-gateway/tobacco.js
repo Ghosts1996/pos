@@ -41,6 +41,9 @@ ${tobaccoDb.promptCatalog()}
 Frigate — сухой табак (без глицерина, для крепости микса): вкуса часто нет, name — как написано, flavors — «табачный».
 Бывают необычные «гастрономические» вкусы (салями, плов, сыр, бекон, кунжут) — пиши их как есть, это не ошибка.
 Читай название по буквам и не исправляй на похожее слово: «Тростниковая мята», а не «Простниковая»; «Бубльгум» — это жвачка (bubble gum); «Wintergreen» / «Винтергрин» — грушанка, мятно-холодный вкус.
+СНИМОК МОЖЕТ ЛЕЖАТЬ НА БОКУ или вверх ногами: сначала пойми, на сколько градусов по часовой стрелке его повернуть, чтобы надписи на банках встали прямо, и запиши это в turn (0, 90, 180 или 270). Читай надписи с учётом поворота, по буквам.
+ДВА СЛОВА «АРОМАТ» НА ПАЧКЕ: на российских пачках часто написано «аромат» и под ним название вкуса (DEDUSHKA, TYANKA, 1915), а ниже ещё раз «аромат» и сам вкус по-русски мельче («лесная земляника», «зелёное манго», «цветы франжипани»). Верхнее — это name, нижнее — flavors. НИКОГДА не ставь название вкуса в brand: если слова марки не видно — узнай марку по оформлению из базы или оставь brand пустым.
+ВКУС ПИШИ, КАК НАПИСАНО: если под названием напечатан состав, перенеси его в flavors словами с банки, даже если вкус необычный (франжипани, черёмуха, шелковица). Не заменяй на похожий известный вкус.
 Для каждой банки верни:
 - brand — марку, как написано (частые: Darkside, Musthave, Black Burn, Element, Blanch, Timeless, WTO, Frigate, Sapphire Crown, Original Virginia, Tangiers, Al Fakher, Adalya, Serbetli, Fumari, Starbuzz, Spectrum, Sebero, Duft, Satyr, Bonche, Jent, Trofimoff's, Deus, Dogma, Banger, Overdose, Хулиган, MattPear, Palitra, NАШ, Северный, Kraken, Daily Hookah, Burn, Sarma, Craftium, Starline, Morpheus, Lastochka, Timeline, Chabacco, Brusko, Zomo, Dedushka и др.);
 - name — название вкуса так, как написано на банке, без перевода (например «Pinkman», «Supernova», «Ice Baby», «Love 66», «Спелая лесная малина»);
@@ -49,7 +52,7 @@ Frigate — сухой табак (без глицерина, для крепо�
 - line — линейка марки, если видна (Core, Base, Hard Line, Земля…), иначе пусто;
 - look — вид банки тремя-пятью словами: цвет банки, цвет ленты, рисунок (например «чёрная, фиолетовая лента, звёзды»).
 Одинаковые банки (одна марка и вкус) — один раз. Нечитаемые — пропусти.
-Ответь только JSON: {"items":[{"brand":"Black Burn","name":"Ice Baby","flavors":["грейпфрут","ягоды","холодок"],"strength":"strong","line":"","look":"чёрная, яркая этикетка"}]}`;
+Ответь только JSON: {"turn":0,"items":[{"brand":"Black Burn","name":"Ice Baby","flavors":["грейпфрут","ягоды","холодок"],"strength":"strong","line":"","look":"чёрная, яркая этикетка"}]}`;
 
 const MULTI_NOTE = `Это несколько снимков ОДНОГО и того же места с разных сторон (одна банка или одна полка). Одну и ту же банку на разных снимках узнавай по форме, цвету и наклейкам и записывай ОДИН раз, объединив всё, что прочитано на всех снимках: название с крышки или верхней наклейки, марку и «аромат …» с боковой ленты.`;
 
@@ -71,6 +74,31 @@ function cleanText(v, max) {
 
 const { isWarning } = require("./tobacco-warning");
 const tobaccoOcr = require("./tobacco-ocr");
+const { turnAndCut: cutImage } = require("./ocr");
+
+/** Второе чтение: тот же снимок, повёрнутый прямо и крупными частями. */
+const secondNote = (items) => `Это ТОТ ЖЕ снимок, уже повёрнутый прямо и разрезанный на крупные части внахлёст (одна банка может попасть в две части — записывай её один раз). При первом чтении получилось: ${JSON.stringify(items.map((x) => ({ brand: x.brand, name: x.name, flavors: x.flavors })))}. Часть банок прочитана с ошибками или без вкуса. Прочитай каждую банку заново по буквам, особенно мелкую строку «аромат …» с самим вкусом, и верни ПОЛНЫЙ список всех банок. turn здесь 0.`;
+
+/** Банка прочитана не до конца: нет вкуса или марки. */
+const weakItem = (x) => !(x.flavors || []).length || !x.brand;
+
+/** Свести два чтения: второе (крупное) главнее, из первого — чего в нём нет. */
+function mergeReads(first, second) {
+  const norm = (x) => tobaccoDb.latin(x.name);
+  const out = second.map((x) => ({ ...x }));
+  for (const f of first) {
+    const same = out.find((x) => norm(x) === norm(f));
+    if (same) {
+      if (!same.brand) same.brand = f.brand;
+      if (!same.flavors.length) same.flavors = f.flavors;
+      if (!same.line && f.line) same.line = f.line;
+      if (!same.look && f.look) same.look = f.look;
+    } else if (!weakItem(f)) {
+      out.push(f); // прочитана целиком, но во втором чтении потерялась
+    }
+  }
+  return out;
+}
 
 /** Ответ ИИ → аккуратный список банок (без повторов). */
 function itemsFromAi(parsed) {
@@ -120,7 +148,7 @@ function itemsFromAi(parsed) {
 }
 
 function createTobacco(deps) {
-  const { verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, aiVendor, aiComplete, extractJson, limiter, stateDir, tenantTrusted, now = () => Date.now() } = deps;
+  const { verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, aiVendor, aiComplete, extractJson, limiter, stateDir, tenantTrusted, turnAndCut = cutImage, now = () => Date.now() } = deps;
   const TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
   const catalogFile = path.join(stateDir || path.join(__dirname, "state"), "tobacco-catalog.json");
   let catalog = null;
@@ -216,12 +244,50 @@ function createTobacco(deps) {
       try { return await byOcr(); } catch (_) { /* ниже — ошибка ИИ */ }
       throw new HttpError(502, `ИИ не распознал полку: ${String(e.message || e).slice(0, 160)}`);
     }
-    const items = itemsFromAi(parsed);
+    let items = itemsFromAi(parsed);
+    const better = await secondRead(vendor, pages, parsed, items);
+    if (better) items = better;
     if (!items.length) {
       try { return await byOcr(); } catch (_) { /* ниже */ }
       throw new HttpError(422, "Не удалось прочитать банки — снимите ближе и при хорошем свете");
     }
     return { items, via: "ai" };
+  }
+
+  /**
+   * Снимок лежал боком или у многих банок нет вкуса/марки — читаем ещё раз:
+   * поворачиваем прямо и даём крупными частями. Это второй запрос к ИИ
+   * заведения, поэтому только когда первый правда не справился.
+   */
+  async function secondRead(vendor, pages, parsed, items) {
+    const turn = [90, 180, 270].includes(Number(parsed && parsed.turn)) ? Number(parsed.turn) : 0;
+    const weak = items.filter(weakItem).length;
+    const need = !items.length || (turn ? weak >= 1 : weak >= 3 && weak / items.length >= 0.34);
+    if (!need) return null;
+    try {
+      const images = [];
+      for (const page of pages) {
+        const cut = await turnAndCut(Buffer.from(page.data, "base64"), { deg: turn, parts: pages.length === 1 ? (items.length > 6 || !items.length ? 4 : 2) : 1 });
+        if (cut) images.push(...cut);
+      }
+      if (!images.length) return null;
+      const text = await aiComplete(vendor, {
+        system: "Ты внимательно читаешь надписи на банках табака. Отвечай только JSON.",
+        content: [
+          { type: "text", text: [TOBACCO_AI_PROMPT, learnedLooks(), secondNote(items)].filter(Boolean).join("\n\n") },
+          ...images.map((b) => ({ type: "image", mediaType: "image/jpeg", data: b.toString("base64") })),
+        ],
+        maxTokens: 4000, heavy: true,
+      });
+      const again = itemsFromAi(extractJson(text));
+      if (!again.length) return null;
+      const merged = itemsFromAi({ items: mergeReads(items, again) });
+      // Стало хуже (меньше прочитанных целиком) — остаёмся при первом.
+      const good = (list) => list.filter((x) => !weakItem(x)).length;
+      return good(merged) >= good(items) ? merged : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /**

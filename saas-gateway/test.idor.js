@@ -154,6 +154,30 @@ async function main() {
   }
   check("официант не вызывает действия владельца в своём заведении", !extra.length, `\n  ${extra.join("\n  ")}`);
 
+  // ---- 1г. Бухгалтер: только «Бухгалтерия» — ни кассы, ни склада, ни настроек.
+  const acc = await sign("accountant-a@test.ru");
+  await set(`tenantMembers/tenA_${acc.uid}`, { tenantId: "tenA", userId: acc.uid, role: "accountant", status: "active" });
+  const ACC_OK = ["/finance", "/taxes", "/bankStatement", "/ledger", "/accountingMail", "/onec"];
+  const accExtra = [], accWorks = new Set();
+  for (const r of routes) {
+    if (PUBLIC.has(r)) continue;
+    for (const act of ["", ...actions]) {
+      const res = await request("POST", r, { token: acc.idToken, body: act ? { ...ownBody, action: act } : ownBody });
+      if (res.status < 200 || res.status >= 300) continue;
+      if (ACC_OK.includes(r)) accWorks.add(r); else if (r !== "/kassaLease") accExtra.push(`${r}${act ? ` action=${act}` : ""} → ${res.status}`);
+    }
+  }
+  check("бухгалтер не вызывает ничего, кроме «Бухгалтерии»", !accExtra.length, `\n  ${accExtra.join("\n  ")}`);
+  check("бухгалтеру отвечают все разделы «Бухгалтерии»", ACC_OK.every((x) => accWorks.has(x)), [...accWorks].join(" "));
+  for (const [p, ok] of [["sessions/s1", true], ["clients/g1", false], ["settings/integrations", false], ["settings/deviceInvite", false], ["employees/e1", false]]) {
+    const r = await request("POST", "/db/get", { token: acc.idToken, body: { paths: [`tenants/tenA/${p}`] } });
+    check(`бухгалтер: ${p} — ${ok ? "читает" : "закрыто"}`, ok ? r.status === 200 : r.status === 403, `${r.status} ${r.raw.slice(0, 100)}`);
+  }
+  for (const [p, data] of [["tenants/tenA/sessions/s1", { status: "closed", total: 1 }], ["tenants/tenA/devices/" + acc.uid, { status: "active" }], [`tenantMembers/tenA_${acc.uid}`, { tenantId: "tenA", userId: acc.uid, role: "admin", status: "active" }]]) {
+    const r = await request("POST", "/db/commit", { token: acc.idToken, body: { writes: [{ op: "set", path: p, data }] } });
+    check(`бухгалтер: запись ${p.split("/").slice(-2)[0]} запрещена`, r.status >= 400, `${r.status} ${r.raw.slice(0, 100)}`);
+  }
+
   // ---- 2. Прямой доступ к базе.
   for (const p of ["tenants/tenB/sessions/s1", "tenants/tenB/clients/g1", "tenants/tenB/settings/integrations", "tenants/tenB/guestPayments/p1", "couriers/kB", "subscriptions/chB"]) {
     const r = await request("POST", "/db/get", { token: a.idToken, body: { paths: [p] } });

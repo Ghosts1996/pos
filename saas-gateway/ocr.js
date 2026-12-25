@@ -113,6 +113,47 @@ async function readTexts(buf, { preps = ["raw", "t60", "t50", "t70"], psm = 4, t
 }
 
 /**
+ * Снимок для второго чтения: повёрнут прямо (deg — по часовой) и разрезан на
+ * крупные части внахлёст — мелкие надписи читаются увереннее. parts — сколько
+ * частей (1, 2 или 4). null — ImageMagick нет или снимок не открылся.
+ */
+async function turnAndCut(buf, { deg = 0, parts = 1, maxSide = 1600, timeoutMs = 30000 } = {}) {
+  const st = await available();
+  if (!st.magick) return null;
+  return serial(async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zal-cut-"));
+    try {
+      const src = path.join(dir, "src.img");
+      fs.writeFileSync(src, buf);
+      const flat = path.join(dir, "flat.png");
+      await run("convert", [src, "-auto-orient", "-rotate", String(Number(deg) || 0), "+repage", flat], timeoutMs);
+      const { width, height } = imageSize(fs.readFileSync(flat));
+      if (!width || !height) return null;
+      const wide = width >= height;
+      const cols = parts === 4 ? 2 : parts === 2 && wide ? 2 : 1;
+      const rows = parts === 4 ? 2 : parts === 2 && !wide ? 2 : 1;
+      const w = Math.min(width, Math.ceil((width / cols) * (cols > 1 ? 1.14 : 1)));
+      const h = Math.min(height, Math.ceil((height / rows) * (rows > 1 ? 1.14 : 1)));
+      const out = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x = cols > 1 ? Math.round(((width - w) * c) / (cols - 1)) : 0;
+          const y = rows > 1 ? Math.round(((height - h) * r) / (rows - 1)) : 0;
+          const file = path.join(dir, `p${r}${c}.jpg`);
+          await run("convert", [flat, "-crop", `${w}x${h}+${x}+${y}`, "+repage", "-resize", `${maxSide}x${maxSide}`, "-sharpen", "0x0.8", "-quality", "82", file], timeoutMs);
+          out.push(fs.readFileSync(file));
+        }
+      }
+      return out;
+    } catch (_) {
+      return null;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+/**
  * Слова с местом на снимке (для плана зала): [{text, conf, x, y, w, h}] и
  * размер картинки — в точках подготовленного снимка.
  */
@@ -191,4 +232,4 @@ function fixLine(line) {
   }).join(" ");
 }
 
-module.exports = { available, readTexts, readWords, fixWord, fixLine, serial, imageSize };
+module.exports = { turnAndCut, available, readTexts, readWords, fixWord, fixLine, serial, imageSize };

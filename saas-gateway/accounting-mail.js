@@ -182,7 +182,7 @@ function createAccountingMail(deps) {
     const body = await parseJsonBody(req);
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw new HttpError(400, "Не указано заведение");
-    await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
+    await requireTenantRole(tid, decoded.uid, ["owner", "admin", "accountant"]);
     const action = String(body.action || "get");
     if (action === "get") return sendJson(res, 200, await publicSettings(tid));
     if (action === "settings") {

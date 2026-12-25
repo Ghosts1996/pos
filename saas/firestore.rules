@@ -70,6 +70,12 @@ service cloud.firestore {
       return hasRole(tenantId, ['owner', 'admin', 'manager', 'employee']);
     }
 
+    // Бухгалтер: только чтение того, из чего складывается «Бухгалтерия».
+    // Касса, гости, устройства, коды подключения и ключи банка ему закрыты.
+    function isBookkeeper(tenantId) {
+      return hasRole(tenantId, ['accountant']);
+    }
+
     // ---- Сети заведений ----
     // Сеть объединяет точки одного владельца: общие подписка, брендинг и
     // лояльность, касса у каждой точки своя. У одиночного заведения chainId
@@ -298,7 +304,7 @@ service cloud.firestore {
       allow read: if isSuperAdmin() ||
         (signedIn() &&
          (resource.data.userId == request.auth.uid ||
-          isMember(resource.data.tenantId)));
+          isStaff(resource.data.tenantId)));
       // Владелец и админ выдают и меняют только рядовые роли: owner и admin
       // назначает сервер (биллинг считает совладельцев).
       //
@@ -322,13 +328,15 @@ service cloud.firestore {
         (hasRole(resource.data.tenantId, ['owner', 'admin']) &&
          request.resource.data.tenantId == resource.data.tenantId &&
          request.resource.data.userId == resource.data.userId &&
-         resource.data.role in ['manager', 'employee'] &&
-         request.resource.data.role in ['manager', 'employee']);
+         ((resource.data.role in ['manager', 'employee'] &&
+           request.resource.data.role in ['manager', 'employee']) ||
+          // Бухгалтера можно выключить и включить, но не сделать кассиром.
+          (resource.data.role == 'accountant' && request.resource.data.role == 'accountant')));
       // Убрать можно только рядового участника — иначе админ удалил бы
       // членство владельца.
       allow delete: if isSuperAdmin() ||
         (hasRole(resource.data.tenantId, ['owner', 'admin']) &&
-         resource.data.role in ['manager', 'employee']);
+         resource.data.role in ['manager', 'employee', 'accountant']);
     }
 
     // ---- chains: сеть и её статус ----
@@ -494,8 +502,10 @@ service cloud.firestore {
     // приложения), и с owner/admin ни одна настройка с кассы не сохранилась
     // бы.
     match /tenants/{tenantId}/settings/{doc} {
-      // Супер-админ читает для поддержки из панели платформы.
-      allow read: if isMember(tenantId) || isSuperAdmin();
+      // Супер-админ читает для поддержки из панели платформы. Бухгалтеру —
+      // только пояс и правила скидок: код кассы и ключи банка ему ни к чему.
+      allow read: if isStaff(tenantId) || isSuperAdmin() ||
+        (isBookkeeper(tenantId) && doc in ['general', 'loyalty']);
       allow write: if doc == 'deviceInvite'
         ? hasRole(tenantId, ['owner', 'admin'])
         : isStaff(tenantId);
@@ -580,7 +590,7 @@ service cloud.firestore {
       // Своё устройство читается и после удаления владельцем: касса
       // показывает «Устройство удалено» и открывается сама, когда его
       // восстановят в кабинете.
-      allow read: if isMember(tenantId) || isSelf(deviceId);
+      allow read: if isStaff(tenantId) || isSelf(deviceId);
       // Дата подключения — только «сейчас»: по ней сервер считает, какие
       // кассы входят в лимит тарифа (dataWriteGate), и касса с датой «из
       // прошлого» вытеснила бы оплаченные.
@@ -801,7 +811,7 @@ service cloud.firestore {
       // Чек, который гость сам занял по QR со стола (sessionClaims), — тоже
       // его: так счёт открывается и у приложения, которое ещё не знает, что
       // заведение перевели в сеть (или обратно), и записало профиль «по-старому».
-      allow read: if isStaff(tenantId) ||
+      allow read: if isStaff(tenantId) || isBookkeeper(tenantId) ||
         (isTenantGuest(tenantId) && myActiveSession(tenantId) == doc) ||
         (isTenantGuest(tenantId) && ownsSession(tenantId, doc)) ||
         (isTenantGuest(tenantId) &&
@@ -823,7 +833,7 @@ service cloud.firestore {
       allow write: if isStaff(tenantId);
     }
     match /tenants/{tenantId}/menuItems/{doc} {
-      allow read: if isStaff(tenantId) || isTenantGuest(tenantId);
+      allow read: if isStaff(tenantId) || isBookkeeper(tenantId) || isTenantGuest(tenantId);
       allow write: if isStaff(tenantId);
     }
 
@@ -1329,6 +1339,7 @@ service cloud.firestore {
       allow read, write: if isStaff(tenantId);
     }
     match /tenants/{tenantId}/inventoryMovements/{doc} {
+      allow read: if isBookkeeper(tenantId);
       allow read, write: if isStaff(tenantId);
     }
     // Оплата счёта гостем по СБП со стола. Пишет только шлюз (Admin SDK).
@@ -1402,7 +1413,7 @@ service cloud.firestore {
       );
     }
     match /tenants/{tenantId}/staffShifts/{doc} {
-      allow read: if isStaff(tenantId);
+      allow read: if isStaff(tenantId) || isBookkeeper(tenantId);
       allow create: if isStaff(tenantId) && staffShiftCreateOk(request.resource.data);
       allow update: if isStaff(tenantId) && staffShiftUpdateOk(request.resource.data, resource.data);
       allow delete: if false;
@@ -1454,7 +1465,7 @@ service cloud.firestore {
     // Зарплата: премии, штрафы, авансы и выплаты (lib/models/payroll_adjustment.dart).
     // Запись не правится и не удаляется — ошибочную отменяют флагом cancelled.
     match /tenants/{tenantId}/payrollAdjustments/{doc} {
-      allow read: if isStaff(tenantId);
+      allow read: if isStaff(tenantId) || isBookkeeper(tenantId);
       allow create: if isStaff(tenantId)
         && request.resource.data.type in ['bonus', 'penalty', 'advance', 'payout']
         && request.resource.data.amount is number

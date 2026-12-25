@@ -4093,8 +4093,8 @@ const TENANT_STATUS_LABELS = {
   trial: 'пробный период', active: 'активно', past_due: 'просрочена оплата',
   suspended: 'приостановлено', cancelled: 'отменено', deleted: 'удалено',
 };
-const ROLE_LABELS = { owner: 'владелец', admin: 'администратор', manager: 'менеджер', employee: 'сотрудник' };
-const ROLE_ORDER = { owner: 0, admin: 1, manager: 2, employee: 3 };
+const ROLE_LABELS = { owner: 'владелец', admin: 'администратор', manager: 'менеджер', employee: 'сотрудник', accountant: 'бухгалтер' };
+const ROLE_ORDER = { owner: 0, admin: 1, accountant: 2, manager: 3, employee: 4 };
 // Специализация сотрудника (AppConstants.position*): от неё зависит, какие
 // вызовы гостей ему приходят. universal получает все.
 const POSITION_LABELS = {
@@ -8283,6 +8283,12 @@ const DASHBOARD_NAV = [
   { id: 'support', icon: 'chat', color: '#22C55E', label: 'Поддержка', group: 'Помощь' },
 ];
 
+// Бухгалтеру — только его разделы: касса, гости, склад и настройки закрыты
+// и правилами, и сервером (обращения в поддержку — у владельца).
+const ACCOUNTANT_TABS = ['accounting', 'profile', 'guide', 'faq'];
+const navOf = (role) => (role === 'accountant' ? DASHBOARD_NAV.filter((t) => ACCOUNTANT_TABS.includes(t.id)) : DASHBOARD_NAV);
+const venueRoleOf = (tenantId) => (state.tenants.find((t) => t.id === tenantId) || {}).role || '';
+
 // Точки одной сети — под общим <optgroup>, иначе у владельца сети из пяти
 // точек получается плоский список похожих названий.
 function tenantSwitcherOptionsHtml() {
@@ -8301,7 +8307,9 @@ function tenantSwitcherOptionsHtml() {
   return html;
 }
 
-function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
+function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId, role) {
+  const nav = navOf(role);
+  const bottom = role === 'accountant' ? ['accounting', 'guide', 'faq'] : TABBAR_TABS;
   const activeMeta = DASHBOARD_NAV.find((t) => t.id === activeTab);
   return `
     <div class="dash-topbar">
@@ -8328,15 +8336,15 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
           </select>
         </label>
       ` : `<div class="nav-drawer-tenant">${esc(tenantName || '')}</div>`}
-      ${DASHBOARD_NAV.map((t, i) => `
-        ${t.group && t.group !== (DASHBOARD_NAV[i - 1] || {}).group ? `<div class="nav-group">${esc(t.group)}</div>` : ''}
+      ${nav.map((t, i) => `
+        ${t.group && t.group !== (nav[i - 1] || {}).group ? `<div class="nav-group">${esc(t.group)}</div>` : ''}
         <button class="nav-item${t.id === activeTab ? ' active' : ''} f-dash-tab" data-tab="${t.id}" title="${esc(t.label)}${t.hint ? ` — ${esc(t.hint)}` : ''}">
           ${navIconHtml(t.icon, t.color)}
           <span class="nav-text"><span>${esc(t.label)}</span>${t.hint ? `<small>${esc(t.hint)}</small>` : ''}</span>
           ${t.id === 'billing' && showBillingDot ? '<span class="nav-dot"></span>' : ''}
         </button>
       `).join('')}
-      ${chainId ? `
+      ${chainId && role !== 'accountant' ? `
         <div class="nav-divider"></div>
         <button class="nav-item" id="f-nav-add-location">
           ${navIconHtml('plus', '#22C55E')}<span>Добавить точку сети</span>
@@ -8359,12 +8367,12 @@ function dashboardNavHtml(activeTab, showBillingDot, tenantName, chainId) {
       </button>
     </div>
     <nav class="tabbar" aria-label="Разделы">
-      ${TABBAR_TABS.map((id) => {
+      ${bottom.map((id) => {
         const t = DASHBOARD_NAV.find((x) => x.id === id);
         return t ? `<button type="button" class="tabbar-item f-dash-tab${id === activeTab ? ' active' : ''}" data-tab="${id}"${id === activeTab ? ' aria-current="page"' : ''}>
           ${navIconHtml(t.icon)}<span>${esc(t.label)}</span></button>` : '';
       }).join('')}
-      <button type="button" class="tabbar-item${TABBAR_TABS.includes(activeTab) ? '' : ' active'}" id="f-nav-more" aria-label="Меню: все разделы">
+      <button type="button" class="tabbar-item${bottom.includes(activeTab) ? '' : ' active'}" id="f-nav-more" aria-label="Меню: все разделы">
         <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></span><span>Меню</span></button>
     </nav>
   `;
@@ -9028,6 +9036,7 @@ function watchDashboardData(tenantId) {
     if (!tenant) return;
     const role = (state.tenants.find((t) => t.id === tenantId) || {}).role || '';
     const canManage = role === 'owner' || role === 'admin';
+    if (!navOf(role).some((t) => t.id === activeTab)) activeTab = 'accounting';
     const sortedMembers = (members || []).slice().sort((a, b) =>
       (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9));
 
@@ -9802,12 +9811,12 @@ function watchDashboardData(tenantId) {
           <div style="padding:8px 0;border-bottom:1px solid var(--border)">
             <div class="ellipsis">${esc(memberLabel(m, m.userId === state.uid ? state.auth.currentUser?.email : null))}${m.userId === state.uid ? ' <span class="muted small">(вы)</span>' : ''}</div>
             <div class="small muted">${esc(ROLE_LABELS[m.role] || m.role)}${m.status !== 'active' ? ' · отключён' : ''}</div>
-            ${canManage && m.userId !== state.uid && ['manager', 'employee'].includes(m.role) ? `
+            ${canManage && m.userId !== state.uid && ['manager', 'employee', 'accountant'].includes(m.role) ? `
               <div class="row" style="flex-wrap:wrap;margin-top:6px">
-                <select class="f-member-role" data-uid="${esc(m.userId)}" style="width:auto;margin:0">
+                ${m.role === 'accountant' ? '' : `<select class="f-member-role" data-uid="${esc(m.userId)}" style="width:auto;margin:0">
                   <option value="manager" ${m.role === 'manager' ? 'selected' : ''}>Менеджер</option>
                   <option value="employee" ${m.role === 'employee' ? 'selected' : ''}>Сотрудник</option>
-                </select>
+                </select>`}
                 <button class="btn-link f-member-toggle" data-uid="${esc(m.userId)}" data-active="${m.status === 'active' ? '1' : '0'}">
                   ${m.status === 'active' ? 'Отключить' : 'Включить'}
                 </button>
@@ -9828,12 +9837,14 @@ function watchDashboardData(tenantId) {
               <select id="f-invite-role" class="grow">
                 <option value="manager">Менеджер</option>
                 <option value="employee" selected>Сотрудник</option>
+                <option value="accountant">Бухгалтер</option>
               </select>
               <button class="btn btn-ghost" id="f-invite-submit" style="width:auto">Пригласить</button>
             </div>
             <p class="small muted" style="margin-top:6px">Приглашаемый должен
             сначала сам зарегистрироваться в этой консоли —
-            тогда его можно будет найти по email.</p>
+            тогда его можно будет найти по email. «Бухгалтер» видит только раздел
+            «Бухгалтерия»: ни кассы, ни гостей, ни настроек.</p>
             <div id="f-invite-error" class="small" style="color:var(--danger)"></div>
           </div>
         ` : ''}
@@ -9953,8 +9964,8 @@ function watchDashboardData(tenantId) {
       <h2>Заведение</h2>
       <div class="card prof-rows">
         <div class="prof-row"><span class="small muted">Название</span><b>${esc(tenant.name || '—')}</b></div>
-        <div class="prof-row"><span class="small muted">Команда</span>
-          <a href="#" class="f-dash-tab" data-tab="team">${sortedMembers.length} ${pluralPeople(sortedMembers.length)} →</a></div>
+        ${role === 'accountant' ? '' : `<div class="prof-row"><span class="small muted">Команда</span>
+          <a href="#" class="f-dash-tab" data-tab="team">${sortedMembers.length} ${pluralPeople(sortedMembers.length)} →</a></div>`}
         <div class="prof-row"><span class="small muted">ID для поддержки</span>
           <span class="prof-id"><code>${esc(tenantId)}</code>
           <button type="button" class="btn-link" id="f-profile-copy-id" style="width:auto">Скопировать</button></span></div>
@@ -9978,7 +9989,7 @@ function watchDashboardData(tenantId) {
         </details>
       </div>
 
-      <button class="btn btn-ghost prof-exit" id="f-profile-tour" style="margin-bottom:10px">Показать подсказки по кабинету</button>
+      ${role === 'accountant' ? '' : '<button class="btn btn-ghost prof-exit" id="f-profile-tour" style="margin-bottom:10px">Показать подсказки по кабинету</button>'}
       <button class="btn btn-ghost prof-exit" id="f-profile-signout">Выйти из аккаунта</button>
     `;
     };
@@ -10835,7 +10846,7 @@ function watchDashboardData(tenantId) {
         <div id="f-merc-sec">${mercuryBoxHtml(tenantId, role)}</div>`;
     };
 
-    const accountingHtml = () => (role === 'owner' || role === 'admin') ? `
+    const accountingHtml = () => ['owner', 'admin', 'accountant'].includes(role) ? `
       <div class="acc-intro">
         <h1>Бухгалтерия</h1>
         <p class="small muted">Всё считается само из чеков кассы, накладных и банковской выписки: прибыль, налоги и сроки платежей, проводки по плану счетов, баланс, файлы для бухгалтера и обмен с 1С. Отчёты в налоговую сдаёт заведение — здесь готовы цифры и строки для них.</p>
@@ -10858,7 +10869,7 @@ function watchDashboardData(tenantId) {
         <div id="f-accmail-box">${accMailHtml(tenantId)}</div>
         <div id="f-onec-box">${onecBoxHtml(tenantId)}</div>
       </div>
-    ` : `<div class="card"><b>Бухгалтерия</b><p class="small muted">Раздел видят владелец и администратор заведения.</p></div>`;
+    ` : `<div class="card"><b>Бухгалтерия</b><p class="small muted">Раздел видят владелец, администратор и бухгалтер заведения.</p></div>`;
 
     const TAB_RENDERERS = {
       overview: overviewHtml, guide: guideTabHtml, devices: devicesHtml, billing: billingHtml, plans: plansHtml,
@@ -10875,7 +10886,7 @@ function watchDashboardData(tenantId) {
       reportUiError(`кабинет, раздел ${activeTab}`, err);
       sectionHtml = sectionErrorHtml(err);
     }
-    renderKeepingInputs(body, sectionHtml + dashboardNavHtml(activeTab, daysLeft !== null, tenant.name, tenant.chainId));
+    renderKeepingInputs(body, sectionHtml + dashboardNavHtml(activeTab, daysLeft !== null, tenant.name, tenant.chainId, role));
     // В кабинете кнопки чата нет: у него есть раздел «Поддержка».
     setSupportChat({ mode: 'hidden' });
 
@@ -12397,14 +12408,16 @@ function watchDashboardData(tenantId) {
       }
     }
 
+    // Бухгалтер в общих данных сети не состоит — зеркалить туда нечего.
+    const chainOfMember = (el) => ((members || []).find((m) => m.userId === el.dataset.uid)?.role === 'accountant' ? null : tenant.chainId);
     document.querySelectorAll('.f-member-role').forEach((el) => {
       el.onchange = () => changeMemberRole(tenantId, el.dataset.uid, el.value);
     });
     document.querySelectorAll('.f-member-toggle').forEach((el) => {
-      el.onclick = () => toggleMemberStatus(tenantId, el.dataset.uid, el.dataset.active === '1', tenant.chainId);
+      el.onclick = () => toggleMemberStatus(tenantId, el.dataset.uid, el.dataset.active === '1', chainOfMember(el));
     });
     document.querySelectorAll('.f-member-delete').forEach((el) => {
-      el.onclick = () => deleteMember(tenantId, el.dataset.uid, el.dataset.device === '1', el.dataset.label, tenant.chainId);
+      el.onclick = () => deleteMember(tenantId, el.dataset.uid, el.dataset.device === '1', el.dataset.label, chainOfMember(el));
     });
     if ($('f-invite-submit')) {
       $('f-invite-submit').onclick = async () => {
@@ -12791,7 +12804,12 @@ function watchDashboardData(tenantId) {
     members = [];
     draw();
   }));
-  sub(onSnapshot(collection(state.db, 'tenants', tenantId, 'employees'), (snap) => {
+  // Бухгалтеру карточки сотрудников закрыты — состав для окладов даёт сервер.
+  if (venueRoleOf(tenantId) === 'accountant') {
+    callSaasGateway('taxes', { tenantId, action: 'people' })
+      .then((r) => { employees = r.people || []; draw(); loadStaffNames(); })
+      .catch(() => { employees = []; draw(); });
+  } else sub(onSnapshot(collection(state.db, 'tenants', tenantId, 'employees'), (snap) => {
     employees = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     draw();
     loadStaffNames();

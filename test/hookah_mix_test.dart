@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/services/ai/staff_brain.dart';
 import 'package:hookah_pos/services/hookah/brand_profiles.dart';
@@ -106,12 +108,41 @@ void main() {
   test('каталог: все вкусы банок есть в словаре', () {
     for (final c in kKnownCans) {
       for (final f in c.flavors) {
-        expect(kFlavorByKey.containsKey(f), isTrue, reason: '${c.brand} ${c.names.first}: $f');
+        // В большом справочнике редкий вкус может остаться словами с пачки.
+        expect(kFlavorByKey.containsKey(f) || isRawFlavor(f), isTrue, reason: '${c.brand} ${c.names.first}: $f');
       }
-      expect(kTobaccoBrands.any((b) => b.name == c.brand), isTrue, reason: c.brand);
+      expect(kAllBrands.any((b) => b.name == c.brand), isTrue, reason: c.brand);
     }
     expect(kMixes.length, greaterThan(300));
     expect(kMixes.map((m) => m.name).toSet().length, kMixes.length, reason: 'названия миксов не повторяются');
+  });
+
+  test('Satyr: на пачке нет слова марки, вкус напечатан мелко — банка всё равно узнаётся', () {
+    TobaccoCan scan(String name, [List<String> f = const []]) => TobaccoShelf.fromScan({'brand': 'Satyr', 'name': name, 'flavors': f});
+    expect(scan('DEDUSHKA').flavors, ['strawberry']);
+    expect(scan('LASTOCHKA').flavors, containsAll(['lilac', 'gooseberry']));
+    expect(scan('1915').flavors, contains('frangipani'));
+    expect(scan('TYANKA').flavors, ['mango']);
+    expect(scan('PIXIE').flavors, containsAll(['birdcherry', 'jasmine']));
+    expect(scan('CHIKA').line, 'Aroma');
+    // Новинка, которой нет ни в справочнике, ни в словаре: вкус — как на пачке.
+    final fresh = scan('NOVINKA', ['рахат-лукум', 'https://x.ru', '12']);
+    expect(fresh.flavors, ['рахат-лукум']);
+    expect(TobaccoCan.fromMap('x', fresh.toMap()).flavors, ['рахат-лукум']);
+  });
+
+  test('справочник банок большой, линейки подставляются', () {
+    expect(kKnownCans.length, greaterThan(900));
+    expect(TobaccoShelf.fromScan({'brand': 'darkside', 'name': 'Moto Mors'}).line, 'Xperience');
+    expect(TobaccoShelf.fromScan({'brand': 'Spectrum', 'name': 'Minestrone'}).line, 'Kitchen');
+    if (Platform.environment['CANS_REPORT'] != null) {
+      for (final c in kKnownCans) {
+        if (c.flavors.isEmpty || c.flavors.any((f) => !kFlavorByKey.containsKey(f))) {
+          // ignore: avoid_print
+          print('НЕТ ${c.brand} | ${c.names.join('; ')} | ${c.flavors.join(', ')}');
+        }
+      }
+    }
   });
 
   group('справочник марок', () {

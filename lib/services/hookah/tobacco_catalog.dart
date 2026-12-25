@@ -10,6 +10,7 @@
 library;
 
 import 'flavors.dart';
+import 'tobacco_lines.dart';
 
 class TobaccoBrand {
   final String name;
@@ -408,7 +409,13 @@ class KnownCan {
   final String brand;
   final List<String> names;
   final List<String> flavors;
-  const KnownCan(this.brand, this.names, this.flavors);
+
+  /// Линейка марки, если известна («Aroma», «Hard», «Земля»).
+  final String line;
+
+  /// Из большого справочника (tobacco_lines.dart).
+  final bool wide;
+  const KnownCan(this.brand, this.names, this.flavors, {this.line = '', this.wide = false});
 }
 
 String _key(String s) => s.toLowerCase().replaceAll('ё', 'е').replaceAll(RegExp(r'[^a-zа-я0-9]'), '');
@@ -423,7 +430,31 @@ final List<KnownCan> kKnownCans = [
         [for (final x in f[2].split(',')) x.trim()],
       );
     })(),
+  // Большой справочник (tobacco_lines.dart): вкус словами → ключи.
+  for (final line in kMoreCanLines)
+    (() {
+      final f = line.split('|');
+      final words = f.length > 2 ? f[2] : '';
+      final names = [for (final n in f[1].split(';')) n.trim()];
+      final keys = flavorsOnPack(words.isEmpty ? names.join(', ') : words);
+      return KnownCan(f[0], names, keys.isEmpty ? rawFlavorWords(words) : keys, line: f.length > 3 ? f[3] : '', wide: true);
+    })(),
 ];
+
+/// Вкус словами с пачки, которого нет в словаре («рахат-лукум»): показываем как
+/// написано — это честнее, чем «вкус не узнан».
+List<String> rawFlavorWords(String words) {
+  final out = <String>[];
+  for (final p in words.toLowerCase().split(RegExp(r'[,;/]'))) {
+    final w = p.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (isRawFlavor(w) && !out.contains(w)) out.add(w);
+    if (out.length == 4) break;
+  }
+  return out;
+}
+
+/// Слово похоже на вкус, а не на мусор распознавания.
+bool isRawFlavor(String w) => RegExp(r'^[а-яё][а-яё \-]{2,30}$').hasMatch(w);
 
 /// Марка, как её пишут в каталоге («блэк берн», «BLACKBURN» → «Black Burn»).
 /// Не узнали — как прочитали.
@@ -469,19 +500,25 @@ String brandByName(String name) {
   final n = name.trim();
   if (n.split(RegExp(r'\s+')).length < 2 && n.length < 10) return '';
   final c = knownCan('', n);
-  return c?.brand ?? '';
+  // «Лимонный пирог» — это описание вкуса, а не имя банки: такой есть у многих.
+  if (c == null || (c.wide && flavorsOnPack(n).isNotEmpty)) return '';
+  return c.brand;
 }
 
 /// Вкусы банки: из каталога, иначе из того, что прочитал ИИ и что видно в
 /// названии.
 List<String> flavorsOfCan(String brand, String name, String aiWords) {
   final known = knownCan(brand, name);
-  if (known != null) return [for (final f in known.flavors) if (kFlavorByKey.containsKey(f)) f];
-  final found = flavorsInText('$aiWords, $name');
+  final fromPack = [for (final f in known?.flavors ?? const <String>[]) if (kFlavorByKey.containsKey(f) || isRawFlavor(f)) f];
+  // Прочитали вкус с самой пачки — он вернее описания из большого справочника.
+  final read = known != null && known.wide ? flavorsOnPack(aiWords) : const <String>[];
+  if (read.isNotEmpty) return read;
+  if (fromPack.isNotEmpty) return fromPack;
+  final found = flavorsOnPack('$aiWords, $name');
   // Сухой табак (Frigate) — без аромата: «табачный», даже если название
   // ничего не говорит («Caribbean Nights»).
   if (found.isEmpty && canonicalBrand(brand) == 'Frigate') return const ['tobacco'];
-  return found;
+  return found.isEmpty ? rawFlavorWords(aiWords) : found;
 }
 
 /// Исправить название, которое ИИ прочитал с ошибкой в одну-две буквы:

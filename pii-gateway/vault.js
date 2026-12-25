@@ -147,17 +147,19 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     return info;
   }
 
-  async function isStaff(tenantId, uid) {
+  async function roleIn(tenantId, uid) {
     const key = `${tenantId}_${uid}`;
     const hit = roleCache.get(key);
-    if (hit && Date.now() - hit.at < cacheMs) return hit.staff;
+    if (hit && Date.now() - hit.at < cacheMs) return hit.role;
     const snap = await firestore().doc(`tenantMembers/${key}`).get();
     const m = snap.exists ? snap.data() : null;
-    const staff = !!m && m.status === "active" && STAFF_ROLES.includes(m.role);
-    roleCache.set(key, { at: Date.now(), staff });
+    const role = m && m.status === "active" ? String(m.role || "") : "";
+    roleCache.set(key, { at: Date.now(), role });
     if (roleCache.size > 20000) roleCache.clear();
-    return staff;
+    return role;
   }
+
+  const isStaff = async (tenantId, uid) => STAFF_ROLES.includes(await roleIn(tenantId, uid));
 
   /** Кто спрашивает и про какое заведение. */
   async function access(ctx, body) {
@@ -181,8 +183,12 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     // Стереть данные заведения сервер платформы может и после удаления
     // самого заведения: справочник был недоступен — повторяет позже.
     if (!t.exists && !(internal && body.kind === "pii_purge")) throw new VaultError(404, "заведение не найдено");
-    const staff = internal || (await isStaff(tenantId, uid));
-    return { tenantId, chainId: t.chainId, storeKey: t.chainId ? `chain:${t.chainId}` : tenantId, uid, staff, internal };
+    const role = internal ? "" : await roleIn(tenantId, uid);
+    const staff = internal || STAFF_ROLES.includes(role);
+    // Бухгалтеру нужны только имена сотрудников (табель, зарплата, налоги):
+    // телефонов и гостей он не видит.
+    const books = role === "accountant";
+    return { tenantId, chainId: t.chainId, storeKey: t.chainId ? `chain:${t.chainId}` : tenantId, uid, staff, books, internal };
   }
 
   function requireStaff(a) {
@@ -283,7 +289,7 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     const result = { staff: [], guests: [], contacts: [] };
 
     let staffIds = refs.staff;
-    if (!a.staff && staffIds.length) {
+    if (!a.staff && !a.books && staffIds.length) {
       const allowed = await onShiftIds(a.tenantId);
       staffIds = staffIds.filter((id) => allowed.has(id));
     }

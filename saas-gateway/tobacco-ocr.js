@@ -86,6 +86,7 @@ function cansFromText(texts) {
   }
   const cans = tobaccoDb.cans();
   const items = [];
+  const known = new Map(); // банка → вкус из справочника
   const seen = new Set();
   const add = (brand, name, flavors) => {
     const k = `${brand}|${key(name)}`;
@@ -100,8 +101,11 @@ function cansFromText(texts) {
       const hit = c.names.find((n) => key(n).length >= 5 && found(keys, n));
       if (!hit) continue;
       // Банка чужой марки без её надписи — только если название длинное и редкое.
-      if (!brands.includes(brand) && key(hit).length < 8) continue;
+      // Марка на снимке прочитана — чужую по названию не приписываем.
+      if (!brands.includes(brand) && (brands.length || key(hit).length < 8 || tobaccoDb.plainName(hit))) continue;
       add(brand, c.names[0], []);
+      const it = items[items.length - 1];
+      if (it && it.name === c.names[0]) known.set(it, c.words || []);
     }
   }
   // «с ароматом «Лимон»» / «аромат апельсинового драже».
@@ -140,6 +144,7 @@ function cansFromText(texts) {
   } else if (aromas.length && items.length === 1 && !items[0].flavors.length) {
     items[0].flavors = aromas.slice(0, 3);
   }
+  for (const [it, words] of known) if (!it.flavors.length) it.flavors = words.slice(0, 6);
   return { items, brands };
 }
 

@@ -924,6 +924,8 @@ async function callerChainMembership(uid, chainId) {
   const firestore = db();
   const snap = await firestore.collection("tenantMembers").where("userId", "==", uid).where("status", "==", "active").get();
   for (const m of snap.docs) {
+    // Бухгалтер — не касса: через свою точку в другие он не попадает.
+    if (m.data().role === "accountant") continue;
     const tenantId = m.data().tenantId;
     const t = (await firestore.collection("tenants").doc(tenantId).get()).data();
     if (t && t.chainId === chainId && t.status !== "deleted") return { tenantId, member: m.data(), tenant: t };
@@ -1686,6 +1688,7 @@ async function handleConvertChainToSingle(req, res) {
 /**
  * Приглашение по email во вкладке «Команда». uid по email находит только
  * Admin SDK. Роли owner/admin так не выдаются — как и в правилах.
+ * «Бухгалтер» видит только «Бухгалтерию»: ни кассы, ни гостей, ни настроек.
  */
 async function handleInviteTenantMember(req, res) {
   const decoded = await verifyAuth(req);
@@ -1695,8 +1698,8 @@ async function handleInviteTenantMember(req, res) {
   if (typeof tenantId !== "string" || !tenantId.trim()) {
     throw new HttpError(400, "Не указано заведение");
   }
-  if (!["manager", "employee"].includes(role)) {
-    throw new HttpError(400, "Роль должна быть «Менеджер» или «Сотрудник»");
+  if (!["manager", "employee", "accountant"].includes(role)) {
+    throw new HttpError(400, "Роль должна быть «Менеджер», «Сотрудник» или «Бухгалтер»");
   }
   const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
   if (!email || !email.includes("@")) throw new HttpError(400, "Укажите email приглашаемого");
@@ -1735,7 +1738,8 @@ async function handleInviteTenantMember(req, res) {
   });
   const tenantSnap = await firestore.collection("tenants").doc(tenantId).get();
   const chainId = tenantSnap.exists ? tenantSnap.data().chainId : null;
-  if (chainId) await syncChainMembership(chainId, invitedUser.uid, role, "active");
+  // К общим гостям и бонусам сети бухгалтер не допускается.
+  if (chainId && role !== "accountant") await syncChainMembership(chainId, invitedUser.uid, role, "active");
   await writeAuditLog({ tenantId, actorId: uid, action: "memberInvited", metadata: { email, role } });
 
   sendJson(res, 200, { ok: true, userId: invitedUser.uid });
@@ -11537,7 +11541,8 @@ function quarantineRejected(store, auth, writes, err, key = "") {
     for (const [tid, list] of byTenant) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) continue;
       const mine = store.raw(`tenants/${tid}/devices/${auth.uid}`) || store.raw(`tenantMembers/${tid}_${auth.uid}`);
-      if (!mine) continue;
+      // Бухгалтер чеков не пробивает — его отказы не потерянные записи кассы.
+      if (!mine || mine.role === "accountant") continue;
       fs.mkdirSync(REJECTED_DIR, { recursive: true, mode: 0o700 });
       const file = path.join(REJECTED_DIR, `${tid}.jsonl`);
       let size = 0;

@@ -116,6 +116,8 @@ class TobaccoShelf {
     if (line.length > 30 || line.toLowerCase() == brand.toLowerCase()) line = '';
     // Линейка в самой надписи марки: «Darkside Shot», «Сарма 360», «Noir».
     if (line.isEmpty) line = lineFromBrandText('${m['brand'] ?? ''}');
+    // Линейку не прочитали — у известной банки она есть в справочнике.
+    if (line.isEmpty) line = knownCan(brand, name)?.line ?? '';
     final words = (m['flavors'] is List) ? (m['flavors'] as List).join(', ') : '${m['flavors'] ?? ''}';
     final flavors = flavorsOfCan(brand, name, words);
     var strength = '${m['strength'] ?? ''}';
@@ -132,7 +134,7 @@ class TobaccoShelf {
     final b = canonicalBrand(brand);
     final n = name.trim();
     final words = flavorWords.trim();
-    var flavors = words.isEmpty ? flavorsOfCan(b, n, '') : flavorsInText(words);
+    var flavors = words.isEmpty ? flavorsOfCan(b, n, '') : flavorsOnPack(words);
     if (flavors.isEmpty) flavors = flavorsOfCan(b, n, words);
     var strength = old.strength;
     if (b != old.brand) strength = brandOf(b)?.strength ?? '';

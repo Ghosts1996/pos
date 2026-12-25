@@ -1,11 +1,38 @@
 "use strict";
 // Известные банки табака — из каталога кассы (lib/services/hookah/tobacco_catalog.dart,
-// kKnownCanLines) в tobacco-cans.json для сервера: одна база на кассу и сервер.
+// kKnownCanLines, и tobacco_lines.dart, kMoreCanLines) в tobacco-cans.json для сервера: одна база на кассу и сервер.
 // Запуск: node tools/tobacco-cans-from-dart.js  (тест test.tobacco.js сверяет, что файл свежий).
 const fs = require("fs");
 const path = require("path");
 
-function parseDart(src) {
+/** Ключ вкуса → название («raspberry» → «малина»). */
+function parseFlavors(src) {
+  return new Map([...src.matchAll(/Flavor\('(\w+)', '([^']+)'/g)].map((m) => [m[1], m[2]]));
+}
+
+/** Все слова вкусов (словарь кассы и общие слова с пачки) — одним списком. */
+function parseWords(src) {
+  const out = new Set();
+  const lists = [...src.matchAll(/Flavor\('\w+', '[^']+', FlavorFamily\.\w+, \[([^\]]*)\]/g), ...src.matchAll(/^  '\w+': \[([^\]]*)\],$/gm)];
+  for (const m of lists) for (const w of m[1].matchAll(/'([^']*)'/g)) for (const x of w[1].toLowerCase().replace(/ё/g, "е").split(/[^a-zа-я]+/)) if (x.length > 2) out.add(x);
+  return [...out].sort();
+}
+
+/** Большой справочник: «Марка|Название; ещё|вкус словами|линейка». */
+function parseMore(src, out) {
+  for (const m of src.matchAll(/^\s*'((?:[^'\\]|\\.)+)',\s*$/gm)) {
+    const [brand, names, words, line] = m[1].replace(/\\(.)/g, "$1").split("|");
+    if (!brand || !names) continue;
+    (out[brand] = out[brand] || []).push({
+      names: names.split(";").map((s) => s.trim()).filter(Boolean),
+      words: String(words || "").split(",").map((s) => s.trim()).filter(Boolean),
+      ...(line ? { line } : {}),
+    });
+  }
+  return out;
+}
+
+function parseDart(src, flavorNames = new Map()) {
   const start = src.indexOf("const List<String> kKnownCanLines = [");
   const end = src.indexOf("];", start);
   const body = src.slice(start, end);
@@ -15,7 +42,7 @@ function parseDart(src) {
     if (!brand || !names) continue;
     (out[brand] = out[brand] || []).push({
       names: names.split(";").map((s) => s.trim()).filter(Boolean),
-      flavors: String(flavors || "").split(",").map((s) => s.trim()).filter(Boolean),
+      words: String(flavors || "").split(",").map((s) => s.trim()).filter(Boolean).map((k) => flavorNames.get(k) || k),
     });
   }
   return out;
@@ -52,13 +79,16 @@ function parseLines(src) {
 function build(repoRoot) {
   const dart = fs.readFileSync(path.join(repoRoot, "lib/services/hookah/tobacco_catalog.dart"), "utf8");
   const prof = fs.readFileSync(path.join(repoRoot, "lib/services/hookah/brand_profiles.dart"), "utf8");
-  return { cans: parseDart(dart), brands: parseBrands(dart), lines: parseLines(prof) };
+  const flavors = fs.readFileSync(path.join(repoRoot, "lib/services/hookah/flavors.dart"), "utf8");
+  const names = parseFlavors(flavors);
+  const cans = parseMore(fs.readFileSync(path.join(repoRoot, "lib/services/hookah/tobacco_lines.dart"), "utf8"), parseDart(dart, names));
+  return { cans, brands: parseBrands(dart), lines: parseLines(prof), words: parseWords(flavors) };
 }
 
 if (require.main === module) {
   const root = path.join(__dirname, "..", "..");
   const data = build(root);
-  fs.writeFileSync(path.join(__dirname, "..", "tobacco-cans.json"), JSON.stringify(data, null, 1) + "\n");
+  fs.writeFileSync(path.join(__dirname, "..", "tobacco-cans.json"), JSON.stringify(data) + "\n");
   console.log(`банок: ${Object.values(data.cans).reduce((a, l) => a + l.length, 0)}, марок: ${data.brands.length}, линеек у марок: ${Object.keys(data.lines).length}`);
 }
 module.exports = { parseDart, parseBrands, parseLines, build };

@@ -233,14 +233,16 @@ const Map<String, Map<String, int>> kLineStrength = {
   'Adalya': {'black': 6},
   'Nakhla': {'mizo': 3, 'mix': 3},
   'Sarma': {'360': 6},
-  'Spectrum': {'classic': 4, 'hard': 7, 'kitchen': 5},
+  'Spectrum': {'classic': 4, 'hard': 7, 'kitchen': 5, 'mix': 4},
   'Element': {'вода': 4, 'воздух': 4, 'земля': 6, 'огонь': 7},
-  'Sebero': {'black': 7, 'classic': 5},
-  'Duft': {'strong': 7, 'pheromone': 6, 'all-in': 5, 'all in': 5},
+  'Sebero': {'black': 7, 'classic': 5, 'arctic mix': 7, 'limited edition': 7},
+  'Duft': {'strong': 7, 'pheromone': 6, 'all-in': 5, 'all in': 5, 'classic': 5, 'the hatters': 5, 'checkmate': 5, 'intro': 4},
   'Хулиган': {'hard': 8},
   "Trofimoff's": {'burley': 7, 'classic': 5, 'terror': 8, 'террор': 8},
   'Tangiers': {'birquq': 7, 'noir': 9, 'нуар': 9, 'f-line': 9},
-  'Jent': {'cigar': 8},
+  'Jent': {'cigar': 8, 'classic': 5, 'herbal': 5, 'alcohol': 5},
+  // У этих марок крепость линеек не различаем — обычная для марки.
+  'Satyr': {'no aroma': 8, 'aroma': 8, 'old school': 8, 'brilliant': 8, 'platinum': 8, 'limited lot': 8},
   'Deus': {'classic': 5, 'perfume': 5},
 };
 

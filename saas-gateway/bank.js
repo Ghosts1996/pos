@@ -169,7 +169,7 @@ function createBank(deps) {
     const body = await parseJsonBody(req, MAX_TEXT * 2);
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw new HttpError(400, "Не указано заведение");
-    await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
+    await requireTenantRole(tid, decoded.uid, ["owner", "admin", "accountant"]);
     const action = String(body.action || "list");
     const ym = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(body.month || "")) ? String(body.month) : null;
     if (action === "import") {

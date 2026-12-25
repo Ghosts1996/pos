@@ -86,6 +86,46 @@ const ok = async (name, fn) => { await fn(); n++; console.log(`✓ ${name}`); };
     assert.ok(/ОДИНАКОВЫЙ ВИД — ОДНА МАРКА/.test(require("./tobacco").TOBACCO_AI_PROMPT || ""));
   });
 
+  await ok("полка Satyr: слова марки на пачке нет, названия вкусов — не марки (снимок владельца)", async () => {
+    const shot = [["Lastochka", "Lastochka"], ["Dedushka", "Energy", "энергетик"], ["", "Angel Tits"], ["Dedushka", "Дедушка"], ["Lastochka", "1915"],
+      ["Dedushka", "Atomic Juice"], ["Dedushka", "Туянка"], ["", "China"], ["", "Pixie"]];
+    const items = itemsFromAi({ items: shot.map(([brand, name, f]) => ({ brand, name, flavors: f ? [f] : [] })) });
+    assert.equal(items.length, 9);
+    assert.ok(items.every((i) => i.brand === "Satyr" && i.line === "Aroma" && i.flavors.length), JSON.stringify(items));
+    assert.deepEqual(items.map((i) => i.name), ["Lastochka", "Energy", "Angel Tits", "Dedushka", "1915", "Atomic Juice", "Tyanka", "Chika", "Pixie"]);
+    assert.deepEqual(items[3].flavors, ["лесная земляника"]);
+    // Одна пачка: «марка» = название вкуса.
+    assert.equal(itemsFromAi({ items: [{ brand: "Dedushka", name: "DEDUSHKA", flavors: [] }] })[0].brand, "Satyr");
+    // Настоящая Lastochka и чужие банки рядом не страдают.
+    const mixed = itemsFromAi({ items: [{ brand: "Lastochka", name: "Бессмертник", flavors: ["мёд"] }, { brand: "Musthave", name: "Pinkman", flavors: [] },
+      { brand: "", name: "Лимонный пирог", flavors: ["лимонный пирог"] }, { brand: "Satyr", name: "Pixie", flavors: [] }, { brand: "Satyr", name: "Tyanka", flavors: [] }] });
+    assert.deepEqual(mixed.map((i) => i.brand), ["Lastochka", "Musthave", "", "Satyr", "Satyr"]);
+    // Полка на 60 банок — без задержки.
+    const t0 = Date.now();
+    itemsFromAi({ items: Array.from({ length: 60 }, (_, i) => ({ brand: i % 2 ? "" : "Satyr", name: `Название ${i} банки`, flavors: [] })) });
+    assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} мс`);
+  });
+
+  await ok("снимок лежит боком — второе чтение по повёрнутым крупным частям", async () => {
+    let calls = 0;
+    const cuts = [];
+    const answers = ['{"turn":270,"items":[{"brand":"","name":"Novinka","flavors":[]},{"brand":"Deus","name":"Strawberry","flavors":["клубника"]}]}',
+      '{"turn":0,"items":[{"brand":"Satyr","name":"Novinka","flavors":["алыча"]}]}'];
+    const seen = [];
+    const t2 = createTobacco({ verifyAuth: async () => ({ uid: "u" }), parseJsonBody: async (r) => r.body, sendJson: () => {}, HttpError, requireTenantRole: async () => {},
+      aiVendor: async () => ({ key: "k" }), aiComplete: async (_v, q) => { seen.push(q); return answers[calls++]; }, extractJson: (x) => JSON.parse(x), limiter: new Map(),
+      stateDir: fs.mkdtempSync(path.join(os.tmpdir(), "tob-turn-")), turnAndCut: async (_b, o) => { cuts.push(o); return [Buffer.from("a"), Buffer.from("b")]; } });
+    const r = await t2.scan("t1", { page });
+    assert.equal(calls, 2);
+    assert.equal(cuts[0].deg, 270);
+    assert.equal(seen[1].content.filter((c) => c.type === "image").length, 2);
+    assert.deepEqual(r.items.map((i) => [i.brand, i.name, i.flavors.join()]).sort(), [["Deus", "Strawberry", "клубника"], ["Satyr", "Novinka", "алыча"]]);
+    // Снимок прямой и прочитан целиком — второй раз ИИ не спрашиваем.
+    calls = 0; answers[0] = '{"turn":0,"items":[{"brand":"Deus","name":"Strawberry","flavors":["клубника"]}]}';
+    await t2.scan("t1", { page });
+    assert.equal(calls, 1);
+  });
+
   await ok("банка с нескольких сторон: все снимки в одном запросе, лимит общий", async () => {
     aiAnswer = '{"items":[{"brand":"Deus","name":"Orange Tic Tac","flavors":["апельсин","драже"]}]}';
     const r = await tob.scan("t1", { pages: [page, page] });
@@ -223,6 +263,6 @@ const ok = async (name, fn) => { await fn(); n++; console.log(`✓ ${name}`); };
     assert.ok(!demoTob.fresh(500).fresh.some((f) => f.name === "Демо-банка"));
   });
 
-  console.log(`tobacco: ${n} из 12 проверок`);
+  console.log(`tobacco: ${n} из 14 проверок`);
   require("./tools/rm-tmp")(dir);
 })().catch((e) => { console.error(e); process.exit(1); });

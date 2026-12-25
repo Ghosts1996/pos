@@ -681,7 +681,7 @@ function createLedger(deps) {
     }
     const tid = typeof body.tenantId === "string" ? body.tenantId.trim() : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tid)) throw new HttpError(400, "Не указано заведение");
-    await requireTenantRole(tid, decoded.uid, ["owner", "admin"]);
+    await requireTenantRole(tid, decoded.uid, ["owner", "admin", "accountant"]);
     const st = await settingsOf(tid);
     const col = tenant(tid).collection("ledgerEntries");
     if (action === "add") {

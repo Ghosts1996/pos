@@ -67,6 +67,7 @@ const test = (name, fn) => tests.push([name, fn]);
     "tenants/t3": { chainId: "c1" },
     "tenantMembers/t1_staff1": { status: "active", role: "employee" },
     "tenantMembers/t1_gone": { status: "removed", role: "admin" },
+    "tenantMembers/t1_books": { status: "active", role: "accountant" },
     "tenantMembers/t2_staff2": { status: "active", role: "admin" },
     "tenants/t1/meta/tipsTeam": { members: { e1: { position: "waiter" } } },
     "tenants/t1/sessions/s-kassa": { clientUid: "g1" },
@@ -112,6 +113,14 @@ const test = (name, fn) => tests.push([name, fn]);
     assert.equal(r.status, 200);
     r = await staff({ tenantId: "t1", kind: "pii_lookup", refs: [{ k: "staff", id: "e1" }] });
     assert.deepEqual([r.json.staff[0].name, r.json.staff[0].phone], ["Анна К.", "79001234567"]);
+  });
+
+  test("бухгалтер: имена сотрудников — да, телефоны и гости — нет, писать нельзя", async () => {
+    const books = as("books");
+    const r = await books({ tenantId: "t1", kind: "pii_lookup", refs: [{ k: "staff", id: "e1" }, { k: "guest", id: "g-old" }] });
+    assert.deepEqual([r.json.staff[0].name, r.json.staff[0].phone, r.json.guests.length], ["Анна К.", "", 0]);
+    assert.equal((await books({ tenantId: "t1", kind: "pii_put", k: "staff", id: "e1", fields: { name: "Х" } })).status, 403);
+    assert.equal((await books({ tenantId: "t1", kind: "pii_sync" })).status, 403);
   });
 
   test("гость: свой профиль — да, чужой — нет; телефон нормализуется", async () => {
