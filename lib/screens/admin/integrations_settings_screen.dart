@@ -14,6 +14,8 @@ import 'egais_waybills_screen.dart';
 import 'second_legal_entity_screen.dart';
 import 'cash_drawer_settings_screen.dart';
 import 'scale_settings_screen.dart';
+import 'hardware_screen.dart';
+import '../../services/hardware_check.dart';
 import '../../services/scales/scale.dart';
 import '../../services/kassa_service.dart';
 import '../../services/chestny_znak_api_service.dart';
@@ -48,6 +50,11 @@ class IntegrationsSettingsScreen extends StatefulWidget {
 
 class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen> {
   final _doc = AppScope.col('settings').doc('integrations');
+
+  final _scroll = ScrollController();
+
+  /// Раздел, который просили открыть из «Подключения оборудования».
+  String _focus = '';
 
   String _printerType = 'none'; // none | bluetooth | network
   bool _splitHookah = true;
@@ -946,16 +953,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       return;
     }
     try {
-      await printer.printReceipt(ReceiptData(
-        venueName: 'Тестовая печать',
-        tableName: '—',
-        employeeName: '—',
-        closedAt: DateTime.now(),
-        items: const [ReceiptLine('Тестовая строка', right: '0')],
-        total: 0,
-        paymentMethod: '—',
-        footerNote: 'Если вы это видите — принтер настроен верно',
-      ));
+      await printTestReceipt(printer);
       var msg = 'Чек отправлен на печать';
       if (kSaasMode && printer is WindowsSystemPrinter) {
         // Windows «принимает» задание, даже когда принтер выключен или стоит
@@ -1243,6 +1241,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _cliResultCtrl.dispose();
     _cliApproveCtrl.dispose();
     _terminalPasswordCtrl.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -1266,23 +1265,28 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       body: CenteredBody(
         maxWidth: Breakpoints.form,
         child: ListView(
+          controller: _scroll,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           children: [
             const Padding(
               padding: EdgeInsets.only(bottom: 12),
               child: _Hint('Нажмите на раздел, чтобы открыть настройки. Они общие для всех касс заведения.'),
             ),
-            _printerSection(),
+            if (kSaasMode) _hardwareTile(),
+            // Пришли из «Подключения оборудования» за одним разделом — он
+            // первый и уже открыт.
+            if (_focus.isNotEmpty) KeyedSubtree(key: ValueKey('focus-$_focus'), child: _sectionOf(_focus)),
+            if (_focus != 'printer') _printerSection(),
             if (kSaasMode) _scaleTile(),
             if (kSaasMode) _drawerTile(),
             if (UiScale.supported) _uiScaleTile(),
             if (WinTouchKeyboard.supported) _oskTile(),
-            _kassaSection(),
-            _terminalSection(),
+            if (_focus != 'kassa') _kassaSection(),
+            if (_focus != 'terminal') _terminalSection(),
             _onlinePaySection(),
             _aggregatorSection(),
-            _egaisSection(),
-            _czSection(),
+            if (_focus != 'egais') _egaisSection(),
+            if (_focus != 'marking') _czSection(),
           ],
         ),
       ),
@@ -1309,6 +1313,49 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       ),
     );
   }
+
+  Widget _sectionOf(String id) => switch (id) {
+        'kassa' => _kassaSection(),
+        'terminal' => _terminalSection(),
+        'egais' => _egaisSection(),
+        'marking' => _czSection(),
+        _ => _printerSection(),
+      };
+
+  /// Всё оборудование одним списком: что подключено, что проверено (SaaS).
+  Widget _hardwareTile() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          color: AppColors.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: AppColors.accent.withValues(alpha: 0.5)),
+          ),
+          child: ListTile(
+            key: const ValueKey('hardware-tile'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            horizontalTitleGap: 12,
+            leading: const _SectionIcon(Icons.checklist_rounded),
+            title: const Text('Подключение оборудования', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            subtitle: const Text('По шагам, с проверкой: принтер, ящик, касса, сканер, весы'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              // Проверяем то, что сейчас вписано, — даже если ещё не сохранили.
+              _applyActivePrinter();
+              _applyActiveKassa();
+              _applyActiveTerminal();
+              _applyActiveEgais();
+              _applyActiveChestnyZnak();
+              final id = await Navigator.of(context)
+                  .push<String>(MaterialPageRoute(builder: (_) => HardwareScreen(egaisOn: _egaisEnabled)));
+              if (!mounted) return;
+              setState(() => _focus = id ?? '');
+              if (id != null && _scroll.hasClients) _scroll.jumpTo(0);
+            },
+          ),
+        ),
+      );
 
   /// Размер кнопок и текста на этом компьютере (SaaS, Windows).
   Widget _uiScaleTile() => Padding(
@@ -1449,6 +1496,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   Widget _printerSection() {
     final ip = _networkIpCtrl.text.trim();
     return _Section(
+      open: _focus == 'printer',
       icon: Icons.print_outlined,
       title: 'Чековый принтер',
       status: switch (_printerType) {
@@ -1593,6 +1641,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   };
 
   Widget _kassaSection() => _Section(
+        open: _focus == 'kassa',
         icon: Icons.receipt_long_outlined,
         title: 'Онлайн-касса (54-ФЗ)',
         status: _kassaNames[_kassaType] ?? 'Не подключена',
@@ -1999,6 +2048,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     final status = _terminalStatus;
     final qr = _terminalProvider == TerminalProvider.tinkoffSbp || _terminalProvider == TerminalProvider.onlineQr;
     return _Section(
+      open: _focus == 'terminal',
       icon: Icons.credit_card,
       title: 'Терминал оплаты',
       status: status.text,
@@ -2063,6 +2113,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   }
 
   Widget _egaisSection() => _Section(
+        open: _focus == 'egais',
         icon: Icons.liquor_outlined,
         title: 'ЕГАИС (алкоголь)',
         status: !_egaisEnabled
@@ -2145,6 +2196,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     final token = _czTokenCtrl.text.trim().isNotEmpty;
     final piot = kSaasMode && _czMode == 'piot';
     return _Section(
+      open: _focus == 'marking',
       icon: Icons.qr_code_scanner,
       title: kSaasMode ? 'Честный ЗНАК и ТС ПИоТ (маркировка)' : 'Честный ЗНАК (маркировка)',
       status: piot
@@ -2287,8 +2339,10 @@ class _Section extends StatefulWidget {
   final String status;
   final bool active;
   final List<Widget> children;
+  final bool open;
 
   const _Section({
+    this.open = false,
     required this.icon,
     required this.title,
     required this.status,
@@ -2301,7 +2355,7 @@ class _Section extends StatefulWidget {
 }
 
 class _SectionState extends State<_Section> {
-  bool _open = false;
+  late bool _open = widget.open;
 
   @override
   Widget build(BuildContext context) {

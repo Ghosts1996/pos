@@ -173,7 +173,10 @@ function withoutCheckOnly(p, data) {
 }
 const MAX_SUBS_PER_SESSION = 500;
 const MAX_SESSIONS = 20000;
-const COMMIT_KEY_TTL_MS = 7 * 24 * 3600 * 1000; // ключи пачек кассы — неделю
+// Ключи пачек кассы — дольше, чем касса может работать без связи (14 дней,
+// offline_lease.dart): ответ потерялся перед обрывом — повтор после него не
+// спишет склад второй раз.
+const COMMIT_KEY_TTL_MS = 15 * 24 * 3600 * 1000;
 
 /** Условия запроса, которые понимает хранилище (как в Firestore). */
 const OPS = new Set(["==", "!=", "<", "<=", ">", ">=", "in", "not-in", "array-contains", "array-contains-any"]);
@@ -693,7 +696,7 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
   });
 
   // Брошенные сессии (касса выключена) — через 10 минут без потока.
-  // Ключи пачек — неделю: дольше касса без связи не копит очередь.
+  // Старые ключи пачек — раз в час.
   let lastKeySweep = 0;
   const sweep = setInterval(() => {
     for (const [sid, s] of sessions) if (!s.res && now() - s.lastSeen > 10 * 60 * 1000) sessions.delete(sid);

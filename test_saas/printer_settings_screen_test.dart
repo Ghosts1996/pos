@@ -94,6 +94,25 @@ void main() {
     expect(data['printHub'], isTrue);
     expect(activeReceiptPrinter, isA<NetworkReceiptPrinter>(), reason: 'свой сетевой принтер главнее облачной печати');
 
+    // «Подключение оборудования» → онлайн-касса → «Настроить»: раздел сразу
+    // открыт и стоит первым, искать его не нужно.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(const MaterialApp(home: IntegrationsSettingsScreen()));
+    for (var i = 0; i < 40 && find.byKey(const ValueKey('hardware-tile')).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    await tester.tap(find.byKey(const ValueKey('hardware-tile')));
+    await tester.pumpAndSettle();
+    expect(find.text('Подключено — проверьте'), findsWidgets, reason: 'принтер из настроек уже виден');
+    await tester.tap(find.text('Онлайн-касса (54-ФЗ)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('hw-kassa-setup')));
+    await tester.pumpAndSettle();
+    expect(find.text('Облачная касса — АТОЛ Онлайн'), findsOneWidget);
+    expect(find.text('Онлайн-касса (54-ФЗ)'), findsOneWidget, reason: 'раздел один, без копии ниже');
+    expect(tester.takeException(), isNull);
+
     // «Денежный ящик» — свой экран: включить, контакт 2, сохранить.
     await tester.pumpWidget(MaterialApp(home: const CashDrawerSettingsScreen()));
     await tester.tap(find.byKey(const ValueKey('drawer-on')));

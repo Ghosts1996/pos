@@ -586,6 +586,16 @@ function stems(text, { loose = false } = {}) {
   return out;
 }
 
+/** Основы для готовых ответов: «не оплатить» и «оплатить» — разные вопросы. */
+function tplStems(text) {
+  const out = stems(text, { loose: true });
+  for (const m of norm(text).matchAll(/(?<![а-я])не\s+([а-я]{4,})/g)) {
+    const w = stems(m[1], { loose: true })[0];
+    if (w) out.push(`не_${w}`);
+  }
+  return out;
+}
+
 /** Документ поиска: { id, title, text, kw, kind, boost } → с основами слов. */
 function indexDoc(d) {
   return { ...d, _t: new Set(stems(d.title)), _s: new Set(stems(`${d.title} ${d.text} ${d.kw || ""}`)) };
@@ -633,7 +643,7 @@ const TPL_OWN = 0.75;
 
 /** Шаблоны → с основами слов каждого примера и весами слов. */
 function tplIndex(list) {
-  const items = list.map((t) => ({ ...t, _ex: (t.q || []).map((q) => new Set(stems(q, { loose: true }))).filter((x) => x.size) }));
+  const items = list.map((t) => ({ ...t, _ex: (t.q || []).map((q) => new Set(tplStems(q))).filter((x) => x.size) }));
   const df = new Map();
   let n = 0;
   for (const t of items) for (const ex of t._ex) { n++; for (const w of ex) df.set(w, (df.get(w) || 0) + 1); }
@@ -643,9 +653,13 @@ function tplIndex(list) {
 
 /** Лучший шаблон под вопрос и запас до второго (другого) шаблона. */
 function matchTemplate(question, index, { audience = "any", exclude = [] } = {}) {
-  const q = new Set(stems(question, { loose: true }));
+  const q = new Set(tplStems(question));
   if (!q.size || !index || !index.items.length) return null;
-  const wq = [...q].reduce((a, w) => a + index.weight(w), 0);
+  // «Не» у вопроса — не штраф («бонусы не начисляются» — это про бонусы), а
+  // решающий голос, когда шаблоны равны: «если не оплатить» — не «как оплатить».
+  const neg = (w) => w.startsWith("не_");
+  const wq = [...q].reduce((a, w) => a + (neg(w) ? 0 : index.weight(w)), 0);
+  if (!wq) return null;
   const scored = [];
   for (const t of index.items) {
     if (t.status === "off" || exclude.includes(t.id)) continue;
@@ -653,12 +667,13 @@ function matchTemplate(question, index, { audience = "any", exclude = [] } = {})
     let best = 0;
     for (const ex of t._ex) {
       let shared = 0;
-      for (const w of q) if (ex.has(w)) shared += index.weight(w);
+      let not = 0;
+      for (const w of q) if (ex.has(w)) { shared += index.weight(w); if (neg(w)) not += index.weight(w); }
       if (!shared) continue;
       const we = [...ex].reduce((a, w) => a + index.weight(w), 0);
-      const cq = shared / wq;
+      const cq = shared / (wq + not);
       const ce = shared / we;
-      best = Math.max(best, (2 * cq * ce) / (cq + ce));
+      best = Math.max(best, (2 * cq * ce) / (cq + ce) + (not ? 0.001 : 0));
     }
     if (best > 0) scored.push({ t, score: best });
   }

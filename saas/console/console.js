@@ -9063,7 +9063,7 @@ function watchDashboardData(tenantId) {
     const checklistSteps = [
       { done: !!(branding && (branding.logoUrl || (branding.primaryColor && !DEFAULT_PRIMARY_COLORS.includes(branding.primaryColor.toUpperCase())))), label: 'Настроить фирменные цвета и лого', tab: 'branding' },
       { done: sortedMembers.length > 1, label: 'Пригласить первого сотрудника', tab: 'team' },
-      { done: (buildJobs || []).some((j) => j.status === 'success'), label: 'Собрать и установить APK на планшет', tab: 'devices' },
+      { done: (buildJobs || []).some((j) => j.status === 'success') || (devices || []).some((d) => d.status !== 'disabled' && d.status !== 'removed'), label: 'Поставить кассу на планшет или компьютер', tab: 'devices' },
     ];
     const allStepsDone = checklistSteps.every((s) => s.done);
 
@@ -9396,7 +9396,35 @@ function watchDashboardData(tenantId) {
       </div>`;
     };
 
+    // Нет ни одной кассы — начать можно сразу: касса с сайта та же самая,
+    // ей нужны только коды. Сборка своих приложений идёт тем временем.
+    const quickStartHtml = () => {
+      if (!devices || deviceStats().active.length || !canManage) return '';
+      const win = visitorPlatform() === 'windows';
+      const noStaff = Array.isArray(employees) && !employees.some((e) => e.active !== false);
+      const btn = (id, label, main) => `<button class="btn ${main ? 'btn-primary' : 'btn-ghost'} f-quick-kassa" data-kassa="${id}">${label}</button>`;
+      return `
+      <h2>Начать прямо сейчас</h2>
+      <div class="card quick-start">
+        <ol class="qs-steps">
+          ${noStaff ? '<li><b>Добавьте себя</b> в разделе <a href="#" class="f-dash-tab" data-tab="team">«Команда»</a>: имя, роль «Администратор» и PIN-код — по нему вы войдёте в кассу.</li>' : ''}
+          <li><b>Скачайте и установите кассу</b> на планшет, телефон или компьютер.
+            <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">${win
+              ? btn('windows', 'Касса для Windows', true) + btn('android', 'Касса для Android')
+              : btn('android', 'Касса для Android', true) + btn('windows', 'Касса для Windows')}</div></li>
+          <li><b>Введите два кода</b> — касса откроет ваше заведение.
+            <div class="qs-codes">
+              <button type="button" class="qs-code" data-copy="${esc(tenant.slug || '')}"><span>Код заведения</span><b>${esc(tenant.slug || '—')}</b></button>
+              <button type="button" class="qs-code" data-copy="${esc(invite?.code || '')}"><span>Код приглашения</span><b>${esc(invite?.code || '—')}</b></button>
+            </div></li>
+          <li><b>Войдите по PIN-коду</b>${noStaff ? '' : ' из раздела <a href="#" class="f-dash-tab" data-tab="team">«Команда»</a>'}, добавьте блюда в «Меню» (или загрузите их файлом: <a href="#" class="f-dash-tab" data-tab="import">«Перенос данных»</a>) и откройте смену — можно пробивать первый чек.</li>
+        </ol>
+        <p class="small muted" style="margin:12px 0 0">Ждать ничего не нужно. Свои приложения — с названием и логотипом — собираются тем временем, и касса обновится до них сама.</p>
+      </div>`;
+    };
+
     const devicesHtml = () => `
+      ${quickStartHtml()}
       <h2>Сборка APK</h2>
       <div class="card">
         ${planCaps((plans || []).find((p) => p.id === subscription?.planId)).guestApp ? `
@@ -12600,6 +12628,14 @@ function watchDashboardData(tenantId) {
           el.disabled = false;
           toast(`Не удалось перейти: ${e?.message || e}`);
         }
+      };
+    });
+    document.querySelectorAll('.qs-code').forEach((b) => { b.onclick = () => copyToClipboard(b.dataset.copy); });
+    document.querySelectorAll('.f-quick-kassa').forEach((b) => {
+      b.onclick = () => {
+        if (b.dataset.kassa === 'windows') downloadWindowsDemo(); else downloadPublicApk();
+        // Своих сборок ещё нет — собираем их заодно.
+        if (!(buildJobs || []).length) requestBuild(tenantId);
       };
     });
     if ($('f-request-build')) {

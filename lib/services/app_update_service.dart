@@ -173,7 +173,7 @@ class AppUpdateService {
   static AppUpdateService? _instance;
 
   /// null — в этой сборке обновления изнутри выключены (веб, iOS,
-  /// одно-арендная или универсальная сборка, сборка сети, запуск без CI).
+  /// одно-арендная сборка, сборка сети, запуск без CI).
   static AppUpdateService? get instance => _instance;
 
   @visibleForTesting
@@ -184,7 +184,10 @@ class AppUpdateService {
   static void start({required String app}) {
     if (_instance != null) return;
     final build = int.tryParse(kBuildNumber) ?? 0;
-    if (!kInAppUpdates || !kSaasMode || kSaasGatewayUrl.isEmpty || build <= 0 || kIsWeb) return;
+    // Касса с сайта (без кодов заведения): подключили её к своему заведению —
+    // дальше она обновляется его сборками, как собранная для него.
+    final universal = app == 'pos' && kSaasPresetSlug.isEmpty;
+    if (!(kInAppUpdates || universal) || !kSaasMode || kSaasGatewayUrl.isEmpty || build <= 0 || kIsWeb) return;
     final String platform;
     if (Platform.isAndroid) {
       platform = 'android';
@@ -270,6 +273,8 @@ class AppUpdateService {
   Future<AppUpdateInfo?> _ask({bool strict = false}) async {
     final tenantId = _tenantId();
     if (tenantId == null || tenantId.isEmpty) return null;
+    // Демо живёт три дня, своих сборок у него нет.
+    if (!kInAppUpdates && AppScope.isDemo) return null;
     String? token;
     if (app == 'pos') {
       token = await _authToken();

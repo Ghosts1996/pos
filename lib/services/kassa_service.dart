@@ -315,6 +315,9 @@ class AtolCloudKassaService implements KassaService {
     return 'HTTP ${resp.statusCode}';
   }
 
+  /// Принимает ли касса логин и пароль — без единого чека.
+  Future<void> checkLogin() => _ensureToken();
+
   Future<String> _ensureToken() async {
     if (_token != null && _tokenExpiresAt != null && DateTime.now().isBefore(_tokenExpiresAt!)) {
       return _token!;

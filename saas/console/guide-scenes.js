@@ -1433,6 +1433,19 @@ N.weighDialog = () => dialog('Сыр «Маасдам» · 1 200 ₽/кг', `<di
   ${field('Вес', { ph: 'или впишите: 350 = граммы', style: 'height:44px;margin-top:8px' })}`, `${btn('Отмена', { kind: 'text' })}${btn('Добавить', { kind: 'sm', tap: 'add' })}`);
 N.weighCheck = () => tableCheck({ name: 'Стол 3', items: [{ n: 'Сыр «Маасдам» · 0,350 кг', p: '1 200 ₽/кг', q: 1, sum: '420 ₽' }, { n: 'Вино белое 150 мл', p: '390 ₽', q: 2, sum: '780 ₽' }], total: '1 200 ₽' });
 
+// Касса: подключение оборудования.
+N.hardware = () => X.scr('Оборудование', `
+  <div style="font-size:21px;font-weight:700;margin:2px 0 4px"><span class="gx-show" data-mark="ok">Проверено 1 из 2</span><span class="gx-alt" data-mark="ok">Проверено 2 из 2</span></div>
+  <div class="gx-mu" style="font-size:12px;margin-bottom:10px">Проверка не пробивает чеков и не списывает денег.</div>
+  <div class="gx-card" style="padding:12px 14px;margin-bottom:8px">
+    <b style="font-size:15px">Чековый принтер</b>
+    <div style="font-size:12.5px;margin:3px 0 10px"><span class="gx-show" data-mark="ok" style="color:#D9A441">Подключено — проверьте</span><span class="gx-alt" data-mark="ok" style="color:var(--ok)">Работает · сегодня в 14:05</span></div>
+    <div class="gx-show" data-mark="chk">${btn('Проверить', { kind: 'sm', tap: 'chk', style: 'width:100%' })}</div>
+    <div class="gx-alt" data-mark="chk"><b style="font-size:14px">Чек вышел и читается?</b>
+      <div style="display:flex;gap:8px;margin-top:8px">${btn('Да', { kind: 'sm', tap: 'yes', style: 'flex:1' })}${btn('Нет', { kind: 'ghost sm', style: 'flex:1' })}</div></div></div>
+  <div class="gx-card" style="padding:12px 14px;margin-bottom:8px"><b style="font-size:15px">Сканер штрихкодов</b><div style="font-size:12.5px;margin-top:3px;color:var(--ok)">Работает · сегодня в 14:02</div></div>
+  <div class="gx-card" style="padding:12px 14px"><b style="font-size:15px">Весы</b><div class="gx-mu" style="font-size:12.5px;margin-top:3px">Не подключено</div></div>`);
+
 // Касса: кеги.
 N.kegsList = ({ added = false } = {}) => X.scr('Кеги на кране', added ? `
   <div class="gx-card" style="padding:12px 14px">
@@ -1973,6 +1986,12 @@ export const SCENES = {
     label: 'Исправить цену закупки',
     frames: [
       { screen: Z.costPrice(), cap: 'В приходе ошиблись нулём — себестоимость блюд улетела. «Изменить» → верная цена → всё пересчиталось.', acts: [{ wait: 1000 }, { tap: 'edit', mark: 'edit' }, { wait: 500 }, { type: 'price', text: '900' }, { wait: 400 }, { tap: 'ok', mark: 'ok' }, { wait: 1800 }] },
+    ],
+  },
+  hardware: {
+    label: 'Подключение оборудования',
+    frames: [
+      { screen: N.hardware(), cap: 'У каждого устройства — свои шаги и кнопка «Проверить». Не сработало — касса скажет, что посмотреть.', acts: [{ wait: 700 }, { tap: 'chk', mark: 'chk' }, { wait: 1300 }, { tap: 'yes', mark: 'ok' }, { wait: 2000 }] },
     ],
   },
   'serve-mark': {
