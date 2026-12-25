@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
 
+import '../build_info.dart';
 import '../models/hall_label.dart';
 import '../models/hall_wall.dart';
 import '../theme/app_colors.dart';
@@ -45,15 +46,16 @@ class HallWallsPainter extends CustomPainter {
   /// Надпись подписи [text] цветом [color] — заглавными с разрядкой.
   static TextPainter labelPainter(String text, Color color) => TextPainter(
         text: TextSpan(
-          text: text.toUpperCase(),
+          // В SaaS — обычными буквами: «Вход», «Кухня».
+          text: kSaasMode ? text : text.toUpperCase(),
           style: TextStyle(
             // Подпись рисуется прямо на холсте и шрифт темы не наследует —
             // без имени она была бы системным шрифтом, не как вся касса.
             fontFamily: AppFonts.sans,
             color: color,
             fontSize: kHallLabelFontSize,
-            fontWeight: FontWeight.w800,
-            letterSpacing: kHallLabelFontSize * 0.14,
+            fontWeight: kSaasMode ? FontWeight.w600 : FontWeight.w800,
+            letterSpacing: kSaasMode ? 0 : kHallLabelFontSize * 0.14,
             height: 1.1,
           ),
         ),
@@ -68,7 +70,11 @@ class HallWallsPainter extends CustomPainter {
   }
 
   /// Цвет подписи: приглушённый цвет стен.
-  static Color labelColorFor(Color line) => line.withValues(alpha: AppColors.isLight ? 0.85 : 0.55);
+  static Color labelColorFor(Color line) =>
+      // Стены кассы светлее надписей; у приложения гостя цвета свои — от них и идём.
+      kSaasMode && (line == const Color(0xFFCDBDA5) || line == const Color(0xFF5E4E3F))
+          ? AppColors.textMuted
+          : line.withValues(alpha: AppColors.isLight ? 0.85 : 0.55);
 
   static Path pathOf(HallWall w) {
     final p = Path()..moveTo(w.points.first.dx, w.points.first.dy);
@@ -112,6 +118,10 @@ class HallWallsPainter extends CustomPainter {
     if (shown.isEmpty) return;
     final paths = {for (final w in shown) w.id: pathOf(w)};
     Color edgeOf(HallWall w) => highlighted.contains(w.id) && highlightColor != null ? highlightColor! : line;
+    if (kSaasMode) {
+      _paintRooms(canvas, shown, paths, edgeOf);
+      return;
+    }
 
     // Пол помещения — лёгкий отсвет от края к центру.
     for (final w in shown.where(enclosesRoom)) {
@@ -164,6 +174,31 @@ class HallWallsPainter extends CustomPainter {
                 : [Color.lerp(floor, edge, 0.34)!, Color.lerp(floor, edge, 0.18)!],
           ).createShader(bounds),
       );
+    }
+  }
+
+  /// Ровная стена одним тоном со скруглёнными углами и пол помещения светлее
+  /// фона: видно комнату, а не чертёж.
+  void _paintRooms(Canvas canvas, List<HallWall> shown, Map<String, Path> paths, Color Function(HallWall) edgeOf) {
+    for (final w in shown.where(enclosesRoom)) {
+      canvas.drawPath(Path()..addPolygon(w.points, true), Paint()..color = floor);
+    }
+    Paint stroke(Color c, double width) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    const width = kHallWallWidth * 0.62;
+    if (shadow) {
+      final soft = stroke(Colors.black.withValues(alpha: AppColors.isLight ? 0.09 : 0.3), width + 4)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+      for (final p in paths.values) {
+        canvas.drawPath(p.shift(const Offset(0, 4)), soft);
+      }
+    }
+    for (final w in shown) {
+      canvas.drawPath(paths[w.id]!, stroke(edgeOf(w), width));
     }
   }
 

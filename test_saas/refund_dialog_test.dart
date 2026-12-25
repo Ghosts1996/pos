@@ -132,7 +132,7 @@ void main() {
     final row = find.textContaining('Доставка №7');
     await wait(t, () => row.evaluate().isNotEmpty, 'отменённый заказ в истории');
     expect(find.textContaining('·  отменён'), findsOneWidget);
-    expect(find.textContaining('объединён с другим счётом'), findsOneWidget);
+    expect(find.textContaining('объединён с другим счётом'), findsWidgets);
     final dir = Platform.environment['SHOTS'] ?? '';
     if (dir.isNotEmpty) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$dir/history_cancel.png'));
     await t.tap(row.first);

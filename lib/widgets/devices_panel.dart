@@ -82,7 +82,7 @@ class DevicesPanel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: mine ? AppColors.accent : AppColors.border),
       ),
       child: Row(children: [

@@ -380,7 +380,7 @@ class _InventoryCountScreenState extends State<InventoryCountScreen> with ScanNo
         width: double.infinity,
         margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-        decoration: BoxDecoration(color: AppColors.wash(AppColors.danger, .13), borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(color: AppColors.wash(AppColors.danger, .13), borderRadius: BorderRadius.circular(18)),
         child: Row(children: [
           Expanded(
             child: Text(_error is StateError ? (_error! as StateError).message : 'Не сохранилось: ${_failed.length}',
@@ -498,7 +498,7 @@ class _ProgressCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.border),
       ),
       child: Row(children: [
@@ -584,7 +584,7 @@ class _MixUps extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         width: double.infinity,
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: AppColors.wash(AppColors.brass, .14), borderRadius: BorderRadius.circular(16)),
+        decoration: BoxDecoration(color: AppColors.wash(AppColors.brass, .14), borderRadius: BorderRadius.circular(20)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Похоже, перепутали', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
@@ -784,7 +784,7 @@ class _CountSheetState extends State<_CountSheet> {
                           ? AppColors.danger
                           : AppColors.warning,
                   .13),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(18),
             ),
             child: Text(
               v == null

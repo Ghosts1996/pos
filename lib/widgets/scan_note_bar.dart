@@ -46,7 +46,7 @@ class ScanNoteBar extends StatelessWidget {
         width: double.infinity,
         margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
         padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
-        decoration: BoxDecoration(color: AppColors.wash(color, .13), borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(color: AppColors.wash(color, .13), borderRadius: BorderRadius.circular(18)),
         child: Row(children: [
           Icon(n.ok ? Icons.check_circle_rounded : Icons.error_rounded, size: 20, color: color),
           const SizedBox(width: 10),

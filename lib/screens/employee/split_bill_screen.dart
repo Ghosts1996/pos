@@ -158,7 +158,7 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
         ),
         const SizedBox(height: 12),
         Text(
-          'Оплату принимайте на экране «Закрыть стол» — по частям: наличными, '
+          'Оплату принимайте на экране «Оплатить» — по частям: наличными, '
           'картой, с терминала. Если каждый платит за своё, выберите «По позициям».',
           style: TextStyle(color: AppColors.textMuted, fontSize: 13),
         ),
@@ -204,7 +204,7 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
               Container(
                 decoration: BoxDecoration(
                   color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: AppColors.border),
                 ),
                 child: Column(
@@ -368,7 +368,7 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: AppColors.border),
                   ),
                   child: Column(children: [
@@ -450,7 +450,7 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           border: Border.all(color: AppColors.border),
         ),
         child: child,

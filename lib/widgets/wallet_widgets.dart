@@ -51,7 +51,7 @@ class WalletMetric extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
         color: Color.alphaBlend(color.withValues(alpha: muted ? 0.03 : (AppColors.isLight ? 0.07 : 0.10)), AppColors.surface),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: (muted ? AppColors.border : color.withValues(alpha: 0.45)), width: 0.8),
       ),
       child: Column(
@@ -593,7 +593,7 @@ class _GuestWalletBody extends StatelessWidget {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(color: AppColors.border, width: 0.8),
             ),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -632,7 +632,7 @@ class _GuestWalletBody extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: AppColors.border, width: 0.8),
               ),
               child: Column(children: [

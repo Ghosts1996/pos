@@ -209,7 +209,7 @@ class _CloseShiftDialogState extends State<_CloseShiftDialog> {
                 children: [
                   Container(
                     padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(12)),
+                    decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(16)),
                     child: Column(children: [
                       line('Должно быть в кассе', expected, bold: true, color: AppColors.textPrimary),
                       const SizedBox(height: 4),

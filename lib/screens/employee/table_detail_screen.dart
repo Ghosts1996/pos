@@ -3,6 +3,7 @@ import '../../widgets/ware_break_sheet.dart';
 import '../../services/app_scope.dart';
 import '../../services/wallet_service.dart';
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import '../../services/staff_perms.dart';
@@ -13,6 +14,7 @@ import '../../widgets/hold_to_remove.dart';
 import 'package:flutter/services.dart';
 import '../../models/employee.dart';
 import '../../models/table_model.dart';
+import '../../models/tip_model.dart';
 import '../../models/session_model.dart';
 import '../../services/audit_log_service.dart';
 import '../../services/firestore_service.dart';
@@ -43,11 +45,17 @@ import '../../utils/table_deposit.dart';
 import '../../widgets/table_ai_tips_bar.dart';
 import '../../widgets/serve_mark.dart';
 import '../../widgets/table_tips_card.dart';
+import '../../widgets/app_backdrop.dart';
+import '../../widgets/hall_table_art.dart';
+import '../../widgets/table_tile.dart';
 import '../../utils/money.dart';
 import '../../utils/kitchen_slips.dart';
 import '../../utils/time_cafe.dart';
 import '../../utils/parse.dart';
 import '../../widgets/data_wait.dart';
+
+/// Действие, с которым открыли стол из зала.
+enum TableStart { open, menu, pay }
 
 class TableDetailScreen extends StatefulWidget {
   final TableModel table;
@@ -58,11 +66,15 @@ class TableDetailScreen extends StatefulWidget {
   /// сотрудник сможет переключиться на другой через кнопку "Чеки за столом".
   final String? sessionId;
 
+  /// С чем пришли из зала: сразу открыть меню, оплату или сеанс.
+  final TableStart? start;
+
   const TableDetailScreen({
     super.key,
     required this.table,
     required this.employee,
     this.sessionId,
+    this.start,
   });
 
   @override
@@ -76,6 +88,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   // Чек стола не найден в базе — через 5 с стол освобождается (SaaS).
   Timer? _missingTimer;
   bool _busy = false;
+
+  /// Меню или оплату из зала уже открыли — второй раз сами не открываем.
+  bool _started = false;
   bool _sending = false;
   String? _sessionId;
 
@@ -92,6 +107,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   void initState() {
     super.initState();
     _sessionId = widget.sessionId;
+    if (widget.start == TableStart.open && _sessionId == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _startSession();
+      });
+    }
     refreshPrintFlags().then((_) {
       if (mounted) setState(() {});
     });
@@ -383,7 +403,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
   }
 
-  /// «Закрыть стол» открывает PaymentScreen — закрытие происходит там.
+  /// «Оплатить» открывает PaymentScreen — закрытие происходит там.
   /// Тайм-кафе: время в счёте пересчитывается на момент оплаты, а если его
   /// не добавляли — спрашиваем.
   Future<void> _openPayment(SessionModel session, {bool takeaway = false}) async {
@@ -634,11 +654,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   /// «Пожелание» под строкой заказа: есть — показываем его, нет —
   /// неприметная ссылка «+ пожелание».
-  Widget _noteLink(String sessionId, OrderItem i) {
+  Widget _noteLink(String sessionId, OrderItem i, {bool short = false}) {
     final has = i.note.isNotEmpty;
     if (kSaasMode) {
       return _LineChip(
-        icon: has ? Icons.edit_note_rounded : Icons.add_rounded,
+        icon: has ? Icons.edit_note_rounded : (short ? null : Icons.add_rounded),
         text: has ? i.note : 'пожелание',
         color: has ? AppColors.brass : null,
         onTap: () => _editNote(sessionId, i),
@@ -702,12 +722,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   /// SaaS: «подать позже» у строки. Нажатие: ждёт → 3-я подача → 4-я → сразу.
   /// Ждущие строки кухня видит в «Следом», но не готовит.
-  Widget _courseLink(String sessionId, OrderItem i) {
+  Widget _courseLink(String sessionId, OrderItem i, {bool short = false}) {
     final c = i.course >= 2 ? i.course : (i.hold ? 2 : 0);
     final waiting = i.hold;
     return _LineChip(
-      icon: waiting ? Icons.pause_circle_filled : Icons.layers_outlined,
-      text: !waiting ? 'подать позже' : (c == 2 ? 'подадим позже' : courseLabel(c)),
+      // На телефоне — без значков: обе кнопки помещаются рядом с «− N +».
+      icon: waiting ? Icons.pause_circle_filled : (short ? null : Icons.layers_outlined),
+      text: !waiting ? (short ? 'позже' : 'подать позже') : (c == 2 ? 'подадим позже' : courseLabel(c)),
       color: waiting ? AppColors.warning : null,
       onTap: () async {
         try {
@@ -730,7 +751,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
         decoration: BoxDecoration(
           color: AppColors.wash(AppColors.warning, 0.10),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
         ),
         child: Row(
@@ -773,7 +794,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
         decoration: BoxDecoration(
           color: AppColors.wash(AppColors.warning, 0.10),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
         ),
         child: Row(children: [
@@ -869,7 +890,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
         decoration: BoxDecoration(
           color: AppColors.wash(AppColors.brass, 0.10),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.brass.withValues(alpha: 0.35)),
         ),
         child: Row(
@@ -1162,20 +1183,27 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// Высота нижней панели вместе с отступом системной полосы (её меняют
   /// шрифт, чаевые, скидка).
   void _measureBar() {
+    if (!mounted) return;
     final box = _barKey.currentContext?.findRenderObject();
-    if (!mounted || box is! RenderBox || !box.hasSize) return;
-    final h = box.size.height;
+    if (box != null && (box is! RenderBox || !box.hasSize)) return;
+    // Две колонки: панели на весь низ нет.
+    final h = box == null ? 0.0 : (box as RenderBox).size.height;
     if ((h - _barHeight).abs() > 0.5) setState(() => _barHeight = h);
   }
 
   Widget _scaffold(BuildContext context) {
     final theme = Theme.of(context);
-    // Любое сообщение снизу — над панелью «Итого / Закрыть стол», а не на ней.
+    // Любое сообщение снизу — над панелью «Итого / Оплатить», а не на ней.
     return Theme(
       data: theme.copyWith(
           snackBarTheme: theme.snackBarTheme.copyWith(insetPadding: EdgeInsets.fromLTRB(15, 5, 15, 8 + _barHeight))),
-      child: Scaffold(
-      appBar: AppBar(title: Text(tableLabel(widget.table.name))),
+      child: AppBackdrop(child: Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Text(widget.table.isTakeaway ? tableLabel(widget.table.name) : hallTitle(widget.table.name),
+            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
+      ),
       // Подписка только на этот стол — изменения других столов экран не
       // перестраивают.
       body: StreamBuilder<TableModel?>(
@@ -1237,7 +1265,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                   if (!mounted) return;
                   // Заказ с собой закрыт — назад к залу: соседние заказы
                   // принадлежат другим гостям.
-                  if (t.isTakeaway) {
+                  if (t.isTakeaway || widget.start == TableStart.pay) {
                     Navigator.of(context).maybePop();
                     return;
                   }
@@ -1251,12 +1279,19 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                 return const Center(child: CircularProgressIndicator());
               }
 
+              if (!_started && (widget.start == TableStart.menu || widget.start == TableStart.pay)) {
+                _started = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  widget.start == TableStart.menu ? _openMenu(session) : _openPayment(session, takeaway: t.isTakeaway);
+                });
+              }
               return _activeSession(t, session);
             },
           );
         },
       ),
-      ),
+      )),
     );
   }
 
@@ -1273,15 +1308,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 88,
-                height: 88,
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Icon(Icons.table_restaurant, size: 40, color: AppColors.success),
+              SizedBox(
+                width: 208,
+                height: 130,
+                child: FittedBox(child: IgnorePointer(child: TableTile(table: t))),
               ),
               const SizedBox(height: 16),
               const Text('Стол свободен', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
@@ -1308,7 +1338,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   }
 
   /// Открытый чек: статус стола, действия плитками, заказ и закреплённая
-  /// снизу панель с итогом — итог и «Закрыть стол» видны всегда, даже
+  /// снизу панель с итогом — итог и «Оплатить» видны всегда, даже
   /// при длинном заказе.
   Widget _activeSession(TableModel t, SessionModel session) {
     final hookah = VenueService.instance.terms.isHookah;
@@ -1342,13 +1372,6 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           onTap: () => _refill(session, unlimited),
         ),
       if (!canRefill) split,
-      if (!unlimited && !t.isTakeaway)
-        _TableAction(
-          icon: Icons.more_time_rounded,
-          label: 'Время',
-          hint: '± 5 · 10 · 30 мин',
-          onTap: () => _extend(session),
-        ),
       if (TimeCafe.ready && !t.isTakeaway)
         _TableAction(
           icon: Icons.hourglass_bottom_rounded,
@@ -1393,27 +1416,21 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     ];
 
     return LayoutBuilder(builder: (context, box) {
+      // Моноблок и широкий планшет: слева заказ, справа стол и деньги.
+      final wide = kSaasMode && box.maxWidth >= 960;
       // На планшете содержимое не растягивается на всю ширину — так его
       // удобнее читать; на телефоне — стандартные поля 16.
-      final side = box.maxWidth > 792 ? (box.maxWidth - 760) / 2 : 16.0;
-      // Чаевые гостя из приложения видны прямо в счёте (SaaS), а не только
-      // на экране оплаты.
-      return SessionTipsWatch(
-          sessionId: session.id,
-          builder: (context, tips) => Column(
-                children: [
-                  Expanded(
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(side, 12, side, 24),
-                      children: [
-                        if (t.isTakeaway)
-                          DeliveryOrderCard(session: session, employee: widget.employee)
-                        else
-                          _SessionStatusCard(
-                              session: session,
-                              showRefills: canRefill,
-                              unlimited: unlimited,
-                              onGuests: () => _editGuests(session)),
+      final side = box.maxWidth > 792 && !wide ? (box.maxWidth - 760) / 2 : 16.0;
+      final head = <Widget>[
+        if (t.isTakeaway)
+          DeliveryOrderCard(session: session, employee: widget.employee)
+        else
+          _SessionStatusCard(
+              session: session,
+              showRefills: canRefill,
+              unlimited: unlimited,
+              onTime: () => _extend(session),
+              onGuests: () => _editGuests(session)),
                         // Кабинка (SaaS): цена часа есть, а время в счёте не идёт —
                         // стол сделали кабинкой, когда гости уже сидели.
                         if (kSaasMode &&
@@ -1426,7 +1443,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                             child: Material(
                               color: AppColors.surface,
                               shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                                borderRadius: BorderRadius.circular(18),
                                 side: BorderSide(color: AppColors.brass),
                               ),
                               child: Padding(
@@ -1435,7 +1452,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                   Icon(Icons.schedule, color: AppColors.brass),
                                   const SizedBox(width: 10),
                                   Expanded(
-                                    child: Text('Кабинка · ${_money(t.hourlyPrice)} в час — время пока не считается',
+                                    child: Text('Кабинка, ${_money(t.hourlyPrice)} в час: время пока не считается',
                                         style: const TextStyle(fontWeight: FontWeight.w600)),
                                   ),
                                   FilledButton(
@@ -1453,34 +1470,70 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                               ),
                             ),
                           ),
-                        const SizedBox(height: 12),
-                        _ActionGrid(actions: actions),
-                        SizedBox(height: kSaasMode && MediaQuery.sizeOf(context).height < 720 ? 14 : 24),
-                        _orderHeader(session),
-                        const SizedBox(height: 10),
-                        _heldStrip(session),
-                        _kitchenStrip(session),
-                        if (_serveMarks(session)) _serveStrip(session),
-                        if (session.orderItems.isEmpty) _emptyOrder(session) else _orderList(session),
-                        // Допродажи без ИИ: что чаще берут вместе (только SaaS).
-                        if (kSaasMode && session.orderItems.isNotEmpty) TableAiTipsBar(session: session),
-                        if (tips.isNotEmpty) TableTipsCard(tips: tips),
-                      ],
-                    ),
+        const SizedBox(height: 12),
+        _ActionGrid(actions: actions),
+      ];
+      final order = <Widget>[
+        _orderHeader(session),
+        const SizedBox(height: 10),
+        _heldStrip(session),
+        _kitchenStrip(session),
+        if (_serveMarks(session)) _serveStrip(session),
+        if (session.orderItems.isEmpty) _emptyOrder(session) else _orderList(session),
+        // Допродажи без ИИ: что чаще берут вместе (только SaaS).
+        if (kSaasMode && session.orderItems.isNotEmpty) TableAiTipsBar(session: session),
+      ];
+      Widget total(List<TipModel> tips) => _TotalBar(
+            key: wide ? null : _barKey,
+            session: session,
+            side: side,
+            wide: wide,
+            tips: tipsOnBill(tips),
+            onPay: () => _openPayment(session, takeaway: t.isTakeaway),
+            onPrecheck: session.orderItems.isEmpty ? null : () => _printPrecheck(session),
+          );
+      // Чаевые гостя из приложения видны прямо в счёте (SaaS), а не только
+      // на экране оплаты.
+      return SessionTipsWatch(
+          sessionId: session.id,
+          builder: (context, tips) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => _measureBar());
+            if (wide) {
+              return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(24, 6, 20, 24), children: order)),
+                SizedBox(
+                  width: math.min(440, box.maxWidth * 0.4),
+                  child: RaisedPanel(
+                    margin: const EdgeInsets.fromLTRB(0, 4, 14, 14),
+                    padding: EdgeInsets.zero,
+                    child: Column(children: [
+                      Expanded(
+                        child: ListView(
+                          padding: const EdgeInsets.all(18),
+                          children: [...head, if (tips.isNotEmpty) TableTipsCard(tips: tips)],
+                        ),
+                      ),
+                      total(tips),
+                    ]),
                   ),
-                  Builder(builder: (_) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) => _measureBar());
-                    return _TotalBar(
-                    key: _barKey,
-                    session: session,
-                    side: side,
-                    tips: tipsOnBill(tips),
-                    onPay: () => _openPayment(session, takeaway: t.isTakeaway),
-                    onPrecheck: session.orderItems.isEmpty ? null : () => _printPrecheck(session),
-                    );
-                  }),
-                ],
-              ));
+                ),
+              ]);
+            }
+            return Column(children: [
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(side, 12, side, 24),
+                  children: [
+                    ...head,
+                    SizedBox(height: kSaasMode && MediaQuery.sizeOf(context).height < 720 ? 14 : 24),
+                    ...order,
+                    if (tips.isNotEmpty) TableTipsCard(tips: tips),
+                  ],
+                ),
+              ),
+              total(tips),
+            ]);
+          });
     });
   }
 
@@ -1500,11 +1553,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final count = session.orderItems.fold<int>(0, (a, i) => a + i.qty);
     return Row(
       children: [
-        const Text('Заказ', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+        const Text('Заказ', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 20, letterSpacing: -0.4)),
         // При крупном шрифте на узком экране счётчик ужимается, а не кнопка.
         Expanded(
-          child: Text(count > 0 ? '  ·  $count ${pluralRu(count, 'позиция', 'позиции', 'позиций')}' : '',
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted)),
+          child: Text(count > 0 ? '   $count ${pluralRu(count, 'позиция', 'позиции', 'позиций')}' : '',
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppColors.textMuted, fontSize: 15)),
         ),
         const SizedBox(width: 8),
         FilledButton.icon(
@@ -1522,14 +1575,14 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   Widget _emptyOrder(SessionModel session) => Material(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           onTap: () => _openMenu(session),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(color: AppColors.border),
             ),
             child: Column(
@@ -1704,14 +1757,36 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final total = Text(_money(i.total),
         textAlign: TextAlign.right,
         style: TextStyle(
-            fontSize: 15, fontWeight: FontWeight.w600, color: given ? AppColors.textMuted : AppColors.textPrimary));
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: given ? AppColors.textMuted : AppColors.textPrimary,
+            fontFeatures: const [FontFeature.tabularFigures()]));
+    // Уже у гостя — пожелание повару писать поздно; написанное видно.
+    final links = i.menuItemId.isEmpty || svc || (given && i.note.isEmpty)
+        ? null
+        : Wrap(
+            spacing: kSaasMode ? 6 : 14,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _noteLink(session.id, i, short: stacked),
+              // Подать позже: не уходит на кухню до «Подать». Кальян не
+              // откладывают — у него кнопка только если уже отложен.
+              if (kSaasMode)
+                (i.hold || (i.effectiveKind != 'hookah' && i.sent == 0 && i.accepted == 0 && i.ready == 0)
+                    ? _courseLink(session.id, i, short: stacked)
+                    : const SizedBox.shrink())
+              else if (i.hold || i.unsent > 0)
+                _holdLink(session.id, i),
+            ],
+          );
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(i.name,
             maxLines: stacked ? 3 : 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.2)),
         if (i.mods.isNotEmpty)
           Text(i.mods.join(' · '),
               maxLines: 2,
@@ -1755,42 +1830,38 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               label: Text(i.toServe > 1 ? 'Подано ×${i.toServe}' : 'Подано'),
             ),
           ),
-        // Уже у гостя — пожелание повару писать поздно; написанное видно.
-        if (i.menuItemId.isNotEmpty && !svc && !(given && i.note.isEmpty))
-          Wrap(
-            spacing: kSaasMode ? 6 : 14,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _noteLink(session.id, i),
-              // Подать позже: не уходит на кухню до «Подать». Кальян не
-              // откладывают — у него кнопка только если уже отложен.
-              if (kSaasMode)
-                (i.hold || (i.effectiveKind != 'hookah' && i.sent == 0 && i.accepted == 0 && i.ready == 0)
-                    ? _courseLink(session.id, i)
-                    : const SizedBox.shrink())
-              else if (i.hold || i.unsent > 0)
-                _holdLink(session.id, i),
-            ],
-          ),
+        if (!stacked && links != null) links,
       ],
     );
+    // Телефон: сверху название и сумма, под ними — пожелание и количество.
+    if (stacked) {
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (mark != null) ...[mark, const SizedBox(width: 2)],
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: details),
+              const SizedBox(width: 10),
+              Padding(padding: const EdgeInsets.only(top: 1), child: total),
+            ]),
+            if (links != null || stepper != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(children: [
+                  Expanded(child: links ?? const SizedBox.shrink()),
+                  if (stepper != null) stepper,
+                ]),
+              ),
+          ]),
+        ),
+      ]);
+    }
     return Row(
       children: [
-        if (mark != null) ...[mark, SizedBox(width: stacked ? 2 : 6)],
+        if (mark != null) ...[mark, const SizedBox(width: 6)],
         Expanded(child: details),
-        if (stacked) ...[
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              total,
-              if (stepper != null) ...[const SizedBox(height: 8), stepper],
-            ],
-          ),
-        ] else ...[
-          if (stepper != null) stepper,
-          SizedBox(width: 76, child: total),
-        ],
+        if (stepper != null) stepper,
+        SizedBox(width: 82, child: total),
       ],
     );
   }
@@ -1810,7 +1881,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       final svc = ServiceCharge.isLine(i);
       // Почасовая услуга (SaaS): нажатие — «Остановить время».
       final hr = kSaasMode && i.hourly;
-      if (k > 0) rows.add(Divider(height: 1, color: AppColors.border));
+      if (k > 0) rows.add(const Divider(height: 1, indent: 14, endIndent: 14));
       rows.add(InkWell(
         onTap: svc ? () => _serviceLineTap(session) : (hr ? () => _hourlyTap(session, i) : null),
         child: AnimatedContainer(
@@ -1855,7 +1926,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
     // Гость отказался от процента за обслуживание — можно вернуть.
     if (kSaasMode && session.serviceOff && ServiceCharge.ready && session.orderType.isEmpty) {
-      if (rows.isNotEmpty) rows.add(Divider(height: 1, color: AppColors.border));
+      if (rows.isNotEmpty) rows.add(const Divider(height: 1, indent: 14, endIndent: 14));
       rows.add(Padding(
         padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
         child: Row(
@@ -1871,7 +1942,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       ));
     }
     if (session.discountPercent > 0) {
-      rows.add(Divider(height: 1, color: AppColors.border));
+      rows.add(const Divider(height: 1, indent: 14, endIndent: 14));
       rows.add(Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
@@ -1891,8 +1962,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       clipBehavior: marks ? Clip.antiAlias : Clip.none,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.border.withValues(alpha: AppColors.isLight ? 1 : 0.5)),
       ),
       child: Column(children: rows),
     );
@@ -1911,9 +1982,9 @@ class _SessionStatusCard extends StatelessWidget {
   final SessionModel session;
   final bool showRefills;
   final bool unlimited;
-  final VoidCallback onGuests;
+  final VoidCallback onGuests, onTime;
   const _SessionStatusCard(
-      {required this.session, required this.showRefills, required this.unlimited, required this.onGuests});
+      {required this.session, required this.showRefills, required this.unlimited, required this.onGuests, required this.onTime});
 
   /// Гостей за столом: указанное при открытии, а у старых чеков — из
   /// строки тайм-кафе. 0 — не знаем.
@@ -1934,63 +2005,70 @@ class _SessionStatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Невысокий экран терминала — карточка плотнее (SaaS).
-    final compact = kSaasMode && MediaQuery.sizeOf(context).height < 720;
-    return Container(
-      padding: EdgeInsets.all(compact ? 14 : 18),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.border),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           TickerBuilder(builder: (context, now) {
             final left = session.plannedEnd.difference(now);
             final sat = now.difference(session.startTime);
-            final String caption;
-            final String big;
-            final String sub;
-            final Color color;
-            if (unlimited) {
-              caption = 'За столом';
-              big = _sat(sat);
-              sub = 'с ${_hhmm(session.startTime)}';
-              color = AppColors.textPrimary;
-            } else if (left.isNegative) {
-              caption = 'Время вышло';
-              big = '+${TimerDisplay.formatRemaining(-left)}';
-              sub = 'закончилось в ${_hhmm(session.plannedEnd)} · за столом ${_sat(sat)}';
-              color = AppColors.danger;
-            } else {
-              caption = 'Осталось';
-              big = TimerDisplay.formatRemaining(left);
-              sub = 'до ${_hhmm(session.plannedEnd)} · за столом ${_sat(sat)}';
-              color = TimerDisplay.colorFor(left);
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(caption, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                const SizedBox(height: 2),
-                Text(big,
-                    style: TextStyle(
-                      fontSize: compact ? 30 : 36,
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    )),
-                Text(sub, style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                if (TimeCafe.ready) ...[
-                  const SizedBox(height: 6),
-                  Text(_timeCafeLine(sat),
-                      style: TextStyle(color: AppColors.brass, fontSize: 14, fontWeight: FontWeight.w600)),
-                ],
+            final total = session.plannedEnd.difference(session.startTime).inSeconds;
+            final art = HallArt.now;
+            final late = !unlimited && left.isNegative;
+            final tone = late
+                ? art.call
+                : !unlimited && left.inMinutes < AppConstants.warningThresholdMinutes
+                    ? art.ending
+                    : AppColors.textPrimary;
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(
+                      unlimited
+                          ? 'За столом ${_sat(sat)}'
+                          : late
+                              ? 'Время вышло ${hallTimeLabel(left).substring(1)} назад'
+                              : 'Осталось ${hallTimeLabel(left)}',
+                      style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.5, height: 1.15, color: tone),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      unlimited
+                          ? 'с ${_hhmm(session.startTime)}'
+                          : '${late ? 'закончилось' : 'до'} ${late ? 'в ' : ''}${_hhmm(session.plannedEnd)}, за столом ${_sat(sat)}',
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 14),
+                    ),
+                  ]),
+                ),
+                if (!unlimited)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46), padding: const EdgeInsets.symmetric(horizontal: 18)),
+                    onPressed: onTime,
+                    icon: const Icon(Icons.more_time_rounded, size: 19),
+                    label: const Text('Время'),
+                  ),
+              ]),
+              if (!unlimited && total > 0) ...[
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    minHeight: 7,
+                    value: late ? 1 : (left.inSeconds / total).clamp(0.0, 1.0),
+                    color: tone == AppColors.textPrimary ? art.ring : tone,
+                    backgroundColor: AppColors.secondary,
+                  ),
+                ),
               ],
-            );
+              if (TimeCafe.ready) ...[
+                const SizedBox(height: 8),
+                Text(_timeCafeLine(sat), style: TextStyle(color: AppColors.brass, fontSize: 14, fontWeight: FontWeight.w600)),
+              ],
+            ]);
           }),
-          SizedBox(height: compact ? 10 : 14),
+          const SizedBox(height: 14),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -2033,9 +2111,9 @@ class _InfoChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chip = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
+        color: AppColors.secondary.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
@@ -2095,97 +2173,68 @@ class _TableAction {
   const _TableAction({required this.icon, required this.label, this.hint, this.accent = false, required this.onTap});
 }
 
-/// Действия со столом — сеткой плиток: 3 в ряд на телефоне, больше на планшете.
+/// Действия со столом — одной панелью: значок и слово, без отдельных рамок.
+/// 4 в ряд на телефоне, на планшете — в одну строку.
 class _ActionGrid extends StatelessWidget {
   final List<_TableAction> actions;
   const _ActionGrid({required this.actions});
 
   @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-      const gap = 10.0;
-      final cols = box.maxWidth < 440 ? 3 : (box.maxWidth < 640 ? 4 : 6);
-      // Невысокий экран (смарт-терминал 5,5" вертикально, 8" в альбомной):
-      // плитки ниже и без подсказки — заказ стола виден сразу (SaaS).
-      final compact = kSaasMode && MediaQuery.sizeOf(context).height < 720;
-      final w = (box.maxWidth - gap * (cols - 1)) / cols;
-      // SaaS: неполный последний ряд растягиваем — без пустого угла; широкая
-      // плитка — в одну строку, поэтому и ниже остальных.
-      final rest = kSaasMode ? actions.length % cols : 0;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [
-          for (final (k, a) in actions.indexed)
-            if (k >= actions.length - rest)
-              _tile(a, (box.maxWidth - gap * (rest - 1)) / rest - .01, compact, flat: true)
-            else
-              _tile(a, w, compact),
-        ],
-      );
-    });
-  }
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final n = actions.length;
+        // Пять действий на телефоне — 3 и 2, а не 4 и одно сиротой.
+        final cols = box.maxWidth >= 640 ? math.min(n, 8) : (n <= 4 ? n : (n == 5 || n == 6 || n == 9 ? 3 : 4));
+        return Material(
+          color: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: AppColors.border.withValues(alpha: AppColors.isLight ? 1 : 0.5)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          // Невысокий экран терминала: кнопки одной строкой (листается вбок),
+          // чтобы заказ был виден сразу.
+          child: n > 4 && box.maxWidth < 640 && MediaQuery.sizeOf(context).height < 720
+              ? SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [for (final a in actions) SizedBox(width: box.maxWidth / 3.6, child: _tile(a))]),
+                )
+              : Column(children: [
+            for (var i = 0; i < n; i += cols)
+              Row(children: [for (final a in actions.skip(i).take(cols)) Expanded(child: _tile(a))]),
+          ]),
+        );
+      });
 
-  Widget _tile(_TableAction a, double w, bool compact, {bool flat = false}) {
-    // Заметная плитка залита цветом кнопки — и надпись на ней светлая в обеих
-    // темах (в светлой чёрный текст на тёмной плитке не читался).
-    final fg = a.accent ? AppColors.onAccent : AppColors.textPrimary;
-    final icon = Icon(a.icon, size: compact || flat ? 22 : 26, color: fg);
-    final align = flat ? TextAlign.start : TextAlign.center;
-    final label = Text(a.label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        textAlign: align,
-        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: fg));
-    final hint = a.hint == null || compact
-        ? null
-        : Text(a.hint!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: align,
-            style: TextStyle(fontSize: 11, color: a.accent ? AppColors.onAccent.withValues(alpha: 0.8) : AppColors.textMuted));
-    return SizedBox(
-      width: w,
-      child: Material(
-        color: a.accent ? AppColors.primary : AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+  Widget _tile(_TableAction a) => Tooltip(
+        message: a.hint == null ? a.label : '${a.label}: ${a.hint}',
+        waitDuration: const Duration(milliseconds: 600),
+        excludeFromSemantics: true,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
           onTap: a.onTap,
-          child: Container(
-            constraints: BoxConstraints(minHeight: compact ? 58 : (flat ? 60 : 88)),
-            padding: EdgeInsets.symmetric(horizontal: flat ? 14 : 8, vertical: compact ? 8 : (flat ? 10 : 12)),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: a.accent ? AppColors.primary : AppColors.border),
-            ),
-            child: flat
-                ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    icon,
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [label, if (hint != null) hint],
-                      ),
-                    ),
-                  ])
-                : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [icon, SizedBox(height: compact ? 4 : 6), label, if (hint != null) hint],
-                  ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(3, 13, 3, 12),
+            child: Column(children: [
+              Icon(a.icon, size: 24, color: a.accent ? AppColors.accent : AppColors.textPrimary),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(a.label,
+                    maxLines: 1,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: a.accent ? AppColors.accent : AppColors.textPrimary)),
+              ),
+            ]),
           ),
         ),
-      ),
-    );
-  }
+      );
 }
 
 /// Тихая кнопка под строкой заказа: «+ пожелание», «курс». С [color] —
 /// заполнено: видно сразу.
 class _LineChip extends StatelessWidget {
-  final IconData icon;
+  final IconData? icon;
   final String text;
   final Color? color;
   final VoidCallback onTap;
@@ -2203,18 +2252,17 @@ class _LineChip extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: color == null ? AppColors.background.withValues(alpha: AppColors.isLight ? .6 : .55) : AppColors.wash(color!, .14),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
           ),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 11, 4),
+            padding: EdgeInsets.fromLTRB(icon == null ? 11 : 8, 4, 11, 4),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon, size: 15, color: c),
-              const SizedBox(width: 4),
+              if (icon != null) ...[Icon(icon, size: 15, color: c), const SizedBox(width: 4)],
               Flexible(
                 child: Text(text,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, height: 1.25, color: c, fontWeight: color == null ? FontWeight.w500 : FontWeight.w600)),
+                    style: TextStyle(fontSize: 13, height: 1.25, color: c, fontWeight: color == null ? FontWeight.w500 : FontWeight.w600)),
               ),
             ]),
           ),
@@ -2234,8 +2282,8 @@ class _QtyStepper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget btn(IconData icon, VoidCallback onTap, String tip) => SizedBox(
-          width: 36,
-          height: 36,
+          width: 42,
+          height: 42,
           child: IconButton(
             tooltip: tip,
             padding: EdgeInsets.zero,
@@ -2247,15 +2295,14 @@ class _QtyStepper extends StatelessWidget {
     // «−» — только долгим нажатием: защита от случайного касания и от
     // незаметного удаления позиций. Короткое касание — подсказка.
     final minus = SizedBox(
-      width: 36,
-      height: 36,
+      width: 42,
+      height: 42,
       child: HoldToRemove(onRemove: onMinus, child: const Icon(Icons.remove, size: 18)),
     );
     return Container(
       margin: const EdgeInsets.only(left: 8),
       decoration: BoxDecoration(
-        color: kSaasMode ? null : AppColors.surfaceElevated,
-        border: kSaasMode ? Border.all(color: AppColors.border) : null,
+        color: AppColors.secondary.withValues(alpha: AppColors.isLight ? 0.62 : 0.8),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
@@ -2264,7 +2311,7 @@ class _QtyStepper extends StatelessWidget {
           minus,
           SizedBox(
             width: 24,
-            child: Text('$qty', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+            child: Text('$qty', textAlign: TextAlign.center, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
           ),
           btn(Icons.add, onPlus, 'Больше'),
         ],
@@ -2273,7 +2320,7 @@ class _QtyStepper extends StatelessWidget {
   }
 }
 
-/// Итог и «Закрыть стол» — закреплены внизу экрана.
+/// Итог и «Оплатить» — закреплены внизу экрана.
 class _TotalBar extends StatelessWidget {
   final SessionModel session;
   final double side;
@@ -2282,20 +2329,22 @@ class _TotalBar extends StatelessWidget {
 
   /// Чаевые гостя «к счёту» — подпись под итогом.
   final double tips;
-  const _TotalBar({super.key, required this.session, required this.side, required this.onPay, this.onPrecheck, this.tips = 0});
+
+  /// Внутри правой панели моноблока, а не полосой на весь низ.
+  final bool wide;
+  const _TotalBar(
+      {super.key, required this.session, required this.side, required this.onPay, this.onPrecheck, this.tips = 0, this.wide = false});
 
   @override
   Widget build(BuildContext context) {
     final discounted = session.discountPercent > 0;
     return Container(
-      decoration: BoxDecoration(
-        color: AppColors.isLight ? AppColors.surface : AppColors.surfaceElevated,
-        border: Border(top: BorderSide(color: AppColors.border)),
-        boxShadow: AppColors.isLight
-            ? const [BoxShadow(color: Color(0x14282420), blurRadius: 14, offset: Offset(0, -3))]
-            : null,
-      ),
-      padding: EdgeInsets.fromLTRB(side, 12, side, 12 + MediaQuery.of(context).padding.bottom),
+      decoration: wide
+          ? BoxDecoration(border: Border(top: BorderSide(color: AppColors.border)))
+          : RaisedPanel.decoration(28).copyWith(borderRadius: const BorderRadius.vertical(top: Radius.circular(28))),
+      padding: wide
+          ? const EdgeInsets.fromLTRB(22, 16, 18, 18)
+          : EdgeInsets.fromLTRB(math.max(20, side), 14, math.max(14, side - 4), 14 + MediaQuery.of(context).padding.bottom),
       child: Row(
         children: [
           Expanded(
@@ -2315,7 +2364,8 @@ class _TotalBar extends StatelessWidget {
                     textBaseline: TextBaseline.alphabetic,
                     children: [
                       Text(_money(session.totalWithDiscount),
-                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                          style: const TextStyle(
+                              fontSize: 27, fontWeight: FontWeight.w700, letterSpacing: -0.8, height: 1.15, fontFeatures: [FontFeature.tabularFigures()])),
                       if (discounted) ...[
                         const SizedBox(width: 8),
                         Text(_money(session.orderTotal),
@@ -2340,13 +2390,13 @@ class _TotalBar extends StatelessWidget {
           if (onPrecheck != null) ...[
             SizedBox(
               height: 56,
-              width: 56,
+              width: 66,
               child: Tooltip(
                 message: 'Предчек — счёт гостю',
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     padding: EdgeInsets.zero,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
                   ),
                   onPressed: onPrecheck,
                   // Крупный шрифт (×1,3) на кассовых терминалах: подпись
@@ -2358,8 +2408,9 @@ class _TotalBar extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.receipt_long_outlined, size: 20),
-                          Text('Предчек', style: TextStyle(fontSize: 10.5)),
+                          Icon(Icons.receipt_long_outlined, size: 21),
+                          SizedBox(height: 1),
+                          Text('Предчек', style: TextStyle(fontSize: 11.5, letterSpacing: 0)),
                         ],
                       ),
                     ),
@@ -2371,16 +2422,12 @@ class _TotalBar extends StatelessWidget {
           ],
           SizedBox(
             height: 56,
-            child: FilledButton.icon(
+            child: FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: AppColors.success,
-                foregroundColor: AppColors.isLight ? AppColors.onAccent : Colors.black,
-                padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 360 ? 14 : 22),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 360 ? 20 : 30),
               ),
               onPressed: onPay,
-              icon: const Icon(Icons.payments_outlined),
-              label: const Text('Закрыть стол', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              child: const Text('Оплатить', style: TextStyle(fontSize: 17)),
             ),
           ),
         ],
@@ -2468,7 +2515,7 @@ class _MoveTableScreen extends StatelessWidget {
               final full = t.isFull;
               return Material(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(14),
                 child: ListTile(
                   enabled: !full,
                   leading: Icon(
@@ -2534,14 +2581,14 @@ class _TimeAdjustSheet extends StatelessWidget {
                         ? FilledButton.tonal(
                             style: FilledButton.styleFrom(
                                 padding: EdgeInsets.zero,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
                             onPressed: () => Navigator.pop(context, m),
                             child: _label('+$m'),
                           )
                         : OutlinedButton(
                             style: OutlinedButton.styleFrom(
                                 padding: EdgeInsets.zero,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
                             onPressed: plannedEnd.subtract(Duration(minutes: m)).isAfter(startTime)
                                 ? () => Navigator.pop(context, -m)
                                 : null,

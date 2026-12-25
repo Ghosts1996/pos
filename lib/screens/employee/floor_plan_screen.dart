@@ -8,13 +8,13 @@ import '../../models/employee.dart';
 import '../../models/reservation_model.dart';
 import '../../models/session_model.dart';
 import '../../models/table_model.dart';
+import '../../models/menu_models.dart';
 import '../../services/ai/ai_agents.dart';
 import '../../services/firestore_service.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/reservation_service.dart';
 import '../../services/venue_service.dart';
 import '../../theme/app_colors.dart';
-import '../../utils/adaptive.dart';
 import '../../utils/hall_layout.dart';
 import '../../widgets/incoming_call_banner.dart';
 import '../../widgets/ai_assistant_sheet.dart';
@@ -28,6 +28,8 @@ import '../../widgets/shift_age_banner.dart';
 import '../../widgets/hall_drawing_builder.dart';
 import '../../widgets/hall_plan_view.dart';
 import '../../widgets/offline_banner.dart';
+import '../../widgets/app_backdrop.dart';
+import '../../widgets/hall_panel.dart';
 import '../../widgets/table_checks_sheet.dart';
 import '../../widgets/table_tile.dart';
 import '../../widgets/takeaway_sheet.dart';
@@ -37,10 +39,11 @@ import '../../widgets/data_wait.dart';
 /// Какие столы показывать.
 enum _HallFilter { all, free, busy, ending, reserved }
 
-/// Зал для сотрудника: сводка по столам, фильтры, зоны и два вида —
-/// «Схема» (как расставил администратор, открывается по умолчанию) и
-/// «Список». На схеме список столов спрятан: на телефоне он выезжает
-/// шторкой снизу, на широком экране — панелью справа.
+/// Зал для сотрудника: схема (как расставил администратор) или список.
+///
+/// На схеме нажали стол — под ней (на планшете справа) его карточка: гости,
+/// сумма, что заказали, «Меню» и «Оплатить». Нажали ещё раз — весь счёт.
+/// Стол не выбран — «Сейчас в зале»: занято, гости, деньги и что скоро.
 ///
 /// Сверху — полоса обращений гостей (вызовы и заказы из приложения гостя).
 class FloorPlanScreen extends StatefulWidget {
@@ -53,13 +56,16 @@ class FloorPlanScreen extends StatefulWidget {
 
 class _FloorPlanScreenState extends State<FloorPlanScreen> {
   static const _viewKey = 'hall_view_mode_v1';
-  bool _listOpen = false;
-  double _sheetDrag = 0; // насколько шторку утянули вниз пальцем
+  String? _picked; // стол, чья карточка открыта
   final _fs = FirestoreService();
 
   // Стримы создаются один раз: StreamBuilder сравнивает стримы по ссылке, и
   // стрим, созданный прямо в build, переподписывался бы на каждый кадр.
   late final Stream<List<TableModel>> _tables = _fs.tablesStream();
+  // Все открытые счета одной подпиской: суммы, гости и таймеры столов.
+  late final Stream<List<SessionModel>> _checks = _fs.openChecksStream();
+  StreamSubscription<List<MenuItem>>? _menuSub;
+  Map<String, String> _photos = const {};
   late final Stream<List<WaiterCall>> _calls = GuestLinkService().openCallsStream();
   // Окно броней считается от момента подписки, а зал открыт всю смену —
   // подписку сдвигаем раз в полчаса (см. таймер в initState), иначе к
@@ -77,6 +83,14 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   void initState() {
     super.initState();
     _loadViewMode();
+    // Фото блюд — для карточки стола.
+    _menuSub = _fs.menuItemsStream().listen((items) {
+      if (!mounted) return;
+      setState(() => _photos = {
+            for (final i in items)
+              if (i.imageUrl.isNotEmpty) i.id: i.imageUrl
+          });
+    }, onError: (_) {});
     // Сводка («скоро освободятся», брони) зависит от времени — пересчёт раз
     // в полминуты; секундные таймеры на плитках идут сами.
     _minute = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -94,6 +108,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   @override
   void dispose() {
     _minute?.cancel();
+    _menuSub?.cancel();
     super.dispose();
   }
 
@@ -105,11 +120,6 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
     } catch (_) {}
   }
 
-  void _setListOpen(bool open) => setState(() {
-        _listOpen = open;
-        _sheetDrag = 0;
-      });
-
   Future<void> _setPlanMode(bool plan) async {
     setState(() => _planMode = plan);
     try {
@@ -120,20 +130,21 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
 
   /// Один чек — сразу открываем его. Несколько — спрашиваем, какой: раньше
   /// всегда открывался первый, и до нужного гостя приходилось листать.
-  Future<void> _openTable(TableModel t) async {
+  Future<void> _openTable(TableModel t, {TableStart? start}) async {
     String? sessionId = t.activeSessionIds.length == 1 ? t.activeSessionIds.first : null;
     if (t.activeSessionIds.length > 1) {
       final choice = await TableChecksSheet.show(context, table: t);
       if (choice == null || !mounted) return;
       sessionId = choice == TableChecksSheet.newCheck ? null : choice;
     }
+    if (!mounted) return;
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => TableDetailScreen(table: t, employee: widget.employee, sessionId: sessionId),
+      builder: (_) => TableDetailScreen(table: t, employee: widget.employee, sessionId: sessionId, start: start),
     ));
   }
 
-  bool _matches(TableState s) {
-    switch (_filter) {
+  bool _matches(TableState s, _HallFilter filter) {
+    switch (filter) {
       case _HallFilter.all:
         return true;
       case _HallFilter.free:
@@ -153,17 +164,22 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   Widget build(BuildContext context) => PopScope(canPop: false, child: _page(context));
 
   Widget _page(BuildContext context) {
-    return Scaffold(
+    final plan = _planMode ?? true;
+    return AppBackdrop(
+        child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        titleSpacing: 0,
+        backgroundColor: Colors.transparent,
+        toolbarHeight: 62,
+        titleSpacing: 6,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Зал'),
+            const Text('Зал', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.5, height: 1.15)),
             Text(widget.employee.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.5, color: AppColors.textMuted, fontWeight: FontWeight.w400)),
+                style: TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w500, letterSpacing: 0)),
           ],
         ),
         actions: [
@@ -174,18 +190,16 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
             builder: (context, venue, _) =>
                 venue.deliveryEnabled ? TakeawayButton(employee: widget.employee) : const SizedBox.shrink(),
           ),
-          LayoutBuilder(builder: (context, _) {
-            final plan = _planMode ?? true;
-            return IconButton(
-              tooltip: plan ? 'Показать списком' : 'Показать схемой',
-              icon: Icon(plan ? Icons.grid_view_rounded : Icons.map_outlined),
-              onPressed: () => _setPlanMode(!plan),
-            );
-          }),
-          IconButton(
-            tooltip: 'Ассистент зала',
-            icon: const Icon(Icons.auto_awesome),
-            onPressed: () => openAiOrUpsell(context, () => AiAssistantSheet.show(
+          RoundAction(
+            key: const Key('hall-view'),
+            tip: plan ? 'Показать списком' : 'Показать схемой',
+            icon: plan ? Icons.view_agenda_outlined : Icons.map_outlined,
+            onTap: () => _setPlanMode(!plan),
+          ),
+          RoundAction(
+            tip: 'Ассистент зала',
+            icon: Icons.auto_awesome,
+            onTap: () => openAiOrUpsell(context, () => AiAssistantSheet.show(
               context,
               agent: AiAgents.hall,
               // Данные зала кладём в промпт заранее: иначе ассистент
@@ -200,6 +214,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
               ],
             )),
           ),
+          const SizedBox(width: 8),
         ],
       ),
       drawer: EmployeeDrawer(employee: widget.employee),
@@ -240,10 +255,14 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
                   stream: _calls,
                   builder: (context, callsSnap) => StreamBuilder<List<ReservationModel>>(
                     stream: _reservations,
-                    builder: (context, resSnap) => _hall(
-                      tables,
-                      callTables: {for (final c in callsSnap.data ?? const <WaiterCall>[]) c.tableId},
-                      reservations: nextReservationsByTable(resSnap.data ?? const [], now: _now),
+                    builder: (context, resSnap) => StreamBuilder<List<SessionModel>>(
+                      stream: _checks,
+                      builder: (context, checksSnap) => _hall(
+                        tables,
+                        callTables: {for (final c in callsSnap.data ?? const <WaiterCall>[]) c.tableId},
+                        reservations: nextReservationsByTable(resSnap.data ?? const [], now: _now),
+                        checks: {for (final s in checksSnap.data ?? const <SessionModel>[]) s.id: s},
+                      ),
                     ),
                   ),
                 );
@@ -252,10 +271,13 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
           ),
         ],
       ),
-    );
+    ));
   }
 
-  Widget _hall(List<TableModel> all, {required Set<String> callTables, required Map<String, ReservationModel> reservations}) {
+  Widget _hall(List<TableModel> all,
+      {required Set<String> callTables,
+      required Map<String, ReservationModel> reservations,
+      required Map<String, SessionModel> checks}) {
     final plan = _planMode ?? true;
     final zones = hallZones(all);
     final hasNoZone = zones.isNotEmpty && all.any((t) => t.zone.isEmpty);
@@ -264,427 +286,303 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
     var zone = _zone != null && zoneKeys.contains(_zone) ? _zone : null;
     // На схеме у каждой зоны своя раскладка — «все сразу» наложились бы.
     if (plan && zone == null && zoneKeys.isNotEmpty) zone = zoneKeys.first;
-    final inZone = zone == null ? all : all.where((t) => t.zone == zone).toList();
 
-    TableState stateOf(TableModel t) => tableStateOf(t, now: _now, reservation: reservations[t.id]);
-    final states = {for (final t in inZone) t.id: stateOf(t)};
-    int count(bool Function(TableState) f) => states.values.where(f).length;
+    HallTableInfo infoOf(TableModel t) {
+      final s = t.activeSessionIds.isEmpty ? null : checks[t.activeSessionIds.first];
+      return HallTableInfo(
+        table: t,
+        session: s,
+        state: tableStateOf(t, now: DateTime.now(), plannedEnd: s?.plannedEnd, reservation: reservations[t.id]),
+        reservation: reservations[t.id],
+        call: callTables.contains(t.id),
+      );
+    }
+
+    final infos = [for (final t in all) infoOf(t)];
+    final inZone = zone == null ? infos : infos.where((i) => i.table.zone == zone).toList();
+    int count(_HallFilter f) => inZone.where((i) => _matches(i.state, f)).length;
+    final ending = count(_HallFilter.ending), booked = count(_HallFilter.reserved);
 
     final chips = <Widget>[
-      _filterChip(_HallFilter.all, 'Все', inZone.length, AppColors.textMuted),
-      _filterChip(_HallFilter.free, 'Свободны', count((s) => s == TableState.free || s == TableState.reserved),
-          TableStateColors.free),
-      _filterChip(_HallFilter.busy, 'Заняты', count((s) => s.isBusy), TableStateColors.occupied),
-      if (count((s) => s == TableState.ending || s == TableState.overdue) > 0 || _filter == _HallFilter.ending)
-        _filterChip(_HallFilter.ending, 'Скоро освободятся',
-            count((s) => s == TableState.ending || s == TableState.overdue), TableStateColors.ending),
-      if (count((s) => s == TableState.reserved) > 0 || _filter == _HallFilter.reserved)
-        _filterChip(_HallFilter.reserved, 'Бронь', count((s) => s == TableState.reserved), TableStateColors.reserved),
+      _filterChip(_HallFilter.all, 'Все', inZone.length),
+      _filterChip(_HallFilter.free, 'Свободны', count(_HallFilter.free)),
+      _filterChip(_HallFilter.busy, 'Заняты', count(_HallFilter.busy)),
+      if (ending > 0 || _filter == _HallFilter.ending) _filterChip(_HallFilter.ending, 'Скоро освободятся', ending),
+      if (booked > 0 || _filter == _HallFilter.reserved) _filterChip(_HallFilter.reserved, 'Бронь', booked),
     ];
-
-    final free = count((s) => s == TableState.free || s == TableState.reserved);
+    final wide = MediaQuery.sizeOf(context).width >= 900;
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const OfflineBanner(),
-        if (zoneKeys.isNotEmpty)
-          SizedBox(
-            height: 48,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              children: [
-                if (!plan) _zoneChip(null, 'Все зоны', zone),
-                for (final z in zoneKeys) _zoneChip(z, z.isEmpty ? kNoZoneLabel : z, zone),
-              ],
-            ),
-          ),
-        // Моноблок, большой планшет (SaaS): фильтры, «Свободно …» и список
-        // столов — одной строкой, вся остальная высота — схеме зала.
-        if (plan && _listButtonInRow(context))
-          SizedBox(
-            height: 56,
-            child: Row(children: [
-              Expanded(
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                  children: chips,
-                ),
-              ),
-              Text(
-                free == 0 ? 'Свободных столов нет' : 'Свободно $free из ${inZone.length}',
-                style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
-              ),
-              const SizedBox(width: 12),
-              _listButton(inZone.length, open: _listOpen),
-              const SizedBox(width: 12),
-            ]),
-          )
-        else ...[
         SizedBox(
-          height: 52,
+          height: 54,
           child: ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            children: chips,
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+            children: [
+              // Моноблок и планшет: зоны — в той же строке, схеме больше места.
+              if (wide && zoneKeys.length > 1) ...[
+                ..._zoneTabs(zoneKeys, zone, plan),
+                Container(width: 1, margin: const EdgeInsets.fromLTRB(4, 9, 14, 9), color: AppColors.border),
+              ],
+              ...chips,
+            ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              free == 0 ? 'Свободных столов нет' : 'Свободно $free из ${inZone.length}',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+        if (!wide && zoneKeys.length > 1)
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              children: _zoneTabs(zoneKeys, zone, plan),
             ),
           ),
+        Expanded(
+          child: plan
+              ? _planBody(inZone, infos, zone ?? '', wide)
+              : _list(inZone, showZone: zone == null && zones.length > 1),
         ),
-        ],
-        // «Схема»: карта на весь экран, список тех же столов — по кнопке
-        // (шторка снизу на телефоне, панель справа на широком экране):
-        // видно расстановку, и до стола дотянуться одним касанием.
-        if (plan)
-          Expanded(child: _planWithList(inZone, zone ?? '', states, callTables, reservations))
-        else
-          Expanded(child: _grid(inZone, states, callTables, reservations, showZone: zone == null && zones.isNotEmpty)),
       ],
     );
   }
 
-  /// Плитка стола на схеме.
-  Widget _tile(TableModel t, Map<String, TableState> states, Set<String> calls,
-          Map<String, ReservationModel> reservations) =>
-      _SessionBuilder(
-        table: t,
-        builder: (s) => TableTile(
-          table: t,
-          plannedEnd: s?.plannedEnd,
-          startTime: s?.startTime,
-          guestTag: s?.guestTag,
-          billTotal: s?.totalWithDiscount,
-          checkCount: t.activeSessionIds.length,
-          reservation: reservations[t.id],
-          hasCall: calls.contains(t.id),
-          dimmed: !_matches(states[t.id]!),
-          onTap: () => _openTable(t),
-        ),
-      );
+  List<Widget> _zoneTabs(List<String> keys, String? zone, bool plan) => [
+        if (!plan) _zoneTab(null, 'Все зоны', zone),
+        for (final z in keys) _zoneTab(z, z.isEmpty ? kNoZoneLabel : z, zone),
+      ];
 
-  /// Карточка стола в списке (как в виде «Список»).
-  Widget _card(TableModel t, Set<String> calls, Map<String, ReservationModel> reservations) => _SessionBuilder(
-        key: ValueKey(t.id),
-        table: t,
-        builder: (s) => TableCard(
-          table: t,
-          plannedEnd: s?.plannedEnd,
-          startTime: s?.startTime,
-          guestTag: s?.guestTag,
-          billTotal: s?.totalWithDiscount,
-          checkCount: t.activeSessionIds.length,
-          reservation: reservations[t.id],
-          hasCall: calls.contains(t.id),
-          onTap: () => _openTable(t),
-        ),
-      );
-
-  /// Сетка карточек столов: высота карточки растёт вместе с системным
-  /// шрифтом (три строки текста), иначе при «крупном шрифте» низ обрезался.
-  SliverGridDelegate _cardGridOf(BuildContext context) => SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 240,
-        mainAxisExtent: context.scaledExtent(116, textPart: 56),
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-      );
-
-  /// Кнопка списка — в строке фильтров (SaaS, планшет и моноблок), а не
-  /// поверх схемы.
-  static bool _listButtonInRow(BuildContext context) => kSaasMode && MediaQuery.sizeOf(context).width >= 720;
-
-  /// Карта и список столов к ней. Ширина от 1000 — панель справа, иначе —
-  /// шторка снизу поверх карты. Обе живые: столы обновляются, пока открыты.
-  Widget _planWithList(List<TableModel> tables, String zone, Map<String, TableState> states, Set<String> calls,
-      Map<String, ReservationModel> reservations) {
-    final map = _plan(tables, zone, states, calls, reservations);
-    Widget list() => _grid(tables, states, calls, reservations, showZone: false);
-    return LayoutBuilder(builder: (context, box) {
-      final bottomInset = MediaQuery.paddingOf(context).bottom;
-      if (box.maxWidth >= 1000) {
-        const panel = 380.0;
-        return Row(
-          children: [
-            Expanded(
-              child: Stack(children: [
-                Positioned.fill(child: map),
-                // SaaS: кнопка — в строке фильтров, поверх схемы она закрывала столы.
-                if (!_listButtonInRow(context)) Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 18 + bottomInset,
-                  child: Center(child: _listButton(tables.length, open: _listOpen)),
-                ),
-              ]),
-            ),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 280),
-              curve: Curves.easeOutCubic,
-              width: _listOpen ? panel : 0,
-              child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.centerLeft,
-                  minWidth: panel,
-                  maxWidth: panel,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(0, 4, 8, 8),
-                    child: _listPanel(tables.length, list(), radius: BorderRadius.circular(22)),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      }
-      final sheet = (box.maxHeight * 0.62).clamp(260.0, box.maxHeight - 40).toDouble();
-      final shown = _listOpen ? (sheet - _sheetDrag).clamp(0.0, sheet).toDouble() : 0.0;
-      return Stack(
-        children: [
-          Positioned.fill(child: map),
-          // Затемнение под шторкой: касание по карте закрывает список.
-          IgnorePointer(
-            ignoring: !_listOpen,
-            child: GestureDetector(
-              onTap: () => _setListOpen(false),
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 240),
-                opacity: _listOpen ? (shown / sheet) : 0,
-                child: Container(color: Colors.black.withValues(alpha: 0.28)),
-              ),
-            ),
-          ),
-          AnimatedPositioned(
-            duration: _sheetDrag == 0 ? const Duration(milliseconds: 300) : Duration.zero,
-            curve: Curves.easeOutCubic,
-            left: 0,
-            right: 0,
-            height: sheet,
-            bottom: shown - sheet,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onVerticalDragUpdate: (d) => setState(() => _sheetDrag = (_sheetDrag + d.delta.dy).clamp(0.0, sheet)),
-              onVerticalDragEnd: (d) {
-                final close = _sheetDrag > sheet * 0.25 || (d.primaryVelocity ?? 0) > 700;
-                _setListOpen(!close);
-              },
-              child: _listPanel(tables.length, list(),
-                  radius: const BorderRadius.vertical(top: Radius.circular(24)), handle: true, bottomInset: bottomInset),
-            ),
-          ),
-          if (!_listButtonInRow(context)) Positioned(
-            left: 0,
-            right: 0,
-            bottom: 16 + bottomInset,
-            child: IgnorePointer(
-              ignoring: _listOpen,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 200),
-                opacity: _listOpen ? 0 : 1,
-                child: Center(child: _listButton(tables.length, open: false)),
-              ),
-            ),
-          ),
-        ],
-      );
-    });
+  /// Схема и карточка выбранного стола: на телефоне — под схемой, от 900 —
+  /// справа. Карточка всегда одной высоты, схема из-за неё не прыгает.
+  Widget _planBody(List<HallTableInfo> tables, List<HallTableInfo> all, String zone, bool wide) {
+    final picked = all.where((i) => i.table.id == _picked).firstOrNull;
+    final panel = HallPanel(
+      info: picked,
+      all: all,
+      now: DateTime.now(),
+      photos: _photos,
+      wide: wide,
+      onOpen: () => _openTable(picked!.table),
+      onMenu: () => _openTable(picked!.table, start: TableStart.menu),
+      onPay: () => _openTable(picked!.table, start: TableStart.pay),
+      onStart: () => _openTable(picked!.table, start: TableStart.open),
+      onPick: (t) => setState(() {
+        _picked = t.id;
+        if (_zone != null || t.zone != zone) _zone = t.zone;
+      }),
+    );
+    final map = _plan(tables, zone);
+    if (wide) {
+      return Row(children: [
+        Expanded(child: map),
+        SizedBox(width: (MediaQuery.sizeOf(context).width * 0.32).clamp(340.0, 460.0), child: panel),
+      ]);
+    }
+    return Column(children: [
+      Expanded(child: map),
+      SafeArea(top: false, child: panel),
+    ]);
   }
 
-  /// Кнопка поверх карты: открыть или спрятать список столов.
-  ///
-  /// В светлой теме — графитовая «пилюля» с белым текстом: белая кнопка на
-  /// белой схеме терялась.
-  Widget _listButton(int count, {required bool open}) {
-    final light = AppColors.isLight;
-    return Material(
-        color: light ? AppColors.primary : AppColors.surfaceElevated,
-        elevation: 6,
-        shadowColor: light ? const Color(0x80282420) : Colors.black.withValues(alpha: 0.35),
-        shape: StadiumBorder(side: BorderSide(color: light ? AppColors.primary : AppColors.border)),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: () => _setListOpen(!open),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 11, 20, 11),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(open ? Icons.close_rounded : Icons.view_list_rounded,
-                    size: 20, color: light ? AppColors.onAccent : AppColors.primary),
-                const SizedBox(width: 8),
-                Text(
-                  open ? 'Скрыть список' : 'Показать список · $count',
-                  style: TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600, color: light ? AppColors.onAccent : AppColors.textPrimary),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+  void _tap(HallTableInfo i) {
+    // Второе нажатие на тот же стол — сразу весь счёт.
+    if (_picked == i.table.id) {
+      _openTable(i.table, start: i.state.isBusy ? null : TableStart.open);
+      return;
+    }
+    setState(() => _picked = i.table.id);
   }
 
-  /// Шторка или панель со списком столов: заголовок и сетка карточек.
-  Widget _listPanel(int count, Widget list, {required BorderRadius radius, bool handle = false, double bottomInset = 0}) =>
-      Material(
-        color: AppColors.surfaceElevated,
-        elevation: handle ? 12 : 0,
-        shadowColor: Colors.black.withValues(alpha: 0.4),
-        shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: AppColors.border)),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            if (handle)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(color: AppColors.border, borderRadius: BorderRadius.circular(2)),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 8, 6, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('Столы · $count',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-                  ),
-                  IconButton(
-                    tooltip: 'Скрыть список',
-                    icon: Icon(Icons.close_rounded, color: AppColors.textMuted),
-                    onPressed: () => _setListOpen(false),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Padding(padding: EdgeInsets.only(bottom: bottomInset), child: list),
-            ),
-          ],
-        ),
-      );
-
-  /// Схема в рамке: скруглённая «площадка» зала.
-  Widget _mapFrame(Widget map) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppColors.isLight ? AppColors.palette.hallFloor : AppColors.surface.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: ClipRRect(borderRadius: BorderRadius.circular(21), child: map),
-      );
-
-  /// Вид «Схема»: часть зала со столами, её можно двигать и приближать;
-  /// под ней — список тех же столов.
-  Widget _plan(List<TableModel> tables, String zone, Map<String, TableState> states, Set<String> calls,
-      Map<String, ReservationModel> reservations) {
-    // Стены и подписи зоны — как нарисовал администратор в редакторе зала.
-    final map = HallDrawingBuilder(
+  /// Вид «Схема»: стены и подписи — как нарисовал администратор в редакторе
+  /// зала; схему можно двигать, приближать и закрепить.
+  Widget _plan(List<HallTableInfo> infos, String zone) {
+    final byId = {for (final i in infos) i.table.id: i};
+    return HallDrawingBuilder(
       zone: zone,
-      builder: (context, walls, labels) => HallPlanView(
-        tables: tables,
-        walls: walls,
-        labels: labels,
-        fitToTables: true,
-        showHint: false,
-        // Зона — «сцена» схемы: другая зона подгоняется заново, а обновление
-        // столов той же зоны не сбрасывает то, как схему подвинули (SaaS).
-        frameKey: kSaasMode ? 'zone:$zone' : null,
-        lockId: kSaasMode ? '${AppScope.tenantId ?? ''}/$zone' : null,
-        tileBuilder: (t) => _tile(t, states, calls, reservations),
+      builder: (context, walls, labels) => GestureDetector(
+        // Нажали мимо столов — карточка закрывается.
+        onTap: _picked == null ? null : () => setState(() => _picked = null),
+        child: HallPlanView(
+          tables: [for (final i in infos) i.table],
+          walls: walls,
+          labels: labels,
+          fitToTables: true,
+          showHint: false,
+          // Зона — «сцена» схемы: другая зона подгоняется заново, а обновление
+          // столов той же зоны не сбрасывает то, как схему подвинули (SaaS).
+          frameKey: kSaasMode ? 'zone:$zone' : null,
+          lockId: kSaasMode ? '${AppScope.tenantId ?? ''}/$zone' : null,
+          tileBuilder: (t) {
+            final i = byId[t.id]!;
+            final s = i.session;
+            return TableTile(
+              table: t,
+              plannedEnd: s?.plannedEnd,
+              startTime: s?.startTime,
+              guestTag: s?.guestTag,
+              billTotal: s?.totalWithDiscount,
+              checkCount: i.checks,
+              reservation: i.reservation,
+              hasCall: i.call,
+              guests: s?.guests ?? 0,
+              toServe: i.toServe,
+              precheck: s?.precheckAt != null,
+              selected: _picked == t.id,
+              dimmed: !_matches(i.state, _filter),
+              onTap: () => _tap(i),
+            );
+          },
+        ),
       ),
     );
-    return Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 8), child: _mapFrame(map));
   }
 
-  Widget _grid(List<TableModel> tables, Map<String, TableState> states, Set<String> calls,
-      Map<String, ReservationModel> reservations,
-      {required bool showZone}) {
-    final shown = tables.where((t) => _matches(states[t.id]!)).toList()
-      ..sort((a, b) {
-        // Сначала столы, где гость зовёт, дальше — по номеру.
-        final c = (calls.contains(b.id) ? 1 : 0) - (calls.contains(a.id) ? 1 : 0);
-        return c != 0 ? c : compareTables(a, b);
-      });
+  /// Вид «Список»: сверху — где нужен человек прямо сейчас, дальше занятые,
+  /// бронь и свободные маленькими плитками.
+  Widget _list(List<HallTableInfo> tables, {required bool showZone}) {
+    final shown = tables.where((i) => _matches(i.state, _filter)).toList()..sort((a, b) => compareTables(a.table, b.table));
     if (shown.isEmpty) {
       return _message(Icons.filter_alt_off_outlined, 'Таких столов сейчас нет', 'Выберите другой фильтр сверху.');
     }
-    Widget card(TableModel t) => _card(t, calls, reservations);
-    final grid = _cardGridOf(context);
-    // «Все зоны» — столы по зонам с заголовками, а не подписью на каждой
-    // карточке (на телефоне она всё равно обрезалась).
-    final sections = <String, List<TableModel>>{};
-    if (showZone) {
-      final order = hallZones(tables);
-      for (final z in [...order, '']) {
-        final list = shown.where((t) => t.zone == z).toList();
-        if (list.isNotEmpty) sections[z] = list;
-      }
-    } else {
-      sections[''] = shown;
-    }
-    return CustomScrollView(
-      slivers: [
-        for (final e in sections.entries) ...[
-          if (showZone)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              sliver: SliverToBoxAdapter(
-                child: Text(
-                  '${e.key.isEmpty ? kNoZoneLabel : e.key} · ${e.value.length}',
-                  style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.textMuted, letterSpacing: 0.2),
+    final now = DateTime.now();
+    final urgent = shown.where((i) => i.urgent).toList()
+      ..sort((a, b) {
+        final c = (b.call ? 1 : 0) - (a.call ? 1 : 0);
+        return c != 0 ? c : (a.rest(now)?.inSeconds ?? 1 << 30).compareTo(b.rest(now)?.inSeconds ?? 1 << 30);
+      });
+    final busy = shown.where((i) => i.state.isBusy && !i.urgent).toList();
+    final booked = shown.where((i) => i.state == TableState.reserved && !i.urgent).toList();
+    final free = shown.where((i) => i.state == TableState.free && !i.urgent).toList();
+    return LayoutBuilder(builder: (context, box) {
+      final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+      List<Widget> rows(String title, List<HallTableInfo> list) => list.isEmpty
+          ? const []
+          : [
+              _section(title, list.length),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 460, mainAxisExtent: 114 + 46 * (scale - 1), crossAxisSpacing: 12, mainAxisSpacing: 10),
+                  delegate: SliverChildBuilderDelegate(
+                    (_, n) => HallTableRow(
+                        key: ValueKey(list[n].table.id),
+                        info: list[n],
+                        now: now,
+                        showZone: showZone,
+                        photos: _photos,
+                        onTap: () => _openTable(list[n].table)),
+                    childCount: list.length,
+                  ),
                 ),
               ),
-            ),
+            ];
+      return CustomScrollView(slivers: [
+        ...rows('Нужно подойти', urgent),
+        ...rows('Заняты', busy),
+        ...rows('Бронь', booked),
+        if (free.isNotEmpty) ...[
+          _section('Свободны', free.length),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(12, showZone ? 0 : 6, 12, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             sliver: SliverGrid(
-              gridDelegate: grid,
-              delegate: SliverChildBuilderDelegate((context, i) => card(e.value[i]), childCount: e.value.length),
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: box.maxWidth < 380 ? 122 : 136,
+                  mainAxisExtent: 118 + 36 * (scale - 1),
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8),
+              delegate: SliverChildBuilderDelegate(
+                (_, n) => HallFreeTile(table: free[n].table, showZone: showZone, onTap: () => _openTable(free[n].table)),
+                childCount: free.length,
+              ),
             ),
           ),
         ],
-        const SliverToBoxAdapter(child: SizedBox(height: 16)),
-      ],
+        SliverToBoxAdapter(child: SizedBox(height: 20 + MediaQuery.paddingOf(context).bottom)),
+      ]);
+    });
+  }
+
+  Widget _section(String title, int n) => SliverPadding(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 9),
+        sliver: SliverToBoxAdapter(
+          child: Text.rich(
+            TextSpan(text: title, children: [
+              TextSpan(text: '  $n', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w500)),
+            ]),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.2, color: AppColors.textPrimary),
+          ),
+        ),
+      );
+
+  Widget _filterChip(_HallFilter f, String label, int n) {
+    final on = _filter == f;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        button: true,
+        selected: on,
+        child: Material(
+          color: on ? AppColors.palette.chipSelected : AppColors.secondary.withValues(alpha: 0.72),
+          shape: const StadiumBorder(),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: () => setState(() => _filter = on ? _HallFilter.all : f),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 15),
+              child: Center(
+                child: Text.rich(
+                  TextSpan(text: label, children: [
+                    TextSpan(
+                        text: '  $n',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w500,
+                            color: (on ? AppColors.palette.onChipSelected : AppColors.textPrimary).withValues(alpha: 0.74))),
+                  ]),
+                  style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: on ? AppColors.palette.onChipSelected : AppColors.textPrimary),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
-  Widget _filterChip(_HallFilter f, String label, int n, Color color) => Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: ChoiceChip(
-          showCheckmark: false,
-          avatar: f == _HallFilter.all
-              ? null
-              // На графитовом выбранном чипе точка светлее — иначе не видна.
-              : Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                      color: AppColors.isLight && _filter == f ? Color.lerp(color, Colors.white, 0.5) : color,
-                      shape: BoxShape.circle)),
-          label: Text('$label  $n'),
-          selected: _filter == f,
-          onSelected: (_) => setState(() => _filter = _filter == f ? _HallFilter.all : f),
-        ),
-      );
-
-  Widget _zoneChip(String? z, String label, String? selected) => Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: ChoiceChip(
-          label: Text(label),
-          selected: selected == z,
-          onSelected: (_) => setState(() => _zone = z),
-        ),
-      );
+  /// Зона зала — вкладкой с чертой: фильтры рядом — «пилюли», и их не спутать.
+  Widget _zoneTab(String? z, String label, String? selected) {
+    final on = selected == z;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => setState(() {
+        _zone = z;
+        _picked = null;
+      }),
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        margin: const EdgeInsets.only(right: 16),
+        alignment: Alignment.center,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(label,
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                  color: on ? AppColors.textPrimary : AppColors.textMuted)),
+          const SizedBox(height: 4),
+          Container(
+              width: 22,
+              height: 3,
+              decoration: BoxDecoration(color: on ? AppColors.accent : Colors.transparent, borderRadius: BorderRadius.circular(2))),
+        ]),
+      ),
+    );
+  }
 
   Widget _message(IconData icon, String title, String text) => Center(
         child: Padding(
@@ -698,55 +596,4 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
           ]),
         ),
       );
-}
-
-/// Подписывается на первый открытый чек стола — для таймера, подписи и
-/// суммы на плитке.
-///
-/// Стрим чека кэшируется и пересоздаётся ТОЛЬКО при смене id чека:
-/// StreamBuilder сравнивает стримы по ссылке, и стрим, созданный прямо в
-/// build, на каждое изменение любого стола отписывался и подписывался
-/// заново — лишний трафик к Firestore и мигание таймеров.
-class _SessionBuilder extends StatefulWidget {
-  final TableModel table;
-  final Widget Function(SessionModel? session) builder;
-  const _SessionBuilder({super.key, required this.table, required this.builder});
-
-  @override
-  State<_SessionBuilder> createState() => _SessionBuilderState();
-}
-
-class _SessionBuilderState extends State<_SessionBuilder> {
-  static final _fs = FirestoreService();
-  String? _sessionId;
-  Stream<SessionModel?>? _stream;
-
-  @override
-  void initState() {
-    super.initState();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(covariant _SessionBuilder oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _sync();
-  }
-
-  void _sync() {
-    final id = widget.table.activeSessionIds.isEmpty ? null : widget.table.activeSessionIds.first;
-    if (id == _sessionId) return;
-    _sessionId = id;
-    _stream = id == null ? null : _fs.sessionStream(id);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final stream = _stream;
-    if (stream == null) return widget.builder(null);
-    return StreamBuilder<SessionModel?>(
-      stream: stream,
-      builder: (context, snap) => widget.builder(snap.data),
-    );
-  }
 }

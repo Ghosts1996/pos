@@ -584,7 +584,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       decoration: BoxDecoration(
         color: a.enabled ? AppColors.selection : AppColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: a.enabled ? AppColors.accent : AppColors.border, width: a.enabled ? 1.5 : 1),
       ),
       child: Column(
@@ -1334,7 +1334,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           color: AppColors.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(20),
             side: BorderSide(color: AppColors.accent.withValues(alpha: 0.5)),
           ),
           child: ListTile(
@@ -1369,7 +1369,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           color: AppColors.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             side: BorderSide(color: AppColors.border),
           ),
           child: Padding(
@@ -1407,7 +1407,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           color: AppColors.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             side: BorderSide(color: AppColors.border),
           ),
           child: Padding(
@@ -1448,7 +1448,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           color: AppColors.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(20),
             side: BorderSide(color: AppColors.border),
           ),
           child: ListTile(
@@ -1475,7 +1475,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           color: AppColors.surface,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(20),
             side: BorderSide(color: AppColors.border),
           ),
           child: ListTile(
@@ -2334,7 +2334,7 @@ class _SectionIcon extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         width: 40,
         height: 40,
-        decoration: BoxDecoration(color: AppColors.selection, borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: AppColors.selection, borderRadius: BorderRadius.circular(16)),
         child: Icon(icon, color: AppColors.brass, size: 22),
       );
 }
@@ -2373,7 +2373,7 @@ class _SectionState extends State<_Section> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: _open ? AppColors.accent.withValues(alpha: 0.5) : AppColors.border),
       ),
       // SaaS: прозрачный Material под переключателями — их нажатие видно
@@ -2505,7 +2505,7 @@ class _Choice<T> extends StatelessWidget {
       inMutuallyExclusiveGroup: true,
       checked: on,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         onTap: () => onChanged(o.value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
@@ -2543,7 +2543,7 @@ class _Choice<T> extends StatelessWidget {
       inMutuallyExclusiveGroup: true,
       checked: on,
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(14),
         onTap: () => onChanged(o.value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
@@ -2589,7 +2589,7 @@ class _CodeBox extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: AppColors.background,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: AppColors.border),
         ),
         child: SelectableText(text,
@@ -2610,7 +2610,7 @@ class _Result extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppColors.background,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
             color: bad
                 ? AppColors.danger

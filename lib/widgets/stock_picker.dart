@@ -428,7 +428,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
             padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
             decoration: BoxDecoration(
               color: AppColors.wash(AppColors.success, .14),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Row(children: [
               Icon(Icons.check_circle_rounded, size: 20, color: AppColors.success),

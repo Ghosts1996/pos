@@ -157,7 +157,7 @@ class _CashScreenState extends State<CashScreen> {
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(color: AppColors.border),
         ),
         child: Column(

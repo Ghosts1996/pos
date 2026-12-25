@@ -87,7 +87,7 @@ class _EgaisMarksCheckScreenState extends State<EgaisMarksCheckScreen> {
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(18),
                     border: Border.all(color: _have(p) == _need(p) ? AppColors.success : AppColors.border),
                   ),
                   child: Row(children: [

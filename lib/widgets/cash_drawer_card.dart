@@ -66,7 +66,7 @@ class CashDrawerCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: expected < 0 ? AppColors.danger : AppColors.border),
       ),
       child: Column(
@@ -146,7 +146,7 @@ class CashDrawerCard extends StatelessWidget {
   Widget _opButton(BuildContext context, CashOpType type, IconData icon, double expected) => OutlinedButton(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         ),
         onPressed: () => _addOp(context, type, expected),
         child: Column(mainAxisSize: MainAxisSize.min, children: [

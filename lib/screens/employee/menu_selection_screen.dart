@@ -5,7 +5,6 @@ import '../../utils/menu_tree.dart';
 import '../../services/staff_perms.dart';
 import 'package:flutter/services.dart';
 import '../../models/fiscal_receipt.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../theme/app_colors.dart';
 import '../../models/session_model.dart';
 import '../../models/menu_models.dart';
@@ -22,10 +21,15 @@ import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/happy_price.dart';
 import '../../utils/adaptive.dart';
+import '../../utils/table_label.dart';
 import '../../utils/voice_order.dart';
 import '../../build_info.dart';
-import '../../widgets/hold_to_remove.dart';
 import '../../widgets/happy_price_text.dart';
+import '../../widgets/app_backdrop.dart';
+import '../../widgets/dish_photo.dart';
+import '../../widgets/hall_table_art.dart';
+import '../../widgets/list_search_field.dart';
+import '../../widgets/menu_card.dart';
 import '../../widgets/weigh_dialog.dart';
 import '../../widgets/ai_voice_input.dart';
 import '../../widgets/voice_order_sheet.dart';
@@ -34,13 +38,13 @@ import '../../widgets/scan_resolver.dart' show ScanProblem;
 import '../../widgets/void_item_dialog.dart';
 import '../../widgets/data_wait.dart';
 
-/// Выбор позиций меню для добавления в открытый счёт.
+/// Меню для добавления в открытый счёт — на одном экране.
 ///
-/// Верхний уровень — сетка плиток категорий с фото (как на плитках
-/// "Бургеры" / "Барная карта" / "Вторые блюда" в Restik POS). Тап по
-/// плитке открывает список блюд этой категории с фото и степпером
-/// количества. Понизу — постоянная чёрная плашка "Перейти к чеку (N)" с
-/// живым счётчиком позиций в текущем счёте, как на скриншоте.
+/// Разделы — строкой сверху (на моноблоке колонкой слева, подразделы под
+/// своим разделом), рядом кнопка «Все разделы»: в большом меню нужный раздел
+/// находится сразу, а не прокруткой. Внутри раздела подразделы идут
+/// заголовками («Светлое», «Тёмное»), вкладками можно оставить один.
+/// Внизу — счёт: сколько блюд и на какую сумму.
 class MenuSelectionScreen extends StatefulWidget {
   final SessionModel session;
 
@@ -312,19 +316,87 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     }
   }
 
-  void _openCategory(MenuCategory category, List<MenuItem> items, {List<MenuCategory> subs = const []}) {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => _CategoryItemsScreen(
-        session: widget.session,
-        employeeId: widget.employeeId,
-        employeeName: widget.employeeName,
-        category: category,
-        items: items,
-        subs: subs,
-        onAdd: _add,
-      ),
-    ));
+  // ---------- Что показано ----------
+
+  /// Раздел, открытый в этом счёте в прошлый раз: вернулись добавить ещё —
+  /// меню на том же месте.
+  static final _lastSection = <String, String>{};
+  String get _section => _lastSection[widget.session.id] ?? '';
+
+  /// Выбранный подраздел; пусто — все, заголовками.
+  String _sub = '';
+  final _scroll = ScrollController();
+  final _chips = <String, GlobalKey>{};
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _search.dispose();
+    super.dispose();
   }
+
+  void _pick(String id, {String sub = ''}) {
+    setState(() {
+      _lastSection[widget.session.id] = id;
+      _sub = sub;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _chips[id]?.currentContext;
+      if (c != null && c.mounted) {
+        Scrollable.ensureVisible(c, alignment: 0.5, duration: const Duration(milliseconds: 220));
+      }
+    });
+  }
+
+  /// Убрать штуку из последней добавленной строки этой позиции (у позиции с
+  /// добавками строк может быть несколько). То, что уже готовят, отсюда не
+  /// убрать — только из счёта, с причиной (журнал отмен).
+  Future<void> _removeOne(MenuItem item, SessionModel? now) async {
+    final session = now ?? widget.session;
+    final line = session.orderItems.lastWhere((o) => o.menuItemId == item.id,
+        orElse: () => OrderItem(menuItemId: item.id, name: '', price: 0, qty: 0));
+    if (line.qty == 0) return;
+    if (voidNeedsApproval(line)) {
+      _showSnack('Позицию уже готовят — отменить можно в счёте, с причиной');
+      return;
+    }
+    if (!await StaffPerms.ensure(context, employeeId: widget.employeeId, key: StaffPerms.remove, employeeName: widget.employeeName)) return;
+    if (!mounted) return;
+    // SaaS: причина удаления — одним нажатием, в журнал кассы.
+    var reason = '';
+    if (kSaasMode) {
+      final r = await askRemoveReason(context, line);
+      if (r == null || !mounted) return;
+      reason = r;
+    }
+    try {
+      await _fs.changeOrderItemQty(session.id, line.lineId, -1, employeeId: widget.employeeId);
+      unawaited(printKitchenCancel(session, line, 1, reason: reason, waiter: widget.employeeName).then((problem) {
+        if (problem != null && mounted) showPrinterIssue(context, problem);
+      }));
+      // Любое удаление — в журнал кассы: владелец видит, что и кто убрал.
+      unawaited(AuditLogService.instance.orderItemRemoved(
+        employeeName: widget.employeeName,
+        sessionId: session.id,
+        tableName: session.tableName,
+        itemName: line.displayName,
+        qty: 1,
+        sum: line.price,
+        afterPrecheck: kSaasMode && session.precheckAt != null,
+        tableId: session.tableId,
+        reason: reason,
+        employeeId: widget.employeeId,
+        draft: line.draft >= 1,
+      ));
+      AuditLogService.instance
+          .noteRemoval(session, line, 1, employeeName: widget.employeeName, employeeId: widget.employeeId);
+    } catch (e) {
+      _showSnack(humanError(e));
+    }
+  }
+
+  // ---------- Экран ----------
 
   @override
   Widget build(BuildContext context) {
@@ -333,581 +405,543 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
       // без отдельной кнопки — просто сканируешь, пока курсор ввода нигде
       // не открыт в текстовом поле.
       onCode: _onScan,
-      child: Scaffold(
-      appBar: AppBar(
-        title: const Text('Меню'),
-        actions: [
-          // На Windows нет камеры для превью сканера (mobile_scanner её не
-          // поддерживает) — кнопка вела бы только к ошибке. HID-сканер
-          // (USB/Bluetooth "пистолет", эмулирующий клавиатуру) продолжает
-          // работать одинаково на всех платформах без этой кнопки — она
-          // только для сканирования именно КАМЕРОЙ устройства.
-          if (kSaasMode && !isWindowsApp)
-            AiVoiceInput(
-              onDevice: true,
-              tooltip: 'Заказ голосом: «два латте и пицца маргарита»',
-              color: Theme.of(context).colorScheme.onSurface,
-              onResult: _onVoice,
-              onError: _onVoiceError,
+      child: StreamBuilder<SessionModel?>(
+        stream: _sessionUpdates,
+        builder: (context, sessSnap) => AppBackdrop(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(
+              backgroundColor: Colors.transparent,
+              titleSpacing: 6,
+              title: _searchField(),
+              actions: [
+                if (kSaasMode && !isWindowsApp)
+                  Container(
+                    width: 42,
+                    height: 42,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(color: AppColors.secondary, shape: BoxShape.circle),
+                    child: AiVoiceInput(
+                      onDevice: true,
+                      tooltip: 'Заказ голосом: «два латте и пицца маргарита»',
+                      color: Theme.of(context).colorScheme.onSurface,
+                      onResult: _onVoice,
+                      onError: _onVoiceError,
+                    ),
+                  ),
+                // На Windows нет камеры для сканера (mobile_scanner её не
+                // поддерживает); USB/Bluetooth-«пистолет» работает везде.
+                if (!isWindowsApp)
+                  RoundAction(tip: 'Сканировать камерой', icon: Icons.qr_code_scanner_rounded, onTap: _scanWithCamera),
+                const SizedBox(width: 8),
+              ],
             ),
-          if (!isWindowsApp)
-            IconButton(
-              tooltip: 'Сканировать камерой',
-              icon: const Icon(Icons.qr_code_scanner),
-              onPressed: _scanWithCamera,
-            ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(56),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: TextField(
-              decoration: const InputDecoration(
-                hintText: 'Поиск по меню…',
-                prefixIcon: Icon(Icons.search),
-                filled: true,
-                isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(10))),
-              ),
-              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
-            ),
+            body: _body(sessSnap.data),
           ),
         ),
       ),
-      body: Column(children: [
+    );
+  }
+
+  final _search = TextEditingController();
+
+  Widget _searchField() => SizedBox(
+        height: 46,
+        child: TextField(
+          controller: _search,
+          textInputAction: TextInputAction.search,
+          textAlignVertical: TextAlignVertical.center,
+          style: const TextStyle(fontSize: 16),
+          decoration: InputDecoration(
+            hintText: 'Поиск по меню',
+            prefixIcon: Icon(Icons.search_rounded, color: AppColors.textMuted),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Очистить',
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    onPressed: () {
+                      _search.clear();
+                      setState(() => _query = '');
+                      FocusScope.of(context).unfocus();
+                    }),
+            isDense: true,
+            contentPadding: EdgeInsets.zero,
+            filled: true,
+            fillColor: AppColors.secondary.withValues(alpha: 0.75),
+            border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(23)), borderSide: BorderSide.none),
+            enabledBorder: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(23)), borderSide: BorderSide.none),
+          ),
+          onChanged: (v) => setState(() => _query = v.trim()),
+        ),
+      );
+
+  Widget _body(SessionModel? session) => Column(children: [
         const HappyBanner(),
-        Expanded(child: StreamBuilder<List<MenuCategory>>(
-        stream: _categories,
-        builder: (context, catSnap) {
-          if (!catSnap.hasData) return DataWait(catSnap.error);
-          final categories = catSnap.data!;
-          return StreamBuilder<List<MenuItem>>(
-            stream: _items,
-            builder: (context, itemSnap) {
-              if (!itemSnap.hasData) return DataWait(itemSnap.error);
-              final allAvailable = itemSnap.data!.where((i) => i.available).toList();
-              _menuNow = allAvailable;
-
-              if (categories.isEmpty) {
-                return const Center(child: Text('Меню пока пустое'));
-              }
-
-              // Пока идёт поиск — плоский список найденных блюд из всех
-              // категорий вместо сетки плиток, как в большинстве POS-систем.
-              if (_query.isNotEmpty) {
-                final found = allAvailable
-                    .where((i) => i.name.toLowerCase().contains(_query))
-                    .toList();
-                return _SearchResultsList(items: found, onAdd: _add);
-              }
-
-              final tree = MenuTree(categories);
-              final tops = tree.tops;
-              return GridView.builder(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-                // Ширина плитки, а не число колонок: на телефоне так же 3
-                // колонки, а на планшете кассы — 7–8, а не три плитки во
-                // весь экран.
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 160,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
-                  childAspectRatio: 0.82,
-                ),
-                itemCount: tops.length,
-                itemBuilder: (context, index) {
-                  final cat = tops[index];
-                  // Раздел с подкатегориями: на плитке — все позиции,
-                  // внутри — строка подкатегорий.
-                  final family = tree.familyIds(cat.id);
-                  final catItems = allAvailable.where((i) => family.contains(i.categoryId)).toList();
-                  final subs = [
-                    for (final c in tree.childrenOf(cat.id))
-                      if (catItems.any((i) => i.categoryId == c.id)) c,
-                  ];
-                  return _CategoryTile(
-                    category: cat,
-                    itemCount: catItems.length,
-                    onTap: catItems.isEmpty ? null : () => _openCategory(cat, catItems, subs: subs),
-                  );
+        Expanded(
+          child: StreamBuilder<List<MenuCategory>>(
+            stream: _categories,
+            builder: (context, catSnap) {
+              if (!catSnap.hasData) return DataWait(catSnap.error);
+              final categories = catSnap.data!;
+              return StreamBuilder<List<MenuItem>>(
+                stream: _items,
+                builder: (context, itemSnap) {
+                  if (!itemSnap.hasData) return DataWait(itemSnap.error);
+                  final items = itemSnap.data!.where((i) => i.available).toList();
+                  _menuNow = items;
+                  if (categories.isEmpty) return const Center(child: Text('Меню пока пустое'));
+                  return LayoutBuilder(builder: (context, box) => _menu(box, categories, items, session));
                 },
               );
             },
-          );
-        },
-      )),
-      ]),
-      bottomNavigationBar: _CheckoutBar(updates: _sessionUpdates),
+          ),
+        ),
+      ]);
+
+  Widget _menu(BoxConstraints box, List<MenuCategory> categories, List<MenuItem> items, SessionModel? session) {
+    final tree = MenuTree(categories);
+    final byCat = <String, List<MenuItem>>{};
+    for (final i in items) {
+      (byCat[i.categoryId] ??= []).add(i);
+    }
+    int countOf(String id) => tree.familyIds(id).fold(0, (a, c) => a + (byCat[c]?.length ?? 0));
+    final tops = tree.tops.where((c) => countOf(c.id) > 0).toList();
+    if (tops.isEmpty) return const Center(child: Text('В меню пока нет блюд'));
+    // Открываем там, где были; первый раз — раздел, который подают сейчас.
+    final top = tops.where((c) => c.id == _section).firstOrNull ??
+        tops.where((c) => HappyPrices.serveOf(c.id)?.matches(HappyPrices.clock()) ?? true).firstOrNull ??
+        tops.first;
+    // Раздел выбран один раз: сменилось время подачи — экран сам не прыгает.
+    _lastSection[widget.session.id] ??= top.id;
+    final subs = tree.childrenOf(top.id).where((c) => (byCat[c.id] ?? const []).isNotEmpty).toList();
+    if (_sub.isNotEmpty && !subs.any((c) => c.id == _sub)) _sub = '';
+
+    final qty = <String, int>{};
+    for (final o in session?.orderItems ?? const <OrderItem>[]) {
+      qty[o.menuItemId] = (qty[o.menuItemId] ?? 0) + o.qty;
+    }
+
+    final groups = <(String, List<MenuItem>)>[];
+    if (_query.isNotEmpty) {
+      final names = {for (final c in categories) c.id: tree.fullName(c)};
+      groups.add(('', items.where((i) => searchMatches(_query, [i.name, names[i.categoryId] ?? ''])).toList()));
+    } else {
+      final own = byCat[top.id] ?? const <MenuItem>[];
+      if (own.isNotEmpty && _sub.isEmpty) groups.add((subs.isEmpty ? '' : top.name, own));
+      for (final c in subs) {
+        if (_sub.isEmpty || _sub == c.id) groups.add((_sub.isEmpty ? c.name : '', byCat[c.id]!));
+      }
+    }
+
+    final rail = box.maxWidth >= 860;
+    final peek = box.maxWidth >= 1180;
+    final grid = _grid(groups, qty, session, tree, categories);
+    final hours = HappyPrices.serveOf(top.id);
+    final late = _query.isEmpty && hours != null && !hours.matches(HappyPrices.clock());
+    final content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (!rail && _query.isEmpty) _sectionBar(tops, top, countOf),
+      if (subs.isNotEmpty && _query.isEmpty) _subTabs(subs),
+      if (late)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+          child: Text('Раздел подают ${hours.label}. Сейчас добавить можно с подтверждением.',
+              style: TextStyle(fontSize: 13.5, color: AppColors.warning, fontWeight: FontWeight.w600)),
+        ),
+      Expanded(
+        child: Stack(children: [
+          Positioned.fill(child: grid),
+          if (!peek) Positioned(left: 12, right: 12, bottom: 0, child: _checkBar(session)),
+        ]),
       ),
-    );
+    ]);
+    if (!rail) return content;
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(width: 236, child: _rail(tops, top, tree, byCat, countOf)),
+      Expanded(child: content),
+      if (peek) SizedBox(width: 340, child: _billPeek(session)),
+    ]);
   }
-}
 
-/// Живая чёрная плашка "Перейти к чеку (N)" внизу — N считается по сумме
-/// количеств всех позиций текущего счёта. Тап возвращает на экран стола,
-/// где виден весь счёт целиком (аналог перехода к чеку в Restik POS).
-class _CheckoutBar extends StatelessWidget {
-  final Stream<SessionModel?> updates;
-
-  /// Сколько экранов закрыть, чтобы оказаться на экране стола: из меню — 1,
-  /// из категории — 2 (иначе кнопку приходилось нажимать дважды).
-  final int depth;
-  const _CheckoutBar({required this.updates, this.depth = 1});
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<SessionModel?>(
-      stream: updates,
-      builder: (context, snap) {
-        final count = snap.data?.orderItems.fold<int>(0, (sum, i) => sum + i.qty) ?? 0;
-        return SafeArea(
-          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: SizedBox(
-            height: 52,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.onAccent,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  Widget _grid(List<(String, List<MenuItem>)> groups, Map<String, int> qty, SessionModel? session, MenuTree tree,
+      List<MenuCategory> categories) {
+    if (groups.every((g) => g.$2.isEmpty)) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.search_off_rounded, size: 40, color: AppColors.textMuted),
+          const SizedBox(height: 10),
+          Text(_query.isEmpty ? 'В разделе пока пусто' : 'Ничего не нашлось: «$_query»',
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+        ]),
+      );
+    }
+    final byId = {for (final c in categories) c.id: c};
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+    return CustomScrollView(
+      key: const Key('menu-grid'),
+      controller: _scroll,
+      slivers: [
+        for (final (title, list) in groups) ...[
+          if (title.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+              sliver: SliverToBoxAdapter(
+                child: Text.rich(
+                  TextSpan(text: title, children: [
+                    TextSpan(text: '  ${list.length}', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w500, fontSize: 15)),
+                  ]),
+                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.4),
+                ),
               ),
-              onPressed: () {
-                final nav = Navigator.of(context);
-                for (var i = 0; i < depth && nav.canPop(); i++) {
-                  nav.pop();
-                }
-              },
-              child: Text(
-                count > 0 ? 'Перейти к чеку ($count)' : 'Перейти к чеку',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+          // Ни у одного блюда нет фото — карточки ниже: на экране их больше.
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(14, title.isEmpty ? 6 : 0, 14, 4),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 216,
+                mainAxisExtent: (list.any((i) => i.imageUrl.isNotEmpty) ? 172 : 106) + 56 * (scale - 1),
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, n) {
+                  final item = list[n];
+                  final cat = byId[item.categoryId];
+                  return MenuDishCard(
+                    key: ValueKey('dish-${item.id}'),
+                    item: item,
+                    qty: qty[item.id] ?? 0,
+                    section: _query.isEmpty || cat == null ? '' : tree.fullName(cat).replaceAll(' · ', ', '),
+                    dim: !HappyPrices.served(item),
+                    onAdd: () => _add(item),
+                    onRemoveOne: () => _removeOne(item, session),
+                  );
+                },
+                childCount: list.length,
               ),
             ),
           ),
-        );
-      },
+        ],
+        SliverToBoxAdapter(child: SizedBox(height: 100 + MediaQuery.paddingOf(context).bottom)),
+      ],
     );
   }
-}
 
-/// Плитка категории: фото сверху, название снизу на белой подложке —
-/// повторяет визуальный стиль плиток "Бургеры" / "Десерты" в Restik POS.
-class _CategoryTile extends StatelessWidget {
-  final MenuCategory category;
-  final int itemCount;
-  final VoidCallback? onTap;
-
-  const _CategoryTile({required this.category, required this.itemCount, this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final hours = kSaasMode ? category.serve : null;
-    return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      elevation: 0,
-      child: InkWell(
-        onTap: onTap,
-        child: Opacity(
-          opacity: onTap == null ? 0.4 : (hours?.matches(HappyPrices.clock()) ?? true) ? 1 : 0.55,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _MenuImage(url: category.imageUrl, icon: Icons.restaurant_menu)),
+  /// Разделы строкой; первая кнопка — все разделы сразу.
+  Widget _sectionBar(List<MenuCategory> tops, MenuCategory top, int Function(String) countOf) => SizedBox(
+        height: 56,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(14, 5, 14, 5),
+          children: [
+            if (tops.length > 4)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                child: Text(
-                  category.name,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                    color: AppColors.textPrimary,
-                  ),
+                padding: const EdgeInsets.only(right: 8),
+                child: IconButton(
+                  key: const Key('menu-all-sections'),
+                  tooltip: 'Все разделы',
+                  style: IconButton.styleFrom(backgroundColor: AppColors.secondary, fixedSize: const Size(46, 46)),
+                  icon: const Icon(Icons.grid_view_rounded, size: 20),
+                  onPressed: () => _allSections(tops, top, countOf),
                 ),
               ),
-              if (hours != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(hours.window, style: TextStyle(fontSize: 12, color: AppColors.accent, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-            ],
+            for (final c in tops)
+              Padding(
+                key: _chips[c.id] ??= GlobalKey(),
+                padding: const EdgeInsets.only(right: 8),
+                child: _pill(c.name, on: c.id == top.id, onTap: () => _pick(c.id), time: _closedNow(c.id)),
+              ),
+          ],
+        ),
+      );
+
+  /// Раздел сейчас не подают — его часы, иначе пусто.
+  String _closedNow(String id) {
+    final h = HappyPrices.serveOf(id);
+    return h == null || h.matches(HappyPrices.clock()) ? '' : h.window;
+  }
+
+  Widget _pill(String text, {required bool on, required VoidCallback onTap, String time = ''}) => Semantics(
+        button: true,
+        selected: on,
+        child: Material(
+          color: on ? AppColors.palette.chipSelected : AppColors.secondary.withValues(alpha: 0.72),
+          shape: const StadiumBorder(),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 56),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Text.rich(
+                  TextSpan(text: text, children: [
+                    if (time.isNotEmpty)
+                      TextSpan(
+                          text: '  $time',
+                          style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: on ? AppColors.palette.onChipSelected.withValues(alpha: 0.75) : AppColors.textMuted)),
+                  ]),
+                  style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                      color: on ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
+            ),
           ),
         ),
-      ),
-    );
-  }
-}
+      );
 
-/// Экран блюд одной категории: сетка карточек с фото, ценой и степпером
-/// количества (+/-), который живьём отражает то, что уже добавлено в счёт.
-class _CategoryItemsScreen extends StatefulWidget {
-  final SessionModel session;
-  final MenuCategory category;
-
-  /// Позиции раздела и всех его подкатегорий.
-  final List<MenuItem> items;
-
-  /// Подкатегории раздела (с позициями): строка фильтров над сеткой.
-  final List<MenuCategory> subs;
-  final ValueChanged<MenuItem> onAdd;
-  final String employeeId;
-  final String employeeName;
-
-  const _CategoryItemsScreen({
-    required this.session,
-    required this.employeeId,
-    this.employeeName = '',
-    required this.category,
-    required this.items,
-    this.subs = const [],
-    required this.onAdd,
-  });
-
-  @override
-  State<_CategoryItemsScreen> createState() => _CategoryItemsScreenState();
-}
-
-class _CategoryItemsScreenState extends State<_CategoryItemsScreen> {
-  /// Выбранная подкатегория; пусто — «Все».
-  String _sub = '';
-
-  SessionModel get session => widget.session;
-  MenuCategory get category => widget.category;
-  ValueChanged<MenuItem> get onAdd => widget.onAdd;
-  String get employeeId => widget.employeeId;
-  String get employeeName => widget.employeeName;
-  List<MenuItem> get items => _sub.isEmpty ? widget.items : widget.items.where((i) => i.categoryId == _sub).toList();
-
-  Widget _subChips() => SizedBox(
-        height: 52,
+  /// Подразделы — вкладками с чертой: их не спутать с разделами.
+  Widget _subTabs(List<MenuCategory> subs) => SizedBox(
+        height: 44,
         child: ListView(
           key: const Key('menu-sub-chips'),
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           children: [
-            for (final c in [null, ...widget.subs])
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  key: Key('menu-sub-${c?.id ?? 'all'}'),
-                  label: Text(c == null ? 'Все' : c.name),
-                  selected: _sub == (c?.id ?? ''),
-                  onSelected: (_) => setState(() => _sub = c?.id ?? ''),
+            for (final c in <MenuCategory?>[null, ...subs])
+              InkWell(
+                key: Key('menu-sub-${c?.id ?? 'all'}'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: () {
+                  setState(() => _sub = c?.id ?? '');
+                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                },
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 44),
+                  margin: const EdgeInsets.only(right: 18),
+                  alignment: Alignment.center,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(c?.name ?? 'Все',
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: _sub == (c?.id ?? '') ? FontWeight.w700 : FontWeight.w500,
+                            color: _sub == (c?.id ?? '') ? AppColors.textPrimary : AppColors.textMuted)),
+                    const SizedBox(height: 4),
+                    Container(
+                        width: 22,
+                        height: 3,
+                        decoration: BoxDecoration(
+                            color: _sub == (c?.id ?? '') ? AppColors.accent : Colors.transparent, borderRadius: BorderRadius.circular(2))),
+                  ]),
                 ),
               ),
           ],
         ),
       );
 
-  @override
-  Widget build(BuildContext context) {
-    final fs = FirestoreService();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(category.name),
-        bottom: widget.subs.isEmpty ? null : PreferredSize(preferredSize: const Size.fromHeight(52), child: _subChips()),
-      ),
-      body: StreamBuilder<SessionModel?>(
-        stream: fs.sessionStream(session.id),
-        builder: (context, snap) {
-          final orderItems = snap.data?.orderItems ?? const [];
-          int qtyOf(String menuItemId) => orderItems
-              .where((o) => o.menuItemId == menuItemId)
-              .fold<int>(0, (sum, o) => sum + o.qty);
-
-          return GridView.builder(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-            // На телефоне 2 колонки, на планшете 4–5.
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 260,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-              childAspectRatio: 0.78,
-            ),
-            itemCount: items.length,
-            itemBuilder: (context, index) {
-              final item = items[index];
-              return _MenuItemCard(
-                item: item,
-                qty: qtyOf(item.id),
-                onAdd: () => onAdd(item),
-                // Убираем штуку из последней добавленной строки этой позиции
-                // (у позиции с модификаторами строк может быть несколько).
-                // То, что уже готовят, отсюда не убрать — только из счёта,
-                // с причиной (журнал отмен).
-                onRemoveOne: () async {
-                  final line = orderItems.lastWhere((o) => o.menuItemId == item.id,
-                      orElse: () => OrderItem(menuItemId: item.id, name: '', price: 0, qty: 0));
-                  if (voidNeedsApproval(line)) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text('Позицию уже готовят — отменить можно в счёте, с причиной')));
-                    return;
-                  }
-                  if (!await StaffPerms.ensure(context, employeeId: employeeId, key: StaffPerms.remove, employeeName: employeeName)) return;
-                  if (!context.mounted) return;
-                  // SaaS: причина удаления — одним нажатием, в журнал кассы.
-                  var reason = '';
-                  if (kSaasMode) {
-                    final r = await askRemoveReason(context, line);
-                    if (r == null || !context.mounted) return;
-                    reason = r;
-                  }
-                  try {
-                    await fs.changeOrderItemQty(session.id, line.lineId, -1, employeeId: employeeId);
-                    unawaited(printKitchenCancel(snap.data ?? session, line, 1, reason: reason, waiter: employeeName)
-                        .then((problem) {
-                      if (problem != null && context.mounted) showPrinterIssue(context, problem);
-                    }));
-                    // Любое удаление — в журнал кассы: владелец видит, что и кто убрал.
-                    unawaited(AuditLogService.instance.orderItemRemoved(
-                      employeeName: employeeName,
-                      sessionId: session.id,
-                      tableName: session.tableName,
-                      itemName: line.displayName,
-                      qty: 1,
-                      sum: line.price,
-                      afterPrecheck: kSaasMode && (snap.data ?? session).precheckAt != null,
-                      tableId: session.tableId,
-                      reason: reason,
-                      employeeId: employeeId,
-                      draft: line.draft >= 1,
-                    ));
-                    AuditLogService.instance.noteRemoval(snap.data ?? session, line, 1, employeeName: employeeName, employeeId: employeeId);
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
-                    }
-                  }
-                },
-              );
-            },
-          );
-        },
-      ),
-      bottomNavigationBar: _CheckoutBar(updates: fs.sessionStream(session.id), depth: 2),
-    );
-  }
-}
-
-class _MenuItemCard extends StatelessWidget {
-  final MenuItem item;
-  final int qty;
-  final VoidCallback onAdd;
-  final VoidCallback onRemoveOne;
-
-  const _MenuItemCard({
-    required this.item,
-    required this.qty,
-    required this.onAdd,
-    required this.onRemoveOne,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      elevation: 0,
-      child: InkWell(
-        onTap: onAdd,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: _MenuImage(url: item.imageUrl, icon: Icons.fastfood_outlined, label: item.name)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-              child: Text(
-                item.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 6, 8),
-              child: Row(
-                children: [
+  /// Моноблок и планшет: разделы колонкой, под выбранным — его подразделы.
+  Widget _rail(List<MenuCategory> tops, MenuCategory top, MenuTree tree, Map<String, List<MenuItem>> byCat, int Function(String) countOf) {
+    Widget row(String text, int n, {required bool on, required VoidCallback onTap, bool sub = false, Key? key}) => Padding(
+          key: key,
+          padding: EdgeInsets.only(left: sub ? 16 : 0, bottom: 2),
+          child: Material(
+            color: on ? (sub ? AppColors.secondary : AppColors.palette.chipSelected) : Colors.transparent,
+            borderRadius: BorderRadius.circular(18),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: onTap,
+              child: Container(
+                constraints: BoxConstraints(minHeight: sub ? 44 : 50),
+                padding: const EdgeInsets.fromLTRB(16, 6, 14, 6),
+                child: Row(children: [
                   Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: HappyPriceText(item,
-                          stacked: true,
-                          suffix: kSaasMode && item.byWeight ? '/кг' : '', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                    ),
+                    child: Text(text,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: sub ? 15 : 16,
+                            height: 1.15,
+                            fontWeight: on ? FontWeight.w700 : (sub ? FontWeight.w500 : FontWeight.w600),
+                            color: on && !sub ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
                   ),
-                  if (qty == 0)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(Icons.add_circle, color: AppColors.primary),
-                      onPressed: onAdd,
-                    )
-                  else
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Убрать — только долгим нажатием, как в счёте.
-                        HoldToRemove(
-                          onRemove: onRemoveOne,
-                          child: const Padding(
-                            padding: EdgeInsets.all(8),
-                            child: Icon(Icons.remove_circle_outline),
-                          ),
-                        ),
-                        Text('$qty', style: const TextStyle(fontWeight: FontWeight.bold)),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(Icons.add_circle, color: AppColors.primary),
-                          onPressed: onAdd,
-                        ),
-                      ],
-                    ),
-                ],
+                  const SizedBox(width: 8),
+                  Text('$n',
+                      style: TextStyle(
+                          fontSize: 13.5, color: on && !sub ? AppColors.palette.onChipSelected.withValues(alpha: 0.65) : AppColors.textMuted)),
+                ]),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SearchResultsList extends StatelessWidget {
-  final List<MenuItem> items;
-  final ValueChanged<MenuItem> onAdd;
-
-  const _SearchResultsList({required this.items, required this.onAdd});
-
-  @override
-  Widget build(BuildContext context) {
-    if (items.isEmpty) {
-      return const Center(child: Text('Ничего не найдено'));
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-      itemCount: items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final item = items[index];
-        return Material(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(10),
-          child: ListTile(
-            leading: SizedBox(
-              width: kSaasMode ? 44 : 48,
-              height: kSaasMode ? 44 : 48,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(kSaasMode ? 10 : 8),
-                child: _MenuImage(url: item.imageUrl, icon: Icons.fastfood_outlined, label: item.name),
-              ),
-            ),
-            title: Text(item.name),
-            subtitle: HappyPriceText(item, suffix: kSaasMode && item.byWeight ? ' за кг' : '', style: const TextStyle()),
-            trailing: const Icon(Icons.add_circle_outline),
-            onTap: () => onAdd(item),
           ),
         );
-      },
+    return ListView(padding: const EdgeInsets.fromLTRB(12, 6, 6, 20), children: [
+      for (final c in tops) ...[
+        row(c.name, countOf(c.id), on: c.id == top.id && _query.isEmpty, onTap: () {
+          _search.clear();
+          _query = '';
+          _pick(c.id);
+        }),
+        if (c.id == top.id && _query.isEmpty)
+          for (final s in tree.childrenOf(c.id))
+            if ((byCat[s.id] ?? const []).isNotEmpty)
+              row(s.name, byCat[s.id]!.length, sub: true, on: _sub == s.id, onTap: () => _pick(c.id, sub: _sub == s.id ? '' : s.id)),
+      ],
+    ]);
+  }
+
+  /// Все разделы плитками — быстро прыгнуть в большом меню.
+  Future<void> _allSections(List<MenuCategory> tops, MenuCategory top, int Function(String) countOf) async {
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.86),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(22, 22, 22, 14),
+              child: Text('Разделы меню', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
+            ),
+            Flexible(
+              child: GridView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 210,
+                  mainAxisExtent: (tops.any((c) => c.imageUrl.isNotEmpty) ? 116 : 84) +
+                      64 * (MediaQuery.textScalerOf(ctx).scale(1).clamp(1.0, 2.0) - 1),
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                ),
+                itemCount: tops.length,
+                itemBuilder: (_, n) => _SectionTile(
+                  category: tops[n],
+                  count: countOf(tops[n].id),
+                  current: tops[n].id == top.id,
+                  onTap: () => Navigator.pop(ctx, tops[n].id),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (id != null && mounted) _pick(id);
+  }
+
+  int _count(SessionModel? s) => s?.orderItems.fold<int>(0, (a, i) => a + i.qty) ?? 0;
+
+  Widget _checkBar(SessionModel? session) {
+    final n = _count(session);
+    return SafeArea(
+      minimum: const EdgeInsets.only(bottom: 12),
+      child: SizedBox(
+        height: 60,
+        child: ElevatedButton(
+          key: const Key('menu-to-check'),
+          style: ElevatedButton.styleFrom(
+              minimumSize: const Size(0, 60), padding: const EdgeInsets.symmetric(horizontal: 24), elevation: 6, shadowColor: Colors.black54),
+          onPressed: () => Navigator.of(context).pop(),
+          child: Row(mainAxisAlignment: n == 0 ? MainAxisAlignment.center : MainAxisAlignment.start, children: [
+            Text(n == 0 ? 'Вернуться к счёту' : 'К счёту, $n ${pluralRu(n, 'блюдо', 'блюда', 'блюд')}'),
+            if (n > 0) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(rub(session!.totalWithDiscount), style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
+                ),
+              ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// Моноблок: счёт виден рядом, пока выбирают блюда.
+  Widget _billPeek(SessionModel? session) {
+    final lines = session?.orderItems ?? const <OrderItem>[];
+    final n = _count(session);
+    return RaisedPanel(
+      margin: const EdgeInsets.fromLTRB(4, 4, 12, 12),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(hallTitle(widget.session.tableName), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.6)),
+        const SizedBox(height: 2),
+        Text(n == 0 ? 'Счёт пока пуст' : '$n ${pluralRu(n, 'блюдо', 'блюда', 'блюд')}',
+            style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
+        const SizedBox(height: 10),
+        Expanded(
+          child: ListView.separated(
+            itemCount: lines.length,
+            separatorBuilder: (_, __) => const Divider(),
+            itemBuilder: (_, i) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Text(lines[i].qty > 1 ? '${lines[i].displayName} × ${lines[i].qty}' : lines[i].displayName,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, height: 1.25)),
+                ),
+                const SizedBox(width: 10),
+                Text(rub(lines[i].total),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()])),
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton(
+          key: const Key('menu-to-check'),
+          style: ElevatedButton.styleFrom(minimumSize: const Size(0, 58)),
+          onPressed: () => Navigator.of(context).pop(),
+          child: FittedBox(child: Text(n == 0 ? 'Вернуться к счёту' : 'К счёту, ${rub(session!.totalWithDiscount)}')),
+        ),
+      ]),
     );
   }
 }
 
-/// Общий виджет фото с заглушкой — используется и для категорий, и для
-/// блюд. Если imageUrl пуст или загрузка не удалась, рисует нейтральную
-/// серую плашку с иконкой вместо сломанной картинки.
-class _MenuImage extends StatelessWidget {
-  final String url;
-  final IconData icon;
-  /// SaaS: первая буква названия на латунной подложке вместо серой плашки.
-  final String? label;
-  const _MenuImage({required this.url, required this.icon, this.label});
+/// Раздел в листе «Все разделы».
+class _SectionTile extends StatelessWidget {
+  const _SectionTile({required this.category, required this.count, required this.current, required this.onTap});
+  final MenuCategory category;
+  final int count;
+  final bool current;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    if (url.isEmpty) {
-      return _placeholder();
-    }
-    // Плитки на экране маленькие (доли ширины экрана), а исходники после
-    // загрузки могут доходить до 1600×1600 (см. StorageService.pickImage).
-    // Без memCacheWidth Flutter декодирует и держит в памяти картинку в
-    // полном разрешении на КАЖДУЮ плитку сетки — на слабых POS-планшетах
-    // это и есть основная причина лагов/фризов при скролле меню. Декодируем
-    // сразу под реальный размер плитки с учётом плотности экрана.
-    final cacheWidth = (MediaQuery.of(context).devicePixelRatio * 220).round();
-    // CachedNetworkImage: фото с дискового кэша (его прогревает
-    // ImagePreloadService), а не из сети при каждом открытии меню.
-    return CachedNetworkImage(
-      imageUrl: url,
-      fit: BoxFit.cover,
-      width: double.infinity,
-      memCacheWidth: cacheWidth,
-      // Не показываем плейсхолдер поверх уже загруженной картинки при
-      // перерисовке виджета (например, при каждом обновлении стрима меню) —
-      // без этого фото на плитках заметно мигали.
-      useOldImageOnUrlChange: true,
-      fadeInDuration: Duration.zero,
-      fadeOutDuration: Duration.zero,
-      placeholder: (context, url) => Container(
-        color: AppColors.surfaceElevated,
-        child: const Center(
-          child: SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
+    final photo = category.imageUrl.isNotEmpty;
+    final hours = category.serve;
+    final sub = hours == null ? '$count ${pluralRu(count, 'позиция', 'позиции', 'позиций')}' : hours.window;
+    final ink = photo ? const Color(0xFFFDF6EA) : AppColors.textPrimary;
+    return Material(
+      color: AppColors.secondary.withValues(alpha: 0.7),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: current ? BorderSide(color: AppColors.accent, width: 2.5) : BorderSide.none,
       ),
-      errorWidget: (context, url, error) => _placeholder(),
-    );
-  }
-
-  Widget _placeholder() {
-    if (kSaasMode) {
-      final name = (label ?? '').trim();
-      final letter = name.isEmpty ? '' : name.characters.first.toUpperCase();
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            // Светлая тема — шампань на белом, а не серый отсвет бронзы.
-            colors: AppColors.isLight
-                ? [AppColors.selectionStrong, AppColors.selection]
-                : [AppColors.accent.withValues(alpha: 0.22), AppColors.accent.withValues(alpha: 0.07)],
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Stack(fit: StackFit.expand, children: [
+          if (photo) ...[
+            DishPhoto(url: category.imageUrl, name: category.name, radius: 0),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                    begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x2618100A), Color(0xE6140D08)]),
+              ),
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(15, 10, 12, 11),
+            child: Column(mainAxisAlignment: photo ? MainAxisAlignment.end : MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(category.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, height: 1.15, color: ink)),
+              const SizedBox(height: 2),
+              Text(sub, maxLines: 1, style: TextStyle(fontSize: 13, color: photo ? const Color(0xCCEBDDC6) : AppColors.textMuted)),
+            ]),
           ),
-        ),
-        child: Center(
-          child: letter.isEmpty
-              ? Icon(icon, color: AppColors.accent.withValues(alpha: 0.75), size: 22)
-              : LayoutBuilder(builder: (context, c) {
-                  final side = c.biggest.shortestSide.isFinite ? c.biggest.shortestSide : 44.0;
-                  return Text(
-                    letter,
-                    style: TextStyle(
-                      fontSize: (side * 0.42).clamp(16.0, 40.0),
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.accent.withValues(alpha: 0.85),
-                      height: 1,
-                    ),
-                  );
-                }),
-        ),
-      );
-    }
-    return Container(
-      color: AppColors.surfaceElevated,
-      alignment: Alignment.center,
-      child: Icon(icon, color: AppColors.textMuted, size: 28),
+        ]),
+      ),
     );
   }
 }

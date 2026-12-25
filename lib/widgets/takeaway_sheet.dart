@@ -7,6 +7,7 @@ import '../services/app_scope.dart';
 import '../services/firestore_service.dart';
 import '../services/pii_gateway_service.dart';
 import '../theme/app_colors.dart';
+import 'app_backdrop.dart';
 import '../utils/human_error.dart';
 import 'delivery_order_card.dart';
 import '../services/people_directory.dart';
@@ -21,14 +22,11 @@ class TakeawayButton extends StatelessWidget {
         stream: FirestoreService().takeawaySessionsStream(),
         builder: (context, snap) {
           final n = snap.data?.length ?? 0;
-          return IconButton(
-            tooltip: 'С собой и доставка',
-            onPressed: () => TakeawaySheet.show(context, employee),
-            icon: Badge(
-              isLabelVisible: n > 0,
-              label: Text('$n'),
-              child: const Icon(Icons.shopping_bag_outlined),
-            ),
+          return RoundAction(
+            tip: 'С собой и доставка',
+            icon: Icons.shopping_bag_outlined,
+            count: n,
+            onTap: () => TakeawaySheet.show(context, employee),
           );
         },
       );
@@ -178,7 +176,7 @@ class TakeawaySheet extends StatelessWidget {
                       // Открытый чек — в экран заказа (меню, оплата); уже
                       // оплаченный и ждущий выдачи — статусы прямо здесь.
                       return InkWell(
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(20),
                         onTap: s.status == 'active' ? () => _open(context, s.id) : null,
                         child: DeliveryOrderCard(session: s, employee: employee, compact: true),
                       );

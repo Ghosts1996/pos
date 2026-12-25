@@ -1,17 +1,16 @@
 import 'package:flutter/material.dart';
 
-/// Строгие токены дизайн-системы «Графит и медь».
+/// Строгие токены дизайн-системы «Графит и латунь».
 ///
 /// Тёплый графит вместо холодного синего: касса работает вечером в
 /// приглушённом свете зала, и холодный экран там «светит» на весь стол.
-/// Медь — единственный акцент действия, латунь — деньги и бонусы. Цвета
-/// подобраны по контрасту WCAG: текст на поверхностях ≥ 6:1, приглушённый
-/// ≥ 4.5:1, текст на медной кнопке ≈ 4:1 (крупный полужирный).
+/// Латунь — действие, деньги и занятые столы. Цвета подобраны по контрасту
+/// WCAG: текст на поверхностях ≥ 7:1, приглушённый ≥ 4.5:1.
 ///
 /// Это единственное место, где должны жить hex-значения цветов.
 /// Экраны и виджеты обращаются только к AppColors — палитра меняется
-/// одним переключателем: тёмная «Графит и медь» или светлая «Фарфор и
-/// графит» (см. [AppPalette], тема выбирается в ThemeController).
+/// одним переключателем: тёмная «Графит и латунь» или светлая «Слоновая
+/// кость и шоколад» (см. [AppPalette], тема выбирается в ThemeController).
 /// Та же палитра — по умолчанию у приложения гостя (BrandingConfig),
 /// в веб-версии гостя (saas/guest-web) и в кабинете владельца.
 /// Плитка стола в одном состоянии: заливка и рамка.
@@ -46,6 +45,13 @@ class AppPalette {
 
   /// Включённый переключатель, галочка, кружок выбора.
   final Color controlOn;
+
+  /// Надпись на основной кнопке и бегунок включённого переключателя: на
+  /// латуни (тёмная тема) — тёмные, на шоколаде — светлые.
+  final Color onPrimary, onControl;
+
+  /// Отсвет вверху экрана (см. AppBackdrop) и заливка второстепенной кнопки.
+  final Color glow, secondary;
 
   /// Всплывающее сообщение внизу экрана и текст на нём.
   final Color snack, onSnack;
@@ -92,6 +98,10 @@ class AppPalette {
     required this.chipSelected,
     required this.onChipSelected,
     required this.controlOn,
+    required this.onPrimary,
+    required this.onControl,
+    required this.glow,
+    required this.secondary,
     required this.snack,
     required this.onSnack,
     required this.divider,
@@ -104,92 +114,103 @@ class AppPalette {
     this.toneOverdue,
   });
 
-  /// «Графит и медь» — для вечернего зала с приглушённым светом.
+  /// «Графит и латунь» — для вечернего зала с приглушённым светом
+  /// (25.12.2026, макет владельца). Тёплый графит и шоколад, действие —
+  /// латунь с тёмной надписью, выбранное — слоновая кость.
   static const dark = AppPalette(
     brightness: Brightness.dark,
-    background: Color(0xFF15120F),
-    surface: Color(0xFF1E1A16),
-    surfaceElevated: Color(0xFF26211C),
-    border: Color(0xFF36302A),
-    primary: Color(0xFFB35C30),
-    primaryPressed: Color(0xFF974B26),
-    brass: Color(0xFFCFA567),
-    selection: Color(0xFF36251A),
-    selectionStrong: Color(0xFF4B2E1E),
-    textPrimary: Color(0xFFF2EADF),
-    textMuted: Color(0xFFA39A8E),
-    warning: Color(0xFFD9A84E),
-    danger: Color(0xFFD4553F),
-    success: Color(0xFF4E9A6A),
-    disabled: Color(0xFF2E2924),
-    disabledText: Color(0xFF6E665C),
-    // Приглушённые тона одной светлоты: шалфей, сирень, васильковый —
-    // «занят» остаётся синим, как привыкли сотрудники.
-    tableFree: Color(0xFF7FB894),
-    tableReserved: Color(0xFFAA9BCB),
-    tableOccupied: Color(0xFF7FA2D1),
-    accent: Color(0xFFB35C30),
-    copper: Color(0xFFB35C30),
-    fieldEdge: Color(0xFF36302A),
-    chipSelected: Color(0xFF4B2E1E),
-    onChipSelected: Color(0xFFF2EADF),
-    controlOn: Color(0xFFB35C30),
-    snack: Color(0xFF26211C),
-    onSnack: Color(0xFFF2EADF),
-    divider: Color(0xFF36302A),
-    dialog: Color(0xFF26211C),
-    hallFloor: Color(0xFF1E1A16),
+    background: Color(0xFF17110D),
+    surface: Color(0xFF2A211A),
+    surfaceElevated: Color(0xFF33291F),
+    border: Color(0xFF44382C),
+    primary: Color(0xFFDDB672),
+    primaryPressed: Color(0xFFBE9450),
+    onPrimary: Color(0xFF20160C),
+    brass: Color(0xFFE2BD7C),
+    selection: Color(0xFF3A2D1F),
+    selectionStrong: Color(0xFF4E3C28),
+    textPrimary: Color(0xFFF6EEE1),
+    textMuted: Color(0xFFBDAE9B),
+    warning: Color(0xFFF2A24E),
+    danger: Color(0xFFEC6A4C),
+    success: Color(0xFF7CC096),
+    disabled: Color(0xFF352B23),
+    disabledText: Color(0xFF8B7D6D),
+    // Занятый стол — латунью, свободный — спокойный шалфей: зал не
+    // пестрит, внимание забирают «скоро конец» и вызов гостя.
+    tableFree: Color(0xFF93C4A3),
+    tableReserved: Color(0xFFBCADE0),
+    tableOccupied: Color(0xFFE2BD7C),
+    accent: Color(0xFFE2BD7C),
+    copper: Color(0xFFDC8A55),
+    fieldEdge: Color(0xFF54463A),
+    chipSelected: Color(0xFFF6EDDD),
+    onChipSelected: Color(0xFF20170F),
+    controlOn: Color(0xFFDDB672),
+    onControl: Color(0xFF20160C),
+    snack: Color(0xFF3B2F25),
+    onSnack: Color(0xFFF6EEE1),
+    divider: Color(0xFF3B3026),
+    dialog: Color(0xFF2F251D),
+    hallFloor: Color(0xFF1E1813),
+    glow: Color(0xFF30261E),
+    secondary: Color(0xFF3D3227),
   );
 
-  /// «Фарфор и графит» — для дневного света и светлых залов (24.12.2026).
+  /// «Слоновая кость и шоколад» — для дневного света и светлых залов.
   ///
   /// Роли разведены, чтобы состояние зала читалось с одного взгляда:
-  ///  * фон — тёплый фарфор, карточки — чистый белый с тонкой рамкой;
-  ///  * действие — графит (кнопки, выбранный фильтр): цвет не занят и не
-  ///    спорит с состояниями столов;
-  ///  * деньги, «готово», «свободно» — изумруд, бренд и ссылки — бронза;
-  ///  * красный, янтарь, синий и сирень — только состояния.
+  ///  * фон — слоновая кость, карточки — белые;
+  ///  * действие — тёмный шоколад (кнопки, выбранный фильтр): цвет не занят
+  ///    и не спорит с состояниями столов;
+  ///  * деньги, занятый стол, бренд и ссылки — латунь, «готово» и
+  ///    «свободно» — изумруд;
+  ///  * красный, янтарь и сирень — только состояния.
   ///
   /// Контраст (WCAG): текст ≥ 14:1, приглушённый ≥ 6.5:1, цветные подписи
   /// ≥ 4.5:1 на любой поверхности, неактивный ≥ 3.4:1; рамка карточки видна
   /// и на ярком свету (≥ 1.5:1). Держит test/app_palette_test.dart.
   static const light = AppPalette(
     brightness: Brightness.light,
-    background: Color(0xFFEFEBE4),
+    background: Color(0xFFF1E9DC),
     surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF8F5F0),
-    border: Color(0xFFD8D0C4),
-    primary: Color(0xFF282420),
-    primaryPressed: Color(0xFF0E0C0A),
-    brass: Color(0xFF80602A),
-    selection: Color(0xFFF6EFE1),
-    selectionStrong: Color(0xFFEADFCA),
-    textPrimary: Color(0xFF1E1B18),
-    textMuted: Color(0xFF574F47),
-    warning: Color(0xFFA05000),
-    danger: Color(0xFFA8321F),
+    surfaceElevated: Color(0xFFFAF6EE),
+    border: Color(0xFFDDD0BC),
+    primary: Color(0xFF2A1F16),
+    primaryPressed: Color(0xFF120C07),
+    onPrimary: Color(0xFFFBF3E4),
+    brass: Color(0xFF7E5A1E),
+    selection: Color(0xFFF8EFDD),
+    selectionStrong: Color(0xFFECDDC0),
+    textPrimary: Color(0xFF231A12),
+    textMuted: Color(0xFF594D40),
+    warning: Color(0xFFA04E00),
+    danger: Color(0xFFAC2F17),
     success: Color(0xFF1A6547),
-    disabled: Color(0xFFE4DED4),
-    disabledText: Color(0xFF7F766B),
+    disabled: Color(0xFFE6DCCB),
+    disabledText: Color(0xFF7D7162),
     tableFree: Color(0xFF1A6547),
     tableReserved: Color(0xFF6650A0),
-    tableOccupied: Color(0xFF2B5C9F),
-    accent: Color(0xFF80571F),
+    tableOccupied: Color(0xFF7E5A1E),
+    accent: Color(0xFF7E5A1E),
     copper: Color(0xFF9A4B25),
-    fieldEdge: Color(0xFFB3A898),
-    chipSelected: Color(0xFF282420),
-    onChipSelected: Color(0xFFFFF8F0),
-    controlOn: Color(0xFF1A6547),
-    snack: Color(0xFF282420),
-    onSnack: Color(0xFFFFF8F0),
-    divider: Color(0xFFE8E2D8),
-    dialog: Color(0xFFFFFFFF),
-    hallFloor: Color(0xFFFBFAF7),
-    toneFree: TableTone(Color(0xFFE3F2EA), Color(0xFF4E9675)),
+    fieldEdge: Color(0xFFB9A88E),
+    chipSelected: Color(0xFF2A1F16),
+    onChipSelected: Color(0xFFFBF3E4),
+    controlOn: Color(0xFF8A6426),
+    onControl: Color(0xFFFFFFFF),
+    snack: Color(0xFF2A1F16),
+    onSnack: Color(0xFFFBF3E4),
+    divider: Color(0xFFEBE2D3),
+    dialog: Color(0xFFFFFDF9),
+    hallFloor: Color(0xFFFBF6ED),
+    glow: Color(0xFFFFFDF8),
+    secondary: Color(0xFFE9DECD),
+    toneFree: TableTone(Color(0xFFE5F1E9), Color(0xFF4E9675)),
     toneReserved: TableTone(Color(0xFFEDE9F8), Color(0xFF8671C2)),
-    toneOccupied: TableTone(Color(0xFFE1EAF8), Color(0xFF4D7DBE)),
-    toneEnding: TableTone(Color(0xFFFDEED0), Color(0xFFC27A10)),
-    toneOverdue: TableTone(Color(0xFFFBE3DD), Color(0xFFBF3F2A)),
+    toneOccupied: TableTone(Color(0xFFF8ECD3), Color(0xFFA9783A)),
+    toneEnding: TableTone(Color(0xFFFDE8D2), Color(0xFFC9630F)),
+    toneOverdue: TableTone(Color(0xFFFBE1DA), Color(0xFFC03A1C)),
   );
 }
 
@@ -254,11 +275,21 @@ class AppColors {
   /// Второстепенный текст: модификаторы, вес, время, статус стола.
   static Color get textMuted => _p.textMuted;
 
-  /// Текст на кнопке и других насыщенных заливках (графит, медь, изумруд,
-  /// красный) — в обеих темах светлый.
+  /// Надпись и значок на [primary]: кнопка, круглая «＋», выбранный пункт.
+  static Color get onPrimary => _p.onPrimary;
+
+  /// Второстепенная кнопка («Меню», «Отменить») — тёплая заливка без рамки.
+  static Color get secondary => _p.secondary;
+
+  /// Текст на цветных заливках (изумруд, красный, графит) — в обеих темах
+  /// светлый. На [primary] — [onPrimary].
   static const Color onAccent = Color(0xFFFFF8F0);
 
   // ---- Semantic (не входят в строгий бриф, но нужны для POS-логики) -----
+
+  /// Надпись на заливке цвета [c]: на светлой (латунь, шалфей) — тёмная, на
+  /// тёмной — светлая.
+  static Color on(Color c) => c.computeLuminance() > 0.24 ? const Color(0xFF20160C) : onAccent;
 
   /// Предупреждение — стол приближается к порогу времени (см. AppConstants).
   static Color get warning => _p.warning;
@@ -296,6 +327,8 @@ class AppColors {
     if (c == _p.tableOccupied) return _p.toneOccupied?.fill;
     if (c == _p.tableReserved) return _p.toneReserved?.fill;
     if (c == brass || c == accent) return selection;
+    // Нейтральные метки — тёплые, а не серые.
+    if (c == textMuted) return secondary;
     return null;
   }
 }

@@ -65,7 +65,7 @@ class HappyBanner extends StatelessWidget {
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(color: AppColors.wash(AppColors.success, .12), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: AppColors.wash(AppColors.success, .12), borderRadius: BorderRadius.circular(16)),
             child: Row(children: [
               Icon(Icons.schedule, size: 18, color: AppColors.success),
               const SizedBox(width: 10),

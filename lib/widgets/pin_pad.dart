@@ -259,7 +259,7 @@ class RoleSwitch extends StatelessWidget {
             child: Text(text,
                 style: TextStyle(
                     fontFamily: AppFonts.sans,
-                    color: on ? AppColors.onAccent : BrandPalette.muted,
+                    color: on ? AppColors.onPrimary : BrandPalette.muted,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600)),
           ),

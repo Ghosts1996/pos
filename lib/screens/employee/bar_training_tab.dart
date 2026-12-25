@@ -135,7 +135,7 @@ class StudyChapters extends StatelessWidget {
           child: Material(
             color: AppColors.surface,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(18),
               side: BorderSide(color: AppColors.border),
             ),
             clipBehavior: Clip.antiAlias,
@@ -219,7 +219,7 @@ class _GlassCard extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.border),
         ),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -288,7 +288,7 @@ class _ItemCard extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.border),
         ),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -325,7 +325,7 @@ class _AtlasTile extends StatelessWidget {
     const side = 104.0;
     final ph = photo;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(18),
       child: Container(
         width: side,
         height: side,
@@ -333,7 +333,7 @@ class _AtlasTile extends StatelessWidget {
         foregroundDecoration: ph == null
             ? null
             : BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: tint.withValues(alpha: .22)),
               ),
         alignment: Alignment.center,
@@ -510,7 +510,7 @@ class _StudyExamState extends State<StudyExam> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: (_picked == q.answer ? AppColors.success : AppColors.danger).withValues(alpha: .08),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
             ),
             child: Text(
               '${_picked == q.answer ? 'Верно.' : 'Неверно. Правильно: ${q.options[q.answer]}.'} ${q.why}',
@@ -550,10 +550,10 @@ class _StudyExamState extends State<StudyExam> {
       child: Material(
         color: bg ?? AppColors.surface,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12), side: BorderSide(color: border, width: 1.4)),
+            borderRadius: BorderRadius.circular(16), side: BorderSide(color: border, width: 1.4)),
         child: InkWell(
           key: Key('$_p-exam-opt-$k'),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
           onTap: picked == null ? () => _pick(k) : null,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 52),

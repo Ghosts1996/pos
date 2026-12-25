@@ -377,7 +377,7 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
         color: AppColors.wash(AppColors.warning, .11),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('$n ${pluralRu(n, 'блюдо не продать', 'блюда не продать', 'блюд не продать')} — нет продуктов',

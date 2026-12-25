@@ -525,19 +525,26 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                   return RefreshIndicator(
                     onRefresh: () async => _load(),
                     child: ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 24),
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
                       itemCount: sessions.length,
                       itemBuilder: (context, index) {
                         final s = sessions[index];
                         final off = s.refunded || (kSaasMode && s.isCancelled);
-                        return ListTile(
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Material(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(22),
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                          contentPadding: const EdgeInsets.fromLTRB(16, 4, 18, 4),
                           leading: Icon(
                               s.refunded
                                   ? Icons.undo
                                   : off
                                       ? Icons.block
                                       : Icons.receipt_long,
-                              color: s.refunded ? AppColors.warning : (off ? AppColors.textMuted : null)),
+                              color: s.refunded ? AppColors.warning : (off ? AppColors.textMuted : AppColors.accent)),
                           title: Text('${s.tableName} · ${s.employeeName}'),
                           subtitle: Text(
                             '${_formatDateTime(s.startTime)} — ${s.closedAt != null ? _formatDateTime(s.closedAt!) : ''}'
@@ -548,13 +555,15 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                           trailing: Text(
                             rub(s.totalWithDiscount),
                             style: TextStyle(
-                              fontWeight: FontWeight.bold,
+                              fontSize: 17,
+                              letterSpacing: -0.3,
+                              fontWeight: FontWeight.w700,
                               decoration: off ? TextDecoration.lineThrough : null,
                               color: off ? AppColors.textMuted : null,
                             ),
                           ),
                           onTap: () => _openDetails(s),
-                        );
+                        )));
                       },
                     ),
                   );

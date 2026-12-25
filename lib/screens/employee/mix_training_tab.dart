@@ -183,7 +183,7 @@ class _PackCard extends StatelessWidget {
       key: Key('mix-pack-${style.name}'),
       color: AppColors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: AppColors.border),
       ),
       clipBehavior: Clip.antiAlias,
@@ -256,7 +256,7 @@ class _BowlCard extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(12, wide ? 12 : 0, 12, 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border),
       ),
       // Без углей сверху пусто — срезаем это место.

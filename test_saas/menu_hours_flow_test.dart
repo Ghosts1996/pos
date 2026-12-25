@@ -129,7 +129,7 @@ void main() {
       await open(MenuSelectionScreen(session: SessionModel(id: 'mh-s', tableId: 't', tableName: 'Стол 1', startTime: now, plannedEnd: now, employeeName: 'А'), employeeId: 'e'));
       await wait(t, () => find.textContaining(off.window).evaluate().isNotEmpty, 'часы на плитке');
       await shot('menu');
-      await t.tap(find.textContaining(off.window));
+      await t.tap(find.textContaining(off.window).first);
       await wait(t, () => find.text('Каша овсяная').evaluate().isNotEmpty, 'раздел');
       Future<int> qty() async => ((((await t.runAsync(() => AppScope.col('sessions').doc('mh-s').get()))!.data()!)['orderItems']) as List)
           .fold<int>(0, (n, x) => n + ((x as Map)['qty'] as num).toInt());

@@ -195,11 +195,11 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
                     key: Key('cabin-${t.id}'),
                     color: t.isCabin ? AppColors.selection : AppColors.surface,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                       side: BorderSide(color: t.isCabin ? AppColors.brass : AppColors.border),
                     ),
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                       onTap: () => _editCabin(t),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 56, minWidth: 128),
@@ -268,7 +268,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(18),
                     border: Border.all(color: AppColors.border),
                   ),
                   child: Text('Пока нет. Нажмите «Позиция меню по часам» — например, «Караоке» за 1 000 ₽ в час.',
@@ -283,7 +283,7 @@ class _HourlySettingsScreenState extends State<HourlySettingsScreen> {
                       color: AppColors.surface,
                       clipBehavior: Clip.antiAlias,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(18),
                         side: BorderSide(color: AppColors.border),
                       ),
                       child: InkWell(

@@ -138,7 +138,7 @@ class _CheckCard extends StatelessWidget {
     return Material(
       color: current ? AppColors.selection : AppColors.surfaceElevated,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: current ? AppColors.accent : AppColors.border, width: current ? 1.5 : 1),
       ),
       clipBehavior: Clip.antiAlias,

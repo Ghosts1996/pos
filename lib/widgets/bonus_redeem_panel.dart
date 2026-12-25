@@ -158,7 +158,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
       ));
     }
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(14),
       onTap: _busy ? null : () => _pickGuest(g),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -318,7 +318,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.border),
       ),
       child: Column(
@@ -371,7 +371,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
               Container(
                 decoration: BoxDecoration(
                   color: AppColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: AppColors.border),
                 ),
                 padding: const EdgeInsets.symmetric(vertical: 4),

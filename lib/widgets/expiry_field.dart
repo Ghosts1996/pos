@@ -14,7 +14,7 @@ class ExpiryField extends StatelessWidget {
   Widget build(BuildContext context) {
     final v = value;
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(14),
       onTap: () async {
         final now = DateTime.now();
         final picked = await showDatePicker(

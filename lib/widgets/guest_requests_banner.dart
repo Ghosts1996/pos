@@ -7,6 +7,7 @@ import '../theme/app_colors.dart';
 import '../utils/human_error.dart';
 import '../utils/money.dart';
 import 'accept_guest_order.dart';
+import 'hall_table_art.dart';
 
 /// Полоса обращений гостей над картой зала: «Гости зовут: 2» и «Показать».
 /// Подробности — в нижней панели, у каждого обращения кнопка «Готово».
@@ -37,44 +38,59 @@ class GuestRequestsBanner extends StatelessWidget {
             final oldest = calls.isEmpty ? 0 : calls.first.waitingMinutes;
             final urgent = oldest >= 5;
 
-            return Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: () => _openSheet(context, service, calls, orders),
-                child: Container(
-                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    // Светлая тема: полоса янтарная, ждут давно — красная;
-                    // бледная рамка на белом не бросалась в глаза.
-                    color: (urgent ? AppColors.palette.toneOverdue : AppColors.palette.toneEnding)?.fill ??
-                        AppColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: urgent ? AppColors.danger : AppColors.warning,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.notifications_active,
-                          size: 18, color: urgent ? AppColors.danger : AppColors.warning),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Гости зовут: $total'
-                          '${oldest > 0 ? ' · ждут $oldest мин' : ''}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontWeight: FontWeight.w600,
+            final only = total == 1 ? calls.firstOrNull : null;
+            final order = total == 1 ? orders.firstOrNull : null;
+            final fill = urgent || calls.any((c) => c.type == GuestCallType.callWaiter) ? AppColors.danger : AppColors.warning;
+            final ink = AppColors.on(fill);
+            final text = only != null
+                ? '${_place(only.tableName)}: ${only.type.label.toLowerCase()}'
+                : order != null
+                    ? '${_place(order.tableName)}: новый заказ'
+                    : 'Обращений гостей: $total';
+            void show() => _openSheet(context, service, calls, orders);
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                  child: Material(
+                    color: fill,
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: show,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 5, 5, 5),
+                        child: Row(children: [
+                          Expanded(
+                            child: Text(
+                              oldest > 0 ? '$text, ждут $oldest мин' : text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: ink, fontSize: 15.5, fontWeight: FontWeight.w700, height: 1.15),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 10),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: const Color(0xFF7D2410),
+                              minimumSize: const Size(0, 48),
+                              padding: const EdgeInsets.symmetric(horizontal: 22),
+                            ),
+                            // Один вызов — сразу к столу: вызов закрыт, счёт открыт.
+                            onPressed: only == null
+                                ? show
+                                : () {
+                                    service.closeCall(only.id, employee.name);
+                                    if (only.tableId.isNotEmpty) onOpenTable?.call(only.tableId, only.sessionId);
+                                  },
+                            child: Text(only == null ? 'Показать' : 'Иду'),
+                          ),
+                        ]),
                       ),
-                      Text('Показать',
-                          style: TextStyle(color: AppColors.accent, fontSize: 13)),
-                      Icon(Icons.chevron_right, size: 18, color: AppColors.accent),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -84,6 +100,8 @@ class GuestRequestsBanner extends StatelessWidget {
       },
     );
   }
+
+  static String _place(String table) => table.trim().isEmpty ? 'Стол' : hallTitle(table);
 
   /// Подробности — в нижней панели: там есть место под длинные комментарии
   /// гостей, и карта зала остаётся нетронутой.
@@ -163,7 +181,7 @@ class GuestRequestsBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: late ? AppColors.danger : AppColors.border),
       ),
       child: Row(
@@ -223,7 +241,7 @@ class GuestRequestsBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.success.withValues(alpha: 0.5)),
       ),
       child: Row(

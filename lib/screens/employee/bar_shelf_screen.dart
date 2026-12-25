@@ -646,9 +646,9 @@ class _CocktailCard extends StatelessWidget {
       child: Material(
         color: AppColors.surface,
         shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: AppColors.border)),
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: AppColors.border)),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           onTap: () => showModalBottomSheet<void>(
             context: context,
             isScrollControlled: true,
@@ -734,7 +734,7 @@ class CocktailSheet extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: AppColors.brass.withValues(alpha: .10),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.brass.withValues(alpha: .35)),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -884,7 +884,7 @@ class _PairingCard extends StatelessWidget {
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: p.rank == 0 ? AppColors.onAccent : AppColors.textPrimary)),
+                        color: p.rank == 0 ? AppColors.on(AppColors.brass) : AppColors.textPrimary)),
               ),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -916,7 +916,7 @@ class _Card extends StatelessWidget {
         padding: padding,
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(color: AppColors.border),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),

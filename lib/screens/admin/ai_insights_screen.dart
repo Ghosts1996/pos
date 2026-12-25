@@ -281,7 +281,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: AppColors.wash(AppColors.warning, 0.12),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(18),
                 ),
                 child: Text('ИИ не подключён — откройте «Настройки ИИ» и вставьте ключ.',
                     style: TextStyle(color: AppColors.warning)),
@@ -322,9 +322,9 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
         color: selected ? AppColors.wash(color, 0.10) : AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           onTap: () {
             if (_server && r != null && status != 'failed') {
               setState(() { _selected = k.id; if (_errorKind != k.id) _error = null; });
@@ -335,7 +335,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
           child: Container(
             padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(color: selected ? color.withValues(alpha: 0.55) : AppColors.border),
             ),
             child: Row(
@@ -345,7 +345,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
                   height: 40,
                   decoration: BoxDecoration(
                       color: selected && AppColors.isLight ? AppColors.surface : AppColors.wash(color, 0.14),
-                      borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(16)),
                   child: Icon(k.icon, color: color, size: 22),
                 ),
                 const SizedBox(width: 12),
@@ -454,7 +454,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(color: AppColors.border),
         ),
         child: Column(

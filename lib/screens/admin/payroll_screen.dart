@@ -422,7 +422,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: open ? AppColors.brass : AppColors.border),
       ),
       child: Material(
@@ -665,7 +665,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: AppColors.wash(AppColors.warning, 0.12),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

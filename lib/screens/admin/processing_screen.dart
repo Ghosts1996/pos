@@ -378,7 +378,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppColors.wash(AppColors.brass, 0.06),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.brass.withValues(alpha: 0.25)),
       ),
       child: Column(

@@ -132,7 +132,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppColors.wash(AppColors.warning, 0.12),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(
                       'Смена открыта больше суток. Закройте её Z-отчётом: кассовая смена по закону '
@@ -243,7 +243,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
           : CircleAvatar(
               radius: 12,
               backgroundColor: badgeColor ?? AppColors.danger,
-              child: Text('$badge', style: TextStyle(fontSize: 12, color: badgeText ?? AppColors.onAccent)),
+              child: Text('$badge', style: TextStyle(fontSize: 12, color: badgeText ?? AppColors.on(badgeColor ?? AppColors.danger))),
             ),
       onTap: onTap,
     );
@@ -402,7 +402,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
           child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(44),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             ),
             onPressed: _switchEmployee,
             icon: const Icon(Icons.logout, size: 18),
@@ -542,7 +542,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
             tint: hallTint,
             badge: count,
             badgeColor: AppColors.warning,
-            badgeText: AppColors.isLight ? AppColors.onAccent : AppColors.background,
+            badgeText: null,
             onTap: () => _go(KitchenScreen(employee: widget.employee)),
           );
         },

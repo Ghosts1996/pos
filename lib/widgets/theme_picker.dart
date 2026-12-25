@@ -54,11 +54,11 @@ class _Option extends StatelessWidget {
     return Material(
       color: selected ? AppColors.selection : AppColors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: selected ? AppColors.accent : AppColors.border, width: selected ? 1.6 : 1),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         onTap: () => ThemeController.instance.set(mode),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -128,7 +128,7 @@ class _Swatch extends StatelessWidget {
         ]),
     };
     return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(14),
       child: SizedBox(width: mode == AppThemeMode.system ? 96 : 56, height: 56, child: child),
     );
   }

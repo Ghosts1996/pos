@@ -31,13 +31,16 @@ import '../../build_info.dart';
 import '../../services/app_lock.dart';
 import '../../models/delivery_status.dart';
 import '../../utils/adaptive.dart';
+import '../../utils/table_label.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/constants.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/referral_service.dart';
 import '../../widgets/shift_for_payment.dart';
 import '../../widgets/printer_issue_snack.dart';
+import '../../widgets/app_backdrop.dart';
 import '../../widgets/bonus_redeem_panel.dart';
+import '../../widgets/hall_table_art.dart';
 import '../../models/client_models.dart';
 import '../../services/wallet_service.dart';
 import '../../widgets/wallet_widgets.dart';
@@ -1668,16 +1671,138 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   Widget _buildScaffold(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: BackButton(onPressed: () => Navigator.of(context).maybePop(false)),
-        title: Text(kSaasMode ? 'Оплата · ${widget.session.tableName}' : 'Назад'),
+    final appBar = AppBar(
+      leading: BackButton(onPressed: () => Navigator.of(context).maybePop(false)),
+      backgroundColor: kSaasMode ? Colors.transparent : null,
+      title: Text(kSaasMode ? 'Оплата' : 'Назад'),
+    );
+    if (!kSaasMode) return Scaffold(appBar: appBar, body: SafeArea(child: _form(context)));
+    // Планшет и моноблок: слева счёт и всё к нему, справа — чем платят.
+    if (MediaQuery.sizeOf(context).width >= 900) {
+      return AppBackdrop(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: appBar,
+          body: SafeArea(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(child: _form(context, wide: true)),
+              SizedBox(
+                width: 430,
+                child: RaisedPanel(
+                  margin: const EdgeInsets.fromLTRB(0, 4, 14, 14),
+                  padding: const EdgeInsets.all(20),
+                  child: LayoutBuilder(
+                    builder: (_, box) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: box.maxHeight),
+                        child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                          Padding(padding: const EdgeInsets.only(top: 12, bottom: 24), child: _dueHeader()),
+                          _payPanel(),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
+    return AppBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: appBar,
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Padding(
+            padding: centeredListPadding(context, maxWidth: 680, horizontal: 14, top: 8, bottom: 14),
+            child: _payPanel(),
+          ),
+        ),
+        body: SafeArea(bottom: false, child: _form(context)),
       ),
-      bottomNavigationBar: kSaasMode ? _payBar() : null,
-      body: SafeArea(
-        child: SingleChildScrollView(
+    );
+  }
+
+  /// Стол и сумма — крупно по центру.
+  Widget _dueHeader() {
+    final n = widget.session.orderItems.fold<int>(0, (a, i) => a + i.qty);
+    final table = widget.session.tableName;
+    return Column(children: [
+      Text(
+          [
+            widget.session.isTakeaway ? table : hallTitle(table),
+            if (n > 0) '$n ${pluralRu(n, 'позиция', 'позиции', 'позиций')}',
+          ].join(', '),
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 16, color: AppColors.textMuted, fontWeight: FontWeight.w500)),
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(rub(_due),
+            key: const ValueKey('pay-due'),
+            style: const TextStyle(
+                fontSize: 54, fontWeight: FontWeight.w700, letterSpacing: -2.4, height: 1.12, fontFeatures: [FontFeature.tabularFigures()])),
+      ),
+    ]);
+  }
+
+  bool _billOpen = false;
+
+  /// Что в счёте: первые строки сразу, длинный — раскрывается.
+  Widget _billCard() {
+    final lines = widget.session.orderItems;
+    if (lines.isEmpty) return const SizedBox.shrink();
+    final short = MediaQuery.sizeOf(context).height < 700 ? 2 : 4;
+    final shown = _billOpen || lines.length <= short + 1 ? lines : lines.take(short).toList();
+    return Container(
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.border.withValues(alpha: AppColors.isLight ? 1 : 0.5)),
+      ),
+      child: Column(children: [
+        for (final (n, l) in shown.indexed) ...[
+          if (n > 0) const Divider(),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Text.rich(TextSpan(text: l.displayName, children: [
+                  if (l.qty > 1) TextSpan(text: '  × ${l.qty}', style: TextStyle(color: AppColors.textMuted)),
+                ]), style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500, height: 1.25)),
+              ),
+              const SizedBox(width: 12),
+              Text(rub(l.total),
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()])),
+            ]),
+          ),
+        ],
+        if (shown.length < lines.length) ...[
+          const Divider(),
+          InkWell(
+            onTap: () => setState(() => _billOpen = true),
+            child: SizedBox(
+              height: 44,
+              child: Center(
+                child: Text('Показать ещё ${lines.length - shown.length}',
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.accent)),
+              ),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _form(BuildContext context, {bool wide = false}) {
+    return SingleChildScrollView(
           // На планшете — колонка по центру, а не суммы на весь экран.
-          padding: centeredListPadding(context, maxWidth: 680, horizontal: 20, top: 20, bottom: 20),
+          padding: wide
+              ? const EdgeInsets.fromLTRB(24, 6, 24, 24)
+              : centeredListPadding(context, maxWidth: 680, horizontal: kSaasMode ? 16 : 20, top: kSaasMode ? 2 : 20, bottom: 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1689,7 +1814,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: AppColors.wash(AppColors.warning, 0.15),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: AppColors.warning),
                   ),
                   child: const Text(
@@ -1698,15 +1823,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   ),
                 ),
               if (kSaasMode) ...[
-                Text('К оплате', style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(rub(_due),
-                      key: const ValueKey('pay-due'),
-                      style: const TextStyle(
-                          fontSize: 38, fontWeight: FontWeight.w700, height: 1.15, fontFeatures: [FontFeature.tabularFigures()])),
-                ),
+                if (!wide) SizedBox(width: double.infinity, child: _dueHeader()),
               ] else
                 Text('К оплате: ${_fmt(_due)} ${AppConstants.currencySymbol}',
                     style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w500)),
@@ -1749,8 +1866,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     style: TextStyle(color: AppColors.success, fontSize: 14),
                   ),
                 ),
-              const SizedBox(height: 16),
-              if (kSaasMode) ...[..._moneyBlock(), const SizedBox(height: 12)],
+              if (kSaasMode) ...[_billCard(), const SizedBox(height: 6), ..._moneyBlock(), const SizedBox(height: 12)] else const SizedBox(height: 16),
               if (!_closeWithoutPayment && !_training) ...[
                 BonusRedeemPanel(
                   sessionId: widget.session.id,
@@ -1808,7 +1924,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     disabledBackgroundColor: AppColors.disabled,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                   onPressed: _canPay && !_busy && !_terminalBusy ? _pay : null,
                   child: _busy
@@ -1823,8 +1939,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
               const SizedBox(height: 20),
             ],
           ),
-        ),
-      ),
     );
   }
 
@@ -1926,10 +2040,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
   Widget _toggleCard(List<Widget> rows) => Container(
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(color: AppColors.border),
         ),
-        padding: const EdgeInsets.fromLTRB(16, 4, 10, 4),
+        padding: const EdgeInsets.fromLTRB(18, 6, 12, 6),
         child: Column(children: rows),
       );
 
@@ -1979,7 +2093,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   /// Способы оплаты, суммы и что с ними не так.
   List<Widget> _moneyBlock() => [
-      if (kSaasMode && !_closeWithoutPayment) ..._methodPicker(),
+      if (kSaasMode && !_closeWithoutPayment) ..._splitLink(),
       for (final m in _showFields ? _methods : const <_PaymentMethod>[])
         if (!(m == _depM && !_showDep) && !(m == _debtM && !_showDebt)) ...[
           _amountField(
@@ -1989,7 +2103,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
           ),
           if (m == _agg && _aggregators.length > 1 && !_closeWithoutPayment) _aggregatorChips(),
         ],
-      if (kSaasMode && !_closeWithoutPayment && _cash.parse() > 0.004) _cashGrid(),
       if (!kSaasMode && _quickAmounts.isNotEmpty && !_closeWithoutPayment)
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 4),
@@ -2067,32 +2180,28 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// Чем платит гость — одним нажатием (SaaS): вся сумма встаёт на способ.
   List<Widget> _methodPicker() {
     final single = _single;
+    final low = MediaQuery.sizeOf(context).height < 700;
     Widget tile(_PaymentMethod m, IconData icon, String label) {
       final on = single == m && !_fieldsNeeded;
-      final color = on ? AppColors.accent : AppColors.textMuted;
+      final color = on ? AppColors.palette.onChipSelected : AppColors.textMuted;
       return Expanded(
         child: Semantics(
           button: true,
           selected: on,
           child: Material(
-            color: on ? AppColors.wash(AppColors.accent, 0.14) : AppColors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(
-                  color: on ? AppColors.accent : (AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.border),
-                  width: on ? 1.8 : 1),
-            ),
+            color: on ? AppColors.palette.chipSelected : AppColors.secondary,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
             child: InkWell(
               key: ValueKey('pay-${m.label}'),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(24),
               onTap: _busy || _terminalBusy ? null : () => _choose(m),
               child: SizedBox(
-                height: 72,
+                height: low ? 62 : 78,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Icon(icon, size: 24, color: color),
-                    const SizedBox(height: 4),
+                    Icon(icon, size: 25, color: color),
+                    SizedBox(height: low ? 2 : 6),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       // Подписи плиток — одного размера и при крупном шрифте.
@@ -2100,8 +2209,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
                           textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.1),
                           style: TextStyle(
                               fontSize: 15,
-                              fontWeight: on ? FontWeight.w700 : FontWeight.w500,
-                              color: on ? AppColors.textPrimary : AppColors.textMuted)),
+                              fontWeight: FontWeight.w600,
+                              color: on ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
                     ),
                   ]),
                 ),
@@ -2126,10 +2235,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (var i = 0; i < tiles.length; i++) ...[if (i > 0) const SizedBox(width: 8), tiles[i]],
       ]),
-      const SizedBox(height: 8),
+      if (charge) const SizedBox(height: 10),
       if (charge)
         OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
           onPressed: _terminalBusy || _busy ? null : _payViaTerminal,
           icon: _terminalBusy
               ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
@@ -2144,6 +2253,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
           child: Text('Терминал провёл ${rub(_terminalCharged)}',
               style: TextStyle(color: AppColors.success, fontWeight: FontWeight.w600)),
         ),
+    ];
+  }
+
+  /// Наличными и картой пополам, агрегатор, за счёт заведения — поля сумм.
+  List<Widget> _splitLink() => [
       if (!_fieldsNeeded)
         TextButton.icon(
           onPressed: () {
@@ -2154,7 +2268,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
           label: Text(_fieldsOpen ? 'Свернуть суммы' : 'Разделить оплату или другой способ'),
         ),
     ];
-  }
 
   /// Сколько гость даёт наличными: ровно, купюрами или другая сумма.
   Widget _cashGrid() {
@@ -2164,18 +2277,17 @@ class _PaymentScreenState extends State<PaymentScreen> {
     Widget chip(String label, bool on, VoidCallback tap) => OutlinedButton(
           style: OutlinedButton.styleFrom(
             minimumSize: const Size.fromHeight(46),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            backgroundColor: on ? AppColors.wash(AppColors.success, 0.14) : AppColors.surface,
-            side: BorderSide(
-                color: on ? AppColors.success : (AppColors.isLight ? AppColors.palette.fieldEdge : AppColors.border),
-                width: on ? 1.6 : 1),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            backgroundColor: on ? AppColors.palette.chipSelected : AppColors.secondary,
           ),
           onPressed: tap,
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(label,
-                style: TextStyle(fontSize: 16, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: AppColors.textPrimary)),
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: on ? FontWeight.w700 : FontWeight.w600,
+                    color: on ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
           ),
         );
     final given = _cash.parse();
@@ -2184,13 +2296,37 @@ class _PaymentScreenState extends State<PaymentScreen> {
       for (final v in notes) chip(rub(v).replaceAll(RegExp(r'\s?₽'), ''), (given - v).abs() < 0.005, () => _applyQuick(v)),
       chip('Другая', given > rest + 0.004 && !notes.contains(given), _otherCash),
     ];
-    return Padding(
-      padding: const EdgeInsets.only(top: 6, bottom: 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Гость даёт', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
-        const SizedBox(height: 6),
+    Widget sum(String label, double v, {bool end = false}) => Column(
+          crossAxisAlignment: end ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(rub(v),
+                  key: end ? const ValueKey('pay-change') : null,
+                  style: TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.7,
+                      height: 1.2,
+                      color: end && v > 0 ? AppColors.accent : AppColors.textPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()])),
+            ),
+          ],
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(26)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: sum('Гость даёт', given)),
+          const SizedBox(width: 12),
+          Expanded(child: Align(alignment: Alignment.centerRight, child: sum('Сдача', _change, end: true))),
+        ]),
+        const SizedBox(height: 10),
         LayoutBuilder(builder: (context, box) {
-          final cols = box.maxWidth >= 560 ? chips.length : 3;
+          final cols = box.maxWidth >= 560 ? chips.length : (chips.length == 4 ? 4 : 3);
           final w = (box.maxWidth - 8 * (cols - 1)) / cols;
           return Wrap(spacing: 8, runSpacing: 8, children: [for (final c in chips) SizedBox(width: w, child: c)]);
         }),
@@ -2212,25 +2348,23 @@ class _PaymentScreenState extends State<PaymentScreen> {
     });
   }
 
-  /// Итог и «Оплатить» — всегда на виду, не ниже длинного экрана (SaaS).
-  Widget _payBar() {
+  /// Чем платит гость и «Оплатить» — всегда на виду, не ниже длинного
+  /// экрана (SaaS).
+  Widget _payPanel() {
     final (String, Color, double)? status = _closeWithoutPayment
         ? null
         : _diff > 0.009
             ? ('Не хватает ${rub(_diff)}', AppColors.danger, 15)
             : _change > 0
-                ? ('Сдача ${rub(_change)}', AppColors.success, 20)
+                // Сдача крупно — в «Гость даёт»; здесь — когда та свёрнута.
+                ? (_showCash ? null : ('Сдача ${rub(_change)}', AppColors.success, 20))
                 : _diff < -0.009
                     ? ('Переплата ${rub(-_diff)} — сдача только из наличных', AppColors.danger, 15)
                     : null;
-    return Material(
-      color: AppColors.surface,
-      shape: Border(top: BorderSide(color: AppColors.border)),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: centeredListPadding(context, maxWidth: 680, horizontal: 20, top: 10, bottom: 10),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (!_closeWithoutPayment) ..._methodPicker(),
+            if (_showCash) _cashGrid(),
+            const SizedBox(height: 12),
             if (status != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -2241,8 +2375,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             FilledButton(
               key: const ValueKey('pay-button'),
               style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(54),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                minimumSize: Size.fromHeight(MediaQuery.sizeOf(context).height < 700 ? 58 : 64),
               ),
               onPressed: _canPay && !_busy && !_terminalBusy ? _pay : null,
               child: _busy
@@ -2254,14 +2387,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
                               ? 'Закрыть без оплаты'
                               : 'Оплатить ${rub(_due)}${_autoCharge > 0 ? (_qrTerminal ? ' по QR' : ' на терминале') : ''}'
                                   '${_noFiscal ? ' без кассового чека' : ''}',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                          style: const TextStyle(fontSize: 18.5, fontWeight: FontWeight.w700)),
                     ),
             ),
-          ]),
-        ),
-      ),
-    );
+          ]);
   }
+
+  /// Наличные выбраны, и суммы не разложены по полям вручную.
+  bool get _showCash => !_closeWithoutPayment && _cash.parse() > 0.004;
 
   /// Кнопка «Оплатить с терминала» — рядом с полем суммы способа «Оплата с
   /// терминала». Что именно произойдёт, решает выбранный в Настройки →
@@ -2306,7 +2439,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         key: const ValueKey('pay-unscanned'),
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: AppColors.wash(AppColors.warning, .12), borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: AppColors.wash(AppColors.warning, .12), borderRadius: BorderRadius.circular(16)),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(Icons.qr_code_scanner_rounded, size: 20, color: AppColors.warning),
           const SizedBox(width: 10),
@@ -2435,7 +2568,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
         color: Color.alphaBlend(AppColors.brass.withValues(alpha: AppColors.isLight ? 0.05 : 0.08), AppColors.surface),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.brass.withValues(alpha: 0.35), width: 0.8),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -144,6 +144,8 @@ void main() {
       .data!;
   bool enabled(WidgetTester t) => t.widget<FilledButton>(find.byKey(const ValueKey('pay-button'))).onPressed != null;
 
+  String? change(WidgetTester t) => t.widget<Text>(find.byKey(const ValueKey('pay-change'))).data;
+
   testWidgets('способ — одним нажатием, сдача и сумма всегда на виду', (t) async {
     paymentTerminalService = _Terminal();
     await open(t);
@@ -152,20 +154,20 @@ void main() {
     await shot(t, 'cash');
 
     await tap(t, find.text(rub(5000).replaceAll(RegExp(r'\s?₽'), '')));
-    expect(find.text('Сдача ${rub(3670)}'), findsOneWidget);
+    expect(change(t), rub(3670));
     await shot(t, 'change');
 
     await tap(t, find.text('Без сдачи'));
-    expect(find.textContaining('Сдача'), findsNothing);
+    expect(change(t), rub(0));
     await tap(t, find.text('Другая'));
     await t.enterText(find.byType(TextField).first, '2050');
     await t.pump();
-    expect(find.text('Сдача ${rub(720)}'), findsOneWidget);
+    expect(change(t), rub(720));
     expect(enabled(t), isTrue);
     await tap(t, find.text('Свернуть суммы'));
 
     await tap(t, find.text('Картой'));
-    expect(find.textContaining('Сдача'), findsNothing);
+    expect(find.byKey(const ValueKey('pay-change')), findsNothing);
     expect(find.text(rub(5000).replaceAll(RegExp(r'\s?₽'), '')), findsNothing, reason: 'купюры — только к наличным');
     expect(enabled(t), isTrue);
     await tap(t, find.text('Терминал'));

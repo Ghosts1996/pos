@@ -40,9 +40,9 @@ class AppFonts {
 /// Радиусы скруглений — единая шкала на всё приложение.
 class AppRadius {
   AppRadius._();
-  static const double sm = 8;
-  static const double md = 12; // карточки, поля ввода
-  static const double lg = 14; // основные кнопки, панель чека
+  static const double sm = 12;
+  static const double md = 18; // карточки, поля ввода
+  static const double lg = 26; // панель чека, листы
   static const double pill = 999;
 }
 
@@ -86,6 +86,23 @@ class AppTheme {
   /// сообщении внизу экрана) в светлой теме.
   static const Color _champagne = Color(0xFFE6C88F);
 
+  /// Блик на кнопке: латунь и шоколад выглядят объёмными, цвет самой
+  /// кнопки (красная «Удалить», зелёная «Готово») остаётся своим.
+  static Widget _sheen(BuildContext context, Set<WidgetState> states, Widget? child) => states.contains(WidgetState.disabled)
+      ? child ?? const SizedBox.shrink()
+      : DecoratedBox(
+          decoration: const ShapeDecoration(
+            shape: StadiumBorder(),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x3DFFFFFF), Color(0x00FFFFFF), Color(0x1A000000)],
+              stops: [0, 0.55, 1],
+            ),
+          ),
+          child: child,
+        );
+
   /// Тема по текущей палитре (AppColors.palette): тёмная или светлая.
   static ThemeData get current {
     final light = AppColors.isLight;
@@ -112,7 +129,7 @@ class AppTheme {
         onSecondaryContainer: AppColors.textPrimary,
         error: AppColors.danger,
         onSurface: AppColors.textPrimary,
-        onPrimary: AppColors.onAccent,
+        onPrimary: AppColors.onPrimary,
         tertiary: AppColors.brass,
         outline: AppColors.border,
         outlineVariant: AppColors.border,
@@ -123,7 +140,7 @@ class AppTheme {
         surfaceContainerLow: AppColors.surface,
         surfaceContainerLowest: AppColors.background,
         onSurfaceVariant: AppColors.textMuted,
-        onError: AppColors.onAccent,
+        onError: AppColors.on(AppColors.danger),
         inverseSurface: AppColors.textPrimary,
         onInverseSurface: AppColors.background,
         // Без него кнопка в сообщении внизу экрана бралась из тёмной схемы.
@@ -201,7 +218,13 @@ class AppTheme {
           fontWeight: FontWeight.w600,
           letterSpacing: -0.2,
         ),
-        shape: Border(bottom: BorderSide(color: AppColors.border, width: 1)),
+      ),
+
+      // «Назад» — круглая кнопка, как все кнопки шапки.
+      actionIconTheme: ActionIconThemeData(
+        backButtonIconBuilder: (_) => const _RoundIcon(Icons.arrow_back_ios_new_rounded, size: 18),
+        closeButtonIconBuilder: (_) => const _RoundIcon(Icons.close_rounded, size: 21),
+        drawerButtonIconBuilder: (_) => const _RoundIcon(Icons.menu_rounded, size: 22),
       ),
 
       cardTheme: CardThemeData(
@@ -209,8 +232,8 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          side: BorderSide(color: AppColors.border, width: 1),
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: AppColors.border.withValues(alpha: light ? 1 : 0.55)),
         ),
       ),
 
@@ -226,19 +249,18 @@ class AppTheme {
           backgroundColor: AppColors.primary,
           disabledBackgroundColor: AppColors.disabled,
           disabledForegroundColor: AppColors.disabledText,
-          foregroundColor: AppColors.onAccent,
+          foregroundColor: AppColors.onPrimary,
           minimumSize: const Size.fromHeight(AppSpacing.primaryButtonHeight),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.lg),
-          ),
+          shape: const StadiumBorder(),
           textStyle: const TextStyle(
             fontFamily: AppFonts.sans,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.1,
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.1,
           ),
           elevation: 0,
         ).copyWith(
+          backgroundBuilder: _sheen,
           // Явное pressed-состояние — на 12–15% темнее primary,
           // чтобы палец получал моментальный визуальный отклик.
           overlayColor: WidgetStateProperty.resolveWith((states) {
@@ -265,11 +287,13 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.textPrimary,
-          side: BorderSide(color: AppColors.border, width: 1.2),
-          minimumSize: const Size(64, AppSpacing.minTouchTarget),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
+          backgroundColor: AppColors.secondary,
+          disabledBackgroundColor: AppColors.disabled,
+          disabledForegroundColor: AppColors.disabledText,
+          side: BorderSide.none,
+          minimumSize: const Size(64, 50),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontFamily: AppFonts.sans, fontSize: 15.5, fontWeight: FontWeight.w600),
         ),
       ),
 
@@ -278,13 +302,13 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.primary,
-          foregroundColor: AppColors.onAccent,
+          foregroundColor: AppColors.onPrimary,
           disabledBackgroundColor: AppColors.disabled,
           disabledForegroundColor: AppColors.disabledText,
-          minimumSize: const Size(64, 48),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md)),
-          textStyle: const TextStyle(fontFamily: AppFonts.sans, fontSize: 15, fontWeight: FontWeight.w600),
-        ),
+          minimumSize: const Size(64, 50),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontFamily: AppFonts.sans, fontSize: 15.5, fontWeight: FontWeight.w700, letterSpacing: -0.1),
+        ).copyWith(backgroundBuilder: _sheen),
       ),
 
       // Та же причина, что у outlinedButtonTheme: «Отмена» в диалогах
@@ -293,6 +317,7 @@ class AppTheme {
         style: TextButton.styleFrom(
           foregroundColor: AppColors.textMuted,
           minimumSize: const Size(64, AppSpacing.minTouchTarget),
+          shape: const StadiumBorder(),
         ),
       ),
 
@@ -329,20 +354,24 @@ class AppTheme {
 
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
-        foregroundColor: AppColors.onAccent,
+        foregroundColor: AppColors.onPrimary,
         elevation: 0,
         focusElevation: 0,
         hoverElevation: 0,
         highlightElevation: 0,
         shape: const StadiumBorder(),
+        extendedTextStyle: const TextStyle(fontFamily: AppFonts.sans, fontSize: 15.5, fontWeight: FontWeight.w700, letterSpacing: -0.1),
       ),
 
       chipTheme: ChipThemeData(
+        showCheckmark: false,
         backgroundColor: AppColors.surface,
         selectedColor: AppColors.palette.chipSelected,
         // Выбранный чип в светлой теме — графитовый: рамка в цвет заливки.
         side: WidgetStateBorderSide.resolveWith((s) => BorderSide(
-            color: light && s.contains(WidgetState.selected) ? AppColors.palette.chipSelected : AppColors.border)),
+            color: s.contains(WidgetState.selected)
+                ? AppColors.palette.chipSelected
+                : AppColors.border.withValues(alpha: light ? 1 : 0.55))),
         labelStyle: TextStyle(
           fontFamily: AppFonts.sans,
           color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.disabled)
@@ -350,9 +379,10 @@ class AppTheme {
               : s.contains(WidgetState.selected)
                   ? AppColors.palette.onChipSelected
                   : AppColors.textPrimary),
-          fontSize: 13.5,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
         ),
-        checkmarkColor: light ? _champagne : AppColors.brass,
+        checkmarkColor: light ? _champagne : AppColors.palette.onChipSelected,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
       ),
 
@@ -368,7 +398,7 @@ class AppTheme {
 
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? AppColors.onAccent : AppColors.textMuted),
+            (s) => s.contains(WidgetState.selected) ? AppColors.palette.onControl : AppColors.textMuted),
         trackColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected) ? AppColors.palette.controlOn : AppColors.surfaceElevated),
         trackOutlineColor: WidgetStateProperty.resolveWith(
@@ -378,9 +408,9 @@ class AppTheme {
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected) ? AppColors.palette.controlOn : Colors.transparent),
-        checkColor: const WidgetStatePropertyAll(AppColors.onAccent),
+        checkColor: WidgetStatePropertyAll(AppColors.palette.onControl),
         side: BorderSide(color: AppColors.textMuted, width: 1.4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
       ),
 
       radioTheme: RadioThemeData(
@@ -441,13 +471,13 @@ class AppTheme {
         backgroundColor: AppColors.surfaceElevated,
         surfaceTintColor: Colors.transparent,
         showDragHandle: false,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(30))),
       ),
 
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: AppColors.textPrimary,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(10),
         ),
         textStyle: TextStyle(fontFamily: AppFonts.sans, color: AppColors.background, fontSize: 12),
       ),
@@ -470,8 +500,8 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(fontFamily: AppFonts.sans, fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: -0.2, color: AppColors.textPrimary),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: AppColors.border),
+          borderRadius: BorderRadius.circular(28),
+          side: BorderSide(color: AppColors.border.withValues(alpha: light ? 1 : 0.55)),
         ),
         // Поля по бокам 20 вместо 40: на узком телефоне (320–360 dp) окну
         // с формой не хватало ширины. Планшет не меняется — ширину диалога
@@ -493,4 +523,20 @@ class AppTheme {
       splashFactory: InkRipple.splashFactory,
     );
   }
+}
+
+/// Круглая подложка под значком шапки.
+class _RoundIcon extends StatelessWidget {
+  const _RoundIcon(this.icon, {required this.size});
+  final IconData icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 42,
+        height: 42,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: AppColors.secondary, shape: BoxShape.circle),
+        child: Icon(icon, size: size, color: AppColors.textPrimary),
+      );
 }

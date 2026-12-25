@@ -21,6 +21,7 @@ import '../../widgets/editor_parts.dart';
 import 'chain_transfer_screen.dart';
 import 'inventory_item_detail_screen.dart';
 import 'processing_screen.dart';
+import 'receipts_journal_screen.dart';
 import 'receiving_screen.dart';
 import 'writeoff_screen.dart';
 import '../../widgets/data_wait.dart';
@@ -251,7 +252,7 @@ class _StockHomeState extends State<StockHome> {
         key: const Key('stock-more'),
         icon: Icons.more_horiz_rounded,
         title: 'Ещё',
-        text: AppScope.chainId == null ? 'Новый продукт, разделка' : 'Разделка, перемещение',
+        text: 'Журнал поступлений, разделка',
         onTap: () => _more(all),
       ),
     ];
@@ -299,6 +300,8 @@ class _StockHomeState extends State<StockHome> {
         top: false,
         child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(4, 0, 4, 12), children: [
           row(ctx, 'new', Icons.add_box_outlined, 'Новый продукт', 'Отсканировать или вписать название', () => _new(all)),
+          row(ctx, 'journal', Icons.receipt_long_outlined, 'Журнал поступлений', 'Что пришло, от кого и когда. Исправить ошибку',
+              () => _go(const ReceiptsJournalScreen())),
           row(ctx, 'cut', Icons.content_cut_rounded, 'Разделка и переработка', 'Из одного сырья — несколько продуктов',
               () => _go(ProcessingScreen(employee: widget.employee))),
           if (AppScope.chainId != null)
@@ -338,7 +341,7 @@ class _OrderRow extends StatelessWidget {
             child: Material(
               color: alarm ? AppColors.wash(AppColors.warning, .11) : AppColors.surface,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(22),
                 side: alarm ? BorderSide.none : BorderSide(color: AppColors.border),
               ),
               clipBehavior: Clip.antiAlias,
@@ -417,7 +420,7 @@ class _ActionTile extends StatelessWidget {
     return Material(
       color: main ? AppColors.primary : AppColors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         side: main ? BorderSide.none : BorderSide(color: AppColors.border),
       ),
       clipBehavior: Clip.antiAlias,

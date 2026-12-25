@@ -386,7 +386,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
         padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
         decoration: BoxDecoration(
           color: AppColors.danger.withValues(alpha: bright ? 0.32 : 0.18),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(color: AppColors.danger, width: 2),
         ),
         child: Row(
@@ -484,7 +484,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
         color: AppColors.wash(AppColors.success, 0.10),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.success.withValues(alpha: 0.55)),
       ),
       child: fit
@@ -518,7 +518,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
     final color = min >= danger ? AppColors.danger : (min >= warn ? AppColors.warning : AppColors.textMuted);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(color: AppColors.wash(color, 0.14), borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: AppColors.wash(color, 0.14), borderRadius: BorderRadius.circular(14)),
       child: Text('$min мин', style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 13)),
     );
   }
@@ -549,7 +549,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: unaccepted ? AppColors.danger : AppColors.border, width: unaccepted ? 2 : 1),
       ),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -636,8 +636,8 @@ class _KitchenScreenState extends State<KitchenScreen> {
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.warning,
-                      side: BorderSide(color: AppColors.warning.withValues(alpha: 0.7)),
-                      minimumSize: const Size(0, 44),
+                      backgroundColor: AppColors.wash(AppColors.warning, 0.14),
+                      minimumSize: const Size(0, 48),
                     ),
                     onPressed: _busy.contains('accept:${s.id}') ? null : () => _accept(s, freshIds),
                     icon: const Icon(Icons.local_fire_department_outlined, size: 18),
@@ -707,7 +707,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
               margin: const EdgeInsets.only(left: 6),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: AppColors.border),
               ),
               child: Text('${s.tableName} · $n шт.', style: const TextStyle(fontSize: 13)),
@@ -772,7 +772,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
 
   Widget _stateChip(String text, Color color) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(color: AppColors.wash(color, 0.14), borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(color: AppColors.wash(color, 0.14), borderRadius: BorderRadius.circular(14)),
         child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12.5)),
       );
 

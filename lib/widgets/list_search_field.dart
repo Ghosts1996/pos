@@ -48,7 +48,7 @@ class _ListSearchFieldState extends State<ListSearchField> {
             isDense: true,
             filled: true,
             fillColor: AppColors.surface,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
             suffixIcon: _c.text.isEmpty
                 ? null
                 : IconButton(

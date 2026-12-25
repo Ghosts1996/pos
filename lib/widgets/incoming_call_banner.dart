@@ -214,7 +214,7 @@ class IncomingCallCard extends StatelessWidget {
         elevation: 3,
         shadowColor: AppColors.primary.withValues(alpha: 0.25),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: AppColors.success.withValues(alpha: 0.7), width: 1.5),
         ),
         child: Padding(

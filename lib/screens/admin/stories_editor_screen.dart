@@ -104,7 +104,7 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: s.isLive ? AppColors.success.withValues(alpha: 0.5) : AppColors.border),
         ),
         child: Column(
@@ -144,7 +144,7 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
             const SizedBox(height: 6),
             if (kSaasMode && s.imageUrl.isNotEmpty) ...[
               ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(14),
                 child: AspectRatio(
                   aspectRatio: 16 / 7,
                   child: CachedNetworkImage(
@@ -290,12 +290,12 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
                   final m = list[i];
                   final url = m.item.imageUrl.isNotEmpty ? m.item.imageUrl : m.categoryImage;
                   return InkWell(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(16),
                     onTap: () => Navigator.pop(ctx, (url: url, itemId: m.item.id)),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Expanded(
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(16),
                           child: CachedNetworkImage(imageUrl: url, fit: BoxFit.cover, memCacheWidth: 400),
                         ),
                       ),

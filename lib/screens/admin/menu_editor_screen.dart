@@ -246,7 +246,16 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
           ),
       ],
     );
-    return tile;
+    if (sub) return tile;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      child: Material(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: tile,
+      ),
+    );
   }
 
   Future<void> _categoryAction(BuildContext context, String a, MenuCategory cat, MenuTree tree, int total) async {
@@ -454,7 +463,7 @@ class _EditableThumb extends StatelessWidget {
         child: Stack(
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(14),
               child: SizedBox(
                 width: 44,
                 height: 44,

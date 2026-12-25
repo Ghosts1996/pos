@@ -102,7 +102,7 @@ class _TableAiTipsBarState extends State<TableAiTipsBar> {
       padding: const EdgeInsets.fromLTRB(14, 10, 6, 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border, width: 0.8),
       ),
       child: Column(
@@ -167,7 +167,7 @@ class _TipPill extends StatelessWidget {
     return Material(
       color: AppColors.background,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(26),
           side: BorderSide(color: AppColors.border, width: 0.8)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

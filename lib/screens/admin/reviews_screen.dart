@@ -116,7 +116,7 @@ class _ReviewsScreenState extends State<ReviewsScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.border),
       ),
       child: Row(
@@ -163,7 +163,7 @@ class _ReviewsScreenState extends State<ReviewsScreen> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: AppColors.surface,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: r.rating <= 3
                   ? AppColors.danger.withValues(alpha: 0.5)

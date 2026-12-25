@@ -89,7 +89,7 @@ class _GuestsList extends StatelessWidget {
                 Container(
                   decoration: BoxDecoration(
                     color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(22),
                     border: Border.all(color: AppColors.border, width: 0.8),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -194,7 +194,7 @@ class _Hint extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: Color.alphaBlend(AppColors.brass.withValues(alpha: 0.07), AppColors.surface),
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.brass.withValues(alpha: 0.35), width: 0.8),
         ),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -237,7 +237,7 @@ class _TableDeposits extends StatelessWidget {
                 Container(
                   decoration: BoxDecoration(
                     color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(22),
                     border: Border.all(color: AppColors.border, width: 0.8),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -380,7 +380,7 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
           Container(
             decoration: BoxDecoration(
               color: AppColors.surface,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(22),
               border: Border.all(color: AppColors.border, width: 0.8),
             ),
             clipBehavior: Clip.antiAlias,

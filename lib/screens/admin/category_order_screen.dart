@@ -64,7 +64,7 @@ class _CategoryOrderScreenState extends State<CategoryOrderScreen> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Material(
                       color: AppColors.surface,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: AppColors.border)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: AppColors.border)),
                       child: Padding(
                         padding: const EdgeInsets.only(left: 16),
                         child: Row(children: [

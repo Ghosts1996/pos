@@ -9,6 +9,7 @@ import '../utils/table_label.dart';
 import 'hall_drawing_builder.dart';
 import 'hall_plan_view.dart';
 import 'table_shape.dart';
+import 'table_tile.dart';
 
 /// Занятый интервал стола для подписи на карте выбора. Не привязан к
 /// [ReservationModel]: на кассе подпись — из брони с именем гостя, в
@@ -45,6 +46,8 @@ class TablePickerMap extends StatefulWidget {
   final int durationMinutes;
   final String? selectedTableId;
   final ValueChanged<TableModel> onSelect;
+  /// На кассе — те же столы со стульями, что в зале; у гостя — цвета заведения.
+  final bool kassa;
 
   const TablePickerMap({
     super.key,
@@ -55,6 +58,7 @@ class TablePickerMap extends StatefulWidget {
     required this.durationMinutes,
     required this.onSelect,
     this.selectedTableId,
+    this.kassa = false,
   });
 
   static Color get _freeColor => AppColors.palette.tableFree;
@@ -122,12 +126,17 @@ class _TablePickerMapState extends State<TablePickerMap> {
       tables: shown,
       walls: walls,
       labels: labels,
-      wallColor: Color.lerp(Theme.of(context).colorScheme.onSurface, Theme.of(context).colorScheme.surface, 0.2)!,
-      floorColor: Theme.of(context).colorScheme.surface,
+      wallColor: widget.kassa
+          ? HallPlanView.kHallWallColor
+          : Color.lerp(Theme.of(context).colorScheme.onSurface, Theme.of(context).colorScheme.surface, 0.2)!,
+      floorColor: widget.kassa ? AppColors.palette.hallFloor : Theme.of(context).colorScheme.surface,
       lineColor: Theme.of(context).dividerColor,
       tileBuilder: (t) {
         final free = widget.freeTableIds.contains(t.id);
         final selected = t.id == widget.selectedTableId;
+        if (widget.kassa) {
+          return TableTile(table: t, editorMode: true, selected: selected, dimmed: !free && !selected, onTap: () => _openInfo(context, t, free));
+        }
         final color = selected
             ? TablePickerMap._selectedColor
             : (free ? TablePickerMap._freeColor : TablePickerMap._busyColor);

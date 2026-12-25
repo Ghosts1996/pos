@@ -219,9 +219,9 @@ class _RecipesTabState extends State<RecipesTab> {
     return Material(
       color: AppColors.wash(AppColors.brass, 0.12),
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16), side: BorderSide(color: AppColors.wash(AppColors.brass, 0.4))),
+          borderRadius: BorderRadius.circular(20), side: BorderSide(color: AppColors.wash(AppColors.brass, 0.4))),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         onTap: () => _linkAll(all),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
@@ -311,7 +311,7 @@ class _Overview extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(24),
         border: Border.all(color: AppColors.border),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -385,11 +385,11 @@ class _DishCard extends StatelessWidget {
       child: Material(
         color: AppColors.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: bad ? AppColors.wash(AppColors.danger, 0.6) : AppColors.border),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -464,7 +464,7 @@ class _Avatar extends StatelessWidget {
               fontSize: 18, fontWeight: FontWeight.w700, color: faded ? AppColors.textMuted : AppColors.brass)),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(16),
       child: SizedBox(
         width: 46,
         height: 46,

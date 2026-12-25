@@ -285,7 +285,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: AppColors.wash(AppColors.accent, 0.08),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(16),
                 ),
                 child: Row(children: [
                   Expanded(child: Text('Меню на $guests гостей', style: const TextStyle(fontWeight: FontWeight.w600))),

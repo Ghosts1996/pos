@@ -370,7 +370,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: color.withValues(alpha: 0.6)),
       ),
       padding: const EdgeInsets.all(14),
@@ -801,6 +801,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
               ),
               Expanded(
                 child: TablePickerMap(
+                  kassa: kSaasMode,
                   tables: allTables,
                   freeTableIds: freeIds,
                   busyIntervals: busyIntervals,

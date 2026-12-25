@@ -193,7 +193,7 @@ class _ServiceChargeSettingsScreenState extends State<ServiceChargeSettingsScree
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(16),
                           border: Border.all(color: AppColors.border),
                         ),
                         child: Text(
@@ -208,7 +208,7 @@ class _ServiceChargeSettingsScreenState extends State<ServiceChargeSettingsScree
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: AppColors.wash(AppColors.warning, 0.10),
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
                       ),
                       child: const Text(

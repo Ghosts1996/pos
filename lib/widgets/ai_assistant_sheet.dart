@@ -293,7 +293,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
             CircleAvatar(
               radius: 16,
               backgroundColor: AppColors.primary,
-              child: const Icon(Icons.auto_awesome, size: 18, color: AppColors.onAccent),
+              child: Icon(Icons.auto_awesome, size: 18, color: AppColors.onPrimary),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -351,7 +351,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
         constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
         decoration: BoxDecoration(
           color: isMine ? AppColors.primary : AppColors.surfaceElevated,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppColors.border),
         ),
         child: line.text.isEmpty
@@ -373,7 +373,7 @@ class _AiAssistantSheetState extends State<AiAssistantSheet> {
                 : AiRichText(
                 isMine ? line.text.replaceAll('*', '') : line.text,
                 style: TextStyle(
-                  color: isMine ? AppColors.onAccent : AppColors.textPrimary,
+                  color: isMine ? AppColors.onPrimary : AppColors.textPrimary,
                   fontSize: 14,
                   height: 1.35,
                 ),

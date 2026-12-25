@@ -30,7 +30,7 @@ void main() {
         }
       });
       test('надпись на кнопке, выбранном чипе и всплывающем сообщении', () {
-        expect(_contrast(AppColors.onAccent, p.primary), greaterThanOrEqualTo(p.brightness == Brightness.light ? 4.5 : 4.0));
+        expect(_contrast(p.onPrimary, p.primary), greaterThanOrEqualTo(4.5));
         expect(_contrast(p.onChipSelected, p.chipSelected), greaterThanOrEqualTo(4.5));
         expect(_contrast(p.onSnack, p.snack), greaterThanOrEqualTo(7));
       });
@@ -91,9 +91,9 @@ void main() {
     });
   });
 
-  test('тёмная тема: подложки и плитки столов — как раньше', () {
+  test('тёмная тема: подложки прозрачные, плитка стола — цветом состояния', () {
     AppColors.palette = AppPalette.dark;
-    expect(AppColors.accent, AppPalette.dark.primary);
+    expect(AppColors.wash(AppColors.brass, 0.1), AppPalette.dark.brass.withValues(alpha: 0.1));
     expect(AppColors.wash(AppColors.warning, 0.12), AppPalette.dark.warning.withValues(alpha: 0.12));
     expect(TableStateColors.fill(TableState.free), AppPalette.dark.surface);
     expect(TableStateColors.fill(TableState.occupied),
@@ -112,7 +112,7 @@ void main() {
     final light = AppTheme.current;
     expect(light.brightness, Brightness.light);
     expect(light.scaffoldBackgroundColor, AppPalette.light.background);
-    expect(light.colorScheme.onPrimary, AppColors.onAccent);
+    expect(light.colorScheme.onPrimary, AppPalette.light.onPrimary);
     AppColors.palette = AppPalette.dark;
     expect(AppTheme.current.brightness, Brightness.dark);
     expect(AppTheme.current.scaffoldBackgroundColor, AppPalette.dark.background);

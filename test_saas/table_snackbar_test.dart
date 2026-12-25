@@ -109,7 +109,7 @@ void main() {
   for (final scale in [1.0, 1.3]) {
     testWidgets('стол: сообщение — над панелью итога, шрифт ×$scale', (t) async {
       await show(t, TableDetailScreen(table: table, employee: emp, sessionId: session.id), scale);
-      final pay = find.text('Закрыть стол');
+      final pay = find.text('Оплатить');
       expect(pay, findsOneWidget);
       ScaffoldMessenger.of(t.element(pay)).showSnackBar(const SnackBar(content: Text('проверка')));
       await t.pump();
@@ -124,13 +124,20 @@ void main() {
 
   testWidgets('меню: добавили блюдо — плашки нет, количество на карточке растёт', (t) async {
     await show(t, MenuSelectionScreen(session: session, employeeId: emp.id, employeeName: emp.name), 1);
-    await t.tap(find.text('Напитки и коктейли'));
+    // Разделов много — нужный может быть за краем строки: тогда через «Все разделы».
+    if (find.text('Напитки и коктейли').evaluate().isEmpty) {
+      await t.tap(find.byKey(const Key('menu-all-sections')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await t.ensureVisible(find.text('Напитки и коктейли').last);
+    }
+    await t.tap(find.text('Напитки и коктейли').last);
     for (var i = 0; i < 12; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
       await t.pump(const Duration(milliseconds: 60));
     }
     expect(find.text('2'), findsWidgets);
-    await t.tap(find.byIcon(Icons.add_circle).first);
+    await t.tap(find.text('Капучино 300 мл'));
     for (var i = 0; i < 20; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
       await t.pump(const Duration(milliseconds: 60));

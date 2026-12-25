@@ -137,6 +137,9 @@ void main() {
           }
           // Пусто — экран не дорисовался бы: проверяем, что что-то есть.
           expect(find.byType(Scaffold), findsWidgets);
+          // TERM_SHOTS=<папка> и --update-goldens — снимки, чтобы посмотреть глазами.
+          final shots = Platform.environment['TERM_SHOTS'];
+          if (shots != null) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$shots/$label ${e.key} $scale.png'));
           await closeScreen(t); // таймеры служб (до часа) — дождаться
           FlutterError.onError = old;
           expect(problems, isEmpty, reason: '$label, ${e.key}, ×$scale');

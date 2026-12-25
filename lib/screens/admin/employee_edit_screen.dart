@@ -360,7 +360,7 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: AppColors.wash(AppColors.danger, 0.12),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: AppColors.danger.withValues(alpha: 0.5)),
                 ),
                 child: Row(children: [
@@ -550,7 +550,7 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
           color: AppColors.wash(AppColors.warning, 0.12),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Text('$locked. Сейчас: ${_emp?.payTerms.summary() ?? ''}.',
             style: const TextStyle(fontSize: 13)),
@@ -610,7 +610,7 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: AppColors.selection,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Text.rich(TextSpan(children: [
           TextSpan(
@@ -632,7 +632,7 @@ class _EmployeeEditScreenState extends State<EmployeeEditScreen> {
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         decoration: BoxDecoration(
           color: AppColors.surface,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(color: AppColors.border),
         ),
         // Прозрачный Material: отклик нажатия строк-переключателей виден на

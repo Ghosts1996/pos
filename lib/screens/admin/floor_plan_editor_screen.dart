@@ -15,6 +15,8 @@ import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/hall_layout.dart';
 import '../../utils/table_label.dart';
+import '../../widgets/hall_table_art.dart';
+import '../../widgets/app_backdrop.dart';
 import '../../widgets/hall_plan_view.dart';
 import '../../widgets/hall_walls_painter.dart';
 import '../../widgets/table_shape.dart';
@@ -258,6 +260,48 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     }
   }
 
+  /// Такой же стол рядом: справа, снизу, слева, сверху — где свободно.
+  Future<void> _copyTable(TableModel table) async {
+    final t = _live(table);
+    final o = hallTileOffset(t);
+    final size = hallTileSize(t);
+    final id = _fs.newTableId();
+    var copy = TableModel(
+      id: id,
+      name: _suggestName(),
+      x: t.x,
+      y: t.y,
+      seats: t.seats,
+      shape: t.shape,
+      rotation: t.rotation,
+      maxOpenSessions: t.maxOpenSessions,
+      zone: t.zone,
+    );
+    final dx = size.width + kHallGridStep, dy = size.height + kHallGridStep;
+    var placed = false;
+    for (final d in [Offset(dx, 0), Offset(0, dy), Offset(-dx, 0), Offset(0, -dy)]) {
+      final left = o.left + d.dx, top = o.top + d.dy;
+      if (left < 0 || top < 0 || left + size.width > kHallCanvas.width || top + size.height > kHallCanvas.height) continue;
+      final f = hallFractionForTopLeft(left, top, size);
+      final next = copy.copyWith(x: f.x, y: f.y);
+      if (_collides(next)) continue;
+      copy = next;
+      placed = true;
+      break;
+    }
+    if (!placed) {
+      final f = _nextFreePosition(t.zone, size);
+      copy = copy.copyWith(x: f.x, y: f.y);
+    }
+    try {
+      await _fs.addTable(copy);
+      if (kSaasMode && t.isCabin) await _fs.setTableHourlyPrice(id, t.hourlyPrice);
+      if (mounted) setState(() => _selectedId = id);
+    } catch (e) {
+      _snack('Не удалось добавить стол: ${humanError(e, lower: true)}');
+    }
+  }
+
   Future<void> _editTable(TableModel table) async {
     final result = await _showTableDialog(existing: table);
     if (result == null || !mounted) return;
@@ -478,120 +522,60 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         Widget stepper(String label, int value, int min, int max, ValueChanged<int> onChanged) => Row(
               children: [
-                Expanded(child: Text(label)),
-                IconButton(
+                Expanded(child: Text(label, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500))),
+                IconButton.filledTonal(
                   tooltip: 'Меньше',
-                  icon: const Icon(Icons.remove_circle_outline),
+                  icon: const Icon(Icons.remove),
                   onPressed: value > min ? () => setSt(() => onChanged(value - 1)) : null,
                 ),
                 SizedBox(
-                  width: 32,
+                  width: 40,
                   child: Text('$value',
-                      textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                      textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
                 ),
-                IconButton(
+                IconButton.filledTonal(
                   tooltip: 'Больше',
-                  icon: const Icon(Icons.add_circle_outline),
+                  icon: const Icon(Icons.add),
                   onPressed: value < max ? () => setSt(() => onChanged(value + 1)) : null,
                 ),
               ],
             );
         return AlertDialog(
           title: Text(existing == null ? 'Новый стол' : 'Стол «${existing.name}»'),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
           content: SizedBox(
-            width: 380,
+            width: 440,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  _TableStage(
+                    table: TableModel(
+                        id: '', name: nameCtrl.text.trim(), x: 0, y: 0, seats: seats, shape: shape, rotation: rotation),
+                    onRotate: tableShapeRotates(shape) ? () => setSt(() => rotation = (rotation + 1) % 4) : null,
+                  ),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(builder: (_, box) {
+                    final cols = box.maxWidth >= 400 ? 6 : 3;
+                    final w = (box.maxWidth - 8 * (cols - 1)) / cols;
+                    return Wrap(spacing: 8, runSpacing: 8, children: [
+                      for (final s in kTableShapes)
+                        SizedBox(
+                          width: w,
+                          child: _ShapeTile(shape: s, selected: shape == s, onTap: () => setSt(() => shape = s)),
+                        ),
+                    ]);
+                  }),
+                  const SizedBox(height: 16),
                   TextField(
                     controller: nameCtrl,
-                    autofocus: existing == null,
                     decoration: InputDecoration(labelText: 'Название', errorText: error),
+                    onChanged: (_) => setSt(() => error = null),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   stepper('Мест за столом', seats, 1, 99, (v) => seats = v),
-                  stepper('Чеков одновременно', maxOpenSessions, 1, 6, (v) => maxOpenSessions = v),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('Несколько чеков — когда компания платит раздельно.',
-                        style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
-                  ),
-                  if (kSaasMode) ...[
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                      decoration: BoxDecoration(
-                        color: cabin ? AppColors.selection : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: cabin ? AppColors.brass : AppColors.border),
-                      ),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        SwitchListTile(
-                          key: const Key('table-cabin'),
-                          contentPadding: EdgeInsets.zero,
-                          value: cabin,
-                          onChanged: (v) => setSt(() {
-                            cabin = v;
-                            hourError = null;
-                          }),
-                          secondary: Icon(Icons.schedule, color: cabin ? AppColors.brass : AppColors.textMuted),
-                          title: const Text('Кабинка — оплата по часам', style: TextStyle(fontWeight: FontWeight.w600)),
-                          subtitle: Text(
-                              cabin
-                                  ? 'Счёт на этом столе сразу считает время, каждый следующий час касса добавит сама.'
-                                  : 'Выключено — плата за время не берётся. Включите и укажите цену часа, чтобы стол стал кабинкой.',
-                              style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
-                        ),
-                        if (cabin)
-                          TextField(
-                            key: const Key('table-hour-price'),
-                            controller: hourCtrl,
-                            autofocus: existing?.isCabin != true,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: InputDecoration(
-                              labelText: 'Цена за 1 час, ₽',
-                              suffixText: '₽/час',
-                              errorText: hourError,
-                            ),
-                          ),
-                      ]),
-                    ),
-                  ],
-                  Text('Форма', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
-                  const SizedBox(height: 6),
-                  Wrap(spacing: 6, runSpacing: 6, children: [
-                    for (final s in kTableShapes)
-                      ChoiceChip(
-                        avatar: Icon(_shapeIcon(s), size: 18, color: _onChip(shape == s)),
-                        label: Text(tableShapeLabel(s)),
-                        selected: shape == s,
-                        onSelected: (_) => setSt(() => shape = s),
-                      ),
-                  ]),
-                  if (tableShapeRotates(shape)) ...[
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      _ShapePreview(shape: shape, rotation: rotation),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => setSt(() => rotation = (rotation + 1) % 4),
-                          icon: const Icon(Icons.rotate_right),
-                          label: const Text('Повернуть'),
-                        ),
-                      ),
-                    ]),
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                          'Повернуть можно и прямо на схеме кнопкой ⟳. Ставьте столы вплотную — '
-                          'из длинных и угловых собираются столы буквой Г и П.',
-                          style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: zoneCtrl,
                     decoration: const InputDecoration(
@@ -615,6 +599,54 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                         onSelected: (_) => setSt(() => zoneCtrl.clear()),
                       ),
                     ]),
+                  ],
+                  const SizedBox(height: 14),
+                  stepper('Счетов на столе сразу', maxOpenSessions, 1, 6, (v) => maxOpenSessions = v),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text('Два и больше, если компании платят раздельно.',
+                        style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                  ),
+                  if (kSaasMode) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                      decoration: BoxDecoration(
+                        color: cabin ? AppColors.selection : Colors.transparent,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: cabin ? AppColors.brass : AppColors.border),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        SwitchListTile(
+                          key: const Key('table-cabin'),
+                          contentPadding: EdgeInsets.zero,
+                          value: cabin,
+                          onChanged: (v) => setSt(() {
+                            cabin = v;
+                            hourError = null;
+                          }),
+                          secondary: Icon(Icons.schedule, color: cabin ? AppColors.brass : AppColors.textMuted),
+                          title: const Text('Кабинка: оплата по часам', style: TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: Text(
+                              cabin
+                                  ? 'Счёт на этом столе сразу считает время, каждый следующий час касса добавит сама.'
+                                  : 'Для кабинок, бильярда и приставок. У обычного стола выключено.',
+                              style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                        ),
+                        if (cabin)
+                          TextField(
+                            key: const Key('table-hour-price'),
+                            controller: hourCtrl,
+                            autofocus: existing?.isCabin != true,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Цена за 1 час, ₽',
+                              suffixText: '₽/час',
+                              errorText: hourError,
+                            ),
+                          ),
+                      ]),
+                    ),
                   ],
                 ],
               ),
@@ -814,33 +846,23 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
   /// Рамки поверх схемы: выбранный стол и место, куда встанет перетаскиваемый.
   Widget _overlay() {
-    Widget frame(TableModel t, Rect r, Color color, {double fillAlpha = 0.18}) => Positioned(
+    Widget frame(TableModel t, Rect r, Color color) => Positioned(
           left: r.left,
           top: r.top,
           child: TableShapeBox(
             table: t,
             size: r.size,
-            fill: color.withValues(alpha: fillAlpha),
+            fill: color.withValues(alpha: 0.22),
             borderColor: color,
             borderWidth: 3,
             child: const SizedBox.shrink(),
           ),
         );
-    final selected = _selectedId == null ? null : _inZone.where((t) => t.id == _selectedId).firstOrNull;
     final dragging = _dragging, drop = _drop;
     return IgnorePointer(
       child: Stack(clipBehavior: Clip.none, children: [
-        if (selected != null && dragging == null)
-          frame(
-            selected,
-            Rect.fromLTWH(hallTileOffset(selected).left, hallTileOffset(selected).top, hallTileSize(selected).width,
-                    hallTileSize(selected).height)
-                .inflate(6),
-            AppColors.accent,
-            fillAlpha: 0,
-          ),
         if (dragging != null && drop != null) ...[
-          frame(dragging, drop.rect.inflate(5), drop.blocked ? AppColors.danger : AppColors.success, fillAlpha: 0.22),
+          frame(dragging, drop.rect.inflate(5), drop.blocked ? AppColors.danger : AppColors.success),
           Positioned(
             left: drop.rect.left,
             top: drop.rect.top,
@@ -856,9 +878,10 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
   // ---------- Стены ----------
 
-  void _enterWallMode() {
+  void _enterWallMode([_DrawTool tool = _DrawTool.wall]) {
     setState(() {
       _wallMode = true;
+      _tool = tool;
       _selectedId = null;
       _selectedWallId = null;
       _drawnIds.clear();
@@ -1258,36 +1281,19 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     final labelTool = _tool == _DrawTool.label;
     final String hint;
     if (labelTool) {
-      hint = 'Коснитесь схемы — появится подпись: вход, выход, кухня или заметка. '
-          'Подпись можно перетащить, коснитесь её, чтобы изменить или удалить.';
+      hint = 'Коснитесь схемы там, где нужна надпись: вход, кухня, заметка';
     } else if (selected) {
-      hint = 'Стена выбрана — её можно удалить. Коснитесь пустого места, чтобы снять выбор.';
+      hint = 'Стена выбрана';
     } else if (_draft.isEmpty) {
-      hint = 'Ведите пальцем по схеме — стена ляжет ровно по сетке. Или касайтесь углов помещения по очереди. '
-          'Схему двигайте двумя пальцами.';
+      hint = 'Ведите пальцем: стена ляжет ровно по сетке. Схему двигают двумя пальцами';
     } else if (_draft.length >= 3) {
-      hint = 'Продолжайте из синей точки или коснитесь первой точки — контур замкнётся.';
+      hint = 'Коснитесь первой точки, и контур замкнётся';
     } else {
-      hint = 'Ведите дальше из синей точки — стены соединятся. Из другого места начнётся новая стена.';
+      hint = 'Ведите дальше из последней точки, стены соединятся';
     }
-    return Material(
-      color: AppColors.surfaceElevated,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(Icons.architecture, color: AppColors.accent, size: 20),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(hint, style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
-              ),
-            ]),
-            const SizedBox(height: 8),
+    return _bar(Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(hint, style: TextStyle(fontSize: 14, height: 1.3, color: AppColors.textMuted)),
+            const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
               SegmentedButton<_DrawTool>(
                 showSelectedIcon: false,
@@ -1339,55 +1345,145 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                 label: const Text('Готово'),
               ),
             ]),
-          ]),
+          ]));
+  }
+
+  /// Нижняя панель редактора: инструменты, выбранный стол, рисование стен.
+  Widget _bar(Widget child) => SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: RaisedPanel(
+              margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              padding: const EdgeInsets.all(16),
+              radius: 28,
+              child: child,
+            ),
+          ),
         ),
-      ),
-    );
+      );
+
+  /// Ничего не выбрано: что можно добавить и коротко — что делать.
+  Widget _toolBar() {
+    final n = _inZone.length;
+    final seats = _inZone.fold<int>(0, (a, t) => a + t.seats);
+    Widget tool(String label, IconData icon, String tip, VoidCallback onTap) => Expanded(
+          child: Tooltip(
+            message: tip,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 54),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+              onPressed: onTap,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(icon, size: 19),
+                  const SizedBox(width: 7),
+                  Text(label),
+                ]),
+              ),
+            ),
+          ),
+        );
+    return _bar(Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(
+          n == 0
+              ? 'Здесь пока пусто'
+              : '$n ${pluralRu(n, 'стол', 'стола', 'столов')}, ${seatsLabel(seats)}',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
+      const SizedBox(height: 2),
+      Text(n == 0 ? 'Поставьте первый стол, потом обведите стены' : 'Нажмите на стол, чтобы подвинуть или изменить',
+          style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
+      const SizedBox(height: 14),
+      Row(children: [
+        Expanded(
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 54), padding: const EdgeInsets.symmetric(horizontal: 10)),
+            onPressed: _addTable,
+            icon: const Icon(Icons.add),
+            label: const Text('Стол'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        tool('Стены', Icons.architecture, 'Нарисовать стены помещения', _enterWallMode),
+        const SizedBox(width: 8),
+        tool('Надпись', Icons.title, 'Подписать вход, кухню, заметку', () => _enterWallMode(_DrawTool.label)),
+      ]),
+    ]));
   }
 
   /// Панель выбранного стола: стрелки, поворот, настройки.
   Widget _selectionBar(TableModel t) {
-    Widget arrow(IconData icon, String tip, double dx, double dy) => IconButton.filledTonal(
-          tooltip: tip,
-          icon: Icon(icon),
-          onPressed: () => _nudge(t, dx, dy),
+    Widget round(IconData icon, String tip, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: IconButton(
+            tooltip: tip,
+            icon: Icon(icon, size: 21),
+            style: IconButton.styleFrom(
+              backgroundColor: AppColors.secondary,
+              foregroundColor: AppColors.textPrimary,
+              minimumSize: const Size(46, 46),
+            ),
+            onPressed: onTap,
+          ),
         );
-    return Material(
-      color: AppColors.surfaceElevated,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Row(children: [
-              Expanded(
-                child: Text('${t.name} · ${seatsLabel(t.seats)}',
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-              ),
-              TextButton.icon(
-                onPressed: () => _editTable(t),
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                label: const Text('Изменить'),
-              ),
-              IconButton(
-                tooltip: 'Готово',
-                icon: const Icon(Icons.close),
-                onPressed: () => setState(() => _selectedId = null),
-              ),
-            ]),
-            Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center, children: [
-              arrow(Icons.arrow_back, 'Влево', -1, 0),
-              arrow(Icons.arrow_upward, 'Вверх', 0, -1),
-              arrow(Icons.arrow_downward, 'Вниз', 0, 1),
-              arrow(Icons.arrow_forward, 'Вправо', 1, 0),
-              if (tableShapeRotates(t.shape))
-                IconButton.filledTonal(
-                    tooltip: 'Повернуть', icon: const Icon(Icons.rotate_right), onPressed: () => _rotate(t)),
-            ]),
+    return _bar(Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        SizedBox(width: 62, height: 54, child: _TableThumb(table: t)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
+            Text(
+                [
+                  seatsLabel(t.seats),
+                  tableShapeLabel(t.shape).toLowerCase(),
+                  if (t.isCabin) '${rub(t.hourlyPrice)} в час',
+                ].join(', '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
           ]),
         ),
+        round(Icons.close, 'Готово', () => setState(() => _selectedId = null)),
+      ]),
+      const SizedBox(height: 12),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          round(Icons.arrow_back, 'Влево', () => _nudge(t, -1, 0)),
+          round(Icons.arrow_forward, 'Вправо', () => _nudge(t, 1, 0)),
+          round(Icons.arrow_upward, 'Вверх', () => _nudge(t, 0, -1)),
+          round(Icons.arrow_downward, 'Вниз', () => _nudge(t, 0, 1)),
+          if (tableShapeRotates(t.shape)) round(Icons.rotate_right, 'Повернуть', () => _rotate(t)),
+        ]),
       ),
-    );
+      const SizedBox(height: 10),
+      Row(children: [
+        Expanded(
+          child: FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 50)),
+            onPressed: () => _editTable(t),
+            child: const Text('Изменить'),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 50), padding: const EdgeInsets.symmetric(horizontal: 8)),
+            onPressed: () => _copyTable(t),
+            child: const FittedBox(fit: BoxFit.scaleDown, child: Text('Такой же рядом')),
+          ),
+        ),
+      ]),
+    ]));
   }
 
   @override
@@ -1404,34 +1500,11 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   }
 
   Widget _scaffold(BuildContext context) {
-    final selected = _selectedId == null ? null : _tables.where((t) => t.id == _selectedId).firstOrNull;
-    return Scaffold(
-      appBar: AppBar(title: Text(_wallMode ? 'Стены и подписи' : 'Карта зала')),
-      floatingActionButton: selected != null || _wallMode
-          ? null
-          : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-              FloatingActionButton.extended(
-                heroTag: 'walls',
-                tooltip: 'Нарисовать стены помещения и подписать вход, кухню, заметки',
-                backgroundColor: AppColors.surfaceElevated,
-                foregroundColor: AppColors.textPrimary,
-                onPressed: _enterWallMode,
-                icon: const Icon(Icons.architecture),
-                label: const Text('Стены'),
-              ),
-              const SizedBox(height: 12),
-              FloatingActionButton.extended(
-                heroTag: 'table',
-                onPressed: _addTable,
-                icon: const Icon(Icons.add),
-                label: const Text('Стол'),
-              ),
-            ]),
-      bottomNavigationBar: _wallMode
-          ? _wallBar()
-          : selected != null && selected.zone == _zone
-              ? _selectionBar(selected)
-              : null,
+    return AppBackdrop(
+        child: Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+          backgroundColor: Colors.transparent, title: Text(_wallMode ? 'Стены и надписи' : 'Редактор зала')),
       body: StreamBuilder<List<TableModel>>(
         stream: _stream,
         builder: (context, snap) {
@@ -1455,6 +1528,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
           String zoneLabel(String z) => z.isNotEmpty ? z : (zones.isEmpty ? 'Весь зал' : kNoZoneLabel);
           if (!zoneKeys.contains(_zone)) _zone = zoneKeys.first;
           final narrow = MediaQuery.sizeOf(context).width < 600;
+          final selected = _selectedId == null ? null : _tables.where((t) => t.id == _selectedId).firstOrNull;
 
           return Column(
             children: [
@@ -1474,7 +1548,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                           showCheckmark: false,
                           avatar: _zone == z ? Icon(Icons.edit_outlined, size: 16, color: _onChip(true)) : null,
                           tooltip: _zone == z ? 'Переименовать зону' : null,
-                          label: Text('${zoneLabel(z)} · ${_tables.where((t) => t.zone == z).length}'),
+                          label: Text('${zoneLabel(z)}  ${_tables.where((t) => t.zone == z).length}'),
                           selected: _zone == z,
                           onSelected: (_) {
                             if (_zone == z) {
@@ -1494,28 +1568,6 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Row(children: [
-                  Icon(Icons.pan_tool_alt_outlined, size: 16, color: AppColors.textMuted),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      _wallMode
-                          ? 'Стены и подписи зоны «${zoneLabel(_zone)}» увидят сотрудники в зале и гости на карте.'
-                          : _tables.isEmpty
-                              ? 'Добавьте первый стол кнопкой «Стол» внизу. Зоны (терраса, 2 этаж) — кнопкой «+ Зона».'
-                              : _inZone.isEmpty
-                                  ? 'В зоне «${zoneLabel(_zone)}» пока нет столов — добавьте их кнопкой «Стол» внизу.'
-                                  : 'Нажмите на стол — появятся стрелки, поворот и настройки. '
-                                      '${narrow ? 'Или удерживайте' : 'Или перетащите'} его: зелёная рамка покажет, куда он встанет. '
-                                      'Контур помещения и подписи (вход, кухня, заметки) — кнопкой «Стены». '
-                                      'Зоны — вкладки сверху: «+ Зона» добавит новую, нажмите на выбранную — переименовать.',
-                      style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
-                    ),
-                  ),
-                ]),
-              ),
               Expanded(
                 child: Listener(
                   onPointerDown: (e) => _downAt = e.position,
@@ -1532,9 +1584,6 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                       transformationController: _transform,
                       frameKey: _zone,
                       fitWidth: true,
-                      // Внизу справа — кнопки «Стены» и «Стол»: они закрывали
-                      // «+» и «−», и на телефоне масштаб было не нажать.
-                      zoomOnTop: true,
                       overlay: _wallMode ? _wallOverlay() : _overlay(),
                       tileBuilder: (t) {
                         // Рисуют стены — столы приглушены и не мешают пальцу.
@@ -1544,6 +1593,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                         final tile = TableTile(
                           table: t,
                           editorMode: true,
+                          selected: t.id == _selectedId,
                           onTap: () => setState(() => _selectedId = _selectedId == t.id ? null : t.id),
                           onRotate: () => _rotate(t),
                         );
@@ -1576,70 +1626,118 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                   ),
                 ),
               ),
-              if (_inZone.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 96, 16),
-                  child: Text(
-                    '${_inZone.length} ${pluralRu(_inZone.length, 'стол', 'стола', 'столов')} · '
-                    '${seatsLabel(_inZone.fold<int>(0, (a, t) => a + t.seats))}',
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
-                  ),
-                ),
+              if (_wallMode)
+                _wallBar()
+              else if (selected != null && selected.zone == _zone)
+                _selectionBar(selected)
+              else
+                _toolBar(),
             ],
           );
         },
       ),
-    );
+    ));
   }
 }
 
 /// Значок на чипе: выбранный чип в светлой теме графитовый — значок светлый.
 Color? _onChip(bool selected) => selected ? AppColors.palette.onChipSelected : null;
 
-IconData _shapeIcon(String shape) {
-  switch (shape) {
-    case 'circle':
-      return Icons.circle_outlined;
-    case 'long':
-      return Icons.crop_16_9;
-    case 'oval':
-      return Icons.panorama_wide_angle_outlined;
-    case 'corner':
-      return Icons.rounded_corner;
-    case 'bar':
-      return Icons.local_bar_outlined;
-    default:
-      return Icons.crop_square_rounded;
-  }
-}
-
-/// Маленький образец формы в диалоге — видно, куда смотрит стол после
-/// поворота.
-class _ShapePreview extends StatelessWidget {
-  final String shape;
-  final int rotation;
-  const _ShapePreview({required this.shape, required this.rotation});
+/// Стол целиком, уменьшенный под место: так же, как он встанет на схеме.
+class _TableThumb extends StatelessWidget {
+  final TableModel table;
+  const _TableThumb({required this.table});
 
   @override
   Widget build(BuildContext context) {
-    final t = TableModel(id: '', name: '', x: 0, y: 0, shape: shape, rotation: rotation);
-    final cell = (72 / tableShapeCells(shape)).clamp(0.0, 36.0);
-    final s = hallTileSize(t) * (cell / kHallTile);
-    return SizedBox(
-      width: 72,
-      height: 72,
-      child: Center(
-        child: TableShapeBox(
-          table: t,
-          size: s,
-          fill: AppColors.surface,
-          borderColor: AppColors.textMuted,
-          cornerRadius: 6,
-          child: const SizedBox.shrink(),
-        ),
+    final size = hallTileSize(table);
+    return FittedBox(
+      child: CustomPaint(
+        size: size,
+        painter: HallTablePainter(table, const HallTableLook(busy: true)),
+        child: SizedBox.fromSize(size: size),
       ),
     );
   }
+}
+
+/// Сцена в окне стола: каким он встанет в зал — форма, места, поворот.
+class _TableStage extends StatelessWidget {
+  final TableModel table;
+  final VoidCallback? onRotate;
+  const _TableStage({required this.table, this.onRotate});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        height: 168,
+        width: double.infinity,
+        decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(24)),
+        child: Stack(children: [
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: FittedBox(fit: BoxFit.scaleDown, child: TableTile(table: table, editorMode: true)),
+            ),
+          ),
+          if (onRotate != null)
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: IconButton(
+                tooltip: 'Повернуть',
+                icon: const Icon(Icons.rotate_right),
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.secondary,
+                  foregroundColor: AppColors.textPrimary,
+                  minimumSize: const Size(46, 46),
+                ),
+                onPressed: onRotate,
+              ),
+            ),
+        ]),
+      );
+}
+
+/// Форма стола на выбор — картинкой, а не значком.
+class _ShapeTile extends StatelessWidget {
+  final String shape;
+  final bool selected;
+  final VoidCallback onTap;
+  const _ShapeTile({required this.shape, required this.selected, required this.onTap});
+
+  static const _seats = {'long': 6, 'oval': 6, 'bar': 6, 'circle': 4, 'corner': 6};
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: selected,
+        child: Material(
+          color: selected ? AppColors.palette.chipSelected : AppColors.secondary,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 10, 6, 8),
+              child: Column(children: [
+                SizedBox(
+                  height: 38,
+                  child: _TableThumb(table: TableModel(id: '', name: '', x: 0, y: 0, shape: shape, seats: _seats[shape] ?? 4)),
+                ),
+                const SizedBox(height: 6),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(shape == 'bar' ? 'Стойка' : tableShapeLabel(shape),
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: selected ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
 }
 
 class _TableForm {

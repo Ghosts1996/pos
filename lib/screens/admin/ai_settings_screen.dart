@@ -355,7 +355,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: AppColors.wash(AppColors.warning, 0.08),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
                 ),
                 child: Text(vendor.note, style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),

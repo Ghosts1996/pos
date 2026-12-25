@@ -43,7 +43,7 @@ class EditorSection extends StatelessWidget {
             color: AppColors.surface,
             clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(20),
               side: BorderSide(color: AppColors.border),
             ),
             child: Padding(
@@ -80,7 +80,7 @@ class ChoiceBar<T> extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: AppColors.background,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(color: AppColors.border),
         ),
         child: Padding(
@@ -222,7 +222,7 @@ class EditorTip extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
       decoration: BoxDecoration(
         color: AppColors.wash(AppColors.brass, .12),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: [
@@ -274,7 +274,7 @@ Future<T?> showChoiceSheet<T>(
           ),
           for (final i in items)
             InkWell(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
               onTap: () => Navigator.pop(ctx, i.value),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 56),

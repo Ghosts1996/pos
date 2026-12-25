@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../utils/hourly.dart';
 
@@ -11,6 +13,7 @@ import '../utils/constants.dart';
 import '../utils/hall_layout.dart';
 import '../utils/table_label.dart';
 import 'clock_ticker.dart';
+import 'hall_table_art.dart';
 import 'table_shape.dart';
 import 'timer_display.dart';
 
@@ -92,6 +95,18 @@ class TableTile extends StatelessWidget {
   /// Режим редактора: показываем только форму, имя и места.
   final bool editorMode;
 
+  /// Гостей за столом — столько мест на схеме горит.
+  final int guests;
+
+  /// Готовых блюд ждут официанта — на столе колпак с числом.
+  final int toServe;
+
+  /// Предчек распечатан: гости скоро заплатят.
+  final bool precheck;
+
+  /// Стол выбран на схеме — его карточка открыта рядом.
+  final bool selected;
+
   /// Редактор: кнопка «Повернуть» прямо на плитке (для форм, у которых
   /// поворот что-то меняет).
   final VoidCallback? onRotate;
@@ -110,26 +125,191 @@ class TableTile extends StatelessWidget {
     this.hasCall = false,
     this.dimmed = false,
     this.editorMode = false,
+    this.guests = 0,
+    this.toServe = 0,
+    this.precheck = false,
+    this.selected = false,
     this.onRotate,
   });
 
+  /// SaaS: мебель — стол со стульями, стойка, угловой диван; по краю
+  /// столешницы — кольцо оставшегося времени.
+  Widget _art(BuildContext context, DateTime now) {
+    final art = HallArt.now;
+    final state = editorMode
+        ? TableState.free
+        : tableStateOf(table, now: now, plannedEnd: plannedEnd, reservation: reservation);
+    final busy = state.isBusy;
+    final end = plannedEnd ?? table.busyUntil;
+    final alarm = state == TableState.overdue
+        ? art.call
+        : state == TableState.ending
+            ? art.ending
+            : null;
+    double? left;
+    String? time;
+    if (busy && end != null) {
+      final rest = end.difference(now);
+      if (!AppConstants.isUnlimitedRemaining(rest)) {
+        time = hallTimeLabel(rest);
+        final total = startTime == null ? 0 : end.difference(startTime!).inSeconds;
+        left = total > 0 ? (rest.inSeconds / total).clamp(0.0, 1.0) : 1;
+      } else if (startTime != null) {
+        time = hallTimeLabel(now.difference(startTime!));
+      }
+    }
+    final size = hallTileSize(table);
+    final top = hallTopRect(table, size);
+    final name = editorMode ? table.name.trim() : hallShortName(table.name);
+    final main = selected ? art.onPicked : (busy || state == TableState.reserved || editorMode ? art.text : art.textIdle);
+    final sub = hasCall && !selected ? art.call : alarm ?? (selected ? art.onPickedSub : art.sub);
+    final flat = table.shape == 'bar' && table.rotation.isEven;
+    final title = Text(
+      name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+          color: main,
+          fontWeight: FontWeight.w700,
+          fontSize: name.length <= 3 ? 25 : (name.length <= 7 ? 18 : 14.5),
+          letterSpacing: -0.4,
+          height: 1.08),
+    );
+    Text line(String t, {Color? color, double size = 13, FontWeight weight = FontWeight.w600}) => Text(t,
+        maxLines: 1,
+        style: TextStyle(
+            color: color ?? sub, fontSize: size, fontWeight: weight, height: 1.2, fontFeatures: const [FontFeature.tabularFigures()]));
+    final lines = <Widget>[
+      if (editorMode)
+        line(seatsLabel(table.seats), size: 12)
+      else if (busy) ...[
+        if (time != null) line(time),
+        if (billTotal != null && billTotal! > 0)
+          line(formatKopecks((billTotal! * 100).round()), color: main, size: 13, weight: FontWeight.w700),
+        if (time == null && (billTotal == null || billTotal! <= 0)) line('Занят'),
+      ] else if (state == TableState.reserved)
+        line(hhmm(reservation!.startTime)),
+    ];
+    final label = flat
+        ? Row(mainAxisSize: MainAxisSize.min, children: [ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: title), for (final l in lines) Padding(padding: const EdgeInsets.only(left: 14), child: l)])
+        : Column(mainAxisSize: MainAxisSize.min, children: [title, if (lines.isNotEmpty) const SizedBox(height: 1), ...lines]);
+    final nextGuest = busy && reservation != null && !editorMode;
+    final badge = hasCall
+        ? _Badge(icon: Icons.notifications_active, color: art.call)
+        : toServe > 0
+            ? _Badge(icon: Icons.room_service, text: '$toServe', color: AppColors.success)
+            : precheck && busy
+                ? _Badge(icon: Icons.receipt_long, color: AppColors.surfaceElevated)
+                : null;
+
+    return Semantics(
+      button: onTap != null,
+      selected: selected,
+      label: [
+        table.name,
+        editorMode ? seatsLabel(table.seats) : state.label,
+        if (hasCall) 'гость зовёт',
+        if (toServe > 0) 'готово к выдаче: $toServe',
+      ].join(', '),
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: dimmed ? 0.22 : 1,
+          child: Stack(clipBehavior: Clip.none, children: [
+            CustomPaint(
+              size: size,
+              painter: HallTablePainter(
+                table,
+                HallTableLook(
+                  busy: busy,
+                  picked: selected || isDraggablePreview,
+                  call: hasCall,
+                  alarm: alarm,
+                  left: left,
+                  reserved: state == TableState.reserved,
+                  guests: guests,
+                ),
+              ),
+              child: SizedBox.fromSize(size: size),
+            ),
+            Positioned.fromRect(
+              rect: top.deflate(table.shape == 'circle' ? 9 : 5.5),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: flat
+                      ? label
+                      : ConstrainedBox(constraints: BoxConstraints(maxWidth: math.max(72, top.width - 14)), child: label),
+                ),
+              ),
+            ),
+            if (badge != null) Positioned(left: top.right - 17, top: top.top - 10, child: badge),
+            if (checkCount > 1 && busy)
+              Positioned(right: size.width - top.left - 17, top: top.top - 10, child: _Badge(text: '$checkCount', color: AppColors.surfaceElevated)),
+            // Гости ещё сидят, а на стол уже есть бронь — время видно сразу.
+            if (nextGuest)
+              Positioned(
+                left: top.center.dx - 40,
+                width: 80,
+                top: top.bottom - 12,
+                child: Center(child: _Badge(icon: Icons.event, text: hhmm(reservation!.startTime), color: AppColors.palette.tableReserved)),
+              ),
+            if (onRotate != null && tableShapeRotates(table.shape)) _rotateButton(),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _rotateButton() => Positioned.fill(
+        child: Align(
+          alignment: tableFreeCorner(table),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Tooltip(
+              message: 'Повернуть',
+              child: GestureDetector(
+                onTap: onRotate,
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceElevated,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Icon(Icons.rotate_right, size: 20, color: AppColors.textPrimary),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  /// Что на плитке меняется со временем: состояние и минуты таймера.
+  Object _face(DateTime now) {
+    final end = plannedEnd ?? table.busyUntil;
+    final rest = end?.difference(now);
+    final shown = rest == null
+        ? null
+        : AppConstants.isUnlimitedRemaining(rest)
+            ? startTime == null ? null : now.difference(startTime!).inMinutes
+            : hallTimeLabel(rest);
+    return (tableStateOf(table, now: now, plannedEnd: plannedEnd, reservation: reservation), shown);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (kSaasMode) {
+      if (editorMode || table.activeSessionIds.isEmpty || (plannedEnd ?? table.busyUntil) == null) return _art(context, DateTime.now());
+      return _StateTicker(stateAt: _face, builder: _art);
+    }
     // Цвет зависит от текущего времени (синий → оранжевый → красный), а не
     // только от данных из базы — плитка перестраивается по общему тикеру.
     final end = plannedEnd ?? table.busyUntil;
     if (!editorMode && table.activeSessionIds.isNotEmpty && end != null) {
-      // SaaS: плитка перестраивается только когда меняется её состояние
-      // (занят → скоро конец → время вышло), а секунды таймера тикают в
-      // своём маленьком слое. Раньше вся плитка — с тенью, рамкой и
-      // подписями — перерисовывалась каждую секунду, и на слабых
-      // компьютерах (старый моноблок на Windows) зал подтормаживал.
-      if (kSaasMode) {
-        return _StateTicker(
-          stateAt: (now) => tableStateOf(table, now: now, plannedEnd: plannedEnd, reservation: reservation),
-          builder: (context, now) => _build(context, now),
-        );
-      }
       return TickerBuilder(builder: (context, now) => _build(context, now));
     }
     return _build(context, DateTime.now());
@@ -254,31 +434,7 @@ class TableTile extends StatelessWidget {
                   // Светлая тема: цифра белая — и кружок тёмный, цвета стола.
                   child: _Badge(text: '$checkCount', color: AppColors.isLight ? color : AppColors.surfaceElevated),
                 ),
-              if (onRotate != null && tableShapeRotates(table.shape))
-                Positioned.fill(
-                  child: Align(
-                    alignment: tableFreeCorner(table),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Tooltip(
-                        message: 'Повернуть',
-                        child: GestureDetector(
-                          onTap: onRotate,
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceElevated,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: AppColors.border),
-                            ),
-                            child: Icon(Icons.rotate_right, size: 20, color: AppColors.textPrimary),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              if (onRotate != null && tableShapeRotates(table.shape)) _rotateButton(),
             ],
           ),
         ),
@@ -294,19 +450,24 @@ class _Badge extends StatelessWidget {
   const _Badge({this.icon, this.text, required this.color});
 
   @override
-  Widget build(BuildContext context) => Container(
-        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: AppColors.isLight ? AppColors.palette.hallFloor : AppColors.background, width: 2),
-        ),
-        child: icon != null
-            ? Icon(icon, size: 14, color: Colors.white)
-            : Text(text!, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
-      );
+  Widget build(BuildContext context) {
+    final on = color == AppColors.surfaceElevated ? AppColors.textPrimary : AppColors.on(color);
+    return Container(
+      constraints: const BoxConstraints(minWidth: 27, minHeight: 27),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.palette.hallFloor, width: 2.5),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon != null) Icon(icon, size: 14, color: on),
+        if (icon != null && text != null) const SizedBox(width: 3),
+        if (text != null) Text(text!, style: TextStyle(color: on, fontSize: 12, fontWeight: FontWeight.w700, height: 1.2)),
+      ]),
+    );
+  }
 }
 
 /// Карточка стола для режима «Список» — удобнее схемы на телефоне: крупные
@@ -667,7 +828,7 @@ extension _TableCardSaas on TableCard {
 class _StateTicker extends StatefulWidget {
   const _StateTicker({required this.stateAt, required this.builder});
 
-  final TableState Function(DateTime now) stateAt;
+  final Object Function(DateTime now) stateAt;
   final Widget Function(BuildContext context, DateTime now) builder;
 
   @override
@@ -677,7 +838,7 @@ class _StateTicker extends StatefulWidget {
 class _StateTickerState extends State<_StateTicker> {
   // Секундомер мог стоять (не было занятых столов) — берём текущее время.
   late DateTime _now = DateTime.now();
-  late TableState _state = widget.stateAt(_now);
+  late Object _state = widget.stateAt(_now);
 
   @override
   void initState() {

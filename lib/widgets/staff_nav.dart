@@ -52,11 +52,11 @@ class StaffNavBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         constraints: const BoxConstraints(minWidth: 24),
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
         child: Text(
           count > 99 ? '99+' : '$count',
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.onAccent, height: 1.2),
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.on(color), height: 1.2),
         ),
       );
 }
@@ -94,15 +94,15 @@ class StaffNavItem extends StatelessWidget {
       child: Material(
         type: here ? MaterialType.canvas : MaterialType.transparency,
         color: here ? AppColors.surface : null,
-        borderRadius: here ? BorderRadius.circular(14) : null,
+        borderRadius: here ? BorderRadius.circular(18) : null,
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             child: Row(children: [
               StaffNavIcon(icon,
-                  tint: here ? AppColors.onAccent : color,
+                  tint: here ? AppColors.onPrimary : color,
                   ground: here ? AppColors.primary : (light ? AppColors.surface : null)),
               const SizedBox(width: 14),
               Expanded(
@@ -160,7 +160,7 @@ class StaffStatusCard extends StatelessWidget {
         child: Material(
           color: AppColors.isLight && color == AppColors.textMuted ? AppColors.surface : AppColors.tint(color, 0.10),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(20),
             side: BorderSide(color: color.withValues(alpha: 0.35)),
           ),
           clipBehavior: Clip.antiAlias,
@@ -218,7 +218,7 @@ class StaffAccentCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(color: b.withValues(alpha: 0.45)),
           gradient: LinearGradient(
             begin: Alignment.topLeft,
@@ -232,7 +232,7 @@ class StaffAccentCard extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(22),
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -242,7 +242,7 @@ class StaffAccentCard extends StatelessWidget {
                   height: 40,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(shape: BoxShape.circle, color: b),
-                  child: Icon(icon, size: 21, color: AppColors.onAccent),
+                  child: Icon(icon, size: 21, color: AppColors.on(b)),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -279,7 +279,7 @@ class StaffFooterButton extends StatelessWidget {
   Widget build(BuildContext context) => Material(
         color: AppColors.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: AppColors.border),
         ),
         clipBehavior: Clip.antiAlias,

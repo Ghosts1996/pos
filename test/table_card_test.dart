@@ -121,7 +121,7 @@ void main() {
       ));
       await t.pump(const Duration(milliseconds: 50));
       expect(t.takeException(), isNull);
-      expect(find.textContaining('Бронь '), findsNWidgets(kTableShapes.length));
+      expect(kSaasMode ? find.text(hhmm(soon.startTime)) : find.textContaining('Бронь '), findsNWidgets(kTableShapes.length));
       await t.pumpWidget(const SizedBox());
     });
   }

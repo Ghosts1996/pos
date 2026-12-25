@@ -34,7 +34,7 @@ class _ExpiringStockBannerState extends State<ExpiringStockBanner> {
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
           decoration: BoxDecoration(
             color: AppColors.wash(AppColors.danger, 0.07),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
           ),
           child: Column(

@@ -699,7 +699,7 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
       label: has ? 'Заменить фото' : 'Добавить фото',
       child: InkWell(
         key: const Key('item-photo'),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         onTap: _pickPhoto,
         onLongPress: has
             ? () => _changed(() {
@@ -714,7 +714,7 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: AppColors.background,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(color: AppColors.border),
           ),
           child: _photoBytes != null

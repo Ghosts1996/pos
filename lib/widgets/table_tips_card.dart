@@ -79,7 +79,7 @@ class TableTipsCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.brass.withValues(alpha: 0.55)),
       ),
       child: Column(

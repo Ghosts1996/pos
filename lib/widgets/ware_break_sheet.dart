@@ -167,7 +167,7 @@ class _WareBreakSheetState extends State<_WareBreakSheet> {
       padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
       decoration: BoxDecoration(
         color: n > 0 ? AppColors.wash(AppColors.brass, .12) : AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: n > 0 ? AppColors.brass : AppColors.border),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

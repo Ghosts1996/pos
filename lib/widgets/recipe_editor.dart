@@ -219,7 +219,7 @@ class _RecipeEditorState extends State<_RecipeEditor> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-              color: AppColors.wash(AppColors.warning, 0.12), borderRadius: BorderRadius.circular(16)),
+              color: AppColors.wash(AppColors.warning, 0.12), borderRadius: BorderRadius.circular(20)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Чтобы посчитать себестоимость, укажите цену закупки:'),
             const SizedBox(height: 6),
@@ -269,7 +269,7 @@ class _RecipeEditorState extends State<_RecipeEditor> {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
       decoration: BoxDecoration(
-          color: AppColors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.border)),
+          color: AppColors.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppColors.border)),
       child: Row(children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -311,7 +311,7 @@ class _RecipeEditorState extends State<_RecipeEditor> {
       child: Material(
         color: AppColors.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: problems.isEmpty ? AppColors.border : AppColors.wash(AppColors.danger, 0.6)),
         ),
         clipBehavior: Clip.antiAlias,

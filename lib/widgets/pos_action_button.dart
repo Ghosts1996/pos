@@ -35,12 +35,12 @@ class PosActionButton extends StatelessWidget {
       child: ElevatedButton(
         onPressed: _enabled ? onPressed : null,
         child: loading
-            ? const SizedBox(
+            ? SizedBox(
                 width: 22,
                 height: 22,
                 child: CircularProgressIndicator(
                   strokeWidth: 2.4,
-                  color: AppColors.onAccent,
+                  color: AppColors.onPrimary,
                 ),
               )
             : Row(

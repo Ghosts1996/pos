@@ -31,7 +31,7 @@ class EmptyStateCard extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: AppColors.surface.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(24),
               border: Border.all(color: AppColors.border),
             ),
             child: Padding(

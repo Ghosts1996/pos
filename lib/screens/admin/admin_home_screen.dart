@@ -168,7 +168,7 @@ class AdminHomeScreen extends StatelessWidget {
                   final locked = !t.allowedBy(caps);
                   return Card(
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                       onTap: () => locked
                           ? showPlanUpsell(context, title: t.title, text: t.lockedText)
                           : Navigator.of(context).push(MaterialPageRoute(builder: t.builder)),
@@ -364,7 +364,7 @@ class _AdminGroupCard extends StatelessWidget {
     return Material(
       color: AppColors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         side: BorderSide(color: AppColors.border, width: 0.8),
       ),
       clipBehavior: Clip.antiAlias,

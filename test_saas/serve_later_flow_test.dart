@@ -128,11 +128,11 @@ void main() {
       await t.scrollUntilVisible(find.text('Кальян счастья'), 200, scrollable: find.byType(Scrollable).first);
       await settle(t);
       expect(find.textContaining(RegExp('[Кк]урс')), findsNothing);
-      expect(find.text('подать позже'), findsNWidgets(2), reason: 'у двух блюд; у кальяна кнопки нет');
-      await press(find.text('подать позже').first);
+      expect(find.text('позже'), findsNWidgets(2), reason: 'у двух блюд; у кальяна кнопки нет');
+      await press(find.text('позже').first);
       expect(find.text('подадим позже'), findsOneWidget);
       expect(find.text('Подать позже · 1 шт.'), findsOneWidget);
-      await press(find.text('подать позже'));
+      await press(find.text('позже'));
       await press(find.text('подадим позже').last);
       expect(find.text('3-я подача'), findsOneWidget);
       expect(find.text('потом: 3-я подача'), findsOneWidget);
@@ -144,7 +144,7 @@ void main() {
       expect(find.text('3-я подача · 1 шт.'), findsOneWidget);
       // Ещё не взяли в работу — можно отложить снова; возвращаем всё «сразу».
       await press(find.text('Готовить'));
-      expect(find.text('подать позже'), findsNWidgets(2));
+      expect(find.text('позже'), findsNWidgets(2));
       expect(find.text('Готовить'), findsNothing);
       await closeScreen(t);
     });
@@ -180,7 +180,7 @@ void main() {
       await settle(t);
     }
 
-    await press(find.text('подать позже').last);
+    await press(find.text('позже').last);
     expect(paper, isEmpty);
     await press(find.text('Готовить'));
     await settle(t);

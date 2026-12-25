@@ -686,7 +686,7 @@ class _PointCard extends StatelessWidget {
     return Material(
       color: current ? AppColors.wash(AppColors.accent, 0.12) : Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: current ? AppColors.accent.withValues(alpha: 0.6) : BrandPalette.hairline),
       ),
       clipBehavior: Clip.antiAlias,
@@ -703,7 +703,7 @@ class _PointCard extends StatelessWidget {
                 color: current ? AppColors.primary : null,
                 border: current ? null : Border.all(color: BrandPalette.hairline),
               ),
-              child: Icon(Icons.storefront_outlined, color: current ? AppColors.onAccent : BrandPalette.brass, size: 21),
+              child: Icon(Icons.storefront_outlined, color: current ? AppColors.onPrimary : BrandPalette.brass, size: 21),
             ),
             const SizedBox(width: 14),
             Expanded(

@@ -315,7 +315,7 @@ class _HardwareScreenState extends State<HardwareScreen> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: open ? AppColors.accent.withValues(alpha: 0.5) : AppColors.border),
       ),
       child: Material(
@@ -398,7 +398,7 @@ class _HardwareScreenState extends State<HardwareScreen> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: AppColors.wash(r.ok ? AppColors.success : AppColors.danger, 0.10),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(r.text, style: TextStyle(color: AppColors.textPrimary, height: 1.4, fontWeight: FontWeight.w600)),

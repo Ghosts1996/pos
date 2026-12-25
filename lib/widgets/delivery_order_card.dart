@@ -184,7 +184,7 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
       padding: EdgeInsets.all(widget.compact ? 12 : 16),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: awaitingCall ? AppColors.accent : AppColors.border, width: awaitingCall ? 1.5 : 1),
       ),
       child: Column(

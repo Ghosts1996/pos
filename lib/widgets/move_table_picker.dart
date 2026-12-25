@@ -169,7 +169,7 @@ class _MoveTablePickerState extends State<MoveTablePicker> {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border),
       ),
       child: Row(children: [
@@ -244,7 +244,7 @@ class _MoveTablePickerState extends State<MoveTablePicker> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: c.withValues(alpha: AppColors.isLight ? 0.10 : 0.14),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(hit ? Icons.warning_amber_rounded : Icons.event_outlined, size: 15, color: c),
@@ -268,13 +268,13 @@ class _MoveTablePickerState extends State<MoveTablePicker> {
     final shownRes = res.take(3).toList();
     final card = Material(
       color: AppColors.surface,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: disabled ? null : () => _tap(t, clash),
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(22),
             border: Border.all(
                 color: clash != null ? AppColors.warning.withValues(alpha: 0.6) : AppColors.border),
           ),

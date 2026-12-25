@@ -66,7 +66,7 @@ class ServeMark extends StatelessWidget {
                     line: line,
                     dashed: off,
                     green: AppColors.success,
-                    tick: AppColors.onAccent,
+                    tick: AppColors.on(AppColors.success),
                   ),
                   child: SizedBox.square(
                     dimension: _d,

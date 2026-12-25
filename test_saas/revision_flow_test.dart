@@ -303,6 +303,7 @@ void main() {
     await shot(t, 'rev-7-home');
     await t.tap(key('revision-start'));
     await wait(t, () => key('revision-ware').evaluate().isNotEmpty, 'что считаем');
+    await t.pump(const Duration(milliseconds: 500)); // лист доехал
     await t.tap(key('revision-ware'));
     await shot(t, 'rev-8-start');
     await closeScreen(t);
