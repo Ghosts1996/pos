@@ -325,6 +325,8 @@ function createPartners(deps) {
     dealerMode: p.kind === "dealer" ? (p.dealerMode === "direct" ? "direct" : "balance") : null,
     firstPct: p.kind === "dealer" ? Number(p.firstPct ?? 30) : null,
     renewPct: p.kind === "dealer" ? Number(p.renewPct ?? 20) : null,
+    // Снижение условий, объявленное заранее (dealers.planTerms).
+    dealerNext: p.kind === "dealer" && p.dealerNext ? { values: p.dealerNext.values, from: toMs(p.dealerNext.from) } : null,
   });
 
   // ------------------------------------------------------------ кабинет менеджера
@@ -643,6 +645,14 @@ function createPartners(deps) {
       const ref = partnersCol().doc(String(body.id));
       const cur = (await ref.get()).data();
       if (!cur) throw new HttpError(404, "Менеджер не найден");
+      // Дилера с деньгами на балансе или с начисленным не удалить: кабинет закроется,
+      // и забрать своё он уже не сможет.
+      const leaves = cur.kind === "dealer" && cur.status !== "removed" && (status === "removed" || kindPatch.kind === "manager");
+      if (leaves && dealerApi && dealerApi.debtsOf) {
+        const debts = await dealerApi.debtsOf(String(body.id));
+        if (debts.length) throw new HttpError(409, `Сначала закройте расчёты с дилером: ${debts.join(", ")}. Переведите деньги и отметьте это в панели`);
+      }
+      const next = dealerApi && dealerApi.planTerms ? dealerApi.planTerms(String(body.id), cur, kindPatch) : null;
       // Статус не выбран (у старого «физлица») — оставляем как был.
       const upd = { name, percent: round2(percent), months, taxStatus: TAX_STATUSES[body.taxStatus] ? body.taxStatus : cur.taxStatus || "npd", status, updatedAt: ts(now()), updatedBy: decoded.uid, ...kindPatch };
       // Сменился способ оплаты дилера — заведения его клиентов узнают об этом
@@ -659,7 +669,9 @@ function createPartners(deps) {
         upd.code = code;
       }
       await ref.set(upd, { merge: true });
-      return sendJson(res, 200, { ok: true, id: body.id });
+      // Его заведения дальше платят сами — иначе у них не было бы кнопки оплаты.
+      if (leaves && dealerApi && dealerApi.releaseAll) await dealerApi.releaseAll(String(body.id));
+      return sendJson(res, 200, { ok: true, id: body.id, ...(next ? { laterFrom: next.from.toMillis() } : {}) });
     }
     if (body.taxStatus === "person") throw new HttpError(400, "Физлиц без статуса программа не принимает: менеджер оформляет самозанятость или ИП");
     const email = normEmail(body.email);
@@ -1477,7 +1489,7 @@ function createPartners(deps) {
     const open = (label = "🖥 Открыть кабинет") => ({ inline_keyboard: [[cabinetBtn(label)]] });
     if (cmd === "support") return askSupport(chatId, true);
     if (cmd === "cabinet") return say(chatId, `🖥 <b>Кабинет дилера</b> — откроется прямо в Telegram, вход без пароля.\n\n${VPN_HINT}`, { reply_markup: open() });
-    if (cmd === "link") return say(chatId, linkText(p).replace("закрепится за вами", "станет вашим заведением: подписку ему продлеваете вы"), { reply_markup: linkButtons(p) });
+    if (cmd === "link") return say(chatId, linkText(p).replace("закрепится за вами", p.dealerMode === "direct" ? "станет вашим заведением: платит оно само, вам — процент" : "станет вашим заведением: подписку ему продлеваете вы"), { reply_markup: linkButtons(p) });
     if (cmd === "invite") return say(chatId, "📨 <b>Пригласить заведение</b>\n\nПочту владельца введите в кабинете → «Пригласить» (только с его согласия). Так адрес сразу попадает на наш сервер в России, а не в переписку.", { reply_markup: open("📨 Открыть приглашение") });
     if (cmd === "topup") return say(chatId, "➕ <b>Пополнить баланс</b>\n\nВ кабинете нажмите «Пополнить баланс», укажите сумму (от 1 000 ₽) — счёт скачается. Оплатите его с расчётного счёта; когда деньги придут, баланс пополнится, и бот сообщит.", { reply_markup: open("➕ Выставить счёт") });
     if (cmd === "logout") {
@@ -1504,7 +1516,7 @@ function createPartners(deps) {
         "",
         ...(lines.length ? lines : ["Начислений пока нет — они появятся после первой оплаты вашего клиента."]),
         "",
-        "<i>Клиенты платят ZalPOS сами в своём кабинете. Вознаграждение переводим на ваш расчётный счёт; ✓ — уже выплачено.</i>",
+        "<i>Клиенты платят ZalPOS сами в своём кабинете. Получить деньги: кабинет → «Получить выплату» — переведём на ваш расчётный счёт; ✓ — уже выплачено.</i>",
       ].join("\n"), { reply_markup: open() });
     }
     if (cmd === "staff") {

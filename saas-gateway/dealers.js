@@ -42,7 +42,7 @@ const MAX_DISCOUNT = 70;
 const PERIODS = ["monthly", "semiannual", "yearly"];
 const PERIOD_LABEL = { monthly: "1 месяц", semiannual: "6 месяцев", yearly: "12 месяцев" };
 const AUTO_RENEW_BEFORE_MS = 2 * DAY_MS;
-const DEALER_TERMS_EDITION = "Редакция № 2 от 25 декабря 2026 г.";
+const DEALER_TERMS_EDITION = "Редакция № 3 от 25 декабря 2026 г.";
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -68,7 +68,22 @@ function innOk(inn) {
   return false;
 }
 
-/** Реквизиты дилера из кабинета: только известные поля, проверка форматов. */
+/** ОГРН (13) и ОГРНИП (15): последняя цифра — контрольная. */
+function ogrnOk(v) {
+  const s = String(v || "");
+  if (!/^(\d{13}|\d{15})$/.test(s)) return false;
+  return Number(BigInt(s.slice(0, -1)) % (s.length === 13 ? 11n : 13n) % 10n) === Number(s.at(-1));
+}
+
+/** Расчётный счёт и БИК: контрольный ключ (порядок Банка России). Ошибка в цифре — деньги ушли бы чужому. */
+function accountOk(account, bik) {
+  const a = String(account || "");
+  const b = String(bik || "");
+  if (!/^\d{20}$/.test(a) || !/^\d{9}$/.test(b)) return false;
+  const head = /^(000|001|002)$/.test(b.slice(6)) ? `0${b.slice(4, 6)}` : b.slice(6);
+  return Array.from(head + a).reduce((n, c, i) => n + Number(c) * [7, 1, 3][i % 3], 0) % 10 === 0;
+}
+
 /** Чего не хватает в реквизитах, чтобы в договоре было видно, кто его заключает. */
 function legalGaps(l) {
   const x = l || {};
@@ -80,6 +95,7 @@ function legalGaps(l) {
   ].filter(([k]) => !String(x[k] || "").trim()).map(([, name]) => name);
 }
 
+/** Реквизиты дилера из кабинета: только известные поля, проверка форматов. */
 function cleanLegal(b = {}) {
   const type = b.type === "ooo" ? "ooo" : "ip";
   const digits = (v, n) => String(v || "").replace(/\D/g, "").slice(0, n);
@@ -98,15 +114,21 @@ function cleanLegal(b = {}) {
     corrAccount: digits(b.corrAccount, 20),
     email: clip(b.email, 120).toLowerCase(),
     phone: clip(b.phone, 30),
+    // НДС дилера — для акта и назначения платежа: '' не указал, none — не платит.
+    vat: ["none", "5", "7", "10", "22"].includes(String(b.vat || "")) ? String(b.vat) : "",
   };
   if (l.name.length < 3) throw Object.assign(new Error(type === "ooo" ? "Укажите название организации" : "Укажите ФИО предпринимателя"), { status: 400 });
   if (!innOk(l.inn)) throw Object.assign(new Error("Проверьте ИНН — не сходятся контрольные цифры"), { status: 400 });
   if (type === "ooo" && l.inn.length !== 10) throw Object.assign(new Error("У организации ИНН из 10 цифр"), { status: 400 });
   if (type === "ip" && l.inn.length !== 12) throw Object.assign(new Error("У ИП ИНН из 12 цифр"), { status: 400 });
   if (l.ogrn && l.ogrn.length !== (type === "ooo" ? 13 : 15)) throw Object.assign(new Error(type === "ooo" ? "ОГРН — 13 цифр" : "ОГРНИП — 15 цифр"), { status: 400 });
+  if (l.ogrn && !ogrnOk(l.ogrn)) throw Object.assign(new Error(`Проверьте ${type === "ooo" ? "ОГРН" : "ОГРНИП"} — не сходится контрольная цифра`), { status: 400 });
   if (type === "ooo" && l.kpp && l.kpp.length !== 9) throw Object.assign(new Error("КПП — 9 цифр"), { status: 400 });
   if (l.bik && l.bik.length !== 9) throw Object.assign(new Error("БИК — 9 цифр"), { status: 400 });
   if (l.account && l.account.length !== 20) throw Object.assign(new Error("Расчётный счёт — 20 цифр"), { status: 400 });
+  // Личный счёт: банк и налоговая увидят выплату физлицу, а не бизнесу.
+  if (/^(40817|40820|423|426)/.test(l.account)) throw Object.assign(new Error("Это личный счёт физлица. Нужен расчётный счёт ИП или организации (у ИП начинается с 40802)"), { status: 400 });
+  if (l.account && l.bik && !accountOk(l.account, l.bik)) throw Object.assign(new Error("Расчётный счёт и БИК не подходят друг к другу — проверьте цифры"), { status: 400 });
   if (l.corrAccount && l.corrAccount.length !== 20) throw Object.assign(new Error("Корр. счёт — 20 цифр"), { status: 400 });
   if (l.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(l.email)) throw Object.assign(new Error("Проверьте почту для документов"), { status: 400 });
   return l;
@@ -152,6 +174,9 @@ function createDealers(deps) {
   const refundsCol = () => col("dealerRefunds");
   // Вознаграждение дилера, когда клиент платит платформе сам (режим «direct»).
   const commissionsCol = () => col("dealerCommissions");
+  const payoutsCol = () => col("dealerPayouts");
+  // Кто, когда и какой текст принял: прошлые акцепты не затираются новым.
+  const acceptancesCol = () => col("dealerAcceptances");
   const modeOf = (p) => (p && p.dealerMode === "direct" ? "direct" : "balance");
   const pctOf = (p, first) => Math.min(70, Math.max(0, Number(first ? p.firstPct ?? 30 : p.renewPct ?? 20) || 0));
   const err = (status, msg) => new HttpError(status, msg);
@@ -212,6 +237,48 @@ function createDealers(deps) {
     return { dealerId: client.partnerId };
   }
 
+  const TERM_FIELDS = { discountPct: DEFAULT_DISCOUNT, firstPct: 30, renewPct: 20 };
+  const TERM_NAMES = { discountPct: "скидка с цен сайта", firstPct: "процент с первой оплаты", renewPct: "процент с продлений" };
+  const termsText = (values) => Object.entries(values).map(([k, v]) => `${TERM_NAMES[k]} — ${String(v).replace(".", ",")}%`).join(", ");
+  /**
+   * Панель меняет скидку или проценты. Повысили — сразу; снизили дилеру с
+   * договором — через 30 дней (п. 4.7), он видит это заранее. Меняет patch.
+   */
+  function planTerms(id, cur, patch) {
+    if (cur.kind !== "dealer" || (patch.kind && patch.kind !== "dealer") || !cur.dealerTermsAcceptedAt) return null;
+    const before = (cur.dealerNext && cur.dealerNext.values) || {};
+    const soon = { ...before };
+    const up = {};
+    for (const [f, def] of Object.entries(TERM_FIELDS)) {
+      if (patch[f] === undefined) continue;
+      const old = Number(cur[f] ?? def);
+      if (patch[f] < old) { soon[f] = patch[f]; delete patch[f]; } else {
+        delete soon[f];
+        if (patch[f] > old) up[f] = patch[f];
+      }
+    }
+    const keys = Object.keys(soon);
+    const same = keys.length === Object.keys(before).length && keys.every((k) => before[k] === soon[k]);
+    if (!same) {
+      const from = now() + 30 * DAY_MS;
+      patch.dealerNext = keys.length ? { values: soon, from: ts(from), at: ts(now()) } : null;
+      if (keys.length) notify(id, `📉 Условия изменятся с ${fmtDay(from)}: ${termsText(soon)}. До этого дня действуют прежние (договор, п. 4.7).`).catch(() => {});
+    }
+    if (Object.keys(up).length) notify(id, `📈 Условия стали лучше уже сейчас: ${termsText(up)}.`).catch(() => {});
+    return patch.dealerNext || null;
+  }
+  /** Пришёл день изменения (или дилер согласился раньше). */
+  async function applyNext(dealer) {
+    const next = dealer.dealerNext;
+    if (!next || !next.values) return false;
+    const upd = { dealerNext: null };
+    for (const f of Object.keys(TERM_FIELDS)) if (next.values[f] !== undefined) upd[f] = next.values[f];
+    await partnersCol().doc(dealer.id).set(upd, { merge: true });
+    Object.assign(dealer, upd);
+    notify(dealer.id, `Новые условия действуют с сегодняшнего дня: ${termsText(next.values)}.`).catch(() => {});
+    return true;
+  }
+
   /** Сменился способ оплаты дилера — отметка у всех его заведений и сетей. */
   async function syncMode(dealerId, mode) {
     const firestore = db();
@@ -227,7 +294,7 @@ function createDealers(deps) {
    * вознаграждение: firstPct с первой оплаты заведения, renewPct — с
    * продлений. Повтор уведомления о том же платеже не задваивает.
    */
-  async function onDirectPayment({ invId, kind, id, amount, test = false, planName = "" }) {
+  async function onDirectPayment({ invId, kind, id, amount, test = false, planName = "", at: paidMs = 0 }) {
     if (test || !invId || !(Number(amount) > 0)) return null;
     const target = (await db().collection(kind === "chain" ? "chains" : "tenants").doc(id).get()).data();
     if (!target || !target.dealerId) return null;
@@ -237,11 +304,11 @@ function createDealers(deps) {
     return withLock(dealerId, async () => {
       const ref = commissionsCol().doc(`c_${String(invId).replace(/[^\w-]/g, "_").slice(0, 80)}`);
       if ((await ref.get()).exists) return null;
-      const prior = await commissionsCol().where("targetId", "==", id).limit(1).get();
-      const first = prior.empty;
+      // Возвращённая клиенту оплата первой не считается.
+      const first = (await commissionsCol().where("targetId", "==", id).get()).docs.every((x) => x.data().refundedAt || x.data().reversalOf);
       const pct = pctOf(p, first);
       const commission = round2(Number(amount) * pct / 100);
-      const at = now();
+      const at = paidMs || now();
       // Начисленное — свежее: рядом могла пройти оплата другого клиента.
       const earned = Number(((await partnersCol().doc(dealerId).get()).data() || {}).dealerEarned) || 0;
       const batch = store().batch();
@@ -256,14 +323,72 @@ function createDealers(deps) {
     });
   }
 
+  /**
+   * Клиенту вернули деньги за подписку — вознаграждение с неё снимаем строкой
+   * с минусом: ещё не выплаченное уменьшится сразу, выплаченное — в следующий раз.
+   */
+  async function reverseCommission(id, by) {
+    const ref = commissionsCol().doc(id);
+    const dealerId = ((await ref.get()).data() || {}).partnerId;
+    if (!dealerId) throw err(404, "Начисление не найдено");
+    return withLock(dealerId, async () => {
+      const x = (await ref.get()).data();
+      if (x.reversalOf) throw err(409, "Это уже строка возврата");
+      if (x.refundedAt) throw err(409, "Возврат по этой оплате уже учтён");
+      const earned = Number(((await partnersCol().doc(dealerId).get()).data() || {}).dealerEarned) || 0;
+      const batch = store().batch();
+      batch.set(ref, { refundedAt: ts(now()), refundedBy: by }, { merge: true });
+      batch.set(commissionsCol().doc(`${id}_back`), {
+        partnerId: dealerId, targetKind: x.targetKind, targetId: x.targetId, venueName: x.venueName || "", invId: x.invId,
+        amount: round2(-x.amount), pct: x.pct, first: !!x.first, commission: round2(-x.commission), planName: x.planName || "",
+        reversalOf: id, at: ts(now()), status: "accrued", paidOutAt: null,
+      });
+      batch.set(partnersCol().doc(dealerId), { dealerEarned: round2(earned - x.commission) }, { merge: true });
+      await batch.commit();
+      notify(dealerId, `↩️ Клиенту «${x.venueName || "заведение"}» вернули оплату ${fmtRub(x.amount)} — вознаграждение ${fmtRub(x.commission)} с неё снято (договор, п. 4.8.2).`).catch(() => {});
+      return { commission: x.commission };
+    });
+  }
+
+  // ------------------------------------------------------------ выплата вознаграждения
+
+  const contractAtOf = (d) => toMs(d.dealerContractAt) || toMs(d.dealerTermsAcceptedAt) || 0;
+  const payToOf = (l) => ({ name: l.type === "ooo" ? l.name || "" : l.name ? `ИП ${l.name}` : "", inn: l.inn || "", kpp: l.kpp || "", account: l.account || "", bank: l.bank || "", bik: l.bik || "", corrAccount: l.corrAccount || "" });
+  const rowOfCommission = (x) => ({ at: toMs(x.at), venueName: x.venueName || "", first: !!x.first, base: x.amount, pct: x.pct, amount: x.commission });
+  /** Всё для перевода: сколько, куда, с каким назначением, номер будущего акта, чего не хватает. */
+  async function payoutPlan(d) {
+    const [snap, done] = await Promise.all([
+      commissionsCol().where("partnerId", "==", d.id).where("status", "==", "accrued").get(),
+      payoutsCol().where("partnerId", "==", d.id).get(),
+    ]);
+    const items = snap.docs.map((x) => ({ id: x.id, ...x.data() })).sort((a, b) => toMs(a.at) - toMs(b.at));
+    const l = d.dealerLegal || {};
+    const total = round2(items.reduce((n, x) => n + (Number(x.commission) || 0), 0));
+    const cn = contractNumber(d);
+    const seq = done.size + 1;
+    const actNumber = `${cn}-В${seq}`;
+    const cAt = contractAtOf(d);
+    const vat = docs.vatText(l.vat, total);
+    const gaps = legalGaps(l);
+    return {
+      dealerId: d.id, dealer: dealerTitle(d), total, items, seq, actNumber, contractNumber: cn, contractAt: cAt, legal: l, payTo: payToOf(l),
+      purpose: `Оплата услуг по договору № ${cn}${cAt ? ` от ${fmtDay(cAt)}` : ""}, акт № ${actNumber} от ${fmtDay(now())}.${vat ? ` ${vat[0].toUpperCase()}${vat.slice(1)}` : ""}`,
+      vatKnown: !!l.vat, askedAt: toMs(d.dealerPayoutAskAt) || null,
+      // Платить без стороны договора и расчётного счёта нельзя: основания нет.
+      stop: gaps.length ? `дилер не заполнил реквизиты: ${gaps.join(", ")}` : !d.dealerTermsAcceptedAt ? "дилер не принял договор" : "",
+    };
+  }
+
   async function commissionsOf(dealerId) {
-    const snap = await commissionsCol().where("partnerId", "==", dealerId).get();
-    const list = snap.docs.map((d) => d.data()).map((x) => ({
+    const [snap, paySnap] = await Promise.all([commissionsCol().where("partnerId", "==", dealerId).get(), payoutsCol().where("partnerId", "==", dealerId).get()]);
+    const payouts = paySnap.docs.map((d) => ({ id: d.id, number: d.data().actNumber, amount: d.data().amount, paidAt: toMs(d.data().paidAt) })).sort((a, b) => b.paidAt - a.paidAt);
+    const list = snap.docs.map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
+      id: x.id, back: !!x.reversalOf, refunded: !!x.refundedAt,
       at: toMs(x.at), venue: x.venueName || "", amount: x.amount, pct: x.pct, first: !!x.first, commission: x.commission,
       status: x.status, paidOutAt: toMs(x.paidOutAt) || null, planName: x.planName || "",
     })).sort((a, b) => b.at - a.at);
     const sum = (f) => round2(list.filter(f).reduce((s, x) => s + x.commission, 0));
-    return { list: list.slice(0, 300), accrued: sum((x) => x.status === "accrued"), paid: sum((x) => x.status === "paid") };
+    return { list: list.slice(0, 300), payouts, accrued: sum((x) => x.status === "accrued"), paid: sum((x) => x.status === "paid") };
   }
 
   /** Заведения и сети дилера (без точек сетей). */
@@ -298,6 +423,40 @@ function createDealers(deps) {
         dealerAt: toMs(x.dealerAt) || null, staffId: x.dealerStaffId || null,
       };
     }).sort((a, b) => (a.paidUntil || 0) - (b.paidUntil || 0));
+  }
+
+  /**
+   * Заведение больше не за дилером: платит ZalPOS само. Оплаченный срок остаётся,
+   * автопродление с баланса дилера и пометки о нём — нет.
+   */
+  async function release(kind, id, why = "") {
+    const ref = db().collection(kind === "chain" ? "chains" : "tenants").doc(id);
+    const doc = (await ref.get()).data();
+    if (!doc || !doc.dealerId) return false;
+    const del = admin.firestore.FieldValue.delete();
+    await ref.set({ dealerId: del, dealerName: del, dealerContact: del, dealerAutoRenew: del, dealerDirect: del, dealerStaffId: del, dealerDetachedAt: ts(now()) }, { merge: true });
+    notify(doc.dealerId, `↪️ «${doc.name || "заведение"}» ${why || "перешло на прямую оплату ZalPOS"} и больше не числится за вами. Оплаченный срок сохранён.`).catch(() => {});
+    return true;
+  }
+  /** Дилера удаляют: его заведения не должны остаться без возможности заплатить. */
+  async function releaseAll(dealerId) {
+    let n = 0;
+    for (const x of await targetsOf(dealerId)) if (await release(x.kind, x.id)) n++;
+    return n;
+  }
+  /** Незакрытые расчёты: пока они есть, дилера нельзя удалить — это его деньги. */
+  async function debtsOf(dealerId) {
+    const p = (await partnersCol().doc(dealerId).get()).data() || {};
+    const [refSnap, comSnap] = await Promise.all([
+      refundsCol().where("partnerId", "==", dealerId).where("status", "==", "requested").get(),
+      commissionsCol().where("partnerId", "==", dealerId).where("status", "==", "accrued").get(),
+    ]);
+    const owed = round2(comSnap.docs.reduce((n, x) => n + (Number(x.data().commission) || 0), 0));
+    return [
+      round2(p.dealerBalance || 0) > 0 ? `на балансе ${fmtRub(p.dealerBalance)}` : "",
+      refSnap.size ? `не переведён возврат ${fmtRub(refSnap.docs.reduce((n, x) => n + (Number(x.data().amount) || 0), 0))}` : "",
+      owed > 0 ? `начислено к выплате ${fmtRub(owed)}` : "",
+    ].filter(Boolean);
   }
 
   async function targetOf(dealerId, kind, id) {
@@ -363,29 +522,105 @@ function createDealers(deps) {
     });
   }
 
+  /** Дошло ли продление до подписки (срок сдвинут), даже если дальше был сбой. */
+  const renewalApplied = async (opId) => {
+    const ev = (await db().collection("billingEvents").doc(`dealer_${opId}`).get()).data();
+    return !!ev && (ev.periodApplied === true || ev.applied === true);
+  };
+  const applyCharge = (opId, o) => applyPayment({
+    eventId: `dealer_${opId}`, provider: "dealer", status: "succeeded",
+    tenantId: o.target.kind === "tenant" ? o.target.id : null, chainId: o.target.kind === "chain" ? o.target.id : null,
+    planId: o.planId, billingPeriod: o.billingPeriod, amount: Math.abs(o.amount), purpose: "subscription", paidPoints: o.locationCount || 0,
+    // Прежнее автосписание картой больше не действует: платит дилер.
+    extra: { robokassaParentInvId: null, dealerId: o.partnerId, dealerOpId: opId },
+  });
+  const chargeDone = (opId) => opsCol().doc(opId).set({ pending: false }, { merge: true });
+  /** Деньги обратно за непрошедшее продление. Номер операции свой — второй раз не вернётся. */
+  const giveBack = async (opId, o) => {
+    await move(o.partnerId, Math.abs(o.amount), { id: `refund_${opId}`, type: "refund", refundOf: opId, target: o.target, planName: o.planName || "", billingPeriod: o.billingPeriod || "", retail: o.retail || 0, note: "продление не прошло — деньги возвращены" });
+    await chargeDone(opId);
+  };
+
   /** Продлить клиенту: списать с баланса, продлить подписку; сбой — вернуть деньги. */
-  async function renew(dealer, { kind, id, planId, billingPeriod, by = "dealer", auto = false }) {
+  async function renew(dealer, { kind, id, planId, billingPeriod, by = "dealer", auto = false, expect = null }) {
     const { doc } = await targetOf(dealer.id, kind, id);
+    if (doc.status === "suspended") throw err(412, "Заведение заблокировано администратором ZalPOS — продление его не откроет. Напишите в поддержку");
     const q = await quote(dealer, { kind, id, planId, billingPeriod });
     if (q.price <= 0) throw err(412, "Для этого тарифа нет цены на выбранный период");
-    const charge = await move(dealer.id, -q.price, {
+    // Пока окно было открыто, цена изменилась: списываем только то, что дилер видел.
+    if (expect !== null && Math.abs(round2(expect) - q.price) > 0.005) throw err(409, `Цена изменилась: сейчас ${fmtRub(q.price)}, а было ${fmtRub(round2(expect))}. Проверьте и нажмите ещё раз`);
+    const op = {
       type: "charge", target: { kind, id, name: doc.name || "" }, planId, planName: q.planName, billingPeriod,
-      retail: q.retail, discountPct: q.discountPct, locationCount: q.locationCount, by, auto,
-    });
+      retail: q.retail, discountPct: q.discountPct, locationCount: q.locationCount, by, auto, pending: true,
+    };
+    const charge = await move(dealer.id, -q.price, op);
+    const o = { ...op, partnerId: dealer.id, amount: -q.price };
     try {
-      await applyPayment({
-        eventId: `dealer_${charge.id}`, provider: "dealer", status: "succeeded",
-        tenantId: kind === "tenant" ? id : null, chainId: kind === "chain" ? id : null,
-        planId, billingPeriod, amount: q.price, purpose: "subscription",
-        // Прежнее автосписание картой больше не действует: платит дилер.
-        extra: { robokassaParentInvId: null, dealerId: dealer.id, dealerOpId: charge.id },
-      });
+      await applyCharge(charge.id, o);
+      await chargeDone(charge.id);
     } catch (e) {
-      await move(dealer.id, q.price, { type: "refund", refundOf: charge.id, target: { kind, id, name: doc.name || "" }, note: "продление не прошло — деньги возвращены" });
-      throw err(500, `Продление не прошло, деньги вернулись на баланс: ${e.message || e}`);
+      // Срок уже сдвинут, споткнулись на мелочах после него — деньги не возвращаем,
+      // остальное доделает фоновая проверка (recoverCharges).
+      if (!(await renewalApplied(charge.id).catch(() => true))) {
+        await giveBack(charge.id, o);
+        throw err(500, `Продление не прошло, деньги вернулись на баланс: ${e.message || e}`);
+      }
+      console.error(`dealers: продление ${charge.id}: ${e.message || e}`);
     }
-    await writeAuditLog({ tenantId: kind === "tenant" ? id : null, actorId: null, action: "dealerRenewed", metadata: { dealerId: dealer.id, chainId: kind === "chain" ? id : null, planId, billingPeriod, amount: q.price, opId: charge.id, auto } }).catch(() => {});
+    await writeAuditLog({ tenantId: kind === "tenant" ? id : null, actorId: null, action: "dealerRenewed", metadata: { dealerId: dealer.id, chainId: kind === "chain" ? id : null, planId, billingPeriod, opId: charge.id, auto } }).catch(() => {});
     return { opId: charge.id, balance: charge.balance, ...q };
+  }
+
+  /**
+   * Сервер остановился между списанием и продлением — довести до конца:
+   * продлить (повтор срок не удвоит) или вернуть деньги.
+   */
+  async function recoverCharges() {
+    const snap = await opsCol().where("pending", "==", true).get();
+    for (const d of snap.docs) {
+      const o = d.data();
+      if (o.type !== "charge" || now() - toMs(o.at) < 5 * 60 * 1000) continue;
+      try {
+        if ((await opsCol().doc(`refund_${d.id}`).get()).exists) { await chargeDone(d.id); continue; }
+        try {
+          await applyCharge(d.id, o);
+          await chargeDone(d.id);
+        } catch (e) {
+          if (await renewalApplied(d.id)) throw e;
+          await giveBack(d.id, o);
+          notify(o.partnerId, `Продление «${o.target.name || "заведение"}» не прошло — ${fmtRub(Math.abs(o.amount))} вернулись на баланс. Попробуйте ещё раз.`).catch(() => {});
+        }
+      } catch (e) {
+        console.error(`dealers: продление ${d.id} не завершено: ${e.message || e}`);
+      }
+    }
+  }
+
+  /** Номер платежа → сколько заплатил дилер (возвращённые — нет). */
+  async function chargeAmounts() {
+    const amounts = {};
+    const [ch, back] = await Promise.all([opsCol().where("type", "==", "charge").get(), opsCol().where("type", "==", "refund").get()]);
+    for (const d of ch.docs) amounts[`dealer_${d.id}`] = Math.abs(d.data().amount);
+    for (const d of back.docs) delete amounts[`dealer_${d.data().refundOf}`];
+    return amounts;
+  }
+
+  // Начисление не записалось (сбой базы) — оплата клиента не теряется: повторим.
+  const pendingCol = () => col("dealerPending");
+  async function queueDirect(args) {
+    const { invId, kind, id, amount, planName = "" } = args;
+    await pendingCol().doc(String(invId)).set({ invId: String(invId), kind, id, amount: Number(amount) || 0, planName, at: ts(now()) });
+  }
+  async function retryDirect() {
+    for (const d of (await pendingCol().get()).docs) {
+      const x = d.data();
+      try {
+        await onDirectPayment({ ...x, at: toMs(x.at) });
+        await d.ref.delete();
+      } catch (e) {
+        console.error(`dealers: начисление ${d.id}: ${e.message || e}`);
+      }
+    }
   }
 
   // ------------------------------------------------------------ счета
@@ -415,21 +650,44 @@ function createDealers(deps) {
     const ref = invoicesCol().doc();
     const inv = { partnerId: dealer.id, number, amount: a, status: "issued", createdAt: ts(now()), payer: dealer.dealerLegal };
     await ref.set(inv);
-    notifyAdmins(`🧾 Дилер ${clip(dealerTitle(dealer), 80)} выставил себе счёт ${number} на ${fmtRub(a)} — после поступления отметьте «Оплата пришла» в панели (раздел «Партнёры» → «Счета дилеров»).`);
+    notifyAdmins(`🧾 Дилер ${clip(dealerTitle(dealer), 80)} выставил себе счёт ${number} на ${fmtRub(a)} — после поступления отметьте «Оплата пришла» в панели («Дилеры» → «Счета дилеров»).`);
     return { id: ref.id, number, amount: a };
   }
 
-  /** Поступление денег по счёту: баланс + сразу. Повтор — без двойного зачисления. */
-  async function markInvoicePaid(invoiceId, by) {
-    const ref = invoicesCol().doc(invoiceId);
-    const inv = (await ref.get()).data();
-    if (!inv) throw err(404, "Счёт не найден");
-    if (inv.status === "cancelled") throw err(409, "Счёт отменён");
-    if (inv.status === "paid") return { already: true, balance: null };
-    const r = await move(inv.partnerId, inv.amount, { id: `topup_${invoiceId}`, type: "topup", invoiceId, invoiceNumber: inv.number, by });
-    await ref.set({ status: "paid", paidAt: ts(now()), paidBy: by }, { merge: true });
-    notify(inv.partnerId, `✅ Оплата по счёту ${inv.number} пришла: на баланс зачислено <b>${fmtRub(inv.amount)}</b>. Баланс: ${fmtRub(r.balance)}.`).catch(() => {});
-    return { balance: r.balance };
+  /**
+   * Поступление денег по счёту. Сумма и день — из банковской выписки: по дню
+   * поступления считается доход самозанятого и срок чека, а не по дню отметки.
+   * Повтор — без двойного зачисления.
+   */
+  async function markInvoicePaid(invoiceId, by, { amount, date } = {}) {
+    return withLock(`inv:${invoiceId}`, async () => {
+      const ref = invoicesCol().doc(invoiceId);
+      const inv = (await ref.get()).data();
+      if (!inv) throw err(404, "Счёт не найден");
+      if (inv.status === "paid") return { already: true, balance: null };
+      const sum = amount === undefined || amount === null || amount === "" ? inv.amount : round2(amount);
+      if (!(sum > 0) || sum > MAX_TOPUP) throw err(400, "Проверьте сумму поступления");
+      const today = new Date(now() + 3 * 3600e3).toISOString().slice(0, 10);
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : today;
+      const issued = new Date(toMs(inv.createdAt) + 3 * 3600e3).toISOString().slice(0, 10);
+      if (day > today) throw err(400, "День поступления ещё не наступил");
+      if (day < issued) throw err(400, `Деньги не могли прийти раньше счёта (${fmtDay(toMs(inv.createdAt))})`);
+      const at = day === today ? now() : Date.parse(`${day}T12:00:00+03:00`);
+      const r = await move(inv.partnerId, sum, { id: `topup_${invoiceId}`, type: "topup", invoiceId, invoiceNumber: inv.number, by, at: ts(at) });
+      await ref.set({ status: "paid", paidAmount: sum, paidAt: ts(at), markedAt: ts(now()), paidBy: by }, { merge: true });
+      notify(inv.partnerId, `✅ Оплата по счёту ${inv.number} пришла: на баланс зачислено <b>${fmtRub(sum)}</b>${sum !== inv.amount ? ` (в счёте было ${fmtRub(inv.amount)})` : ""}.`).catch(() => {});
+      return { balance: r.balance, amount: sum };
+    });
+  }
+  /** Отмена счёта — под тем же замком, что и поступление. */
+  async function cancelInvoice(invoiceId, by, owner = "") {
+    return withLock(`inv:${invoiceId}`, async () => {
+      const ref = invoicesCol().doc(invoiceId);
+      const inv = (await ref.get()).data();
+      if (!inv || (owner && inv.partnerId !== owner)) throw err(404, "Счёт не найден");
+      if (inv.status !== "issued") throw err(409, "Отменить можно только неоплаченный счёт");
+      await ref.set({ status: "cancelled", cancelledAt: ts(now()), cancelledBy: by }, { merge: true });
+    });
   }
 
   // ------------------------------------------------------------ сводка кабинета
@@ -505,7 +763,7 @@ function createDealers(deps) {
     }
     for (const d of comSnap.docs) {
       const c = d.data();
-      events.push({ at: toMs(c.at), key: `${c.targetKind}:${c.targetId}`, sign: 1, retail: c.amount || 0, paid: 0, venue: c.venueName || "", plan: c.planName || "", period: "", direct: true });
+      events.push({ at: toMs(c.at), key: `${c.targetKind}:${c.targetId}`, sign: c.reversalOf ? -1 : 1, retail: Math.abs(c.amount || 0), paid: 0, venue: c.venueName || "", plan: c.planName || "", period: "", direct: true, back: !!c.reversalOf, wasFirst: !!c.first });
     }
     events.sort((a, b) => a.at - b.at);
     const seen = new Set();
@@ -515,7 +773,7 @@ function createDealers(deps) {
       if (e.at < from || e.at >= to) continue;
       const t = byTarget.get(e.key);
       const r = rowOf(t ? t.staffId : null);
-      const pct = first ? r.percent || 0 : r.renewPercent || 0;
+      const pct = (e.back ? e.wasFirst : first) ? r.percent || 0 : r.renewPercent || 0;
       const earn = round2(e.sign * e.retail * pct / 100);
       r.renewals += e.sign;
       r.paid = round2(r.paid + e.paid);
@@ -558,7 +816,7 @@ function createDealers(deps) {
       retail: o.retail || 0, discountPct: o.discountPct ?? null, invoiceNumber: o.invoiceNumber || "", note: o.note || "", auto: !!o.auto,
     })).sort((a, b) => b.at - a.at);
     const invoices = invSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
-      id: x.id, number: x.number, amount: x.amount, status: x.status, createdAt: toMs(x.createdAt), paidAt: toMs(x.paidAt) || null,
+      id: x.id, number: x.number, amount: x.paidAmount ?? x.amount, status: x.status, createdAt: toMs(x.createdAt), paidAt: toMs(x.paidAt) || null,
       receiptUrl: x.receiptUrl || "",
     })).sort((a, b) => b.createdAt - a.createdAt);
     const t = now();
@@ -579,7 +837,11 @@ function createDealers(deps) {
         balance: round2(dealer.dealerBalance || 0), legal: dealer.dealerLegal || null, contractNumber: contractNumber(dealer),
         termsAcceptedAt: toMs(dealer.dealerTermsAcceptedAt) || null, termsEdition: DEALER_TERMS_EDITION, status: dealer.status,
         // Принял прежнюю редакцию — кабинет попросит подтвердить новую (работу не останавливаем).
-        termsOutdated: !!dealer.dealerTermsAcceptedAt && dealer.dealerTermsEdition !== DEALER_TERMS_EDITION,
+        termsOutdated: !!dealer.dealerTermsAcceptedAt && (dealer.dealerTermsEdition !== DEALER_TERMS_EDITION
+          // Сменился способ расчётов — в договоре другие пункты, их тоже подтверждают.
+          || (!!dealer.dealerTermsMode && dealer.dealerTermsMode !== modeOf(dealer))),
+        next: dealer.dealerNext && dealer.dealerNext.values ? { values: dealer.dealerNext.values, from: toMs(dealer.dealerNext.from), text: termsText(dealer.dealerNext.values) } : null,
+        payoutAskedAt: toMs(dealer.dealerPayoutAskAt) || null,
         legalGaps: legalGaps(dealer.dealerLegal),
         clientContact: dealerContactOf(dealer),
         mode: modeOf(dealer), firstPct: pctOf(dealer, true), renewPct: pctOf(dealer, false),
@@ -612,18 +874,36 @@ function createDealers(deps) {
       if (gaps.length) throw err(412, `Сначала заполните реквизиты: ${gaps.join(", ")}`);
       // Доказательство акцепта (простая электронная подпись): кто, когда, откуда.
       const ip = String((req.headers && (req.headers["x-real-ip"] || req.headers["x-forwarded-for"])) || "").split(",")[0].trim().slice(0, 45);
-      await partnersCol().doc(dealer.id).set({
+      const patch = {
         // Дата договора — первая; новую редакцию дилер подтверждает позже.
         dealerContractAt: dealer.dealerContractAt || dealer.dealerTermsAcceptedAt || ts(now()),
-        dealerTermsAcceptedAt: ts(now()), dealerTermsEdition: DEALER_TERMS_EDITION,
+        dealerTermsAcceptedAt: ts(now()), dealerTermsEdition: DEALER_TERMS_EDITION, dealerTermsMode: modeOf(dealer),
         dealerTermsIp: ip, dealerTermsEmail: String(decoded.email || dealer.email || "").slice(0, 120),
         dealerTermsUa: String((req.headers && req.headers["user-agent"]) || "").slice(0, 200),
-      }, { merge: true });
+      };
+      const platform = (await platformLegal().catch(() => ({}))) || {};
+      const text = JSON.stringify(docs.contractBlocks({ platform, dealer: { ...dealer, ...patch, dealerTermsAcceptedAtMs: now(), dealerContractAtMs: toMs(patch.dealerContractAt) }, number: contractNumber(dealer), now: new Date(now()) }));
+      const batch = store().batch();
+      batch.set(partnersCol().doc(dealer.id), patch, { merge: true });
+      batch.set(acceptancesCol().doc(), {
+        partnerId: dealer.id, at: ts(now()), edition: DEALER_TERMS_EDITION, mode: modeOf(dealer), ip, email: patch.dealerTermsEmail, ua: patch.dealerTermsUa, legal: dealer.dealerLegal,
+        discountPct: Number(dealer.discountPct ?? DEFAULT_DISCOUNT), firstPct: pctOf(dealer, true), renewPct: pctOf(dealer, false),
+        text, sha256: require("crypto").createHash("sha256").update(text).digest("hex"),
+      });
+      await batch.commit();
       return sendJson(res, 200, { ok: true });
     }
     if (action === "legal") {
       const legal = cleanLegal(body.legal || {});
-      await partnersCol().doc(dealer.id).set({ dealerLegal: legal, dealerLegalAt: ts(now()) }, { merge: true });
+      // Другой ИНН — другая сторона договора: чужие деньги ей не переходят,
+      // и договор она принимает сама.
+      const other = !!dealer.dealerTermsAcceptedAt && !!(dealer.dealerLegal || {}).inn && dealer.dealerLegal.inn !== legal.inn;
+      if (other) {
+        const open = (await refundsCol().where("partnerId", "==", dealer.id).where("status", "==", "requested").get()).size;
+        const owed = (await commissionsCol().where("partnerId", "==", dealer.id).where("status", "==", "accrued").get()).size;
+        if (round2(dealer.dealerBalance || 0) > 0 || open || owed) throw err(409, "Новый ИНН — это другая сторона договора. Сначала закройте расчёты по прежнему: верните остаток баланса и получите начисленное вознаграждение. Если в ИНН была опечатка — напишите в поддержку");
+      }
+      await partnersCol().doc(dealer.id).set({ dealerLegal: legal, dealerLegalAt: ts(now()), ...(other ? { dealerTermsAcceptedAt: null, dealerContractAt: null } : {}) }, { merge: true });
       // Новое название — заведениям в «Оплате».
       const title = dealerTitle({ ...dealer, dealerLegal: legal });
       if (title !== dealerTitle(dealer)) {
@@ -674,7 +954,7 @@ function createDealers(deps) {
     if (action === "quote") return sendJson(res, 200, await quote(dealer, body));
     if (action === "renew") {
       active(); termsOk();
-      const go = () => renew(dealer, { kind: body.kind, id: body.id, planId: body.planId, billingPeriod: body.billingPeriod, by: decoded.uid });
+      const go = () => renew(dealer, { kind: body.kind, id: body.id, planId: body.planId, billingPeriod: body.billingPeriod, by: decoded.uid, expect: Number.isFinite(body.expect) ? body.expect : null });
       // Ответ не дошёл и нажали «Продлить» ещё раз в том же окне — второй раз не списываем.
       const opId = /^[A-Za-z0-9]{8,40}$/.test(String(body.opId || "")) ? body.opId : "";
       return sendJson(res, 200, opId ? await once(fingerprint(dealer.id, opId, body.kind, body.id, body.planId, body.billingPeriod), go) : await go());
@@ -694,6 +974,21 @@ function createDealers(deps) {
     if (action === "topup") {
       active(); termsOk();
       return sendJson(res, 200, await createInvoice(dealer, Number(body.amount)));
+    }
+    // Согласен на новые условия раньше, чем через 30 дней.
+    if (action === "acceptNext") {
+      if (!(await applyNext(dealer))) throw err(409, "Изменений условий нет");
+      return sendJson(res, 200, { ok: true });
+    }
+    if (action === "payoutRequest") {
+      termsOk();
+      const plan = await payoutPlan(dealer);
+      if (plan.stop) throw err(412, "Сначала заполните реквизиты: на этот расчётный счёт придёт выплата");
+      if (!(plan.total > 0)) throw err(409, "К выплате пока ничего нет");
+      if (dealer.dealerPayoutAskAt) throw err(409, "Запрос уже отправлен — ждём перевод");
+      await partnersCol().doc(dealer.id).set({ dealerPayoutAskAt: ts(now()) }, { merge: true });
+      notifyAdmins(`💸 Дилер ${clip(dealerTitle(dealer), 80)} просит выплатить вознаграждение ${fmtRub(plan.total)}. Реквизиты и назначение платежа — в панели: «Дилеры» → «Выплаты дилерам».`);
+      return sendJson(res, 200, { ok: true, amount: plan.total });
     }
     if (action === "refundRequest") {
       termsOk();
@@ -720,11 +1015,7 @@ function createDealers(deps) {
       return sendJson(res, 200, { ok: true, balance: r.balance });
     }
     if (action === "cancelInvoice") {
-      const ref = invoicesCol().doc(String(body.id || "x"));
-      const inv = (await ref.get()).data();
-      if (!inv || inv.partnerId !== dealer.id) throw err(404, "Счёт не найден");
-      if (inv.status !== "issued") throw err(409, "Отменить можно только неоплаченный счёт");
-      await ref.set({ status: "cancelled", cancelledAt: ts(now()), cancelledBy: "dealer" }, { merge: true });
+      await cancelInvoice(String(body.id || "x"), "dealer", dealer.id);
       return sendJson(res, 200, { ok: true });
     }
     throw err(400, "Неизвестное действие");
@@ -767,7 +1058,24 @@ function createDealers(deps) {
         venueName: (o.target && o.target.name) || "Заведение", planName: o.planName || "", billingPeriod: o.billingPeriod || "",
         at: toMs(o.at), retail: o.retail || 0, amount: Math.abs(o.amount), refund: o.type === "refund",
       }));
-      return { file: docs.buildDealerAct({ platform, dealer, number, year, month, rows }), name: `Акт_${number}-${m[2]}.docx` };
+      return { file: docs.buildDealerAct({ platform, dealer, number, year, month, rows, now: now() }), name: `Акт_${number}-${m[2]}.docx` };
+    }
+    // Акт об услугах: по выплате или, до неё, по начисленному.
+    if (body.doc === "commissionAct") {
+      let a;
+      if (body.payoutId) {
+        const x = (await payoutsCol().doc(String(body.payoutId)).get()).data();
+        if (!x || x.partnerId !== dealer.id) throw err(404, "Выплата не найдена");
+        a = { legal: x.legal, contractAt: toMs(x.contractAt), contractNumber: x.contractNumber, actNumber: x.actNumber, at: toMs(x.paidAt), paid: true, rows: x.items.map((r) => ({ ...r, at: toMs(r.at) })) };
+      } else {
+        const p = await payoutPlan(dealer);
+        if (!(p.total > 0)) throw err(409, "К выплате пока ничего нет");
+        a = { ...p, at: now(), rows: p.items.map(rowOfCommission) };
+      }
+      return { file: docs.buildDealerCommissionAct({ platform, dealer, ...a }), name: `Акт_${a.actNumber}.docx` };
+    }
+    if (body.doc === "clientContract") {
+      return { file: docs.buildClientContract({ dealer, contractNumber: number, contractAt: contractAtOf(dealer), now: now() }), name: "Договор_с_заведением_шаблон.docx" };
     }
     if (body.doc === "staff") {
       const rep = await staffReport(dealer, body.month);
@@ -819,14 +1127,15 @@ function createDealers(deps) {
       opsCol().get(),
     ]);
     const names = new Map(dealersSnap.docs.map((d) => [d.id, d.data()]));
+    const paidOf = (x) => x.paidAmount ?? x.amount;
     const mOf = (ms) => new Date(ms + 3 * 3600 * 1000).getUTCMonth();
     const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, received: 0, charged: 0, refunded: 0 }));
     const invoices = paidSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => toMs(x.paidAt) >= start && toMs(x.paidAt) < end)
       .sort((a, b) => toMs(a.paidAt) - toMs(b.paidAt))
       .map((x) => {
-        months[mOf(toMs(x.paidAt))].received = round2(months[mOf(toMs(x.paidAt))].received + x.amount);
+        months[mOf(toMs(x.paidAt))].received = round2(months[mOf(toMs(x.paidAt))].received + paidOf(x));
         const d = names.get(x.partnerId) || {};
-        return { id: x.id, number: x.number, amount: x.amount, paidAt: toMs(x.paidAt), dealerId: x.partnerId, dealer: dealerTitle(d), inn: ((x.payer || d.dealerLegal) || {}).inn || "", receiptUrl: x.receiptUrl || "" };
+        return { id: x.id, number: x.number, amount: paidOf(x), paidAt: toMs(x.paidAt), dealerId: x.partnerId, dealer: dealerTitle(d), inn: ((x.payer || d.dealerLegal) || {}).inn || "", receiptUrl: x.receiptUrl || "" };
       });
     const perDealer = new Map();
     for (const d of opsSnap.docs) {
@@ -909,14 +1218,22 @@ function createDealers(deps) {
       // Оплаченные без чека из «Мой налог» (за 60 дней) — напоминание сделать чек.
       const noReceipt = paidSnap.docs.filter((d) => !d.data().receiptUrl && toMs(d.data().paidAt) > now() - 60 * DAY_MS);
       const names = new Map(dealersSnap.docs.map((d) => [d.id, dealerTitle(d.data())]));
+      const owed = new Set((await commissionsCol().where("status", "==", "accrued").get()).docs.map((d) => d.data().partnerId));
+      const payouts = [];
+      for (const d of dealersSnap.docs) {
+        if (!owed.has(d.id)) continue;
+        const { items, legal, ...p } = await payoutPlan({ id: d.id, ...d.data() });
+        if (p.total > 0 || items.some((x) => !x.reversalOf)) payouts.push({ ...p, items: items.map((x) => ({ id: x.id, back: !!x.reversalOf, refunded: !!x.refundedAt, planName: x.planName || "", ...rowOfCommission(x) })) });
+      }
       return sendJson(res, 200, {
+        payouts,
         dealers: dealersSnap.docs.map((d) => ({
           id: d.id, title: dealerTitle(d.data()), balance: round2(d.data().dealerBalance || 0), discountPct: Number(d.data().discountPct ?? DEFAULT_DISCOUNT),
           inn: (d.data().dealerLegal || {}).inn || "", termsAcceptedAt: toMs(d.data().dealerTermsAcceptedAt) || null,
           mode: modeOf(d.data()), firstPct: pctOf(d.data(), true), renewPct: pctOf(d.data(), false), earned: round2(d.data().dealerEarned || 0),
         })),
         invoices: [...invSnap.docs, ...noReceipt].map((d) => ({ id: d.id, ...d.data() })).map((x) => ({
-          id: x.id, number: x.number, amount: x.amount, createdAt: toMs(x.createdAt), dealerId: x.partnerId, dealer: names.get(x.partnerId) || "",
+          id: x.id, number: x.number, amount: x.paidAmount ?? x.amount, createdAt: toMs(x.createdAt), dealerId: x.partnerId, dealer: names.get(x.partnerId) || "",
           inn: (x.payer || {}).inn || "", status: x.status, paidAt: toMs(x.paidAt) || null,
         })).sort((a, b) => a.createdAt - b.createdAt),
         // Заявления дилеров на возврат аванса: куда переводить и с каким назначением.
@@ -952,29 +1269,37 @@ function createDealers(deps) {
       return sendJson(res, 200, { ok: true });
     }
     // Вознаграждение (режим «клиент платит сам») переведено дилеру.
+    if (action === "commissionRefund") return sendJson(res, 200, { ok: true, ...(await reverseCommission(String(body.commissionId || "x"), decoded.uid)) });
     if (action === "commissionsPaid") {
       const d = await dealerDoc(body.id);
       const out = await withLock(d.id, async () => {
-        const snap = await commissionsCol().where("partnerId", "==", d.id).where("status", "==", "accrued").get();
-        if (snap.empty) throw err(409, "Начислений к выплате нет");
-        const total = round2(snap.docs.reduce((n, x) => n + (Number(x.data().commission) || 0), 0));
+        const plan = await payoutPlan(d);
+        const { items, total } = plan;
+        if (!(total > 0)) throw err(409, "Начислений к выплате нет");
+        if (plan.stop) throw err(412, `Платить пока нельзя — ${plan.stop}. Попросите дилера закончить это в его кабинете`);
         // Пока переводили, оплатил ещё один клиент: сумма в панели уже другая —
         // непереведённое «выплаченным» не станет.
         if (body.sum !== undefined && Math.abs(round2(body.sum) - total) > 0.005) {
           await partnersCol().doc(d.id).set({ dealerEarned: total }, { merge: true });
           throw err(409, `Сейчас к выплате ${fmtRub(total)}, а на экране было ${fmtRub(round2(body.sum))}. Обновите страницу, доплатите разницу и отметьте снова`);
         }
-        for (const x of snap.docs) {
-          await x.ref.set({ status: "paid", paidOutAt: ts(now()), paidOutBy: decoded.uid }, { merge: true });
-        }
-        await partnersCol().doc(d.id).set({ dealerEarned: 0 }, { merge: true });
+        // Выплата с составом и реквизитами на день перевода: акт потом не меняется.
+        const ref = payoutsCol().doc();
+        const batch = store().batch();
+        batch.set(ref, {
+          partnerId: d.id, seq: plan.seq, actNumber: plan.actNumber, contractNumber: plan.contractNumber, contractAt: plan.contractAt ? ts(plan.contractAt) : null,
+          amount: total, legal: plan.legal, items: items.map((x) => { const r = rowOfCommission(x); return { ...r, at: ts(r.at) }; }), purpose: plan.purpose, paidAt: ts(now()), paidBy: decoded.uid,
+        });
+        for (const x of items) batch.set(commissionsCol().doc(x.id), { status: "paid", payoutId: ref.id, paidOutAt: ts(now()), paidOutBy: decoded.uid }, { merge: true });
+        batch.set(partnersCol().doc(d.id), { dealerEarned: 0, dealerPayoutAskAt: null }, { merge: true });
+        await batch.commit();
         return total;
       });
-      notify(d.id, `✅ Вознаграждение ${fmtRub(out)} переведено на ваш расчётный счёт.`).catch(() => {});
+      notify(d.id, `✅ Вознаграждение ${fmtRub(out)} переведено на ваш расчётный счёт. Акт — в кабинете: «Документы».`).catch(() => {});
       return sendJson(res, 200, { ok: true, paid: out });
     }
     if (action === "invoicePaid") {
-      const r = await markInvoicePaid(String(body.invoiceId || "x"), decoded.uid);
+      const r = await markInvoicePaid(String(body.invoiceId || "x"), decoded.uid, { amount: body.amount, date: body.date });
       return sendJson(res, 200, { ok: true, ...r });
     }
     if (action === "invoiceReceipt") {
@@ -988,12 +1313,13 @@ function createDealers(deps) {
       return sendJson(res, 200, { ok: true });
     }
     if (action === "invoiceCancel") {
-      const ref = invoicesCol().doc(String(body.invoiceId || "x"));
-      const inv = (await ref.get()).data();
-      if (!inv) throw err(404, "Счёт не найден");
-      if (inv.status !== "issued") throw err(409, "Отменить можно только неоплаченный счёт");
-      await ref.set({ status: "cancelled", cancelledAt: ts(now()), cancelledBy: decoded.uid }, { merge: true });
+      await cancelInvoice(String(body.invoiceId || "x"), decoded.uid);
       return sendJson(res, 200, { ok: true });
+    }
+    // Сколько заплатил дилер за каждое продление — для выручки платформы: владельцу
+    // заведения эта сумма не видна (в его истории платежей её нет).
+    if (action === "amounts") {
+      return sendJson(res, 200, { amounts: await chargeAmounts() });
     }
     if (action === "adjust") {
       const d = await dealerDoc(body.id);
@@ -1012,14 +1338,19 @@ function createDealers(deps) {
       const doc = (await ref.get()).data();
       if (!doc) throw err(404, "Заведение не найдено");
       if (action === "detach") {
-        if (!doc.dealerId) return sendJson(res, 200, { ok: true });
-        await ref.set({ dealerId: admin.firestore.FieldValue.delete(), dealerName: admin.firestore.FieldValue.delete(), dealerContact: admin.firestore.FieldValue.delete(), dealerAutoRenew: admin.firestore.FieldValue.delete(), dealerDetachedAt: ts(now()) }, { merge: true });
-        notify(doc.dealerId, `↪️ «${doc.name || "заведение"}» перешло на прямую оплату ZalPOS и больше не числится за вами. Оплаченный срок сохранён.`).catch(() => {});
+        await release(kind, body.targetId);
         return sendJson(res, 200, { ok: true });
       }
       const d = await dealerDoc(body.id);
       if (kind === "tenant" && doc.chainId) throw err(412, "Точка сети — привяжите всю сеть");
-      await ref.set({ dealerId: d.id, dealerName: dealerTitle(d), dealerContact: dealerContactOf(d), dealerAt: ts(now()) }, { merge: true });
+      if (doc.dealerId === d.id) return sendJson(res, 200, { ok: true });
+      // Автопродление и сотрудник прежнего дилера новому не переходят, способ оплаты — его.
+      await ref.set({
+        dealerId: d.id, dealerName: dealerTitle(d), dealerContact: dealerContactOf(d), dealerAt: ts(now()), dealerDirect: modeOf(d) === "direct",
+        dealerAutoRenew: admin.firestore.FieldValue.delete(), dealerStaffId: admin.firestore.FieldValue.delete(),
+      }, { merge: true });
+      if (doc.dealerId) notify(doc.dealerId, `↪️ «${doc.name || "заведение"}» передано другому дилеру и больше не числится за вами. Оплаченный срок сохранён.`).catch(() => {});
+      notify(d.id, `🏪 К вам привязано заведение «${doc.name || "заведение"}».`).catch(() => {});
       return sendJson(res, 200, { ok: true });
     }
     throw err(400, "Неизвестное действие");
@@ -1046,10 +1377,13 @@ function createDealers(deps) {
   /** Раз в час: автопродления за 2 дня до конца, сигналы о скором окончании. */
   async function runDaily() {
     const t = now();
+    await recoverCharges();
+    await retryDirect();
     const dealersSnap = await partnersCol().where("kind", "==", "dealer").get();
     for (const d of dealersSnap.docs) {
       const dealer = { id: d.id, ...d.data() };
       if (dealer.status === "removed") continue;
+      if (dealer.dealerNext && toMs(dealer.dealerNext.from) <= t) await applyNext(dealer).catch((e) => console.error(`dealers: условия ${dealer.id}: ${e.message || e}`));
       let targets;
       try {
         targets = await targetsOf(dealer.id);
@@ -1087,7 +1421,16 @@ function createDealers(deps) {
         if (state[key]) continue;
         newState[key] = dayKey;
         const when = left <= 0 ? `закончилась ${fmtDay(x.paidUntil)} — касса клиента заблокирована, данные удалятся через 14 дней после окончания` : `заканчивается ${fmtDay(x.paidUntil)}`;
-        notify(dealer.id, `⏳ ${x.status === "trial" ? "Пробный период" : "Подписка"} «${x.name}» ${when}.${x.autoRenew.on ? " Включено автопродление — следите, чтобы хватило баланса." : " Продлите в кабинете дилера."}`).catch(() => {});
+        notify(dealer.id, `⏳ ${x.status === "trial" ? "Пробный период" : "Подписка"} «${x.name}» ${when}.${x.autoRenew.on ? " Включено автопродление — следите, чтобы хватило баланса." : modeOf(dealer) === "direct" ? " Клиент оплачивает сам — напомните ему." : " Продлите в кабинете дилера."}`).catch(() => {});
+      }
+      // Договор: вознаграждение — не реже раза в месяц. Лежит дольше — владельцу, раз в месяц.
+      if (Number(dealer.dealerEarned) > 0) {
+        const key = `payout:${dayKey.slice(0, 7)}`;
+        const old = (await commissionsCol().where("partnerId", "==", dealer.id).where("status", "==", "accrued").get()).docs.some((x) => toMs(x.data().at) < t - 25 * DAY_MS);
+        if (old && !state[key]) {
+          newState[key] = dayKey;
+          notifyAdmins(`💸 Дилеру ${clip(dealerTitle(dealer), 80)} пора выплатить вознаграждение ${fmtRub(dealer.dealerEarned)}: по договору — не реже раза в месяц. Панель → «Дилеры» → «Выплаты дилерам».`);
+        }
       }
       if (short.length) {
         notify(dealer.id, `⚠️ Автопродление не прошло:\n${short.slice(0, 10).join("\n")}\nБаланс: ${fmtRub(dealer.dealerBalance || 0)}. Пополните баланс в кабинете дилера.`).catch(() => {});
@@ -1111,9 +1454,9 @@ function createDealers(deps) {
   }
 
   return {
-    start, markVenue, syncMode, onDirectPayment, commissionsOf, targetsOf, staffByCode, staffReport, quote, renew, move, createInvoice, markInvoicePaid, dashboard, runDaily,
+    start, markVenue, syncMode, planTerms, onDirectPayment, commissionsOf, targetsOf, staffByCode, staffReport, quote, renew, move, createInvoice, markInvoicePaid, dashboard, runDaily, recoverCharges, queueDirect, chargeAmounts, release, releaseAll, debtsOf,
     handle, handleDoc, handleAdmin, handleAdminDoc, dealerTitle, contractNumber,
   };
 }
 
-module.exports = { createDealers, wholesale, cleanLegal, legalGaps, innOk, dealerTitle, DEFAULT_DISCOUNT, MAX_DISCOUNT, MIN_TOPUP, DEALER_TERMS_EDITION };
+module.exports = { createDealers, wholesale, cleanLegal, legalGaps, innOk, ogrnOk, accountOk, dealerTitle, DEFAULT_DISCOUNT, MAX_DISCOUNT, MIN_TOPUP, DEALER_TERMS_EDITION };

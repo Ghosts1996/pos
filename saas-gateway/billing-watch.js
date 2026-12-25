@@ -121,9 +121,10 @@ function createBillingWatch({
       const isChain = !!sub.chainId;
       try {
         const t = (await db().collection(isChain ? "chains" : "tenants").doc(d.id).get()).data();
-        // Демо, удалённые, точки сети (платит сеть), клиенты дилера (пишет дилеру dealers.js).
+        // Демо, удалённые, точки сети (платит сеть). Клиентам дилера заранее не пишем
+        // (продлевает он, ему пишет dealers.js), но если срок вышел — владелец должен знать.
         if (!t || t.demo === true || t.isDemo === true || t.deletedAt || ["deleted", "dissolved", "suspended"].includes(t.status)
-          || (!isChain && t.chainId) || (t.dealerId && t.dealerDirect !== true)) continue;
+          || (!isChain && t.chainId) || (t.dealerId && t.dealerDirect !== true && st.stage === "soon")) continue;
         const q = await quote(sub, d.id).catch(() => null);
         const plan = (q && q.plan && q.plan.name) || "";
         const price = q && q.price > 0 ? `${q.price.toLocaleString("ru-RU")} ₽ за ${q.periodLabel}` : "";

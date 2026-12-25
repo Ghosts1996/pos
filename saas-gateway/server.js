@@ -2404,6 +2404,13 @@ async function countChainLocations(chainId) {
   return snap.docs.filter((d) => d.data().status !== "deleted").length;
 }
 
+/** Срок подписки вышел (пробный, оплаченный или отмечен просроченным). */
+function subscriptionEnded(sub, now = Date.now()) {
+  if (!sub) return true;
+  const end = (sub.status === "trial" ? sub.trialEndsAt : sub.currentPeriodEnd)?.toMillis?.() || 0;
+  return !["trial", "active"].includes(sub.status) || end <= now;
+}
+
 /** Тариф, период, цена и email для чека — общее для оплаты картой и по
  *  счёту. Платить может только владелец или администратор. Статус
  *  подписки здесь не меняется: это делает только подтверждённая оплата. */
@@ -2428,7 +2435,9 @@ async function resolveSubscriptionCheckout(decoded, { tenantId, chainId, planId,
   const billingDoc = (await db().collection(isChain ? "chains" : "tenants").doc(isChain ? chainId : tenantId).get()).data();
   // Дилер в режиме «клиент платит сам» (dealerDirect) — оплата обычная, дилеру
   // начисляется вознаграждение (dealers.onDirectPayment).
-  if (billingDoc?.dealerId && billingDoc.dealerDirect !== true) throw new HttpError(409, `Подписку оплачивает ваш дилер${billingDoc.dealerName ? ` «${billingDoc.dealerName}»` : ""} — продление через него`);
+  // Дилер не продлил, и срок вышел — владелец платит сам (договор дилера, п. 5.3):
+  // иначе его касса закрыта, а через GRACE_PERIOD_DAYS стёрлись бы данные.
+  if (billingDoc?.dealerId && billingDoc.dealerDirect !== true && !subscriptionEnded((await db().collection("subscriptions").doc(isChain ? chainId : tenantId).get()).data())) throw new HttpError(409, `Подписку оплачивает ваш дилер${billingDoc.dealerName ? ` «${billingDoc.dealerName}»` : ""} — продление через него`);
   const q = await quoteSubscription({ isChain, tenantId, chainId, planId, billingPeriod });
   const email = decoded.email || await billingOwnerEmail(isChain, isChain ? chainId : tenantId);
   return { ...q, email };
@@ -2659,6 +2668,8 @@ async function handleMarkBankInvoicePaid(req, res) {
     amount: Number(inv.amount) || 0,
     purpose: "subscription",
   });
+  // Оплата по счёту из банка — такая же оплата клиента, как картой.
+  await partnerPayment({ invId: `bank_${id}`, tenantId: inv.tenantId, chainId: inv.chainId, amount: Number(inv.amount) || 0, fee: 0, purpose: "subscription", test: false, planId: inv.planId });
   if (inv.status !== "paid") {
     const now = Date.now();
     await ref.set({
@@ -3006,14 +3017,14 @@ async function settleRobokassaInvoice(invId, inv, p = {}) {
       amount: Number(inv.amount) || 0, location: inv.location, requestedBy: inv.requestedBy,
       test: inv.test === true || String(p.IsTest || "") === "1", invRef,
     });
-    await invRef.set({
-      status: "paid", paidAt: admin.firestore.FieldValue.serverTimestamp(),
-      paymentMethod: p.PaymentMethod || null, fee: p.Fee || null,
-    }, { merge: true });
     await partnerPayment({
       invId, chainId: inv.chainId, amount: Number(inv.amount) || 0, fee: Number(p.Fee), purpose: "chainLocation",
       test: inv.test === true || String(p.IsTest || "") === "1", planId: inv.planId,
     });
+    await invRef.set({
+      status: "paid", paidAt: admin.firestore.FieldValue.serverTimestamp(),
+      paymentMethod: p.PaymentMethod || null, fee: p.Fee || null,
+    }, { merge: true });
     return;
   }
 
@@ -3037,14 +3048,16 @@ async function settleRobokassaInvoice(invId, inv, p = {}) {
       ? { robokassaParentInvId: parent, ...(inv.parentInvId ? {} : { autoRenewConsentAt: admin.firestore.FieldValue.serverTimestamp() }) }
       : noAutoRenew ? { robokassaParentInvId: null, cancelAtPeriodEnd: true } : {},
   });
-  await invRef.set({
-    status: "paid", paidAt: admin.firestore.FieldValue.serverTimestamp(),
-    paymentMethod: p.PaymentMethod || null, fee: p.Fee || null,
-  }, { merge: true });
+  // Партнёру — раньше отметки «оплачен»: остановись сервер между ними, счёт
+  // придёт ещё раз и начисление не потеряется (повтор его не задвоит).
   await partnerPayment({
     invId, tenantId: inv.tenantId, chainId: inv.chainId, amount: Number(inv.amount) || 0, fee: Number(p.Fee),
     purpose: inv.purpose || "subscription", test: inv.test === true || String(p.IsTest || "") === "1", planId: inv.planId,
   });
+  await invRef.set({
+    status: "paid", paidAt: admin.firestore.FieldValue.serverTimestamp(),
+    paymentMethod: p.PaymentMethod || null, fee: p.Fee || null,
+  }, { merge: true });
 }
 
 /** Success/Fail URL — вернуть владельца в личный кабинет. Подписку здесь
@@ -3152,8 +3165,9 @@ async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId
     if (seen.exists && seen.data().applied !== false) return true;
     tx.set(eventRef, {
       tenantId, chainId, planId, billingPeriod, status, provider,
-      // Сумма — для выручки в панели платформы без запросов к провайдеру.
-      amount,
+      // Сумма — для выручки в панели платформы без запросов к провайдеру. Цену
+      // дилера владелец заведения видеть не должен: она в операциях дилера.
+      amount: provider === "dealer" ? 0 : amount,
       purpose,
       test: test === true,
       receivedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -11094,6 +11108,7 @@ async function supportAdminDigest(kind) {
     } else if (sub.status === "active" && !(t && t.testPayment === true)) paying += 1;
     else if (sub.status === "past_due") pastDue += 1;
   }
+  const dealerPaid = await dealers.chargeAmounts().catch(() => ({}));
   let payToday = 0;
   let payMonth = 0;
   let nToday = 0;
@@ -11102,7 +11117,7 @@ async function supportAdminDigest(kind) {
     const e = d.data();
     if (e.test === true || (e.status && e.status !== "succeeded")) continue;
     const at = ms(e.receivedAt);
-    const amount = Number(e.amount) || 0;
+    const amount = e.provider === "dealer" ? dealerPaid[d.id] || 0 : Number(e.amount) || 0;
     if (at >= monthStart) { payMonth += amount; nMonth += 1; }
     if (at >= dayStart) { payToday += amount; nToday += 1; }
   }
@@ -12376,10 +12391,16 @@ async function partnerPayment({ invId, tenantId, chainId, amount, fee, test, pur
     // Клиент дилера платит сам — вознаграждение дилеру (первая оплата / продление).
     if (target.dealerId && target.dealerDirect === true) {
       const plan = planId ? await firestore.collection("plans").doc(planId).get().catch(() => null) : null;
-      await dealers.onDirectPayment({
+      const args = {
         invId, kind: chainId ? "chain" : "tenant", id: chainId || tenantId, amount, test,
         planName: (plan && plan.data() && plan.data().name) || "",
-      });
+      };
+      await dealers.onDirectPayment(args).catch(async (e) => { await dealers.queueDirect(args); throw e; });
+      return;
+    }
+    // Дилер не продлил, владелец заплатил сам — дальше он платит напрямую.
+    if (target.dealerId && purpose !== "chainLocation") {
+      await dealers.release(chainId ? "chain" : "tenant", chainId || tenantId, "оплатило подписку само, потому что срок закончился,");
       return;
     }
     const ownerUid = target.ownerUserId;

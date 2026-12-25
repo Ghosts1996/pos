@@ -6,7 +6,7 @@
 const assert = require("assert");
 const admin = require("firebase-admin");
 const { createLocalDb } = require("./local-db");
-const { createDealers, wholesale, cleanLegal, innOk } = require("./dealers");
+const { createDealers, wholesale, cleanLegal, innOk, DEALER_TERMS_EDITION } = require("./dealers");
 const { createPartners } = require("./partners");
 const { HttpError } = require("./test-helpers");
 
@@ -28,7 +28,7 @@ function harness() {
     store: () => store, db: () => store, admin,
     verifyAuth: async (req) => ({ uid: req.uid, email: req.email || "" }),
     parseJsonBody: async (req) => req.body || {},
-    sendJson: (res, code, obj) => { sent.code = code; sent.body = obj; },
+    sendJson: (res, code, obj) => { sent.code = code; sent.body = obj; res.body = obj; },
     HttpError,
     requireSuperAdmin: async (d) => { if (!d || d.uid !== "sa") throw new HttpError(403, "только супер-админ"); },
     // Розничная цена: «Бизнес» 2790 ₽/мес, «Сеть» 3490 + 1790 за точку.
@@ -54,12 +54,13 @@ function harness() {
     now: () => clock,
   };
   const dealers = createDealers(deps);
-  const call = async (fn, req) => { sent.code = 200; sent.body = null; await fn(req, {}); return sent.body; };
+  const call = async (fn, req) => { sent.code = 200; const res = { body: null }; await fn(req, res); return res.body; };
   return {
     store, dealers, deps, applied, notes, sent, call,
     tick: (ms) => { clock += ms; }, now: () => clock, setFail: (v) => { failApply = v; },
     dealer: (body) => call(dealers.handle, { uid: "u_dealer", body }),
     adminCall: (body) => call(dealers.handleAdmin, { uid: "sa", body }),
+    doc: async (body) => { const o = {}; await dealers.handleDoc({ uid: "u_dealer", body }, { writeHead: (c, hd) => { o.headers = hd; }, end: (f) => { o.file = f; } }); return o; },
   };
 }
 
@@ -73,7 +74,7 @@ async function setup(h, { discountPct = 30 } = {}) {
   await h.store.collection("subscriptions").doc("t1").set({ status: "trial", planId: "biz", trialEndsAt: T(h.now() + 10 * DAY) });
 }
 
-const legal = { type: "ooo", name: "ООО «Ромашка»", inn: "7707083893", ogrn: "1027700132195", kpp: "773601001", signer: "генерального директора Иванова Ивана Ивановича", address: "Москва", account: "40702810000000000001", bank: "Банк", bik: "044525225", corrAccount: "30101810400000000225", email: "docs@romashka.ru" };
+const legal = { type: "ooo", name: "ООО «Ромашка»", inn: "7707083893", ogrn: "1027700132195", kpp: "773601001", signer: "генерального директора Иванова Ивана Ивановича", address: "Москва", account: "40702810200000000001", bank: "Банк", bik: "044525225", corrAccount: "30101810400000000225", email: "docs@romashka.ru" };
 
 test("оптовая цена и проверка ИНН", () => {
   assert.strictEqual(wholesale(2790, 30), 1953);
@@ -360,7 +361,7 @@ test("без реквизитов договор не принять, прежн
   assert.strictEqual(blocks[1].split[0], "Заключён в электронной форме");
   assert.match(blocks[1].split[1], new RegExp(new Date(first.toMillis()).toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" }).replace(/\./g, "\\.")));
   assert.match(blocks[0].h, /№ ДЛ-1 \nо предоставлении/, "между номером и «о» — пробел: иначе при копировании слипается");
-  assert.match(JSON.stringify(blocks), /Редакция № 2/);
+  assert.ok(JSON.stringify(blocks).includes(DEALER_TERMS_EDITION));
 });
 
 test("договор заключается в кабинете: принятие условий сохраняет дату, IP и почту, договор их печатает", async () => {
@@ -426,6 +427,8 @@ test("клиент платит сам: дилеру 30 % с первой опл
   assert.strictEqual(dash.commissions.accrued, 1395);
   const list = await h.adminCall({ action: "list" });
   assert.strictEqual(list.dealers.find((x) => x.id === "D1").earned, 1395);
+  await assert.rejects(h.adminCall({ action: "commissionsPaid", id: "D1" }), /не принял договор/, "без договора платить не за что");
+  await h.dealer({ action: "acceptTerms", accept: true });
   await h.adminCall({ action: "commissionsPaid", id: "D1" });
   const after = await h.dealer({ action: "dashboard" });
   assert.deepStrictEqual([after.commissions.accrued, after.commissions.paid], [0, 1395]);
@@ -434,6 +437,258 @@ test("клиент платит сам: дилеру 30 % с первой опл
   assert.strictEqual((await h.store.collection("tenants").doc("t1").get()).data().dealerDirect, false);
   await h.store.collection("partners").doc("D1").set({ dealerMode: "balance" }, { merge: true });
   assert.strictEqual(await h.dealers.onDirectPayment({ invId: 105, kind: "tenant", id: "t1", amount: 2790 }), null, "режим «баланс» — процента нет");
+});
+
+const direct = async (h, extra = {}) => {
+  await setup(h);
+  await h.store.collection("partners").doc("D1").set({ dealerMode: "direct", firstPct: 30, renewPct: 20, ...extra }, { merge: true });
+  await h.dealer({ action: "legal", legal: { ...legal, vat: "none" } });
+  await h.dealer({ action: "acceptTerms", accept: true });
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+};
+const xml = (file) => { const zlib = require("zlib"); let out = ""; for (let i = 0; i < file.length - 4; i++) { if (file.readUInt32LE(i) !== 0x04034b50) continue; const m = file.readUInt16LE(i + 8); const n = file.readUInt32LE(i + 18); const st = i + 30 + file.readUInt16LE(i + 26) + file.readUInt16LE(i + 28); const b = file.subarray(st, st + n); out += (m === 8 ? zlib.inflateRawSync(b) : b).toString("utf8"); } return out.replace(/<[^>]+>/g, "").replace(/\u00a0/g, " "); };
+
+test("выплата вознаграждения: запрос дилера, назначение платежа, акт, другой расчёт после возврата клиенту", async () => {
+  const h = harness();
+  await direct(h);
+  await assert.rejects(h.dealer({ action: "payoutRequest" }), /ничего нет/);
+  await h.dealers.onDirectPayment({ invId: 501, kind: "tenant", id: "t1", amount: 2790 });
+  await h.dealers.onDirectPayment({ invId: 502, kind: "tenant", id: "t1", amount: 2790.55 });
+  assert.strictEqual((await h.dealer({ action: "payoutRequest" })).amount, 1395.11);
+  await assert.rejects(h.dealer({ action: "payoutRequest" }), /уже отправлен/);
+  const p = (await h.adminCall({ action: "list" })).payouts[0];
+  assert.deepStrictEqual([p.total, p.stop, p.items.length, !!p.askedAt, p.payTo.account], [1395.11, "", 2, true, legal.account]);
+  assert.match(p.purpose, /^Оплата услуг по договору № ДЛ-\S+ от \d\d\.\d\d\.\d{4}, акт № ДЛ-\S+-В1 от \d\d\.\d\d\.\d{4}\. НДС не облагается$/);
+  const draft = xml((await h.doc({ doc: "commissionAct" })).file);
+  assert.match(draft, /1 395,11 руб\. \(одна тысяча триста девяносто пять руб\. 11 коп\.\), НДС не облагается/);
+  await h.adminCall({ action: "commissionsPaid", id: "D1", sum: p.total });
+  await assert.rejects(h.adminCall({ action: "commissionsPaid", id: "D1", sum: p.total }), /к выплате нет/, "второе нажатие");
+  const c = (await h.dealer({ action: "dashboard" })).commissions;
+  assert.deepStrictEqual([c.accrued, c.paid, c.payouts.length, c.payouts[0].amount], [0, 1395.11, 1, 1395.11]);
+  // Реквизиты потом поменялись — подписанный акт остаётся с прежними.
+  await h.dealer({ action: "legal", legal: { ...legal, name: "ООО «Новое имя»", vat: "22" } });
+  const act = xml((await h.doc({ doc: "commissionAct", payoutId: c.payouts[0].id })).file);
+  assert.ok(act.includes(legal.name) && !act.includes("Новое имя"));
+  assert.match(act, /-В1/);
+  // Клиенту вернули первую оплату: следующая выплата меньше, новая «первая» — снова 30 %.
+  const first = c.list.find((x) => x.first);
+  await h.adminCall({ action: "commissionRefund", commissionId: first.id });
+  await assert.rejects(h.adminCall({ action: "commissionRefund", commissionId: first.id }), /уже учтён/);
+  await assert.rejects(h.adminCall({ action: "commissionRefund", commissionId: `${first.id}_back` }), /строка возврата/);
+  await h.dealers.onDirectPayment({ invId: 503, kind: "tenant", id: "t1", amount: 2790 });
+  const q = (await h.adminCall({ action: "list" })).payouts[0];
+  assert.strictEqual(q.total, -279, "837 сняли, 558 начислили");
+  await assert.rejects(h.adminCall({ action: "commissionsPaid", id: "D1" }), /к выплате нет/);
+  await h.dealers.onDirectPayment({ invId: 504, kind: "tenant", id: "t1", amount: 2790 });
+  const z = (await h.adminCall({ action: "list" })).payouts[0];
+  assert.deepStrictEqual([z.total, z.actNumber.slice(-2)], [279, "В2"]);
+  assert.match(z.purpose, /В том числе НДС 22 % — 50,31 руб\.$/);
+  const month = new Date(h.now() + 3 * 3600e3).toISOString().slice(0, 7);
+  const rep = await h.dealer({ action: "staffReport", month });
+  assert.strictEqual(rep.rows.reduce((n, r) => n + r.renewals, 0), 3, "возврат вычитается и в отчёте");
+  // Чужая выплата и чужой акт.
+  await h.store.collection("partners").doc("D3").set({ uid: "u_d3", kind: "dealer", status: "active" });
+  await assert.rejects(h.call(h.dealers.handleDoc, { uid: "u_d3", body: { doc: "commissionAct", payoutId: c.payouts[0].id } }), /не найдена/);
+  await assert.rejects(h.call(h.dealers.handleAdmin, { uid: "u_dealer", body: { action: "commissionRefund", commissionId: first.id } }), /супер-админ/);
+});
+
+test("условия: снижение — через 30 дней или по согласию дилера, повышение — сразу", async () => {
+  const h = harness();
+  await direct(h);
+  const ref = h.store.collection("partners").doc("D1");
+  const save = async (patch) => { const cur = (await ref.get()).data(); const next = h.dealers.planTerms("D1", cur, patch); await ref.set(patch, { merge: true }); return next; };
+  assert.ok(await save({ firstPct: 25, renewPct: 22 }));
+  let d = (await h.dealer({ action: "dashboard" })).dealer;
+  assert.deepStrictEqual([d.firstPct, d.renewPct, d.next.values], [30, 22, { firstPct: 25 }]);
+  const from = d.next.from;
+  h.tick(5 * DAY);
+  await save({ firstPct: 25, renewPct: 22 });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.next.from, from, "повторное сохранение срок не сдвигает");
+  assert.strictEqual((await h.dealers.onDirectPayment({ invId: 601, kind: "tenant", id: "t1", amount: 1000 })).pct, 30, "до срока — по-старому");
+  h.tick(26 * DAY);
+  await h.dealers.runDaily();
+  d = (await h.dealer({ action: "dashboard" })).dealer;
+  assert.deepStrictEqual([d.firstPct, d.next], [25, null]);
+  await save({ discountPct: 20 });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.discountPct, 30);
+  await h.dealer({ action: "acceptNext" });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.discountPct, 20);
+  await assert.rejects(h.dealer({ action: "acceptNext" }), /нет/);
+  await save({ discountPct: 10 });
+  await save({ discountPct: 20 });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.next, null, "передумали — объявление снято");
+});
+
+test("заведение привязали вручную: способ оплаты нового дилера, чужое автопродление не остаётся", async () => {
+  const h = harness();
+  await direct(h);
+  const t2 = h.store.collection("tenants").doc("t2");
+  await h.adminCall({ action: "attach", id: "D1", kind: "tenant", targetId: "t2" });
+  assert.strictEqual((await t2.get()).data().dealerDirect, true, "клиент платит сам — кнопка оплаты есть");
+  await t2.set({ dealerAutoRenew: { on: true, planId: "biz", billingPeriod: "yearly" }, dealerStaffId: "S1" }, { merge: true });
+  await h.store.collection("partners").doc("D2").set({ uid: "u_d2", kind: "dealer", status: "active", dealerBalance: 90000 });
+  await h.adminCall({ action: "attach", id: "D2", kind: "tenant", targetId: "t2" });
+  const x = (await t2.get()).data();
+  assert.deepStrictEqual([x.dealerId, x.dealerDirect, x.dealerAutoRenew, x.dealerStaffId], ["D2", false, undefined, undefined]);
+  assert.ok(h.notes.some((n) => n.id === "D1" && /другому дилеру/.test(n.html)));
+  await h.adminCall({ action: "detach", kind: "tenant", targetId: "t2" });
+  assert.strictEqual((await t2.get()).data().dealerDirect, undefined);
+});
+
+test("акцепты не затираются; другой ИНН — новая сторона и новый договор; смена способа расчётов — подтвердить", async () => {
+  const h = harness();
+  await direct(h);
+  await h.dealer({ action: "acceptTerms", accept: true });
+  const log = (await h.store.collection("dealerAcceptances").get()).docs.map((d) => d.data());
+  assert.strictEqual(log.length, 2);
+  assert.ok(log.every((x) => x.sha256 === require("crypto").createHash("sha256").update(x.text).digest("hex") && x.text.includes("4.8.2") && x.edition === DEALER_TERMS_EDITION));
+  const ip = { type: "ip", name: "Петров Пётр Петрович", inn: "500100732259", ogrn: "304500116000157", address: "Казань", account: "40802810100000000001", bank: "Банк", bik: "044525225" };
+  await h.dealers.move("D1", 100, { type: "topup" });
+  await assert.rejects(h.dealer({ action: "legal", legal: ip }), /другая сторона договора/);
+  await h.dealers.move("D1", -100, { type: "adjust" });
+  await h.dealer({ action: "legal", legal: ip });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.termsAcceptedAt, null);
+  await h.dealer({ action: "acceptTerms", accept: true });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.termsOutdated, false);
+  await h.store.collection("partners").doc("D1").set({ dealerMode: "balance" }, { merge: true });
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.termsOutdated, true);
+});
+
+test("реквизиты: ошибка в цифре счёта или ОГРН и личная карта вместо счёта — не сохранить", () => {
+  const { accountOk, ogrnOk } = require("./dealers");
+  assert.ok(accountOk("40702810305310000014", "042202894") && !accountOk("40702810105310000014", "042202894"));
+  assert.ok(ogrnOk("1027700132195") && ogrnOk("304500116000157") && !ogrnOk("1027700132196") && !ogrnOk("304500116000158"));
+  assert.throws(() => cleanLegal({ ...legal, account: "40702810300000000001" }), /не подходят друг к другу/);
+  assert.throws(() => cleanLegal({ ...legal, account: "40817810200000000001" }), /личный счёт физлица/);
+  assert.throws(() => cleanLegal({ ...legal, ogrn: "1027700132196" }), /контрольная цифра/);
+});
+
+test("поступление: сумма и день из выписки, двойное нажатие, отмена вместе с оплатой, доход по месяцу банка", async () => {
+  const h = harness();
+  await setup(h);
+  await h.dealer({ action: "acceptTerms", accept: true });
+  const inv = await h.dealer({ action: "topup", amount: 10000 });
+  h.tick(22 * DAY); // 2 января: деньги пришли 31 декабря
+  await assert.rejects(h.adminCall({ action: "invoicePaid", invoiceId: inv.id, date: "2027-02-01" }), /ещё не наступил/);
+  await assert.rejects(h.adminCall({ action: "invoicePaid", invoiceId: inv.id, date: "2026-12-01" }), /раньше счёта/);
+  await assert.rejects(h.adminCall({ action: "invoicePaid", invoiceId: inv.id, amount: -5 }), /сумму/);
+  const go = () => h.adminCall({ action: "invoicePaid", invoiceId: inv.id, amount: 9500.5, date: "2026-12-31" });
+  await Promise.all([go(), go(), h.dealer({ action: "cancelInvoice", id: inv.id }).catch(() => {})]);
+  const d = await h.dealer({ action: "dashboard" });
+  assert.deepStrictEqual([d.dealer.balance, d.invoices[0].status, d.invoices[0].amount], [9500.5, "paid", 9500.5]);
+  assert.strictEqual((await h.adminCall({ action: "books", year: 2026 })).received, 9500.5);
+  assert.strictEqual((await h.adminCall({ action: "books", year: 2027 })).received, 0);
+});
+
+test("сервер остановился между списанием и продлением: доводим до конца, деньги не теряются и не двоятся", async () => {
+  const h = harness();
+  await setup(h);
+  await h.dealer({ action: "acceptTerms", accept: true });
+  await h.dealers.markVenue({ ownerUid: "owner1", tenantId: "t1" });
+  await h.dealers.move("D1", 10000, { type: "topup" });
+  const bal = async () => (await h.store.collection("partners").doc("D1").get()).data().dealerBalance;
+  const charge = (id) => h.dealers.move("D1", -1953, { id, type: "charge", pending: true, target: { kind: "tenant", id: "t1", name: "Кафе" }, planId: "biz", billingPeriod: "monthly", retail: 2790 });
+  await charge("crash1");
+  await h.dealers.recoverCharges();
+  assert.strictEqual(h.applied.length, 0, "свежее списание не трогаем: продление может ещё идти");
+  h.tick(6 * 60 * 1000);
+  await h.dealers.recoverCharges();
+  await h.dealers.recoverCharges();
+  assert.deepStrictEqual([h.applied.length, await bal()], [1, 8047]);
+  // Продлить не удаётся — деньги возвращаются ровно один раз.
+  await charge("crash2");
+  h.tick(6 * 60 * 1000);
+  h.setFail(true);
+  await h.dealers.recoverCharges();
+  await h.dealers.recoverCharges();
+  h.setFail(false);
+  await h.dealers.recoverCharges();
+  assert.deepStrictEqual([h.applied.length, await bal()], [1, 8047]);
+  // Срок сдвинулся, а потом сбой: деньги не возвращаем — иначе продление бесплатное.
+  await charge("crash3");
+  await h.store.collection("billingEvents").doc("dealer_crash3").set({ periodApplied: true, applied: false });
+  h.tick(6 * 60 * 1000);
+  h.setFail(true);
+  await h.dealers.recoverCharges();
+  assert.strictEqual(await bal(), 6094);
+  // Цена на экране уже не та.
+  h.setFail(false);
+  await assert.rejects(h.dealer({ action: "renew", kind: "tenant", id: "t1", planId: "biz", billingPeriod: "monthly", expect: 1500 }), /Цена изменилась/);
+  assert.strictEqual(await bal(), 6094);
+  await h.store.collection("tenants").doc("t1").set({ status: "suspended" }, { merge: true });
+  await assert.rejects(h.dealer({ action: "renew", kind: "tenant", id: "t1", planId: "biz", billingPeriod: "monthly" }), /заблокировано/);
+});
+
+test("удаление дилера: сначала расчёты, потом его заведения платят сами; сбой начисления не теряет оплату", async () => {
+  const h = harness();
+  await direct(h);
+  await h.dealers.move("D1", 500, { type: "topup" });
+  await h.dealers.queueDirect({ invId: 801, kind: "tenant", id: "t1", amount: 1000 });
+  await h.dealers.runDaily();
+  await h.dealers.runDaily();
+  assert.deepStrictEqual(await h.dealers.debtsOf("D1"), ["на балансе 500 ₽", "начислено к выплате 300 ₽"]);
+  assert.strictEqual((await h.store.collection("dealerPending").get()).size, 0);
+  assert.strictEqual(await h.dealers.releaseAll("D1"), 1);
+  assert.strictEqual((await h.store.collection("tenants").doc("t1").get()).data().dealerId, undefined);
+  await assert.rejects(h.call(h.dealers.handleAdmin, { uid: "u_dealer", body: { action: "amounts" } }), /супер-админ/);
+});
+
+test("деньги дилера: случайные операции вперемешку и со сбоями — всё сходится до копейки", async () => {
+  let seed = Number(process.env.DEALER_SEED) || 20261225;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  const h = harness();
+  await direct(h);
+  await h.store.collection("tenants").doc("t2").set({ dealerId: "D1", dealerDirect: false }, { merge: true });
+  const cents = (n) => Math.round(n * 100);
+  const all = async (c, f = () => true) => (await h.store.collection(c).get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter(f);
+  let inv = 1000;
+  let transferred = 0; // что владелец «перевёл» дилеру вознаграждением
+  const quiet = (p) => p.catch((e) => { if (!e.status || e.status >= 500 && !/не прошло/.test(e.message)) throw e; });
+  const steps = [
+    async () => { const x = await quiet(h.dealer({ action: "topup", amount: 1000 + rnd(900000) / 100 })); if (x) await quiet(h.adminCall({ action: "invoicePaid", invoiceId: x.id, amount: 1 + rnd(1000000) / 100 })); },
+    () => quiet(h.dealer({ action: "renew", kind: "tenant", id: "t2", planId: "biz", billingPeriod: ["monthly", "semiannual"][rnd(2)] })),
+    () => quiet(h.dealer({ action: "refundRequest", amount: 1 + rnd(100000) / 100 })),
+    async () => { const [r] = await all("dealerRefunds", (x) => x.status === "requested"); if (r) await Promise.all([quiet(h.dealer({ action: "refundCancel", id: r.id })), quiet(h.adminCall({ action: "refundPaid", id: r.id }))]); },
+    async () => { const n = inv++; const pay = () => h.dealers.onDirectPayment({ invId: n, kind: "tenant", id: "t1", amount: 1 + rnd(600000) / 100 }); await Promise.all([pay(), pay()]); },
+    async () => { const list = await all("dealerCommissions", (x) => !x.reversalOf && !x.refundedAt); if (list.length) await quiet(h.adminCall({ action: "commissionRefund", commissionId: list[rnd(list.length)].id })); },
+    async () => { const two = () => h.adminCall({ action: "commissionsPaid", id: "D1" }).then((r) => { transferred = cents(transferred / 100 + r.paid); }).catch((e) => { if (!/к выплате нет/.test(e.message)) throw e; }); await Promise.all([two(), two()]); },
+  ];
+  for (let round = 0; round < 60; round++) {
+    h.setFail(rnd(4) === 0);
+    await Promise.all(Array.from({ length: 1 + rnd(4) }, () => steps[rnd(steps.length)]()));
+    h.setFail(false);
+    h.tick(10 * 60 * 1000);
+    if (rnd(5) === 0) await h.dealers.recoverCharges();
+    const d = (await h.store.collection("partners").doc("D1").get()).data();
+    const ops = await all("dealerOps");
+    assert.strictEqual(cents(d.dealerBalance || 0), ops.reduce((n, o) => n + cents(o.amount), 0), `баланс = сумма операций, круг ${round}`);
+    assert.ok((d.dealerBalance || 0) >= 0);
+    const com = await all("dealerCommissions");
+    assert.strictEqual(cents(d.dealerEarned || 0), com.filter((x) => x.status === "accrued").reduce((n, x) => n + cents(x.commission), 0), `к выплате, круг ${round}`);
+    assert.strictEqual(transferred, com.filter((x) => x.status === "paid").reduce((n, x) => n + cents(x.commission), 0), `выплачено, круг ${round}`);
+    assert.strictEqual(transferred, (await all("dealerPayouts")).reduce((n, x) => n + cents(x.amount), 0));
+    const back = new Set(ops.filter((o) => o.type === "refund").map((o) => o.refundOf));
+    assert.strictEqual(ops.filter((o) => o.type === "charge" && !back.has(o.id)).length, h.applied.length, `списано ровно за прошедшие продления, круг ${round}`);
+  }
+  const b = await h.adminCall({ action: "books", year: 2026 });
+  assert.strictEqual(cents(b.dealers.find((x) => x.id === "D1").closing), cents((await h.store.collection("partners").doc("D1").get()).data().dealerBalance), "бухгалтерия сходится с балансом");
+  assert.ok(h.applied.length > 3 && transferred > 0, "прогон не пустой");
+});
+
+test("договор: ZalPOS не уводит клиентов дилера; шаблон дилера с заведением под оба способа", async () => {
+  const { contractBlocks, clientContractBlocks, actBlocks } = require("./dealer-contract");
+  for (const dealerMode of ["balance", "direct"]) {
+    const t = JSON.stringify(contractBlocks({ dealer: { dealerMode, dealerLegal: legal }, number: "ДЛ-1", platform: { taxRegime: "npd" } }));
+    assert.match(t, /5\.4\. Пока Договор действует .* сам не обращается к Пользователям Дилера с предложением перейти на прямую оплату/);
+    assert.strictEqual(/4\.8\.1/.test(t), dealerMode === "direct");
+    const c = JSON.stringify(clientContractBlocks({ dealer: { dealerMode, dealerLegal: { ...legal, vat: "none" } }, contractNumber: "ДЛ-1", contractAt: Date.UTC(2026, 11, 25) }));
+    assert.ok(c.includes(legal.name) && c.includes(legal.account) && !/undefined|null|NaN/.test(c));
+    assert.strictEqual(/СУБЛИЦЕНЗИОННЫЙ/.test(c), dealerMode === "balance");
+    assert.ok(/оферте на сайте/.test(c) === (dealerMode === "direct"));
+  }
+  const act = (now) => JSON.stringify(actBlocks({ year: 2026, month: 12, rows: [], now }));
+  assert.match(act(Date.UTC(2026, 11, 25)), /ЧЕРНОВИК/);
+  assert.ok(!/ЧЕРНОВИК/.test(act(Date.UTC(2027, 0, 1))));
 });
 
 test("одновременно: две оплаты клиентов, «Перевёл» и «Отозвать», повтор пополнения", async () => {
