@@ -57,7 +57,9 @@ function createSqlitePersist(file) {
         }
         db.exec("COMMIT");
       } catch (e) {
-        db.exec("ROLLBACK");
+        // Место кончилось — SQLite откатил сам, и второй откат закрыл бы
+        // настоящую причину своей ошибкой.
+        try { db.exec("ROLLBACK"); } catch (_) { /* уже откатилось */ }
         throw e;
       }
     },
