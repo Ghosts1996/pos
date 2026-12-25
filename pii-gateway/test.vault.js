@@ -326,6 +326,25 @@ const test = (name, fn) => tests.push([name, fn]);
     assert.equal(docs["chains/c1/clients/g-chain"].phoneOnFile, true);
   });
 
+  test("почта для чеков: гость пишет только свою, видит персонал, чужому гостю не видна, ошибка — отказ, стирание убирает", async () => {
+    docs["tenants/t1/clients/g-mail"] = { name: "" };
+    const anna = as("g-mail");
+    const put = (who, fields) => who({ tenantId: "t1", kind: "pii_put", k: "guest", id: "g-mail", fields });
+    const see = async (who) => (await who({ tenantId: "t1", kind: "pii_lookup", refs: [{ k: "guest", id: "g-mail" }] })).json.guests;
+    assert.equal((await put(anna, { name: "Анна", email: " Anna@Mail.RU " })).status, 200);
+    assert.equal(docs["tenants/t1/clients/g-mail"].emailOnFile, true);
+    assert.equal((await see(staff))[0].email, "anna@mail.ru");
+    assert.equal((await see(anna))[0].email, "anna@mail.ru");
+    assert.deepEqual(await see(guest), []);
+    assert.equal((await put(guest, { email: "x@y.ru" })).status, 403);
+    for (const bad of ["anna", "a@b", "a b@c.ru", "a@b.ru,c@d.ru", "a@b.ru\nBcc: x@y.ru"]) assert.equal((await put(anna, { email: bad })).status, 400, bad);
+    await put(anna, { name: "Анна П." });
+    assert.equal((await see(staff))[0].email, "anna@mail.ru", "имя меняют — почта на месте");
+    await put(anna, { email: "" });
+    assert.equal((await see(staff))[0].email, undefined);
+    assert.equal(docs["tenants/t1/clients/g-mail"].emailOnFile, false);
+  });
+
   test("перенос из Firestore: только сервер и только дописывает пустое", async () => {
     let r = await staff({ tenantId: "t1", kind: "pii_seed", items: [{ k: "staff", id: "e-seed", fields: { name: "Х" } }] });
     assert.equal(r.status, 403);

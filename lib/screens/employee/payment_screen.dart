@@ -35,6 +35,8 @@ import '../../utils/table_label.dart';
 import '../../utils/promo_policy.dart';
 import '../../utils/constants.dart';
 import '../../services/guest_link_service.dart';
+import '../../services/guest_receipt.dart';
+import '../../services/people_directory.dart';
 import '../../services/referral_service.dart';
 import '../../widgets/shift_for_payment.dart';
 import '../../widgets/printer_issue_snack.dart';
@@ -225,6 +227,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   final _contactCtrl = TextEditingController();
 
+  /// Почту в чеке кассир правил сам — из профиля гостя уже не подставляем.
+  bool _contactTyped = false;
+
   // Бонусы и сертификат уменьшают сумму к оплате ДО распределения по
   // способам оплаты: это уже оплаченные ранее деньги, а не выручка смены.
   // В чек они уходят в поле "за счёт заведения" (paymentComp), чтобы итог
@@ -405,10 +410,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
     // Заказ доставки/с собой: телефон гостя уже есть — электронный чек
     // уйдёт ему (при оплате онлайн это обязательно по 54-ФЗ).
-    if (widget.session.customerPhone.isNotEmpty) {
+    // В SaaS в поле — только почта, номер уходит в кассу сам (_fiscalContact).
+    if (!kSaasMode && widget.session.customerPhone.isNotEmpty) {
       final p = normalizePhone(widget.session.customerPhone);
       _contactCtrl.text = isValidRuPhone(p) ? '+$p' : widget.session.customerPhone;
     }
+
+    if (kSaasMode) People.instance.addListener(_fillEmail);
 
     // Гость из приложения, сидящий за этим чеком, — нужен для
     // бонусов и реферальной программы. Если приложения у гостя нет,
@@ -423,11 +431,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
         .then((profile) {
       if (profile == null || !mounted) return;
       _watchGuest(profile.uid);
+      if (kSaasMode) _fillEmail(profile.uid);
       setState(() {
         _clientUid = profile.uid;
         // Телефон гостя уже известен приложению — не заставляем кассира
         // набирать его вручную ещё раз на чеке.
-        if (_contactCtrl.text.isEmpty && profile.phone.isNotEmpty) {
+        if (!kSaasMode && _contactCtrl.text.isEmpty && profile.phone.isNotEmpty) {
           _contactCtrl.text = profile.phone;
         }
       });
@@ -537,6 +546,24 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
+  /// Почта из профиля гостя — в поле чека (SaaS). Справочник может ответить
+  /// позже, чем открылся экран: спрашиваем ещё раз, когда он обновится.
+  void _fillEmail([String? uid]) {
+    if (!mounted || _contactTyped || _contactCtrl.text.isNotEmpty) return;
+    final id = uid ?? _clientUid;
+    final email = id.isEmpty ? '' : Pd.guestEmail(id);
+    if (email.isNotEmpty) _contactCtrl.text = email;
+  }
+
+  /// Кому касса отправит электронный чек: почта, а у доставки без почты —
+  /// номер гостя (при оплате через интернет контакт обязателен, 54-ФЗ).
+  String get _fiscalContact {
+    final v = _contactCtrl.text.trim();
+    if (!kSaasMode || v.isNotEmpty) return v;
+    final p = normalizePhone(widget.session.customerPhone);
+    return isValidRuPhone(p) ? '+$p' : '';
+  }
+
   @override
   void dispose() {
     _sessionSub?.cancel();
@@ -547,6 +574,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     for (final m in {..._methods, _agg, _depM, _debtM}) {
       m.dispose();
     }
+    if (kSaasMode) People.instance.removeListener(_fillEmail);
     _contactCtrl.dispose();
     super.dispose();
   }
@@ -980,7 +1008,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
         tipsCancelled: _closeWithoutPayment ? [for (final t in _tips) t.id] : const [],
         tipsCash: _closeWithoutPayment ? 0 : split.cash,
         tipsCard: _closeWithoutPayment ? 0 : split.card + split.terminal,
-        guestContact: _contactCtrl.text.trim(),
+        // Почта из профиля уже в справочнике — второй раз не записываем.
+        guestContact: kSaasMode && _clientUid.isNotEmpty && _contactCtrl.text.trim() == Pd.guestEmail(_clientUid)
+            ? ''
+            : _contactCtrl.text.trim(),
         closedWithoutPayment: _closeWithoutPayment,
         receiptPrinted: _printReceipt,
         fiscalReceiptPrinted: fiscal,
@@ -1070,7 +1101,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
               amount: _repayAmount,
               method: _repayMethod,
               sessionId: widget.session.id,
-              contact: _contactCtrl.text.trim(),
+              contact: _fiscalContact,
               by: by,
               byId: AppLock.instance.employee?.id ?? '',
             );
@@ -1087,6 +1118,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
             }
           }
         }
+      }
+      // Чек гостю на почту: письмо соберёт и отправит сервер. Пока касса
+      // пробивает чек, он ждёт сам (guest-receipt.js).
+      if (kSaasMode && !_training && !_closeWithoutPayment && GuestReceipt.emailOk(_contactCtrl.text)) {
+        unawaited(GuestReceipt.mail(widget.session.id).catchError((Object _) {}));
       }
       // Разливное пиво: налитое — в остаток кег на кране.
       if (kSaasMode && !_training && !_closeWithoutPayment) {
@@ -1568,7 +1604,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         receiptId: widget.session.id,
         items: items,
         payments: balanced.isEmpty ? [FiscalPayment('cash', draft.total)] : balanced,
-        buyerContact: _contactCtrl.text.trim(),
+        buyerContact: _fiscalContact,
         // Кассир (тег 1021) — сотрудник чека; не «Приложение гостя» и не «Киоск».
         cashier: kSaasMode && !const {'Приложение гостя', 'Киоск'}.contains(widget.session.employeeName.trim())
             ? widget.session.employeeName.trim()
@@ -2683,11 +2719,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: TextField(
+          key: const Key('pay-email'),
           controller: _contactCtrl,
           keyboardType: TextInputType.emailAddress,
+          autocorrect: false,
+          onChanged: (_) => _contactTyped = true,
           decoration: const InputDecoration(
-            labelText: 'Электронный чек гостю',
-            hintText: 'телефон или почта, необязательно',
+            labelText: 'Чек на почту гостю',
+            hintText: 'anna@mail.ru, необязательно',
             prefixIcon: Icon(Icons.forward_to_inbox_outlined),
           ),
         ),

@@ -5,12 +5,16 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../build_info.dart';
+import '../client/i18n/guest_lang.dart';
 import '../models/hall_label.dart';
 import '../models/hall_wall.dart';
 import '../models/table_model.dart';
 import '../services/hall_lock.dart';
 import '../theme/app_colors.dart';
 import '../utils/hall_layout.dart';
+import '../utils/hall_room.dart';
+import 'hall_floor.dart';
+import 'hall_table_art.dart';
 import 'hall_walls_painter.dart';
 
 /// Схема зала на логическом холсте [kHallCanvas] (см. hall_layout.dart),
@@ -108,7 +112,7 @@ class HallPlanView extends StatefulWidget {
     this.zoomOnTop = false,
     this.lockId,
   })  : wallColor = wallColor ?? HallPlanView.kHallWallColor,
-        floorColor = floorColor ?? AppColors.palette.hallFloor,
+        floorColor = floorColor ?? HallArt.brand?.floor ?? AppColors.palette.hallFloor,
         lineColor = lineColor ?? AppColors.border;
 
   /// Самый мелкий масштаб схемы «по столам»: плитка ~52 px — название и
@@ -136,9 +140,10 @@ class HallPlanView extends StatefulWidget {
 
   /// Цвет стен на кассе: тёплый светлый камень на тёмном полу, тёплый
   /// графит — на светлом.
-  static Color get kHallWallColor => kSaasMode
-      ? (AppColors.isLight ? const Color(0xFFCDBDA5) : const Color(0xFF5E4E3F))
-      : (AppColors.isLight ? const Color(0xFF7C7266) : const Color(0xFFD8CFC2));
+  static Color get kHallWallColor => HallArt.brand?.wall ??
+      (kSaasMode
+      ? (AppColors.isLight ? const Color(0xFFFFFDF9) : const Color(0xFF5F4C3B))
+      : (AppColors.isLight ? const Color(0xFF7C7266) : const Color(0xFFD8CFC2)));
 
   @override
   State<HallPlanView> createState() => _HallPlanViewState();
@@ -201,6 +206,14 @@ class _HallPlanViewState extends State<HallPlanView> {
   }
 
   Widget _canvas() {
+    // Где пол: внутри стен, а столам на веранде — своя площадка. В редакторе
+    // площадок нет: стол тащат — пол не должен бегать следом.
+    final spots = [
+      for (final t in widget.tables)
+        if (hallTileOffset(t) case final o) Offset(o.left, o.top) & hallTileSize(t),
+    ];
+    final rooms = kSaasMode ? hallRoomContours(widget.walls, spots) : const <List<Offset>>[];
+    final patches = widget.fitToTables && rooms.isNotEmpty ? hallPatches(rooms, spots) : const <Rect>[];
     final sorted = [...widget.tables]..sort(compareTables);
     return SizedBox(
       key: widget.canvasKey,
@@ -212,7 +225,7 @@ class _HallPlanViewState extends State<HallPlanView> {
           widget.lineColor,
           framed: widget.fitToTables,
           // Стен нет — пол вокруг столов: они стоят в комнате, а не висят.
-          room: kSaasMode && widget.fitToTables && !widget.walls.any(HallWallsPainter.enclosesRoom) && widget.tables.isNotEmpty
+          room: kSaasMode && widget.fitToTables && rooms.isEmpty && widget.tables.isNotEmpty
               ? _content().inflate(22)
               : null,
         ),
@@ -223,6 +236,8 @@ class _HallPlanViewState extends State<HallPlanView> {
             labels: widget.labels,
             line: widget.wallColor,
             floor: widget.floorColor,
+            rooms: rooms,
+            patches: patches,
             highlighted: {if (widget.highlightedWallId != null) widget.highlightedWallId!},
             highlightColor: AppColors.accent,
           ),
@@ -441,9 +456,9 @@ class _HallPlanViewState extends State<HallPlanView> {
       ?..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         duration: const Duration(seconds: 3),
-        content: Text(_locked
-            ? 'Схема закреплена: не двигается, столы открываются как обычно'
-            : 'Схема откреплена: её снова можно двигать и приближать'),
+        content: Text(GuestLang.instance.tr(_locked
+            ? (HallArt.brand != null ? 'Схема закреплена: не двигается, столы нажимаются как обычно' : 'Схема закреплена: не двигается, столы открываются как обычно')
+            : 'Схема откреплена: её снова можно двигать и приближать')),
       ));
   }
 
@@ -472,24 +487,29 @@ class _HallPlanViewState extends State<HallPlanView> {
     Offset? fieldOrigin,
   }) {
     if (!widget.zoomButtons) return viewer;
+    final skin = HallArt.brand;
     Widget btn(String key, IconData icon, String tip, VoidCallback onTap, {bool on = false}) => Tooltip(
-          message: tip,
+          message: GuestLang.instance.tr(tip),
           child: Material(
             // Закреплённая схема — кнопка цвета основного действия: в
             // светлой теме графит (медно-красная читалась как тревога).
             color: on
-                ? AppColors.palette.chipSelected
+                ? skin?.text ?? AppColors.palette.chipSelected
+                : skin != null
+                ? HallArt.isLight
+                    ? skin.wood
+                    : skin.button
                 : AppColors.isLight
                     ? AppColors.surface
                     : AppColors.secondary.withValues(alpha: 0.94),
-            elevation: AppColors.isLight ? 2 : 0,
+            elevation: HallArt.isLight ? 2 : 0,
             shadowColor: const Color(0x66282420),
             shape: const CircleBorder(),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               key: ValueKey(key),
               onTap: onTap,
-              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: on ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
+              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: skin != null ? (on ? skin.ground : skin.text) : on ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
             ),
           ),
         );
@@ -712,13 +732,13 @@ class _FloorPainter extends CustomPainter {
 
   /// Пол под столами, когда стены не нарисованы.
   final Rect? room;
-  _FloorPainter(this.floor, this.line, {this.framed = false, this.room});
+  _FloorPainter(this.floor, this.line, {this.framed = false, this.room}) : super(repaint: HallStone.instance);
 
   @override
   void paint(Canvas canvas, Size size) {
     if (kSaasMode && framed) {
       final r = room;
-      if (r != null) canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(34)), Paint()..color = floor);
+      if (r != null) paintHallFloor(canvas, Path()..addRRect(RRect.fromRectAndRadius(r, const Radius.circular(34))), floor, key: r);
       return;
     }
     if (!framed) {

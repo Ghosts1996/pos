@@ -318,8 +318,24 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
 
   // ---------- Что показано ----------
 
-  /// Раздел, открытый в этом счёте в прошлый раз: вернулись добавить ещё —
-  /// меню на том же месте.
+  /// Телефон: меню открывается карточками разделов, «Назад» из блюд — к ним
+  /// же (владелец, 26.12.2026: без отдельной кнопки «Все разделы»).
+  bool _home = true;
+
+  /// Моноблок и планшет: разделы всегда на виду колонкой слева.
+  bool get _rail860 => MediaQuery.sizeOf(context).width >= 860;
+
+  void _back() {
+    if (_query.isNotEmpty) {
+      _search.clear();
+      setState(() => _query = '');
+    } else {
+      setState(() => _home = true);
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    }
+  }
+
+  /// Раздел, открытый в этом счёте в прошлый раз, — отмечен рамкой.
   static final _lastSection = <String, String>{};
   String get _section => _lastSection[widget.session.id] ?? '';
 
@@ -339,6 +355,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     setState(() {
       _lastSection[widget.session.id] = id;
       _sub = sub;
+      _home = false;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -400,7 +417,12 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return HidScannerListener(
+    return PopScope(
+      canPop: _rail860 || (_home && _query.isEmpty),
+      onPopInvokedWithResult: (done, _) {
+        if (!done) _back();
+      },
+      child: HidScannerListener(
       // HID-сканер (USB/BT "пистолет") работает в фоне на всём экране меню
       // без отдельной кнопки — просто сканируешь, пока курсор ввода нигде
       // не открыт в текстовом поле.
@@ -440,7 +462,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   final _search = TextEditingController();
@@ -508,12 +530,12 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     int countOf(String id) => tree.familyIds(id).fold(0, (a, c) => a + (byCat[c]?.length ?? 0));
     final tops = tree.tops.where((c) => countOf(c.id) > 0).toList();
     if (tops.isEmpty) return const Center(child: Text('В меню пока нет блюд'));
+    if (tops.length == 1) _home = false;
     // Открываем там, где были; первый раз — раздел, который подают сейчас.
     final top = tops.where((c) => c.id == _section).firstOrNull ??
         tops.where((c) => HappyPrices.serveOf(c.id)?.matches(HappyPrices.clock()) ?? true).firstOrNull ??
         tops.first;
     // Раздел выбран один раз: сменилось время подачи — экран сам не прыгает.
-    _lastSection[widget.session.id] ??= top.id;
     final subs = tree.childrenOf(top.id).where((c) => (byCat[c.id] ?? const []).isNotEmpty).toList();
     if (_sub.isNotEmpty && !subs.any((c) => c.id == _sub)) _sub = '';
 
@@ -534,13 +556,20 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
       }
     }
 
-    final rail = box.maxWidth >= 860;
+    final rail = _rail860;
     final peek = box.maxWidth >= 1180;
+    if (!rail && _home && _query.isEmpty) {
+      return Stack(children: [
+        Positioned.fill(child: _sections(tops, countOf)),
+        Positioned(left: 12, right: 12, bottom: 0, child: _checkBar(session)),
+      ]);
+    }
+    _lastSection[widget.session.id] ??= top.id;
     final grid = _grid(groups, qty, session, tree, categories);
     final hours = HappyPrices.serveOf(top.id);
     final late = _query.isEmpty && hours != null && !hours.matches(HappyPrices.clock());
     final content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (!rail && _query.isEmpty) _sectionBar(tops, top, countOf),
+      if (!rail && _query.isEmpty) _sectionBar(tops, top),
       if (subs.isNotEmpty && _query.isEmpty) _subTabs(subs),
       if (late)
         Padding(
@@ -628,24 +657,13 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     );
   }
 
-  /// Разделы строкой; первая кнопка — все разделы сразу.
-  Widget _sectionBar(List<MenuCategory> tops, MenuCategory top, int Function(String) countOf) => SizedBox(
+  /// Разделы строкой: перейти в соседний, не возвращаясь.
+  Widget _sectionBar(List<MenuCategory> tops, MenuCategory top) => SizedBox(
         height: 56,
         child: ListView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.fromLTRB(14, 5, 14, 5),
           children: [
-            if (tops.length > 4)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: IconButton(
-                  key: const Key('menu-all-sections'),
-                  tooltip: 'Все разделы',
-                  style: IconButton.styleFrom(backgroundColor: AppColors.secondary, fixedSize: const Size(46, 46)),
-                  icon: const Icon(Icons.grid_view_rounded, size: 20),
-                  onPressed: () => _allSections(tops, top, countOf),
-                ),
-              ),
             for (final c in tops)
               Padding(
                 key: _chips[c.id] ??= GlobalKey(),
@@ -782,44 +800,28 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     ]);
   }
 
-  /// Все разделы плитками — быстро прыгнуть в большом меню.
-  Future<void> _allSections(List<MenuCategory> tops, MenuCategory top, int Function(String) countOf) async {
-    final id = await showModalBottomSheet<String>(
-      context: context,
-      useSafeArea: true, isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.86),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(22, 22, 22, 14),
-              child: Text('Разделы меню', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
-            ),
-            Flexible(
-              child: GridView.builder(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 210,
-                  mainAxisExtent: (tops.any((c) => c.imageUrl.isNotEmpty) ? 116 : 84) +
-                      64 * (MediaQuery.textScalerOf(ctx).scale(1).clamp(1.0, 2.0) - 1),
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
-                ),
-                itemCount: tops.length,
-                itemBuilder: (_, n) => _SectionTile(
-                  category: tops[n],
-                  count: countOf(tops[n].id),
-                  current: tops[n].id == top.id,
-                  onTap: () => Navigator.pop(ctx, tops[n].id),
-                ),
-              ),
-            ),
-          ]),
-        ),
+  /// Первый экран меню: разделы карточками.
+  Widget _sections(List<MenuCategory> tops, int Function(String) countOf) {
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+    return GridView.builder(
+      key: const Key('menu-sections'),
+      controller: _scroll,
+      padding: EdgeInsets.fromLTRB(14, 8, 14, 100 + MediaQuery.paddingOf(context).bottom),
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 260,
+        mainAxisExtent: (tops.any((c) => c.imageUrl.isNotEmpty) ? 138 : 92) + 64 * (scale - 1),
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 10,
+      ),
+      itemCount: tops.length,
+      itemBuilder: (_, n) => _SectionTile(
+        key: ValueKey('menu-section-${tops[n].id}'),
+        category: tops[n],
+        count: countOf(tops[n].id),
+        current: tops[n].id == _section,
+        onTap: () => _pick(tops[n].id),
       ),
     );
-    if (id != null && mounted) _pick(id);
   }
 
   int _count(SessionModel? s) => s?.orderItems.fold<int>(0, (a, i) => a + i.qty) ?? 0;
@@ -896,9 +898,9 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
   }
 }
 
-/// Раздел в листе «Все разделы».
+/// Карточка раздела на первом экране меню.
 class _SectionTile extends StatelessWidget {
-  const _SectionTile({required this.category, required this.count, required this.current, required this.onTap});
+  const _SectionTile({super.key, required this.category, required this.count, required this.current, required this.onTap});
   final MenuCategory category;
   final int count;
   final bool current;

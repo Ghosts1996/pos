@@ -68,6 +68,46 @@
     return text;
   }
 
+  /// Мебель зала в цветах заведения: столы, стулья, диваны, пол и стены.
+  /// Те же формулы — HallArt.brand в lib/widgets/hall_table_art.dart.
+  function hallColors(bg, text, surface, brass, light, onColor) {
+    var up = function (white, warm) { return mix(mix(bg, '#FFFFFF', white), brass, warm); };
+    var down = function (dark, warm) { return mix(mix(bg, text, dark), brass, warm); };
+    var wood = light ? mix(brass, text, 0.30) : mix(bg, brass, 0.46);
+    var woodLow = light ? mix(brass, text, 0.52) : mix(bg, brass, 0.26);
+    var idle = light ? mix(brass, '#FFFFFF', 0.72) : up(0.19, 0.10);
+    var idleLow = light ? mix(brass, '#FFFFFF', 0.54) : up(0.10, 0.06);
+    var chairOff = light ? down(0.22, 0.30) : up(0.30, 0.16);
+    var picked = mix(text, brass, 0.06);
+    return {
+      ground: light ? down(0.05, 0.02) : mix(bg, '#000000', 0.22),
+      floor: light ? mix(surface, '#FFFFFF', 0.6) : mix(mix(bg, '#000000', 0.10), brass, 0.05),
+      wall: light ? mix(surface, '#FFFFFF', 0.9) : up(0.18, 0.14),
+      // Грань стены: у белой — тёплая тень, у тёмной — почти чёрная.
+      walledge: light ? mix(mix(surface, '#FFFFFF', 0.9), '#8A6A42', 0.42) : mix(up(0.18, 0.14), '#000000', 0.45),
+      wood: wood, woodlow: woodLow, idle: idle, idlelow: idleLow,
+      picked: picked, pickedlow: mix(picked, bg, 0.14),
+      onpicked: onColor(picked),
+      chair: brass, chairoff: chairOff,
+      sofa: light ? mix(brass, text, 0.12) : mix(bg, brass, 0.62),
+      sofaback: light ? mix(brass, text, 0.42) : mix(bg, brass, 0.38),
+      sofaoff: light ? down(0.05, 0.14) : mix(chairOff, idle, 0.25),
+      sofaoffback: light ? down(0.18, 0.30) : mix(chairOff, bg, 0.40),
+      textidle: readable(mix(text, idle, 0.12), [idle, idleLow], text, 4.5),
+      sub: onColor(mix(wood, woodLow, 0.5)),
+      ring: mix(brass, '#FFFFFF', 0.45),
+      glow: mix(brass, '#FFFFFF', 0.35),
+      brass: mix(brass, '#FFFFFF', light ? 0 : 0.15),
+      // Камень пола и тень вдоль стен.
+      stone: light ? 'light' : 'dark',
+      shade: light ? '#735230' : '#000000',
+      dim: light ? '.20' : '.50',
+      lamp: light ? '#FFFFFF' : mix(brass, '#FFFFFF', 0.35),
+      lampon: light ? '.40' : '.11',
+      glowon: light ? '.46' : '.36',
+    };
+  }
+
   /// branding/config → { vars: {'--bg': …}, appName }.
   function brandPalette(b) {
     b = b || {};
@@ -112,7 +152,6 @@
     var muted = readable(mix(text, bg, 0.42), surfaces, text, 4.5);
     // Текст поверх цветной плашки — тёмный или светлый, что контрастнее.
     var onColor = function (c) { return contrast(c, '#FFFFFF') >= contrast(c, DARK_ON_PRIMARY) ? '#FFFFFF' : DARK_ON_PRIMARY; };
-    var busy = mix(text, bg, 0.62);
     // Кнопки вызова — цвет «Кнопки» из «Брендинга» (accentColor в кабинете
     // не задаётся и остаётся от настроек по умолчанию — его не берём).
     var accent = isHex(b.buttonColor) ? b.buttonColor.trim() : primary;
@@ -133,17 +172,11 @@
       // предупреждение — «золото». Красный только у ошибок (app.css).
       '--success': primaryReadable,
       '--warning': gold,
-      // Столы на схеме: свободен — основной цвет, скоро освободится —
-      // «золото», занят — приглушённый тон текста.
-      '--t-free': primary,
-      '--t-free-on': onColor(primary),
-      '--t-risky': gold,
-      '--t-risky-on': onColor(gold),
-      '--t-busy': busy,
-      '--t-busy-on': onColor(busy),
       '--tabbar-bg': 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',.96)',
       '--inset': light ? 'rgba(0,0,0,.05)' : 'rgba(0,0,0,.25)',
     };
+    var hall = hallColors(bg, text, surface, primaryReadable, light, onColor);
+    Object.keys(hall).forEach(function (k) { vars['--ha-' + k] = hall[k]; });
     return { vars: vars, appName: b.appName || '' };
   }
 

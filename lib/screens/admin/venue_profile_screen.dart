@@ -41,6 +41,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
   bool _tobaccoShelf = true;
   bool _barShelf = true;
   bool _serveMarks = true;
+  bool _mailReceipts = true;
   // Депозиты и долги гостей (settings/wallet) — отдельные выключатели.
   bool _deposits = false;
   bool _debts = false;
@@ -118,6 +119,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
     _tobaccoShelf = p.tobaccoShelfEnabled ?? true;
     _barShelf = p.showBarShelf;
     _serveMarks = p.showServeMarks;
+    _mailReceipts = p.mailReceipts;
     _refInviter.text = p.referralInviterBonus.toStringAsFixed(0);
     _refInvitee.text = p.referralInviteeBonus.toStringAsFixed(0);
     _guestSbpPay = p.guestSbpPay;
@@ -203,6 +205,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
       tobaccoShelfEnabled: kSaasMode ? _tobaccoShelf : null,
       barShelfEnabled: kSaasMode ? _barShelf : null,
       serveMarksEnabled: kSaasMode ? _serveMarks : null,
+      receiptByEmail: kSaasMode ? _mailReceipts : null,
       referralInviterBonus: _bonusField(_refInviter, _profile.referralInviterBonus),
       referralInviteeBonus: _bonusField(_refInvitee, _profile.referralInviteeBonus),
       guestSbpPay: _guestSbpPay,
@@ -325,6 +328,18 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 subtitle: Text(
                   'Кружок слева у каждого блюда: отдали гостю — нажали, строка позеленела. '
                   'Видно, что ещё не принесли, без экрана кухни.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+            if (kSaasMode)
+              SwitchListTile(
+                key: const Key('mail-receipts'),
+                contentPadding: EdgeInsets.zero,
+                value: _mailReceipts,
+                onChanged: (v) => setState(() => _mailReceipts = v),
+                title: const Text('Чек гостю на почту'),
+                subtitle: Text(
+                  'Гость вписал почту в приложении или назвал кассиру, и после оплаты чек приходит письмом от вашего заведения.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),

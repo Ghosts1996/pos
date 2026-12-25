@@ -168,6 +168,7 @@ void main() {
     'кухня': () => KitchenScreen(employee: emp),
     'счёт стола': () => TableDetailScreen(table: table, employee: emp, sessionId: session.id),
     'меню': () => MenuSelectionScreen(session: session, employeeId: emp.id, employeeName: emp.name),
+    'меню, блюда': () => MenuSelectionScreen(session: session, employeeId: emp.id, employeeName: emp.name),
     'управление': () => AdminHomeScreen(employee: emp),
     'склад': () => InventoryScreen(employee: emp),
     'интеграции': () => const IntegrationsSettingsScreen(),
@@ -213,6 +214,11 @@ void main() {
           for (var i = 0; i < 25; i++) {
             await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
             await t.pump(const Duration(milliseconds: 50));
+          }
+          if (e.key == 'меню, блюда' && find.byKey(const Key('menu-sections')).evaluate().isNotEmpty) {
+            await t.tap(find.byWidgetPredicate((w) => '${w.key}'.contains('menu-section-')).first);
+            await t.pump(const Duration(milliseconds: 400));
+            expect(find.byKey(const Key('menu-grid')), findsOneWidget);
           }
           // Пусто — экран не дорисовался бы: проверяем, что что-то есть.
           expect(find.byType(Scaffold), findsWidgets);

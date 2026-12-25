@@ -217,6 +217,7 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
         fiscalDocumentNumber: params['fiscalDocumentNumber']?.toString(),
         fiscalSign: params['fiscalDocumentSign']?.toString(),
         fnNumber: params['fnNumber']?.toString(),
+        fiscalTime: fiscalTimeOf(params['fiscalDocumentDateTime']),
       );
     } catch (e) {
       if (isNetworkError(e)) {

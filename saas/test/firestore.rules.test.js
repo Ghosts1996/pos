@@ -2462,6 +2462,24 @@ describe("Входящие звонки (incomingCalls)", () => {
   });
 });
 
+describe("Чек на почту (receiptMails)", () => {
+  it("касса просит отправить; итог, адрес почты и чужое заведение — нельзя", async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenantMembers/tenantA_empA"), { tenantId: "tenantA", userId: "empA", role: "employee", status: "active" });
+    });
+    const at = (who, id = "s1") => doc(ctxFor(who), `tenants/tenantA/receiptMails/${id}`);
+    await assertSucceeds(setDoc(at("empA"), { status: "new", at: 1 }));
+    await assertSucceeds(setDoc(at("empA"), { status: "new", at: 2 }));
+    await assertSucceeds(getDoc(at("empA")));
+    await assertFails(setDoc(at("empA"), { status: "sent", at: 1 }));
+    await assertFails(setDoc(at("empA", "s2"), { status: "new", at: 1, email: "a@b.ru" }));
+    await assertFails(setDoc(at("guestA", "s3"), { status: "new", at: 1 }));
+    await assertFails(getDoc(at("guestA")));
+    await assertFails(setDoc(at("ownerB", "s4"), { status: "new", at: 1 }));
+  });
+});
+
 describe("Стены на схеме зала", () => {
   const wall = (over = {}) => ({ zone: "Основной зал", points: [26, 26, 520, 26, 520, 390], closed: false, ...over });
 

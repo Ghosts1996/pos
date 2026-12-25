@@ -1,9 +1,12 @@
+import '../widgets/guest_email_tile.dart';
 import '../widgets/guest_wallet_card.dart';
 import 'dart:convert';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
+import '../../services/guest_receipt.dart';
+import '../../services/people_directory.dart';
 import '../../services/app_scope.dart';
 import '../../services/app_update_service.dart';
 import '../../build_info.dart';
@@ -56,6 +59,10 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
   final _link = GuestLinkService();
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _email = TextEditingController();
+
+  /// Почта, которая уже в справочнике: не менялась — не отправляем.
+  String _emailSaved = '';
   final _consent = GuestConsent();
 
   String _shortDeviceId = '…';
@@ -81,6 +88,10 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     super.initState();
     _name.text = widget.profile?.name ?? '';
     _phone.text = widget.profile?.phone ?? '';
+    if (kSaasMode) {
+      _fillEmail();
+      People.instance.addListener(_fillEmail);
+    }
     _consent.load(_auth.uid, widget.profile);
     _initShortId();
     _checkNotifications();
@@ -225,6 +236,14 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     }
   }
 
+  /// Почта для чеков из справочника — в поле, пока гость его не трогал.
+  void _fillEmail() {
+    final e = widget.profile?.email ?? '';
+    if (!mounted || e == _emailSaved) return;
+    if (_email.text == _emailSaved) _email.text = e;
+    _emailSaved = e;
+  }
+
   @override
   void didUpdateWidget(covariant KolibriProfileScreen old) {
     super.didUpdateWidget(old);
@@ -235,6 +254,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     if (_phone.text.isEmpty && (widget.profile?.phone ?? '').isNotEmpty) {
       _phone.text = widget.profile!.phone;
     }
+    _fillEmail();
   }
 
   /// История бонусов: подписка создаётся один раз на гостя, а не на
@@ -257,6 +277,8 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    if (kSaasMode) People.instance.removeListener(_fillEmail);
+    _email.dispose();
     _consent.dispose();
     super.dispose();
   }
@@ -480,6 +502,8 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
   Future<void> _save() async {
     final rawPhone = _phone.text.trim();
     final phone = rawPhone.isNotEmpty ? normalizePhone(rawPhone) : '';
+    final email = _email.text.trim().toLowerCase();
+    if (kSaasMode && email.isNotEmpty && !GuestReceipt.emailOk(email)) return _snack('Проверьте адрес почты');
     setState(() => _saving = true);
 
     // finally — чтобы кнопка не застряла на «Сохраняем…» при любой ошибке.
@@ -528,6 +552,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
         name: _name.text.trim(),
         phone: (!_phoneLocked && phone.isNotEmpty) ? phone : null,
       );
+      if (kSaasMode && email != _emailSaved) await saveGuestEmail(_auth.uid, email);
       _snack('Сохранено');
     } on PiiGatewayException catch (e) {
       _snack(e.message);
@@ -731,6 +756,22 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
               : null,
         ),
         const SizedBox(height: 12),
+        if (kSaasMode) ...[
+          TextField(
+            key: const Key('profile-email'),
+            controller: _email,
+            keyboardType: TextInputType.emailAddress,
+            autocorrect: false,
+            autofillHints: const [AutofillHints.email],
+            decoration: InputDecoration(
+              labelText: tr(context, 'Почта для чеков'),
+              hintText: 'anna@mail.ru',
+              helperText: tr(context, 'После оплаты счёта чек придёт на эту почту. Не нужен — оставьте поле пустым.'),
+              helperMaxLines: 3,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         // Пока гость не отметил согласия, галочки стоят над кнопкой, а
         // кнопка неактивна; после — под кнопкой только ссылка на политику.
         ListenableBuilder(

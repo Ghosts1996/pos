@@ -37,8 +37,8 @@ class RaisedPanel extends StatelessWidget {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: AppColors.isLight
-              ? const [Color(0xFFFFFFFF), Color(0xFFFDF9F2)]
-              : const [Color(0xFF45382C), Color(0xFF2E241C)],
+              ? const [Color(0xFFFFFFFF), Color(0xFFFCFAF6)]
+              : const [Color(0xFF392D22), Color(0xFF241B14)],
         ),
         border: Border.all(color: AppColors.isLight ? const Color(0x1A5A4226) : const Color(0x24FFECCE)),
         boxShadow: [

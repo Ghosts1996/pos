@@ -254,20 +254,22 @@ class People extends ChangeNotifier {
     String? name,
     String? phone,
     String? address,
+    String? email,
     Map<String, String?>? extra,
     bool confirm = false,
   }) async {
     if (id.isEmpty || _tenant == null) return;
-    if (name == null && phone == null && address == null && (extra == null || extra.isEmpty)) return;
+    if (name == null && phone == null && address == null && email == null && (extra == null || extra.isEmpty)) return;
     final key = '$k:$id';
     final p = phone == null ? null : normalizedPhone(phone);
     final before = _data[key];
-    _data[key] = (before ?? const PdEntry()).merge(name: name, phone: p, address: address, extra: extra);
+    _data[key] = (before ?? const PdEntry()).merge(name: name, phone: p, address: address, email: email, extra: extra);
     _missedAt.remove(key);
     final fields = <String, dynamic>{
       if (name != null) 'name': name,
       if (p != null) 'phone': p,
       if (address != null) 'address': address,
+      if (email != null) 'email': email,
       if (extra != null && extra.isNotEmpty) 'extra': extra,
     };
     final item = _enqueue({'op': 'put', 'k': k, 'id': id, 'fields': fields});
@@ -615,14 +617,18 @@ class PdEntry {
   final String name;
   final String phone;
   final String address;
+
+  /// Почта гостя для чеков.
+  final String email;
   final Map<String, String> extra;
 
-  const PdEntry({this.name = '', this.phone = '', this.address = '', this.extra = const {}});
+  const PdEntry({this.name = '', this.phone = '', this.address = '', this.email = '', this.extra = const {}});
 
   factory PdEntry.fromJson(Map m) => PdEntry(
         name: '${m['name'] ?? ''}',
         phone: '${m['phone'] ?? ''}',
         address: '${m['address'] ?? ''}',
+        email: '${m['email'] ?? ''}',
         extra: {
           if (m['extra'] is Map)
             for (final e in (m['extra'] as Map).entries)
@@ -634,10 +640,11 @@ class PdEntry {
         if (name.isNotEmpty) 'name': name,
         if (phone.isNotEmpty) 'phone': phone,
         if (address.isNotEmpty) 'address': address,
+        if (email.isNotEmpty) 'email': email,
         if (extra.isNotEmpty) 'extra': extra,
       };
 
-  PdEntry merge({String? name, String? phone, String? address, Map<String, String?>? extra}) {
+  PdEntry merge({String? name, String? phone, String? address, String? email, Map<String, String?>? extra}) {
     final x = Map<String, String>.from(this.extra);
     extra?.forEach((k, v) {
       if (v == null || v.isEmpty) {
@@ -650,12 +657,13 @@ class PdEntry {
       name: name ?? this.name,
       phone: phone ?? this.phone,
       address: address ?? this.address,
+      email: email ?? this.email,
       extra: x,
     );
   }
 
   bool sameAs(PdEntry o) =>
-      name == o.name && phone == o.phone && address == o.address && mapEquals(extra, o.extra);
+      name == o.name && phone == o.phone && address == o.address && email == o.email && mapEquals(extra, o.extra);
 }
 
 /// Где касса хранит копию справочника.
@@ -712,6 +720,9 @@ class Pd {
 
   static String guestName(String uid, [String legacy = '']) => _p.pick('guest', uid, legacy, (e) => e.name);
   static String guestPhone(String uid, [String legacy = '']) => _p.pick('guest', uid, legacy, (e) => e.phone);
+
+  /// Почта гостя для чеков — только в справочнике.
+  static String guestEmail(String uid) => _p.pick('guest', uid, '', (e) => e.email);
 
   static String name(String kind, String id, [String legacy = '']) => _p.pick(kind, id, legacy, (e) => e.name);
   static String phone(String kind, String id, [String legacy = '']) => _p.pick(kind, id, legacy, (e) => e.phone);

@@ -597,7 +597,7 @@ async function forgetGuest(fdb, tenantId, uid) {
   try {
     // Все ключи гостя: общий у сети и прежние — у самих точек (до перевода в сеть).
     const keys = [...new Set([storeKey, ...tenantIds])];
-    await erase("guest_profiles", "tenant_id = ANY($1) AND uid = $2", [keys, uid], "name = '', phone = ''");
+    await erase("guest_profiles", "tenant_id = ANY($1) AND uid = $2", [keys, uid], "name = '', phone = '', email = ''");
     // Заказы доставки из приложения записаны токеном гостя (created_by) —
     // вместе с ними уходят адрес, пожелания и подпись чека.
     await erase("contact_records", where, args, "name = '', phone = '', address = '', extra = '{}'::jsonb");

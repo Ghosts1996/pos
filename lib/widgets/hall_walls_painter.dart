@@ -7,6 +7,9 @@ import '../models/hall_wall.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../utils/hall_layout.dart';
+import '../utils/hall_room.dart';
+import 'hall_floor.dart';
+import 'hall_table_art.dart';
 
 /// Стены зала «как на чертеже»: мягкая тень под стеной, светлый контур и
 /// тело стены между двумя линиями контура, помещение внутри замкнутого
@@ -33,6 +36,10 @@ class HallWallsPainter extends CustomPainter {
   /// Без тени — для черновика в редакторе, который рисуется поверх столов.
   final bool shadow;
 
+  /// Где пол (см. hallRoomContours) и площадки под столами вне стен.
+  final List<List<Offset>> rooms;
+  final List<Rect> patches;
+
   HallWallsPainter({
     required this.walls,
     required this.line,
@@ -41,7 +48,9 @@ class HallWallsPainter extends CustomPainter {
     this.highlighted = const {},
     this.highlightColor,
     this.shadow = true,
-  });
+    this.rooms = const [],
+    this.patches = const [],
+  }) : super(repaint: HallStone.instance);
 
   /// Надпись подписи [text] цветом [color] — заглавными с разрядкой.
   static TextPainter labelPainter(String text, Color color) => TextPainter(
@@ -72,9 +81,10 @@ class HallWallsPainter extends CustomPainter {
   /// Цвет подписи: приглушённый цвет стен.
   static Color labelColorFor(Color line) =>
       // Стены кассы светлее надписей; у приложения гостя цвета свои — от них и идём.
-      kSaasMode && (line == const Color(0xFFCDBDA5) || line == const Color(0xFF5E4E3F))
+      HallArt.brand?.sub ??
+      (kSaasMode && (line == const Color(0xFFFFFDF9) || line == const Color(0xFF5F4C3B))
           ? AppColors.textMuted
-          : line.withValues(alpha: AppColors.isLight ? 0.85 : 0.55);
+          : line.withValues(alpha: AppColors.isLight ? 0.85 : 0.55));
 
   static Path pathOf(HallWall w) {
     final p = Path()..moveTo(w.points.first.dx, w.points.first.dy);
@@ -177,28 +187,41 @@ class HallWallsPainter extends CustomPainter {
     }
   }
 
-  /// Ровная стена одним тоном со скруглёнными углами и пол помещения светлее
-  /// фона: видно комнату, а не чертёж.
+  /// Толщина стены в SaaS: с тенью, светлой гранью и латунной нитью.
+  static const double _thick = 13;
+
   void _paintRooms(Canvas canvas, List<HallWall> shown, Map<String, Path> paths, Color Function(HallWall) edgeOf) {
-    for (final w in shown.where(enclosesRoom)) {
-      canvas.drawPath(Path()..addPolygon(w.points, true), Paint()..color = floor);
-    }
+    final room = hallFloorPath(rooms, patches);
     Paint stroke(Color c, double width) => Paint()
       ..color = c
       ..style = PaintingStyle.stroke
       ..strokeWidth = width
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round;
-    const width = kHallWallWidth * 0.62;
-    if (shadow) {
-      final soft = stroke(Colors.black.withValues(alpha: AppColors.isLight ? 0.09 : 0.3), width + 4)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+    void shadows(Canvas c) {
+      final soft = stroke(Colors.black.withValues(alpha: HallArt.isLight ? 0.2 : 0.5), _thick + 3)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
       for (final p in paths.values) {
-        canvas.drawPath(p.shift(const Offset(0, 4)), soft);
+        c.drawPath(p.shift(const Offset(2, 6)), soft);
       }
     }
+
+    if (room != null) {
+      paintHallFloor(canvas, room, floor,
+          key: [for (final w in shown) '${w.closed}${w.points}'].join() + '${identityHashCode(rooms)}$patches', shadows: shadow ? shadows : null);
+    } else if (shadow) {
+      shadows(canvas);
+    }
+    final light = HallArt.isLight;
+    // Слоями по всем стенам: перегородка врастает в стену без шва.
     for (final w in shown) {
-      canvas.drawPath(paths[w.id]!, stroke(edgeOf(w), width));
+      canvas.drawPath(paths[w.id]!, stroke(light ? Color.lerp(edgeOf(w), const Color(0xFF8A6A42), 0.42)! : Color.lerp(edgeOf(w), Colors.black, 0.45)!, _thick));
+    }
+    for (final w in shown) {
+      canvas.drawPath(paths[w.id]!, stroke(edgeOf(w), _thick - 2.4));
+    }
+    for (final w in shown) {
+      canvas.drawPath(paths[w.id]!, stroke(HallArt.now.brass.withValues(alpha: light ? 0.75 : 0.9), 1.7));
     }
   }
 
@@ -211,6 +234,8 @@ class HallWallsPainter extends CustomPainter {
         old.floor != floor ||
         old.highlightColor != highlightColor ||
         old.shadow != shadow ||
+        !identical(old.rooms, rooms) && (old.rooms.isNotEmpty || rooms.isNotEmpty) ||
+        !listEquals(old.patches, patches) ||
         !setEquals(old.highlighted, highlighted) ||
         old.walls.length != walls.length ||
         old.labels.length != labels.length) {

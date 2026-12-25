@@ -66,6 +66,7 @@ const { createVenueReferral } = require("./venue-referral");
 const { createOpenApi } = require("./open-api");
 const { createWebhooks } = require("./webhooks");
 const { createReviews } = require("./reviews");
+const { createGuestReceipts } = require("./guest-receipt");
 const { createFoodcost } = require("./foodcost");
 const { createStock } = require("./stock");
 const { createStaffSchedule } = require("./staff-schedule");
@@ -12141,6 +12142,7 @@ const webhooks = createWebhooks({
 });
 
 // Отзывы гостей: сводка и ссылки на Яндекс Карты/2ГИС для кабинета (reviews.js).
+const guestReceipts = createGuestReceipts({ db, admin, pii, mailer: getAuthMailer, isOperational: (tid) => venueOperational("t", String(tid || "")) });
 const reviews = createReviews({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 
 // Фудкост-сторож и заявка на закупку (foodcost.js): раз в час — сигнал
@@ -13165,6 +13167,7 @@ if (require.main === module) {
 if (process.env.PORT !== "8099") {
   telegram.start();
   webhooks.start();
+  guestReceipts.start();
   connectors.start();
   // Итоги дня и месяца для бюджетирования — раз в час проверяем, не пора ли.
   setTimeout(() => connectors.tick(), 11 * 60 * 1000).unref();

@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../build_info.dart';
 import '../models/fiscal_receipt.dart';
 import 'fiscal_failed.dart';
+import 'guest_receipt.dart';
 import 'kassa_service.dart';
 import 'net_status.dart';
 
@@ -49,6 +51,7 @@ class FiscalQueue {
       await enqueue(receipt);
       return const FiscalReceiptResult.queued();
     }
+    if (kSaasMode) unawaited(GuestReceipt.saveFiscal(receipt, result));
     return result;
   }
 
@@ -98,6 +101,7 @@ class FiscalQueue {
         q.removeWhere((e) => (e['receipt'] as Map?)?['receiptId'] == receipt.receiptId);
         await _save(q);
         // Касса отклонила (ошибка в данных, а не связь) — сам не пробьётся.
+        if (kSaasMode && result.success) await GuestReceipt.saveFiscal(receipt, result);
         if (!result.success) await FiscalFailed.fromQueue(receipt, result.errorMessage ?? 'без описания');
       }
     } catch (_) {

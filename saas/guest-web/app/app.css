@@ -18,13 +18,8 @@
   --danger: #E5484D;
   --warning: #D9D9D9;
   --success: #E8E6E3;
-  /* Состояние столов на схеме — из цветов заведения (palette.js). */
-  --t-free: #E8E6E3;
-  --t-free-on: #17110C;
-  --t-busy: #6E6E6E;
-  --t-busy-on: #FFFFFF;
-  --t-risky: #BDBDBD;
-  --t-risky-on: #17110C;
+  /* Мебель зала до загрузки брендинга (palette.js, hallColors). */
+  --ha-ground: #101010; --ha-floor: #1d1d1d; --ha-wall: #575757; --ha-walledge: #303030; --ha-wood: #7a7a7a; --ha-woodlow: #4e4e4e; --ha-idle: #535353; --ha-idlelow: #383838; --ha-picked: #f2f2f2; --ha-pickedlow: #d3d3d3; --ha-onpicked: #17110C; --ha-chair: #F2F2F2; --ha-chairoff: #737373; --ha-sofa: #9e9e9e; --ha-sofaback: #686868; --ha-sofaoff: #6b6b6b; --ha-sofaoffback: #4d4d4d; --ha-textidle: #dfdfdf; --ha-sub: #FFFFFF; --ha-ring: #f8f8f8; --ha-glow: #f7f7f7; --ha-brass: #f4f4f4; --ha-stone: dark; --ha-shade: #000000; --ha-dim: .50; --ha-lamp: #f7f7f7; --ha-lampon: .11; --ha-glowon: .36;
   --sans: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --serif: 'Cormorant Garamond', 'Cormorant', Georgia, 'Times New Roman', serif;
   --r: 16px;
@@ -359,122 +354,92 @@ button.chip.on { color: var(--on-primary, #fff); background: var(--primary); fon
 .stars button.on { color: var(--gold); }
 .stars button.on .i { fill: currentColor; }
 
-/* Карта зала: столы стоят по координатам 0..1, как на кассе.
-   Размер плитки зависит от ширины экрана, а координата раскладывается в
-   диапазон «от края до края минус плитка» — так стол с координатой 0 или 1
-   прижимается к краю целиком, а не наполовину уезжает за него. Именно так
-   карта считается и на кассе. */
-/* Холст схемы — тех же пропорций, что на кассе (1000×640, плитка 104):
-   как администратор расставил столы, так гость их и видит. На телефоне
-   схема шире экрана — её листают вбок, зато плитки крупные и не
-   налезают друг на друга. */
-.hall-scroll {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  border-radius: 18px;
-}
+/* Окно схемы: столы внутри двигают и приближают (hall-view.js), как на
+   кассе. Мебель рисует hall-art.js, цвета --ha-* — из брендинга. */
 .hall {
-  --tile-w: 10.4%;
-  --tile-h: 16.25%;
-  position: relative;
-  width: 100%;
-  /* Пропорции, минимальная ширина и шаг сетки — по столам зала,
-     их выставляет app.js (screenHall). */
-  min-width: 600px;
-  aspect-ratio: 1000 / 640;
-  background:
-    radial-gradient(circle, var(--border) 1.2px, transparent 1.4px) 0 0 / 4% 6.25%,
-    var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  overflow: hidden;
+  position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none;
+  height: clamp(320px, 62vh, 720px); border-radius: 22px; background: var(--ha-ground); border: 1px solid var(--border);
 }
-/* Стены зала (рисует администратор в редакторе зала на кассе) — SVG под
-   столами, как на чертеже: тень, светлый контур, тело стены между двумя
-   линиями. См. hallWallsSvg в app.js и HallWallsPainter на кассе. */
+.hall.locked { touch-action: pan-y; }
+.hall-field { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.hall-btn {
+  position: absolute; width: 44px; height: 44px; min-height: 0; min-width: 0; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface-2); color: var(--text); box-shadow: 0 2px 10px rgba(0, 0, 0, .22);
+}
+.hall-btn .i { width: 21px; height: 21px; }
+.hall-btn.on { background: var(--text); color: var(--bg); }
+.hall-lock { right: 10px; top: 10px; }
+.hall-zoom { position: absolute; right: 10px; bottom: 10px; display: grid; gap: 8px; }
+.hall-zoom .hall-btn { position: static; }
+.hall.locked .hall-zoom { display: none; }
+
+.ht { position: absolute; }
+.ha { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.ha-low { filter: drop-shadow(2px 5px 5px rgba(0, 0, 0, .34)); }
+.ha-glow { fill: url(#haGlow); display: none; }
+.ha-edge { fill: var(--ha-idlelow); filter: brightness(.72); }
+.ha-top { fill: url(#haIdle); }
+.ha-rim { fill: none; stroke: var(--ha-brass); stroke-width: 1.1; opacity: .7; }
+.ha-ring { fill: none; stroke: none; }
+.ha-seat { fill: var(--ha-chairoff); }
+.ha-shade { fill: url(#haShade); }
+.ha-shine { fill: url(#haShine); }
+.ha-dim { fill: #000; fill-opacity: .34; }
+.ha-sofa { fill: var(--ha-sofaoff); }
+.ha-back { fill: var(--ha-sofaoffback); }
+.ha-shelf { fill: #000; fill-opacity: .2; }
+.ha-line { fill: none; stroke: var(--ha-brass); stroke-width: 1.6; }
+.ha-seam { fill: none; stroke: rgba(0, 0, 0, .16); stroke-width: .7; }
+.ht-label { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0; pointer-events: none; color: var(--ha-textidle); }
+.ht-label b { font-size: 21px; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; }
+.ht-label.slim small { font-size: 9.5px; }
+.ht-label.flat { flex-direction: row; gap: 12px; }
+.ht-label b.long { font-size: 13.5px; letter-spacing: 0; line-height: 1.15; max-height: 2.3em; overflow: hidden; overflow-wrap: anywhere; }
+.ht-label small { font-size: 11.5px; font-weight: 500; line-height: 1.2; margin-top: 2px; white-space: nowrap; }
+/* За столом сидят: столешница светлее, места и кайма — цветом заведения. */
+.ht.busy:not(.picking) .ha-glow { display: block; }
+.ht.busy:not(.picking) .ha-edge { fill: var(--ha-woodlow); }
+.ht.busy:not(.picking) .ha-top { fill: url(#haWood); }
+.ht.busy:not(.picking) .ha-seat { fill: var(--ha-chair); }
+.ht.busy:not(.picking) .ha-rim { display: none; }
+.ht.busy:not(.picking) .ha-ring { stroke: var(--ha-ring); stroke-width: 3; opacity: .75; }
+.ht.busy:not(.picking) .ha-sofa { fill: var(--ha-sofa); }
+.ht.busy:not(.picking) .ha-back { fill: var(--ha-sofaback); }
+.ht.busy:not(.picking) .ht-label { color: var(--ha-sub); }
+/* Выбор стола для брони: недоступные бледнее, «впритык» — пунктиром. */
+.ht.picking.busy, .ht.picking.small { opacity: .34; }
+.ht.picking.risky .ha-ring { stroke: var(--ha-chair); stroke-width: 2; stroke-dasharray: 5 6; }
+.ht.pick { cursor: pointer; }
+.ht.pick:focus-visible .ha-ring { stroke: var(--text); stroke-width: 3; }
+.ht.pick:active .ha-top { fill: url(#haWood); }
+.ht.chosen .ha-top { fill: url(#haPicked); }
+.ht.chosen .ha-glow { display: block; }
+.ht.chosen .ha-seat { fill: var(--ha-chair); }
+.ht.chosen .ha-back { fill: var(--ha-sofaback); }
+.ht.chosen .ha-sofa { fill: var(--ha-sofa); }
+.ht.chosen .ht-label { color: var(--ha-onpicked); }
+/* Угловой диван: пустая клетка не перехватывает нажатия у соседа. */
+.ht-corner { pointer-events: none; }
+.ht-corner .ha > * { pointer-events: auto; }
+/* Стены и подписи рисует администратор в редакторе зала на кассе. */
 .hall-walls {
   position: absolute; inset: 0; width: 100%; height: 100%;
   pointer-events: none; overflow: visible;
 }
-.hall-walls path { fill: none; stroke-linejoin: miter; stroke-miterlimit: 4; stroke-linecap: square; }
-.hall-walls .hw-edge {
-  stroke: var(--muted);
-  stroke: color-mix(in srgb, var(--muted) 50%, var(--text));
-  stroke-width: 14;
-}
-.hall-walls .hw-body { stroke-width: 9.5; stroke-linecap: butt; }
-.hall-walls .hw-s1 { stop-color: var(--surface-2); stop-color: color-mix(in srgb, var(--surface) 66%, var(--text)); }
-.hall-walls .hw-s2 { stop-color: var(--surface-2); stop-color: color-mix(in srgb, var(--surface) 82%, var(--text)); }
+.hall-walls .hw { filter: drop-shadow(2px 6px 5px rgba(0, 0, 0, .34)); }
+.hall-walls .hw path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.hall-walls .hw-edge { stroke: var(--ha-walledge); stroke-width: 13; }
+.hall-walls .hw-body { stroke: var(--ha-wall); stroke-width: 10.6; }
+.hall-walls .hw-brass { stroke: var(--ha-brass); stroke-width: 1.7; }
 .hall-walls .hw-label {
-  fill: var(--muted); font-size: 17px; font-weight: 600; letter-spacing: .2em; opacity: .8;
+  fill: var(--text); font-size: 15px; font-weight: 600; opacity: .8;
 }
-.hall-walls .hw-room { fill: rgba(255, 255, 255, .04); fill: color-mix(in srgb, var(--text) 5%, transparent); stroke: none; }
-.table-dot {
-  position: absolute;
-  width: var(--tile-w);
-  height: var(--tile-h);
-  border-radius: 10px;
-  display: flex; flex-direction: column;
-  align-items: center; justify-content: center;
-  text-align: center; padding: 4px;
-  font-size: clamp(10px, 3vw, 13px);
-  font-weight: 700; line-height: 1.15;
-  border: 1px solid transparent;
-  overflow: hidden;
-  word-break: break-word;
-}
-.table-dot small {
-  display: block; font-weight: 400;
-  font-size: clamp(9px, 2.6vw, 11px);
-  opacity: .85; margin-top: 2px;
-}
-.table-dot.free { --c: var(--t-free); background: var(--c); color: var(--t-free-on); }
-.table-dot.busy { --c: var(--t-busy); background: var(--c); color: var(--t-busy-on); }
-.table-dot.risky { --c: var(--t-risky); background: var(--c); color: var(--t-risky-on); }
-.table-dot.small { --c: var(--surface-2); background: var(--c); color: var(--muted); border-color: var(--border); }
-/* Круглый стол на кассе (shape:'circle') — овал вместо прямоугольника
-   (плитка не квадратная, --tile-h чуть меньше --tile-w), радиус 999px
-   надёжнее 50% на не-квадратной коробке. См. тот же приём в
-   lib/widgets/table_tile.dart и lib/client/screens/kolibri_hall_map_screen.dart. */
-.table-dot.round { border-radius: 999px; }
-/* Угловой стол (shape:'corner') — буква «Г» из двух полос толщиной в
-   клетку, сгиб по повороту: 0 — левый нижний угол, дальше по часовой.
-   Полосы — псевдоэлементы цвета состояния (--c), clip-path оставляет
-   нажимаемой только саму «Г». Подпись — в клетке на сгибе. См.
-   lib/widgets/table_shape.dart. */
-.table-dot.corner { background: none; border: 0; padding: 0; z-index: 0; }
-.table-dot.corner::before,
-.table-dot.corner::after { content: ''; position: absolute; z-index: -1; background: var(--c); border-radius: 12px; }
-.table-dot.corner::before { top: 0; bottom: 0; width: 50%; }
-.table-dot.corner::after { left: 0; right: 0; height: 50%; }
-.table-dot.corner-r0::before, .table-dot.corner-r1::before { left: 0; }
-.table-dot.corner-r2::before, .table-dot.corner-r3::before { right: 0; }
-.table-dot.corner-r0::after, .table-dot.corner-r3::after { bottom: 0; }
-.table-dot.corner-r1::after, .table-dot.corner-r2::after { top: 0; }
-.table-dot.corner .cl {
-  position: absolute; width: 50%; height: 50%; padding: 4px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-}
-.table-dot.corner-r0 .cl { left: 0; bottom: 0; }
-.table-dot.corner-r1 .cl { left: 0; top: 0; }
-.table-dot.corner-r2 .cl { right: 0; top: 0; }
-.table-dot.corner-r3 .cl { right: 0; bottom: 0; }
-.table-dot.corner-r0 { clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%); }
-.table-dot.corner-r1 { clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%); }
-.table-dot.corner-r2 { clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%); }
-.table-dot.corner-r3 { clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%); }
-.table-dot.corner.chosen { outline: none; --c: var(--gold); color: var(--on-gold); }
-/* Барная стойка — полоса столешницы у стороны бармена (поворот). */
-.table-dot.bar { border-radius: 8px; }
-.table-dot.bar-r0 { box-shadow: inset 0 5px 0 rgba(0, 0, 0, .28); }
-.table-dot.bar-r1 { box-shadow: inset -5px 0 0 rgba(0, 0, 0, .28); }
-.table-dot.bar-r2 { box-shadow: inset 0 -5px 0 rgba(0, 0, 0, .28); }
-.table-dot.bar-r3 { box-shadow: inset 5px 0 0 rgba(0, 0, 0, .28); }
-.table-dot.pick { cursor: pointer; }
-.table-dot.chosen { outline: 3px solid var(--gold); outline-offset: -3px; }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: center; margin-top: 12px; }
 .legend span { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.legend i { width: 10px; height: 10px; border-radius: 3px; display: block; }
+.legend i { width: 18px; height: 14px; border-radius: 5px; display: block; background: var(--ha-idle); border: 1px solid var(--border); }
+.legend .lg-busy { background: var(--ha-wood); border: 2px solid var(--ha-chair); }
+.legend .lg-risky { border: 1.5px dashed var(--ha-chair); }
+.legend .lg-off { opacity: .4; }
 
 /* Выбор дня в брони — те же плитки, что в приложении. */
 .daychip {

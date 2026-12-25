@@ -484,6 +484,7 @@ class AtolCloudKassaService implements KassaService {
             fiscalSign: payload['fiscal_document_attribute']?.toString(),
             fnNumber: payload['fn_number']?.toString(),
             receiptUrl: payload['fiscal_receipt_url'] as String?,
+            fiscalTime: fiscalTimeOf(payload['receipt_datetime']),
           );
         }
         // status == 'wait' — касса ещё обрабатывает, пробуем ещё раз.
@@ -683,6 +684,7 @@ class OrangeDataKassaService implements KassaService {
             fiscalDocumentNumber: data['documentNumber']?.toString(),
             fiscalSign: data['fp']?.toString(),
             fnNumber: data['fsNumber']?.toString(),
+            fiscalTime: fiscalTimeOf(data['processedAt']),
           );
         }
         // 202 — документ ещё в очереди на обработку, пробуем ещё раз.

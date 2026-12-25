@@ -76,6 +76,7 @@ flutter:
     # Фото бокалов и инструментов «Библии бармена» (свободные лицензии,
     # авторы — lib/services/bar/bar_photos.dart).
     - assets/bar/
+    - assets/hall/
     - assets/fonts/OFL-Onest.txt
     - assets/fonts/OFL-CormorantGaramond.txt
   # Шрифты интерфейса (OFL, лицензии рядом): Onest — текст и суммы,

@@ -13,6 +13,7 @@ import '../services/app_scope.dart';
 import '../services/app_update_service.dart';
 import '../services/plan_capabilities.dart';
 import '../services/saas_device_join_service.dart';
+import '../services/hall_lock.dart';
 import '../services/venue_service.dart';
 import '../utils/happy_price.dart';
 import '../utils/adaptive.dart';
@@ -115,6 +116,7 @@ void main() async {
       await AppAuth.instance.init();
 
       if (kSaasMode) {
+        await HallLock.load();
         final resolved = await _resolveSaasTenantId();
         if (resolved == null) {
           startupError = 'Это приложение не привязано ни к одному заведению — обратитесь к администратору заведения.';

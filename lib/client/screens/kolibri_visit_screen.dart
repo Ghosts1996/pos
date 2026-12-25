@@ -9,6 +9,7 @@ import '../../utils/constants.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/venue_service.dart';
 import '../../services/tips_service.dart';
+import '../widgets/guest_email_tile.dart';
 import '../widgets/guest_sbp_pay_card.dart';
 import '../widgets/kolibri_tips_panel.dart';
 import '../../widgets/clock_ticker.dart';
@@ -392,6 +393,10 @@ class _KolibriVisitScreenState extends State<KolibriVisitScreen> {
                     'скажите сотруднику, чтобы списать при оплате',
                     style: TextStyle(color: KolibriColors.gold, fontSize: 12),
                   ),
+                ],
+                if (kSaasMode && widget.profile != null) ...[
+                  const Divider(height: 24),
+                  GuestEmailTile(profile: widget.profile),
                 ],
               ],
             ),

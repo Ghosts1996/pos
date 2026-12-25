@@ -5,8 +5,10 @@ import 'package:cloud_firestore/cloud_firestore.dart' show FieldValue;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../build_info.dart';
 import '../models/fiscal_receipt.dart';
 import 'app_scope.dart';
+import 'guest_receipt.dart';
 import 'kassa_service.dart';
 
 /// Кассовый чек, который сам уже не пробьётся: касса его отклонила или
@@ -190,6 +192,7 @@ class FiscalFailed {
     final next = f.rejected ? r.copyWith(receiptId: '${f.key}-r${f.tries + 1}') : r;
     final res = await kassaFor(next).sendReceipt(next);
     if (res.success) {
+      if (kSaasMode && f.sessionId.isNotEmpty) await GuestReceipt.saveFiscal(next, res, sessionId: f.sessionId);
       await _solved(f, next);
     } else if (!res.unreachable) {
       await _update((cur) => [

@@ -148,7 +148,7 @@ service cloud.firestore {
         d.get('discountPercent', 0) == 0 &&
         d.get('discountCardId', '') in ['', null] &&
         !('tier' in d) &&
-        !('phoneOnFile' in d) &&
+        !('phoneOnFile' in d) && !('emailOnFile' in d) &&
         !('adsConsent' in d) && !('adsConsentAt' in d) && !('adsConsentEdition' in d) &&
         !('promo' in d) && !('winbackAt' in d) && !('winbackSpent' in d) && !('winbackTries' in d) &&
         !('depositBalance' in d) && !('debtBalance' in d) && !('debtLimit' in d) && !('debtSince' in d) && !('walletAt' in d) &&
@@ -187,7 +187,7 @@ service cloud.firestore {
     // согласие — с записью-доказательством, подарок — вместе с бонусами.
     function guestProfileCleanOnUpdate() {
       return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['bonusBalance', 'tier', 'totalSpent', 'visits', 'discountPercent', 'discountCardId', 'phoneOnFile',
+        .hasAny(['bonusBalance', 'tier', 'totalSpent', 'visits', 'discountPercent', 'discountCardId', 'phoneOnFile', 'emailOnFile',
                  'adsConsent', 'adsConsentAt', 'adsConsentEdition', 'promo', 'winbackAt', 'winbackSpent', 'winbackTries',
                  'depositBalance', 'debtBalance', 'debtLimit', 'debtSince', 'walletAt',
                  'referralRewarded', 'referralsCount', 'birthdayGreetedYear', 'bonusAccruedFor',
@@ -1453,6 +1453,16 @@ service cloud.firestore {
       allow update: if isStaff(tenantId) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'handledAt', 'sessionId']) &&
         request.resource.data.status in ['ringing', 'taken', 'dismissed'];
+    }
+
+    // Чек гостю на почту (saas-gateway/guest-receipt.js): касса кладёт
+    // заявку без адреса почты, итог пишет сервер. «Отправить ещё раз» —
+    // та же заявка заново.
+    match /tenants/{tenantId}/receiptMails/{sessionId} {
+      allow read: if isStaff(tenantId);
+      allow create, update: if isStaff(tenantId) &&
+        request.resource.data.keys().hasOnly(['at', 'status']) &&
+        request.resource.data.status == 'new';
     }
 
     match /tenants/{tenantId}/staffSchedule/{day} {

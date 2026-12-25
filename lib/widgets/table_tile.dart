@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../utils/hourly.dart';
 
 import '../build_info.dart';
+import '../client/i18n/guest_lang.dart';
 
 import '../models/reservation_model.dart';
 import '../models/table_model.dart';
@@ -95,6 +96,9 @@ class TableTile extends StatelessWidget {
   /// Режим редактора: показываем только форму, имя и места.
   final bool editorMode;
 
+  /// Приложение гостя: свободен — сколько мест, занят — без времени и суммы.
+  final bool guestView;
+
   /// Гостей за столом — столько мест на схеме горит.
   final int guests;
 
@@ -125,12 +129,16 @@ class TableTile extends StatelessWidget {
     this.hasCall = false,
     this.dimmed = false,
     this.editorMode = false,
+    this.guestView = false,
     this.guests = 0,
     this.toServe = 0,
     this.precheck = false,
     this.selected = false,
     this.onRotate,
   });
+
+  /// «4 места» на языке гостя.
+  String get _seatsTr => seatsLabel(table.seats).split(' ').map(GuestLang.instance.tr).join(' ');
 
   /// SaaS: мебель — стол со стульями, стойка, угловой диван; по краю
   /// столешницы — кольцо оставшегося времени.
@@ -140,8 +148,10 @@ class TableTile extends StatelessWidget {
         ? TableState.free
         : tableStateOf(table, now: now, plannedEnd: plannedEnd, reservation: reservation);
     final busy = state.isBusy;
-    final end = plannedEnd ?? table.busyUntil;
-    final alarm = state == TableState.overdue
+    final end = guestView ? null : plannedEnd ?? table.busyUntil;
+    final alarm = guestView
+        ? null
+        : state == TableState.overdue
         ? art.call
         : state == TableState.ending
             ? art.ending
@@ -160,9 +170,15 @@ class TableTile extends StatelessWidget {
     }
     final size = hallTileSize(table);
     final top = hallTopRect(table, size);
-    final name = editorMode ? table.name.trim() : hallShortName(table.name);
-    final main = selected ? art.onPicked : (busy || state == TableState.reserved || editorMode ? art.text : art.textIdle);
-    final sub = hasCall && !selected ? art.call : alarm ?? (selected ? art.onPickedSub : art.sub);
+    final name = editorMode && !guestView ? table.name.trim() : hallShortName(table.name);
+    final main = selected ? art.onPicked : (busy ? art.text : art.textIdle);
+    final sub = selected
+        ? (hasCall ? art.call : alarm ?? art.onPickedSub)
+        : busy
+            ? (hasCall || state == TableState.overdue ? art.callOn : alarm != null ? art.endingOn : art.sub)
+            : state == TableState.reserved
+                ? art.reservedOn
+                : art.textIdle;
     final flat = table.shape == 'bar' && table.rotation.isEven;
     final title = Text(
       name,
@@ -178,18 +194,19 @@ class TableTile extends StatelessWidget {
     );
     Text line(String t, {Color? color, double size = 13, FontWeight weight = FontWeight.w600}) => Text(t,
         maxLines: 1,
+        softWrap: false,
         style: TextStyle(
             color: color ?? sub, fontSize: size, fontWeight: weight, height: 1.2, fontFeatures: const [FontFeature.tabularFigures()]));
     final lines = <Widget>[
-      if (editorMode)
-        line(seatsLabel(table.seats), size: 12)
+      if (editorMode || guestView && !busy)
+        line(guestView ? _seatsTr : seatsLabel(table.seats), size: 12)
       else if (busy) ...[
         if (time != null) line(time),
         if (billTotal != null && billTotal! > 0)
           line(formatKopecks((billTotal! * 100).round()), color: main, size: 13, weight: FontWeight.w700),
-        if (time == null && (billTotal == null || billTotal! <= 0)) line('Занят'),
+        if (time == null && (billTotal == null || billTotal! <= 0)) line(guestView ? GuestLang.instance.tr('Занят') : 'Занят'),
       ] else if (state == TableState.reserved)
-        line(hhmm(reservation!.startTime)),
+        line(hhmm(reservation!.startTime), size: 15, weight: FontWeight.w700),
     ];
     final label = flat
         ? Row(mainAxisSize: MainAxisSize.min, children: [ConstrainedBox(constraints: const BoxConstraints(maxWidth: 170), child: title), for (final l in lines) Padding(padding: const EdgeInsets.only(left: 14), child: l)])
@@ -229,13 +246,13 @@ class TableTile extends StatelessWidget {
                   alarm: alarm,
                   left: left,
                   reserved: state == TableState.reserved,
-                  guests: guests,
+                  guests: guestView ? table.seats : guests,
                 ),
               ),
               child: SizedBox.fromSize(size: size),
             ),
             Positioned.fromRect(
-              rect: top.deflate(table.shape == 'circle' ? 9 : 5.5),
+              rect: hallLabelRect(table, top),
               child: Center(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -303,7 +320,7 @@ class TableTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (kSaasMode) {
-      if (editorMode || table.activeSessionIds.isEmpty || (plannedEnd ?? table.busyUntil) == null) return _art(context, DateTime.now());
+      if (editorMode || guestView || table.activeSessionIds.isEmpty || (plannedEnd ?? table.busyUntil) == null) return _art(context, DateTime.now());
       return _StateTicker(stateAt: _face, builder: _art);
     }
     // Цвет зависит от текущего времени (синий → оранжевый → красный), а не

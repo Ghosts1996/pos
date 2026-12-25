@@ -9,6 +9,8 @@ import '../../models/employee.dart';
 import '../../models/session_model.dart';
 import '../../services/firestore_service.dart';
 import '../../services/fiscal_refund.dart';
+import '../../services/guest_receipt.dart';
+import '../../services/people_directory.dart';
 import '../../models/shift_model.dart';
 import '../../utils/reopen_check.dart';
 import '../../utils/human_error.dart';
@@ -382,6 +384,57 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
 
   /// SaaS: подробный чек — кто, когда, гости, позиции с добавками и
   /// пожеланиями, скидка, все оплаты, чаевые и кассовый чек.
+  /// Отправить чек гостю на почту: сразу после оплаты забыли спросить адрес
+  /// или гость просит ещё раз.
+  Future<void> _mailReceipt(SessionModel s) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final uid = s.loyaltyClientUid;
+    final ctrl = TextEditingController(text: uid.isEmpty ? '' : Pd.guestEmail(uid));
+    String? error;
+    final email = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, redraw) {
+          void send() {
+            final v = ctrl.text.trim();
+            if (GuestReceipt.emailOk(v)) return Navigator.pop(ctx, v);
+            redraw(() => error = 'Проверьте адрес почты');
+          }
+
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Чек на почту'),
+            content: TextField(
+              key: const Key('check-mail-field'),
+              controller: ctrl,
+              autofocus: true,
+              autocorrect: false,
+              keyboardType: TextInputType.emailAddress,
+              onSubmitted: (_) => send(),
+              decoration: InputDecoration(labelText: 'Почта гостя', hintText: 'anna@mail.ru', errorText: error),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+              FilledButton(onPressed: send, child: const Text('Отправить')),
+            ],
+          );
+        },
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    if (email == null) return;
+    try {
+      // Адрес — в справочник в РФ, в заявке его нет.
+      if (uid.isEmpty || email.toLowerCase() != Pd.guestEmail(uid)) {
+        await People.instance.put('session', s.id, extra: {'guestContact': email});
+      }
+      unawaited(GuestReceipt.mail(s.id).catchError((Object _) {}));
+      messenger.showSnackBar(const SnackBar(content: Text('Чек уйдёт на почту в течение минуты')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Не отправлено: ${humanError(e, lower: true)}')));
+    }
+  }
+
   void _openDetailsSaas(SessionModel s) {
     showModalBottomSheet(
       context: context,
@@ -399,6 +452,15 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
             controller: scrollController,
             camera: s.closedAt != null ? CameraRecordButton(at: s.closedAt!) : null,
             actions: [
+              if (!s.isCancelled && !s.closedWithoutPayment && !s.training) ...[
+                OutlinedButton.icon(
+                  key: const Key('check-mail'),
+                  onPressed: () => _mailReceipt(s),
+                  icon: const Icon(Icons.forward_to_inbox_outlined),
+                  label: const Text('Чек на почту'),
+                ),
+                const SizedBox(height: 8),
+              ],
               // Отменённый заказ — не продажа: возвращать и исправлять нечего.
               if (s.isCancelled)
                 const SizedBox.shrink()

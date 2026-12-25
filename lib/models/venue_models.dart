@@ -87,6 +87,9 @@ class VenueProfile {
   /// Кружки «подано гостю» у строк счёта (SaaS). null — по умолчанию включены.
   final bool? serveMarksEnabled;
 
+  /// Присылать гостю чек на почту после оплаты (SaaS). null — да.
+  final bool? receiptByEmail;
+
   /// Кроме конкретного сотрудника, гостю доступен вариант «Всей смене» —
   /// сумма делится поровну между теми, кто был на смене в этот момент.
   final bool tipsTeamEnabled;
@@ -185,6 +188,7 @@ class VenueProfile {
     this.tobaccoShelfEnabled,
     this.barShelfEnabled,
     this.serveMarksEnabled,
+    this.receiptByEmail,
     this.guestSbpPay = false,
     this.onlinePay = '',
     this.deliveryEnabled = false,
@@ -231,6 +235,7 @@ class VenueProfile {
       tobaccoShelfEnabled: data['tobaccoShelfEnabled'] is bool ? data['tobaccoShelfEnabled'] as bool : null,
       barShelfEnabled: data['barShelfEnabled'] is bool ? data['barShelfEnabled'] as bool : null,
       serveMarksEnabled: data['serveMarksEnabled'] is bool ? data['serveMarksEnabled'] as bool : null,
+      receiptByEmail: data['receiptByEmail'] is bool ? data['receiptByEmail'] as bool : null,
       guestSbpPay: data['guestSbpPay'] == true,
       onlinePay: asText(data['onlinePay']),
       piiMode: asText(data['piiMode']),
@@ -275,6 +280,7 @@ class VenueProfile {
           if (tobaccoShelfEnabled != null) 'tobaccoShelfEnabled': tobaccoShelfEnabled,
           if (barShelfEnabled != null) 'barShelfEnabled': barShelfEnabled,
           if (serveMarksEnabled != null) 'serveMarksEnabled': serveMarksEnabled,
+          if (receiptByEmail != null) 'receiptByEmail': receiptByEmail,
         },
         'guestSbpPay': guestSbpPay,
         'deliveryEnabled': deliveryEnabled,
@@ -297,6 +303,7 @@ class VenueProfile {
   /// «Барная полка»: у всех, пока владелец не выключил.
   bool get showBarShelf => barShelfEnabled ?? true;
   bool get showServeMarks => serveMarksEnabled ?? true;
+  bool get mailReceipts => receiptByEmail ?? true;
 
   /// Бонус «Пригласить друга»: число 0…100000, иначе — по умолчанию.
   static double _bonusOr(Object? v, double fallback) {
@@ -333,6 +340,7 @@ class VenueProfile {
     bool? tobaccoShelfEnabled,
     bool? barShelfEnabled,
     bool? serveMarksEnabled,
+    bool? receiptByEmail,
     bool? guestSbpPay,
     bool? deliveryEnabled,
     String? sellerName,
@@ -365,6 +373,7 @@ class VenueProfile {
         tobaccoShelfEnabled: tobaccoShelfEnabled ?? this.tobaccoShelfEnabled,
         barShelfEnabled: barShelfEnabled ?? this.barShelfEnabled,
         serveMarksEnabled: serveMarksEnabled ?? this.serveMarksEnabled,
+        receiptByEmail: receiptByEmail ?? this.receiptByEmail,
         guestSbpPay: guestSbpPay ?? this.guestSbpPay,
         onlinePay: onlinePay,
         piiMode: piiMode,

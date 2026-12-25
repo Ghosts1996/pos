@@ -48,7 +48,7 @@ http.createServer((req, res) => {
       .replace(/https:\/\/pii\.zalpos\.ru\//g, `http://${req.headers.host}/pii/`)
       .replace(/connect-src 'self'/, "connect-src 'self' http://*.localhost:8140");
   }
-  const type = { ".js": "text/javascript", ".html": "text/html", ".css": "text/css", ".png": "image/png", ".webmanifest": "application/manifest+json" }[path.extname(f)] || "application/octet-stream";
+  const type = { ".js": "text/javascript", ".html": "text/html", ".css": "text/css", ".png": "image/png", ".webp": "image/webp", ".webmanifest": "application/manifest+json" }[path.extname(f)] || "application/octet-stream";
   res.writeHead(200, { "Content-Type": type });
   res.end(body);
 }).listen(8140);
@@ -187,6 +187,52 @@ http.createServer((req, res) => {
   if (me.birthdayDay !== 7 || me.birthdayMonth !== 4 || !/День рождения: 07\.04/.test(shown) || await page.$("#bdSave")) {
     errors.push(`ДЕНЬ РОЖДЕНИЯ ${JSON.stringify([me.birthdayDay, me.birthdayMonth, /07\.04/.test(shown)])}`);
   }
+
+  // Карта зала: та же мебель, что на кассе; палец двигает, стол нажимается, замок держит вид.
+  const HT = [["h1", "Стол 1", "circle", 0, 2, 0.05, 0.05, 1], ["h2", "Стол 2", "square", 0, 4, 0.22, 0.05], ["h3", "Стол 3", "long", 0, 6, 0.44, 0.05, 1],
+    ["h4", "Стол 4", "oval", 0, 8, 0.78, 0.05], ["h5", "Барная стойка", "bar", 0, 5, 0.05, 0.42], ["h6", "VIP", "corner", 1, 8, 0.52, 0.45, 1],
+    ["h7", "Стол 7", "corner", 3, 6, 0.86, 0.45], ["h8", "Стол 8", "bar", 1, 4, 0.05, 0.75], ["h9", "Стол 9", "long", 1, 6, 0.26, 0.75]];
+  for (const [id, name, shape, rotation, seats, x, y, busy] of HT) await set(`tenants/tx/tables/${id}`, { name, shape, rotation, seats, x, y, zone: "Зал", status: busy ? "occupied" : "free", activeSessionIds: busy ? ["q"] : [], ...(busy ? { busyUntil: T(now + 3600000) } : {}), maxOpenSessions: 2 });
+  await set("tenants/tx/hallLabels/l1", { zone: "Зал", text: "Вход", x: 470, y: 760 });
+  // Стены двумя кусками с проёмом двери: пол — внутри них.
+  await set("tenants/tx/hallWalls/w1", { zone: "Зал", points: [420, 760, 14, 760, 14, 14, 1010, 14], closed: false });
+  await set("tenants/tx/hallWalls/w2", { zone: "Зал", points: [1010, 14, 1010, 760, 520, 760], closed: false });
+  const hallShot = async (n) => { if (process.env.SHOTS_HALL) await page.screenshot({ path: `${process.env.SHOTS_HALL}/${n}.png` }); };
+  const view = () => page.$eval(".hall-field", (e) => e.style.transform);
+  await page.evaluate(() => { location.hash = "#/hall"; });
+  await page.waitForSelector('[data-zone="Зал"]'); await page.click('[data-zone="Зал"]'); await page.waitForTimeout(500);
+  const drawn = await page.evaluate(() => ({ tables: document.querySelectorAll(".ht").length, seats: document.querySelectorAll(".ha-seat").length, sofas: document.querySelectorAll(".ha-shine").length, busy: document.querySelectorAll(".ht.busy").length, text: document.querySelector("#hall").innerText }));
+  if (drawn.tables !== 9 || drawn.sofas < 10 || drawn.busy !== 3 || drawn.seats < 30 || !/Вход/.test(await page.innerHTML("#hall"))) errors.push("КАРТА ЗАЛА " + JSON.stringify(drawn));
+  await hallShot("phone");
+  const box = await page.$eval("#hall", (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  const was = await view();
+  await page.mouse.move(box.x, box.y); await page.mouse.down(); await page.mouse.move(box.x - 90, box.y - 10, { steps: 4 }); await page.mouse.up();
+  const pulled = await view();
+  if (pulled === was) errors.push("КАРТА: палец не двигает");
+  await page.click('[data-z="in"]'); const near = await view();
+  await page.click(".hall-lock"); await page.mouse.move(box.x, box.y); await page.mouse.down(); await page.mouse.move(box.x + 60, box.y, { steps: 3 }); await page.mouse.up(); await page.mouse.wheel(0, 200);
+  if (near === pulled || await view() !== near) errors.push("КАРТА: замок не держит вид");
+  await page.evaluate(() => { location.hash = "#/"; }); await page.waitForTimeout(400); await page.evaluate(() => { location.hash = "#/hall"; });
+  await page.waitForSelector('[data-zone="Зал"]'); await page.click('[data-zone="Зал"]'); await page.waitForTimeout(400);
+  if (Math.abs(parseFloat((await view()).split("(")[1]) - parseFloat(near.split("(")[1])) > 1) errors.push("КАРТА: закреплённый вид забыт");
+  await page.click(".hall-lock"); await page.click('[data-z="fit"]');
+  for (const [n, w, h, brand] of [["tablet-green", 1024, 768, { backgroundColor: "#0E1F1A", textColor: "#F1EFE6", primaryColor: "#C9A227" }], ["pc-light", 1440, 900, { backgroundColor: "#FAF7F2", textColor: "#2A211A", primaryColor: "#A8743A" }], ["phone-blue", 390, 844, { backgroundColor: "#F4F7FB", textColor: "#14233A", primaryColor: "#1F6FEB" }]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.evaluate((b) => window.applyBrandPalette(b), brand); await page.waitForTimeout(400);
+    const out = await page.evaluate(() => { const b = document.querySelector("#hall").getBoundingClientRect(); return [...document.querySelectorAll(".ht")].filter((e) => { const r = e.getBoundingClientRect(); return r.left < b.left - 2 || r.right > b.right + 2 || r.top < b.top - 2 || r.bottom > b.bottom + 2; }).length; });
+    if (w >= 700 && out) errors.push(`КАРТА ${n}: ${out} столов за краем`);
+    await hallShot(n);
+  }
+  // Бронь: нажатие выбирает стол, сдвиг пальцем — нет, занятый объясняет почему.
+  await page.setViewportSize({ width: 390, height: 844 }); await page.evaluate(() => window.applyBrandPalette({}));
+  await page.evaluate(() => { location.hash = "#/booking"; }); await page.waitForTimeout(1500);
+  await page.evaluate(() => { location.hash = "#/hall/pick"; });
+  await page.waitForSelector('[data-zone="Зал"]'); await page.click('[data-zone="Зал"]'); await page.waitForTimeout(500);
+  await hallShot("pick");
+  const spot = await page.$eval('.ht.pick', (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  await page.mouse.move(spot.x, spot.y); await page.mouse.down(); await page.mouse.move(spot.x + 40, spot.y + 5, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(200);
+  if (!/hall\/pick/.test(page.url())) errors.push("КАРТА: сдвиг выбрал стол");
+  await page.click(".ht.pick"); await page.waitForTimeout(600);
+  if (!/#\/booking/.test(page.url())) errors.push("КАРТА: стол не выбирается " + page.url());
 
   // Все телефоны и планшеты: вбок не вылезает, часы и полоска снизу ничего не закрывают.
   await require("./e2e-devices.js").checkDevices(page, { hashes: ["#/", "#/menu", "#/booking", "#/table", "#/profile"], errors, name: "гость", shots: process.env.SHOTS });

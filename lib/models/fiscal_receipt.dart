@@ -560,6 +560,10 @@ class FiscalReceiptResult {
   final String? fiscalSign; // ФПД
   final String? fnNumber; // номер фискального накопителя
   final String? receiptUrl; // ссылка на электронный чек для гостя
+
+  /// Время чека по часам кассы: ГГГГММДДTЧЧММ — как в QR-коде чека. null —
+  /// касса его не сообщила.
+  final String? fiscalTime;
   final String? errorMessage;
 
   /// true — касса приняла чек в обработку, но итоговые ФД/ФПД ещё не
@@ -585,6 +589,7 @@ class FiscalReceiptResult {
         fiscalDocumentNumber = null,
         fiscalSign = null,
         fnNumber = null,
+        fiscalTime = null,
         receiptUrl = null;
 
   const FiscalReceiptResult.unreachable(this.errorMessage)
@@ -594,10 +599,12 @@ class FiscalReceiptResult {
         fiscalDocumentNumber = null,
         fiscalSign = null,
         fnNumber = null,
+        fiscalTime = null,
         receiptUrl = null,
         pending = false;
 
   const FiscalReceiptResult.success({
+    this.fiscalTime,
     this.fiscalDocumentNumber,
     this.fiscalSign,
     this.fnNumber,
@@ -615,6 +622,17 @@ class FiscalReceiptResult {
         fiscalDocumentNumber = null,
         fiscalSign = null,
         fnNumber = null,
+        fiscalTime = null,
         receiptUrl = null,
         pending = false;
+}
+
+/// Время чека из ответа кассы («26.12.2026 21:07:11», «2026-12-26T21:07:11+03:00»,
+/// «20261226T210711») → «20261226T2107» — по часам самой кассы.
+String? fiscalTimeOf(Object? v) {
+  final s = '${v ?? ''}'.trim();
+  final ru = RegExp(r'^(\d{2})\.(\d{2})\.(\d{4})[ T](\d{2}):(\d{2})').firstMatch(s);
+  if (ru != null) return '${ru[3]}${ru[2]}${ru[1]}T${ru[4]}${ru[5]}';
+  final iso = RegExp(r'^(\d{4})-?(\d{2})-?(\d{2})[ T](\d{2}):?(\d{2})').firstMatch(s);
+  return iso == null ? null : '${iso[1]}${iso[2]}${iso[3]}T${iso[4]}${iso[5]}';
 }

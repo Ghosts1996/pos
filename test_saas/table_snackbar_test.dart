@@ -2,7 +2,7 @@
 // добавление блюда в меню не показывает плашек (скриншот владельца 23.12.2026).
 //   node saas-gateway/test-data-harness.js 8787 &
 //   LOCAL_DB_URL=http://127.0.0.1:8787 flutter test --dart-define=SAAS_MODE=true test_saas/table_snackbar_test.dart
-// ignore_for_file: invalid_use_of_visible_for_testing_member
+// ignore_for_file: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
 @Timeout(Duration(minutes: 10))
 library;
 
@@ -124,14 +124,11 @@ void main() {
 
   testWidgets('меню: добавили блюдо — плашки нет, количество на карточке растёт', (t) async {
     await show(t, MenuSelectionScreen(session: session, employeeId: emp.id, employeeName: emp.name), 1);
-    // Разделов много — нужный может быть за краем строки: тогда через «Все разделы».
-    if (find.text('Напитки и коктейли').evaluate().isEmpty) {
-      await t.tap(find.byKey(const Key('menu-all-sections')));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 500));
-      await t.ensureVisible(find.text('Напитки и коктейли').last);
-    }
-    await t.tap(find.text('Напитки и коктейли').last);
+    // Меню открывается карточками разделов: одно нажатие — и блюда.
+    expect(find.byKey(const Key('menu-sections')), findsOneWidget);
+    await t.scrollUntilVisible(find.text('Напитки и коктейли'), 200, scrollable: find.descendant(of: find.byKey(const Key('menu-sections')), matching: find.byType(Scrollable)));
+    await t.pump();
+    await t.tap(find.text('Напитки и коктейли'));
     for (var i = 0; i < 12; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
       await t.pump(const Duration(milliseconds: 60));
@@ -144,6 +141,16 @@ void main() {
     }
     expect(find.byType(SnackBar), findsNothing);
     expect(find.text('3'), findsWidgets);
+    // «Назад» из блюд — снова разделы, из поиска — туда, откуда искали.
+    await t.binding.handlePopRoute();
+    await t.pump();
+    expect(find.byKey(const Key('menu-sections')), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'капуч');
+    await t.pump();
+    expect(find.text('Капучино 300 мл'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pump();
+    expect(find.byKey(const Key('menu-sections')), findsOneWidget);
     await close(t);
   });
 }

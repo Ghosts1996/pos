@@ -19,6 +19,8 @@ import {
   disableNetwork, enableNetwork, writeBatch,
 } from './zal-db.js';
 // Перевод интерфейса (8 языков) — словари i18n/<язык>.json.
+import { hallDefsSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
+import { mountHallView } from './hall-view.js';
 import { LANGS, setLang, savedLang, currentLang, langInfo, t as tr } from './i18n.js';
 
 // Сервер платформы: поиск заведения по поддомену, конфиг Firebase, удаление данных.
@@ -271,7 +273,7 @@ async function fetchOwnPd() {
     const res = await piiPost({ tenantId: state.tenantId, kind: 'pii_lookup', refs: [{ k: 'guest', id: uid }] });
     if (state.uid !== uid) return;
     const g = (res.guests || [])[0] || {};
-    state.ownPd = { name: String(g.name || ''), phone: String(g.phone || '') };
+    state.ownPd = { name: String(g.name || ''), phone: String(g.phone || ''), email: String(g.email || '') };
   } catch (_) {
     return; // попробуем при следующем обновлении профиля
   }
@@ -305,9 +307,9 @@ const hasPhoneOnFile = (p) => !!(p && (p.phone || p.phoneOnFile === true));
 function withOwnPd(p) {
   const pd = state.ownPd || {};
   if (rfMode() && state.ownPd) {
-    return { ...p, name: pd.name || p.name || '', phone: pd.phone || p.phone || '' };
+    return { ...p, name: pd.name || p.name || '', phone: pd.phone || p.phone || '', email: pd.email || '' };
   }
-  return { ...p, name: p.name || pd.name || '', phone: p.phone || pd.phone || '' };
+  return { ...p, name: p.name || pd.name || '', phone: p.phone || pd.phone || '', email: pd.email || '' };
 }
 
 /// Нужно ли спрашивать справочник о своём профиле.
@@ -321,7 +323,8 @@ function rememberOwnPd(patch) {
   const v = {};
   if (typeof patch.name === 'string') v.name = patch.name;
   if (patch.phone) v.phone = patch.phone;
-  state.ownPd = { name: '', phone: '', ...(state.ownPd || {}), ...v };
+  if (typeof patch.email === 'string') v.email = patch.email;
+  state.ownPd = { name: '', phone: '', email: '', ...(state.ownPd || {}), ...v };
   if (state.profile) state.profile = { ...state.profile, ...v };
 }
 
@@ -405,6 +408,11 @@ const screenEl = () => $('screen');
 // каждом телефоне свои и спорят с цветами заведения, а линия берёт цвет
 // текста (currentColor). Те же контуры — во вкладках index.html.
 const IC = {
+  zoomIn: '<path d="M12 5v14M5 12h14"/>',
+  zoomOut: '<path d="M5 12h14"/>',
+  fit: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/><rect x="8" y="9" width="8" height="6" rx="1"/>',
+  lockOpen: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 7.6-1.7"/>',
+  lockShut: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
   user: '<circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6"/>',
   home: '<path d="M3.5 10.5 12 4l8.5 6.5"/><path d="M5.5 9v10.5h13V9"/><path d="M10 19.5v-5h4v5"/>',
   menu: '<path d="M7 3v8"/><path d="M4.5 3v5a2.5 2.5 0 0 0 5 0V3"/><path d="M7 11v10"/><path d="M17 21V3c-2.2 1.3-3.5 3.8-3.5 7v3H17"/>',
@@ -1568,8 +1576,8 @@ function privacyNotice() {
 // согласие оформляется отдельно от других документов. Отметка пишется на
 // сервер в РФ (доказательство), её редакция — в профиль и в localStorage.
 // Текст — как в приложении (lib/client/services/guest_consent.dart).
-const CONSENT_EDITION = '2026-10-10';
-const CONSENT_EDITION_LABEL = 'Редакция от 10 октября 2026 г.';
+const CONSENT_EDITION = '2026-12-26';
+const CONSENT_EDITION_LABEL = 'Редакция от 26 декабря 2026 г.';
 
 // Реквизиты ZalPOS — оператора (platformConfig/legal, открыты для чтения).
 let platformLegal = null;
@@ -1680,11 +1688,11 @@ function consentTexts() {
     title: 'Согласие на обработку персональных данных',
     body: [
       `Отмечая этот пункт, я свободно, своей волей и в своём интересе даю согласие оператору — ${op} — на обработку моих персональных данных на условиях ниже.`,
-      'Какие данные: имя; номер телефона; день и месяц рождения, если я их укажу; адрес доставки, если я оформлю доставку; сведения о бронированиях, заказах, посещениях, бонусах и отзывах; идентификатор устройства.',
-      'Зачем: бронирование столов и лист ожидания; приём, оплата и доставка заказов; программа лояльности (бонусы, уровни, скидки) в заведениях, работающих на ZalPOS; связь со мной по брони и заказу; уведомления в приложении.',
+      'Какие данные: имя; номер телефона; адрес электронной почты, если я его укажу; день и месяц рождения, если я их укажу; адрес доставки, если я оформлю доставку; сведения о бронированиях, заказах, посещениях, бонусах и отзывах; идентификатор устройства.',
+      'Зачем: бронирование столов и лист ожидания; приём, оплата и доставка заказов; программа лояльности (бонусы, уровни, скидки) в заведениях, работающих на ZalPOS; связь со мной по брони и заказу; отправка чеков на почту; уведомления в приложении.',
       'Что с ними делают: сбор, запись, систематизация, накопление, хранение, уточнение, извлечение, использование, передача (предоставление, доступ), блокирование, удаление и уничтожение — с использованием средств автоматизации.',
       `По поручению оператора мои данные обрабатывают работники ${consentVenue()}, в котором я бронирую или делаю заказ, — только в программе ZalPOS и только чтобы меня обслужить.`,
-      'Имя, телефон и адрес хранятся на сервере в России и за её пределы не передаются.',
+      'Имя, телефон, почта и адрес хранятся на сервере в России и за её пределы не передаются.',
       'Согласие действует до его отзыва, но не дольше 3 лет с последнего посещения. Отозвать согласие и удалить данные можно кнопкой «Удалить мои данные» в профиле, письмом оператору или через заведение; накопленные бонусы при этом аннулируются.',
     ],
   };
@@ -2619,6 +2627,8 @@ function drawTable(s) {
         ${bonus >= 1 ? `<div class="small" style="color:var(--gold);margin-top:10px">
           Доступно бонусов: ${money(bonus)} — скажите ${staffWord('dat')}, чтобы списать при оплате</div>` : ''}
       ` : `<p class="muted small" style="margin:0">Пока пусто — нажмите «Сделать заказ»</p>`}
+      <button type="button" class="bill-mail" id="billMail">${ic('receipt')}<span class="grow"><b>Чек на почту</b>
+        <span class="small muted"${(state.profile || {}).email ? ' data-notr' : ''}>${esc((state.profile || {}).email || 'Укажите адрес, и чек придёт после оплаты')}</span></span></button>
     </div>
 
     ${tipsOn ? `<h2>Чаевые</h2><div class="card"><div id="tipsPanel"></div></div>` : ''}
@@ -2664,6 +2674,7 @@ function drawTable(s) {
   // Заказ со стола — меню с корзиной; после отправки гость вернётся к
   // столу и увидит статус заказа.
   $('orderFromTable').onclick = () => { state.orderFromTable = true; location.hash = '#/menu'; };
+  if ($('billMail')) $('billMail').onclick = askEmail;
   screenEl().querySelectorAll('[data-call]').forEach((el) => {
     el.onclick = () => callStaff(el.dataset.call, s, el);
   });
@@ -4561,6 +4572,10 @@ function screenProfile() {
         ${p.phone
           ? ic('lock', 'inline') + 'Сменить номер можно только через администратора'
           : 'Укажите номер в любом формате: +7, 8 или просто 9…'}</p>
+      <label class="field"><span>Почта для чеков</span>
+        <input id="pEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" maxlength="120"
+          value="${esc(p.email || '')}" placeholder="anna@mail.ru"></label>
+      <p class="small muted" style="margin:-4px 0 12px">После оплаты счёта чек придёт на эту почту. Не нужен — оставьте поле пустым.</p>
       <div>
         ${consentHtml()}
         <button class="btn-primary" id="pSave">Сохранить</button>
@@ -4636,7 +4651,7 @@ function screenProfile() {
   bindAdsConsent();
   if ($('bdSave')) $('bdSave').onclick = saveBirthday;
   state.profileDirty = false;
-  ['pName', 'pPhone', 'bdDay', 'bdMonth'].forEach((id) => {
+  ['pName', 'pPhone', 'pEmail', 'bdDay', 'bdMonth'].forEach((id) => {
     const el = $(id);
     if (el) el.addEventListener('input', () => { state.profileDirty = true; });
   });
@@ -4805,6 +4820,8 @@ async function saveProfile() {
   const locked = !!((state.profile || {}).phone);
   const raw = $('pPhone').value.trim();
   const phone = raw ? normalizePhone(raw) : '';
+  const email = $('pEmail').value.trim();
+  if (email && !emailOk(email)) { toast('Проверьте адрес почты'); return; }
 
   btn.disabled = true;
   btn.textContent = 'Сохраняем…';
@@ -4837,6 +4854,7 @@ async function saveProfile() {
     // Имя и телефон — сначала в базу в РФ, сервер сам копирует их в профиль
     // Firestore. Напрямую в облако эти поля не пишем.
     await piiPost({ tenantId: state.tenantId, uid: state.uid, ...patch });
+    if (email !== ((state.profile || {}).email || '')) await saveEmail(email);
     rememberOwnPd(patch);
     // Введённое сохранено — профиль можно перерисовать (номер станет
     // «только для чтения»). Обновление профиля могло прийти, пока шло
@@ -4865,6 +4883,55 @@ async function saveProfile() {
     const b = $('pSave');
     if (b) { b.disabled = false; b.textContent = 'Сохранить'; }
   }
+}
+
+const emailOk = (v) => v.length <= 120 && /^[^\s@<>",;:\\]+@[^\s@<>",;:\\]+\.[a-zа-яё0-9-]{2,}$/i.test(v);
+
+/// Почта для чеков — в справочник в РФ; пустая строка убирает её.
+async function saveEmail(email) {
+  await piiPost({ tenantId: state.tenantId, kind: 'pii_put', k: 'guest', id: state.uid, fields: { email } });
+  rememberOwnPd({ email: email.toLowerCase() });
+}
+
+/// «Чек на почту» из счёта: адрес вписывают прямо за столом.
+async function askEmail() {
+  if (!(await askConsent())) return;
+  const now = (state.profile || {}).email || '';
+  const el = document.createElement('div');
+  el.className = 'sheet-backdrop';
+  el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Чек на почту">
+    <div class="sheet-grip"></div>
+    <h2 style="margin:0 0 10px">Чек на почту</h2>
+    <p class="muted" style="margin:0 0 14px;line-height:1.5">После оплаты счёта чек придёт на эту почту.</p>
+    <label class="field"><span>Почта для чеков</span>
+      <input type="email" inputmode="email" autocomplete="email" autocapitalize="off" maxlength="120" value="${esc(now)}" placeholder="anna@mail.ru"></label>
+    <button class="btn-primary" data-ok>Сохранить</button>
+    ${now ? '<button class="btn-ghost" data-drop style="margin-top:10px">Не присылать чеки</button>' : ''}
+    <button class="btn-ghost" data-cancel style="margin-top:10px">Отмена</button>
+  </div>`;
+  document.body.appendChild(el);
+  const input = el.querySelector('input');
+  if (!now) input.focus();
+  const save = async (email, btn) => {
+    btn.disabled = true;
+    try {
+      await saveEmail(email);
+      el.remove();
+      toast(email ? 'Чек придёт на почту' : 'Чеки больше не присылаем');
+      if (location.hash.startsWith('#/table')) route();
+    } catch (e) {
+      btn.disabled = false;
+      toast((e && e.text) || 'Не удалось сохранить: проверьте интернет и попробуйте снова');
+    }
+  };
+  el.addEventListener('click', (e) => {
+    if (e.target === el || e.target.closest('[data-cancel]')) el.remove();
+    else if (e.target.closest('[data-drop]')) save('', e.target);
+    else if (e.target.closest('[data-ok]')) {
+      const v = input.value.trim();
+      if (emailOk(v)) save(v, e.target); else toast('Проверьте адрес почты');
+    }
+  });
 }
 
 /// Ссылка входа в этот профиль (тот же ключ, что у иконки «Домой»): по ней
@@ -5908,62 +5975,25 @@ function hallWallGeom(w) {
   return { left: l, top: t, w: Math.max(...xs) + HALL_WALL / 2 - l, h: Math.max(...ys) + HALL_WALL / 2 - t };
 }
 
-/// Углы тела стены для рисования встык (как hallWallBodyPoints на кассе):
-/// свободный конец продлён на половину толщины тела, конец, упёршийся в
-/// другую стену, — нет, иначе на её контуре осталась бы засечка.
-function hallWallBodyPts(w, all, extend) {
-  const pts = w.pts, n = pts.length;
-  if (w.closed || n < 2) return pts;
-  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5;
-  const segDist = (p, a, b) => {
-    const abx = b[0] - a[0], aby = b[1] - a[1], len2 = abx * abx + aby * aby;
-    const t = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2)) : 0;
-    return Math.hypot(p[0] - a[0] - abx * t, p[1] - a[1] - aby * t);
-  };
-  const distTo = (o, p) => {
-    let best = Infinity;
-    for (let i = 0; i + 1 < o.pts.length; i++) best = Math.min(best, segDist(p, o.pts[i], o.pts[i + 1]));
-    if (o.closed) best = Math.min(best, segDist(p, o.pts[o.pts.length - 1], o.pts[0]));
-    return best;
-  };
-  const abuts = (end) => all.some((o) => o !== w && o.pts.length >= 2 && distTo(o, end) <= 0.5 &&
-    !(!o.closed && (near(o.pts[0], end) || near(o.pts[o.pts.length - 1], end))));
-  const ext = (end, nb) => {
-    const dx = end[0] - nb[0], dy = end[1] - nb[1], len = Math.hypot(dx, dy);
-    return !len || abuts(end) ? end : [end[0] + dx / len * extend, end[1] + dy / len * extend];
-  };
-  return [ext(pts[0], pts[1]), ...pts.slice(1, n - 1), ext(pts[n - 1], pts[n - 2])];
-}
-
-/// Стены «как на чертеже» (SVG под столами): тень, светлый контур и тело
-/// стены между двумя линиями; внутри замкнутого (или почти, с проёмом
-/// входа) контура — лёгкая подсветка пола. Как HallWallsPainter на кассе.
-function hallWallsSvg(walls, area, labels = []) {
-  if (!walls.length && !labels.length) return '';
+/// Пол и стены, как рисует касса (hall_floor.dart, HallWallsPainter):
+/// камень внутри стен, стены с латунной нитью. Стен нет — пол вокруг столов.
+function hallWallsSvg(walls, area, labels, spots) {
   const r = (v) => Math.round(v * 10) / 10;
   const d = (pts, closed) => 'M' + pts.map(([x, y]) => `${r(x)} ${r(y)}`).join(' L') + (closed ? ' Z' : '');
-  const rooms = walls.filter((w) => w.pts.length >= 3 && (w.closed ||
-    Math.hypot(w.pts[0][0] - w.pts[w.pts.length - 1][0], w.pts[0][1] - w.pts[w.pts.length - 1][1]) <= HALL.tile * 3));
-  // Области фильтра и градиента — в координатах площадки: у прямой
-  // горизонтальной стены «рамка» нулевой высоты, и в долях она пропала бы.
-  const fx = area.l - 60, fy = area.t - 60, fw = area.w + 120, fh = area.h + 120;
-  return `<svg class="hall-walls" viewBox="${r(area.l)} ${r(area.t)} ${r(area.w)} ${r(area.h)}"
-      preserveAspectRatio="none" aria-hidden="true">
-    <defs>
-      <filter id="hwShadow" filterUnits="userSpaceOnUse" x="${fx}" y="${fy}" width="${fw}" height="${fh}">
-        <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#000" flood-opacity=".45"/>
-      </filter>
-      <linearGradient id="hwBody" gradientUnits="userSpaceOnUse"
-          x1="${r(area.l)}" y1="${r(area.t)}" x2="${r(area.l + area.w)}" y2="${r(area.t + area.h)}">
-        <stop offset="0" class="hw-s1"/><stop offset="1" class="hw-s2"/>
-      </linearGradient>
-    </defs>
-    ${rooms.map((w) => `<path class="hw-room" d="${d(w.pts, true)}"/>`).join('')}
-    <g filter="url(#hwShadow)">${walls.map((w) => `<path class="hw-edge" d="${d(w.pts, w.closed)}"/>`).join('')}</g>
-    ${walls.map((w) => `<path class="hw-body" stroke="url(#hwBody)"
-        d="${d(hallWallBodyPts(w, walls, (HALL_WALL - 4.5) / 2), w.closed)}"/>`).join('')}
-    ${labels.map((l) => `<text class="hw-label" x="${r(l.x)}" y="${r(l.y)}" text-anchor="middle"
-        dominant-baseline="central">${esc(l.text.toUpperCase())}</text>`).join('')}
+  const rooms = hallRoomContours(walls, spots);
+  const patches = rooms.length ? hallPatches(rooms, spots) : [];
+  const l = area.l - 14, t = area.t - 14, w = area.w + 28, h = area.h + 28;
+  // Скруглённая площадка — по часовой стрелке, как и контуры: слитые места не «вырезаются».
+  const pad = (x, y, dx, dy, q) => `M${r(x + q)} ${r(y)}h${r(dx - q * 2)}a${q} ${q} 0 0 1 ${q} ${q}v${r(dy - q * 2)}a${q} ${q} 0 0 1 ${-q} ${q}h${r(q * 2 - dx)}a${q} ${q} 0 0 1 ${-q} ${-q}v${r(q * 2 - dy)}a${q} ${q} 0 0 1 ${q} ${-q}z`;
+  const floor = rooms.length ? rooms.map((p) => d(p, true)).join('') + patches.map((p) => pad(p.l, p.t, p.r - p.l, p.b - p.t, 30)).join('') : pad(l, t, w, h, 34);
+  const xy = rooms.flat().concat(patches.flatMap((p) => [[p.l, p.t], [p.r, p.b]])), xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
+  const box = rooms.length ? { l: Math.min(...xs), t: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : { l, t, w, h };
+  const line = (cls) => `<path class="${cls}" d="${walls.map((x) => d(x.pts, x.closed)).join('')}"/>`;
+  return `<svg class="hall-walls" viewBox="${r(area.l)} ${r(area.t)} ${r(area.w)} ${r(area.h)}" aria-hidden="true">
+    ${hallDefsSvg(box)}${hallFloorSvg(floor)}
+    ${walls.length ? `<g class="hw">${line('hw-edge')}${line('hw-body')}${line('hw-brass')}</g>` : ''}
+    ${labels.map((x) => `<text class="hw-label" x="${r(x.x)}" y="${r(x.y)}" text-anchor="middle"
+        dominant-baseline="central">${esc(x.text)}</text>`).join('')}
   </svg>`;
 }
 
@@ -5999,14 +6029,13 @@ function screenHall(pickMode) {
   screenEl().innerHTML = `
     <h1>${pickMode ? 'Выберите стол' : 'Карта зала'}</h1>
     <p class="muted small">${pickMode
-      ? 'Серым отмечены столы, которых не хватит на вашу компанию, красным — занятые на выбранное время.'
+      ? 'Бледные столы на это время заняты или малы для вашей компании.'
       : 'Занятость столов обновляется в реальном времени.'}</p>
     <div class="chips" id="hallZones"></div>
-    <div class="hall-scroll"><div class="hall" id="hall"><div class="spinner"></div></div></div>
-    <div class="legend">
-      <span><i style="background:var(--t-free)"></i> свободен</span>
-      <span><i style="background:var(--t-risky)"></i> впритык</span>
-      <span><i style="background:var(--t-busy)"></i> занят</span>
+    <div class="hall" id="hall"><div class="spinner"></div></div>
+    <div class="legend">${pickMode
+      ? '<span><i class="lg-free"></i> свободен</span><span><i class="lg-risky"></i> впритык</span><span><i class="lg-off"></i> занят</span>'
+      : '<span><i class="lg-free"></i> свободен</span><span><i class="lg-busy"></i> занят</span>'}
     </div>
     <div style="height:16px"></div>
     <a class="btn btn-ghost" href="${pickMode ? '#/booking' : '#/table'}">${pickMode ? 'Отмена' : 'Назад'}</a>`;
@@ -6022,6 +6051,12 @@ function screenHall(pickMode) {
   // Стены и подписи всех зон (hallWalls, hallLabels).
   let walls = [];
   let labels = [];
+  // Окно схемы: двигать, приближать, закрепить (hall-view.js).
+  let view = null;
+  const note = (box, text) => {
+    if (view) { view.stop(); view = null; }
+    box.innerHTML = `<p class="muted small" style="padding:20px">${text}</p>`;
+  };
 
   const draw = (allTables) => {
     const box = $('hall');
@@ -6048,7 +6083,7 @@ function screenHall(pickMode) {
       ? allTables.filter((t) => String(t.zone || '').trim() === hallZone)
       : allTables;
     if (!tables.length) {
-      box.innerHTML = `<p class="muted small" style="padding:20px">Карта зала пока не настроена.</p>`;
+      note(box, 'Карта зала пока не настроена.');
       return;
     }
     // Показываем часть площадки со столами, как касса (hallContentRect):
@@ -6057,12 +6092,17 @@ function screenHall(pickMode) {
     const zoneWalls = walls.filter((w) => w.zone === (zones.length ? hallZone : ''));
     const zoneLabels = labels.filter((l) => l.zone === (zones.length ? hallZone : ''));
     const area = hallContentRect([...geoms.values(), ...zoneWalls.map(hallWallGeom), ...zoneLabels.map(hallLabelGeom)]);
-    const pct = (v, total) => `${(v / total * 100).toFixed(3)}%`;
-    box.style.aspectRatio = `${area.w} / ${area.h}`;
-    // Плитка не мельче прежних ~62 px: узкий экран листает схему вбок.
-    box.style.minWidth = `${Math.round(area.w * 0.6)}px`;
-    box.style.backgroundSize = `${pct(40, area.w)} ${pct(40, area.h)}`;
-    box.innerHTML = hallWallsSvg(zoneWalls, area, zoneLabels) + tables.map((t) => {
+    if (!view) {
+      view = mountHallView(box, {
+        icons: { plus: ic('zoomIn'), minus: ic('zoomOut'), fit: ic('fit'), lock: ic('lockShut'), unlock: ic('lockOpen') },
+        label: tr,
+        onLock: (on) => toast(on ? 'Схема закреплена: не двигается, столы нажимаются как обычно' : 'Схема откреплена: её снова можно двигать и приближать'),
+      });
+      const opened = view;
+      sub(() => opened.stop());
+    }
+    const px = (v) => `${Math.round(v * 10) / 10}px`;
+    view.field.innerHTML = hallWallsSvg(zoneWalls, area, zoneLabels, [...geoms.values()]) + tables.map((t) => {
       // Карта зала показывает, кто сидит сейчас. Выбор стола для брони —
       // про будущее: важно, дотянется ли текущий сеанс до брони (busyUntil)
       // и нет ли на это время чужой брони.
@@ -6080,11 +6120,12 @@ function screenHall(pickMode) {
       const canPick = pickMode && (cls === 'free' || cls === 'risky');
       const g = geoms.get(t.id);
       const { rot, kind } = g;
-      const shape = kind === 'circle' || kind === 'oval' ? 'round'
-          : kind === 'corner' ? `corner corner-r${rot}`
-          : kind === 'bar' ? `bar bar-r${rot}` : '';
-      const label = `<span class="tn">${esc(t.name || '')}</span>
-          <small>${Number(t.seats) || 0} ${plural(Number(t.seats) || 0, 'место', 'места', 'мест')}${tooSmall ? ' · мало' : ''}</small>`;
+      const top = hallLabelRect(kind, rot, hallTopRect(kind, rot, g.w, g.h));
+      const seats = Number(t.seats) || 0;
+      const chosen = pickedTable && pickedTable.id === t.id;
+      const says = pickMode && cls === 'small' ? 'мало мест' : cls === 'busy' ? 'занят' : cls === 'risky' ? 'впритык'
+        : `${seats} ${plural(seats, 'место', 'места', 'мест')}`;
+      const short = hallShortName(t.name);
       // Нажатие по недоступному столу объясняет, почему он недоступен:
       // молчащая плитка выглядит как сломанная кнопка.
       const why = tooSmall
@@ -6093,19 +6134,23 @@ function screenHall(pickMode) {
           ? 'Этот стол уже забронирован на выбранное время'
           : 'Стол занят до этого времени — выберите другое время или стол';
       return `
-        <div class="table-dot ${cls} ${shape} ${canPick ? 'pick' : ''}
-             ${pickedTable && pickedTable.id === t.id ? 'chosen' : ''}"
+        <div class="ht ${cls}${pickMode ? ' picking' : ''}${canPick ? ' pick' : ''}${chosen ? ' chosen' : ''}${kind === 'corner' ? ` ht-corner r${rot}` : ''}"
              ${canPick
-               ? `data-pick="${esc(t.id)}" data-name="${esc(t.name || '')}"
+               ? `role="button" tabindex="0" data-pick="${esc(t.id)}" data-name="${esc(t.name || '')}"
                   ${cls === 'risky' ? 'data-risky="1"' : ''}`
                : (pickMode ? `data-why="${esc(why)}"` : '')}
-             style="width:${pct(g.w, area.w)}; height:${pct(g.h, area.h)};
-                    left:${pct(g.left - area.l, area.w)}; top:${pct(g.top - area.t, area.h)}">
-          ${kind === 'corner' ? `<span class="cl">${label}</span>` : label}
+             aria-label="${esc(t.name || '')}, ${esc(says)}"
+             style="left:${px(g.left - area.l)};top:${px(g.top - area.t)};width:${g.w}px;height:${g.h}px">
+          ${hallTableSvg(g, seats)}
+          <span class="ht-label${kind === 'bar' && rot % 2 === 0 ? ' flat' : kind === 'bar' ? ' slim' : ''}" style="left:${top.x}px;top:${top.y}px;width:${top.w}px;height:${top.h}px">
+            <b class="${short.length > 4 ? 'long' : ''}">${esc(short)}</b><small>${esc(says)}</small></span>
         </div>`;
     }).join('');
 
+    view.setArea(area, `${state.tenantId}/${zones.length ? hallZone : ''}`);
+
     box.querySelectorAll('[data-pick]').forEach((el) => {
+      el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.onclick(); } };
       el.onclick = () => {
         pickedTable = { id: el.dataset.pick, name: el.dataset.name };
         toast(el.dataset.risky
@@ -6127,7 +6172,7 @@ function screenHall(pickMode) {
     draw(tables);
   }, () => {
     const box = $('hall');
-    if (box) box.innerHTML = `<p class="muted small" style="padding:20px">Не удалось загрузить карту зала.</p>`;
+    if (box) note(box, 'Не удалось загрузить карту зала.');
   }));
 
   // Стены зала — как нарисовал администратор. Нет доступа (старые правила)

@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart' hide Text;
-import '../../services/venue_service.dart';
 import '../../models/table_model.dart';
+import '../../services/app_scope.dart';
 import '../../services/firestore_service.dart';
 import '../theme/kolibri_theme.dart';
 import '../../utils/hall_layout.dart';
-import '../../utils/table_label.dart';
 import '../../widgets/hall_drawing_builder.dart';
 import '../../widgets/hall_plan_view.dart';
-import '../../widgets/table_shape.dart';
+import '../../widgets/hall_table_art.dart';
+import '../../widgets/table_tile.dart';
 import '../i18n/tr_text.dart';
 
 /// Карта зала для гостя: схема столов с кассы в реальном времени, только
@@ -87,15 +87,13 @@ class _KolibriHallMapScreenState extends State<KolibriHallMapScreen> {
                     ],
                   ),
                 ),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                color: KolibriColors.surface,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
                 child: Row(
                   children: [
-                    _legend(KolibriColors.primary, 'Свободно: $free'),
+                    _legend(busy: false, 'Свободно: $free'),
                     const SizedBox(width: 20),
-                    _legend(KolibriColors.accent, 'Занято: ${tables.length - free}'),
+                    _legend(busy: true, 'Занято: ${tables.length - free}'),
                   ],
                 ),
               ),
@@ -106,17 +104,29 @@ class _KolibriHallMapScreenState extends State<KolibriHallMapScreen> {
                 // По столам, а не по всей площадке: площадка теперь
                 // больше, и целиком столы на ней были бы мелкими. Стены и
                 // подписи — как нарисовал администратор.
-                child: HallDrawingBuilder(
-                  zone: zone ?? '',
-                  builder: (context, walls, labels) => HallPlanView(
-                    tables: tables,
-                    walls: walls,
-                    labels: labels,
-                    wallColor: Color.lerp(KolibriColors.textMuted, KolibriColors.textPrimary, 0.5)!,
-                    fitToTables: true,
-                    floorColor: KolibriColors.surface,
-                    lineColor: KolibriColors.border,
-                    tileBuilder: (t) => _tableTile(context, t),
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  decoration: BoxDecoration(
+                    color: HallArt.now.ground,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: KolibriColors.border),
+                  ),
+                  child: HallDrawingBuilder(
+                    zone: zone ?? '',
+                    builder: (context, walls, labels) => HallPlanView(
+                      tables: tables,
+                      walls: walls,
+                      labels: labels,
+                      fitToTables: true,
+                      frameKey: 'zone:$zone',
+                      lockId: '${AppScope.tenantId}/${zone ?? ''}',
+                      tileBuilder: (t) => TableTile(
+                        table: t,
+                        guestView: true,
+                        onTap: () => _onTap(context, t, t.activeSessionIds.isNotEmpty),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -127,54 +137,21 @@ class _KolibriHallMapScreenState extends State<KolibriHallMapScreen> {
     );
   }
 
-  Widget _legend(Color color, String text) => Row(
+  Widget _legend(String text, {required bool busy}) => Row(
         children: [
           Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+            width: 20,
+            height: 15,
+            decoration: BoxDecoration(
+              color: busy ? HallArt.now.wood : HallArt.now.idle,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: busy ? HallArt.now.ring : KolibriColors.border, width: busy ? 2 : 1),
+            ),
           ),
           const SizedBox(width: 8),
           Text(text, style: TextStyle(color: KolibriColors.textMuted, fontSize: 13)),
         ],
       );
-
-  Widget _tableTile(BuildContext context, TableModel table) {
-    final busy = table.activeSessionIds.isNotEmpty;
-    final color = busy ? KolibriColors.accent : KolibriColors.primary;
-    // Форма и поворот — как в редакторе зала на кассе (см. TableShapeBox):
-    // длинные и треугольные столы гость видит так же, как их собрали.
-    return GestureDetector(
-      onTap: () => _onTap(context, table, busy),
-      child: TableShapeBox(
-        table: table,
-        size: hallTileSize(table),
-        fill: color.withValues(alpha: 0.15),
-        borderColor: color,
-        borderWidth: 2,
-        cornerRadius: 16,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-                busy
-                    ? (VenueService.instance.terms.isHookah ? Icons.local_fire_department : Icons.people)
-                    : Icons.table_restaurant,
-                color: color, size: 22),
-            const SizedBox(height: 6),
-            Text(
-              table.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-            ),
-            Text(seatsLabel(table.seats),
-                style: TextStyle(color: KolibriColors.textMuted, fontSize: 11)),
-          ],
-        ),
-      ),
-    );
-  }
 
   /// Только просмотр: открыть счёт можно лишь по QR на самом столе.
   void _onTap(BuildContext context, TableModel table, bool busy) {

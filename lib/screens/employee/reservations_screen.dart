@@ -801,7 +801,6 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
               ),
               Expanded(
                 child: TablePickerMap(
-                  kassa: kSaasMode,
                   tables: allTables,
                   freeTableIds: freeIds,
                   busyIntervals: busyIntervals,

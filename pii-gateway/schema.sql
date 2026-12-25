@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS guest_profiles (
   PRIMARY KEY (tenant_id, uid)
 );
 
+-- Почта гостя: сюда уходит электронный чек, если гость её вписал.
+ALTER TABLE guest_profiles ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+
 -- Пока ищем гостя по телефону в Firestore (phoneIndex), индекс на будущее.
 CREATE INDEX IF NOT EXISTS guest_profiles_phone_idx
   ON guest_profiles (tenant_id, phone) WHERE phone <> '';

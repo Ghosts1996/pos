@@ -116,7 +116,7 @@ int fiscalTaxCode(FiscalTaxSystem s) {
 
 /// Фискальные признаки из строки QR-кода чека
 /// («t=20261211T1430&s=100.00&fn=…&i=<ФД>&fp=<ФП>&n=1»).
-({String? fd, String? fp, String? fn}) parseReceiptQr(String qr) {
+({String? fd, String? fp, String? fn, String? t}) parseReceiptQr(String qr) {
   final q = qr.contains('?') ? qr.substring(qr.indexOf('?') + 1) : qr;
   final m = <String, String>{};
   for (final part in q.split('&')) {
@@ -124,7 +124,7 @@ int fiscalTaxCode(FiscalTaxSystem s) {
     if (eq > 0) m[part.substring(0, eq).trim()] = part.substring(eq + 1).trim();
   }
   String? v(String k) => (m[k] ?? '').isEmpty ? null : m[k];
-  return (fd: v('i'), fp: v('fp'), fn: v('fn'));
+  return (fd: v('i'), fp: v('fp'), fn: v('fn'), t: fiscalTimeOf(m['t']));
 }
 
 // =================================================================== kkmserver
@@ -263,6 +263,7 @@ class KkmServerKassaService implements KassaService, LocalKkt {
       fiscalDocumentNumber: qr.fd ?? (checkNo is num && checkNo >= 0 ? '$checkNo' : id),
       fiscalSign: qr.fp,
       fnNumber: qr.fn,
+      fiscalTime: qr.t,
       receiptUrl: url.startsWith('http') ? url : null,
     );
   }
@@ -475,6 +476,7 @@ class CloudKassirKassaService implements KassaService, KassaStatusCheck {
           fiscalDocumentNumber: ad['DocumentNumber']?.toString() ?? id,
           fiscalSign: ad['FiscalSign']?.toString(),
           fnNumber: ad['FiscalNumber']?.toString(),
+          fiscalTime: fiscalTimeOf(ad['DateTime']),
           receiptUrl: ofd.startsWith('http') ? ofd : (localUrl.startsWith('http') ? localUrl : null),
         );
       }

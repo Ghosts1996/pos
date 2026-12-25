@@ -17,6 +17,9 @@ class ClientProfile {
   final String _phone;
   String get phone => Pd.guestPhone(uid, _phone);
 
+  /// Почта для чеков, если гость её вписал.
+  String get email => Pd.guestEmail(uid);
+
   /// Бонусный баланс в рублях (1 бонус = 1 ₽ при списании).
   final double bonusBalance;
 

@@ -68,6 +68,15 @@ function field(v, max) {
   return String(v).trim().slice(0, max);
 }
 
+/** Почта для чеков: null — не меняли, '' — убрать; с ошибкой — отказ. */
+function emailOf(v) {
+  if (v === undefined || v === null) return null;
+  const e = String(v).trim().toLowerCase();
+  if (e === "") return "";
+  if (e.length > 120 || !/^[^\s@<>",;:\\]+@[^\s@<>",;:\\]+\.[a-zа-яё0-9-]{2,}$/u.test(e)) throw new VaultError(400, "Проверьте адрес почты");
+  return e;
+}
+
 function phoneDigits(v) {
   const d = String(v == null ? "" : v).replace(/\D/g, "");
   if (d.length === 11 && d[0] === "8") return `7${d.slice(1)}`;
@@ -87,10 +96,10 @@ function phoneOk(v) {
  * они смотрят на эту отметку. Ставит только сервер: гостю её писать нельзя.
  * Профиль не создаём — только отмечаем существующий.
  */
-async function markPhoneOnFile(db, path, onFile) {
+async function markPhoneOnFile(db, path, onFile, field = "phoneOnFile") {
   const ref = db.doc(path);
   if (!(await ref.get()).exists) return;
-  await ref.set({ phoneOnFile: !!onFile }, { merge: true });
+  await ref.set({ [field]: !!onFile }, { merge: true });
 }
 
 /** Допустимые доп. поля контакта. null — удалить ключ. */
@@ -198,11 +207,11 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
   // ------------------------------------------------------------ чтение
 
   const STAFF_COLS = "employee_id AS id, name, phone, (extract(epoch from updated_at) * 1000000)::bigint AS u";
-  const GUEST_COLS = "uid AS id, name, phone, (extract(epoch from updated_at) * 1000000)::bigint AS u";
+  const GUEST_COLS = "uid AS id, name, phone, email, (extract(epoch from updated_at) * 1000000)::bigint AS u";
   const CONTACT_COLS = "kind, record_id AS id, name, phone, address, extra, created_by, (extract(epoch from updated_at) * 1000000)::bigint AS u";
 
   const staffRow = (r) => ({ id: r.id, name: r.name, phone: r.phone, u: micros(r) });
-  const guestRow = (r) => ({ id: r.id, name: r.name, phone: r.phone, u: micros(r) });
+  const guestRow = (r) => ({ id: r.id, name: r.name, phone: r.phone, ...(r.email ? { email: r.email } : {}), u: micros(r) });
   const contactRow = (r) => ({ k: r.kind, id: r.id, name: r.name, phone: r.phone, address: r.address, extra: r.extra || {}, u: micros(r) });
 
   function cursorOf(c) {
@@ -363,10 +372,10 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
   // ------------------------------------------------------------ запись
 
   /** Отметка «номер в РФ» в профиле Firestore; осечка записи не отменяет. */
-  async function markGuestPhone(a, uid, onFile) {
+  async function markGuestPhone(a, uid, onFile, field) {
     const path = a.chainId ? `chains/${a.chainId}/clients/${uid}` : `tenants/${a.tenantId}/clients/${uid}`;
     try {
-      await markPhoneOnFile(firestore(), path, onFile);
+      await markPhoneOnFile(firestore(), path, onFile, field);
     } catch (e) {
       console.error(`phoneOnFile: ${(e && e.message) || e}`);
     }
@@ -394,6 +403,7 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
       return;
     }
     if (k === "guest") {
+      const email = emailOf(f.email);
       if (!a.staff && id !== a.uid) throw new VaultError(403, "нельзя писать чужой профиль");
       let guestPhone = phone;
       if (!a.staff && phone) {
@@ -408,12 +418,14 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
         }
       }
       await query(
-        `INSERT INTO guest_profiles (tenant_id, uid, name, phone, updated_at)
-         VALUES ($1, $2, COALESCE($3, ''), COALESCE($4, ''), now())
+        `INSERT INTO guest_profiles (tenant_id, uid, name, phone, email, updated_at)
+         VALUES ($1, $2, COALESCE($3, ''), COALESCE($4, ''), COALESCE($5, ''), now())
          ON CONFLICT (tenant_id, uid) DO UPDATE SET
-           name = COALESCE($3, guest_profiles.name), phone = COALESCE($4, guest_profiles.phone), updated_at = now()`,
-        [a.storeKey, id, name, guestPhone]
+           name = COALESCE($3, guest_profiles.name), phone = COALESCE($4, guest_profiles.phone),
+           email = COALESCE($5, guest_profiles.email), updated_at = now()`,
+        [a.storeKey, id, name, guestPhone, email]
       );
+      if (email !== null) await markGuestPhone(a, id, email !== "", "emailOnFile");
       if (guestPhone !== null) await markGuestPhone(a, id, phoneOk(guestPhone));
       return;
     }
@@ -453,7 +465,7 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
       await query(`UPDATE staff_profiles SET name = '', phone = '', updated_at = now() WHERE tenant_id = $1 AND employee_id = $2`, [a.tenantId, id]);
     } else if (k === "guest") {
       // У точки сети прежняя запись могла остаться под ключом самой точки.
-      await query(`UPDATE guest_profiles SET name = '', phone = '', updated_at = now() WHERE tenant_id = ANY($1) AND uid = $2`, [[a.storeKey, a.tenantId], id]);
+      await query(`UPDATE guest_profiles SET name = '', phone = '', email = '', updated_at = now() WHERE tenant_id = ANY($1) AND uid = $2`, [[a.storeKey, a.tenantId], id]);
       await markGuestPhone(a, id, false);
     } else if (CONTACT_KINDS.includes(k)) {
       await query(
@@ -586,24 +598,26 @@ function createVault({ query, firestore, verifyToken, internalToken = "", cacheM
     const erased = (Array.isArray(body.erased) ? body.erased : []).filter((x) => typeof x === "string" && ID_RE.test(x)).slice(0, 2000);
     if (erased.length) {
       await query(
-        `UPDATE guest_profiles SET name = '', phone = '', updated_at = now()
-         WHERE tenant_id = ANY($1) AND uid = ANY($2) AND (name <> '' OR phone <> '')`,
+        `UPDATE guest_profiles SET name = '', phone = '', email = '', updated_at = now()
+         WHERE tenant_id = ANY($1) AND uid = ANY($2) AND (name <> '' OR phone <> '' OR email <> '')`,
         [[from, to], erased]
       );
     }
     if (body.move === false) return { ok: true, moved: 0 };
     const r = await query(
-      `INSERT INTO guest_profiles (tenant_id, uid, name, phone, updated_at)
+      `INSERT INTO guest_profiles (tenant_id, uid, name, phone, email, updated_at)
        SELECT $2, s.uid,
               CASE WHEN t.uid IS NULL OR s.updated_at >= t.updated_at THEN COALESCE(NULLIF(s.name, ''), t.name, '')
                    ELSE COALESCE(NULLIF(t.name, ''), s.name) END,
               CASE WHEN t.uid IS NULL OR s.updated_at >= t.updated_at THEN COALESCE(NULLIF(s.phone, ''), t.phone, '')
                    ELSE COALESCE(NULLIF(t.phone, ''), s.phone) END,
+              CASE WHEN t.uid IS NULL OR s.updated_at >= t.updated_at THEN COALESCE(NULLIF(s.email, ''), t.email, '')
+                   ELSE COALESCE(NULLIF(t.email, ''), s.email) END,
               now()
          FROM guest_profiles s
          LEFT JOIN guest_profiles t ON t.tenant_id = $2 AND t.uid = s.uid
         WHERE s.tenant_id = $1
-       ON CONFLICT (tenant_id, uid) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, updated_at = now()
+       ON CONFLICT (tenant_id, uid) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, email = EXCLUDED.email, updated_at = now()
        RETURNING uid`,
       [from, to]
     );

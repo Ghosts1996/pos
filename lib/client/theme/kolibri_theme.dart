@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../models/tenant_models.dart';
 import '../../theme/boxed_input_border.dart';
+import '../../widgets/hall_table_art.dart';
 import '../i18n/tr_text.dart';
 
 /// Цвета «металла» карточки бонусов в приложении гостя: бронза, серебро,
@@ -228,9 +229,19 @@ class KolibriColors {
     tierDiamond = primaryReadable;
 
     const darkOnPrimary = Color(0xFF17110C);
-    onPrimary = _contrastRatio(primary, Colors.white) >= _contrastRatio(primary, darkOnPrimary)
-        ? Colors.white
-        : darkOnPrimary;
+    Color onColor(Color c) =>
+        _contrastRatio(c, Colors.white) >= _contrastRatio(c, darkOnPrimary) ? Colors.white : darkOnPrimary;
+    onPrimary = onColor(primary);
+    // Карта зала — та же мебель, что на кассе, в цветах заведения.
+    HallArt.brand = HallArt.tinted(
+      bg: bg,
+      textColor: text,
+      surface: surface,
+      brass: primaryReadable,
+      light: isLight,
+      onColor: onColor,
+      readable: (c, on) => _readable(c, on, text, 4.5),
+    );
   }
 
   static Color _mix(Color a, Color b, double t) => Color.lerp(a, b, t) ?? a;
@@ -390,6 +401,9 @@ class KolibriTheme {
       chipTheme: ChipThemeData(
         backgroundColor: Colors.transparent,
         selectedColor: KolibriColors.primary,
+        // Material сам подмешивал невыбранной пилюле розоватый тон.
+        color: WidgetStateProperty.resolveWith(
+            (st) => st.contains(WidgetState.selected) ? KolibriColors.primary : KolibriColors.surface),
         side: BorderSide(color: KolibriColors.border),
         labelStyle: TextStyle(fontFamily: KolibriFonts.sans, color: KolibriColors.textPrimary, fontSize: 14),
         secondaryLabelStyle: TextStyle(fontFamily: KolibriFonts.sans, color: KolibriColors.onPrimary, fontSize: 14),
