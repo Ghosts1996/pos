@@ -18,6 +18,7 @@ import 'package:hookah_pos/screens/admin/loyalty_settings_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 
+import 'support/close_screen.dart';
 import 'support/harness_lock.dart';
 
 class _TestAuth implements EngineAuth {
@@ -132,8 +133,7 @@ void main() {
       await toggle('loy-accrual');
       await until(() => !ClientProfile.accrualOff);
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(seconds: 70));
+      await closeScreen(tester);
     });
   }
 }

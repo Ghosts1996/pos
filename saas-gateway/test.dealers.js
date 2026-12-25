@@ -486,6 +486,11 @@ test("выплата вознаграждения: запрос дилера, н
   const month = new Date(h.now() + 3 * 3600e3).toISOString().slice(0, 7);
   const rep = await h.dealer({ action: "staffReport", month });
   assert.strictEqual(rep.rows.reduce((n, r) => n + r.renewals, 0), 3, "возврат вычитается и в отчёте");
+  // Единственную оплату заведения вернули — следующая снова первая.
+  await h.store.collection("tenants").doc("t2").set({ dealerId: "D1", dealerDirect: true }, { merge: true });
+  await h.dealers.onDirectPayment({ invId: 505, kind: "tenant", id: "t2", amount: 1000 });
+  await h.adminCall({ action: "commissionRefund", commissionId: "c_505" });
+  assert.strictEqual((await h.dealers.onDirectPayment({ invId: 506, kind: "tenant", id: "t2", amount: 1000 })).pct, 30);
   // Чужая выплата и чужой акт.
   await h.store.collection("partners").doc("D3").set({ uid: "u_d3", kind: "dealer", status: "active" });
   await assert.rejects(h.call(h.dealers.handleDoc, { uid: "u_d3", body: { doc: "commissionAct", payoutId: c.payouts[0].id } }), /не найдена/);
@@ -576,6 +581,10 @@ test("поступление: сумма и день из выписки, дво
   await Promise.all([go(), go(), h.dealer({ action: "cancelInvoice", id: inv.id }).catch(() => {})]);
   const d = await h.dealer({ action: "dashboard" });
   assert.deepStrictEqual([d.dealer.balance, d.invoices[0].status, d.invoices[0].amount], [9500.5, "paid", 9500.5]);
+  // Сервер упал между балансом и отметкой счёта: владелец нажмёт ещё раз — второй раз не зачислим.
+  await h.store.collection("dealerInvoices").doc(inv.id).set({ status: "issued" }, { merge: true });
+  await go();
+  assert.strictEqual((await h.dealer({ action: "dashboard" })).dealer.balance, 9500.5);
   assert.strictEqual((await h.adminCall({ action: "books", year: 2026 })).received, 9500.5);
   assert.strictEqual((await h.adminCall({ action: "books", year: 2027 })).received, 0);
 });
