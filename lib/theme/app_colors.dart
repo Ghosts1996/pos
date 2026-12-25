@@ -119,22 +119,22 @@ class AppPalette {
   /// латунь с тёмной надписью, выбранное — слоновая кость.
   static const dark = AppPalette(
     brightness: Brightness.dark,
-    background: Color(0xFF100B08),
-    surface: Color(0xFF221912),
-    surfaceElevated: Color(0xFF2B2118),
-    border: Color(0xFF3C3126),
+    background: Color(0xFF0B0705),
+    surface: Color(0xFF1C140E),
+    surfaceElevated: Color(0xFF251C14),
+    border: Color(0xFF382D22),
     primary: Color(0xFFDDB672),
     primaryPressed: Color(0xFFBE9450),
     onPrimary: Color(0xFF20160C),
     brass: Color(0xFFE2BD7C),
-    selection: Color(0xFF33271A),
+    selection: Color(0xFF2E2317),
     selectionStrong: Color(0xFF473622),
     textPrimary: Color(0xFFF6EEE1),
     textMuted: Color(0xFFBDAE9B),
     warning: Color(0xFFF2A24E),
     danger: Color(0xFFEC6A4C),
     success: Color(0xFF7CC096),
-    disabled: Color(0xFF2C231B),
+    disabled: Color(0xFF261D15),
     disabledText: Color(0xFF8B7D6D),
     // Занятый стол — латунью, свободный — спокойный шалфей: зал не
     // пестрит, внимание забирают «скоро конец» и вызов гостя.
@@ -148,13 +148,13 @@ class AppPalette {
     onChipSelected: Color(0xFF20170F),
     controlOn: Color(0xFFDDB672),
     onControl: Color(0xFF20160C),
-    snack: Color(0xFF33281E),
+    snack: Color(0xFF2E2319),
     onSnack: Color(0xFFF6EEE1),
-    divider: Color(0xFF32281F),
-    dialog: Color(0xFF271E16),
-    hallFloor: Color(0xFF1B140F),
-    glow: Color(0xFF251C15),
-    secondary: Color(0xFF342A20),
+    divider: Color(0xFF2A2018),
+    dialog: Color(0xFF211811),
+    hallFloor: Color(0xFF110B08),
+    glow: Color(0xFF20170F),
+    secondary: Color(0xFF2D2419),
   );
 
   /// «Слоновая кость и шоколад» — для дневного света и светлых залов.

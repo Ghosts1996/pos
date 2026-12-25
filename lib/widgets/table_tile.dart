@@ -102,6 +102,9 @@ class TableTile extends StatelessWidget {
   /// Гостей за столом — столько мест на схеме горит.
   final int guests;
 
+  /// Гость прислал заказ из приложения, его ещё не приняли.
+  final bool newOrder;
+
   /// Готовых блюд ждут официанта — на столе колпак с числом.
   final int toServe;
 
@@ -131,6 +134,7 @@ class TableTile extends StatelessWidget {
     this.editorMode = false,
     this.guestView = false,
     this.guests = 0,
+    this.newOrder = false,
     this.toServe = 0,
     this.precheck = false,
     this.selected = false,
@@ -149,13 +153,8 @@ class TableTile extends StatelessWidget {
         : tableStateOf(table, now: now, plannedEnd: plannedEnd, reservation: reservation);
     final busy = state.isBusy;
     final end = guestView ? null : plannedEnd ?? table.busyUntil;
-    final alarm = guestView
-        ? null
-        : state == TableState.overdue
-        ? art.call
-        : state == TableState.ending
-            ? art.ending
-            : null;
+    final signal = guestView ? HallSignal.free : hallSignal(state, call: hasCall, order: newOrder, toServe: toServe);
+    final alarm = signal == HallSignal.reserved ? null : art.tone(signal);
     double? left;
     String? time;
     if (busy && end != null) {
@@ -173,9 +172,9 @@ class TableTile extends StatelessWidget {
     final name = editorMode && !guestView ? table.name.trim() : hallShortName(table.name);
     final main = selected ? art.onPicked : (busy ? art.text : art.textIdle);
     final sub = selected
-        ? (hasCall ? art.call : alarm ?? art.onPickedSub)
+        ? (signal == HallSignal.ending ? art.ending : alarm ?? art.onPickedSub)
         : busy
-            ? (hasCall || state == TableState.overdue ? art.callOn : alarm != null ? art.endingOn : art.sub)
+            ? art.toneOn(signal)
             : state == TableState.reserved
                 ? art.reservedOn
                 : art.textIdle;
@@ -214,8 +213,10 @@ class TableTile extends StatelessWidget {
     final nextGuest = busy && reservation != null && !editorMode;
     final badge = hasCall
         ? _Badge(icon: Icons.notifications_active, color: art.call)
+        : newOrder
+            ? _Badge(icon: Icons.shopping_bag, color: art.tone(HallSignal.order)!)
         : toServe > 0
-            ? _Badge(icon: Icons.room_service, text: '$toServe', color: AppColors.success)
+            ? _Badge(icon: Icons.room_service, text: '$toServe', color: art.tone(HallSignal.ready)!)
             : precheck && busy
                 ? _Badge(icon: Icons.receipt_long, color: AppColors.surfaceElevated)
                 : null;
@@ -227,6 +228,7 @@ class TableTile extends StatelessWidget {
         table.name,
         editorMode ? seatsLabel(table.seats) : state.label,
         if (hasCall) 'гость зовёт',
+        if (newOrder) 'новый заказ от гостя',
         if (toServe > 0) 'готово к выдаче: $toServe',
       ].join(', '),
       child: GestureDetector(

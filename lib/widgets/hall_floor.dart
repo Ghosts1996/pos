@@ -48,7 +48,8 @@ Rect _bakedBox = Rect.zero;
 /// Пол зала. Рисуется один раз и дальше лежит готовой картинкой: размытые
 /// тени во весь зал на каждый кадр прокрутки — рывки на слабых моноблоках.
 /// [shadows] — тени стен, они ложатся на тот же пол; [key] — что нарисовано.
-void paintHallFloor(Canvas canvas, Path room, Color floor, {required Object key, void Function(Canvas)? shadows}) {
+/// [rim] — где у пола латунная кромка (край без стены).
+void paintHallFloor(Canvas canvas, Path room, Color floor, {required Object key, Path Function()? rim, void Function(Canvas)? shadows}) {
   final light = HallArt.isLight;
   final want = (key, floor, light, HallArt.now.glow, HallStone.instance.of(light: light));
   if (_bakedFor != want) {
@@ -59,7 +60,7 @@ void paintHallFloor(Canvas canvas, Path room, Color floor, {required Object key,
       final c = Canvas(rec)
         ..scale(k)
         ..translate(-box.left, -box.top);
-      _floor(c, room, floor);
+      _floor(c, room, floor, rim?.call());
       shadows?.call(c);
       final image = rec.endRecording().toImageSync(math.max(1, (box.width * k).ceil()), math.max(1, (box.height * k).ceil()));
       _baked?.dispose();
@@ -68,7 +69,7 @@ void paintHallFloor(Canvas canvas, Path room, Color floor, {required Object key,
       _bakedFor = want;
     } catch (_) {
       // Видеокарта не дала картинку — рисуем напрямую.
-      _floor(canvas, room, floor);
+      _floor(canvas, room, floor, rim?.call());
       shadows?.call(canvas);
       return;
     }
@@ -79,9 +80,18 @@ void paintHallFloor(Canvas canvas, Path room, Color floor, {required Object key,
 }
 
 /// Камень, свет из середины и мягкая тень вдоль стен.
-void _floor(Canvas canvas, Path room, Color floor) {
+void _floor(Canvas canvas, Path room, Color floor, Path? rim) {
   final box = room.getBounds();
   final light = HallArt.isLight;
+  if (rim != null) {
+    canvas.drawPath(
+        rim,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 5
+          ..strokeJoin = StrokeJoin.round
+          ..color = HallArt.now.brass.withValues(alpha: 0.55));
+  }
   canvas.drawPath(room, Paint()..color = floor);
   final stone = HallStone.instance.of(light: light);
   if (stone != null) {

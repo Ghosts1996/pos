@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,7 +87,9 @@ console.log(JSON.stringify(hallRoomContours(${jsonEncode(walls)}.map((pts) => ({
       final patches = hallPatches(rooms, tables);
       final path = hallFloorPath(rooms, patches);
       if (floor.isEmpty) {
-        expect(path, isNull, reason: name);
+        // Зала нет — у стола своя площадка, а не чёрная пустота.
+        expect(rooms, isEmpty, reason: name);
+        expect(tables.every((t) => path!.contains(t.center)), isTrue, reason: name);
       } else {
         for (final p in floor) {
           expect(path!.contains(p), isTrue, reason: '$name: пол в $p');
@@ -133,6 +136,56 @@ import fs from 'node:fs'; import { hallRoomContours } from './saas/guest-web/app
 const d = JSON.parse(fs.readFileSync('test/fixtures/hall_open_top.json', 'utf8'));
 console.log(JSON.stringify(hallRoomContours(d.walls.map((pts) => ({ pts, closed: false })), d.tables.map(([, left, top, w, h]) => ({ left, top, w, h })))));''') as List;
     expect([for (final p in rooms.single) [p.dx, p.dy]], [for (final p in web.single as List) [n(p[0]), n(p[1])]]);
+  });
+
+  test('любые стены и без стен: каждый стол на полу, гость видит тот же пол', () {
+    final rnd = math.Random(26);
+    double v(int from, int to) => (from + rnd.nextInt(to - from)).toDouble();
+    final halls = <(List<(List<List<double>>, bool)>, List<Rect>)>[];
+    for (var i = 0; i < 260; i++) {
+      final walls = <(List<List<double>>, bool)>[];
+      for (var n = rnd.nextInt(6); n > 0; n--) {
+        var p = [v(0, 1400), v(0, 1000)];
+        final pts = [p];
+        for (var k = 1 + rnd.nextInt(4); k > 0; k--) {
+          // Прямые стены, изредка — косая.
+          p = rnd.nextInt(6) == 0 ? [v(0, 1400), v(0, 1000)] : (rnd.nextBool() ? [v(0, 1400), p[1]] : [p[0], v(0, 1000)]);
+          pts.add(p);
+        }
+        walls.add((pts, pts.length > 2 && rnd.nextInt(3) == 0));
+      }
+      halls.add((walls, [for (var n = rnd.nextInt(9); n > 0; n--) Rect.fromLTWH(v(0, 1300), v(0, 900), 104, 104)]));
+    }
+    final mine = <Object>[];
+    for (final (i, (walls, tables)) in halls.indexed) {
+      final list = [for (final (k, (pts, closed)) in walls.indexed) HallWall(id: '$i-$k', zone: '', points: [for (final p in pts) Offset(p[0], p[1])], closed: closed)];
+      final rooms = hallRoomContours(list, tables);
+      final patches = hallPatches(rooms, tables);
+      final path = hallFloorPath(rooms, patches);
+      for (final t in tables) {
+        expect(path!.contains(t.center), isTrue, reason: 'зал $i: стол висит в пустоте');
+      }
+      if (path != null) {
+        final box = path.getBounds();
+        expect(box.left > -60 && box.top > -60 && box.right < 1480 && box.bottom < 1080, isTrue, reason: 'зал $i: пол убежал за стены');
+      }
+      hallFloorRim(rooms, patches, list);
+      mine.add([[for (final l in rooms) [for (final p in l) [p.dx, p.dy]]], [for (final r in patches) [r.left, r.top, r.right, r.bottom]]]);
+    }
+    final input = File('${Directory.systemTemp.path}/zal-halls-$pid.json')
+      ..writeAsStringSync(jsonEncode([for (final (walls, tables) in halls) {
+        'w': [for (final (pts, closed) in walls) {'pts': pts, 'closed': closed}],
+        't': [for (final r in tables) {'left': r.left, 'top': r.top, 'w': r.width, 'h': r.height}],
+      }]));
+    addTearDown(() => input.deleteSync());
+    final web = node('''
+import fs from 'node:fs'; import { hallRoomContours, hallPatches, hallRim } from './saas/guest-web/app/hall-art.js';
+const out = JSON.parse(fs.readFileSync('${input.path}', 'utf8')).map(({ w, t }) => { const r = hallRoomContours(w, t); hallRim(r, w); return [r, hallPatches(r, t).map((p) => [p.l, p.t, p.r, p.b])]; });
+console.log(JSON.stringify(out));''') as List;
+    Object same(Object? o) => o is List ? [for (final x in o) same(x)] : (o as num).toDouble();
+    for (var i = 0; i < halls.length; i++) {
+      expect(same(web[i]), same(mine[i]), reason: 'зал $i: у гостя другой пол');
+    }
   });
 
   test('цвета мебели из брендинга совпадают', () {

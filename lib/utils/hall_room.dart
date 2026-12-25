@@ -43,7 +43,12 @@ List<List<Offset>> hallRoomContours(List<HallWall> walls, [List<Rect> tables = c
     }
     if (most == tables.length) return best;
   }
-  if (tables.isEmpty) return best;
+  if (tables.isEmpty) {
+    // Столов ещё нет, а стены уже обнимают зал с трёх сторон — пол виден сразу.
+    if (best.isNotEmpty) return best;
+    final hug = kept('e$key', () => _outline(shown, const []));
+    return hug.isNotEmpty && _area(hug.single) > _boxArea(hug.single) * 0.5 ? hug : best;
+  }
   // Конец стены вдали от найденного пола — здание не дорисовано.
   final p = _pathOf(best);
   bool loose(Offset e) => !const [Offset(12, 0), Offset(-12, 0), Offset(0, 12), Offset(0, -12), Offset(9, 9), Offset(-9, 9), Offset(9, -9), Offset(-9, -9)]
@@ -51,6 +56,23 @@ List<List<Offset>> hallRoomContours(List<HallWall> walls, [List<Rect> tables = c
   if (!_freeEnds(shown).any((e) => loose(e.$1))) return best;
   final whole = kept('o$key${tables.map((t) => '${t.left.round()},${t.top.round()},${t.width.round()}').join(';')}', () => _outline(shown, tables));
   return whole.isEmpty ? best : whole;
+}
+
+double _area(List<Offset> p) {
+  var s = 0.0;
+  for (var i = 0; i < p.length; i++) {
+    final a = p[i], b = p[(i + 1) % p.length];
+    s += a.dx * b.dy - b.dx * a.dy;
+  }
+  return s.abs() / 2;
+}
+
+double _boxArea(List<Offset> p) {
+  var r = Rect.fromPoints(p.first, p.first);
+  for (final o in p) {
+    r = r.expandToInclude(Rect.fromPoints(o, o));
+  }
+  return r.width * r.height;
 }
 
 Path _pathOf(List<List<Offset>> loops) {
@@ -62,16 +84,19 @@ Path _pathOf(List<List<Offset>> loops) {
 }
 
 /// Площадки под столами, которые стоят вне стен (веранда, летник): соседние
-/// — одной площадкой.
+/// — одной площадкой. Стен нет вовсе — общий пол под всеми столами рядом, у
+/// дальней группы — свой.
 List<Rect> hallPatches(List<List<Offset>> rooms, List<Rect> tables) {
   final inside = _pathOf(rooms);
+  final open = rooms.isEmpty;
+  final pad = open ? 32.0 : 30.0, reach = open ? 220.0 : 26.0;
   final out = <Rect>[
     for (final t in tables)
-      if (!inside.contains(t.center)) t.inflate(30),
+      if (!inside.contains(t.center)) t.inflate(pad),
   ];
   for (var i = 0; i < out.length; i++) {
     for (var j = i + 1; j < out.length; j++) {
-      if (!out[i].inflate(26).overlaps(out[j])) continue;
+      if (!out[i].inflate(reach).overlaps(out[j])) continue;
       out[i] = out[i].expandToInclude(out[j]);
       out.removeAt(j);
       i = -1; // площадка выросла — проверяем всех заново
@@ -81,14 +106,51 @@ List<Rect> hallPatches(List<List<Offset>> rooms, List<Rect> tables) {
   return out;
 }
 
-/// Весь пол зала; null — стены помещения не образуют.
+/// Весь пол зала; null — ни помещений, ни столов.
 Path? hallFloorPath(List<List<Offset>> rooms, List<Rect> patches) {
-  if (rooms.isEmpty) return null;
+  if (rooms.isEmpty && patches.isEmpty) return null;
   var p = _pathOf(rooms);
   for (final r in patches) {
     p = Path.combine(PathOperation.union, p, Path()..addRRect(RRect.fromRectAndRadius(r, const Radius.circular(30))));
   }
   return p;
+}
+
+/// Латунная кромка — где край пола без стены: площадки и широкие открытые
+/// стороны зала. Проём двери (до двух клеток) и сами стены обходятся без неё.
+Path hallFloorRim(List<List<Offset>> rooms, List<Rect> patches, List<HallWall> walls) {
+  final segs = [for (final w in walls) if (w.isValid) ..._segments(w)];
+  final out = Path();
+  for (final r in patches) {
+    out.addRRect(RRect.fromRectAndRadius(r, const Radius.circular(30)));
+  }
+  for (final loop in rooms) {
+    final pts = <Offset>[];
+    for (var i = 0; i < loop.length; i++) {
+      final a = loop[i], b = loop[(i + 1) % loop.length];
+      final n = math.max(1, ((b - a).distance / kHallRoomCell).ceil());
+      for (var k = 0; k < n; k++) {
+        pts.add(Offset.lerp(a, b, k / n)!);
+      }
+    }
+    final open = [for (final p in pts) !segs.any((s) => (_nearest(p, s) - p).distance <= 14)];
+    final from = open.indexOf(false);
+    if (from < 0) {
+      out.addPolygon(loop, true);
+      continue;
+    }
+    var run = <Offset>[];
+    for (var i = 1; i <= pts.length; i++) {
+      final k = (from + i) % pts.length;
+      if (open[k]) {
+        run.add(pts[k]);
+        continue;
+      }
+      if (run.length * kHallRoomCell > kHallTile * 2) out.addPolygon(run, false);
+      run = <Offset>[];
+    }
+  }
+  return out;
 }
 
 typedef _Line = (Offset, Offset);
@@ -279,9 +341,59 @@ List<List<Offset>> _outline(List<HallWall> walls, List<Rect> tables) {
 
   level(w, h, (x, y) => y * w + x);
   level(h, w, (y, x) => y * w + x);
+  _fillCorners(grid, segs);
   // Развалилось на куски — это не зал, а обрывки стен.
   final all = _contours(grid);
   return all.length == 1 ? all : const [];
+}
+
+/// Пустой угол зала, который стеной не отгорожен, — просто незанятое место:
+/// пол там есть. Без пола остаётся только угол за стеной.
+void _fillCorners(_Grid grid, List<_Line> segs) {
+  final g = grid.g, w = grid.w, h = grid.h;
+  var l = w, t = h, r = -1, b = -1;
+  for (var i = 0; i < g.length; i++) {
+    if (g[i] != 3) continue;
+    final x = i % w, y = i ~/ w;
+    l = math.min(l, x);
+    r = math.max(r, x);
+    t = math.min(t, y);
+    b = math.max(b, y);
+  }
+  if (r < 0) return;
+  bool walled(int x, int y) {
+    final p = Offset((x + grid.ox + 0.5) * kHallRoomCell, (y + grid.oy + 0.5) * kHallRoomCell);
+    return segs.any((s) => (_nearest(p, s) - p).distance <= kHallRoomCell * 2);
+  }
+
+  final seen = Uint8List(w * h);
+  for (var y0 = t; y0 <= b; y0++) {
+    for (var x0 = l; x0 <= r; x0++) {
+      final from = y0 * w + x0;
+      if (g[from] == 3 || seen[from] == 1) continue;
+      final part = <int>[from];
+      seen[from] = 1;
+      var edge = 0, held = 0;
+      for (var k = 0; k < part.length; k++) {
+        final x = part[k] % w, y = part[k] ~/ w;
+        for (final (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]) {
+          if (nx < l || ny < t || nx > r || ny > b) continue;
+          final n = ny * w + nx;
+          if (g[n] == 3) {
+            edge++;
+            if (walled(nx, ny)) held++;
+          } else if (seen[n] == 0) {
+            seen[n] = 1;
+            part.add(n);
+          }
+        }
+      }
+      if (held * 2 >= edge || part.length > (r - l + 1) * (b - t + 1) * 0.4) continue;
+      for (final n in part) {
+        g[n] = 3;
+      }
+    }
+  }
 }
 
 List<List<Offset>> _trace(List<HallWall> walls, List<_Line> gaps) {

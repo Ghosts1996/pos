@@ -19,7 +19,7 @@ import {
   disableNetwork, enableNetwork, writeBatch,
 } from './zal-db.js';
 // Перевод интерфейса (8 языков) — словари i18n/<язык>.json.
-import { hallDefsSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
+import { hallDefsSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
 import { mountHallView } from './hall-view.js';
 import { LANGS, setLang, savedLang, currentLang, langInfo, t as tr } from './i18n.js';
 
@@ -5981,16 +5981,17 @@ function hallWallsSvg(walls, area, labels, spots) {
   const r = (v) => Math.round(v * 10) / 10;
   const d = (pts, closed) => 'M' + pts.map(([x, y]) => `${r(x)} ${r(y)}`).join(' L') + (closed ? ' Z' : '');
   const rooms = hallRoomContours(walls, spots);
-  const patches = rooms.length ? hallPatches(rooms, spots) : [];
-  const l = area.l - 14, t = area.t - 14, w = area.w + 28, h = area.h + 28;
+  const patches = hallPatches(rooms, spots);
   // Скруглённая площадка — по часовой стрелке, как и контуры: слитые места не «вырезаются».
   const pad = (x, y, dx, dy, q) => `M${r(x + q)} ${r(y)}h${r(dx - q * 2)}a${q} ${q} 0 0 1 ${q} ${q}v${r(dy - q * 2)}a${q} ${q} 0 0 1 ${-q} ${q}h${r(q * 2 - dx)}a${q} ${q} 0 0 1 ${-q} ${-q}v${r(q * 2 - dy)}a${q} ${q} 0 0 1 ${q} ${-q}z`;
-  const floor = rooms.length ? rooms.map((p) => d(p, true)).join('') + patches.map((p) => pad(p.l, p.t, p.r - p.l, p.b - p.t, 30)).join('') : pad(l, t, w, h, 34);
+  const pads = patches.map((p) => pad(p.l, p.t, p.r - p.l, p.b - p.t, 30)).join('');
+  const floor = rooms.map((p) => d(p, true)).join('') + pads;
+  const rim = hallRim(rooms, walls).map((x) => d(x.pts, x.closed)).join('') + pads;
   const xy = rooms.flat().concat(patches.flatMap((p) => [[p.l, p.t], [p.r, p.b]])), xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
-  const box = rooms.length ? { l: Math.min(...xs), t: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : { l, t, w, h };
+  const box = xy.length ? { l: Math.min(...xs), t: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : { l: area.l, t: area.t, w: area.w, h: area.h };
   const line = (cls) => `<path class="${cls}" d="${walls.map((x) => d(x.pts, x.closed)).join('')}"/>`;
   return `<svg class="hall-walls" viewBox="${r(area.l)} ${r(area.t)} ${r(area.w)} ${r(area.h)}" aria-hidden="true">
-    ${hallDefsSvg(box)}${hallFloorSvg(floor)}
+    ${hallDefsSvg(box)}${hallFloorSvg(floor, rim)}
     ${walls.length ? `<g class="hw">${line('hw-edge')}${line('hw-body')}${line('hw-brass')}</g>` : ''}
     ${labels.map((x) => `<text class="hw-label" x="${r(x.x)}" y="${r(x.y)}" text-anchor="middle"
         dominant-baseline="central">${esc(x.text)}</text>`).join('')}

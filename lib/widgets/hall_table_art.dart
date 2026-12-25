@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/table_model.dart';
 import '../theme/app_colors.dart';
+import '../utils/hall_layout.dart';
 import 'table_shape.dart';
 
 /// Мебель зала: стол со стульями, стойка с табуретами, угловой диван.
@@ -12,8 +13,58 @@ import 'table_shape.dart';
 /// не сдвигается. Стулья живут в полях плитки, сам стол — внутри: соседние
 /// столы, поставленные вплотную, стульями не пересекаются.
 
+/// Что происходит со столом — этим цветом горит всё место: свет, стулья,
+/// диван и кольцо. Порядок — кому помочь раньше.
+enum HallSignal {
+  call('Гость зовёт'),
+  order('Новый заказ от гостя'),
+  ready('Блюдо готово, заберите'),
+  overdue('Время вышло'),
+  ending('Скоро уходят'),
+  reserved('Бронь'),
+  busy('Гости сидят'),
+  free('Свободен');
+
+  final String label;
+  const HallSignal(this.label);
+}
+
+HallSignal hallSignal(TableState state, {bool call = false, bool order = false, int toServe = 0}) => call
+    ? HallSignal.call
+    : order
+        ? HallSignal.order
+        : toServe > 0 && state.isBusy
+            ? HallSignal.ready
+            : switch (state) {
+                TableState.overdue => HallSignal.overdue,
+                TableState.ending => HallSignal.ending,
+                TableState.reserved => HallSignal.reserved,
+                _ => state.isBusy ? HallSignal.busy : HallSignal.free,
+              };
+
 /// Цвета мебели одной темы.
 class HallArt {
+  /// Свет места; null — стол не просит внимания (латунь или без света).
+  Color? tone(HallSignal s) => switch (s) {
+        HallSignal.call || HallSignal.overdue => call,
+        HallSignal.order => isLight ? const Color(0xFF2C7DB8) : const Color(0xFF5BB2EA),
+        HallSignal.ready => isLight ? const Color(0xFF23875A) : const Color(0xFF4CC48D),
+        HallSignal.ending => amber,
+        HallSignal.reserved => reserved,
+        _ => null,
+      };
+
+  /// Надпись этого состояния на тёмной столешнице.
+  Color toneOn(HallSignal s) => switch (s) {
+        HallSignal.call || HallSignal.overdue => callOn,
+        HallSignal.order => const Color(0xFFBFE4FF),
+        HallSignal.ready => const Color(0xFFB4F2D3),
+        HallSignal.ending => endingOn,
+        HallSignal.reserved => reservedOn,
+        _ => sub,
+      };
+
+
   final Color wood, woodLow, idle, idleLow, picked, pickedLow;
   final Color chair, chairOff, sofa, sofaBack, sofaOff, sofaOffBack;
   final Color text, textIdle, sub, onPicked, onPickedSub, ring, ending, call;
@@ -414,24 +465,31 @@ class HallTablePainter extends CustomPainter {
     final tone = look.call
         ? art.call
         : look.alarm != null
-            ? (look.alarm == art.ending ? art.amber : look.alarm!)
+            ? look.alarm!
             : (look.reserved && !look.busy ? art.reserved : null);
     final lit = tone ?? art.chair;
 
     // Над занятым столом горит лампа — занятые видно с другого конца зала.
     if (look.busy || tone != null) {
       final c = table.shape == 'corner' ? Offset.lerp(top.center, size.center(Offset.zero), 0.35)! : top.center;
-      final r = math.max(top.longestSide * 0.5 + 46, table.shape == 'corner' ? 128.0 : 84.0);
+      final r = table.shape == 'corner' ? 124.0 : math.max(top.shortestSide * 0.5 + 46, 84.0);
+      // У длинного стола и стойки свет вытянут вдоль, а не огромным кругом.
+      final far = table.shape == 'corner' ? r : math.max(r, top.longestSide * 0.5 + 58);
+      canvas
+        ..save()
+        ..translate(c.dx, c.dy)
+        ..scale(top.width > top.height ? far / r : 1, top.height > top.width ? far / r : 1);
       final glow = tone ?? art.glow;
       canvas.drawCircle(
-          c,
+          Offset.zero,
           r,
           Paint()
             ..shader = RadialGradient(colors: [
               glow.withValues(alpha: HallArt.isLight ? 0.46 : 0.36),
               glow.withValues(alpha: HallArt.isLight ? 0.22 : 0.14),
               glow.withValues(alpha: 0),
-            ], stops: const [0.25, 0.6, 1]).createShader(Rect.fromCircle(center: c, radius: r)));
+            ], stops: const [0.25, 0.6, 1]).createShader(Rect.fromCircle(center: Offset.zero, radius: r)));
+      canvas.restore();
     }
     if (table.shape == 'corner') _sofa(canvas, size, tone);
     final seats = _seatsOf(table, size, top);
@@ -572,7 +630,7 @@ class HallTablePainter extends CustomPainter {
       ..save()
       ..translate(e.left == 0 ? 0 : s.width, e.top == 0 ? 0 : s.height)
       ..scale(e.left == 0 ? 1 : -1, e.top == 0 ? 1 : -1);
-    const inset = 4.0, arm = 146.0, deep = 37.0, r = Radius.circular(13);
+    const inset = 4.0, arm = 122.0, deep = 32.0, r = Radius.circular(13);
     final shape = Path.combine(
       PathOperation.union,
       Path()..addRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(inset, inset, deep, arm), r)),

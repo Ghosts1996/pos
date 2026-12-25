@@ -15,7 +15,6 @@ import '../services/hall_lock.dart';
 import '../theme/app_colors.dart';
 import '../utils/hall_layout.dart';
 import '../utils/hall_room.dart';
-import 'hall_floor.dart';
 import 'hall_table_art.dart';
 import 'hall_walls_painter.dart';
 
@@ -232,14 +231,14 @@ class _HallPlanViewState extends State<HallPlanView> {
   }
 
   Widget _canvas() {
-    // Где пол: внутри стен, а столам на веранде — своя площадка. В редакторе
-    // площадок нет: стол тащат — пол не должен бегать следом.
+    // Где пол: внутри стен; веранде и залу без стен — своя площадка вокруг
+    // столов. В редакторе стол тащат — пол ждёт, пока его отпустят.
     final spots = [
       for (final t in widget.tables)
         if (hallTileOffset(t) case final o) Offset(o.left, o.top) & hallTileSize(t),
     ];
     final rooms = kSaasMode ? _roomsOf(spots) : const <List<Offset>>[];
-    final patches = widget.fitToTables && rooms.isNotEmpty ? hallPatches(rooms, spots) : const <Rect>[];
+    final patches = kSaasMode ? hallPatches(rooms, _roomsFor) : const <Rect>[];
     final sorted = [...widget.tables]..sort(compareTables);
     return SizedBox(
       key: widget.canvasKey,
@@ -250,10 +249,6 @@ class _HallPlanViewState extends State<HallPlanView> {
           widget.floorColor,
           widget.lineColor,
           framed: widget.fitToTables,
-          // Стен нет — пол вокруг столов: они стоят в комнате, а не висят.
-          room: kSaasMode && widget.fitToTables && rooms.isEmpty && widget.tables.isNotEmpty
-              ? _content().inflate(22)
-              : null,
         ),
         // Стены — под столами, на одном слое с полом.
         child: CustomPaint(
@@ -544,7 +539,8 @@ class _HallPlanViewState extends State<HallPlanView> {
       // Замок — вверху: всегда на одном месте, подсказка снизу его не закрывает.
       if (widget.lockId != null && fieldOrigin != null)
         Positioned(
-          right: 10,
+          // Схема низкая (терминал 5,5") — замок рядом со столбиком кнопок, а не под ним.
+          right: viewport.height < 226 && !_locked ? 62 : 10,
           top: 10,
           child: btn('hall-lock', _locked ? Icons.lock_outline : Icons.lock_open_outlined,
               _locked ? 'Открепить схему' : 'Закрепить схему', () => _toggleLock(viewport, fieldOrigin, minScale, clamp),
@@ -755,18 +751,11 @@ class _FloorPainter extends CustomPainter {
   /// Схема «по столам» уже в рамке экрана — своя граница холста внутри
   /// неё выглядела бы второй рамкой, рисуем только сетку.
   final bool framed;
-
-  /// Пол под столами, когда стены не нарисованы.
-  final Rect? room;
-  _FloorPainter(this.floor, this.line, {this.framed = false, this.room}) : super(repaint: HallStone.instance);
+  _FloorPainter(this.floor, this.line, {this.framed = false});
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (kSaasMode && framed) {
-      final r = room;
-      if (r != null) paintHallFloor(canvas, Path()..addRRect(RRect.fromRectAndRadius(r, const Radius.circular(34))), floor, key: r);
-      return;
-    }
+    if (kSaasMode && framed) return; // пол рисует HallWallsPainter
     if (!framed) {
       final rect = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(28));
       canvas.drawRRect(rect, Paint()..color = floor.withValues(alpha: 0.35));
@@ -821,5 +810,5 @@ class _FloorPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _FloorPainter old) => old.floor != floor || old.line != line || old.framed != framed || old.room != room;
+  bool shouldRepaint(covariant _FloorPainter old) => old.floor != floor || old.line != line || old.framed != framed;
 }

@@ -108,7 +108,7 @@ function counterSvg(rot, t) {
 /// влево-вверх, остальные повороты — отражением.
 function sofaSvg(rot, w, h) {
   const left = rot === 0 || rot === 1, up = rot === 1 || rot === 2;
-  const inset = 4, arm = 146, deep = 37, b = inset + 9.5, d = deep - 11.5, span = (arm - deep - 6) / 2;
+  const inset = 4, arm = 122, deep = 32, b = inset + 9.5, d = deep - 11.5, span = (arm - deep - 6) / 2;
   const q = [[b, b, d, d]];
   for (let i = 0; i < 2; i++) q.push([inset + deep + 1 + span * i, b, span - 2.2, d], [b, inset + deep + 1 + span * i, d, span - 2.2]);
   return `<g transform="translate(${left ? 0 : w} ${up ? 0 : h}) scale(${left ? 1 : -1} ${up ? 1 : -1})">
@@ -124,9 +124,9 @@ export function hallTableSvg({ kind, rot, w, h }, seats) {
   const rx = kind === 'circle' || kind === 'oval' ? short / 2 : kind === 'bar' ? 20 : 24;
   const cx = top.x + top.w / 2, cy = top.y + top.h / 2, corner = kind === 'corner';
   const gx = corner ? cx + (w / 2 - cx) * 0.35 : cx, gy = corner ? cy + (h / 2 - cy) * 0.35 : cy;
-  const gr = Math.max(Math.max(top.w, top.h) * 0.5 + 46, corner ? 128 : 84);
+  const gr = corner ? 124 : Math.max(short * 0.5 + 46, 84), far = corner ? gr : Math.max(gr, Math.max(top.w, top.h) * 0.5 + 58);
   return `<svg class="ha" viewBox="0 0 ${w} ${h}" aria-hidden="true">
-    <circle class="ha-glow" cx="${r1(gx)}" cy="${r1(gy)}" r="${r1(gr)}"/>
+    <ellipse class="ha-glow" cx="${r1(gx)}" cy="${r1(gy)}" rx="${r1(top.w > top.h ? far : gr)}" ry="${r1(top.h > top.w ? far : gr)}"/>
     <g class="ha-low">${corner ? sofaSvg(rot, w, h) : ''}${hallSeats(kind, rot, seats, w, h).map((s) => (s.stool ? stoolSvg(s) : chairSvg(s))).join('')}</g>
     <g class="ha-low">${rect('ha-edge', top.x, top.y, top.w, top.h, rx)}${rect('ha-top', top.x + 1.4, top.y + 0.6, top.w - 2.8, top.h - 2.8, rx - 1.4)}</g>
     ${kind === 'bar' ? counterSvg(rot, top) : ''}
@@ -156,7 +156,7 @@ export function hallDefsSvg(box) {
 }
 
 /// Пол по контуру d: камень, свет из середины, тень вдоль стен.
-export const hallFloorSvg = (d) => `<path fill="var(--ha-floor)" d="${d}"/><path fill="url(#haStone)" d="${d}"/><path fill="url(#haLamp)" d="${d}"/>
+export const hallFloorSvg = (d, rim = '') => `${rim && `<path fill="none" stroke="var(--ha-brass)" stroke-opacity=".55" stroke-width="5" stroke-linejoin="round" d="${rim}"/>`}<path fill="var(--ha-floor)" d="${d}"/><path fill="url(#haStone)" d="${d}"/><path fill="url(#haLamp)" d="${d}"/>
   <clipPath id="haRoom"><path d="${d}"/></clipPath><g clip-path="url(#haRoom)"><path d="${d}" fill="none" stroke="var(--ha-shade)" stroke-opacity="var(--ha-dim)" stroke-width="46" filter="url(#haSoft)"/></g>`;
 
 /// Где пол: контуры помещений внутри стен — см. lib/utils/hall_room.dart.
@@ -178,13 +178,19 @@ function findRooms(walls, tables) {
     if (n > most) { most = n; best = c; }
     if (most === tables.length) return best;
   }
-  if (!tables.length) return best;
+  if (!tables.length) {
+    if (best.length) return best;
+    const hug = outline(shown, []);
+    return hug.length && area(hug[0]) > boxArea(hug[0]) * 0.5 ? hug : best;
+  }
   // Конец стены вдали от найденного пола — здание не дорисовано.
   const loose = ([x, y]) => ![[12, 0], [-12, 0], [0, 12], [0, -12], [9, 9], [-9, 9], [9, -9], [-9, -9]].some(([dx, dy]) => inside(best, { left: x + dx, top: y + dy, w: 0, h: 0 }));
   if (!freeEnds(shown).some(([e]) => loose(e))) return best;
   const whole = outline(shown, tables);
   return whole.length ? whole : best;
 }
+const area = (p) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
+const boxArea = (p) => { const x = p.map((o) => o[0]), y = p.map((o) => o[1]); return (Math.max(...x) - Math.min(...x)) * (Math.max(...y) - Math.min(...y)); };
 const inside = (loops, t) => {
   const x = t.left + t.w / 2, y = t.top + t.h / 2;
   let odd = false;
@@ -194,14 +200,37 @@ const inside = (loops, t) => {
   return odd;
 };
 
-/// Площадки под столами вне стен (веранда): соседние — одной. { l, t, r, b }.
+/// Площадки под столами вне стен (веранда): соседние — одной. Стен нет вовсе —
+/// общий пол под столами рядом, у дальней группы — свой. { l, t, r, b }.
 export function hallPatches(rooms, tables) {
-  const out = tables.filter((t) => !inside(rooms, t)).map((t) => ({ l: t.left - 30, t: t.top - 30, r: t.left + t.w + 30, b: t.top + t.h + 30 }));
+  const pad = rooms.length ? 30 : 32, reach = rooms.length ? 26 : 220;
+  const out = tables.filter((t) => !inside(rooms, t)).map((t) => ({ l: t.left - pad, t: t.top - pad, r: t.left + t.w + pad, b: t.top + t.h + pad }));
   for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
     const a = out[i], c = out[j];
-    if (a.l - 26 >= c.r || c.l >= a.r + 26 || a.t - 26 >= c.b || c.t >= a.b + 26) continue;
+    if (a.l - reach >= c.r || c.l >= a.r + reach || a.t - reach >= c.b || c.t >= a.b + reach) continue;
     out[i] = { l: Math.min(a.l, c.l), t: Math.min(a.t, c.t), r: Math.max(a.r, c.r), b: Math.max(a.b, c.b) };
     out.splice(j, 1); i = -1; break;
+  }
+  return out;
+}
+/// Где у пола латунная кромка (hallFloorRim): открытые стороны шире проёма.
+/// Ломаные [{ pts, closed }]; площадки обводятся целиком.
+export function hallRim(rooms, walls) {
+  const all = walls.flatMap(segs), out = [];
+  for (const loop of rooms) {
+    const pts = loop.flatMap((a, i) => {
+      const b = loop[(i + 1) % loop.length], n = Math.max(1, Math.ceil(dist(a, b) / C));
+      return Array.from({ length: n }, (_, k) => [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+    });
+    const open = pts.map((p) => !all.some((s) => dist(near(p, s), p) <= 14)), from = open.indexOf(false);
+    if (from < 0) { out.push({ pts: loop, closed: true }); continue; }
+    let run = [];
+    for (let i = 1; i <= pts.length; i++) {
+      const k = (from + i) % pts.length;
+      if (open[k]) { run.push(pts[k]); continue; }
+      if (run.length * C > 208) out.push({ pts: run, closed: false });
+      run = [];
+    }
   }
   return out;
 }
@@ -287,8 +316,35 @@ function outline(walls, tables) {
   };
   level(w, h, (x, y) => y * w + x);
   level(h, w, (y, x) => y * w + x);
+  fillCorners(grid, all);
   const out = contours(grid);
   return out.length === 1 ? out : [];
+}
+
+/// Пустой угол, который стеной не отгорожен, — пол есть и там
+/// (hall_room.dart, _fillCorners).
+function fillCorners({ g, w, h, ox, oy }, all) {
+  let l = w, t = h, r = -1, b = -1;
+  g.forEach((v, i) => { if (v === 3) { const x = i % w, y = (i - x) / w; l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); } });
+  if (r < 0) return;
+  const walled = (x, y) => { const p = [(x + ox + 0.5) * C, (y + oy + 0.5) * C]; return all.some((s) => dist(near(p, s), p) <= C * 2); };
+  const seen = new Uint8Array(w * h);
+  for (let y0 = t; y0 <= b; y0++) for (let x0 = l; x0 <= r; x0++) {
+    const from = y0 * w + x0;
+    if (g[from] === 3 || seen[from]) continue;
+    const part = [from]; seen[from] = 1;
+    let edge = 0, held = 0;
+    for (let k = 0; k < part.length; k++) {
+      const x = part[k] % w, y = (part[k] - x) / w;
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+        if (nx < l || ny < t || nx > r || ny > b) continue;
+        const n = ny * w + nx;
+        if (g[n] === 3) { edge++; if (walled(nx, ny)) held++; } else if (!seen[n]) { seen[n] = 1; part.push(n); }
+      }
+    }
+    if (held * 2 >= edge || part.length > (r - l + 1) * (b - t + 1) * 0.4) continue;
+    for (const n of part) g[n] = 3;
+  }
 }
 
 function trace(walls, extra) {

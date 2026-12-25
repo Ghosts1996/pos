@@ -125,7 +125,7 @@ class HallWallsPainter extends CustomPainter {
       for (final w in walls)
         if (w.isValid) w
     ];
-    if (shown.isEmpty) return;
+    if (shown.isEmpty && (patches.isEmpty || !kSaasMode)) return;
     final paths = {for (final w in shown) w.id: pathOf(w)};
     Color edgeOf(HallWall w) => highlighted.contains(w.id) && highlightColor != null ? highlightColor! : line;
     if (kSaasMode) {
@@ -208,7 +208,7 @@ class HallWallsPainter extends CustomPainter {
 
     if (room != null) {
       paintHallFloor(canvas, room, floor,
-          key: [for (final w in shown) '${w.closed}${w.points}'].join() + '${identityHashCode(rooms)}$patches', shadows: shadow ? shadows : null);
+          key: [for (final w in shown) '${w.closed}${w.points}'].join() + '${identityHashCode(rooms)}$patches', rim: () => hallFloorRim(rooms, patches, shown), shadows: shadow ? shadows : null);
     } else if (shadow) {
       shadows(canvas);
     }

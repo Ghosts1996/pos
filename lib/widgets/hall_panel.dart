@@ -23,7 +23,12 @@ class HallTableInfo {
   final TableState state;
   final ReservationModel? reservation;
   final bool call;
-  const HallTableInfo({required this.table, this.session, required this.state, this.reservation, this.call = false});
+
+  /// Гость прислал заказ из приложения — ждёт «В чек».
+  final bool order;
+  const HallTableInfo({required this.table, this.session, required this.state, this.reservation, this.call = false, this.order = false});
+
+  HallSignal get signal => hallSignal(state, call: call, order: order, toServe: toServe);
 
   int get checks => table.activeSessionIds.length;
 
@@ -48,7 +53,7 @@ class HallTableInfo {
     return total > 0 ? (r.inSeconds / total).clamp(0.0, 1.0) : 1;
   }
 
-  bool get urgent => call || state == TableState.overdue || state == TableState.ending || toServe > 0;
+  bool get urgent => call || order || state == TableState.overdue || state == TableState.ending || toServe > 0;
 
   /// Подпись под названием: гости, время, бронь.
   String caption(DateTime now, {bool zone = false}) {
@@ -79,13 +84,11 @@ class HallTableInfo {
     return parts.join(', ');
   }
 
-  Color get tone => call
-      ? HallArt.now.call
-      : switch (state) {
-          TableState.overdue => HallArt.now.call,
-          TableState.ending => HallArt.now.ending,
-          _ => AppColors.textMuted,
-        };
+  Color get tone => switch (signal) {
+        HallSignal.ending => HallArt.now.ending,
+        HallSignal.reserved => AppColors.textMuted,
+        final s => HallArt.now.tone(s) ?? AppColors.textMuted,
+      };
 }
 
 /// Карточка выбранного стола под схемой (телефон) или справа от неё
@@ -325,7 +328,31 @@ class HallPanel extends StatelessWidget {
           ),
         ),
     ];
-    final title = Text('Сейчас в зале', style: _title.copyWith(color: AppColors.textPrimary));
+    final title = Row(children: [
+      Expanded(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text('Сейчас в зале', maxLines: 1, style: _title.copyWith(color: AppColors.textPrimary)),
+        ),
+      ),
+      const SizedBox(width: 10),
+      if (!wide || low)
+        InkWell(
+          key: const Key('hall-legend'),
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => _showLegend(context),
+          child: SizedBox(
+            height: low ? 32 : 44,
+            child: Row(children: [
+              for (final s in const [HallSignal.ending, HallSignal.reserved, HallSignal.ready])
+                Padding(padding: const EdgeInsets.only(left: 4), child: _dot(s, 9)),
+              const SizedBox(width: 8),
+              Text('Цвета', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textMuted)),
+            ]),
+          ),
+        ),
+    ]);
     if (wide) {
       return _side(
         head: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, const SizedBox(height: 18), cells]),
@@ -334,7 +361,7 @@ class HallPanel extends StatelessWidget {
           const SizedBox(height: 6),
           if (soon.isEmpty) _hint() else ...soon,
         ]),
-        foot: null,
+        foot: low ? null : legend(),
       );
     }
     return _bottom(low, [
@@ -345,6 +372,64 @@ class HallPanel extends StatelessWidget {
       if (soon.isEmpty) _hint() else ...soon,
     ]);
   }
+
+  static Widget _dot(HallSignal s, double size) {
+    final art = HallArt.now;
+    final c = art.tone(s) ?? (s == HallSignal.busy ? art.glow : art.chairOff);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: c,
+        boxShadow: s == HallSignal.free ? null : [BoxShadow(color: c.withValues(alpha: 0.55), blurRadius: size * 0.8)],
+      ),
+    );
+  }
+
+  /// Каким светом что горит — на тех же цветах, что и схема.
+  static Widget legend({bool large = false}) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final s in const [
+            HallSignal.busy,
+            HallSignal.reserved,
+            HallSignal.ending,
+            HallSignal.ready,
+            HallSignal.order,
+            HallSignal.call,
+          ])
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: large ? 11 : 5),
+              child: Row(children: [
+                _dot(s, large ? 14 : 10),
+                SizedBox(width: large ? 16 : 12),
+                Expanded(
+                  child: Text(s == HallSignal.call ? 'Гость зовёт или время вышло' : s.label,
+                      style: TextStyle(fontSize: large ? 16 : 13.5, height: 1.2, color: large ? AppColors.textPrimary : AppColors.textMuted)),
+                ),
+              ]),
+            ),
+        ],
+      );
+
+  static void _showLegend(BuildContext context) => showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (context) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Что значит свет над столом', style: _title.copyWith(fontSize: 21, color: AppColors.textPrimary)),
+              const SizedBox(height: 10),
+              legend(large: true),
+            ]),
+          ),
+        ),
+      );
 
   Widget _hint() => Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
@@ -357,6 +442,7 @@ class HallPanel extends StatelessWidget {
     for (final i in all) {
       final name = hallTitle(i.table.name);
       if (i.call) out.add((-1000000, i, Icons.notifications_active, '$name: зовёт гость', HallArt.now.call));
+      if (i.order) out.add((-700000, i, Icons.shopping_bag, '$name: новый заказ от гостя', HallArt.now.tone(HallSignal.order)!));
       if (i.toServe > 0) out.add((-500000, i, Icons.room_service, '$name: готово ${i.toServe}, заберите', AppColors.success));
       final r = i.rest(now);
       if (r != null && r.inMinutes < 60) {
@@ -422,13 +508,7 @@ class HallTableBadge extends StatelessWidget {
       child: CustomPaint(
         painter: _BadgePainter(
           fill: busy ? [art.wood, art.woodLow] : [art.idle, art.idleLow],
-          ring: info.call
-              ? art.call
-              : switch (info.state) {
-                  TableState.overdue => art.call,
-                  TableState.ending => art.ending,
-                  _ => art.ring,
-                },
+          ring: info.state == TableState.reserved ? art.ring : art.tone(info.signal) ?? art.ring,
           left: busy ? (info.left(now) ?? 1) : null,
           dashed: info.state == TableState.reserved,
         ),
@@ -531,6 +611,7 @@ class HallTableRow extends StatelessWidget {
   (String, Color)? get _status {
     final art = HallArt.now;
     if (info.call) return ('Гость зовёт', art.call);
+    if (info.order) return ('Новый заказ', art.tone(HallSignal.order)!);
     if (info.toServe > 0) return ('Подать ${info.toServe}', AppColors.success);
     if (info.state == TableState.overdue) return ('Время вышло', art.call);
     if (info.state == TableState.ending) return ('Скоро уходят', art.ending);
@@ -720,11 +801,7 @@ class _TableFace extends StatelessWidget {
         : info.reservation != null
             ? hhmm(info.reservation!.startTime)
             : '';
-    final alarm = switch (info.state) {
-      TableState.overdue => art.call,
-      TableState.ending => art.ending,
-      _ => null,
-    };
+    final alarm = info.state == TableState.reserved ? null : art.tone(info.signal);
     final minutes = label.endsWith(' мин') ? label.substring(0, label.length - 4) : null;
     return SizedBox.fromSize(
       size: size,

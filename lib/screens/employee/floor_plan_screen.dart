@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -68,6 +69,9 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   StreamSubscription<List<MenuItem>>? _menuSub;
   Map<String, String> _photos = const {};
   late final Stream<List<WaiterCall>> _calls = GuestLinkService().openCallsStream();
+  // Заказы из приложения гостя, которые ждут «В чек», — стол горит голубым.
+  StreamSubscription<List<GuestOrder>>? _ordersSub;
+  Set<String> _orderTables = const {};
   // Окно броней считается от момента подписки, а зал открыт всю смену —
   // подписку сдвигаем раз в полчаса (см. таймер в initState), иначе к
   // вечеру новые брони на плитках не появлялись бы.
@@ -85,6 +89,10 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
     super.initState();
     _loadViewMode();
     // Фото блюд — для карточки стола.
+    _ordersSub = GuestLinkService().openGuestOrdersStream().listen((orders) {
+      final t = {for (final o in orders) if (o.status == 'new' && o.orderType.isEmpty && o.tableId.isNotEmpty) o.tableId};
+      if (mounted && !setEquals(t, _orderTables)) setState(() => _orderTables = t);
+    }, onError: (Object _) {});
     _menuSub = _fs.menuItemsStream().listen((items) {
       if (!mounted) return;
       setState(() => _photos = {
@@ -110,6 +118,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
   void dispose() {
     _minute?.cancel();
     _menuSub?.cancel();
+    _ordersSub?.cancel();
     super.dispose();
   }
 
@@ -310,6 +319,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
         state: tableStateOf(t, now: DateTime.now(), plannedEnd: s?.plannedEnd, reservation: reservations[t.id]),
         reservation: reservations[t.id],
         call: callTables.contains(t.id),
+        order: _orderTables.contains(t.id),
       );
     }
 
@@ -442,6 +452,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
               reservation: i.reservation,
               hasCall: i.call,
               guests: s?.guests ?? 0,
+              newOrder: i.order,
               toServe: i.toServe,
               precheck: s?.precheckAt != null,
               selected: _picked == t.id,
