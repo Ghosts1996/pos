@@ -25,6 +25,7 @@ import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from 
 import { bindJournals } from './journals.js';
 import { bindTraining, trainingCardHtml } from './training.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
+import { hallPicture, hallPlanSvg } from './hall-plan.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
 
 // saas-gateway — сервер платформы (saas-gateway/README.md), живёт на том же
@@ -2478,87 +2479,8 @@ function bindFifoBox(tenantId, redraw) {
 
 // ---------- Схема зала по фото (saas-gateway/hall-import.js): «Перенос данных».
 // Снимок плана → ИИ заведения → столы, стены и подписи кассы. Предпросмотр
-// рисуется по тем же правилам, что схема в кассе (lib/utils/hall_layout.dart):
-// доли x/y стола — от «базового холста 1000×640 минус плитка», плитка 104.
-const HALL_GEO = { bw: 1000, bh: 640, cw: 2496, ch: 2080, tile: 104 };
+// рисует hall-plan.js — той же мебелью и полом, что касса.
 const hallImpState = new Map(); // tenantId → { busy, error, plan, photo, aspect, zi, result, undo, loaded }
-
-function hallTileGeom(t) {
-  const n = t.shape === 'long' || t.shape === 'oval' ? 2 : t.shape === 'bar' ? 3 : 1;
-  const T = HALL_GEO.tile;
-  const s = t.shape === 'corner' ? { w: T * 2, h: T * 2 } : n === 1 ? { w: T, h: T } : (t.rotation % 2 ? { w: T, h: T * n } : { w: T * n, h: T });
-  const left = Math.min(Math.max(0, t.x * (HALL_GEO.bw - s.w)), HALL_GEO.cw - s.w);
-  const top = Math.min(Math.max(0, t.y * (HALL_GEO.bh - s.h)), HALL_GEO.ch - s.h);
-  return { left, top, ...s };
-}
-
-function hallPlanSvg(z) {
-  const rects = z.tables.map((t) => ({ t, g: hallTileGeom(t) }));
-  const xs = [], ys = [];
-  rects.forEach(({ g }) => { xs.push(g.left, g.left + g.w); ys.push(g.top, g.top + g.h); });
-  z.walls.forEach((w) => { for (let i = 0; i + 1 < w.points.length; i += 2) { xs.push(w.points[i]); ys.push(w.points[i + 1]); } });
-  z.labels.forEach((l) => { xs.push(l.x - 60, l.x + 60); ys.push(l.y - 20, l.y + 20); });
-  if (!xs.length) return '';
-  const pad = 40;
-  const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad;
-  const w = Math.max(...xs) - x0 + pad, h = Math.max(...ys) - y0 + pad;
-  const walls = z.walls.map((wl) => {
-    const pts = [];
-    for (let i = 0; i + 1 < wl.points.length; i += 2) pts.push(`${wl.points[i]},${wl.points[i + 1]}`);
-    return wl.closed
-      ? `<polygon points="${pts.join(' ')}" class="hp-room"/><polygon points="${pts.join(' ')}" class="hp-wall"/>`
-      : `<polyline points="${pts.join(' ')}" class="hp-wall"/>`;
-  }).join('');
-  const tables = rects.map(({ t, g }) => {
-    const cx = g.left + g.w / 2, cy = g.top + g.h / 2, inset = 8;
-    let shape;
-    if (t.shape === 'circle' || t.shape === 'oval') shape = `<ellipse cx="${cx}" cy="${cy}" rx="${g.w / 2 - inset}" ry="${g.h / 2 - inset}" class="hp-table"/>`;
-    else if (t.shape === 'corner') {
-      const T = HALL_GEO.tile, L = g.left + inset, Tp = g.top + inset, R = g.left + g.w - inset, B = g.top + g.h - inset;
-      // Пустая клетка — как hallTileCells: поворот 0 — справа сверху, дальше по часовой стрелке.
-      const empty = [[1, 0], [1, 1], [0, 1], [0, 0]][t.rotation % 4];
-      const ex = g.left + empty[0] * T, ey = g.top + empty[1] * T;
-      shape = `<path class="hp-table" d="M${L} ${Tp}H${R}V${B}H${L}Z"/><rect x="${ex}" y="${ey}" width="${T}" height="${T}" class="hp-cut"/>`;
-    } else shape = `<rect x="${g.left + inset}" y="${g.top + inset}" width="${g.w - inset * 2}" height="${g.h - inset * 2}" rx="14" class="hp-table"/>`;
-    return `${shape}<text x="${cx}" y="${cy - 4}" class="hp-name">${esc(t.name)}</text><text x="${cx}" y="${cy + 24}" class="hp-seats">${t.seats} мест${t.seats % 10 === 1 && t.seats % 100 !== 11 ? 'о' : t.seats % 10 >= 2 && t.seats % 10 <= 4 && (t.seats % 100 < 12 || t.seats % 100 > 14) ? 'а' : ''}</text>`;
-  }).join('');
-  const labels = z.labels.map((l) => `<text x="${l.x}" y="${l.y}" class="hp-label">${esc(l.text.toUpperCase())}</text>`).join('');
-  return `<svg class="hall-preview" viewBox="${Math.round(x0)} ${Math.round(y0)} ${Math.round(w)} ${Math.round(h)}" role="img" aria-label="Схема зоны «${esc(z.name)}»">${walls}${tables}${labels}</svg>`;
-}
-
-/** Цвета и шрифты схемы для картинки: страница со своими стилями ей не видна. */
-const HALL_PRINT_CSS = `.hp-room{fill:#fff}.hp-wall{fill:none;stroke:#3a342c;stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
-.hp-table{fill:#f6efe3;stroke:#a5672a;stroke-width:4}.hp-cut{fill:#fff}
-text{font-family:Onest,Arial,sans-serif;text-anchor:middle;dominant-baseline:middle}
-.hp-name{fill:#1d1a16;font-size:24px;font-weight:600}.hp-seats{fill:#6d655a;font-size:18px}.hp-label{fill:#6d655a;font-size:20px;font-weight:600;letter-spacing:3px}`;
-
-/** Схема зоны на белом листе: название заведения и зоны, схема, столов и мест. */
-async function hallPicture(z, venue, w = 2339, h = 1654) {
-  const svg = hallPlanSvg(z);
-  if (!svg) throw new Error('в этой зоне нет ни столов, ни стен');
-  const [, , vw, vh] = /viewBox="([^"]+)"/.exec(svg)[1].split(' ').map(Number);
-  const pad = 90, top = 210, bottom = 90;
-  const k = Math.min((w - pad * 2) / vw, (h - top - bottom) / vh, 2.4);
-  const iw = Math.round(vw * k), ih = Math.round(vh * k);
-  const src = svg.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${iw}" height="${ih}" `).replace(/>/, `><style>${HALL_PRINT_CSS}</style>`);
-  const url = URL.createObjectURL(new Blob([src], { type: 'image/svg+xml;charset=utf-8' }));
-  try {
-    const img = new Image();
-    await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('браузер не нарисовал схему')); img.src = url; });
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const g = canvas.getContext('2d');
-    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-    g.fillStyle = '#1d1a16'; g.textBaseline = 'alphabetic';
-    g.font = '600 58px Onest, Arial, sans-serif';
-    g.fillText(venue, pad, 110, w - pad * 2);
-    g.fillStyle = '#6d655a'; g.font = '34px Onest, Arial, sans-serif';
-    const seats = z.tables.reduce((n, t) => n + t.seats, 0);
-    g.fillText([z.name || 'Схема зала', `столов — ${z.tables.length}`, `мест — ${seats}`].join('  ·  '), pad, 165, w - pad * 2);
-    g.drawImage(img, Math.round((w - iw) / 2), top + Math.round((h - top - bottom - ih) / 2), iw, ih);
-    return canvas;
-  } finally { URL.revokeObjectURL(url); }
-}
 
 function hallImportBoxHtml(tenantId) {
   const st = hallImpState.get(tenantId) || {};
@@ -2650,7 +2572,7 @@ function bindHallImportBox(tenantId, redraw) {
   document.querySelectorAll('.hp-zone-tab').forEach((b) => { b.onclick = () => set({ zi: Number(b.dataset.zi) || 0 }); });
   if ($('f-hall-zname')) $('f-hall-zname').onchange = (e) => { z().name = e.target.value.trim().slice(0, 30) || z().name; redraw(); };
   // Правка стола — перерисовываем только схему: список не сворачивается, курсор остаётся.
-  const repaint = () => { const svg = document.querySelector('.hall-preview'); if (svg) svg.outerHTML = hallPlanSvg(z()); };
+  const repaint = () => { const svg = document.querySelector('.hall-plan'); if (svg) svg.outerHTML = hallPlanSvg(z()); };
   const det = document.querySelector('.hp-tables');
   if (det) det.ontoggle = () => { st.tablesOpen = det.open; };
   document.querySelectorAll('.f-hall-tname').forEach((el) => { el.onchange = () => { const t = z().tables[Number(el.dataset.i)]; if (t && el.value.trim()) t.name = el.value.trim().slice(0, 24); repaint(); }; });
@@ -5311,7 +5233,7 @@ function startFridayDemo() {
   if (!host) return;
   const showcase = host.closest('.landing-showcase') || document;
   // На телефоне круглая кнопка поддержки стоит поверх нижней строки демо-кассы
-  // («Итого / Закрыть стол») — пока касса на экране, кнопку прячем.
+  // («Итого / Оплатить») — пока касса на экране, кнопку прячем.
   if ('IntersectionObserver' in window) {
     const seen = new IntersectionObserver(([e]) => {
       if (!host.isConnected) { seen.disconnect(); document.body.classList.remove('kd-inview'); return; }
@@ -5327,7 +5249,7 @@ function startFridayDemo() {
   // шаг засчитывается по событиям демо-кассы.
   const TIPS = {
     1: 'Откройте стол 3, добавьте блюдо и нажмите «На кухню» — или закажите во вкладке «Приложение гостя».',
-    2: 'В кассе: стол 3 → «Закрыть стол» → «Оплатить». Чек разделится на два юрлица, продукты спишутся со склада.',
+    2: 'В кассе: стол 3 → «Оплатить». Чек разделится на два юрлица, продукты спишутся со склада.',
     3: 'Откройте «Приложение курьера»: возьмите доставку и доведите до «Вручил» — чек пробьётся сам.',
     4: 'Готово. Попробуйте остальное: «Разделить», «Скидка», «Пересадить», меню ☰ — очередь заказов, кухня, брони, X-отчёт.',
   };
@@ -6013,7 +5935,7 @@ function bindHeroPos() {
     lines.innerHTML = initial;
     prices = [...initialPrices];
     paid = false;
-    pay.textContent = 'Оплатить · СБП';
+    pay.textContent = 'Оплатить';
     pay.classList.remove('done');
     showTotal();
   };
@@ -6039,7 +5961,7 @@ function bindHeroPos() {
       }
       const price = Number(btn.dataset.hsPrice) || 0;
       prices.push(price);
-      addLine('new', btn.dataset.hsName, 'Новое · уйдёт на кухню', price);
+      addLine('new', btn.dataset.hsName, 'Новое, уйдёт на кухню', price);
       showTotal();
     });
   });
@@ -6128,24 +6050,25 @@ function screenLanding() {
           </div>
           <div class="hs-tablet" role="group" aria-label="Пример ZalPOS: нажимайте кнопки">
             <div class="hs-screen hs-pos">
-              <div class="hs-bar"><b>Стол №4 · 3 гостя</b><span class="hs-chip"><i class="ok"></i>Готово</span><span class="hs-chip"><i class="busy"></i>Готовится</span><span class="hs-chip"><i class="stop"></i>Стоп-лист</span></div>
+              <div class="hs-bar"><b>Зал</b><span class="hs-chip on">Все <i>8</i></span><span class="hs-chip">Свободны <i>2</i></span><span class="hs-chip">Заняты <i>6</i></span></div>
               <div class="hs-pos-grid">
-                <div class="hs-menu">
-                  <button type="button" class="hs-item" data-hs-name="Капучино 300 мл" data-hs-price="240">Капучино 300&nbsp;мл<em>240&nbsp;₽</em></button>
-                  <button type="button" class="hs-item" data-hs-name="Том Ям" data-hs-price="590">Том Ям<em>590&nbsp;₽</em></button>
-                  <button type="button" class="hs-item" data-hs-name="Цезарь с курицей" data-hs-price="520">Цезарь с&nbsp;курицей<em>520&nbsp;₽</em></button>
-                  <button type="button" class="hs-item" data-hs-name="Лимонад тархун" data-hs-price="290">Лимонад тархун<em>290&nbsp;₽</em></button>
-                  <button type="button" class="hs-item" data-hs-name="Чизкейк" data-hs-price="380">Чизкейк<em>380&nbsp;₽</em></button>
-                  <button type="button" class="hs-item stop" data-hs-stop="Сырники">Сырники<em>Стоп-лист</em></button>
-                </div>
+                <img class="hs-plan" src="/hall/hero-hall.webp" alt="Схема зала в кассе: занятые столы светятся, бронь фиолетовым, готовое блюдо зелёным" width="640" height="640" decoding="async">
                 <div class="hs-check">
-                  <div class="hs-check-head"><b>Чек</b><span>Стол №4</span></div>
+                  <div class="hs-check-head"><b>Стол 4</b><span>3 гостя, ещё 48 мин</span></div>
                   <ul class="hs-lines" aria-live="polite">
-                    <li class="ready"><span>Капучино 300&nbsp;мл</span><i>Готово</i><b>240&nbsp;₽</b></li>
+                    <li class="ready"><span>Капучино 300&nbsp;мл</span><i>Готово, заберите</i><b>240&nbsp;₽</b></li>
                     <li class="cooking"><span>Том Ям</span><i>Готовится</i><b>590&nbsp;₽</b></li>
                   </ul>
                   <div class="hs-total"><span>Итого</span><b>830&nbsp;₽</b></div>
-                  <button type="button" class="hs-pay">Оплатить · СБП</button>
+                  <button type="button" class="hs-pay">Оплатить</button>
+                </div>
+                <div class="hs-menu">
+                  <button type="button" class="hs-item" data-hs-name="Капучино 300 мл" data-hs-price="240" style="--ph:url(/demo-menu/cappuccino.jpg)"><span>Капучино</span><em>240&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Том Ям" data-hs-price="590" style="--ph:url(/demo-menu/tomyum.jpg)"><span>Том Ям</span><em>590&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Цезарь с курицей" data-hs-price="520" style="--ph:url(/demo-menu/caesar.jpg)"><span>Цезарь</span><em>520&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Лимонад тархун" data-hs-price="290" style="--ph:url(/demo-menu/lemonade.jpg)"><span>Лимонад</span><em>290&nbsp;₽</em></button>
+                  <button type="button" class="hs-item" data-hs-name="Чизкейк" data-hs-price="380" style="--ph:url(/demo-menu/cheesecake.jpg)"><span>Чизкейк</span><em>380&nbsp;₽</em></button>
+                  <button type="button" class="hs-item stop" data-hs-stop="Сырники" style="--ph:url(/demo-menu/syrniki.jpg)"><span>Сырники</span><em>Стоп-лист</em></button>
                 </div>
               </div>
               <div class="hs-dock"><span class="hs-net"><i></i>Нет интернета</span><span>Касса работает · изменения уйдут, когда связь вернётся</span></div>
@@ -6375,7 +6298,7 @@ function screenLanding() {
             </div>
           </div>
         </div>
-        <p class="fri-hint">Нажимается всё: столы, «Добавить», «На&nbsp;кухню», «Разделить», «Скидка», «Пересадить», «Закрыть стол», меню ☰&nbsp;— очередь заказов, кухня, брони, X-отчёт и&nbsp;история чеков. Полная касса с&nbsp;неделей истории&nbsp;—
+        <p class="fri-hint">Нажимается всё: столы, «Добавить», «На&nbsp;кухню», «Разделить», «Скидка», «Пересадить», «Оплатить», меню ☰&nbsp;— очередь заказов, кухня, брони, X-отчёт и&nbsp;история чеков. Полная касса с&nbsp;неделей истории&nbsp;—
           <button type="button" class="btn-link" id="f-fri-demo">скачать демо</button>.</p>
       </div>
     </section>

@@ -12,7 +12,16 @@
 /* ------------------------------------------------------------------ *
  *  Иконки (линейные, как в кассе)
  * ------------------------------------------------------------------ */
+import { hallField, hallFace, hallTile } from './gx-hall.js';
+
 const P = {
+  left: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  right: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  turn: '<path d="M19 12a7 7 0 1 1-2.2-5.1M19.5 3.5v4h-4"/>',
+  rows: '<rect x="4" y="4.5" width="16" height="6" rx="2"/><rect x="4" y="13.5" width="16" height="6" rx="2"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   map: '<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4zM9 4v14M15 6v14"/>',
@@ -101,91 +110,80 @@ function appBar({ title, sub = '', left = 'menu', right = [], tapLeft = '', tapR
   </div>`;
 }
 
-// Столы основного зала демо: те же имена и состояния, что в демо-кассе.
+// Столы демо-зала: те же имена и состояния, что в демо-кассе.
 const HALL = [
-  { n: 'Диван 8', s: 8, sum: '7 030 ₽', note: 'День рождения', time: '−10:28', st: 'alert', bell: true },
-  { n: 'Стол 1', s: 2, sum: '2 340 ₽', note: 'Аня', time: '01:04:31', st: 'busy', bell: true },
-  { n: 'Бар', s: 6, sum: '500 ₽', note: 'Кирилл', time: '29:31', st: 'busy', extra: '2 чека' },
+  { n: 'Диван 8', s: 8, g: 8, sum: '7 030 ₽', note: 'День рождения', st: 'alert', lines: ['зовут', '7 030 ₽'], msg: 'Гость зовёт', dishes: ['carbonara:2', 'burger:2', 'caesar:2', 'cheesecake:ещё 6'] },
+  { n: 'Стол 1', s: 2, g: 2, sum: '2 340 ₽', note: 'Аня', st: 'busy', left: 0.7, lines: ['1 ч 04', '2 340 ₽'], msg: '4 блюда, до 20:46', dishes: ['caesar', 'carbonara', 'oolong:2'] },
+  { n: 'Бар', s: 6, g: 2, sum: '500 ₽', note: 'Кирилл', st: 'busy', left: 0.33, lines: ['29 мин', '500 ₽'], msg: '2 блюда, до 20:11', dishes: ['latte', 'cola'] },
   { n: 'Стол 2', s: 2, st: 'free' },
   { n: 'Стол 3', s: 4, st: 'free' },
   { n: 'Стол 4', s: 4, st: 'free' },
   { n: 'Стол 5', s: 4, st: 'free' },
-  { n: 'Стол 6', s: 6, sum: '3 890 ₽', note: 'Компания у окна', time: '09:31', st: 'warn' },
+  { n: 'Стол 6', s: 6, g: 5, sum: '3 890 ₽', note: 'Компания у окна', st: 'warn', left: 0.1, lines: ['9 мин', '3 890 ₽'], msg: 'Скоро уходят', dishes: ['burger:2', 'fries:2', 'cola:3'] },
 ];
+const seats = (n) => `${n} ${n < 5 ? 'места' : 'мест'}`;
+const guests = (n) => `${n} ${n < 5 ? 'гостя' : 'гостей'}`;
+const photo = (f) => `background-image:url(/demo-menu/${f}.jpg)`;
 
-function tableCard(t, { tap = '', mark = '' } = {}) {
-  const free = t.st === 'free';
-  return `<div class="${cls('gx-t', t.st)}"${tp(tap)}${mk(mark)}>
-    <div class="gx-t-top"><span class="dot"></span>${t.n}
-      ${t.bell ? `<span style="margin-left:auto;color:var(--bad)">${ic('bell', 18)}</span>` : ''}
-      ${t.extra ? `<span class="gx-mu gx-small" style="margin-left:auto;font-weight:400">${t.extra}</span>` : ''}</div>
-    <div class="gx-t-mid"><span style="display:flex;align-items:center;gap:5px">${ic('seat', 16)} ${t.s}</span>${t.sum ? `<b>${t.sum}</b>` : ''}</div>
-    <div class="gx-t-low">${free ? '<span>Свободен</span>' : `<span>${t.note}</span><span>${t.time}</span>`}</div>
-  </div>`;
+// Карточка внизу зала: «Сейчас в зале» или выбранный стол.
+const hallNow = () => `<div class="gx-hp"><h5>Сейчас в зале</h5>
+  <div class="gx-hp-n"><span><b>4 из 8</b>занято</span><span><b>17</b>гостей</span><span><b>13 760 ₽</b>в счетах</span></div>
+  <div><div class="gx-hp-r"><i style="color:var(--bad)">${ic('bell', 18, 2)}</i><span>Диван 8: зовёт гость</span>${ic('chev', 17)}</div>
+  <div class="gx-hp-r"><i style="color:var(--warn)">${ic('timer', 18, 2)}</i><span>Стол 6 освободится через 9 мин</span>${ic('chev', 17)}</div></div></div>`;
+const hallTable = (t, tap = {}) => (t.st === 'free'
+  ? `<div class="gx-hp"><div class="gx-hp-h"><div><h5>${t.n}</h5><span>свободен, ${seats(t.s)}</span></div></div>
+      <div class="gx-hp-b">${btn('Открыть стол', { tap: tap.start })}</div></div>`
+  : `<div class="gx-hp"><div class="gx-hp-h"${tp(tap.open)}><div><h5>${t.n}</h5><span class="${t.st}">${t.msg}</span></div><b>${t.sum}</b></div>
+      <div class="gx-hp-p">${t.dishes.map((d) => { const [f, q] = d.split(':'); return `<i style="${photo(f)}">${q ? `<em>${q}</em>` : ''}</i>`; }).join('')}</div>
+      <div class="gx-hp-b">${btn('Меню', { kind: 'ghost', tap: tap.menu, style: 'flex:0 0 96px' })}${btn('Оплатить', { tap: tap.pay })}</div></div>`);
+
+const hallBar = ({ who, tapMenu, takeaway, tapTakeaway, tapList, tapAi, list }) => appBar({ title: 'Зал', sub: who, left: 'menu',
+  right: [...(takeaway ? ['bag'] : []), list ? 'map' : 'rows', 'spark'], tapLeft: tapMenu,
+  tapRight: { bag: tapTakeaway, rows: tapList, map: tapList, spark: tapAi }, badge: { bag: takeaway } });
+const hallChips = `<div class="gx-chips"><span class="gx-chip on">Все <em>8</em></span><span class="gx-chip">Свободны <em>4</em></span><span class="gx-chip">Заняты <em>4</em></span></div>`;
+
+// Зал: схема и карточка внизу. sel — выбранный стол, note — полоса под
+// шапкой, over — что всплыло поверх.
+function hall({ who = 'Алина', tapTable = '', tapMenu = '', takeaway = 0, tapTakeaway = '', tapList = '', tapAi = '', sel = '', tap = {}, note = '', over = '' } = {}) {
+  const chosen = HALL.find((t) => t.n === sel);
+  const field = hallField(HALL.map((t) => (t.n === sel ? { ...t, st: 'sel' } : t)), (t) => tp(t.n === tapTable ? 'table' : ''));
+  return `<div class="gx-app">${status()}${hallBar({ who, tapMenu, takeaway, tapTakeaway, tapList, tapAi })}${note}${hallChips}
+    <div class="gx-map"${note ? ' style="top:200px"' : ''}>${field}</div>
+    ${chosen ? hallTable(chosen, tap) : hallNow()}${over}</div>`;
 }
 
-// Расстановка демо-зала на схеме (в «пикселях кассы», холст 336 × 340):
-// так зал выглядит при входе — схемой, список столов спрятан.
-const HALL_AT = {
-  'Диван 8': [16, 16, 198], 'Бар': [228, 16], 'Стол 1': [16, 122], 'Стол 2': [122, 122],
-  'Стол 3': [228, 122], 'Стол 4': [16, 228], 'Стол 5': [122, 228], 'Стол 6': [228, 228],
-};
-
-function mapTile(t, tap) {
-  const [x, y, w = 92] = HALL_AT[t.n] || [16, 16];
-  const free = t.st === 'free';
-  return `<div class="${cls('gx-mt', t.st)}" style="left:${x}px;top:${y}px;width:${w}px"${tp(tap)}>
-    ${t.bell ? `<span class="gx-mt-bell">${ic('bell', 11, 2.4)}</span>` : ''}
-    <b>${t.n}</b><span class="gx-mt-s">${t.s} ${t.s < 5 ? 'места' : 'мест'}</span>
-    ${free ? '<span class="gx-mt-st"><i></i>Свободен</span>' : `<span class="gx-mt-time">${t.time}</span><span class="gx-mt-sum">${t.sum}</span>`}
-  </div>`;
+// Тот же зал списком: сначала к кому подойти, потом занятые и свободные.
+function hallList({ who = 'Алина', tapTable = '', tapList = '' } = {}) {
+  const row = (t) => `<div class="gx-tr ${t.st}">${hallFace(t)}<div class="gx-tr-b"><div><div class="gx-tr-h"><span>${t.n}</span><span>${t.sum}</span></div><div class="gx-tr-w">${t.note}, ${guests(t.g)}</div></div><span class="gx-tr-s ${t.st}">${t.msg}</span></div></div>`;
+  const by = (...s) => HALL.filter((t) => s.includes(t.st));
+  return `<div class="gx-app">${status()}${hallBar({ who, tapList, list: true })}${hallChips}
+    <div class="gx-rows-t">Нужно подойти</div><div class="gx-rows">${by('alert', 'warn').map(row).join('')}</div>
+    <div class="gx-rows-t">Заняты</div><div class="gx-rows">${by('busy').map(row).join('')}</div>
+    <div class="gx-rows-t">Свободны</div><div class="gx-frees">${by('free').slice(0, 3).map((t) => `<div${tp(t.n === tapTable ? 'table' : '')}>${t.n}<span>${seats(t.s)}</span></div>`).join('')}</div></div>`;
 }
-
-function hall({ who = 'Алина', tapTable = '', tapMenu = '', tapBanner = '', tables = HALL, takeaway = 0, tapTakeaway = '', tapList = '' } = {}) {
-  return `<div class="gx-app">${status()}
-    ${appBar({ title: 'Зал', sub: who, left: 'menu', right: takeaway ? ['bag', 'grid', 'spark'] : ['grid', 'spark'], tapLeft: tapMenu,
-    tapRight: { bag: tapTakeaway }, badge: { bag: takeaway } })}
-    <div class="gx-banner">${ic('bell', 17)}<span>Гости зовут: 3 · ждут 3 мин</span><span class="gx-mu"${tp(tapBanner)}>Показать ›</span></div>
-    <div class="gx-chips"><span class="gx-chip on">Основной зал</span><span class="gx-chip">2 этаж</span><span class="gx-chip">Терраса</span></div>
-    <div class="gx-chips"><span class="gx-chip on">Все 11</span><span class="gx-chip"><span class="dot" style="background:var(--ok)"></span>Свободны 5</span><span class="gx-chip"><span class="dot" style="background:var(--busy)"></span>Заняты 4</span><span class="gx-chip"><span class="dot" style="background:var(--warn)"></span>Скоро освободятся 2</span></div>
-    <div class="gx-map">
-      <div class="gx-map-in">
-        <svg class="gx-walls" viewBox="0 0 336 340" fill="none"><path d="M6 6h236M276 6h54v328H6V6"/><path d="M216 6v-0"/></svg>
-        <span class="gx-map-lbl" style="left:244px;top:-1px">Вход</span>
-        <span class="gx-map-lbl" style="left:132px;top:318px">Кухня</span>
-        ${tables.map((t) => mapTile(t, t.n === tapTable ? 'table' : '')).join('')}
-      </div>
-      <div class="gx-map-pill"${tp(tapList)}>${ic('checks', 17, 2)}Показать список · 11</div>
-    </div>
-  </div>`;
-}
-
-// Список столов — шторкой поверх схемы (кнопка «Показать список»).
-const hallList = ({ tapTable = '' } = {}) => sheet(`<div class="gx-sheet-h"><b>Столы · 11</b>${ic('plus', 20).replace('<svg', '<svg style="transform:rotate(45deg);color:var(--mu)"')}</div>
-  <div class="gx-tables">${HALL.slice(0, 6).map((t) => tableCard(t, { tap: t.n === tapTable ? 'table' : '' })).join('')}</div>`);
 
 const drawerItem = ({ icon, t, s = '', tap = '', badge = '', ok = false, chev = false, mark = '' }) =>
   `<div class="${cls('gx-di', ok && 'ok')}"${tp(tap)}${mk(mark)}>${ic(icon, 22)}
     <div class="gx-di-t"><b>${t}</b>${s ? `<span>${s}</span>` : ''}</div>
     ${badge ? `<span class="gx-badge">${badge}</span>` : ''}${chev ? `<span class="gx-mu">${ic('chev', 18)}</span>` : ''}</div>`;
 
-function drawer({ name = 'Алина', role = 'ОФИЦИАНТ', shift = 'on', since = '18:02', tap = {} } = {}) {
+function drawer({ name = 'Алина', role = 'Официант', shift = 'on', since = '18:02', tap = {} } = {}) {
   const my = shift === 'on'
-    ? drawerItem({ icon: 'timer', t: 'Моя смена идёт', s: `С ${since} · нажмите, когда уходите`, ok: true, tap: tap.my })
+    ? drawerItem({ icon: 'timer', t: 'Моя смена идёт', s: `С ${since}, нажмите, уходя`, ok: true, tap: tap.my })
     : drawerItem({ icon: 'timer', t: 'Моя смена не начата', s: 'Нажмите, когда пришли на работу', tap: tap.my });
   return `<div class="gx-scrim"></div><div class="gx-panel gx-drawer">
     <div class="gx-dr-head"><div class="gx-ava">${name[0]}</div><div><b>${name}</b><span>${role}</span></div></div>
     <div style="padding-top:6px">${my}
-    ${drawerItem({ icon: 'store', t: 'Смена заведения открыта', s: 'С 17:40 · на смене 2: Алина, Максим', ok: true, chev: true, tap: tap.venue })}</div>
-    <div class="gx-di-sep"></div>
-    ${drawerItem({ icon: 'table', t: 'Зал' })}
-    ${drawerItem({ icon: 'tray', t: 'Очередь заказов', s: 'Заказы и вызовы из приложения гостей', badge: '3', tap: tap.queue })}
+    ${drawerItem({ icon: 'store', t: 'Смена заведения открыта', s: 'С 17:40, на смене двое', ok: true, tap: tap.venue })}</div>
+    <div class="gx-di-h">Зал</div>
+    ${drawerItem({ icon: 'table', t: 'Столы и счета' })}
+    ${drawerItem({ icon: 'tray', t: 'Очередь заказов', s: 'Заказы и вызовы гостей', badge: '3', tap: tap.queue })}
     ${drawerItem({ icon: 'fork', t: 'Кухня и бар', s: 'Что готовить по всем столам', tap: tap.kitchen })}
     ${drawerItem({ icon: 'cal', t: 'Брони', s: 'Подтверждение и посадка гостей', tap: tap.book })}
     ${drawerItem({ icon: 'glass', t: 'Лист ожидания', s: 'Когда все столы заняты', tap: tap.wait })}
-    <div class="gx-di-sep"></div>
-    ${drawerItem({ icon: 'receipt', t: 'X-отчёт (текущая смена)', s: 'Продажи и оплаты без закрытия смены', tap: tap.x })}
-    ${drawerItem({ icon: 'cash', t: 'Касса', s: 'Наличные, инкассация, внесение и выплата', tap: tap.cash })}
+    <div class="gx-di-h">Касса</div>
+    ${drawerItem({ icon: 'receipt', t: 'X-отчёт', s: 'Продажи без закрытия смены', tap: tap.x })}
+    ${drawerItem({ icon: 'cash', t: 'Касса', s: 'Внесение, выплата, инкассация', tap: tap.cash })}
     ${drawerItem({ icon: 'hist', t: 'История чеков', s: 'Просмотр и возврат закрытых чеков', tap: tap.hist })}
   </div>`;
 }
@@ -213,91 +211,82 @@ function pinScreen({ admin = false } = {}) {
   </div>`;
 }
 
-// Карточка свободного стола.
-function tableFree(name = 'Стол 2') {
-  return `<div class="gx-app">${status()}${appBar({ title: name, left: 'back' })}<div class="gx-sep"></div>
-    <div style="display:flex;flex-direction:column;align-items:center;padding:150px 18px 0">
-      <div style="width:64px;height:64px;border-radius:50%;background:var(--el);display:flex;align-items:center;justify-content:center;color:var(--ok)">${ic('table', 30)}</div>
-      <div style="font-size:21px;font-weight:600;margin-top:18px">Стол свободен</div>
-      <div class="gx-mu" style="font-size:13px;margin:6px 0 22px">2 места · сеанс 1,5 часа</div>
-      ${btn('Начать сеанс', { tap: 'start', icon: 'play', style: 'width:100%' })}
-    </div></div>`;
-}
+// Стол выбран на схеме: карточка внизу и «Открыть стол».
+const tableFree = (name = 'Стол 2') => hall({ sel: name, tap: { start: 'start' } });
 
-const ACTIONS = [
-  ['split', 'Разделить', 'счёт на части'], ['timer', 'Время', '± 5 · 10 · 30 мин'], ['tag', 'Подписать', 'кто за столом'],
-  ['card', 'Скидка', 'по карте'], ['swap', 'Пересадить', 'за другой стол'], ['receipt', 'Ещё чек', 'отдельный счёт'],
-];
+const ACTIONS = [['tag', 'Подписать'], ['card', 'Скидка'], ['swap', 'Пересадить'], ['split', 'Разделить'], ['receipt', 'Ещё чек'], ['cup', 'Бой посуды']];
 
-// Счёт стола: таймер, действия, заказ, итог.
-function tableCheck({ name = 'Стол 2', who = 'Алина', items = [], total = '0 ₽', tap = {}, strip = null } = {}) {
+// Счёт стола: время, действия, заказ, итог. time — свой блок времени
+// (тайм-кафе), first — особое действие вместо «Бой посуды».
+function tableCheck({ name = 'Стол 2', who = 'Алина', items = [], total = '0 ₽', tap = {}, strip = null, time = null, first = null } = {}) {
+  const t = time || { left: 'Осталось 1 ч 29', sub: 'до 21:12, за столом 1 мин', part: 99 };
+  const acts = first ? [[...first, 'hot'], ...ACTIONS.slice(0, 5)] : ACTIONS;
   const list = items.length
-    ? `<div class="gx-card" style="margin:0 14px">${items.map((i) => `<div class="gx-row"${mk(i.mark)}>
-        <div class="gx-row-t"><b>${i.n}</b><span>${i.p} × ${i.q}</span><span style="display:flex;align-items:center;gap:3px;font-size:11.5px;color:${i.note ? 'var(--br)' : 'var(--mu)'};${i.note ? 'font-style:italic' : ''}">${ic(i.note ? 'pen' : 'plus', 12)}${i.note || 'пожелание'}</span></div>
-        <span class="gx-mu" style="display:flex;align-items:center;gap:10px">${ic('minus', 16)}<b style="color:var(--tx)">${i.q}</b>${ic('plus', 16)}</span>
-        <span class="gx-price" style="min-width:62px;text-align:right">${i.sum}</span></div>`).join('')}</div>`
-    : `<div class="gx-card" style="margin:0 14px;height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px">
-        <span class="gx-mu">${ic('fork', 26)}</span><b style="font-size:14.5px">Заказ пока пуст</b><span class="gx-mu gx-small">Нажмите, чтобы открыть меню</span></div>`;
+    ? `<div class="gx-card gx-lines">${items.map((i) => `<div class="gx-line"${mk(i.mark)}><i class="gx-sm"></i>
+        <div class="gx-line-t"><b>${i.n}</b><span>${i.p}${/от суммы/.test(i.p) ? '' : ` × ${i.q}`}</span>${i.note ? `<em>${ic('pen', 11, 2)}${i.note}</em>` : ''}</div>
+        <div class="gx-line-s"><b>${i.sum}</b><span class="gx-step">${ic('minus', 13, 2.2)}<i>${i.q}</i>${ic('plus', 13, 2.2)}</span></div></div>`).join('')}</div>`
+    : `<div class="gx-card" style="margin:0 14px;height:118px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px">
+        <span class="gx-brass">${ic('fork', 26)}</span><b style="font-size:15px">Заказ пока пуст</b><span class="gx-mu gx-small">Нажмите, чтобы открыть меню</span></div>`;
   return `<div class="gx-app">${status()}${appBar({ title: name, left: 'back' })}
-    <div class="gx-timer"><small>Осталось</small><strong style="color:var(--ok)">01:29:57</strong>
-      <span class="gx-mu gx-small">до 21:12 · за столом 0 мин</span>
-      <div style="margin-top:9px;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:14px;background:var(--el);font-size:12px">${ic('user', 13)} ${who}</div></div>
-    <div class="gx-acts-grid">${ACTIONS.map(([icn, t, s], i) => `<div class="gx-act"${tp(tap[icn])} style="${i === 0 ? '' : ''}">
-      <span style="display:flex;align-items:center;gap:6px">${ic(icn, 15)}<b>${t}</b></span><span>${s}</span></div>`).join('')}</div>
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 14px 10px">
-      <b style="font-size:17px">Заказ${items.length ? `<span class="gx-mu" style="font-weight:400;font-size:13px"> · ${items.length} ${items.length === 1 ? 'позиция' : 'позиции'}</span>` : ''}</b>
-      ${btn('Добавить', { kind: 'sm', icon: 'plus', tap: tap.add })}</div>
+    <div class="gx-time"><div><b>${t.left}</b><span>${t.sub}</span></div>${btn('Время', { kind: 'ghost sm', icon: 'timer', tap: tap.timer })}</div>
+    <div class="gx-time-l"><i style="width:${t.part}%"></i></div>
+    <div class="gx-who"><span>${ic('user', 13, 2)}${who}</span><span>${ic('users', 13, 2)}2 гостя</span>${t.extra ? `<span class="hot">${ic('hourglass', 13, 2)}${t.extra}</span>` : ''}</div>
+    <div class="gx-acts-grid">${acts.map(([icn, l, k, hot]) => `<div class="${cls('gx-act', hot && 'hot')}"${tp(k || tap[icn])}>${ic(icn, 19)}<b>${l}</b></div>`).join('')}</div>
+    <div class="gx-order"><b>Заказ</b><span>${items.length ? `${items.length} ${items.length === 1 ? 'позиция' : items.length < 5 ? 'позиции' : 'позиций'}` : ''}</span>${btn('Добавить', { kind: 'sm', icon: 'plus', tap: tap.add })}</div>
     ${strip ? `<div class="gx-fold"${mk(strip.mark)}><div class="gx-strip">${ic('receipt', 19)}
-      <div style="flex:1;min-width:0"><b style="display:block;font-size:13.5px">Новое в заказе: ${strip.n} шт.</b><span class="gx-mu" style="font-size:11.5px">бегунок ещё не печатали</span></div>
-      ${btn('На кухню', { kind: 'sm', icon: 'printer', tap: strip.tap })}</div></div>` : ''}
+      <div style="flex:1;min-width:0"><b style="display:block;font-size:13.5px">Новое в заказе: ${strip.n} шт.</b><span class="gx-mu" style="font-size:11.5px">кухня его ещё не видит</span></div>
+      ${btn('На кухню', { kind: 'sm', tap: strip.tap })}</div></div>` : ''}
     ${list}
-    <div style="position:absolute;left:0;right:0;bottom:0;height:86px;background:var(--sf);border-top:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;padding:0 16px 8px">
-      <div><div class="gx-mu gx-small">Итого</div><b style="font-size:22px">${total}</b></div>
-      ${btn('Закрыть стол', { kind: 'ok', tap: tap.close, icon: 'cash', style: 'padding:0 18px' })}</div>
+    <div class="gx-foot-bar"><div><span>Итого</span><b>${total}</b></div>
+      <span class="gx-pre"${tp(tap.pre)}>${ic('receipt', 17)}Предчек</span>${btn('Оплатить', { tap: tap.close })}</div>
   </div>`;
 }
 
-const CATS = [
-  ['Миксы', 'hookah', 'linear-gradient(140deg,#4A2F22,#22180F)'], ['Завтраки', 'fork', ''], ['Салаты', 'fork', ''],
-  ['Супы', 'fork', ''], ['Горячее', 'fork', ''], ['Пицца и хачапури', 'fork', ''],
-  ['Чай', 'cup', 'linear-gradient(140deg,#2E3324,#181A12)'], ['Кофе', 'cup', 'linear-gradient(140deg,#3B2C22,#1C1510)'], ['Напитки', 'cup', 'linear-gradient(140deg,#24303A,#12181D)'],
-];
+const CATS = [['Миксы', '', 14], ['Завтраки', 'syrniki', 8], ['Салаты', 'caesar', 9], ['Супы', 'ramen', 6], ['Горячее', 'carbonara', 12],
+  ['Пицца и хачапури', 'khachapuri', 7], ['Чай', 'oolong', 11], ['Кофе', 'latte', 10], ['Десерты', 'cheesecake', 8], ['Напитки', 'lemonade', 13]];
 
-function menuCats({ tap = '', count = 0 } = {}) {
-  return `<div class="gx-app">${status()}${appBar({ title: 'Меню', left: 'back', right: ['scan'] })}
-    <div class="gx-search">${ic('search', 18)}Поиск по меню…</div>
-    <div class="gx-tiles" style="grid-template-columns:repeat(3,1fr)">${CATS.map(([n, icn, g]) =>
-      `<div class="gx-tile" style="height:100px;${g ? `--g:${g}` : ''}"${tp(n === tap ? 'cat' : '')}>${ic(icn, 20)}<span style="font-size:13px">${n}</span></div>`).join('')}</div>
-    <div class="gx-bottom">${btn(`Перейти к чеку${count ? ` (${count})` : ''}`, { tap: 'tocheck' })}</div></div>`;
+// Меню официанта: сверху поиск, внизу «К счёту».
+const menuTop = (tapLeft = '') => `<div class="gx-bar"><div class="gx-bar-btn"${tp(tapLeft)}>${ic('back', 22)}</div>
+  <div class="gx-search" style="flex:1;margin:0">${ic('search', 17)}Поиск по меню</div><div class="gx-bar-btn">${ic('scan', 20)}</div></div>`;
+const dishes = (n) => `${n} ${n === 1 ? 'блюдо' : n < 5 ? 'блюда' : 'блюд'}`;
+const toCheck = (n, sum, k = '') => `<div class="gx-bottom"><div class="gx-b gx-tocheck"${tp('tocheck')}><span>К счёту${n ? `<span${mk(k)}${k ? ' class="gx-hide"' : ''}>, ${dishes(n)}</span>` : ''}</span>${sum ? `<b${mk(k)}${k ? ' class="gx-hide"' : ''}>${sum}</b>` : ''}</div></div>`;
+
+function menuCats({ tap = '', count = 0, sum = '' } = {}) {
+  return `<div class="gx-app">${status()}${menuTop()}
+    <div class="gx-tiles gx-cats">${CATS.map(([n, img, q]) => `<div class="gx-tile"${img ? ` style="--g:url(/demo-menu/${img}.jpg) center / cover"` : ''}${tp(n === tap ? 'cat' : '')}><span>${n}<small>${q} позиций</small></span></div>`).join('')}</div>
+    ${toCheck(count, sum)}</div>`;
 }
 
-function menuItems({ title, items, tap = '', count = 0, countMark = '' }) {
-  return `<div class="gx-app">${status()}${appBar({ title, left: 'back', tapLeft: 'back' })}
-    <div class="gx-tiles" style="gap:10px">${items.map((it) => `<div class="gx-card" style="height:150px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;background:var(--sf)">
-      <div style="height:62px;border-radius:10px;background:var(--el);display:flex;align-items:center;justify-content:center;color:var(--mu)">${ic(it.icon || 'fork', 22)}</div>
-      <div><b style="display:block;font-size:13.5px;line-height:1.25">${it.n}</b>
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:5px"><span class="gx-brass" style="font-size:12.5px;font-weight:600">${it.p}</span>
-      <span style="display:flex;align-items:center;gap:6px"><span class="gx-qty"${mk(it.n === tap ? 'q' : '')}>1</span><span style="width:26px;height:26px;border-radius:50%;background:var(--pr);color:#FFF7F0;display:flex;align-items:center;justify-content:center"${tp(it.n === tap ? 'item' : '')}>${ic('plus', 15, 2.4)}</span></span></div></div>
-    </div>`).join('')}</div>
-    <div class="gx-bottom">${btn(`Перейти к чеку<span${mk(countMark)} class="gx-hide"${countMark ? '' : ' style="opacity:1"'}>&nbsp;(${count})</span>`, { tap: 'tocheck' })}</div></div>`;
+function menuItems({ title, items, tap = '', count = 0, sum = '', countMark = '' }) {
+  return `<div class="gx-app">${status()}${menuTop('back')}
+    <div class="gx-chips" style="flex-wrap:nowrap;overflow:hidden">${[title, ...CATS.map((c) => c[0]).filter((c) => c !== title).slice(3, 7)].map((c, i) => `<span class="gx-chip${i ? '' : ' on'}">${c}</span>`).join('')}</div>
+    <div class="gx-rows-t">${title}</div>
+    <div class="gx-tiles">${items.map((it) => `<div class="gx-dish"${it.n === tap ? tp('item') + mk('q') : ''}>${it.img ? `<i style="${photo(it.img)}"></i>` : ''}
+      <span class="gx-dish-q">1</span><b>${it.n}</b><span class="gx-dish-p">${it.p}</span></div>`).join('')}</div>
+    ${toCheck(count, sum, countMark)}</div>`;
 }
 
-function payment({ total = '1 420', tap = {}, mixed = false } = {}) {
-  const row = (l, v, extra = '') => `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
-    <span style="flex:1;font-size:14px">${l}</span><div class="gx-f" style="width:132px;height:42px;justify-content:flex-end;color:var(--tx)">${v}</div>${extra}</div>`;
-  const sw = (l, k) => `<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0"${mk(k)}><span style="font-size:14px">${l}</span><span class="gx-sw"${tp(k)}></span></div>`;
-  return `<div class="gx-app">${status()}${appBar({ title: 'Назад', left: 'back' })}
-    <div style="padding:0 16px"><div style="font-size:24px;font-weight:600;margin:2px 0 14px">К оплате: ${total} ₽</div>
-    <div class="gx-card" style="padding:12px 14px;margin-bottom:12px"><b style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:10px"><span class="gx-brass">${ic('wallet', 18)}</span>Бонусы гостя</b>
-      <div style="display:flex;gap:8px">${field('', { ph: 'Телефон гостя', style: 'flex:1;height:42px' })}${btn('Найти', { kind: 'ghost sm' })}</div></div>
-    <div style="display:flex;align-items:center;gap:6px;color:var(--mu);font-size:13px;margin:0 0 14px">${ic('plus', 15)} Добавить чаевые</div>
-    ${row('Наличными:', total.replace(' ', ''))}${row('Банковской картой:', '0')}${row('Оплата с терминала:', '0')}${row('За счёт заведения:', '0')}
-    <div class="gx-sep" style="margin:6px 0 4px"></div>
-    ${sw('Закрыть без оплаты', '')}${sw('Распечатать чек', 'print')}
-    ${mixed ? `<div class="gx-unfold"${mk('print')}><div style="display:flex;align-items:center;gap:10px;padding:4px 0 4px 16px"${mk('one')}>
-      <span style="flex:1;font-size:13.5px;line-height:1.3">Миксы — отдельным чеком<br><span class="gx-mu" style="font-size:11.5px"><span class="gx-show"${mk('one')}>Два чека: «Миксы» и «Кухня и бар»</span><span class="gx-alt"${mk('one')}>Всё одним общим чеком</span></span></span>
-      <span class="gx-sw inv"${tp('one')}></span></div></div>` : ''}</div>
-    <div class="gx-bottom">${btn('Оплатить', { tap: 'pay' })}</div></div>`;
+// Оплата: сумма, чем платит гость, «Гость даёт» и «Оплатить» внизу.
+function payment({ total = '1 420', table = 'Стол 2', method = 'cash', tapWay = '', mixed = false, tips = '', phone = '', found = '', aggr = false } = {}) {
+  const way = (k, icn, l) => `<div class="${cls('gx-way', k === method && 'on')}"${tp(k === tapWay ? 'way' : '')}${k === tapWay ? mk('way') : ''}>${ic(icn, 21)}${l}</div>`;
+  const sw = (l, k) => `<div class="gx-sw-row"${mk(k)}><span>${l}</span><span class="gx-sw"${tp(k)}></span></div>`;
+  const n = Number(total.replace(/\s/g, ''));
+  const notes = [...new Set([Math.ceil(n / 100) * 100, Math.ceil(n / 500) * 500, Math.ceil(n / 1000) * 1000, 5000])].filter((v) => v > n).slice(0, 2);
+  return `<div class="gx-app">${status()}${appBar({ title: 'Оплата', left: 'back' })}
+    <div class="gx-due"><span>${table}</span><b>${total} ₽</b></div>
+    <div style="padding:0 14px">
+      <div class="gx-card gx-opts">
+        <div class="gx-opt"><span class="gx-brass">${ic('wallet', 18)}</span>${phone ? field('', { type: phone, ph: 'Телефон гостя', style: 'flex:1;height:42px' }) : '<span style="flex:1">Бонусы гостя</span>'}${btn('Найти', { kind: 'ghost sm', tap: phone ? 'find' : '' })}</div>${found}
+        <div class="gx-opt"${tp(tips)}><span class="gx-brass">${ic('plus', 18)}</span><span style="flex:1">Добавить чаевые</span></div>
+        ${sw('Распечатать чек', 'print')}
+        ${mixed ? `<div class="gx-unfold"${mk('print')}><div class="gx-sw-row"${mk('one')}><span>Миксы — отдельным чеком<br><small class="gx-mu"><span class="gx-show"${mk('one')}>Два чека: «Миксы» и «Кухня и бар»</span><span class="gx-alt"${mk('one')}>Всё одним общим чеком</span></small></span><span class="gx-sw inv"${tp('one')}></span></div></div>` : ''}
+      </div></div>
+    <div class="gx-pay">
+      ${aggr ? `<div class="gx-way-l"${tp('ya')}${mk('ya')}>${ic('truck', 18)}<span style="flex:1">Яндекс Еда</span><b><span class="gx-show"${mk('ya')}>0 ₽</span><span class="gx-alt"${mk('ya')}>${total} ₽</span></b></div>` : ''}
+      <div class="gx-ways">${way('cash', 'cash', 'Наличные')}${way('card', 'card', 'Картой')}${way('term', 'phone', 'Терминал')}</div>
+      <div class="${cls('gx-card gx-give', tapWay && 'gx-fold')}"${tapWay ? mk('way') : ''}><div><span>Гость даёт<b>${total} ₽</b></span><span style="text-align:right">Сдача<b>0 ₽</b></span></div>
+        <div class="gx-chips" style="padding:0;margin:10px 0 0"><span class="gx-chip on">Без сдачи</span>${notes.map((v) => `<span class="gx-chip">${v.toLocaleString('ru-RU')}</span>`).join('')}</div></div>
+      ${btn(`Оплатить ${total} ₽`, { tap: 'pay' })}</div></div>`;
 }
 
 /* ---- Админ ---- */
@@ -305,14 +294,19 @@ const ADMIN_TILES = [
   ['chart', 'Отчёты'], ['map', 'Карта зала'], ['timer', 'Длительность сеанса'], ['hourglass', 'Тайм-кафе'], ['fork', 'Меню'],
   ['box', 'Склад'], ['users', 'Сотрудники'], ['timer', 'Смены сотрудников'], ['wallet', 'Зарплата'],
 ];
+const ADMIN_HINT = {
+  'Отчёты': 'Выручка, продажи, сотрудники', 'Карта зала': 'Столы, зоны и стены', 'Длительность сеанса': 'Время гостя за столом', 'Тайм-кафе': 'Оплата за время',
+  'Меню': 'Разделы, блюда и цены', 'Склад': 'Остатки, приход и списание', 'Сотрудники': 'Должности, PIN и ставки', 'Смены сотрудников': 'Табель и часы', 'Зарплата': 'Начисления и выплаты',
+  'Обслуживание': 'Процент к счёту', 'Интеграции': 'Принтер, касса, терминал', 'Профиль заведения': 'Адрес, часы и функции', 'Гости': 'Бонусы и история', 'Программа лояльности': 'Уровни и кешбэк',
+  'Скидочные карты': 'Номера и проценты', 'Сертификаты': 'Продажа и остаток', 'Отзывы': 'Оценки гостей', 'Лента для гостей': 'Новости с фото', 'QR-коды столов': 'Наклейки на столы',
+  'ИИ-разборы': 'Меню, закупка, смены', 'Активность и журнал': 'Кто и что сделал', 'Настройки ИИ': 'Помощники и лимиты', 'Звонки и сигналы': 'Звук и вибрация',
+};
 
-function adminHome({ tap = '', tiles = ADMIN_TILES } = {}) {
+function adminHome({ tap = '', tiles = ADMIN_TILES, group = 'Каждый день' } = {}) {
   return `<div class="gx-app">${status()}
-    <div class="gx-bar" style="padding-left:16px"><div class="gx-bar-title"><b style="font-size:17px">Админ · Ольга</b></div>
-      <div class="gx-bar-btn">${ic('dl', 20)}</div><div class="gx-bar-btn">${ic('logout', 20)}</div></div>
-    <div class="gx-h" style="color:var(--tx);font-size:14px">Работа заведения</div>
-    <div class="gx-tiles" style="gap:10px">${tiles.map(([icn, t]) => `<div class="gx-card" style="height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px"${tp(t === tap ? 'tile' : '')}>
-      ${ic(icn, 24)}<span style="font-size:13px;font-weight:500">${t}</span></div>`).join('')}</div></div>`;
+    <div class="gx-adm-h"><div><b>Управление</b><span>Ольга, администратор</span></div><i>${ic('dl', 20)}</i><i>${ic('logout', 20)}</i></div>
+    <div class="gx-adm-g">${group}</div>
+    <div class="gx-card" style="margin:0 14px;overflow:hidden">${tiles.map(([icn, t]) => `<div class="gx-row gx-adm"${tp(t === tap ? 'tile' : '')}><span class="gx-ico">${ic(icn, 18)}</span><div class="gx-row-t"><b>${t}</b>${ADMIN_HINT[t] ? `<span>${ADMIN_HINT[t]}</span>` : ''}</div></div>`).join('')}</div></div>`;
 }
 
 const switchRow = (t, s, { on = false, tap = '', mark = '' } = {}) =>
@@ -456,14 +450,14 @@ function splitScreen({ people = 2, each = '750 ₽', total = '1 500 ₽', tap = 
       <div class="gx-card" style="padding:18px 16px;text-align:center;margin-top:12px"><div class="gx-mu" style="font-size:13px">С каждого</div>
         <b style="display:block;font-size:34px;color:var(--ok);margin:4px 0"><span class="gx-show"${mk('n')}>${each}</span><span class="gx-alt"${mk('n')}>500 ₽</span></b>
         <span class="gx-mu" style="font-size:13px">Счёт ${total}</span></div>
-      <p class="gx-mu" style="font-size:12.5px;line-height:1.45;margin:14px 2px 0">Оплату принимайте на экране «Закрыть стол» — по частям: наличными, картой, с терминала.</p>
+      <p class="gx-mu" style="font-size:12.5px;line-height:1.45;margin:14px 2px 0">Каждый платит свою часть своим способом: наличными, картой, с терминала.</p>
     </div></div>`;
 }
 
 const reqCard = ({ table, min, text, tone = 'warn', body = '', acts = '' }) =>
-  `<div class="gx-card" style="padding:14px 14px 12px;margin-bottom:10px;border-color:${tone === 'ok' ? 'var(--okb)' : 'rgba(217,168,78,.6)'};border-width:1.5px">
+  `<div class="gx-card" style="padding:14px 14px 12px;margin-bottom:10px;border-color:${tone === 'ok' ? 'var(--okb)' : 'rgba(242,162,78,.6)'};border-width:1.5px">
     <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:16px">${table}</b>
-    <span style="font-size:11.5px;padding:3px 8px;border-radius:9px;background:${tone === 'ok' ? 'rgba(109,178,135,.18)' : 'rgba(217,168,78,.2)'};color:${tone === 'ok' ? 'var(--ok)' : 'var(--warn)'};font-weight:600">${min}</span></div>
+    <span style="font-size:11.5px;padding:3px 8px;border-radius:9px;background:${tone === 'ok' ? 'rgba(124,192,150,.18)' : 'rgba(242,162,78,.2)'};color:${tone === 'ok' ? 'var(--ok)' : 'var(--warn)'};font-weight:600">${min}</span></div>
     <div class="gx-mu" style="font-size:12.5px;margin:3px 0 10px">${text}</div>${body}${acts}</div>`;
 
 function queueScreen({ accepted = false } = {}) {
@@ -471,8 +465,8 @@ function queueScreen({ accepted = false } = {}) {
     <div${mk('gone')} class="gx-fold">${reqCard({ table: 'Стол 1', min: '1 мин', text: 'Заказ из приложения · 710 ₽', tone: 'ok',
       body: '<div style="font-size:13.5px;line-height:1.6;margin-bottom:12px">Чизкейк Нью-Йорк ×1<br>Латте ×1</div>',
       acts: `<div style="display:flex;align-items:center;gap:8px">${btn('Принять в чек', { kind: 'ok sm', tap: 'accept', style: 'flex:1' })}${btn('Отклонить', { kind: 'text', style: 'height:38px;font-size:13.5px' })}</div>` })}</div>
-    ${reqCard({ table: 'Диван 8', min: '4 мин', text: 'Счёт, пожалуйста', acts: btn('Выполнено', { kind: 'sm', style: 'background:#D9A84E;color:#1D160C' }) })}
-    ${reqCard({ table: 'Стол 1', min: '2 мин', text: 'Поменять угли', acts: btn('Выполнено', { kind: 'sm', style: 'background:#D9A84E;color:#1D160C' }) })}
+    ${reqCard({ table: 'Диван 8', min: '4 мин', text: 'Счёт, пожалуйста', acts: btn('Выполнено', { kind: 'sm' }) })}
+    ${reqCard({ table: 'Стол 1', min: '2 мин', text: 'Поменять угли', acts: btn('Выполнено', { kind: 'sm' }) })}
     ${accepted ? '' : ''}</div></div>`;
 }
 
@@ -497,7 +491,7 @@ const venueSheet = sheet(`<b style="display:block;font-size:19px">Смена з�
   <div style="font-weight:600;font-size:13.5px;margin:14px 0 8px">Сейчас на смене · 2</div>
   <div style="display:flex;justify-content:space-between;font-size:13.5px;padding:5px 0"><span>Максим · мастер миксов</span><span class="gx-mu">с 12:05</span></div>
   <div style="display:flex;justify-content:space-between;font-size:13.5px;padding:5px 0 12px"><span>Алина · официант</span><span class="gx-mu">с 17:40</span></div>
-  ${btn('X-отчёт', { icon: 'receipt', style: 'margin-bottom:10px' })}${btn('Закрыть смену заведения', { kind: 'ghost', tap: 'closev', style: 'color:#E07A5F;border-color:rgba(212,85,63,.4)' })}`);
+  ${btn('X-отчёт', { icon: 'receipt', style: 'margin-bottom:10px' })}${btn('Закрыть смену заведения', { kind: 'ghost', tap: 'closev', style: 'color:var(--bad);border-color:rgba(236,106,76,.4)' })}`);
 
 function closeDialog() {
   const line = (l, v, b) => `<div style="display:flex;justify-content:space-between;font-size:${b ? 14 : 12.5}px;${b ? 'font-weight:600;color:var(--tx)' : 'color:var(--mu)'};padding:2px 0"><span>${l}</span><span>${v}</span></div>`;
@@ -583,7 +577,7 @@ function printerSettings({ tickets = false } = {}) {
       <b style="display:flex;align-items:center;gap:8px;font-size:16px"><span class="gx-brass">${ic('printer', 19)}</span>Чековый принтер</b>
       <div class="gx-mu" style="font-size:11.5px;margin:4px 0 12px">Печатается информационный чек (не фискальный).</div>
       <div class="gx-seg2" style="width:100%;height:38px;margin-bottom:12px"><span>Не подключён</span><span class="on">Bluetooth</span><span>Wi‑Fi / LAN</span></div>
-      <div style="display:flex;align-items:center;gap:10px;font-size:13.5px;margin-bottom:6px"><span class="gx-brass">${ic('printer', 17)}</span><span style="flex:1">XP-58 · подключён</span><span style="color:#D98A5C;font-size:12.5px">Выбрать устройство</span></div>
+      <div style="display:flex;align-items:center;gap:10px;font-size:13.5px;margin-bottom:6px"><span class="gx-brass">${ic('printer', 17)}</span><span style="flex:1">XP-58 · подключён</span><span style="color:var(--br);font-size:12.5px">Выбрать устройство</span></div>
       ${switchRow('Миксы — отдельным чеком', tickets ? '' : 'Два чека: «Миксы» и «Кухня и бар», каждый со своим итогом. При оплате можно переключить для конкретного счёта.', { tap: tickets ? '' : 'split', mark: tickets ? '' : 'split', on: tickets })}
       ${tickets ? switchRow('Бегунки на кухню и бар', 'В счёте стола появится кнопка «На кухню»: печатает только новые позиции, отдельным листком для каждого цеха.', { tap: 'kt', mark: 'kt' }) : ''}
       ${btn('Тестовая печать', { kind: 'ghost sm', icon: 'printer', style: 'margin-top:6px' })}</div></div></div>`;
@@ -615,20 +609,20 @@ const receipts = `<div class="gx-scrim"></div><div class="gx-panel gx-slips">
   ${slip('Миксы', [['Классический микс x1', '1200']], '1200', 'Кухня и бар — отдельным чеком', 0)}
   ${slip('Кухня и бар', [['Сок яблочный x1', '220']], '220', '', 650)}</div>`;
 
-function hallEditor({ placed = false } = {}) {
-  const t = (n, x, y, w, h, round, k = '', extra = '') => `<div style="position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${round ? '50%' : '8px'};border:1.5px solid #5A5148;background:#24201C;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:600;color:var(--tx)${extra}"${tp(k)}${mk(k)}>${n}</div>`;
-  return `<div class="gx-app">${status()}${appBar({ title: 'Карта зала', left: 'back' })}
-    <div class="gx-chips"><span class="gx-chip on">${ic('pen', 13)} Основной зал · 11</span><span class="gx-chip">2 этаж · 9</span><span class="gx-chip">+ Зона</span></div>
-    <div class="gx-mu" style="font-size:11px;line-height:1.4;padding:0 14px 10px">Нажмите на стол — появятся стрелки, поворот и настройки. Или удерживайте его: зелёная рамка покажет, куда он встанет.</div>
-    <div style="position:relative;margin:0 12px;height:400px;border-radius:14px;background:repeating-linear-gradient(0deg,transparent 0 23px,rgba(255,255,255,.035) 23px 24px),repeating-linear-gradient(90deg,transparent 0 23px,rgba(255,255,255,.035) 23px 24px),#1A1714;border:1px solid var(--bd);overflow:hidden">
-      <div style="position:absolute;left:10px;top:10px;right:10px;bottom:10px;border:2px solid #6B6157;border-radius:4px"></div>
-      ${t('Бар', 26, 26, 120, 44, false)}${t('Стол 1', 200, 26, 54, 54, true)}${t('Стол 2', 266, 26, 54, 54, true)}
-      ${t('Стол 3', 26, 110, 66, 52, false)}${t('Стол 4', 110, 110, 66, 52, false)}${t('Стол 5', 200, 110, 66, 52, false)}
-      ${t('Диван 8', 26, 200, 92, 60, false)}${t('Стол 6', 140, 200, 66, 52, false)}
-      <div class="gx-newt"${mk('newt')} style="position:absolute;left:236px;top:290px">${t('Стол 12', 0, 0, 66, 52, false, 'drag', ';position:relative;border-color:#C46A3C;background:#2C211A')}</div>
-      <div style="position:absolute;left:150px;bottom:16px;font-size:10px;letter-spacing:.14em;color:var(--mu)">ВХОД</div>
-    </div>
-    <div style="position:absolute;right:14px;bottom:24px;display:flex;gap:8px">${btn('Стены', { kind: 'ghost sm', icon: 'wall', style: 'border-radius:22px;background:var(--el)' })}${btn('Стол', { icon: 'plus', tap: 'add', style: 'border-radius:22px;padding:0 18px;height:44px' })}</div></div>`;
+// Редактор зала: та же мебель, у выбранного стола — своя панель.
+function hallEditor({ sel = '', tap = {} } = {}) {
+  const field = hallField(HALL.map((t) => ({ n: t.n, s: t.s, st: t.n === sel ? 'sel' : 'free', lines: [seats(t.s)] })), (t) => tp(tap[t.n]),
+    `<div class="gx-newt"${mk('newt')}>${hallTile({ n: 'Стол 9', s: 4, st: 'sel', lines: ['4 места'] }, '', tp('drag'))}</div>`);
+  const move = ['left', 'right', 'up', 'down', 'turn'].map((i) => `<span>${ic(i, 18, 2)}</span>`).join('');
+  return `<div class="gx-app">${status()}${appBar({ title: 'Редактор зала', left: 'back' })}
+    <div class="gx-chips"><span class="gx-chip on">${ic('pen', 13, 2)}Весь зал <em>8</em></span><span class="gx-chip">${ic('plus', 13, 2)}Зона</span></div>
+    <div class="gx-map">${field}</div>
+    <div class="gx-hp" style="min-height:0">${sel
+    ? `<div class="gx-hp-h"><div><h5>${sel}</h5><span>4 места, квадратный</span></div></div>
+      <div class="gx-moves">${move}<span class="bad"${tp(tap.del)}>${ic('trash', 18, 2)}</span></div>
+      <div class="gx-hp-b">${btn('Изменить')}${btn('Такой же рядом', { kind: 'ghost' })}</div>`
+    : `<div class="gx-hp-h"><div><h5>8 столов, 36 мест</h5><span>Нажмите на стол, чтобы подвинуть или изменить</span></div></div>
+      <div class="gx-hp-b">${btn('Стол', { icon: 'plus', tap: 'add' })}${btn('Стены', { kind: 'ghost', icon: 'wall' })}${btn('Надпись', { kind: 'ghost' })}</div>`}</div></div>`;
 }
 
 const newTableDialog = dialog('Новый стол', `${field('Название', { type: 'tname', focus: true, ph: '' })}
@@ -636,7 +630,7 @@ const newTableDialog = dialog('Новый стол', `${field('Название'
   <div style="display:flex;align-items:center;justify-content:space-between;margin:0 0 4px;font-size:14px"><span>Чеков одновременно</span><span style="display:flex;align-items:center;gap:14px"><span class="gx-mu">${ic('minus', 18)}</span><b>1</b><span class="gx-mu">${ic('plus', 18)}</span></span></div>
   <div class="gx-mu" style="font-size:11.5px;margin-bottom:10px">Несколько чеков — когда компания платит раздельно.</div>
   <div class="gx-mu" style="font-size:12px;margin-bottom:6px">Форма</div>
-  <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="gx-chip on" style="height:30px">Прямоугольный</span><span class="gx-chip" style="height:30px">Круглый</span><span class="gx-chip" style="height:30px">Диван</span></div>`,
+  <div style="display:flex;gap:6px;flex-wrap:wrap">${['Квадратный', 'Круглый', 'Длинный', 'Овальный', 'Угловой', 'Стойка'].map((t, i) => `<span class="gx-chip${i ? '' : ' on'}" style="height:30px;padding:0 11px;font-size:12px">${t}</span>`).join('')}</div>`,
   `${btn('Отмена', { kind: 'text' })}${btn('Сохранить', { kind: 'sm', tap: 'save' })}`);
 
 function kitchenScreen() {
@@ -647,7 +641,7 @@ function kitchenScreen() {
   const ticket = (table, sub, min, tone, lines, k) => `<div class="gx-card gx-fold"${mk(k)} style="padding:12px 14px;margin-bottom:10px">
     <div style="display:flex;align-items:flex-start;justify-content:space-between">
       <div><b style="font-size:17px">${table}</b><div class="gx-mu" style="font-size:12px">${sub}</div></div>
-      <span style="padding:3px 9px;border-radius:9px;font-weight:700;font-size:12.5px;background:${tone === 'warn' ? 'rgba(217,168,78,.16)' : 'rgba(163,154,142,.14)'};color:${tone === 'warn' ? 'var(--warn)' : 'var(--mu)'}">${min} мин</span></div>
+      <span style="padding:3px 9px;border-radius:9px;font-weight:700;font-size:12.5px;background:${tone === 'warn' ? 'rgba(242,162,78,.16)' : 'rgba(189,174,155,.14)'};color:${tone === 'warn' ? 'var(--warn)' : 'var(--mu)'}">${min} мин</span></div>
     <div class="gx-sep" style="margin:9px 0 4px"></div>${lines}
     ${btn('Всё готово', { kind: 'ok sm', icon: 'checks', tap: k, style: 'margin-top:8px' })}</div>`;
   return `<div class="gx-app">${status()}${appBar({ title: 'Кухня и бар', left: 'back' })}
@@ -692,12 +686,12 @@ function webBranding() {
 const DIGITS = (code, from = 1) => [...code].map((d, i) => ({ tap: 'k' + d, mark: 'd' + (from + i), fast: true }));
 
 const HOOKAHS = [
-  { n: 'Микс на молоке', p: '1 500 ₽', icon: 'hookah' }, { n: 'Микс на ананасе', p: '2 000 ₽', icon: 'hookah' },
-  { n: 'Перезабивка', p: '700 ₽', icon: 'hookah' }, { n: 'Классический микс', p: '1 200 ₽', icon: 'hookah' },
+  { n: 'Микс на молоке', p: '1 500 ₽' }, { n: 'Микс на ананасе', p: '2 000 ₽' },
+  { n: 'Перезабивка', p: '700 ₽' }, { n: 'Классический микс', p: '1 200 ₽' },
 ];
 const DRINKS = [
-  { n: 'Сок яблочный', p: '220 ₽', icon: 'cup' }, { n: 'Кола', p: '250 ₽', icon: 'cup' },
-  { n: 'Вода негазированная', p: '150 ₽', icon: 'cup' }, { n: 'Морс клюквенный', p: '250 ₽', icon: 'cup' },
+  { n: 'Сок яблочный', p: '220 ₽', img: 'apple-juice' }, { n: 'Кола', p: '250 ₽', img: 'cola' },
+  { n: 'Лимонад манго', p: '390 ₽', img: 'lemonade' }, { n: 'Морс клюквенный', p: '250 ₽', img: 'mors' },
 ];
 const ORDER = [
   { n: 'Классический микс', p: '1 200 ₽', q: 1, sum: '1 200 ₽' },
@@ -774,7 +768,7 @@ function guestMenu() {
         <b style="font-size:13.5px">${n}</b>
         <div style="display:flex;align-items:center;justify-content:space-between"><span class="gx-brass" style="font-weight:600">${p}</span>
         ${q < 0 ? '<span class="gx-mu" style="font-size:10.5px;text-align:right;line-height:1.2">Только<br>в заведении</span>'
-    : `<span style="display:flex;align-items:center;gap:6px">${q ? '<b>1</b>' : ''}<span style="width:26px;height:26px;border-radius:50%;background:var(--pr);color:#FFF7F0;display:flex;align-items:center;justify-content:center">${ic('plus', 15, 2.4)}</span></span>`}</div></div>`).join('')}</div>
+    : `<span style="display:flex;align-items:center;gap:6px">${q ? '<b>1</b>' : ''}<span style="width:26px;height:26px;border-radius:50%;background:var(--pr);color:var(--onpr);display:flex;align-items:center;justify-content:center">${ic('plus', 15, 2.4)}</span></span>`}</div></div>`).join('')}</div>
     <div class="gx-card" style="margin:14px 14px 0;padding:14px"><b style="font-size:14px">Ваш заказ: 2 позиции · 940 ₽</b>
       <div class="gx-mu" style="font-size:12px;margin:4px 0 10px">Доставка или самовывоз: заведение позвонит и подтвердит заказ.</div>
       ${btn('Доставка или с собой', { icon: 'bag', tap: 'go' })}</div></div>`;
@@ -849,20 +843,18 @@ X.chips = (list, on = 0, tapIdx = -1, tapKey = '') =>
   `<div class="gx-chips" style="padding:0 0 10px">${list.map((c, i) => `<span class="gx-chip${i === on ? ' on' : ''}"${i === tapIdx ? tp(tapKey) + mk(tapKey) : ''}>${c}</span>`).join('')}</div>`;
 X.h = (t) => `<div style="font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);margin:12px 2px 8px">${t}</div>`;
 X.fab = (label, k, icon = 'plus') => `<div style="position:absolute;right:14px;bottom:22px">${btn(label, { icon, tap: k, style: 'border-radius:24px;padding:0 18px;box-shadow:0 8px 20px rgba(0,0,0,.4)' })}</div>`;
-X.stars = (n) => `<span style="color:#D9A84E;letter-spacing:1px">${'★'.repeat(n)}<span style="color:var(--bd)">${'★'.repeat(5 - n)}</span></span>`;
+X.stars = (n) => `<span style="color:var(--warn);letter-spacing:1px">${'★'.repeat(n)}<span style="color:var(--bd)">${'★'.repeat(5 - n)}</span></span>`;
 
 const GUEST_TILES = [['users', 'Гости'], ['star', 'Программа лояльности'], ['card', 'Скидочные карты'], ['gem', 'Сертификаты'],
   ['star', 'Отзывы'], ['image', 'Лента для гостей'], ['qr', 'QR-коды столов'], ['store', 'Профиль заведения']];
 const AI_TILES = [['spark', 'ИИ-разборы'], ['checks', 'Активность и журнал'], ['spark', 'Настройки ИИ'], ['gear', 'Интеграции']];
-X.admin = (group, tiles, tap) => adminHome({ tap, tiles }).replace('>Работа заведения<', `>${group}<`);
+X.admin = (group, tiles, tap) => adminHome({ tap, tiles, group });
 
 // Боковое меню с пунктом «Обновления» внизу.
 X.drawerUpd = (tapKey) => drawer().replace(/<\/div>$/, `<div class="gx-di-sep"></div>${drawerItem({ icon: 'dl', t: 'Обновления', s: 'Версия 1.41 · есть новая', tap: tapKey, badge: '1' })}</div>`);
 
 /* ---- Счёт стола с «Предчеком» ---- */
-X.checkWithPre = (o) => tableCheck(o).replace(
-  btn('Закрыть стол', { kind: 'ok', tap: o.tap?.close, icon: 'cash', style: 'padding:0 18px' }),
-  `<span style="display:flex;gap:8px">${btn('Предчек', { kind: 'ghost sm', tap: 'pre', style: 'height:46px;padding:0 12px' })}${btn('Закрыть стол', { kind: 'ok', style: 'padding:0 14px;white-space:nowrap' })}</span>`).replace('<b style="font-size:22px">', '<b style="font-size:20px;white-space:nowrap">');
+X.checkWithPre = (o) => tableCheck({ ...o, tap: { pre: 'pre', ...o.tap } });
 X.preSlip = `<div class="gx-scrim"></div><div class="gx-panel gx-slips"><div class="gx-slip" style="width:236px">
   <div style="text-align:center;font-weight:700;font-size:14px">КАФЕ «ЛЕТО»</div>
   <div style="text-align:center;font-weight:700;font-size:12.5px;margin:2px 0 4px">ПРЕДВАРИТЕЛЬНЫЙ СЧЁТ</div>
@@ -884,10 +876,10 @@ X.receipts = () => X.scr('История чеков', `${X.chips(['Сегодн�
 X.receipt = () => X.scr('Чек · Стол 2', X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:6px">Сегодня, 21:52 · Алина · наличными</div>
   ${X.line('Классический микс ×1', '1 200 ₽')}${X.line('Сок яблочный ×2', '440 ₽')}${X.line('Чизкейк ×1', '390 ₽')}${X.line('Скидка по карте 10%', '−83 ₽', { mu: true })}
   <div class="gx-sep" style="margin:6px 0"></div>${X.line('К оплате', '1 947 ₽', { b: true })}
-  <div class="gx-hide"${mk('ref')} style="margin-top:8px;padding:6px 10px;border-radius:9px;background:rgba(212,85,63,.14);color:#E07A5F;font-size:12.5px;font-weight:600">Возврат оформлен · 21:58 · Ольга</div>`),
-  { bottom: btn('Возврат чека', { kind: 'ghost', tap: 'ret', style: 'color:#E07A5F;border-color:rgba(212,85,63,.4)' }) });
+  <div class="gx-hide"${mk('ref')} style="margin-top:8px;padding:6px 10px;border-radius:9px;background:rgba(236,106,76,.14);color:var(--bad);font-size:12.5px;font-weight:600">Возврат оформлен · 21:58 · Ольга</div>`),
+  { bottom: btn('Возврат чека', { kind: 'ghost', tap: 'ret', style: 'color:var(--bad);border-color:rgba(236,106,76,.4)' }) });
 X.refundDialog = dialog('Возврат чека', '<p>Вернуть гостю 1 947 ₽ наличными? Возврат попадёт в X-отчёт, отчёты и журнал, процент сотрудников с этого чека пропадёт.</p>',
-  `${btn('Отмена', { kind: 'text' })}${btn('Оформить возврат', { kind: 'sm', tap: 'do', style: 'background:#C4553F' })}`);
+  `${btn('Отмена', { kind: 'text' })}${btn('Оформить возврат', { kind: 'sm', tap: 'do', style: 'background:var(--bad);color:#240A04' })}`);
 
 /* ---- Касса: наличные ---- */
 X.cash = ({ done = false } = {}) => X.scr('Касса', `${X.card(`<div class="gx-mu" style="font-size:12px">Должно быть в кассе</div>
@@ -895,7 +887,7 @@ X.cash = ({ done = false } = {}) => X.scr('Касса', `${X.card(`<div class="g
     <div class="gx-mu" style="font-size:12px;margin-top:2px">Размен 5 000 ₽ + наличные за чеки 7 580 ₽</div>`)}
   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px">${btn('Внесение', { kind: 'ghost sm' })}${btn('Выплата', { kind: 'ghost sm', tap: 'pay' })}${btn('Инкассация', { kind: 'ghost sm' })}</div>
   ${X.h('Операции за смену')}
-  <div class="gx-unfold"${mk('out')}>${X.card(`<div style="display:flex;justify-content:space-between"><b style="font-size:14px">Выплата · −2 000 ₽</b><span class="gx-mu" style="font-size:11.5px">21:20 · Ольга</span></div><div class="gx-mu" style="font-size:12px;margin:2px 0 8px">Курьер Сергей, доставка лимонов</div><span style="font-size:12.5px;color:#E07A5F">Отменить операцию</span>`)}</div>
+  <div class="gx-unfold"${mk('out')}>${X.card(`<div style="display:flex;justify-content:space-between"><b style="font-size:14px">Выплата · −2 000 ₽</b><span class="gx-mu" style="font-size:11.5px">21:20 · Ольга</span></div><div class="gx-mu" style="font-size:12px;margin:2px 0 8px">Курьер Сергей, доставка лимонов</div><span style="font-size:12.5px;color:var(--bad)">Отменить операцию</span>`)}</div>
   ${X.card(`<div style="display:flex;justify-content:space-between"><b style="font-size:14px">Внесение · +5 000 ₽</b><span class="gx-mu" style="font-size:11.5px">12:02 · Ольга</span></div><div class="gx-mu" style="font-size:12px;margin-top:2px">Размен из сейфа</div>`)}`);
 X.payoutDialog = dialog('Выплата из кассы', `${field('Сумма, ₽', { type: 'sum', focus: true })}<div style="height:8px"></div>${field('Кому и за что', { type: 'why' })}`,
   `${btn('Отмена', { kind: 'text' })}${btn('Провести', { kind: 'sm', tap: 'ok' })}`);
@@ -905,7 +897,7 @@ X.xreport = () => X.scr('X-отчёт', `${X.chips(['Текущая смена',
   ${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:4px">Смена открыта в 12:00 · 38 чеков</div>
     ${X.line('Наличными', '7 580 ₽')}${X.line('Картой', '12 340 ₽')}
     ${X.line('Терминалом', '9 200 ₽')}<div style="padding-left:12px">${X.line('· Сбер', '6 100 ₽', { mu: true })}${X.line('· Т-Банк', '3 100 ₽', { mu: true })}</div>
-    ${X.line('Агрегатор · Яндекс Еда', '2 640 ₽')}${X.line('Онлайн из приложения', '1 880 ₽')}${X.line('Возвраты', '−1 947 ₽', { c: '#E07A5F' })}${X.line('Чаевые (вне выручки)', '1 300 ₽', { mu: true })}
+    ${X.line('Агрегатор · Яндекс Еда', '2 640 ₽')}${X.line('Онлайн из приложения', '1 880 ₽')}${X.line('Возвраты', '−1 947 ₽', { c: 'var(--bad)' })}${X.line('Чаевые (вне выручки)', '1 300 ₽', { mu: true })}
     <div class="gx-sep" style="margin:6px 0"></div>${X.line('Итого выручка', '31 693 ₽', { b: true })}${X.line('Наличные в кассе', '10 580 ₽', { b: true, k: 'cash' })}`)}`,
   { bottom: `<div style="display:flex;gap:8px">${btn('Распечатать', { icon: 'printer', tap: 'print', style: 'flex:1' })}${btn('Скопировать', { kind: 'ghost', tap: 'copy', style: 'flex:1' })}</div>` });
 
@@ -923,7 +915,7 @@ X.waitDialog = dialog('Записать гостя', `${field('Имя', { type: 
 X.qrGrid = () => X.scr('QR-коды столов', `<div class="gx-mu" style="font-size:12px;line-height:1.4;margin-bottom:10px">Распечатайте и наклейте каждый код на свой стол. Гость наводит камеру — открывается меню и счёт этого стола.</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${['Стол 1', 'Стол 2', 'Стол 3', 'Диван 8'].map((t, i) => `<div class="gx-card" style="padding:12px;text-align:center">
     <div style="width:92px;height:92px;margin:0 auto 8px;border-radius:8px;background:#F4EFE8;color:#1D1A16;display:flex;align-items:center;justify-content:center"${i === 1 ? mk('new') : ''}>${ic('qr', 70, 1.6)}</div>
-    <b style="font-size:13.5px">${t}</b><div style="font-size:12px;margin-top:4px;color:#D98A5C"${i === 1 ? tp('renew') : ''}>${i === 1 ? '<span class="gx-show" data-mark="new">Новый код</span><span class="gx-alt" data-mark="new" style="color:var(--ok)">Код заменён ✓</span>' : 'Новый код'}</div></div>`).join('')}</div>`,
+    <b style="font-size:13.5px">${t}</b><div style="font-size:12px;margin-top:4px;color:var(--br)"${i === 1 ? tp('renew') : ''}>${i === 1 ? '<span class="gx-show" data-mark="new">Новый код</span><span class="gx-alt" data-mark="new" style="color:var(--ok)">Код заменён ✓</span>' : 'Новый код'}</div></div>`).join('')}</div>`,
   { bottom: btn('Распечатать все', { icon: 'printer' }) });
 X.qrDialog = dialog('Выпустить новый код?', '<p>Старая наклейка «Стол 2» перестанет открывать счёт. Распечатайте новую и замените.</p>', `${btn('Отмена', { kind: 'text' })}${btn('Выпустить новый', { kind: 'sm', tap: 'yes' })}`);
 
@@ -936,12 +928,12 @@ X.guestTable = () => `<div class="gx-app">${status()}<div style="padding:8px 16p
   ${btn('Сделать заказ', { icon: 'fork', style: 'width:100%;margin-bottom:10px' })}
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['Позвать официанта', 'call'], ['Счёт, пожалуйста', ''], ['Позвать мастера', ''], ['Поменять угли', '']].map(([t, k]) =>
     `<div class="gx-card" style="height:64px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:13px;font-weight:600;padding:6px"${tp(k)}>${t}</div>`).join('')}</div>
-  <div class="gx-hide"${mk('call')} style="margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(109,178,135,.15);color:var(--ok);font-size:13px;font-weight:600">✓ Официант получил вызов</div>
+  <div class="gx-hide"${mk('call')} style="margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(124,192,150,.15);color:var(--ok);font-size:13px;font-weight:600">✓ Официант получил вызов</div>
   ${X.card(`${X.line('Ваш счёт', '2 030 ₽', { b: true })}<div class="gx-mu" style="font-size:12px">Микс, 2 сока, чизкейк</div>${btn('Оплатить онлайн', { kind: 'ghost sm', style: 'margin-top:8px;width:100%' })}`, 'margin-top:12px')}
   </div>${X.guestTabs('Мой стол')}</div>`;
 X.guestReview = () => `<div class="gx-app">${status()}<div style="padding:120px 20px 0;text-align:center">
   <b style="font-size:22px">Как вам визит?</b><div class="gx-mu" style="font-size:13px;margin:6px 0 18px">Кафе «Лето» · Стол 5</div>
-  <div style="font-size:40px;letter-spacing:6px"${tp('star')}><span class="gx-show"${mk('rate')} style="color:var(--bd)">★★★★★</span><span class="gx-alt"${mk('rate')} style="color:#D9A84E">★★★★★</span></div>
+  <div style="font-size:40px;letter-spacing:6px"${tp('star')}><span class="gx-show"${mk('rate')} style="color:var(--bd)">★★★★★</span><span class="gx-alt"${mk('rate')} style="color:var(--warn)">★★★★★</span></div>
   <div style="margin-top:18px">${field('', { type: 'rev', ph: 'Пара слов для заведения' })}</div>${btn('Отправить', { tap: 'send', style: 'width:100%;margin-top:12px' })}</div>${X.guestTabs('Мой стол')}</div>`;
 
 /* ---- Профиль заведения, сеанс ---- */
@@ -983,18 +975,8 @@ X.serviceOff = dialog('Обслуживание 10 %', '<p>Процент пер
   `${btn('Закрыть', { kind: 'text' })}${btn('Гость отказался', { kind: 'sm', tap: 'off' })}`);
 
 /** Счёт стола в тайм-кафе: сколько уже набежало и кнопка «Время в счёт». */
-X.cafeTable = ({ items = [], total = '0 ₽', tap = {}, recount = false } = {}) => {
-  // Неразрывный дефис: на узкой плитке «Тайм-кафе» не делится на две строки.
-  const acts = [['hourglass', 'Тайм\u2011кафе', recount ? 'пересчитать' : 'время в счёт', tap.cafe], ...ACTIONS.filter(([icn]) => icn !== 'receipt' && icn !== 'timer').map((a) => [...a, '']), ['receipt', 'Ещё чек', 'отдельный счёт', '']].slice(0, 6);
-  return tableCheck({ items, total, tap })
-    .replace(/<div class="gx-timer">[\s\S]*?<\/div><\/div>/, `<div class="gx-timer"><small>За столом</small><strong>1:24</strong>
-      <span class="gx-mu gx-small">с 18:18</span>
-      <div style="margin-top:7px;display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:600;color:var(--br)">${ic('hourglass', 15)}<span>Тайм-кафе: 420 ₽ за гостя · 1 ч 25 мин</span></div></div>`)
-    .replace(/<div class="gx-acts-grid">[\s\S]*?(?=<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 14px 10px">)/,
-      `<div class="gx-acts-grid">${acts.map(([icn, t, sub, k], n) => `<div class="gx-act"${tp(k)}${n === 0 ? ' style="border-color:var(--pr)"' : ''}>
-      <span style="display:flex;align-items:center;gap:6px">${ic(icn, 15)}<b>${t}</b></span><span>${sub}</span></div>`).join('')}</div>
-    `);
-};
+X.cafeTable = ({ items = [], total = '0 ₽', tap = {} } = {}) => tableCheck({ items, total, tap,
+  time: { left: 'За столом 1 ч 24', sub: 'с 18:18, по тарифу за гостя', part: 60, extra: '420 ₽ за гостя' }, first: ['hourglass', 'Тайм\u2011кафе', tap.cafe] });
 
 X.cafeDialog = dialog('Время в счёт', `<div class="gx-mu" style="font-size:12.5px;margin-bottom:10px">За столом 1 ч 25 мин · по тарифу 420 ₽ за гостя</div>
   <div style="font-size:13.5px;margin-bottom:6px">Сколько гостей платят за время</div>
@@ -1070,12 +1052,12 @@ X.attrCheck = () => X.scr('Стол 6 · кто что добавил', `${X.car
 X.review = () => X.scr('Зарплата', `${X.chips(['Пол-месяца', 'Этот месяц', 'Прошлый месяц'], 1)}
   ${X.card(`<div style="display:flex;justify-content:space-between;margin-bottom:6px"><b style="font-size:15px">Денис</b><span class="gx-mu" style="font-size:11.5px">12 смен · 118 ч</span></div>
     ${X.line('Обычные часы · 118 ч × 220 ₽', '25 960 ₽')}
-    <div class="gx-card" style="padding:10px 12px;margin:8px 0;border-color:rgba(217,168,78,.6);background:rgba(217,168,78,.08)"${mk('chk')}><b style="font-size:13px;color:var(--warn)">Проверьте</b>
+    <div class="gx-card" style="padding:10px 12px;margin:8px 0;border-color:rgba(242,162,78,.6);background:rgba(242,162,78,.08)"${mk('chk')}><b style="font-size:13px;color:var(--warn)">Проверьте</b>
       <div style="font-size:12px;line-height:1.55;margin-top:4px">• 2 ручные правки · 3,5 ч · правила: Ольга<br>• Сам себе указал время: 1 смена<br>• Смена длиннее 14 часов: 1<br>• Ставка менялась 12.10: 200 → 220 ₽/ч</div></div>
     <div style="display:flex;justify-content:space-between;border-top:1px solid var(--bd);padding-top:7px"><b>К выплате</b><b class="gx-brass" style="font-size:15px">25 960 ₽</b></div>`)}`);
 X.shifts = () => X.scr('Смены сотрудников', `${X.chips(['Сегодня', 'Этот месяц', 'Прошлый месяц'], 0)}
   ${X.card(`<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b style="font-size:14.5px">Максим</b><div class="gx-mu" style="font-size:12px">12:05 — <span class="gx-show"${mk('closed')} style="color:var(--warn);font-weight:600">идёт 15 ч 40 мин</span><span class="gx-alt"${mk('closed')}>02:30 · 14 ч 25 мин · ручная правка</span></div></div>
-    <span class="gx-show"${mk('closed')}>${btn('Закрыть', { kind: 'sm', tap: 'close' })}</span></div>`, 'border-color:rgba(217,168,78,.6)')}
+    <span class="gx-show"${mk('closed')}>${btn('Закрыть', { kind: 'sm', tap: 'close' })}</span></div>`, 'border-color:rgba(242,162,78,.6)')}
   ${X.card(`<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b style="font-size:14.5px">Алина</b><div class="gx-mu" style="font-size:12px">17:40 — 02:10 · 8 ч 30 мин</div></div><span class="gx-mu">${ic('pen', 17)}</span></div>`)}
   ${X.card(`<div style="display:flex;align-items:center;gap:10px;opacity:.6"><div style="flex:1"><b style="font-size:14.5px;text-decoration:line-through">Денис</b><div class="gx-mu" style="font-size:12px">Отменено · Ольга · не входит в зарплату</div></div></div>`)}`)
   + X.fab('Добавить смену', 'addsh');
@@ -1091,7 +1073,7 @@ X.reports = () => X.scr('Отчёты', `${X.chips(['Сегодня', '7 дне�
   ${X.card(`<b style="font-size:13.5px">Терминал по банкам</b>${X.line('Сбер', '41 200 ₽', { mu: true })}${X.line('Т-Банк', '18 600 ₽', { mu: true })}<b style="font-size:13.5px;display:block;margin-top:6px">Агрегаторы</b>${X.line('Яндекс Еда · комиссия 25%', 'к выплате 13 860 ₽', { mu: true })}`)}`,
   { bottom: `<div style="display:flex;gap:6px">${btn('Напечатать', { kind: 'ghost sm', icon: 'printer', style: 'flex:1' })}${btn('Текстом', { kind: 'ghost sm', style: 'flex:1' })}${btn('Excel', { kind: 'sm', icon: 'dl', tap: 'xls', style: 'flex:1' })}</div>` });
 X.activity = () => X.scr('Активность и журнал', `${X.chips(['Все', 'Скидки', 'Возвраты', 'Смены', 'Склад'])}
-  ${[['21:58', 'Ольга', 'Возврат чека · Стол 2 · 1 947 ₽', '#E07A5F'], ['21:40', 'Алина', 'Скидка по карте 10% · Стол 2', ''], ['20:12', 'Максим', 'Удалил позицию «Перезабивка» · Диван 8', '#E07A5F'], ['19:05', 'Ольга', 'Правка смены: Максим, конец 02:30', '#D9A84E'], ['18:30', 'ИИ-ассистент', 'Списание склада: лимоны 0,5 кг · подтвердила Ольга', ''], ['17:55', 'Ольга', 'Ставка Дениса: 200 → 220 ₽/ч', '#D9A84E']].map(([t, who, what, c], i) =>
+  ${[['21:58', 'Ольга', 'Возврат чека · Стол 2 · 1 947 ₽', 'var(--bad)'], ['21:40', 'Алина', 'Скидка по карте 10% · Стол 2', ''], ['20:12', 'Максим', 'Удалил позицию «Перезабивка» · Диван 8', 'var(--bad)'], ['19:05', 'Ольга', 'Правка смены: Максим, конец 02:30', 'var(--warn)'], ['18:30', 'ИИ-ассистент', 'Списание склада: лимоны 0,5 кг · подтвердила Ольга', ''], ['17:55', 'Ольга', 'Ставка Дениса: 200 → 220 ₽/ч', 'var(--warn)']].map(([t, who, what, c], i) =>
     `<div class="gx-fold"${i === 0 ? '' : ''} style="display:flex;gap:10px;padding:10px 2px;border-bottom:1px solid var(--bd)"><span class="gx-mu" style="font-size:12px;width:38px">${t}</span><div style="flex:1"><b style="font-size:13.5px">${who}</b><div style="font-size:12.5px;${c ? `color:${c}` : 'color:var(--mu)'}">${what}</div></div></div>`).join('')}`);
 
 /* ---- Бонус за шаги выручки (новое) ---- */
@@ -1100,7 +1082,7 @@ X.stepsForm = () => X.scr('Алина', `<div class="gx-card" style="padding:14p
   <div class="gx-mu" style="font-size:12px;margin-bottom:10px">Оклад 2 000 ₽ за смену · 3% с чеков</div>
   <div class="gx-sep" style="margin:4px 0 10px"></div>
   <div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1"><b style="font-size:14px">Бонус за выручку заведения</b><div class="gx-mu" style="font-size:11.5px;line-height:1.35">Если выручка за период достигла порога — сотрудник получает бонус</div></div>
-    <span style="color:#D98A5C;font-size:13px;font-weight:600;display:flex;align-items:center;gap:3px"${tp('add')}>${ic('plus', 15)}Добавить</span></div>
+    <span style="color:var(--br);font-size:13px;font-weight:600;display:flex;align-items:center;gap:3px"${tp('add')}>${ic('plus', 15)}Добавить</span></div>
   <div class="gx-unfold"${mk('s1')} style="--max:150px"><div style="padding-top:10px"><div style="display:flex;gap:8px">${field('Выручка от, ₽', { type: 't1', style: 'height:46px;flex:1' })}${field('Бонус, ₽', { type: 'v1', style: 'height:46px;flex:1' })}</div>
     <div class="gx-seg2" style="width:100%;height:34px;margin-top:6px"><span class="on" style="font-size:12px">Фиксированная сумма</span><span style="font-size:12px">Процент от выручки</span></div></div></div>
   <div class="gx-unfold"${mk('s2')} style="--max:150px"><div style="padding-top:12px"><div style="display:flex;gap:8px">${field('Выручка от, ₽', { type: 't2', style: 'height:46px;flex:1' })}${field('<span class="gx-show" data-mark="pct">Бонус, ₽</span><span class="gx-alt" data-mark="pct">Бонус, %</span>', { type: 'v2', style: 'height:46px;flex:1' })}</div>
@@ -1119,8 +1101,7 @@ X.loyalty = () => X.scr('Программа лояльности', `<div class="
   ${[['Серебро', '0', '3'], ['Золото', '20 000', '5'], ['Платина', '60 000', '7'], ['Алмаз', '150 000', '10']].map(([n, from, pct], i) => X.card(`<b style="font-size:14.5px">${n}</b>
     <div style="display:flex;gap:8px;margin-top:8px">${field('От, ₽', { val: from, style: 'height:42px;flex:1.3' })}${field('Кешбэк, %', i === 1 ? { val: '<span class="gx-show" data-mark="p">5</span><span class="gx-alt" data-mark="p">6</span>', tap: 'p', style: 'height:42px;flex:1' } : { val: pct, style: 'height:42px;flex:1' })}</div>`, 'padding:10px 12px;margin-bottom:8px')).join('')}
   ${switchRow('Без скидок и бонусов на позиции 18+', '', { on: true })}`, { bottom: btn('Сохранить', { icon: 'check', tap: 'save' }) });
-X.payBonus = () => payment({ total: '2 030' }).replace(`${field('', { ph: 'Телефон гостя', style: 'flex:1;height:42px' })}${btn('Найти', { kind: 'ghost sm' })}`,
-  `${field('', { type: 'ph', ph: 'Телефон гостя', style: 'flex:1;height:42px' })}${btn('Найти', { kind: 'ghost sm', tap: 'find' })}</div><div class="gx-unfold"${mk('g')}><div style="padding-top:10px;font-size:13px">Аня · Золото · <b class="gx-brass">640 бонусов</b><div style="display:flex;gap:8px;margin-top:8px">${btn('Списать 640', { kind: 'sm', tap: 'use', style: 'flex:1' })}${btn('Начислить 5%', { kind: 'ghost sm', style: 'flex:1' })}</div></div>`);
+X.payBonus = () => payment({ total: '2 030', phone: 'ph', found: `<div class="gx-unfold"${mk('g')}><div style="padding:2px 14px 12px;font-size:13px">Аня, уровень «Золото»: <b class="gx-brass">640 бонусов</b><div style="display:flex;gap:8px;margin-top:9px">${btn('Списать 640', { kind: 'sm', tap: 'use', style: 'flex:1' })}${btn('Начислить 5%', { kind: 'ghost sm', style: 'flex:1' })}</div></div></div>` });
 X.cards = () => X.scr('Скидочные карты', `${X.card(`<div style="display:flex;justify-content:space-between"><b>№ 0147 · Игорь</b><span class="gx-brass" style="font-weight:600">10%</span></div><div class="gx-mu" style="font-size:12px">постоянный гость</div>`)}
   ${X.card(`<div style="display:flex;justify-content:space-between"><b>№ 0152 · Мария</b><span class="gx-brass" style="font-weight:600">15%</span></div><div class="gx-mu" style="font-size:12px">день рождения в октябре</div>`)}
   <div class="gx-unfold"${mk('saved')}>${X.card(`<div style="display:flex;justify-content:space-between"><b>№ 0160 · Аня</b><span class="gx-brass" style="font-weight:600">10%</span></div><div class="gx-mu" style="font-size:12px">новая карта</div>`, 'border-color:var(--pr)')}</div>`)
@@ -1129,7 +1110,7 @@ X.cardDialog = dialog('Новая карта', `${field('Номер карты',
   <div class="gx-mu" style="font-size:11.5px;margin-top:8px">Без телефонов и документов гостя</div>`, `${btn('Отмена', { kind: 'text' })}${btn('Сохранить', { kind: 'sm', tap: 'save' })}`);
 X.discDialog = dialog('Скидочная карта', `${field('', { type: 'dn', focus: true, ph: 'Номер карты' })}<div class="gx-unfold"${mk('found')}><div style="color:var(--ok);font-weight:600;font-size:13px;margin-top:10px">Аня · скидка 10% · −203 ₽</div></div>`,
   `${btn('Отмена', { kind: 'text' })}${btn('Применить', { kind: 'sm', tap: 'apply' })}`);
-X.certs = ({ issued = false } = {}) => X.scr('Сертификаты', `${issued ? '' : `<div class="gx-unfold"${mk('iss')} style="--max:240px">`}${X.card(`<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:15px">Пост в ТГ на выходные</b><span style="font-size:11px;padding:3px 8px;border-radius:9px;background:rgba(109,178,135,.18);color:var(--ok);font-weight:600">активен</span></div>
+X.certs = ({ issued = false } = {}) => X.scr('Сертификаты', `${issued ? '' : `<div class="gx-unfold"${mk('iss')} style="--max:240px">`}${X.card(`<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:15px">Пост в ТГ на выходные</b><span style="font-size:11px;padding:3px 8px;border-radius:9px;background:rgba(124,192,150,.18);color:var(--ok);font-weight:600">активен</span></div>
     <div style="font:700 22px/1.2 ui-monospace,monospace;letter-spacing:.08em;margin:8px 0 4px">WEEKEND500</div>
     <div class="gx-mu" style="font-size:12px">500 бонусов каждому · 0 из 50 · ещё 14 дней</div>
     <div style="display:flex;gap:8px;margin-top:10px">${btn('Скопировать код', { kind: 'ghost sm', style: 'flex:1' })}${btn('<span class="gx-show" data-mark="post">Скопировать пост</span><span class="gx-alt" data-mark="post">Скопировано ✓</span>', { kind: 'sm', tap: 'post', style: 'flex:1' })}</div>`, 'border-color:var(--pr)')}${issued ? '' : '</div>'}
@@ -1137,7 +1118,7 @@ X.certs = ({ issued = false } = {}) => X.scr('Сертификаты', `${issued
 X.certDialog = dialog('Выпустить сертификат', `${field('Бонусов каждому', { type: 'b', focus: true })}<div style="height:8px"></div>${field('Сколько человек успеет', { type: 'n' })}<div style="height:8px"></div>${field('Действует дней', { type: 'd' })}`,
   `${btn('Отмена', { kind: 'text' })}${btn('Выпустить', { kind: 'sm', tap: 'go' })}`);
 X.stories = () => X.scr('Лента для гостей', `${X.card(`<div style="height:92px;border-radius:10px;background:linear-gradient(135deg,#5A3A26,#2A1C14);margin-bottom:8px;display:flex;align-items:flex-end;padding:10px;font-weight:600;color:#FFF7F0">Новый вкус: манго-маракуйя</div>
-    <div class="gx-mu" style="font-size:12px">ведёт в меню</div><div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;color:#D98A5C"><span>Выше в ленте</span><span${tp('down')}>Ниже в ленте</span><span>Изменить</span></div>`)}
+    <div class="gx-mu" style="font-size:12px">ведёт в меню</div><div style="display:flex;gap:14px;margin-top:8px;font-size:12.5px;color:var(--br)"><span>Выше в ленте</span><span${tp('down')}>Ниже в ленте</span><span>Изменить</span></div>`)}
   ${X.card(`<div style="height:70px;border-radius:10px;background:linear-gradient(135deg,#2E3A4A,#141A22);margin-bottom:8px;display:flex;align-items:flex-end;padding:10px;font-weight:600;color:#FFF7F0">Живая музыка в пятницу</div><div class="gx-mu" style="font-size:12px">ведёт на бронь</div>`)}`) + X.fab('Новая карточка', 'new');
 X.storyForm = () => X.scr('Новая карточка', `${field('Заголовок', { type: 'st', style: 'height:48px;margin-bottom:8px' })}${field('Текст', { type: 'sx', style: 'height:64px;margin-bottom:8px' })}${field('Ссылка на фото', { val: 'фото из галереи ✓', style: 'height:48px;margin-bottom:12px' })}
   <div class="gx-mu" style="font-size:12.5px;margin-bottom:6px">Кнопка ведёт</div>
@@ -1145,18 +1126,18 @@ X.storyForm = () => X.scr('Новая карточка', `${field('Заголо�
 X.reviews = () => X.scr('Отзывы гостей', `${X.chips(['Все отзывы', 'Ниже 5 звёзд', 'Ниже 4 звёзд — разобраться'], 0, 2, 'bad')}
   <div class="gx-fold"${mk('bad')}>${X.card(`<div style="display:flex;justify-content:space-between"><b>Игорь</b>${X.stars(5)}</div><div style="font-size:13px;margin-top:4px">Лучший микс в городе, Максим — мастер!</div>`)}
   ${X.card(`<div style="display:flex;justify-content:space-between"><b>Мария</b>${X.stars(4)}</div><div style="font-size:13px;margin-top:4px">Вкусно, но долго несли десерт.</div>`)}</div>
-  ${X.card(`<div style="display:flex;justify-content:space-between"><b>Гость без имени</b>${X.stars(2)}</div><div style="font-size:13px;margin-top:4px">Ждали счёт 20 минут.</div><div class="gx-mu" style="font-size:12px;margin-top:6px">Стол 6 · вчера, 23:10 · Телефон: +7 ••• ••• 31-08</div>`, 'border-color:rgba(212,85,63,.5)')}`);
+  ${X.card(`<div style="display:flex;justify-content:space-between"><b>Гость без имени</b>${X.stars(2)}</div><div style="font-size:13px;margin-top:4px">Ждали счёт 20 минут.</div><div class="gx-mu" style="font-size:12px;margin-top:6px">Стол 6 · вчера, 23:10 · Телефон: +7 ••• ••• 31-08</div>`, 'border-color:rgba(236,106,76,.5)')}`);
 X.guests = () => X.scr('Гости', `<div class="gx-f" style="height:46px;margin-bottom:10px" data-tap="q" data-type="q"><span class="gx-val"></span><span class="gx-ph">Поиск по имени или телефону</span></div>
   <div class="gx-unfold"${mk('found')} style="--max:400px">${X.card(`<div style="display:flex;align-items:center;gap:12px"><div class="gx-ava" style="width:44px;height:44px">А</div><div style="flex:1"><b style="font-size:16px">Аня</b><div class="gx-mu" style="font-size:12px">+7 ••• ••• 45-67 · Золото · 640 бонусов</div></div></div>
     <div class="gx-mu" style="font-size:12px;margin:10px 0">23 визита · всего 38 400 ₽ · последний — вчера, Стол 1</div>
-    ${btn('Сменить номер', { kind: 'ghost sm', style: 'width:100%;margin-bottom:8px' })}${btn('Объединить с новым устройством', { kind: 'ghost sm', tap: 'merge', style: 'width:100%;margin-bottom:8px' })}${btn('Удалить гостя', { kind: 'text', style: 'width:100%;color:#E07A5F' })}`)}</div>`);
+    ${btn('Сменить номер', { kind: 'ghost sm', style: 'width:100%;margin-bottom:8px' })}${btn('Объединить с новым устройством', { kind: 'ghost sm', tap: 'merge', style: 'width:100%;margin-bottom:8px' })}${btn('Удалить гостя', { kind: 'text', style: 'width:100%;color:var(--bad)' })}`)}</div>`);
 X.mergeDialog = dialog('Объединить с новым устройством', `<p>Аня поставила приложение на новый телефон. Попросите её открыть «Профиль» и продиктовать код.</p>${field('Код из профиля на новом телефоне', { type: 'mc', focus: true })}`,
   `${btn('Отмена', { kind: 'text' })}${btn('Объединить', { kind: 'sm', tap: 'ok' })}`);
 
 /* ---- Склад ---- */
 X.stock = ({ added = false } = {}) => X.scr('Склад', `${X.chips(['Остатки', 'История', 'Что заказать'])}
   ${[['Смесь для микса', 'Миксы', '1,24 кг', false, 'dk'], ['Уголь кокосовый', 'Миксы', '3,5 кг', false], ['Лимоны', 'Бар', '0,4 кг', true], ['Молоко 3,2%', 'Бар', '6 л', false]].map(([n, c, v, low, k]) =>
-    `<div style="display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--bd)"${tp(k)}><div class="gx-ico" style="background:var(--el);color:var(--mu)">${ic('box', 18)}</div><div style="flex:1"><b style="font-size:14.5px">${n}</b><div class="gx-mu" style="font-size:11.5px">${c}</div></div><b style="${low ? 'color:#E07A5F' : ''}">${v}${low ? ' · мало' : ''}</b></div>`).join('')}
+    `<div style="display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--bd)"${tp(k)}><div class="gx-ico" style="background:var(--el);color:var(--mu)">${ic('box', 18)}</div><div style="flex:1"><b style="font-size:14.5px">${n}</b><div class="gx-mu" style="font-size:11.5px">${c}</div></div><b style="${low ? 'color:var(--bad)' : ''}">${v}${low ? ' · мало' : ''}</b></div>`).join('')}
   ${added ? '' : `<div class="gx-unfold"${mk('new')}>`}<div style="display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid var(--bd)"><div class="gx-ico">${ic('box', 18)}</div><div style="flex:1"><b style="font-size:14.5px">Мята свежая</b><div class="gx-mu" style="font-size:11.5px">Бар · порог 0,2 кг</div></div><b>0 кг</b></div>${added ? '' : '</div>'}`)
   + X.fab('Новая позиция склада', 'new');
 X.stockDialog = dialog('Новая позиция склада', `${field('Название', { type: 'sn', focus: true })}<div style="height:8px"></div>${field('Категория', { val: 'Бар' })}<div style="height:8px"></div>
@@ -1172,7 +1153,7 @@ X.stockHome = () => X.scr('Склад', `<div class="gx-mu" style="font-size:11p
   <div style="font:600 32px/1.1 var(--serif, Georgia)">184 300 ₽</div><div class="gx-mu" style="font-size:12px;margin-bottom:12px">86 продуктов · по ценам закупки</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">${stockTile('Приход', 'Сканером или по накладной', 'plus', { main: true, tap: 'in' })}${stockTile('Списание', 'Порча, бой, персонал', 'minus', { tap: 'out' })}${stockTile('Ревизия', 'Сверить полки с кассой', 'checks')}${stockTile('Ещё', 'Разделка, заказ, перенос', 'box')}</div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${X.chips(['Все · 86', 'Заканчивается · 5', 'Срок годности · 2'], 0)}</div>
-  ${X.card(`${X.line('<b>Кола 0,33</b>', '<b>24 шт</b>')}${X.line('<b>Молоко 3,2 %</b>', '<b style="color:#D9A84E">0,9 л</b>')}${X.line('<b>Кофе в зёрнах</b>', '<b>6,2 кг</b>')}`)}`);
+  ${X.card(`${X.line('<b>Кола 0,33</b>', '<b>24 шт</b>')}${X.line('<b>Молоко 3,2 %</b>', '<b style="color:var(--warn)">0,9 л</b>')}${X.line('<b>Кофе в зёрнах</b>', '<b>6,2 кг</b>')}`)}`);
 X.wareHome = () => X.scr('Склад', `<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border:1px solid var(--bd);border-radius:12px;margin-bottom:12px;text-align:center;font-size:13px"><span style="padding:8px">Продукты</span><b style="padding:8px;border-radius:9px;background:var(--ac);color:var(--on-ac, #fff)">Посуда</b></div>
   <div style="font:600 30px/1.1 var(--serif, Georgia)">46 200 ₽</div><div class="gx-mu" style="font-size:12px;margin-bottom:12px">18 видов · по ценам закупки</div>
   ${X.card(`${X.line('<b>Бокал винный</b>', '<b>64 шт</b>')}${X.line('<b>Тарелка 26 см</b>', '<b>90 шт</b>')}${X.line('<b>Вилка столовая</b>', '<b>120 шт</b>')}`)}`);
@@ -1201,7 +1182,7 @@ X.stockScanOut = () => X.scr('Списание', `${X.h('Почему списы
 X.inv = ({ started = false } = {}) => X.scr('Ревизия', started ? `<div class="gx-mu" style="font-size:12px;margin-bottom:8px">Ревизия в процессе · посчитано 2 из 4</div>
   ${[['Смесь для микса', '1,24 кг', 'c1', '1,18'], ['Уголь кокосовый', '3,5 кг', '', '3,5'], ['Лимоны', '0,4 кг', 'c3', ''], ['Молоко 3,2%', '6 л', '', '6']].map(([n, exp, k, val]) =>
     `<div style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--bd)"><div style="flex:1"><b style="font-size:14px">${n}</b><div class="gx-mu" style="font-size:11.5px">по учёту ${exp}</div></div>${field('', { type: k, val: k ? '' : val, ph: k ? 'факт' : '', style: 'width:96px;height:40px' })}</div>`).join('')}
-  <div class="gx-unfold"${mk('res')}><div class="gx-card" style="padding:10px 12px;margin-top:10px;border-color:rgba(217,168,78,.6)"><b style="font-size:13.5px">Расхождений: 2</b><div style="font-size:12.5px;line-height:1.5;margin-top:4px">Смесь для микса −60 г · Лимоны −0,1 кг<br>Остатки поправлены, запись в журнале.</div></div></div>`
+  <div class="gx-unfold"${mk('res')}><div class="gx-card" style="padding:10px 12px;margin-top:10px;border-color:rgba(242,162,78,.6)"><b style="font-size:13.5px">Расхождений: 2</b><div style="font-size:12.5px;line-height:1.5;margin-top:4px">Смесь для микса −60 г · Лимоны −0,1 кг<br>Остатки поправлены, запись в журнале.</div></div></div>`
   : `<div style="text-align:center;padding:120px 10px 0"><span class="gx-mu">${ic('checks', 34)}</span><b style="display:block;font-size:18px;margin:12px 0 6px">Новая ревизия</b><div class="gx-mu" style="font-size:13px;line-height:1.4">Пересчитайте то, что есть на самом деле. Сотрудники тоже могут считать: меню ☰ → «Ревизия».</div></div>`,
   { bottom: started ? btn('Итог ревизии', { tap: 'fin' }) : btn('Начать ревизию', { tap: 'start' }) });
 
@@ -1225,7 +1206,7 @@ X.terminal = () => X.integ('card', 'Терминал оплаты', 'Подхо�
   <div class="gx-mu" style="font-size:12.5px;margin-bottom:6px">Какие терминалы стоят в заведении</div>
   <div style="display:flex;gap:6px;flex-wrap:wrap">${['Сбер', 'ВТБ', 'Альфа-Банк', 'Т-Банк', 'Газпромбанк', 'Точка', 'Другой банк'].map((b) => `<span class="gx-chip${b === 'Сбер' ? ' on' : ''}"${b === 'Т-Банк' ? tp('tb') + mk('tb') : ''} style="height:30px">${b === 'Т-Банк' ? `<span class="gx-alt" data-mark="tb">✓ </span>` : b === 'Сбер' ? '✓ ' : ''}${b}</span>`).join('')}</div>
   ${btn('Тест', { kind: 'ghost sm', style: 'margin-top:12px' })}`);
-X.payTerminal = () => payment({ total: '2 030' });
+X.payTerminal = () => payment({ total: '2 030', method: 'term' });
 X.termDialog = dialog('Оплата на терминале', `<p>Внесите 2 030 ₽ на терминале и дождитесь его чека/слипа.<br><br>Нажмите «Оплата прошла» только после того, как терминал это подтвердил.</p>
   <b style="display:block;font-size:13.5px;margin:12px 0 8px">На каком терминале?</b>
   <div style="display:flex;gap:8px"><span class="gx-chip"${tp('sber')}${mk('sber')} style="height:32px"><span class="gx-alt" data-mark="sber">✓ </span>Сбер</span><span class="gx-chip" style="height:32px">Т-Банк</span></div>`,
@@ -1233,18 +1214,14 @@ X.termDialog = dialog('Оплата на терминале', `<p>Внесите
 X.aggr = () => X.integ('truck', 'Агрегаторы доставки', 'Заказ гость уже оплатил в приложении агрегатора. Выручка идёт отдельной строкой, не в наличные.',
   `${switchRow('Яндекс Еда', '', { tap: 'ya', mark: 'ya' })}
   <div class="gx-unfold"${mk('ya')} style="--max:200px">${field('Комиссия по договору, %', { type: 'com', style: 'height:46px;margin-bottom:4px' })}${switchRow('Чек покупателю пробивает агрегатор', 'Касса свой фискальный чек не пробьёт — продажа не попадёт в налоговую дважды', { on: true })}</div>
-  ${switchRow('Купер', '')}${switchRow('Мегамаркет', '')}<div class="gx-mu" style="font-size:12.5px;color:#D98A5C">+ Другой агрегатор</div>`);
-X.payAggr = () => payment({ total: '2 640' }).replace(`${'<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">'}
-    <span style="flex:1;font-size:14px">За счёт заведения:</span>`, `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"${tp('ya')}>
-    <span style="flex:1;font-size:14px;color:#D98A5C;font-weight:600">Яндекс Еда:</span><div class="gx-f" style="width:132px;height:42px;justify-content:flex-end;color:var(--tx)"><span class="gx-show" data-mark="ya">0</span><span class="gx-alt" data-mark="ya">2640</span></div></div>
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
-    <span style="flex:1;font-size:14px">За счёт заведения:</span>`);
+  ${switchRow('Купер', '')}${switchRow('Мегамаркет', '')}<div class="gx-mu" style="font-size:12.5px;color:var(--br)">+ Другой агрегатор</div>`);
+X.payAggr = () => payment({ total: '2 640', table: 'Заказ с собой', method: '', aggr: true });
 
 /* ---- ИИ ---- */
 X.aiChat = () => sheet(`<b style="display:flex;align-items:center;gap:8px;font-size:18px;margin-bottom:10px"><span class="gx-brass">${ic('spark', 20)}</span>Ассистент зала</b>
-  <div style="display:flex;justify-content:flex-end;margin-bottom:8px"><div class="gx-hide"${mk('q')} style="background:var(--pr);color:#FFF7F0;border-radius:14px 14px 4px 14px;padding:8px 12px;font-size:13px;max-width:80%">Какие столы освободятся через час?</div></div>
+  <div style="display:flex;justify-content:flex-end;margin-bottom:8px"><div class="gx-hide"${mk('q')} style="background:var(--pr);color:var(--onpr);border-radius:14px 14px 4px 14px;padding:8px 12px;font-size:13px;max-width:80%">Какие столы освободятся через час?</div></div>
   <div class="gx-hide"${mk('a')} style="background:var(--el);border-radius:14px 14px 14px 4px;padding:10px 12px;font-size:13px;line-height:1.5;max-width:92%">До 22:45 освободятся: <b>Стол 1</b> (сеанс до 22:12), <b>Бар</b> — Кирилл просил счёт. <b>Диван 8</b> уже на 10 мин дольше сеанса — стоит подойти. На 23:00 бронь на Стол 6.</div>
-  <div style="display:flex;gap:8px;margin-top:12px">${field('', { type: 'aq', ph: 'Спросите обычными словами…', style: 'flex:1;height:44px' })}<span style="width:44px;height:44px;border-radius:50%;background:var(--pr);color:#FFF7F0;display:flex;align-items:center;justify-content:center"${tp('send')}>${ic('send', 18)}</span></div>`);
+  <div style="display:flex;gap:8px;margin-top:12px">${field('', { type: 'aq', ph: 'Спросите обычными словами…', style: 'flex:1;height:44px' })}<span style="width:44px;height:44px;border-radius:50%;background:var(--pr);color:var(--onpr);display:flex;align-items:center;justify-content:center"${tp('send')}>${ic('send', 18)}</span></div>`);
 X.aiInsights = () => X.scr('ИИ-разборы', `<div class="gx-tiles" style="padding:0;gap:10px">${[['chart', 'Выручка'], ['box', 'Заявка на закупку'], ['tag', 'Идеи акций'], ['star', 'Отзывы гостей'], ['cal', 'Брони на смену'], ['spark', 'Свободный диалог с аналитиком']].map(([i, t]) =>
   `<div class="gx-card" style="height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;text-align:center;padding:6px"${tp(t === 'Заявка на закупку' ? 'buy' : '')}>${ic(i, 22)}<span style="font-size:12.5px;font-weight:500">${t}</span></div>`).join('')}</div>`);
 X.aiBuy = () => X.scr('Заявка на закупку', `<div class="gx-card" style="padding:12px 14px;font-size:13px;line-height:1.6"><span class="gx-brass" style="display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:6px">${ic('spark', 16)}По продажам за 14 дней и остаткам</span>
@@ -1276,20 +1253,8 @@ X.winSmart = () => `<div class="gx-smart"><h4>Система Windows защит�
   <div class="lnk" style="margin-top:12px;display:inline-block"${tp('more')}>Подробнее</div>
   <div class="gx-unfold"${mk('more')}><div style="margin-top:14px;opacity:.95">Приложение: ZalPOS-Kassa-Setup.exe<br>Издатель: неизвестный издатель</div></div>
   <div class="acts"><span class="gx-hide"${mk('more')}${tp('run')}>Выполнить в любом случае</span><span class="def">Не выполнять</span></div></div>`;
-// Касса в окне Windows: зал схемой во всю ширину, список столов — по кнопке.
-X.winApp = () => `<div class="gx-app gx-wide">
-  <div class="gx-bar" style="height:52px;border-bottom:1px solid var(--bd)"><div class="gx-bar-btn">${ic('menu', 22)}</div><div class="gx-bar-title"><b>Зал</b><span>Алина</span></div>
-    <div class="gx-bar-btn">${ic('grid', 20)}</div><div class="gx-bar-btn">${ic('spark', 20)}</div></div>
-  <div class="gx-chips" style="margin-top:10px"><span class="gx-chip on">Основной зал</span><span class="gx-chip">2 этаж</span><span class="gx-chip">Терраса</span>
-    <span style="width:14px"></span><span class="gx-chip on">Все 11</span><span class="gx-chip"><span class="dot" style="background:var(--ok)"></span>Свободны 5</span><span class="gx-chip"><span class="dot" style="background:var(--busy)"></span>Заняты 4</span></div>
-  <div class="gx-map" style="top:104px">
-    <div class="gx-map-in" style="top:10px;transform:scale(.94);transform-origin:top center">
-      <svg class="gx-walls" viewBox="0 0 336 340" fill="none"><path d="M6 6h236M276 6h54v328H6V6"/></svg>
-      <span class="gx-map-lbl" style="left:244px;top:-1px">Вход</span><span class="gx-map-lbl" style="left:132px;top:318px">Кухня</span>
-      ${HALL.map((t) => mapTile(t, '')).join('')}
-    </div>
-    <div class="gx-map-pill">${ic('checks', 17, 2)}Показать список · 11</div>
-  </div></div>`;
+// Касса в окне Windows: схема зала слева, «Сейчас в зале» справа.
+X.winApp = () => hall().replace('<div class="gx-app">', '<div class="gx-app gx-wide">');
 
 // Переходы в разделы кассы, общие для сцен ниже.
 const ADMIN_TO = (t) => ({ screen: adminHome({ tap: t }), cap: `Войдите по PIN администратора и откройте «${t}».`, acts: [{ wait: 400 }, { tap: 'tile' }] });
@@ -1297,17 +1262,17 @@ const GADMIN_TO = (t) => ({ screen: X.admin('Гости и лояльность'
 const DRAWER_TO = (key, cap) => ({ screen: hall(), over: { kind: 'drawer', html: drawer({ tap: { [key]: key } }) }, cap, acts: [{ tap: key }] });
 
 /* ---- Звонки и сигналы ---- */
-X.alarmBanner = `<div class="gx-fold gx-alarm"${mk('acc')} style="margin:8px 12px 4px;padding:10px 12px;border-radius:14px;border:2px solid #D4553F;display:flex;align-items:center;gap:10px">
-  <span style="color:#E07A5F">${ic('bell', 26)}</span>
+X.alarmBanner = `<div class="gx-fold gx-alarm"${mk('acc')} style="margin:8px 12px 4px;padding:10px 12px;border-radius:14px;border:2px solid var(--bad);display:flex;align-items:center;gap:10px">
+  <span style="color:var(--bad)">${ic('bell', 26)}</span>
   <div style="flex:1"><b style="font-size:15.5px;display:block">Новый заказ на кухню</b><span style="font-size:12.5px">Стол 5: Паста карбонара ×2, Том ям</span></div>
-  ${btn('Принял', { kind: 'sm', tap: 'acc', style: 'background:#C4553F;height:44px;padding:0 16px;font-size:15px;font-weight:700' })}</div>`;
+  ${btn('Принял', { kind: 'sm', tap: 'acc', style: 'background:var(--bad);color:#240A04;height:44px;padding:0 16px;font-size:15px;font-weight:700' })}</div>`;
 X.kitchenAlarm = () => kitchenScreen().replace('<div class="gx-chips">', `${X.alarmBanner}<div class="gx-chips">`);
 
 X.notif = (title, body, k = 'n') => `<div class="gx-hide gx-buzz"${mk(k)} style="position:absolute;left:10px;right:10px;top:30px;z-index:6;padding:10px 12px;border-radius:16px;background:#2A2520;border:1px solid var(--bd);box-shadow:0 10px 26px rgba(0,0,0,.45)">
   <div class="gx-mu" style="font-size:11px;display:flex;justify-content:space-between"><span>ZalPOS · касса</span><span>сейчас</span></div>
   <b style="display:block;font-size:14.5px;margin-top:2px">${title}</b><span style="font-size:12.5px">${body}</span>
   <div class="gx-mu" style="font-size:11px;margin-top:4px;display:flex;align-items:center;gap:5px">${ic('phone', 13)} вибрация: три длинных</div></div>`;
-X.hallReady = () => hall().replace('<div class="gx-app">', `<div class="gx-app">${X.notif('Готово · Стол 5', 'Можно выносить: Паста карбонара ×2, Том ям')}`);
+X.hallReady = () => hall({ over: X.notif('Готово · Стол 5', 'Можно выносить: Паста карбонара ×2, Том ям') });
 
 X.watch = (big, small, sub, k = 'w') => `<div class="gx-app" style="display:flex;align-items:center;justify-content:center;background:#0E0D0C">
   <div style="position:relative;width:236px;height:236px;border-radius:50%;background:#000;border:10px solid #2C2824;box-shadow:0 0 0 2px #3A352F;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:26px">
@@ -1360,7 +1325,7 @@ X.watchApp = () => X.scr('Уведомления', `<div class="gx-mu" style="fo
   ${X.h('Приложения')}
   ${X.card(`${switchRow('ZalPOS · касса', 'Готово с кухни, вызовы гостей', { tap: 'zp', mark: 'zp' })}${switchRow('Telegram', '', { on: true })}${switchRow('Почта', '')}`)}`);
 
-X.hallOffline = () => hall().replace('<div class="gx-banner">', `<div style="margin:0 12px 8px;padding:8px 10px;border-radius:10px;background:rgba(217,168,78,.16);color:var(--warn);font-size:12px;display:flex;gap:8px;align-items:center">${ic('wifi', 16)}<span>Нет интернета — касса работает. Заказы и оплаты сохранены на устройстве и отправятся сами, когда связь вернётся.</span></div><div class="gx-banner">`);
+X.hallOffline = () => hall({ note: `<div class="gx-note">${ic('wifi', 17)}<span>Нет интернета. Касса работает: заказы и оплаты сохранены на устройстве и отправятся сами.</span></div>` });
 
 /* ---- Новое 22.11.2026: график смен, банкеты, предоплата брони, второе
    юрлицо, весы, кеги, телефония, ЭДО, 1С, Яндекс Еда и Купер, бот в MAX ---- */
@@ -1377,7 +1342,7 @@ N.schedule = () => {
     : `<div style="font-size:12.5px;font-weight:600">${v || '<span class="gx-mu">—</span>'}</div>`}${fact ? `<div style="font-size:10.5px;margin-top:2px">${fact}</div>` : ''}</td>`;
   const row = (name, cells) => { const [n, r] = name.split(' · ');
     return `<tr><td style="padding:6px 4px;border-top:1px solid var(--bd);vertical-align:top;font-size:12.5px;line-height:1.2"><b>${n}</b><div class="gx-mu" style="font-size:10.5px">${r}</div></td>${cells.join('')}</tr>`; };
-  const late = `<span class="gx-hide" data-mark="fact" style="color:#D98A5C">опоздал на 25 мин</span>`;
+  const late = `<span class="gx-hide" data-mark="fact" style="color:var(--br)">опоздал на 25 мин</span>`;
   const okf = (t) => `<span class="gx-hide" data-mark="fact" style="color:var(--ok)">✓ ${t}</span>`;
   return web('Команда', `<h3>Команда</h3>${N.card('График смен', `
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:8px;font-size:13px"><span class="gx-web-btn ghost" style="padding:0 10px">←</span><b style="white-space:nowrap">23–29 ноября</b><span class="gx-web-btn ghost" style="padding:0 10px">→</span><span class="gx-web-btn ghost" data-tap="copy" style="margin-left:auto;white-space:nowrap">Как на прошлой неделе</span></div>
@@ -1439,7 +1404,7 @@ N.weighItem = () => X.scr('Позиция меню', `${field('Название'
   <div class="gx-alt" data-mark="kg">${itemSeg(['За порцию', 'За кг', 'За час'], 1)}<div style="height:8px"></div>${field('Цена', { val: '1 200 ₽ за кг', style: 'height:48px' })}<div class="gx-mu" style="font-size:12px;margin-top:6px">Касса спросит вес, когда позицию добавят в счёт.</div></div>`, { bottom: btn('Сохранить', { style: 'width:100%' }) });
 N.weighDialog = () => dialog('Сыр «Маасдам» · 1 200 ₽/кг', `<div style="text-align:center;padding:6px 0 4px">
   <div style="font-size:34px;font-weight:700;font-variant-numeric:tabular-nums"><span class="gx-show" data-mark="st">0,34<span class="gx-mu">…</span></span><span class="gx-alt" data-mark="st">0,350 кг</span></div>
-  <div style="font-size:12.5px;margin-top:4px"><span class="gx-show" data-mark="st" style="color:#D98A5C">Груз качается — подождите</span><span class="gx-alt" data-mark="st" style="color:var(--ok)">Вес стабильный · 420 ₽</span></div></div>
+  <div style="font-size:12.5px;margin-top:4px"><span class="gx-show" data-mark="st" style="color:var(--br)">Груз качается — подождите</span><span class="gx-alt" data-mark="st" style="color:var(--ok)">Вес стабильный · 420 ₽</span></div></div>
   ${field('Вес', { ph: 'или впишите: 350 = граммы', style: 'height:44px;margin-top:8px' })}`, `${btn('Отмена', { kind: 'text' })}${btn('Добавить', { kind: 'sm', tap: 'add' })}`);
 N.weighCheck = () => tableCheck({ name: 'Стол 3', items: [{ n: 'Сыр «Маасдам» · 0,350 кг', p: '1 200 ₽/кг', q: 1, sum: '420 ₽' }, { n: 'Вино белое 150 мл', p: '390 ₽', q: 2, sum: '780 ₽' }], total: '1 200 ₽' });
 
@@ -1449,7 +1414,7 @@ N.hardware = () => X.scr('Оборудование', `
   <div class="gx-mu" style="font-size:12px;margin-bottom:10px">Проверка не пробивает чеков и не списывает денег.</div>
   <div class="gx-card" style="padding:12px 14px;margin-bottom:8px">
     <b style="font-size:15px">Чековый принтер</b>
-    <div style="font-size:12.5px;margin:3px 0 10px"><span class="gx-show" data-mark="ok" style="color:#D9A441">Подключено — проверьте</span><span class="gx-alt" data-mark="ok" style="color:var(--ok)">Работает · сегодня в 14:05</span></div>
+    <div style="font-size:12.5px;margin:3px 0 10px"><span class="gx-show" data-mark="ok" style="color:var(--warn)">Подключено — проверьте</span><span class="gx-alt" data-mark="ok" style="color:var(--ok)">Работает · сегодня в 14:05</span></div>
     <div class="gx-show" data-mark="chk">${btn('Проверить', { kind: 'sm', tap: 'chk', style: 'width:100%' })}</div>
     <div class="gx-alt" data-mark="chk"><b style="font-size:14px">Чек вышел и читается?</b>
       <div style="display:flex;gap:8px;margin-top:8px">${btn('Да', { kind: 'sm', tap: 'yes', style: 'flex:1' })}${btn('Нет', { kind: 'ghost sm', style: 'flex:1' })}</div></div></div>
@@ -1462,7 +1427,7 @@ N.kegsList = ({ added = false } = {}) => X.scr('Кеги на кране', added
     <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:15px">Светлое нефильтрованное</b><span class="gx-mu" style="font-size:12px">30 л</span></div>
     <div style="font-size:13px;margin:6px 0">Осталось <b><span class="gx-show" data-mark="pour">30,0 л</span><span class="gx-alt" data-mark="pour">29,5 л</span></b> · Пиво светлое 0,5 → 0,5 л</div>
     <div style="height:8px;border-radius:4px;background:var(--bd);overflow:hidden"><div style="height:100%;width:98%;background:var(--ok);border-radius:4px"></div></div>
-    <div style="display:flex;gap:8px;margin-top:10px">${btn('Код для ЛК', { kind: 'ghost sm', style: 'flex:0 0 auto;padding:0 14px' })}${btn('Кега закончилась', { kind: 'ghost sm', style: 'flex:1;white-space:nowrap;color:#E07A5F' })}</div>
+    <div style="display:flex;gap:8px;margin-top:10px">${btn('Код для ЛК', { kind: 'ghost sm', style: 'flex:0 0 auto;padding:0 14px' })}${btn('Кега закончилась', { kind: 'ghost sm', style: 'flex:1;white-space:nowrap;color:var(--bad)' })}</div>
     <div style="font-size:12px;margin-top:8px" class="gx-mu">☐ Подключение отмечено в ЧЗ — в течение 3 рабочих дней.</div></div>`
   : `<div class="gx-mu" style="text-align:center;padding:60px 20px;font-size:14px">На кранах пока нет кег</div>`, { bottom: added ? '' : btn('Поставить кегу', { icon: 'plus', tap: 'new', style: 'width:100%' }) });
 N.kegForm = () => X.scr('Поставить кегу на кран', `
@@ -1474,11 +1439,11 @@ N.kegForm = () => X.scr('Поставить кегу на кран', `
   { bottom: btn('Поставить на кран', { tap: 'save', style: 'width:100%' }) });
 
 // Касса: входящий звонок.
-N.callBanner = () => hall().replace('<div class="gx-banner">', `<div class="gx-panel" style="position:absolute;left:10px;right:10px;top:64px;z-index:5;background:var(--el);border:1px solid var(--pr);border-radius:16px;padding:12px 14px;box-shadow:0 14px 30px rgba(0,0,0,.45)">
-  <div style="display:flex;align-items:center;gap:10px"><span style="width:38px;height:38px;border-radius:50%;background:var(--pr);color:#FFF7F0;display:flex;align-items:center;justify-content:center">${ic('call', 18)}</span>
+N.callBanner = () => hall({ over: `<div class="gx-call">
+  <div style="display:flex;align-items:center;gap:10px"><span style="width:38px;height:38px;border-radius:50%;background:var(--pr);color:var(--onpr);display:flex;align-items:center;justify-content:center">${ic('call', 18)}</span>
   <div style="flex:1"><b style="font-size:15px">+7 900 ···-·5-12</b><div style="font-size:12px;color:var(--ok);font-weight:600">Постоянный гость · Золото</div></div><span class="gx-mu">×</span></div>
   <div style="font-size:12.5px;margin:8px 0 10px" class="gx-mu">12 визитов · 340 бонусов · был 18.11</div>
-  <div style="display:flex;gap:8px">${btn('Доставка', { kind: 'sm', icon: 'truck', tap: 'dlv', style: 'flex:1' })}${btn('С собой', { kind: 'ghost sm', icon: 'bag', style: 'flex:1' })}</div></div><div class="gx-banner">`);
+  <div style="display:flex;gap:8px">${btn('Доставка', { kind: 'sm', icon: 'truck', tap: 'dlv', style: 'flex:1' })}${btn('С собой', { kind: 'ghost sm', icon: 'bag', style: 'flex:1' })}</div></div>` });
 N.callOrder = () => X.scr('Новая доставка', `${field('Телефон', { val: '+7 900 ···-·5-12', style: 'height:46px;margin-bottom:8px' })}${field('Имя', { val: 'Гость', style: 'height:46px;margin-bottom:8px' })}${field('Адрес', { type: 'addr', style: 'height:46px' })}
   ${N.mu('Номер уже вписан из звонка. Дальше — меню и заказ, как обычно.', 'margin-top:10px')}`, { bottom: btn('К меню', { style: 'width:100%' }) });
 
@@ -1603,13 +1568,13 @@ D.bot = () => webPage(`<div class="gx-web-card gx-web-narrow" style="padding:14p
 const Z = {};
 Z.row = (t, s, v = '', k = '') => `<div class="gx-web-row"${tp(k)}><span style="flex:1"><b>${t}</b>${s ? `<br><span class="gx-mu" style="font-size:12px">${s}</span>` : ''}</span>${v ? `<span>${v}</span>` : ''}</div>`;
 Z.code = (t) => `<span style="font-family:monospace;font-size:12.5px;padding:6px 10px;border-radius:8px;background:rgba(127,127,127,.12);color:inherit;display:inline-block">${t}</span>`;
-Z.red = (t) => `<span style="color:#E07A5F;font-weight:600">${t}</span>`;
+Z.red = (t) => `<span style="color:var(--bad);font-weight:600">${t}</span>`;
 
 // Кабинет: устройства и лимит тарифа.
 Z.devices = () => web('Устройства', `<h3>Устройства</h3>${N.card('Подключённые устройства · 3 из 3', `
   ${Z.row('Касса', 'Официант, бармен · подключено 12.11 · сейчас онлайн', wBtn('Переименовать', { ghost: true }))}
   ${Z.row('<span class="gx-show" data-mark="ren">Планшет</span><span class="gx-alt" data-mark="ren">Планшет на кухне</span>', 'Экран кухни · 13.11', wBtn('Переименовать', { ghost: true, tap: 'ren' }))}
-  <div class="gx-fold" data-mark="del" style="--max:60px">${Z.row('Телефон Ани', 'Официант · не был в сети 20 дней', wBtn('Удалить', { ghost: true, tap: 'del', style: 'color:#E07A5F' }))}</div>
+  <div class="gx-fold" data-mark="del" style="--max:60px">${Z.row('Телефон Ани', 'Официант · не был в сети 20 дней', wBtn('Удалить', { ghost: true, tap: 'del', style: 'color:var(--bad)' }))}</div>
   <div class="gx-hide" data-mark="del" style="font-size:13px;margin-top:8px">${N.ok('Место освободилось: 2 из 3')} · «Удалённые устройства» → «Восстановить», если ошиблись</div>`)}`, {});
 
 // Касса: миксы на полке и подбор микса.
@@ -1668,9 +1633,9 @@ Z.mixStudy = () => X.scr('Полка миксов', `${X.chips(['Полка и �
 Z.wallet = ({ dep = false } = {}) => X.scr('Депозит и долг', `<div style="font:600 26px/1.1 var(--serif, Georgia);margin:4px 0 2px">Юрий</div><div class="gx-mu" style="font-size:12.5px;margin-bottom:12px">+7 911 ···-·2-87</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
     ${X.card(`<div class="gx-mu" style="font-size:11px;letter-spacing:.1em">ДЕПОЗИТ</div><b style="font-size:24px"><span class="gx-show" data-mark="in">${dep ? '3 000' : '0'} ₽</span><span class="gx-alt" data-mark="in">3 000 ₽</span></b><div class="gx-mu" style="font-size:11.5px">можно оплатить счёт</div>`, 'margin:0')}
-    ${X.card(`<div class="gx-mu" style="font-size:11px;letter-spacing:.1em">ДОЛГ</div><b style="font-size:24px;color:#E07A5F"><span class="gx-show" data-mark="debt">0 ₽</span><span class="gx-alt" data-mark="debt">1 500 ₽</span></b><div class="gx-mu" style="font-size:11.5px">лимит 5 000 ₽</div>`, 'margin:0')}</div>
+    ${X.card(`<div class="gx-mu" style="font-size:11px;letter-spacing:.1em">ДОЛГ</div><b style="font-size:24px;color:var(--bad)"><span class="gx-show" data-mark="debt">0 ₽</span><span class="gx-alt" data-mark="debt">1 500 ₽</span></b><div class="gx-mu" style="font-size:11.5px">лимит 5 000 ₽</div>`, 'margin:0')}</div>
   <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">${btn('Внести депозит', { kind: 'sm', icon: 'plus', tap: 'dep' })}${btn('Записать долг', { kind: 'ghost sm', tap: 'debt' })}${btn('Свой лимит', { kind: 'text' })}</div>
-  ${X.h('История')}<div class="gx-unfold" data-mark="in">${X.line('Внесён депозит · наличными', '+3 000 ₽')}</div><div class="gx-unfold" data-mark="debt">${X.line('Долг записан вручную · с октября', '+1 500 ₽', { c: '#E07A5F' })}</div>`);
+  ${X.h('История')}<div class="gx-unfold" data-mark="in">${X.line('Внесён депозит · наличными', '+3 000 ₽')}</div><div class="gx-unfold" data-mark="debt">${X.line('Долг записан вручную · с октября', '+1 500 ₽', { c: 'var(--bad)' })}</div>`);
 Z.walletDialog = dialog('Депозит', `${field('Сумма, ₽', { type: 'sum', focus: true })}<div style="margin-top:10px">${X.chips(['Наличные', 'Карта'])}</div><div class="gx-mu" style="font-size:12px">Касса пробьёт чек «аванс».</div>`,
   `${btn('Отмена', { kind: 'text' })}${btn('Принять депозит', { kind: 'sm', tap: 'ok' })}`);
 Z.walletPay = () => X.scr('Оплата · Стол 4', `${X.card(`<div style="display:flex;justify-content:space-between"><b>Юрий</b><span class="gx-mu" style="font-size:12px">депозит 3 000 ₽ · долг 0 ₽</span></div>`)}
@@ -1682,14 +1647,14 @@ Z.walletPay = () => X.scr('Оплата · Стол 4', `${X.card(`<div style="d
 // Касса: переоткрыть чек.
 Z.reopen = dialog('Переоткрыть чек', '<p>Чек снова откроется на Стол 2 со всеми позициями и скидкой. По старому чеку касса оформит возврат, новый пробьётся при оплате.</p>',
   `${btn('Отмена', { kind: 'text' })}${btn('Переоткрыть', { kind: 'sm', tap: 'ok' })}`);
-Z.receiptReopen = () => X.receipt().replace(btn('Возврат чека', { kind: 'ghost', tap: 'ret', style: 'color:#E07A5F;border-color:rgba(212,85,63,.4)' }),
+Z.receiptReopen = () => X.receipt().replace(btn('Возврат чека', { kind: 'ghost', tap: 'ret', style: 'color:var(--bad);border-color:rgba(236,106,76,.4)' }),
   `<span style="display:flex;gap:8px">${btn('Переоткрыть чек', { tap: 'reo', style: 'flex:1' })}${btn('Возврат', { kind: 'ghost', style: 'flex:0 0 auto;padding:0 14px' })}</span>`);
 
 // Касса: Z-отчёт.
 Z.zreport = () => X.scr('Z-отчёт', `${X.chips(['Текущая смена', 'Архив'])}
   ${X.card(`<div class="gx-mu" style="font-size:12px;margin-bottom:4px">Смена 12:00–02:15 · 64 чека · средний 1 240 ₽</div>
     ${X.line('Выручка', '79 360 ₽', { b: true })}${X.line('Наличными', '21 400 ₽')}${X.line('Картой и терминалом', '51 080 ₽')}${X.line('С депозитов / в долг', '4 500 / 1 500 ₽')}
-    ${X.line('Кухня · Бар · Миксы', '31 · 22 · 26 тыс. ₽', { mu: true })}${X.line('Возвраты', '−1 947 ₽', { c: '#E07A5F' })}`)}
+    ${X.line('Кухня · Бар · Миксы', '31 · 22 · 26 тыс. ₽', { mu: true })}${X.line('Возвраты', '−1 947 ₽', { c: 'var(--bad)' })}`)}
   <div class="gx-hide" data-mark="z" style="font-size:12.5px">${N.ok('✓ Смена закрыта · Z-отчёт на регистраторе и в ОФД · итоги ушли в бот')}</div>`,
   { bottom: btn('Снять Z-отчёт и закрыть смену', { tap: 'z', style: 'width:100%' }) });
 
@@ -1722,7 +1687,7 @@ Z.writeoff = dialog('Списание · Лимоны', `${field('Сколько
   `${btn('Отмена', { kind: 'text' })}${btn('Списать', { kind: 'sm', tap: 'ok' })}`);
 Z.product = () => X.scr('Лимоны', `${X.card(`${X.line('Остаток', '<span class="gx-show" data-mark="ok">2,4 кг</span><span class="gx-alt" data-mark="ok">2,1 кг</span>', { b: true })}${X.line('Цена закупки', '189 ₽/кг', { mu: true })}`)}
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${btn('Приход', { kind: 'ghost sm' })}${btn('Списание', { kind: 'ghost sm', tap: 'wo' })}</div>
-  ${X.h('История движений')}<div class="gx-unfold" data-mark="ok">${X.line('Списание · порча · Ольга', '−0,3 кг', { c: '#E07A5F' })}</div>${X.line('Продажа · Лимонад ×4', '−0,2 кг')}${X.line('Приход · УПД №418', '+3 кг')}`);
+  ${X.h('История движений')}<div class="gx-unfold" data-mark="ok">${X.line('Списание · порча · Ольга', '−0,3 кг', { c: 'var(--bad)' })}</div>${X.line('Продажа · Лимонад ×4', '−0,2 кг')}${X.line('Приход · УПД №418', '+3 кг')}`);
 
 // Кабинет: тарифы — в сеть и обратно.
 Z.chain = () => web('Тарифы', `<h3>Тарифы</h3>${N.card('Перейти на тариф сети', `
@@ -1761,7 +1726,7 @@ Z.api = () => web('Настройки', `<h3>Настройки</h3>${N.card('О
   ${N.mu('Только чтение: меню, стоп-лист, склад, продажи, смены. Без данных гостей и сотрудников.')}
   <div class="gx-cols wide2" style="margin-top:6px">${wField('Для чего ключ', { type: 'nm', ph: 'Бухгалтерия' })}<div style="display:flex;align-items:flex-end">${wBtn('Создать ключ', { tap: 'mk' })}</div></div>
   <div class="gx-unfold" data-mark="mk" style="--max:120px"><div style="margin-top:8px">${Z.code('zp_live_7Hc…Q2a')}</div>${N.mu('Скопируйте сейчас — ключ показывается один раз. Передают в заголовке Authorization: Bearer.', 'margin-top:6px')}</div>
-  ${Z.row('Бухгалтерия', 'создан 21.11 · 214 запросов', wBtn('Отозвать', { ghost: true, tap: 'rv', style: 'color:#E07A5F' }))}
+  ${Z.row('Бухгалтерия', 'создан 21.11 · 214 запросов', wBtn('Отозвать', { ghost: true, tap: 'rv', style: 'color:var(--bad)' }))}
   <div class="gx-hide" data-mark="rv" style="font-size:13px">${N.ok('Ключ отозван — доступ закрыт сразу')}</div>`)}`, {});
 
 // Киоск и табло.
@@ -1783,7 +1748,7 @@ Z.mercury = () => web('Склад', `<h3>Склад · «Меркурий»: в�
 
 // Кабинет: фудкост и закупка.
 Z.foodcost = () => web('Склад', `<h3>Склад · Фудкост и закупка</h3>${N.card('Себестоимость блюд · порог 35 %', `
-  ${[['Паста карбонара', '214 ₽', '31 %', false], ['Том ям', '296 ₽', '<span style="color:#E07A5F;font-weight:600">41 %</span>', true], ['Цезарь', '158 ₽', '28 %', false]].map(([t, c, p]) =>
+  ${[['Паста карбонара', '214 ₽', '31 %', false], ['Том ям', '296 ₽', '<span style="color:var(--bad);font-weight:600">41 %</span>', true], ['Цезарь', '158 ₽', '28 %', false]].map(([t, c, p]) =>
     `<div class="gx-web-row"><span style="flex:1">${t}</span><span style="width:70px">${c}</span><span>${p}</span></div>`).join('')}
   ${N.mu('Том ям подорожал: креветки +18 % — сигнал ушёл в бот.', 'margin-top:6px')}`)}
   ${N.card('Заявка на закупку', `<div style="display:flex;gap:6px;margin-bottom:8px">${['2 дня', '3 дня', '7 дней'].map((t, i) => `<span class="gx-web-btn ghost"${i === 1 ? ' data-tap="d3"' : ''} style="height:30px;padding:0 10px">${t}</span>`).join('')}</div>
@@ -1807,7 +1772,7 @@ Z.hooks = () => web('Настройки', `<h3>Настройки</h3>${N.card('
 // Кабинет: безопасность и документы.
 Z.security = () => web('Команда', `<h3>Безопасность</h3>${N.card('Пароль', `<div class="gx-cols wide2">${wField('Новый пароль', { type: 'pw', ph: 'не короче 10 знаков' })}<div style="display:flex;align-items:flex-end">${wBtn('Сменить', { tap: 'pw' })}</div></div>
   <div class="gx-hide" data-mark="pw" style="font-size:13px;margin-top:6px">${N.ok('Пароль сменён')}</div>`)}
-  ${N.card('Команда', `${Z.row('Ольга', 'управляющий · своя почта', '')}${Z.row('<span class="gx-show" data-mark="rm">Денис</span><span class="gx-alt" data-mark="rm" style="text-decoration:line-through">Денис</span>', 'бармен · уволился', wBtn('Убрать', { ghost: true, tap: 'rm', style: 'color:#E07A5F' }))}`)}`, {});
+  ${N.card('Команда', `${Z.row('Ольга', 'управляющий · своя почта', '')}${Z.row('<span class="gx-show" data-mark="rm">Денис</span><span class="gx-alt" data-mark="rm" style="text-decoration:line-through">Денис</span>', 'бармен · уволился', wBtn('Убрать', { ghost: true, tap: 'rm', style: 'color:var(--bad)' }))}`)}`, {});
 Z.pd = () => web('Настройки', `<h3>Документы и Роскомнадзор</h3>${N.card('Кто за что отвечает', `
   ${Z.row('Гости', 'оператор данных — ZalPOS: согласия, политика, уведомление РКН', N.ok('на нас'))}
   ${Z.row('Сотрудники', 'для ZalPOS ничего подавать не нужно', N.ok('ничего'))}
@@ -2105,21 +2070,22 @@ export const SCENES = {
   'hall-list': {
     label: 'Зал: схема и список столов',
     frames: [
-      { screen: hall({ tapList: 'list' }), cap: 'Зал открывается схемой. Схему можно двигать и приближать двумя пальцами.', acts: [{ wait: 900 }, { tap: 'list' }] },
-      { screen: hall(), over: { kind: 'sheet', html: hallList({ tapTable: 'Стол 2' }) }, cap: '«Показать список» — столы выезжают шторкой снизу. Смахните её вниз, чтобы снова видеть схему.', acts: [{ wait: 1200 }, { tap: 'table' }] },
-      { screen: tableFree(), enter: 'push', cap: 'Стол открывается одним касанием — из схемы или из списка.', acts: [{ wait: 1500 }] },
+      { screen: hall({ tapList: 'list' }), cap: 'Зал открывается схемой. Её двигают и приближают двумя пальцами. Кнопка вверху справа покажет те же столы списком.', acts: [{ wait: 1100 }, { tap: 'list' }] },
+      { screen: hallList({ tapList: 'list' }), enter: 'fade', cap: 'Сверху те, к кому нужно подойти: гость зовёт или скоро уходит. Ниже занятые столы с суммой и свободные.', acts: [{ wait: 1700 }, { tap: 'list' }] },
+      { screen: hall({ tapTable: 'Стол 2' }), enter: 'fade', cap: 'Нажмите на стол — внизу откроется его карточка.', acts: [{ wait: 500 }, { tap: 'table' }] },
+      { screen: tableFree(), enter: 'none', cap: 'Ещё одно касание откроет счёт. Кнопка «Назад» на телефоне закроет карточку.', acts: [{ wait: 1700 }] },
     ],
   },
 
   'open-table': {
     label: 'Открыть стол',
     frames: [
-      { screen: hall({ tapTable: 'Стол 2', tapList: 'list' }), cap: 'Зал открывается схемой: столы стоят, как в заведении. Нажмите на свободный — с зелёной точкой «Свободен».', acts: [{ wait: 700 }, { tap: 'table' }] },
-      { screen: tableFree(), enter: 'push', cap: 'Нажмите «Начать сеанс».', acts: [{ tap: 'start' }] },
+      { screen: hall({ tapTable: 'Стол 2' }), cap: 'Столы стоят, как в заведении. Свободные тёмные, у занятых горит свет. Нажмите на свободный.', acts: [{ wait: 900 }, { tap: 'table' }] },
+      { screen: tableFree(), enter: 'none', cap: 'Внизу появилась карточка стола. Нажмите «Открыть стол».', acts: [{ wait: 500 }, { tap: 'start' }] },
       {
         screen: tableFree(),
-        over: { kind: 'dialog', html: dialog('Кто за столом?', field('Имя гостя (необязательно)', { ph: 'Например, Константин', type: 'guest', focus: true }), `${btn('Отмена', { kind: 'text' })}${btn('Начать сеанс', { kind: 'sm', tap: 'go' })}`) },
-        cap: 'Имя гостя можно вписать, а можно пропустить — и снова «Начать сеанс».', acts: [{ type: 'guest', text: 'Аня' }, { tap: 'go' }],
+        over: { kind: 'dialog', html: dialog('Кто за столом?', field('Имя гостя (необязательно)', { ph: 'Например, Константин', type: 'guest', focus: true }), `${btn('Отмена', { kind: 'text' })}${btn('Открыть стол', { kind: 'sm', tap: 'go' })}`) },
+        cap: 'Имя гостя можно вписать, а можно пропустить.', acts: [{ type: 'guest', text: 'Аня' }, { tap: 'go' }],
       },
       { screen: tableCheck(), enter: 'fade', cap: 'Стол открыт: пошёл таймер, можно принимать заказ.', acts: [{ wait: 1500 }] },
     ],
@@ -2129,10 +2095,10 @@ export const SCENES = {
     label: 'Добавить позиции в заказ',
     frames: [
       { screen: tableCheck({ tap: { add: 'add' } }), cap: 'В счёте стола нажмите «Добавить».', acts: [{ tap: 'add' }] },
-      { screen: menuCats({ tap: 'Миксы' }), enter: 'push', cap: 'Откройте категорию. Или найдите блюдо через поиск.', acts: [{ tap: 'cat' }] },
-      { screen: menuItems({ title: 'Миксы', items: HOOKAHS, tap: 'Классический микс', count: 1, countMark: 'n' }), enter: 'push', cap: 'Нажмите «+» у позиции — она уже в счёте.', acts: [{ tap: 'item', mark: 'q' }, { mark: 'n' }, { wait: 500 }, { tap: 'back' }] },
-      { screen: menuCats({ tap: 'Напитки', count: 1 }), enter: 'back', cap: 'Вернитесь назад и добавьте ещё — например, напиток.', acts: [{ tap: 'cat' }] },
-      { screen: menuItems({ title: 'Напитки', items: DRINKS, tap: 'Сок яблочный', count: 2, countMark: 'n' }), enter: 'push', cap: 'Каждое нажатие «+» — ещё одна штука. Потом «Перейти к чеку».', acts: [{ tap: 'item', mark: 'q' }, { mark: 'n' }, { wait: 400 }, { tap: 'tocheck' }] },
+      { screen: menuCats({ tap: 'Миксы' }), enter: 'push', cap: 'Меню открывается разделами. Нажмите нужный или найдите блюдо через поиск.', acts: [{ tap: 'cat' }] },
+      { screen: menuItems({ title: 'Миксы', items: HOOKAHS, tap: 'Классический микс', count: 1, sum: '1 200 ₽', countMark: 'n' }), enter: 'push', cap: 'Нажмите на карточку — блюдо уже в счёте.', acts: [{ tap: 'item', mark: 'q' }, { mark: 'n' }, { wait: 500 }, { tap: 'back' }] },
+      { screen: menuCats({ tap: 'Напитки', count: 1, sum: '1 200 ₽' }), enter: 'back', cap: 'Вернитесь назад и добавьте ещё — например, напиток.', acts: [{ tap: 'cat' }] },
+      { screen: menuItems({ title: 'Напитки', items: DRINKS, tap: 'Сок яблочный', count: 2, sum: '1 420 ₽', countMark: 'n' }), enter: 'push', cap: 'Каждое нажатие — ещё одна штука. Потом «К счёту» внизу.', acts: [{ tap: 'item', mark: 'q' }, { mark: 'n' }, { wait: 400 }, { tap: 'tocheck' }] },
       { screen: tableCheck({ items: ORDER, total: '1 420 ₽' }), enter: 'push', cap: 'Заказ сохранён и виден на всех кассах заведения.', acts: [{ wait: 1600 }] },
     ],
   },
@@ -2140,8 +2106,8 @@ export const SCENES = {
   kitchen: {
     label: 'Экран «Кухня и бар»',
     frames: [
-      { screen: hall(), over: { kind: 'drawer', html: drawer({ name: 'Ильдар', role: 'ПОВАР', tap: { kitchen: 'kitchen' } }) }, cap: 'Меню ☰ → «Кухня и бар».', acts: [{ tap: 'kitchen' }] },
-      { screen: kitchenScreen(), enter: 'push', cap: 'Столы с вашими позициями. Сверху — те, что ждут дольше всех: 15 минут подсвечиваются жёлтым.', acts: [{ wait: 1600 }] },
+      { screen: hall(), over: { kind: 'drawer', html: drawer({ name: 'Ильдар', role: 'Повар', tap: { kitchen: 'kitchen' } }) }, cap: 'Меню ☰ → «Кухня и бар».', acts: [{ tap: 'kitchen' }] },
+      { screen: kitchenScreen(), enter: 'push', cap: 'Столы с вашими позициями. Сверху — те, что ждут дольше всех: через 15 минут заказ подсвечивается.', acts: [{ wait: 1600 }] },
       { screen: kitchenScreen(), cap: 'Когда всё приготовлено, нажмите «Всё готово». Официант увидит в счёте зелёную отметку «готово».', acts: [{ tap: 't1', mark: 't1' }, { wait: 1500 }] },
     ],
   },
@@ -2151,16 +2117,16 @@ export const SCENES = {
     frames: [
       { screen: tableCheck({ items: [{ n: 'Микс на молоке', p: '1 500 ₽', q: 1, sum: '1 500 ₽' }], total: '1 500 ₽', tap: { split: 'split' } }), cap: 'В счёте стола нажмите «Разделить».', acts: [{ tap: 'split' }] },
       { screen: splitScreen({ tap: 'more' }), enter: 'push', cap: 'Сколько человек платят — кнопками «−» и «+». Касса сразу посчитает, сколько с каждого.', acts: [{ wait: 600 }, { tap: 'more', mark: 'n' }, { wait: 1200 }] },
-      { screen: splitScreen({ tap: 'more' }), cap: 'Принимайте оплату частями на экране «Закрыть стол»: кто наличными, кто картой.', acts: [{ wait: 1800 }] },
+      { screen: splitScreen({ tap: 'more' }), cap: 'Дальше каждый платит свою часть: кто наличными, кто картой.', acts: [{ wait: 1800 }] },
     ],
   },
 
   pay: {
     label: 'Оплата и закрытие стола',
     frames: [
-      { screen: tableCheck({ items: ORDER, total: '1 420 ₽', tap: { close: 'close' } }), cap: 'Гость просит счёт — нажмите «Закрыть стол».', acts: [{ tap: 'close' }] },
-      { screen: payment(), enter: 'push', cap: 'Касса уже вписала всю сумму в «Наличными». Платят картой — перенесите сумму в «Банковской картой».', acts: [{ wait: 1600 }] },
-      { screen: payment(), cap: 'Нужен бумажный чек — включите «Распечатать чек». И нажмите «Оплатить».', acts: [{ tap: 'print', mark: 'print' }, { tap: 'pay' }] },
+      { screen: tableCheck({ items: ORDER, total: '1 420 ₽', tap: { close: 'close' } }), cap: 'Гость просит счёт — нажмите «Оплатить».', acts: [{ tap: 'close' }] },
+      { screen: payment({ tapWay: 'card' }), enter: 'push', cap: 'Выберите, чем платит гость. Вся сумма сразу встаёт на этот способ, а для наличных касса посчитает сдачу.', acts: [{ wait: 1500 }, { tap: 'way', mark: 'way' }, { wait: 700 }] },
+      { screen: payment({ tapWay: 'card' }), cap: 'Нужен бумажный чек — включите «Распечатать чек». И нажмите «Оплатить».', acts: [{ tap: 'print', mark: 'print' }, { tap: 'pay' }] },
       { screen: hall(), enter: 'back', cap: 'Стол снова свободен, оплата уже в X-отчёте и в отчётах.', acts: [{ wait: 1600 }] },
     ],
   },
@@ -2247,9 +2213,11 @@ export const SCENES = {
   'hall-edit': {
     label: 'Добавить стол на карту зала',
     frames: [
-      { screen: hallEditor(), cap: 'Админ → «Карта зала». Нажмите «Стол» внизу справа.', acts: [{ wait: 500 }, { tap: 'add' }] },
-      { screen: hallEditor(), over: { kind: 'dialog', html: newTableDialog }, cap: 'Укажите название, число мест и форму стола и нажмите «Сохранить».', acts: [{ type: 'tname', text: 'Стол 12' }, { tap: 'save' }] },
-      { screen: hallEditor(), cap: 'Стол появился. Удерживайте его и тяните на место — схема сразу обновится на всех кассах и у гостей.', acts: [{ mark: 'newt' }, { wait: 500 }, { drag: 'drag', dx: -40, dy: -70 }, { wait: 1200 }] },
+      { screen: hallEditor(), cap: 'Админ → «Карта зала». Нажмите «Стол» внизу.', acts: [{ wait: 500 }, { tap: 'add' }] },
+      { screen: hallEditor(), over: { kind: 'dialog', html: newTableDialog }, cap: 'Укажите название, число мест и форму стола и нажмите «Сохранить».', acts: [{ type: 'tname', text: 'Стол 9' }, { tap: 'save' }] },
+      { screen: hallEditor(), cap: 'Стол появился. Удерживайте его и тяните на место — схема сразу обновится на всех кассах и у гостей.', acts: [{ mark: 'newt' }, { wait: 500 }, { drag: 'drag', dx: -30, dy: -26 }, { wait: 1200 }] },
+      { screen: hallEditor({ sel: 'Стол 3', tap: { del: 'del' } }), enter: 'fade', cap: 'Нажали на стол — внизу стрелки, поворот и корзинка. Корзинка удаляет стол после одного подтверждения.', acts: [{ wait: 1300 }, { tap: 'del' }] },
+      { screen: hallEditor({ sel: 'Стол 3', tap: { del: 'del' } }), over: { kind: 'dialog', html: dialog('Удалить стол?', '<p>«Стол 3» исчезнет со схемы. Вернуть его будет нельзя.</p>', `${btn('Отмена', { kind: 'text' })}${btn('Удалить', { kind: 'danger sm', tap: 'yes' })}`) }, cap: 'Стол с открытым счётом касса удалить не даст.', acts: [{ wait: 900 }, { tap: 'yes' }] },
     ],
   },
 
@@ -2444,7 +2412,7 @@ export const SCENES = {
       { screen: X.timeCafeScreen(), cap: 'Внизу видно, сколько заплатит один гость. Если всё верно, нажмите «Сохранить». Цена сразу изменится на всех кассах.', acts: [{ mark: 'on' }, { type: 'stop', text: '900' }, { mark: 'ex' }, { wait: 900 }, { tap: 'save' }] },
       { screen: X.cafeTable({ items: [CAFE_ORDER[1]], total: '250 ₽', tap: { cafe: 'cafe' } }), enter: 'push', cap: 'На экране стола видно, сколько гость уже должен за время. Нажмите «Тайм-кафе», чтобы добавить время в счёт.', acts: [{ wait: 1000 }, { tap: 'cafe' }] },
       { screen: X.cafeTable({ items: [CAFE_ORDER[1]], total: '250 ₽' }), over: { kind: 'dialog', html: X.cafeDialog }, cap: 'Кнопками «−» и «+» укажите, сколько гостей платят за время. Сумму за гостя можно поправить. Затем нажмите «В счёт».', acts: [{ tap: 'plus', mark: 'g2' }, { wait: 700 }, { tap: 'ok' }] },
-      { screen: X.cafeTable({ items: CAFE_ORDER, total: '1 090 ₽', tap: { close: 'close' }, recount: true }), enter: 'fade', cap: 'Время появилось в счёте отдельной строкой. Повторное нажатие «Тайм-кафе» пересчитает её, а при закрытии стола время пересчитается на момент оплаты.', acts: [{ wait: 1300 }, { tap: 'close' }] },
+      { screen: X.cafeTable({ items: CAFE_ORDER, total: '1 090 ₽', tap: { close: 'close' } }), enter: 'fade', cap: 'Время появилось в счёте отдельной строкой. Повторное нажатие «Тайм-кафе» пересчитает её, а при закрытии стола время пересчитается на момент оплаты.', acts: [{ wait: 1300 }, { tap: 'close' }] },
     ],
   },
   'service-charge': {
@@ -2471,13 +2439,13 @@ export const SCENES = {
     frames: [
       { screen: pinScreen(), cap: 'Первый, кто утром нажмёт «Начать смену», откроет и смену заведения — одну на всех: касса, наличные и X-отчёт.', acts: DIGITS('2580') },
       { screen: hall(), enter: 'fade', over: { kind: 'drawer', html: drawer({ tap: { cash: 'cash' } }) }, cap: 'Размен в ящик кладут через меню ☰ → «Касса» → «Внесение».', acts: [{ wait: 500 }, { tap: 'cash' }] },
-      { screen: X.cash(), enter: 'push', cap: 'Касса показывает, сколько наличных должно быть в ящике. Кто сейчас на смене — в меню ☰ под «Смена заведения открыта».', acts: [{ wait: 2000 }] },
+      { screen: X.cash(), enter: 'push', cap: 'Касса показывает, сколько наличных должно быть в ящике. Кто сейчас на смене — в меню ☰ под «Смена заведения».', acts: [{ wait: 2000 }] },
     ],
   },
   precheck: {
     label: 'Предчек — счёт гостю',
     frames: [
-      { screen: X.checkWithPre({ items: ORDER3, total: '1 947 ₽' }), cap: 'Гость просит счёт — нажмите «Предчек» рядом с «Закрыть стол».', acts: [{ wait: 600 }, { tap: 'pre' }] },
+      { screen: X.checkWithPre({ items: ORDER3, total: '1 947 ₽' }), cap: 'Гость просит счёт — нажмите «Предчек» рядом с «Оплатить».', acts: [{ wait: 600 }, { tap: 'pre' }] },
       { screen: X.checkWithPre({ items: ORDER3, total: '1 947 ₽' }), over: { kind: 'slips', html: X.preSlip }, cap: 'Принтер напечатает «Предварительный счёт»: позиции, скидку и «К оплате». Это не кассовый чек — его выдаст онлайн-касса при оплате.', acts: [{ wait: 2800 }] },
     ],
   },
@@ -2559,7 +2527,7 @@ export const SCENES = {
   tips: {
     label: 'Чаевые',
     frames: [
-      { screen: payment({ total: '2 030' }).replace('Добавить чаевые</div>', '<span data-tap="tips">Добавить чаевые</span></div>'), cap: 'При оплате нажмите «Добавить чаевые».', acts: [{ wait: 500 }, { tap: 'tips' }] },
+      { screen: payment({ total: '2 030', tips: 'tips' }), cap: 'При оплате нажмите «Добавить чаевые».', acts: [{ wait: 500 }, { tap: 'tips' }] },
       { screen: payment({ total: '2 030' }), over: { kind: 'dialog', html: X.tipsDialog }, cap: '«Кому» — конкретному сотруднику или «Всей смене (поровну)», и сумма. Чаевые — не выручка, в зарплате они отдельной строкой.', acts: [{ tap: 'who', mark: 'all' }, { type: 'tip', text: '300' }, { tap: 'ok' }] },
       { screen: X.stepsPayroll().replace('Алина', 'Алина').replace(X.line('С чеков · 3% от 214 000 ₽', '6 420 ₽'), X.line('С чеков · 3% от 214 000 ₽', '6 420 ₽') + X.line('Чаевые · от гостей, не зарплата', '4 300 ₽', { mu: true })), enter: 'fade', cap: 'В приложении гостя — включите «Чаевые» в профиле заведения. Своя ссылка (Нетмонет, CloudTips) — в карточке сотрудника.', acts: [{ wait: 2000 }] },
     ],
@@ -2723,7 +2691,7 @@ export const SCENES = {
     label: 'Яндекс Еда, Купер, Мегамаркет',
     frames: [
       { screen: X.aggr(), cap: 'Админ → «Интеграции» → «Агрегаторы доставки». Включите своих и впишите комиссию по договору.', acts: [{ tap: 'ya', mark: 'ya' }, { type: 'com', text: '25' }, { wait: 500 }] },
-      { screen: X.payAggr(), enter: 'push', cap: 'Заказ пришёл — заведите его как обычно, а при оплате нажмите на поле агрегатора: туда встанет вся сумма. В наличные он не попадёт.', acts: [{ wait: 500 }, { tap: 'ya', mark: 'ya' }, { wait: 500 }, { tap: 'pay' }] },
+      { screen: X.payAggr(), enter: 'push', cap: 'Заказ пришёл — заведите его как обычно, а при оплате нажмите строку агрегатора: туда встанет вся сумма. В наличные он не попадёт.', acts: [{ wait: 500 }, { tap: 'ya', mark: 'ya' }, { wait: 500 }, { tap: 'pay' }] },
     ],
   },
   'menu-hours': {
@@ -2874,7 +2842,7 @@ export const SCENES = {
   'ai-hall': {
     label: 'Ассистент зала',
     frames: [
-      { screen: hall().replace(`<div class="gx-bar-btn" style="position:relative">${ic('spark', 22)}`, `<div class="gx-bar-btn" style="position:relative" data-tap="ai">${ic('spark', 22)}`), cap: 'В зале — значок ✦ вверху.', acts: [{ wait: 500 }, { tap: 'ai' }] },
+      { screen: hall({ tapAi: 'ai' }), cap: 'В зале — значок ✦ вверху.', acts: [{ wait: 500 }, { tap: 'ai' }] },
       { screen: hall(), over: { kind: 'sheet', html: X.aiChat() }, cap: 'Спрашивайте обычными словами — ассистент отвечает по данным вашего заведения прямо сейчас.', acts: [{ type: 'aq', text: 'Какие столы освободятся?' }, { tap: 'send' }, { mark: 'q' }, { wait: 900 }, { mark: 'a' }, { wait: 2200 }] },
     ],
   },
@@ -3382,6 +3350,8 @@ class Player {
   }
 
   layer(cls, html, noAnim = false) {
+    // Кабинет посреди сцены кассы — в телефоне он в мобильной вёрстке.
+    if (!this.site && this.viewW === 360 && cls.startsWith('base')) this.screen.classList.toggle('webm', html.includes('class="gx-web'));
     const d = document.createElement('div');
     d.className = `gx-layer ${cls}`;
     if (noAnim) d.style.animation = 'none';
@@ -3462,6 +3432,20 @@ class Player {
     return { x: r.left - s.left + r.width / 2, y: r.top - s.top + r.height / 2 };
   }
 
+  // Кнопка ниже края экрана — страница прокручивается к ней, как у человека.
+  reveal(el, smooth = true) {
+    const s = this.screen.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const k = Number(this.screen.style.getPropertyValue('--s')) || 1;
+    const low = (r.bottom - s.bottom) / k + 26;
+    if (low <= 0) return false;
+    for (let p = el.parentElement; p && !p.classList.contains('gx-layer'); p = p.parentElement) {
+      if (p.scrollHeight - p.clientHeight - p.scrollTop < 4 || getComputedStyle(p).overflowY === 'visible') continue;
+      p.scrollTo({ top: p.scrollTop + low, behavior: smooth ? 'smooth' : 'auto' });
+      return true;
+    }
+    return false;
+  }
+
   // Поставить палец или курсор в точку сразу, без движения.
   place(x, y) {
     const prev = this.touch.style.transition;
@@ -3496,6 +3480,7 @@ class Player {
     const a = (f.acts || []).find((x) => x.tap || x.type);
     const el = a && this.find(`[data-tap="${a.tap || a.type}"]`);
     if (!el) { this.touch.classList.remove('on'); return; }
+    this.reveal(el, false);
     const { x, y } = this.pos(el);
     const prev = this.touch.style.transition;
     this.touch.style.transition = 'none';
@@ -3509,6 +3494,7 @@ class Player {
   async tap(a, gen) {
     const el = this.find(`[data-tap="${a.tap || a.type}"]`);
     if (!el) return true;
+    if (this.reveal(el) && !(await this.sleep(460, gen))) return false;
     const { x, y } = this.moveTo(el);
     if (!(await this.sleep(reach(a.fast, this.web), gen))) return false;
     if (!a.fast) {

@@ -1,7 +1,7 @@
 // «Пятница, 21:00» на главной — живая касса официанта в телефоне.
 // Экраны — те же, что в приложении кассы и в анимациях инструкции
-// (guide-scenes.js, стили guide.css): зал схемой, счёт стола с таймером,
-// «Добавить» → меню, «На кухню», «Закрыть стол» → «К оплате» → чек;
+// (guide-scenes.js, стили guide.css, столы — gx-hall.js): зал схемой и
+// списком, счёт стола, «Добавить» → меню, «На кухню», «Оплатить» → чек;
 // меню ☰ — очередь заказов из приложения гостя, кухня и бар, брони,
 // X-отчёт, история чеков. Здесь всё нажимается по-настоящему; данные —
 // только в памяти страницы, на сервер ничего не уходит.
@@ -9,7 +9,13 @@
 //   mountKassaDemo(элемент, { onEvent(text, kind), onRevenue(total, checks) })
 //   → { guestCall(), guestOrder(itemId, qty), guestPay(), guestState(), onGuest(fn) }
 
+import { hallFace, hallField } from './gx-hall.js';
+
 const P = {
+  rows: '<rect x="4" y="4.5" width="16" height="6" rx="2"/><rect x="4" y="13.5" width="16" height="6" rx="2"/>',
+  map: '<path d="M9 4 3.5 6.5v13L9 17l6 2.5 5.5-2.5V4L15 6.5zM9 4v13M15 6.5v13"/>',
+  chev: '<path d="m9.5 6 6 6-6 6"/>',
+  bag: '<path d="M5.5 8.5h13l-1 11.5h-11zM9 8.5V7a3 3 0 0 1 6 0v1.5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2 2 0 0 0 4 0"/>',
@@ -77,16 +83,16 @@ const ITEMS = [
 ].map(([id, cat, n, p, img, kitchen]) => ({ id, cat, n, p, img, kitchen, w: WEIGHT[id] || '' }));
 const ITEM = new Map(ITEMS.map((i) => [i.id, i]));
 
-// Зал — расстановка как в анимациях инструкции (холст 336 × 340).
+// Зал — расстановка столов в gx-hall.js.
 const TABLES = [
-  { id: 'd8', n: 'Диван 8', s: 8, at: [16, 16, 198], min: 81, who: 'День рождения', items: { pasta: 2, burger: 2, caesar: 2, lemonade: 4, cake: 2 } },
-  { id: 'bar', n: 'Бар', s: 6, at: [228, 16], min: 30, who: 'Кирилл', items: { latte: 2, cola: 1, sticks: 1 } },
-  { id: 't1', n: 'Стол 1', s: 2, at: [16, 122], min: 64, who: 'Аня', items: { caesar: 1, pasta: 1, tea: 2 } },
-  { id: 't2', n: 'Стол 2', s: 2, at: [122, 122] },
-  { id: 't3', n: 'Стол 3', s: 4, at: [228, 122], min: 47, who: 'Гость из приложения', guest: true, items: { lemonade: 1, pasta: 1, cake: 1 } },
-  { id: 't4', n: 'Стол 4', s: 4, at: [16, 228], min: 79, who: 'Максим', items: { burger: 2, fries: 2, cola: 2 } },
-  { id: 't5', n: 'Стол 5', s: 4, at: [122, 228], booking: { time: '21:30', name: 'Анна', guests: 4 } },
-  { id: 't6', n: 'Стол 6', s: 6, at: [228, 228] },
+  { id: 'd8', n: 'Диван 8', s: 8, min: 81, who: 'День рождения', items: { pasta: 2, burger: 2, caesar: 2, lemonade: 4, cake: 2 } },
+  { id: 'bar', n: 'Бар', s: 6, min: 30, who: 'Кирилл', items: { latte: 2, cola: 1, sticks: 1 } },
+  { id: 't1', n: 'Стол 1', s: 2, min: 64, who: 'Аня', items: { caesar: 1, pasta: 1, tea: 2 } },
+  { id: 't2', n: 'Стол 2', s: 2 },
+  { id: 't3', n: 'Стол 3', s: 4, min: 47, who: 'Гость из приложения', guest: true, items: { lemonade: 1, pasta: 1, cake: 1 } },
+  { id: 't4', n: 'Стол 4', s: 4, min: 79, who: 'Максим', items: { burger: 2, fries: 2, cola: 2 } },
+  { id: 't5', n: 'Стол 5', s: 4, booking: { time: '21:30', name: 'Анна', guests: 4 } },
+  { id: 't6', n: 'Стол 6', s: 6 },
 ];
 const SESSION_MIN = 90;
 
@@ -95,14 +101,14 @@ export function mountKassaDemo(root, hooks = {}) {
   const tables = new Map();
   for (const t of TABLES) {
     tables.set(t.id, {
-      id: t.id, n: t.n, s: t.s, at: t.at, guest: !!t.guest,
+      id: t.id, n: t.n, s: t.s, guest: !!t.guest,
       booking: t.booking ? { ...t.booking, confirmed: false } : null,
       open: !!t.items, who: t.who || '', since: now() - (t.min || 0) * 60000, extra: 0,
       items: new Map(Object.entries(t.items || {})), sent: new Map(Object.entries(t.items || {})), notes: new Map(),
-      discount: 0, call: false, paidOnline: 0, ready: true,
+      discount: 0, call: false, paidOnline: 0, ready: true, served: !!t.items, toServe: false,
     });
   }
-  const shift = { revenue: 48320, checks: 37, cash: 12400, card: 31900, term: 4020, house: 0, no: 1057 };
+  const shift = { revenue: 48320, checks: 37, cash: 12400, card: 31900, term: 4020, no: 1057 };
   const history = [
     { no: 1054, table: 'Стол 4', time: '20:41', total: 3920, how: 'Картой', lines: [['Бургер с говядиной', 2, 610], ['Картофель фри', 4, 290], ['Лимонад манго', 4, 390]] },
     { no: 1055, table: 'Бар', time: '20:52', total: 780, how: 'Наличными', lines: [['Латте', 3, 260]] },
@@ -116,14 +122,11 @@ export function mountKassaDemo(root, hooks = {}) {
   const totalOf = (t) => Math.max(0, sumOf(t) - Math.round(sumOf(t) * t.discount / 100));
   const unsent = (t) => [...t.items.entries()].reduce((s, [id, q]) => s + Math.max(0, q - (t.sent.get(id) || 0)), 0);
   const leftMs = (t) => t.since + (SESSION_MIN + t.extra) * 60000 - now();
-  const clock = (ms) => {
-    const neg = ms < 0; let s = Math.floor(Math.abs(ms) / 1000);
-    const h = Math.floor(s / 3600); s -= h * 3600; const m = Math.floor(s / 60); s -= m * 60;
-    return `${neg ? '−' : ''}${h ? `${String(h).padStart(2, '0')}:` : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
   const stOf = (t) => {
     if (!t.open) return t.booking ? 'res' : 'free';
     if (t.call) return 'alert';
+    if (queue.some((q) => !q.done && q.kind === 'order' && q.tid === t.id)) return 'order';
+    if (t.toServe) return 'ready';
     const l = leftMs(t);
     return l < 0 ? 'alert' : l < 15 * 60000 ? 'warn' : 'busy';
   };
@@ -148,6 +151,7 @@ export function mountKassaDemo(root, hooks = {}) {
 
   const stack = [{ name: 'hall' }];
   let over = null; // { kind, html }
+  let picked = '', asList = false; // выбранный стол; зал списком
   let toastTimer = null;
 
   const layer = (cls, html) => {
@@ -217,115 +221,129 @@ export function mountKassaDemo(root, hooks = {}) {
   const pending = () => queue.filter((q) => !q.done).length;
 
   // ---- Экраны ----
-  const tile = (t) => {
+  // Время на столе — как в кассе: «1 ч 04», «29 мин», «−4 мин».
+  const mins = (ms) => Math.round(ms / 60000 + (ms > 0 ? 0.49 : -0.49));
+  const hallTime = (ms) => { const m = mins(ms), h = Math.floor(Math.abs(m) / 60), r = Math.abs(m) % 60; return `${m < 0 ? '−' : ''}${h ? `${h} ч ${String(r).padStart(2, '0')}` : `${r} мин`}`; };
+  const seatsOf = (n) => `${n} ${n < 5 ? 'места' : 'мест'}`;
+  const endOf = (t) => { const d = new Date(2026, 10, 27, 21, 0, 0); d.setSeconds(Math.floor((now() - born + leftMs(t)) / 1000)); return d.toTimeString().slice(0, 5); };
+  const isOpen = (st) => !['free', 'res'].includes(st);
+  const ordered = (t) => queue.some((q) => !q.done && q.kind === 'order' && q.tid === t.id);
+  // Одна строка о главном: к кому и зачем подойти.
+  const msgOf = (t) => ({ alert: t.call ? 'Гость зовёт' : 'Время вышло', order: 'Новый заказ', ready: 'Готово, заберите', warn: 'Скоро уходят',
+    busy: `ещё ${hallTime(leftMs(t))}`, res: `бронь ${t.booking?.time}, ${t.booking?.guests} гостя`, free: `свободен, ${seatsOf(t.s)}` })[stOf(t)];
+  const onHall = (t, i) => {
     const st = stOf(t);
-    const [x, y, w = 92] = t.at;
-    const body = st === 'free' ? '<span class="gx-mt-st"><i></i>Свободен</span>'
-      : st === 'res' ? `<span class="gx-mt-st res"><i></i>Бронь ${t.booking.time}</span>`
-        : `<span class="gx-mt-time" data-left="${t.id}">${clock(leftMs(t))}</span><span class="gx-mt-sum">${rub(totalOf(t))}</span>`;
-    return `<div class="gx-mt ${st}" style="left:${x}px;top:${y}px;width:${w}px"${a('table', t.id)}>
-      ${t.call ? `<span class="gx-mt-bell">${ic('bell', 11, 2.4)}</span>` : ''}
-      <b>${esc(t.n)}</b><span class="gx-mt-s">${t.s} ${t.s < 5 ? 'места' : 'мест'}</span>${body}</div>`;
+    return { i, n: t.n, s: t.s, st, left: leftMs(t) / ((SESSION_MIN + t.extra) * 60000),
+      lines: isOpen(st) ? [t.call ? 'зовут' : hallTime(leftMs(t)), rub(totalOf(t))] : st === 'res' ? [t.booking.time] : [] };
+  };
+  const dishIcons = (t) => {
+    const list = [...t.items.entries()], more = list.length - 4;
+    return `<div class="gx-hp-p">${list.slice(0, 4).map(([iid, q], k) => `<i style="background-image:url(/demo-menu/${ITEM.get(iid).img}.jpg)">${more > 0 && k === 3 ? `<em>ещё ${more + 1}</em>` : q > 1 ? `<em>${q}</em>` : ''}</i>`).join('')}</div>`;
+  };
+  // Карточка внизу зала: «Сейчас в зале» или выбранный стол.
+  const nowPanel = () => {
+    const all = [...tables.values()], busy = all.filter((t) => t.open);
+    const ICON = { alert: ['bell', 'var(--bad)'], order: ['bag', 'var(--order)'], ready: ['tray', 'var(--ok)'], warn: ['timer', 'var(--warn)'], res: ['cal', 'var(--res)'] };
+    const rows = Object.keys(ICON).flatMap((k) => all.filter((t) => stOf(t) === k)).slice(0, 2);
+    return `<div class="gx-hp"><h5>Сейчас в зале</h5>
+      <div class="gx-hp-n"><span><b>${busy.length} из ${all.length}</b>занято</span><span><b>${busy.reduce((s, t) => s + Math.max(1, t.g || t.s - 1), 0)}</b>гостей</span><span><b>${rub(busy.reduce((s, t) => s + totalOf(t), 0))}</b>в счетах</span></div>
+      <div>${rows.map((t) => { const [i, c] = ICON[stOf(t)]; return `<div class="gx-hp-r"${a('table', t.id)}><i style="color:${c}">${ic(i, 18, 2)}</i><span>${esc(t.n)}: ${msgOf(t).toLowerCase()}</span>${ic('chev', 17)}</div>`; }).join('')
+        || '<div class="gx-hp-r"><span class="gx-mu">Нажмите на стол, чтобы открыть его счёт</span></div>'}</div></div>`;
+  };
+  const tablePanel = (t) => {
+    const st = stOf(t);
+    if (!t.open) {
+      return `<div class="gx-hp"><div class="gx-hp-h"><div><h5>${esc(t.n)}</h5><span class="${st}">${msgOf(t)}</span>${t.booking ? `<span>${esc(t.booking.name)}${t.booking.confirmed ? ', подтверждена' : ''}</span>` : ''}</div></div>
+        <div class="gx-hp-b">${t.booking && !t.booking.confirmed ? btn('Подтвердить', 'confirmBooking', t.id, { kind: 'ghost' }) : ''}${t.booking ? btn('Посадить', 'seat', t.id) : btn('Открыть стол', 'startAsk', t.id)}</div></div>`;
+    }
+    return `<div class="gx-hp"><div class="gx-hp-h"${a('check', t.id)}><div><h5>${esc(t.n)}</h5><span class="${st}">${msgOf(t)}${t.who ? `, ${esc(t.who)}` : ''}</span></div><b>${rub(totalOf(t))}</b></div>
+      ${dishIcons(t)}
+      <div class="gx-hp-b">${st === 'order' ? btn('Посмотреть заказ', 'go', 'queue') : t.items.size ? `${btn('Меню', 'menuOf', t.id, { kind: 'ghost', style: 'flex:0 0 96px' })}${btn('Оплатить', 'payOf', t.id)}` : btn('Добавить блюда', 'menuOf', t.id)}</div></div>`;
   };
   const counts = () => {
     const all = [...tables.values()].map(stOf);
-    return { all: all.length, free: all.filter((s) => s === 'free').length, busy: all.filter((s) => s === 'busy').length, soon: all.filter((s) => s === 'warn' || s === 'alert').length };
+    return { all: all.length, free: all.filter((s) => s === 'free').length, busy: all.filter(isOpen).length };
+  };
+  const row = (t) => {
+    const st = stOf(t);
+    return `<div class="gx-tr ${st}"${a('check', t.id)}>${hallFace(onHall(t))}<div class="gx-tr-b"><div><div class="gx-tr-h"><span>${esc(t.n)}</span><span>${t.open ? rub(totalOf(t)) : ''}</span></div>
+      <div class="gx-tr-w">${esc(t.open ? t.who || 'Без имени' : `${t.booking.name}, ${t.booking.guests} гостя`)}</div></div><span class="gx-tr-s ${st}">${msgOf(t)}</span></div></div>`;
+  };
+  const qtyLine = (iid) => `<span class="gx-step"><span${a('qty-', iid)} aria-label="Меньше">${ic('minus', 13, 2.2)}</span><i>${tables.get(curTable()).items.get(iid) || 0}</i><span${a('qty+', iid)} aria-label="Больше">${ic('plus', 13, 2.2)}</span></span>`;
+  const menuTop = () => `<div class="gx-bar"><div class="gx-bar-btn"${a('back')} aria-label="Назад">${ic('back', 22)}</div>
+    <div class="gx-search" style="flex:1;margin:0"${a('push', 'all')}>${ic('search', 17)}Поиск по меню</div></div>`;
+  const toCheck = () => {
+    const t = tables.get(curTable()), n = [...t.items.values()].reduce((s, q) => s + q, 0);
+    return `<div class="gx-bottom"><div class="gx-b gx-tocheck"${a('tocheck')}><span>К счёту${n ? `, ${n} ${n % 10 === 1 && n % 100 !== 11 ? 'блюдо' : n % 10 > 1 && n % 10 < 5 && (n < 10 || n > 20) ? 'блюда' : 'блюд'}` : ''}</span>${n ? `<b>${rub(totalOf(t))}</b>` : ''}</div></div>`;
   };
   const SCREENS = {
     hall() {
-      const c = counts();
-      const calls = [...tables.values()].filter((t) => t.call);
-      const q = pending();
-      const banner = calls.length
-        ? `<div class="gx-banner"${a('table', calls[0].id)}>${ic('bell', 17)}<span>Гости зовут: ${calls.map((t) => t.n).join(', ')}</span><span class="gx-mu">Открыть ›</span></div>`
-        : q ? `<div class="gx-banner"${a('push', 'queue')}>${ic('tray', 17)}<span>Заказ из приложения: ${q}</span><span class="gx-mu">Показать ›</span></div>`
-          : `<div class="gx-banner calm">${ic('check', 17)}<span>Вызовов нет · пятница, полная посадка</span></div>`;
-      return `<div class="gx-app">${status()}
-        ${bar({ title: 'Зал', sub: 'Анна · официант', left: 'menu', right: `<div class="gx-bar-btn" style="position:relative"${a('push', 'queue')} aria-label="Очередь заказов">${ic('tray', 22)}${q ? `<span class="gx-badge kd-badge">${q}</span>` : ''}</div>` })}
-        ${banner}
-        <div class="gx-chips"><span class="gx-chip on">Основной зал</span><span class="gx-chip"${a('toast', 'В демо один зал. В кассе залов сколько угодно: этаж, терраса, VIP.')}>Терраса</span></div>
-        <div class="gx-chips"><span class="gx-chip on">Все ${c.all}</span><span class="gx-chip"><span class="dot" style="background:var(--ok)"></span>Свободны ${c.free}</span><span class="gx-chip"><span class="dot" style="background:var(--busy)"></span>Заняты ${c.busy}</span><span class="gx-chip"><span class="dot" style="background:var(--warn)"></span>Скоро освободятся ${c.soon}</span></div>
-        <div class="gx-map"><div class="gx-map-in">
-          <svg class="gx-walls" viewBox="0 0 336 340" fill="none"><path d="M6 6h236M276 6h54v328H6V6"/></svg>
-          <span class="gx-map-lbl" style="left:244px;top:-1px">Вход</span><span class="gx-map-lbl" style="left:132px;top:318px">Кухня</span>
-          ${[...tables.values()].map(tile).join('')}
-        </div><div class="gx-map-pill"${a('list')}>${ic('checks', 17, 2)}Показать список · ${c.all}</div></div>
-      </div>`;
-    },
-    free({ id }) {
-      const t = tables.get(id);
-      const b = t.booking;
-      return `<div class="gx-app">${status()}${bar({ title: t.n })}<div class="gx-sep"></div>
-        <div style="display:flex;flex-direction:column;align-items:center;padding:${b ? 110 : 150}px 18px 0">
-          <div style="width:64px;height:64px;border-radius:50%;background:var(--el);display:flex;align-items:center;justify-content:center;color:${b ? 'var(--res)' : 'var(--ok)'}">${ic(b ? 'cal' : 'table', 30)}</div>
-          <div style="font-size:21px;font-weight:600;margin-top:18px">${b ? `Бронь на ${b.time}` : 'Стол свободен'}</div>
-          <div class="gx-mu" style="font-size:13px;margin:6px 0 22px;text-align:center">${b ? `${esc(b.name)} · ${b.guests} гостя${b.confirmed ? ' · подтверждена' : ''}` : `${t.s} ${t.s < 5 ? 'места' : 'мест'} · сеанс 1,5 часа`}</div>
-          ${b ? btn('Гости пришли — посадить', 'seat', id, { icon: 'seat', style: 'width:100%' }) : btn('Начать сеанс', 'startAsk', id, { icon: 'play', style: 'width:100%' })}
-          ${b && !b.confirmed ? `<div style="height:10px"></div>${btn('Подтвердить бронь', 'confirmBooking', id, { kind: 'ghost', style: 'width:100%' })}` : ''}
-        </div></div>`;
+      const c = counts(), q = pending(), all = [...tables.values()];
+      const chosen = picked && tables.get(picked);
+      const head = `${status()}${bar({ title: 'Зал', sub: 'Анна, официант', left: 'menu',
+        right: `<div class="gx-bar-btn" style="position:relative"${a('push', 'queue')} aria-label="Очередь заказов">${ic('tray', 20)}${q ? `<span class="gx-badge kd-badge">${q}</span>` : ''}</div>
+          <div class="gx-bar-btn"${a('view')} aria-label="${asList ? 'Показать схему' : 'Показать списком'}">${ic(asList ? 'map' : 'rows', 20)}</div>` })}
+        <div class="gx-chips"><span class="gx-chip on">Все <em>${c.all}</em></span><span class="gx-chip">Свободны <em>${c.free}</em></span><span class="gx-chip">Заняты <em>${c.busy}</em></span></div>`;
+      if (asList) {
+        const by = (...s) => all.filter((t) => s.includes(stOf(t)));
+        const block = (title, list) => (list.length ? `<div class="gx-rows-t">${title}</div><div class="gx-rows">${list.map(row).join('')}</div>` : '');
+        const free = by('free');
+        return `<div class="gx-app">${head}<div class="kd-scroll" data-scroll style="top:136px">${block('Нужно подойти', by('alert', 'order', 'ready', 'warn'))}${block('Заняты', by('busy'))}${block('Бронь', by('res'))}
+          ${free.length ? `<div class="gx-rows-t">Свободны</div><div class="gx-frees">${free.map((t) => `<div${a('table', t.id)}>${esc(t.n)}<span>${seatsOf(t.s)}</span></div>`).join('')}</div>` : ''}<div style="height:20px"></div></div></div>`;
+      }
+      return `<div class="gx-app">${head}
+        <div class="gx-map"${chosen ? a('unpick') : ''}>${hallField(all.map((t) => ({ ...onHall(t), ...(t.id === picked ? { st: 'sel' } : {}), id: t.id })), (t) => a('table', t.id))}</div>
+        ${chosen ? tablePanel(chosen) : nowPanel()}</div>`;
     },
     check({ id }) {
       const t = tables.get(id);
       const l = leftMs(t);
       const items = [...t.items.entries()];
       const n = unsent(t);
-      const ACT = [['split', 'Разделить', 'счёт на части'], ['timer', 'Время', '+ 5 · 10 · 30 мин'], ['tag', 'Подписать', 'кто за столом'],
-        ['card', 'Скидка', t.discount ? `${t.discount} % на счёт` : 'по карте'], ['swap', 'Пересадить', 'за другой стол'], ['receipt', 'Предчек', 'счёт гостю']];
-      const list = items.length ? `<div class="gx-card" style="margin:0 14px">${items.map(([iid, q]) => {
+      const ACT = [['tag', 'Подписать'], ['card', t.discount ? `Скидка ${t.discount} %` : 'Скидка'], ['swap', 'Пересадить'], ['split', 'Разделить'], ['timer', 'Время'], ['receipt', 'Предчек']];
+      const list = items.length ? `<div class="gx-card gx-lines">${items.map(([iid, q]) => {
         const m = ITEM.get(iid), fresh = q > (t.sent.get(iid) || 0), note = t.notes.get(iid);
-        return `<div class="gx-row${fresh ? ' kd-fresh' : ''}">
-          <div class="gx-row-t"><b>${esc(m.n)}</b><span>${rub(m.p)} × ${q}</span>
-            <span class="kd-note${note ? ' on' : ''}"${a('note', iid)}>${ic(note ? 'pen' : 'plus', 12)}${esc(note || 'пожелание')}</span></div>
-          <span class="gx-mu" style="display:flex;align-items:center;gap:4px"><span class="kd-q"${a('qty-', iid)} aria-label="Меньше">${ic('minus', 16)}</span><b style="color:var(--tx);min-width:14px;text-align:center">${q}</b><span class="kd-q"${a('qty+', iid)} aria-label="Больше">${ic('plus', 16)}</span></span>
-          <span class="gx-price" style="min-width:62px;text-align:right">${rub(m.p * q)}</span></div>`;
-      }).join('')}${t.discount ? `<div class="gx-row"><div class="gx-row-t"><b>Скидка ${t.discount} %</b><span>по карте гостя</span></div><span class="gx-price">−${rub(sumOf(t) - totalOf(t))}</span></div>` : ''}</div>`
-        : `<div class="gx-card" style="margin:0 14px;height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px"${a('push', 'cats')}>
-            <span class="gx-mu">${ic('fork', 26)}</span><b style="font-size:14.5px">Заказ пока пуст</b><span class="gx-mu gx-small">Нажмите, чтобы открыть меню</span></div>`;
+        return `<div class="gx-line${fresh ? ' kd-fresh' : ''}"><i class="gx-sm${!fresh && t.served ? ' on' : ''}">${!fresh && t.served ? ic('check', 13, 3) : ''}</i>
+          <div class="gx-line-t"><b>${esc(m.n)}</b><span>${rub(m.p)} × ${q}</span><em${note ? '' : ' class="kd-add"'}${a('note', iid)}>${ic(note ? 'pen' : 'plus', 11, 2)}${esc(note || 'пожелание')}</em></div>
+          <div class="gx-line-s"><b>${rub(m.p * q)}</b>${qtyLine(iid)}</div></div>`;
+      }).join('')}${t.discount ? `<div class="gx-line"><div class="gx-line-t"><b>Скидка ${t.discount} %</b><span>по карте гостя</span></div><div class="gx-line-s"><b>−${rub(sumOf(t) - totalOf(t))}</b></div></div>` : ''}</div>`
+        : `<div class="gx-card kd-empty"${a('push', 'cats')}><span class="gx-brass">${ic('fork', 26)}</span><b>Заказ пока пуст</b><span class="gx-mu gx-small">Нажмите, чтобы открыть меню</span></div>`;
+      const strip = (icon, title, sub, act = '', cls = '') => `<div class="gx-strip ${cls}">${ic(icon, 19)}<div style="flex:1;min-width:0"><b style="display:block;font-size:13.5px">${title}</b><span class="gx-mu" style="font-size:11.5px">${sub}</span></div>${act}</div>`;
       return `<div class="gx-app">${status()}${bar({ title: t.n })}
         <div class="kd-scroll" data-scroll>
-        ${t.call ? `<div class="gx-strip kd-call">${ic('bell', 19)}<div style="flex:1;min-width:0"><b style="display:block;font-size:13.5px">Гость зовёт официанта</b><span class="gx-mu" style="font-size:11.5px">из приложения за столом</span></div>${btn('Подошёл', 'answer', id, { kind: 'sm' })}</div>` : ''}
-        ${t.paidOnline ? `<div class="gx-strip kd-paid">${ic('check', 19)}<div style="flex:1;min-width:0"><b style="display:block;font-size:13.5px">Оплачено онлайн: ${rub(t.paidOnline)}</b><span class="gx-mu" style="font-size:11.5px">гость заплатил по СБП — закройте стол</span></div></div>` : ''}
-        <div class="gx-timer"><small>${l < 0 ? 'Время вышло' : 'Осталось'}</small><strong style="color:${l < 0 ? 'var(--bad)' : l < 15 * 60000 ? 'var(--warn)' : 'var(--ok)'}" data-left="${id}">${clock(l)}</strong>
-          <span class="gx-mu gx-small">за столом ${Math.floor((now() - t.since) / 60000)} мин</span>
-          <div style="margin-top:9px;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:14px;background:var(--el);font-size:12px">${ic('user', 13)} ${esc(t.who || 'Без имени')}</div></div>
-        <div class="gx-acts-grid">${ACT.map(([icn, ti, s]) => `<div class="gx-act"${a('act', `${icn}:${id}`)}>
-          <span style="display:flex;align-items:center;gap:6px">${ic(icn, 15)}<b>${ti}</b></span><span>${s}</span></div>`).join('')}</div>
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 14px 10px">
-          <b style="font-size:17px">Заказ${items.length ? `<span class="gx-mu" style="font-weight:400;font-size:13px"> · ${items.length} поз.</span>` : ''}</b>
-          ${btn('Добавить', 'push', 'cats', { kind: 'sm', icon: 'plus' })}</div>
-        ${n ? `<div class="gx-strip">${ic('receipt', 19)}<div style="flex:1;min-width:0"><b style="display:block;font-size:13.5px">Новое в заказе: ${n} шт.</b><span class="gx-mu" style="font-size:11.5px">бегунок ещё не печатали</span></div>${btn('На кухню', 'send', id, { kind: 'sm', icon: 'printer' })}</div>` : ''}
-        ${list}<div style="height:110px"></div></div>
-        <div class="kd-foot"><div><div class="gx-mu gx-small">Итого</div><b style="font-size:22px">${rub(totalOf(t))}</b></div>
-          ${btn('Закрыть стол', 'pay', id, { kind: 'ok', icon: 'cash', style: 'padding:0 18px' })}</div>
+        <div class="gx-time"><div><b data-left="${id}">${l < 0 ? 'Время вышло' : `Осталось ${hallTime(l)}`}</b><span>до ${endOf(t)}, за столом ${hallTime(now() - t.since)}</span></div>${btn('Время', 'act', `timer:${id}`, { kind: 'ghost sm', icon: 'timer' })}</div>
+        <div class="gx-time-l"><i style="width:${Math.max(2, Math.min(100, 100 * l / ((SESSION_MIN + t.extra) * 60000)))}%${l < 15 * 60000 ? `;background:var(--${l < 0 ? 'bad' : 'warn'})` : ''}"></i></div>
+        <div class="gx-who"><span>${ic('user', 13, 2)}${esc(t.who || 'Без имени')}</span></div>
+        ${t.call ? strip('bell', 'Гость зовёт официанта', 'из приложения за столом', btn('Подошёл', 'answer', id, { kind: 'sm' }), 'kd-call') : ''}
+        ${t.paidOnline ? strip('check', `Оплачено онлайн: ${rub(t.paidOnline)}`, 'гость заплатил по СБП — закройте стол', '', 'kd-paid') : ''}
+        ${t.toServe ? strip('tray', 'Блюда готовы', 'кухня ждёт официанта', btn('Подать всё', 'serve', id, { kind: 'sm' }), 'kd-paid') : ''}
+        <div class="gx-acts-grid">${ACT.map(([icn, ti]) => `<div class="gx-act"${a('act', `${icn}:${id}`)}>${ic(icn, 19)}<b>${ti}</b></div>`).join('')}</div>
+        <div class="gx-order"><b>Заказ</b><span>${items.length ? `${items.length} поз.` : ''}</span>${btn('Добавить', 'push', 'cats', { kind: 'sm', icon: 'plus' })}</div>
+        ${n ? strip('receipt', `Новое в заказе: ${n} шт.`, 'кухня его ещё не видит', btn('На кухню', 'send', id, { kind: 'sm' })) : ''}
+        ${list}<div style="height:112px"></div></div>
+        <div class="gx-foot-bar"><div><span>Итого</span><b>${rub(totalOf(t))}</b></div>
+          <span class="gx-pre"${a('act', `receipt:${id}`)}>${ic('receipt', 17)}Предчек</span>${btn('Оплатить', 'pay', id)}</div>
       </div>`;
     },
     cats() {
-      const t = tables.get(curTable());
-      const n = unsent(t);
-      return `<div class="gx-app">${status()}${bar({ title: 'Меню' })}
-        <div class="gx-search"${a('push', 'all')}>${ic('search', 18)}Поиск по меню…</div>
-        <div class="gx-tiles" style="grid-template-columns:repeat(2,1fr)">${CATS.map((c) =>
-          `<div class="gx-tile kd-cat" style="height:100px;--g:url('/demo-menu/${c.img}.jpg') center / cover"${a('cat', c.id)}><span style="font-size:14px">${c.n}</span><em>${ITEMS.filter((i) => i.cat === c.id).length}</em></div>`).join('')}
-          <div class="gx-tile kd-cat" style="height:100px;--g:url('/demo-menu/burger.jpg') center / cover"${a('push', 'all')}><span style="font-size:14px">Всё меню</span><em>${ITEMS.length}</em></div></div>
-        <div class="gx-bottom">${btn(`Перейти к чеку${n ? ` (${n})` : ''}`, 'tocheck')}</div></div>`;
+      return `<div class="gx-app">${status()}${menuTop()}
+        <div class="kd-scroll" data-scroll><div class="gx-tiles gx-cats">${CATS.map((c) => { const k = ITEMS.filter((i) => i.cat === c.id).length;
+          return `<div class="gx-tile" style="--g:url('/demo-menu/${c.img}.jpg') center / cover"${a('cat', c.id)}><span>${c.n}<small>${k} ${k < 5 ? 'позиции' : 'позиций'}</small></span></div>`; }).join('')}
+          <div class="gx-tile" style="--g:url('/demo-menu/burger.jpg') center / cover"${a('push', 'all')}><span>Всё меню<small>${ITEMS.length} позиций</small></span></div></div><div style="height:96px"></div></div>
+        ${toCheck()}</div>`;
     },
     items({ cat }) {
       const t = tables.get(curTable());
       const list = cat === 'all' ? ITEMS : ITEMS.filter((i) => i.cat === cat);
-      const title = cat === 'all' ? 'Всё меню' : CATS.find((c) => c.id === cat).n;
-      const n = unsent(t);
-      return `<div class="gx-app">${status()}${bar({ title })}
-        <div class="kd-catbar">${[['all', 'Всё меню'], ...CATS.map((c) => [c.id, c.n])].map(([id, nm]) =>
-          `<span class="kd-catchip${id === cat ? ' on' : ''}"${a('catSwap', id)}>${esc(nm)}</span>`).join('')}</div>
-        <div class="kd-scroll" data-scroll style="top:134px"><div class="gx-tiles" style="gap:10px">${list.map((it) => {
-          const q = (t.items.get(it.id) || 0);
-          return `<div class="gx-card kd-item"${a('add', it.id)}>
-            <img src="/demo-menu/${it.img}.jpg" alt="" loading="lazy">
-            <div class="kd-item-body"><b>${esc(it.n)}</b>${it.w ? `<span class="kd-item-w">${esc(it.w)}</span>` : ''}
-            <div class="kd-item-row"><span class="gx-brass" style="font-size:12.5px;font-weight:600">${rub(it.p)}</span>
-            <span style="display:flex;align-items:center;gap:6px">${q ? `<span class="gx-qty on">${q}</span>` : ''}<span class="kd-plus">${ic('plus', 15, 2.4)}</span></span></div></div></div>`;
+      return `<div class="gx-app">${status()}${menuTop()}
+        <div class="gx-chips kd-catbar">${[...CATS.map((c) => [c.id, c.n]), ['all', 'Всё меню']].map(([id, nm]) =>
+          `<span class="gx-chip${id === cat ? ' on' : ''}"${a('catSwap', id)}>${esc(nm)}</span>`).join('')}</div>
+        <div class="kd-scroll" data-scroll style="top:134px"><div class="gx-tiles">${list.map((it) => {
+          const q = t.items.get(it.id) || 0;
+          return `<div class="gx-dish${q ? ' on' : ''}"${a('add', it.id)}><i style="background-image:url(/demo-menu/${it.img}.jpg)"></i><span class="gx-dish-q">${q || ''}</span>
+            <b>${esc(it.n)}${it.w ? `<small>${esc(it.w)}</small>` : ''}</b><span class="gx-dish-p">${rub(it.p)}</span></div>`;
         }).join('')}</div><div style="height:96px"></div></div>
-        <div class="gx-bottom">${btn(`Перейти к чеку${n ? ` (${n})` : ''}`, 'tocheck')}</div></div>`;
+        ${toCheck()}</div>`;
     },
     split({ id, people = 2 }) {
       const t = tables.get(id);
@@ -338,7 +356,7 @@ export function mountKassaDemo(root, hooks = {}) {
             <span style="font-size:15px">Сколько человек платят</span>
             <span style="display:flex;align-items:center;gap:14px"><span class="kd-round"${a('people-', id)}>${ic('minus', 18)}</span><b style="font-size:22px;min-width:22px;text-align:center">${people}</b><span class="kd-round"${a('people+', id)}>${ic('plus', 18)}</span></span></div>
           <div class="gx-card">${Array.from({ length: people }, (_, i) => `<div class="gx-row"><div class="gx-row-t"><b>Гость ${i + 1}</b><span>${i === people - 1 && each * people !== total ? 'с учётом округления' : 'равная доля'}</span></div><span class="gx-price">${rub(i === people - 1 ? total - each * (people - 1) : each)}</span></div>`).join('')}</div>
-          <p class="gx-mu" style="font-size:12.5px;margin:14px 2px">Касса посчитала доли. Каждый платит своим способом на экране «Закрыть стол» — наличными, картой или по QR.</p>
+          <p class="gx-mu" style="font-size:12.5px;margin:14px 2px">Касса посчитала доли. Каждый платит своим способом на экране «Оплата» — наличными, картой или по QR.</p>
         </div>
         <div class="gx-bottom">${btn('Принять оплату', 'pay', id)}</div></div>`;
     },
@@ -346,25 +364,23 @@ export function mountKassaDemo(root, hooks = {}) {
       const t = tables.get(id);
       const p = payState;
       const due = payDue(t);
-      const row = (label, key) => `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-        <span style="flex:1;font-size:14px">${label}</span><div class="gx-f kd-pf${p.rows[key] ? ' on' : ''}" style="width:132px;height:42px;justify-content:flex-end;color:var(--tx)"${a('payTo', key)}>${num(p.rows[key])}</div></div>`;
-      const sw = (label, key, sub = '') => `<div class="${p[key] ? 'on' : ''}" style="display:flex;align-items:center;justify-content:space-between;padding:9px 0"${a('sw', key)}>
-        <span style="font-size:14px">${label}${sub ? `<br><span class="gx-mu" style="font-size:11.5px">${sub}</span>` : ''}</span><span class="gx-sw"></span></div>`;
-      return `<div class="gx-app">${status()}${bar({ title: 'Назад' })}
-        <div class="kd-scroll" data-scroll><div style="padding:0 16px">
-        <div style="font-size:24px;font-weight:600;margin:2px 0 4px">К оплате: ${num(due)} ₽</div>
-        <div class="gx-mu" style="font-size:12.5px;margin-bottom:12px">${esc(t.n)} · счёт ${rub(totalOf(t))}${p.bonus ? ` · бонусами −${num(p.bonus)}` : ''}${p.tip ? ` · чаевые +${num(p.tip)}` : ''}${t.paidOnline ? ` · онлайн −${num(t.paidOnline)}` : ''}</div>
-        <div class="gx-card" style="padding:12px 14px;margin-bottom:12px"><b style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:10px"><span class="gx-brass">${ic('wallet', 18)}</span>Бонусы гостя</b>
-          ${p.guest ? `<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b>Анна · +7 (900) 111-44-33</b><div class="gx-mu" style="font-size:12px">Серебро · ${p.guestBonus} бонусов</div></div>
-            ${btn(p.bonus ? 'Не списывать' : `Списать ${Math.min(p.guestBonus, Math.floor(totalOf(t) / 2))}`, 'bonus', id, { kind: 'ghost sm' })}</div>`
-            : `<div style="display:flex;gap:8px"><div class="gx-f" style="flex:1;height:42px"${a('findGuest', id)}><span class="gx-ph" style="display:inline">Телефон гостя</span></div>${btn('Найти', 'findGuest', id, { kind: 'ghost sm' })}</div>`}</div>
-        <div style="display:flex;align-items:center;gap:6px;color:${p.tip ? 'var(--br)' : 'var(--mu)'};font-size:13px;margin:0 0 14px"${a('tip', id)}>${ic(p.tip ? 'check' : 'plus', 15)} ${p.tip ? `Чаевые ${num(p.tip)} ₽ — убрать` : 'Добавить чаевые'}</div>
-        ${row('Наличными:', 'cash')}${row('Банковской картой:', 'card')}${row('Оплата с терминала:', 'term')}${row('За счёт заведения:', 'house')}
-        <div class="gx-mu" style="font-size:11.5px;margin:-2px 0 6px">Нажмите на поле — вся сумма перейдёт в этот способ.</div>
-        <div class="gx-sep" style="margin:6px 0 4px"></div>
-        ${sw('Закрыть без оплаты', 'noPay', 'чек не пробивается, в отчёте — отдельной строкой')}${sw('Распечатать чек', 'print', 'фискальный чек через вашу онлайн-кассу')}
-        <div style="height:100px"></div></div></div>
-        <div class="gx-bottom">${btn(p.noPay ? 'Закрыть без оплаты' : 'Оплатить', 'doPay', id)}</div></div>`;
+      const way = (k, icn, l) => `<div class="gx-way${p.way === k ? ' on' : ''}"${a('payTo', k)}>${ic(icn, 21)}${l}</div>`;
+      const sw = (label, key, sub = '') => `<div class="gx-sw-row${p[key] ? ' on' : ''}"${a('sw', key)}><span>${label}${sub ? `<br><small class="gx-mu">${sub}</small>` : ''}</span><span class="gx-sw"></span></div>`;
+      const notes = [...new Set([Math.ceil(due / 100) * 100, Math.ceil(due / 500) * 500, Math.ceil(due / 1000) * 1000, 5000])].filter((v) => v > due).slice(0, 3);
+      const given = Math.max(p.given, due);
+      const how = [p.bonus ? `бонусами −${num(p.bonus)}` : '', p.tip ? `чаевые +${num(p.tip)}` : '', t.paidOnline ? `онлайн −${num(t.paidOnline)}` : ''].filter(Boolean).join(', ');
+      return `<div class="gx-app">${status()}${bar({ title: 'Оплата' })}
+        <div class="kd-scroll" data-scroll>
+        <div class="gx-due"><span>${esc(t.n)}${how ? `, счёт ${rub(totalOf(t))}: ${how}` : ''}</span><b>${rub(due)}</b></div>
+        <div style="padding:0 14px"><div class="gx-card gx-opts">
+          <div class="gx-opt"${p.guest ? '' : a('findGuest', id)}><span class="gx-brass">${ic('wallet', 18)}</span>${p.guest ? `<span style="flex:1">Анна, ${p.guestBonus} бонусов<br><small class="gx-mu">+7 (900) 111-44-33</small></span>${btn(p.bonus ? 'Не списывать' : `Списать ${Math.min(p.guestBonus, Math.floor(totalOf(t) / 2))}`, 'bonus', id, { kind: 'ghost sm' })}`
+            : `<span style="flex:1">Бонусы гостя</span>${btn('Найти', 'findGuest', id, { kind: 'ghost sm' })}`}</div>
+          <div class="gx-opt"${a('tip', id)}><span class="gx-brass">${ic(p.tip ? 'check' : 'plus', 18)}</span><span style="flex:1">${p.tip ? `Чаевые ${rub(p.tip)}` : 'Добавить чаевые'}</span>${p.tip ? '<span class="gx-mu">убрать</span>' : ''}</div>
+          ${sw('Распечатать чек', 'print')}${sw('Закрыть без оплаты', 'noPay', 'в отчёте — отдельной строкой')}</div></div><div style="height:250px"></div></div>
+        <div class="gx-pay kd-pay">${due && !p.noPay ? `<div class="gx-ways">${way('cash', 'cash', 'Наличные')}${way('card', 'card', 'Картой')}${way('term', 'phone', 'Терминал')}</div>
+          ${p.way === 'cash' ? `<div class="gx-card gx-give"><div><span>Гость даёт<b>${rub(given)}</b></span><span style="text-align:right">Сдача<b>${rub(given - due)}</b></span></div>
+            <div class="gx-chips" style="padding:0;margin:10px 0 0"><span class="gx-chip${given === due ? ' on' : ''}"${a('given', 0)}>Без сдачи</span>${notes.map((v) => `<span class="gx-chip${given === v ? ' on' : ''}"${a('given', v)}>${num(v)}</span>`).join('')}</div></div>` : ''}` : ''}
+          ${btn(p.noPay ? 'Закрыть без оплаты' : due ? `Оплатить ${rub(due)}` : 'Закрыть стол', 'doPay', id)}</div></div>`;
     },
     queue() {
       return `<div class="gx-app">${status()}${bar({ title: 'Очередь заказов', sub: 'из приложения гостей' })}
@@ -373,7 +389,7 @@ export function mountKassaDemo(root, hooks = {}) {
           ${q.kind === 'order' ? `<div class="gx-mu" style="font-size:13px;margin:6px 0 0">${q.items.map(([iid, n]) => `${esc(ITEM.get(iid).n)} × ${n}`).join(', ')}</div>` : ''}
           ${q.done ? `<div class="gx-mu" style="font-size:12px;margin-top:8px">${q.kind === 'call' ? 'Выполнено' : 'Принято в чек'}</div>`
             : `<div style="display:flex;gap:8px;margin-top:10px">${q.kind === 'order' ? btn('Принять в чек', 'accept', q.id, { kind: 'sm' }) : btn('Выполнено', 'done', q.id, { kind: 'sm' })}</div>`}</div>`).join('')
-          : `<div style="text-align:center;padding:90px 20px" class="gx-mu">${ic('tray', 30)}<div style="margin-top:10px;font-size:14px">Пока пусто. Нажмите «Дозаказать» или «Позвать официанта» в телефоне гостя справа.</div></div>`}</div></div>`;
+          : `<div style="text-align:center;padding:90px 20px" class="gx-mu">${ic('tray', 30)}<div style="margin-top:10px;font-size:14px">Пока пусто. Закажите или позовите официанта во вкладке «Приложение гостя».</div></div>`}</div></div>`;
     },
     kitchen() {
       const tickets = [...tables.values()].filter((t) => t.open && !t.ready && t.sent.size);
@@ -397,7 +413,7 @@ export function mountKassaDemo(root, hooks = {}) {
       const avg = shift.checks ? shift.revenue / shift.checks : 0;
       const line = (l, v, strong) => `<div class="gx-row"><div class="gx-row-t"><b style="font-weight:${strong ? 600 : 400}">${l}</b></div><span class="gx-price">${v}</span></div>`;
       return `<div class="gx-app">${status()}${bar({ title: 'X-отчёт', sub: 'текущая смена · без закрытия' })}
-        <div style="padding:0 14px"><div class="gx-card">${line('Выручка', rub(shift.revenue), true)}${line('Наличными', rub(shift.cash))}${line('Картой', rub(shift.card))}${line('Терминал и СБП', rub(shift.term))}${line('За счёт заведения', rub(shift.house))}${line('Чеков', num(shift.checks))}${line('Средний чек', rub(avg))}</div>
+        <div style="padding:0 14px"><div class="gx-card">${line('Выручка', rub(shift.revenue), true)}${line('Наличными', rub(shift.cash))}${line('Картой', rub(shift.card))}${line('Терминал и СБП', rub(shift.term))}${line('Чеков', num(shift.checks))}${line('Средний чек', rub(avg))}</div>
         <p class="gx-mu" style="font-size:12.5px;margin:14px 2px">Те же цифры — в кабинете владельца и в боте. Z-отчёт закрывает смену и на онлайн-кассе.</p></div></div>`;
     },
     history() {
@@ -413,11 +429,7 @@ export function mountKassaDemo(root, hooks = {}) {
   // ---- Оплата ----
   let payState = null;
   const payDue = (t) => Math.max(0, totalOf(t) - payState.bonus + payState.tip - t.paidOnline);
-  const resetPay = (t) => {
-    payState = { rows: { cash: 0, card: 0, term: 0, house: 0 }, bonus: 0, tip: 0, guest: false, guestBonus: 240, noPay: false, print: true };
-    payState.rows.cash = payDue(t);
-  };
-  const putAll = (t, key) => { const due = payDue(t); payState.rows = { cash: 0, card: 0, term: 0, house: 0 }; payState.rows[key] = due; };
+  const resetPay = () => { payState = { way: 'card', given: 0, bonus: 0, tip: 0, guest: false, guestBonus: 240, noPay: false, print: true }; };
 
   const receiptHtml = (h) => `<div class="gx-scrim"${a('closeOver')}></div><div class="gx-panel gx-sheet kd-receipt-wrap">
     <div class="kd-receipt"><div class="kd-r-c"><b>КАФЕ «ПЯТНИЦА»</b><br>Демо-заведение ZalPOS</div>
@@ -439,18 +451,18 @@ export function mountKassaDemo(root, hooks = {}) {
   const startSession = (id, who = '') => {
     const t = tables.get(id);
     t.open = true; t.since = now(); t.extra = 0; t.who = who; t.items = new Map(); t.sent = new Map(); t.notes = new Map();
-    t.discount = 0; t.ready = true; t.paidOnline = 0; t.call = false;
+    t.discount = 0; t.ready = true; t.served = false; t.toServe = false; t.paidOnline = 0; t.call = false; picked = '';
     ev(`${t.n}: новый сеанс${who ? ` · ${who}` : ''}`);
   };
   const closeTable = (t) => {
-    t.open = false; t.items = new Map(); t.sent = new Map(); t.notes = new Map(); t.call = false; t.paidOnline = 0; t.discount = 0; t.who = ''; t.extra = 0; t.ready = true;
+    t.open = false; t.items = new Map(); t.sent = new Map(); t.notes = new Map(); t.call = false; t.paidOnline = 0; t.discount = 0; t.who = ''; t.extra = 0; t.ready = true; t.toServe = false; picked = '';
     if (t.id === 't3') guestChanged();
   };
   const sendKitchen = (t) => {
     const n = unsent(t);
     if (!n) return;
     const k = [...t.items.entries()].filter(([iid, q]) => q > (t.sent.get(iid) || 0) && ITEM.get(iid).kitchen).length;
-    t.sent = new Map(t.items); t.ready = false;
+    t.sent = new Map(t.items); t.ready = false; t.served = false;
     toast('Бегунок ушёл на кухню и в бар');
     ev(`${t.n}: ${n} поз. → ${k ? 'кухня и бар' : 'бар'}`);
   };
@@ -458,14 +470,13 @@ export function mountKassaDemo(root, hooks = {}) {
     const t = tables.get(id);
     const p = payState;
     const total = totalOf(t);
-    const paidHere = Object.values(p.rows).reduce((s, v) => s + v, 0);
-    const how = p.noPay ? 'Без оплаты' : t.paidOnline && !paidHere ? 'Оплачено онлайн (СБП)'
-      : Object.entries(p.rows).filter(([, v]) => v > 0).map(([k]) => ({ cash: 'Наличными', card: 'Картой', term: 'Терминал', house: 'За счёт заведения' })[k]).join(' + ') || 'Наличными';
+    const due = payDue(t);
+    const how = p.noPay ? 'Без оплаты' : t.paidOnline && !due ? 'Оплачено онлайн (СБП)' : { cash: 'Наличными', card: 'Картой', term: 'Терминал' }[p.way];
     const rec = { no: ++shift.no, table: t.n, time: timeNow(), total: Math.max(0, total - p.bonus), how, tip: p.tip, bonus: p.bonus,
       discount: sumOf(t) - total, lines: [...t.items.entries()].map(([iid, q]) => [ITEM.get(iid).n, q, ITEM.get(iid).p]) };
     if (!p.noPay) {
       shift.revenue += rec.total; shift.checks += 1;
-      shift.cash += p.rows.cash; shift.card += p.rows.card; shift.term += p.rows.term + t.paidOnline; shift.house += p.rows.house;
+      shift[p.way] += due; shift.term += t.paidOnline;
       hooks.onRevenue?.(shift.revenue, shift.checks);
       ev(`${t.n}: чек № ${rec.no} · ${rub(rec.total)} · ${how}`, 'ok');
       if (p.bonus) ev(`Списано ${num(p.bonus)} бонусов гостя`, 'ok');
@@ -485,46 +496,44 @@ export function mountKassaDemo(root, hooks = {}) {
       const q = pending();
       const item = (icon, t, s, act, arg = '', badge = '') => `<div class="gx-di"${a(act, arg)}>${ic(icon, 22)}<div class="gx-di-t"><b>${t}</b>${s ? `<span>${s}</span>` : ''}</div>${badge ? `<span class="gx-badge">${badge}</span>` : ''}</div>`;
       openOver('drawer', () => `<div class="gx-scrim"${a('closeOver')}></div><div class="gx-panel gx-drawer">
-        <div class="gx-dr-head"><div class="gx-ava">А</div><div><b>Анна</b><span>ОФИЦИАНТ</span></div></div>
-        <div style="padding-top:6px">${item('timer', 'Моя смена идёт', 'С 17:40 · нажмите, когда уходите', 'toast', 'Смена отмечается временем сервера — так считается зарплата.')}</div>
-        <div class="gx-di-sep"></div>
-        ${item('table', 'Зал', '', 'go', 'hall')}
+        <div class="gx-dr-head"><div class="gx-ava">А</div><div><b>Анна</b><span>Официант</span></div></div>
+        <div style="padding-top:6px">${item('timer', 'Моя смена идёт', 'С 17:40, нажмите, уходя', 'toast', 'Смена отмечается временем сервера — так считается зарплата.')}</div>
+        <div class="gx-di-h">Зал</div>
+        ${item('table', 'Столы и счета', '', 'go', 'hall')}
         ${item('tray', 'Очередь заказов', 'Заказы и вызовы из приложения', 'go', 'queue', q ? String(q) : '')}
         ${item('fork', 'Кухня и бар', 'Что готовить по всем столам', 'go', 'kitchen')}
         ${item('cal', 'Брони', 'Подтверждение и посадка гостей', 'go', 'bookings')}
-        <div class="gx-di-sep"></div>
-        ${item('receipt', 'X-отчёт (текущая смена)', 'Продажи и оплаты без закрытия', 'go', 'xreport')}
+        <div class="gx-di-h">Касса</div>
+        ${item('receipt', 'X-отчёт', 'Продажи без закрытия смены', 'go', 'xreport')}
         ${item('hist', 'История чеков', 'Закрытые чеки этой смены', 'go', 'history')}</div>`);
     },
     go(name) { over = null; stack.length = 1; if (name !== 'hall') stack.push({ name }); draw(name === 'hall' ? 'back' : 'push'); },
     push(name) { push(name === 'all' ? 'items' : name, name === 'all' ? { cat: 'all' } : {}); },
     toast(text) { toast(text); },
-    list() {
-      openOver('sheet', () => sheet(`<div class="gx-sheet-h"><b>Столы · ${tables.size}</b><span${a('closeOver')}>${ic('close', 20)}</span></div>
-        <div class="gx-tables kd-tables">${[...tables.values()].map((t) => {
-          const st = stOf(t);
-          const cls = { res: 'res', alert: 'alert', warn: 'warn', busy: 'busy', free: 'free' }[st];
-          return `<div class="gx-t ${cls}"${a('table', t.id)}><div class="gx-t-top"><span class="dot"></span>${esc(t.n)}${t.call ? `<span style="margin-left:auto;color:var(--bad)">${ic('bell', 18)}</span>` : ''}</div>
-            <div class="gx-t-mid"><span style="display:flex;align-items:center;gap:5px">${ic('seat', 16)} ${t.s}</span>${t.open ? `<b>${rub(totalOf(t))}</b>` : ''}</div>
-            <div class="gx-t-low">${st === 'free' ? '<span>Свободен</span>' : st === 'res' ? `<span>Бронь ${t.booking.time}</span>` : `<span>${esc(t.who)}</span><span data-left="${t.id}">${clock(leftMs(t))}</span>`}</div></div>`;
-        }).join('')}</div>`));
-    },
+    view() { asList = !asList; picked = ''; refresh(); },
+    unpick() { picked = ''; refresh(); },
+    // Первое нажатие — карточка стола внизу, второе — весь счёт.
     table(id) {
-      over = null;
-      const t = tables.get(id);
-      stack.length = 1;
-      stack.push(t.open ? { name: 'check', id } : { name: 'free', id });
-      draw('push');
+      if (stack[stack.length - 1].name !== 'hall') { stack.length = 1; draw('back'); }
+      asList = false;
+      if (picked === id) { ACTIONS[tables.get(id).open ? 'check' : tables.get(id).booking ? 'seat' : 'startAsk'](id); return; }
+      picked = id; refresh();
     },
+    check(id) {
+      if (!tables.get(id).open) { ACTIONS.table(id); return; }
+      over = null; stack.length = 1; stack.push({ name: 'check', id }); draw('push');
+    },
+    menuOf(id) { over = null; stack.length = 1; stack.push({ name: 'check', id }, { name: 'cats' }); draw('push'); },
+    payOf(id) { stack.length = 1; stack.push({ name: 'check', id }); ACTIONS.pay(id); },
+    serve(id) { const t = tables.get(id); t.toServe = false; t.served = true; ev(`${t.n}: блюда поданы`, 'ok'); refresh(); toast('Блюда у гостей'); },
     startAsk(id) {
       openOver('dialog', () => dialog('Кто за столом?', `<label class="gx-f focus kd-input"><span class="gx-f-l">Имя гостя (необязательно)</span><input id="kd-who" maxlength="40" placeholder="Например, Константин"></label>`,
-        `${btn('Отмена', 'closeOver', '', { kind: 'text' })}${btn('Начать сеанс', 'start', id, { kind: 'sm' })}`));
+        `${btn('Отмена', 'closeOver', '', { kind: 'text' })}${btn('Открыть стол', 'start', id, { kind: 'sm' })}`));
     },
     start(id) {
       const who = (screen.querySelector('#kd-who')?.value || '').trim();
       startSession(id, who);
-      over = null;
-      stack[stack.length - 1] = { name: 'check', id };
+      over = null; stack.length = 1; stack.push({ name: 'check', id });
       draw('push');
     },
     seat(id) {
@@ -541,8 +550,8 @@ export function mountKassaDemo(root, hooks = {}) {
       const top = stack[stack.length - 1];
       if (top.name !== 'items' || top.cat === id) return;
       top.cat = id; refresh();
-      const c = root.querySelector('.kd-catchip.on'), row = c?.parentElement;
-      if (row) row.scrollLeft = Math.max(0, c.offsetLeft - (row.clientWidth - c.offsetWidth) / 2);
+      const c = root.querySelector('.kd-catbar .on'), line = c?.parentElement;
+      if (line) line.scrollLeft = Math.max(0, c.offsetLeft - (line.clientWidth - c.offsetWidth) / 2);
     },
     add(itemId) {
       const t = tables.get(curTable());
@@ -603,7 +612,7 @@ export function mountKassaDemo(root, hooks = {}) {
     move(arg) {
       const [from, to] = arg.split(':');
       const f = tables.get(from), t = tables.get(to);
-      Object.assign(t, { open: true, who: f.who, since: f.since, extra: f.extra, items: f.items, sent: f.sent, notes: f.notes, discount: f.discount, ready: f.ready, call: false, paidOnline: f.paidOnline });
+      Object.assign(t, { open: true, who: f.who, since: f.since, extra: f.extra, items: f.items, sent: f.sent, notes: f.notes, discount: f.discount, ready: f.ready, served: f.served, toServe: f.toServe, call: false, paidOnline: f.paidOnline });
       ev(`Пересадка: ${f.n} → ${t.n}`);
       f.items = new Map(); f.sent = new Map(); f.notes = new Map();
       closeTable(f);
@@ -615,23 +624,14 @@ export function mountKassaDemo(root, hooks = {}) {
     pay(id) {
       const t = tables.get(id);
       if (!t.items.size && !t.paidOnline) { toast('В счёте пусто — добавьте позиции'); return; }
-      resetPay(t);
+      resetPay();
       push('pay', { id });
     },
-    payTo(key) { putAll(tables.get(curTable()), key); refresh(); },
+    payTo(key) { payState.way = key; payState.given = 0; refresh(); },
+    given(v) { payState.given = Number(v); refresh(); },
     findGuest() { payState.guest = true; refresh(); toast('Гость найден по номеру'); },
-    bonus(id) {
-      const t = tables.get(id);
-      payState.bonus = payState.bonus ? 0 : Math.min(payState.guestBonus, Math.floor(totalOf(t) / 2));
-      putAll(t, Object.entries(payState.rows).find(([, v]) => v > 0)?.[0] || 'cash');
-      refresh();
-    },
-    tip(id) {
-      const t = tables.get(id);
-      payState.tip = payState.tip ? 0 : Math.round(totalOf(t) * 0.1 / 10) * 10;
-      putAll(t, Object.entries(payState.rows).find(([, v]) => v > 0)?.[0] || 'card');
-      refresh();
-    },
+    bonus(id) { payState.bonus = payState.bonus ? 0 : Math.min(payState.guestBonus, Math.floor(totalOf(tables.get(id)) / 2)); payState.given = 0; refresh(); },
+    tip(id) { payState.tip = payState.tip ? 0 : Math.round(totalOf(tables.get(id)) * 0.1 / 10) * 10; payState.given = 0; refresh(); },
     sw(key) { payState[key] = !payState[key]; refresh(); },
     doPay(id) { doPay(id); },
     accept(qid) {
@@ -647,7 +647,7 @@ export function mountKassaDemo(root, hooks = {}) {
       toast('Позиции в счёте стола — отправьте их на кухню');
     },
     done(qid) { const q = queue.find((x) => x.id === Number(qid)); if (q) { q.done = true; ACTIONS.answer(q.tid); } },
-    ready(id) { const t = tables.get(id); t.ready = true; ev(`Кухня: ${t.n} — всё готово`, 'ok'); refresh(); toast(`Официант видит: ${t.n} готов`); },
+    ready(id) { const t = tables.get(id); t.ready = true; t.toServe = true; ev(`Кухня: ${t.n} — всё готово`, 'ok'); refresh(); toast(`Официант видит: ${t.n} готов`); },
     receipt(no) { const h = history.find((x) => String(x.no) === String(no)); if (h) openOver('sheet', () => receiptHtml(h)); },
   };
 
@@ -682,8 +682,8 @@ export function mountKassaDemo(root, hooks = {}) {
   let lastState = '';
   const tick = setInterval(() => {
     if (!root.isConnected) { clearInterval(tick); ro?.disconnect(); return; }
-    screen.querySelectorAll('[data-left]').forEach((el) => { const t = tables.get(el.dataset.left); if (t) el.textContent = clock(leftMs(t)); });
-    const st = [...tables.values()].map(stOf).join();
+    screen.querySelectorAll('[data-left]').forEach((el) => { const t = tables.get(el.dataset.left), l = t && leftMs(t); if (t) el.textContent = l < 0 ? 'Время вышло' : `Осталось ${hallTime(l)}`; });
+    const st = [...tables.values()].map((t) => (t.open ? stOf(t) + mins(leftMs(t)) : stOf(t))).join();
     if (st !== lastState) { lastState = st; if (stack[stack.length - 1].name === 'hall' && !over) refresh(); }
     const s = screen.querySelector('.gx-status span'); if (s) s.textContent = timeNow();
   }, 1000);
