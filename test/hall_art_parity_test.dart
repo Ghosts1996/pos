@@ -180,7 +180,7 @@ console.log(JSON.stringify(hallRoomContours(d.walls.map((pts) => ({ pts, closed:
     addTearDown(() => input.deleteSync());
     final web = node('''
 import fs from 'node:fs'; import { hallRoomContours, hallPatches, hallRim } from './saas/guest-web/app/hall-art.js';
-const out = JSON.parse(fs.readFileSync('${input.path}', 'utf8')).map(({ w, t }) => { const r = hallRoomContours(w, t); hallRim(r, w); return [r, hallPatches(r, t).map((p) => [p.l, p.t, p.r, p.b])]; });
+const out = JSON.parse(fs.readFileSync(${jsonEncode(input.path)}, 'utf8')).map(({ w, t }) => { const r = hallRoomContours(w, t); hallRim(r, w); return [r, hallPatches(r, t).map((p) => [p.l, p.t, p.r, p.b])]; });
 console.log(JSON.stringify(out));''') as List;
     Object same(Object? o) => o is List ? [for (final x in o) same(x)] : (o as num).toDouble();
     for (var i = 0; i < halls.length; i++) {
