@@ -10,9 +10,9 @@ import 'hall_layout.dart';
 ///
 /// Стены рисуют как придётся — отдельными кусками, с проёмами дверей и
 /// открытыми входами, — и «замкнутого контура» чаще всего нет. Поэтому
-/// проёмы закрываем мысленно и заливаем снаружи: куда заливка не дошла — там
-/// пол. Проём сначала считаем до трёх клеток, а если столы остались «на
-/// улице» — шире: побеждает вариант, где под полом больше столов. Колонна
+/// проёмы до трёх клеток закрываем мысленно и заливаем снаружи: куда заливка
+/// не дошла — там пол. Столы остались «на улице», а концы стен висят — зал
+/// нарисован не до конца: пол по очертанию стен и столов (_outline). Колонна
 /// (замкнутое место меньше стола) — не пол. То же в веб-версии гостя —
 /// hallRoomContours в saas/guest-web/app/hall-art.js (сверяет
 /// test/hall_art_parity_test.dart).
@@ -26,29 +26,31 @@ List<List<Offset>> hallRoomContours(List<HallWall> walls, [List<Rect> tables = c
   final key = [for (final w in shown) '${w.closed ? 1 : 0}${w.points.map((p) => '${p.dx.round()},${p.dy.round()}').join(' ')}'].join('|');
   var best = const <List<Offset>>[];
   var most = -1;
-  for (final reach in const [3, 6, 10]) {
-    for (final toWalls in const [false, true]) {
-      final id = '$reach$toWalls$key';
-      final hit = _cache.remove(id);
-      final c = _cache[id] = hit ??
-          _trace(shown, [
-            ..._gaps(shown, reach * kHallTile, toWalls: false),
-            if (toWalls) ..._gaps(shown, reach * kHallTile, toWalls: true),
-          ]);
-      if (_cache.length > 48) _cache.remove(_cache.keys.first);
-      if (c.isEmpty) continue;
-      final p = _pathOf(c);
-      final n = tables.where((t) => p.contains(t.center)).length;
-      if (n > most) {
-        most = n;
-        best = c;
-      }
-      if (most == tables.length) return best;
-    }
-    // Столов не спросили — хватает обычных дверей.
-    if (tables.isEmpty) return best;
+  List<List<Offset>> kept(String id, List<List<Offset>> Function() make) {
+    final got = _cache[id] = _cache.remove(id) ?? make();
+    if (_cache.length > 48) _cache.remove(_cache.keys.first);
+    return got;
   }
-  return best;
+
+  for (final toWalls in const [false, true]) {
+    final c = kept('$toWalls$key', () => _trace(shown, [..._gaps(shown, toWalls: false), if (toWalls) ..._gaps(shown, toWalls: true)]));
+    if (c.isEmpty) continue;
+    final p = _pathOf(c);
+    final n = tables.where((t) => p.contains(t.center)).length;
+    if (n > most) {
+      most = n;
+      best = c;
+    }
+    if (most == tables.length) return best;
+  }
+  if (tables.isEmpty) return best;
+  // Конец стены вдали от найденного пола — здание не дорисовано.
+  final p = _pathOf(best);
+  bool loose(Offset e) => !const [Offset(12, 0), Offset(-12, 0), Offset(0, 12), Offset(0, -12), Offset(9, 9), Offset(-9, 9), Offset(9, -9), Offset(-9, -9)]
+      .any((d) => p.contains(e + d));
+  if (!_freeEnds(shown).any((e) => loose(e.$1))) return best;
+  final whole = kept('o$key${tables.map((t) => '${t.left.round()},${t.top.round()},${t.width.round()}').join(';')}', () => _outline(shown, tables));
+  return whole.isEmpty ? best : whole;
 }
 
 Path _pathOf(List<List<Offset>> loops) {
@@ -106,16 +108,18 @@ Offset _nearest(Offset p, _Line s) {
   return s.$1 + d * t;
 }
 
+/// Концы стен, которые ни к чему не примыкают.
+List<(Offset, HallWall)> _freeEnds(List<HallWall> walls) => [
+      for (final w in walls)
+        if (!w.closed)
+          for (final e in [w.points.first, w.points.last])
+            if (!walls.any((o) => !identical(o, w) && _segments(o).any((s) => (_nearest(e, s) - e).distance <= 10))) (e, w),
+    ];
+
 /// Проёмы: от каждого свободного конца стены.
-List<_Line> _gaps(List<HallWall> walls, double reach, {required bool toWalls}) {
-  final free = <(Offset, HallWall)>[];
-  for (final w in walls) {
-    if (w.closed) continue;
-    for (final e in [w.points.first, w.points.last]) {
-      final touches = walls.any((o) => !identical(o, w) && _segments(o).any((s) => (_nearest(e, s) - e).distance <= 10));
-      if (!touches) free.add((e, w));
-    }
-  }
+List<_Line> _gaps(List<HallWall> walls, {required bool toWalls}) {
+  const reach = kHallTile * 3;
+  final free = _freeEnds(walls);
   final out = <_Line>[];
   for (var i = 0; i < free.length; i++) {
     Offset? best;
@@ -145,8 +149,46 @@ List<_Line> _gaps(List<HallWall> walls, double reach, {required bool toWalls}) {
   return out;
 }
 
-List<List<Offset>> _trace(List<HallWall> walls, List<_Line> gaps) {
-  const c = kHallRoomCell;
+/// Сетка клеток над стенами: 0 — не знаем, 1 — стена, 2 — улица, 3 — пол.
+class _Grid {
+  _Grid(List<HallWall> walls, List<Rect> more) {
+    var l = double.infinity, t = double.infinity, r = -double.infinity, b = -double.infinity;
+    for (final p in [...walls.expand((w) => w.points), for (final m in more) ...[m.topLeft, m.bottomRight]]) {
+      l = math.min(l, p.dx);
+      t = math.min(t, p.dy);
+      r = math.max(r, p.dx);
+      b = math.max(b, p.dy);
+    }
+    ox = (l / kHallRoomCell).floor() - 2;
+    oy = (t / kHallRoomCell).floor() - 2;
+    w = (r / kHallRoomCell).floor() + 3 - ox;
+    h = (b / kHallRoomCell).floor() + 3 - oy;
+    g = Uint8List(w * h);
+  }
+  late final int ox, oy, w, h;
+  late final Uint8List g;
+  int x(double v) => (v / kHallRoomCell).floor() - ox;
+  int y(double v) => (v / kHallRoomCell).floor() - oy;
+
+  void line(Offset p, Offset q, int v) {
+    final n = math.max(1, ((q - p).distance / 2).ceil());
+    for (var i = 0; i <= n; i++) {
+      g[y(p.dy + (q.dy - p.dy) * i / n) * w + x(p.dx + (q.dx - p.dx) * i / n)] = v;
+    }
+  }
+
+  void box(Rect r, int v) {
+    for (var j = y(r.top); j <= y(r.bottom); j++) {
+      for (var i = x(r.left); i <= x(r.right); i++) {
+        g[j * w + i] = v;
+      }
+    }
+  }
+}
+
+/// Зал, нарисованный не до конца: пол — всё, что между стенами и столами по
+/// горизонтали и по вертикали. Ниша, где ничего нет, остаётся без пола.
+List<List<Offset>> _outline(List<HallWall> walls, List<Rect> tables) {
   var l = double.infinity, t = double.infinity, r = -double.infinity, b = -double.infinity;
   for (final p in walls.expand((w) => w.points)) {
     l = math.min(l, p.dx);
@@ -154,16 +196,99 @@ List<List<Offset>> _trace(List<HallWall> walls, List<_Line> gaps) {
     r = math.max(r, p.dx);
     b = math.max(b, p.dy);
   }
-  final ox = (l / c).floor() - 2, oy = (t / c).floor() - 2;
-  final w = (r / c).floor() + 3 - ox, h = (b / c).floor() + 3 - oy;
-  // 0 — не знаем, 1 — стена, 2 — улица, 3 — пол.
-  final g = Uint8List(w * h);
-  for (final (p, q) in [...walls.expand(_segments), ...gaps]) {
-    final n = math.max(1, ((q - p).distance / 2).ceil());
-    for (var i = 0; i <= n; i++) {
-      final x = ((p.dx + (q.dx - p.dx) * i / n) / c).floor() - ox, y = ((p.dy + (q.dy - p.dy) * i / n) / c).floor() - oy;
-      g[y * w + x] = 1;
+  final bounds = Rect.fromLTRB(l, t, r, b);
+  // Запас под стулья, но не дальше линии стен.
+  final spots = [
+    for (final s in tables) bounds.contains(s.center) && bounds.overlaps(s) ? s.inflate(16).intersect(bounds) : s.inflate(16),
+  ];
+  final grid = _Grid(walls, spots), g = grid.g, w = grid.w, h = grid.h;
+  final segs = [for (final x in walls) ..._segments(x)];
+  for (final (p, q) in segs) {
+    grid.line(p, q, 3);
+  }
+  for (final s in spots) {
+    grid.box(s, 3);
+  }
+  // Отдельный уголок из двух коротких стен («Модер») — тоже место.
+  bool lone(Offset e, _Line me) => !segs.any((s) => s != me && (_nearest(e, s) - e).distance <= 10);
+  for (var i = 0; i < segs.length; i++) {
+    for (var j = i + 1; j < segs.length; j++) {
+      for (final (a, a2) in [(segs[i].$1, segs[i].$2), (segs[i].$2, segs[i].$1)]) {
+        for (final (c, c2) in [(segs[j].$1, segs[j].$2), (segs[j].$2, segs[j].$1)]) {
+          if ((a - c).distance > 10) continue;
+          final box = Rect.fromPoints(a2, c2).expandToInclude(Rect.fromPoints(a, c));
+          if (box.longestSide <= kHallTile * 4 && lone(a2, segs[i]) && lone(c2, segs[j])) grid.box(box, 3);
+        }
+      }
     }
+  }
+  bool span(int from, int step, int n) {
+    var a = -1, z = -1;
+    for (var k = 0; k < n; k++) {
+      if (g[from + step * k] != 3) continue;
+      if (a < 0) a = k;
+      z = k;
+    }
+    var changed = false;
+    for (var k = a + 1; a >= 0 && k < z; k++) {
+      if (g[from + step * k] == 3) continue;
+      g[from + step * k] = 3;
+      changed = true;
+    }
+    return changed;
+  }
+
+  for (var more = true; more;) {
+    more = false;
+    for (var y = 0; y < h; y++) {
+      if (span(y * w, 1, w)) more = true;
+    }
+    for (var x = 0; x < w; x++) {
+      if (span(x, w, h)) more = true;
+    }
+  }
+  // Стены кончаются почти вровень — край пола ровный, без ступенек.
+  void level(int lines, int n, int Function(int line, int k) at) {
+    var a = n, z = -1;
+    final edges = <(int, int, int)>[];
+    for (var i = 0; i < lines; i++) {
+      var p = -1, q = -1;
+      for (var k = 0; k < n; k++) {
+        if (g[at(i, k)] != 3) continue;
+        if (p < 0) p = k;
+        q = k;
+      }
+      if (p < 0) continue;
+      edges.add((i, p, q));
+      a = math.min(a, p);
+      z = math.max(z, q);
+    }
+    for (final (i, p, q) in edges) {
+      if (p - a <= 5) {
+        for (var k = a; k < p; k++) {
+          g[at(i, k)] = 3;
+        }
+      }
+      if (z - q <= 5) {
+        for (var k = q + 1; k <= z; k++) {
+          g[at(i, k)] = 3;
+        }
+      }
+    }
+  }
+
+  level(w, h, (x, y) => y * w + x);
+  level(h, w, (y, x) => y * w + x);
+  // Развалилось на куски — это не зал, а обрывки стен.
+  final all = _contours(grid);
+  return all.length == 1 ? all : const [];
+}
+
+List<List<Offset>> _trace(List<HallWall> walls, List<_Line> gaps) {
+  const c = kHallRoomCell;
+  final grid = _Grid(walls, const []), g = grid.g, w = grid.w, h = grid.h;
+  for (final (p, q) in [...walls.expand(_segments), ...gaps]) {
+    grid.line(p, q, 1);
   }
   final stack = <int>[0];
   g[0] = 2;
@@ -198,7 +323,12 @@ List<List<Offset>> _trace(List<HallWall> walls, List<_Line> gaps) {
       any = true;
     }
   }
-  if (!any) return const [];
+  return any ? _contours(grid) : const [];
+}
+
+List<List<Offset>> _contours(_Grid grid) {
+  const c = kHallRoomCell;
+  final g = grid.g, w = grid.w, h = grid.h, ox = grid.ox, oy = grid.oy;
   // Пол доходит до середины стены: клетки стен рядом с полом — тоже пол.
   bool floor(int x, int y) {
     if (x < 0 || y < 0 || x >= w || y >= h) return false;

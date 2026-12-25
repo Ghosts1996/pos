@@ -159,25 +159,31 @@ export function hallDefsSvg(box) {
 export const hallFloorSvg = (d) => `<path fill="var(--ha-floor)" d="${d}"/><path fill="url(#haStone)" d="${d}"/><path fill="url(#haLamp)" d="${d}"/>
   <clipPath id="haRoom"><path d="${d}"/></clipPath><g clip-path="url(#haRoom)"><path d="${d}" fill="none" stroke="var(--ha-shade)" stroke-opacity="var(--ha-dim)" stroke-width="46" filter="url(#haSoft)"/></g>`;
 
-/// Где пол: контуры помещений внутри стен — см. lib/utils/hall_room.dart
-/// (проёмы закрываем мысленно, снаружи заливаем; побеждает вариант, где под
-/// полом больше столов). walls — [{ pts: [[x, y]…], closed }], tables —
-/// [{ left, top, w, h }].
+/// Где пол: контуры помещений внутри стен — см. lib/utils/hall_room.dart.
+/// walls — [{ pts: [[x, y]…], closed }], tables — [{ left, top, w, h }].
+let lastKey = '', lastRooms = [];
 export function hallRoomContours(walls, tables = []) {
+  const key = JSON.stringify([walls.map((w) => [w.pts, w.closed]), tables.map((t) => [t.left, t.top, t.w, t.h])]);
+  if (key !== lastKey) { lastRooms = findRooms(walls, tables); lastKey = key; }
+  return lastRooms;
+}
+function findRooms(walls, tables) {
   const shown = walls.filter((w) => w.pts.length >= 2);
   if (!shown.length) return [];
   let best = [], most = -1;
-  for (const reach of [3, 6, 10]) {
-    for (const toWalls of [false, true]) {
-      const c = trace(shown, gaps(shown, reach * 104, false).concat(toWalls ? gaps(shown, reach * 104, true) : []));
-      if (!c.length) continue;
-      const n = tables.filter((t) => inside(c, t)).length;
-      if (n > most) { most = n; best = c; }
-      if (most === tables.length) return best;
-    }
-    if (!tables.length) return best;
+  for (const toWalls of [false, true]) {
+    const c = trace(shown, gaps(shown, false).concat(toWalls ? gaps(shown, true) : []));
+    if (!c.length) continue;
+    const n = tables.filter((t) => inside(c, t)).length;
+    if (n > most) { most = n; best = c; }
+    if (most === tables.length) return best;
   }
-  return best;
+  if (!tables.length) return best;
+  // Конец стены вдали от найденного пола — здание не дорисовано.
+  const loose = ([x, y]) => ![[12, 0], [-12, 0], [0, 12], [0, -12], [9, 9], [-9, 9], [9, -9], [-9, -9]].some(([dx, dy]) => inside(best, { left: x + dx, top: y + dy, w: 0, h: 0 }));
+  if (!freeEnds(shown).some(([e]) => loose(e))) return best;
+  const whole = outline(shown, tables);
+  return whole.length ? whole : best;
 }
 const inside = (loops, t) => {
   const x = t.left + t.w / 2, y = t.top + t.h / 2;
@@ -206,11 +212,10 @@ const near = (p, [a, b]) => {
   const t = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) : 0;
   return [a[0] + dx * t, a[1] + dy * t];
 };
-function gaps(walls, reach, toWalls) {
-  const free = [];
-  for (const w of walls) if (!w.closed) for (const e of [w.pts[0], w.pts[w.pts.length - 1]]) {
-    if (!walls.some((o) => o !== w && segs(o).some((s) => dist(near(e, s), e) <= 10))) free.push([e, w]);
-  }
+const freeEnds = (walls) => walls.filter((w) => !w.closed).flatMap((w) => [w.pts[0], w.pts[w.pts.length - 1]]
+  .filter((e) => !walls.some((o) => o !== w && segs(o).some((s) => dist(near(e, s), e) <= 10))).map((e) => [e, w]));
+function gaps(walls, toWalls) {
+  const free = freeEnds(walls), reach = 312;
   const out = [];
   free.forEach(([e, w], i) => {
     let best = null, d = reach + 0.01;
@@ -221,16 +226,74 @@ function gaps(walls, reach, toWalls) {
   });
   return out;
 }
-function trace(walls, extra) {
-  const c = 6, all = walls.flatMap((w) => w.pts);
-  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const ox = Math.floor(Math.min(...xs) / c) - 2, oy = Math.floor(Math.min(...ys) / c) - 2;
-  const w = Math.floor(Math.max(...xs) / c) + 3 - ox, h = Math.floor(Math.max(...ys) / c) + 3 - oy;
-  const g = new Uint8Array(w * h);
-  for (const [p, q] of walls.flatMap(segs).concat(extra)) {
-    const n = Math.max(1, Math.ceil(dist(p, q) / 2));
-    for (let i = 0; i <= n; i++) g[(Math.floor((p[1] + (q[1] - p[1]) * i / n) / c) - oy) * w + Math.floor((p[0] + (q[0] - p[0]) * i / n) / c) - ox] = 1;
+const C = 6;
+/// Сетка клеток: 0 — не знаем, 1 — стена, 2 — улица, 3 — пол.
+function makeGrid(pts) {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const ox = Math.floor(Math.min(...xs) / C) - 2, oy = Math.floor(Math.min(...ys) / C) - 2;
+  const w = Math.floor(Math.max(...xs) / C) + 3 - ox, h = Math.floor(Math.max(...ys) / C) + 3 - oy, g = new Uint8Array(w * h);
+  const X = (v) => Math.floor(v / C) - ox, Y = (v) => Math.floor(v / C) - oy;
+  return { ox, oy, w, h, g,
+    line([p, q], v) { const n = Math.max(1, Math.ceil(dist(p, q) / 2)); for (let i = 0; i <= n; i++) g[Y(p[1] + (q[1] - p[1]) * i / n) * w + X(p[0] + (q[0] - p[0]) * i / n)] = v; },
+    box([l, t, r, b], v) { for (let j = Y(t); j <= Y(b); j++) for (let i = X(l); i <= X(r); i++) g[j * w + i] = v; } };
+}
+
+/// Зал, нарисованный не до конца: пол — всё, что между стенами и столами по
+/// горизонтали и по вертикали (hall_room.dart, _outline).
+function outline(walls, tables) {
+  const pts = walls.flatMap((w) => w.pts), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const L = Math.min(...xs), T = Math.min(...ys), R = Math.max(...xs), B = Math.max(...ys);
+  const spots = tables.map((t) => {
+    const r = t.left + t.w, b = t.top + t.h, cx = t.left + t.w / 2, cy = t.top + t.h / 2, m = 16;
+    return cx >= L && cx < R && cy >= T && cy < B
+      ? [Math.max(L, t.left - m), Math.max(T, t.top - m), Math.min(R, r + m), Math.min(B, b + m)] : [t.left - m, t.top - m, r + m, b + m];
+  });
+  const grid = makeGrid(pts.concat(spots.flatMap(([l, t, r, b]) => [[l, t], [r, b]]))), { g, w, h } = grid;
+  const all = walls.flatMap(segs);
+  all.forEach((s) => grid.line(s, 3)); spots.forEach((s) => grid.box(s, 3));
+  const lone = (e, me) => !all.some((s) => s !== me && dist(near(e, s), e) <= 10);
+  all.forEach((p, i) => all.slice(i + 1).forEach((q) => {
+    for (const [a, a2] of [p, [p[1], p[0]]]) for (const [c, c2] of [q, [q[1], q[0]]]) {
+      if (dist(a, c) > 10) continue;
+      const x = [a[0], a2[0], c[0], c2[0]], y = [a[1], a2[1], c[1], c2[1]];
+      const box = [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
+      if (Math.max(box[2] - box[0], box[3] - box[1]) <= 416 && lone(a2, p) && lone(c2, q)) grid.box(box, 3);
+    }
+  }));
+  const span = (from, step, n) => {
+    let a = -1, z = -1, changed = false;
+    for (let k = 0; k < n; k++) if (g[from + step * k] === 3) { if (a < 0) a = k; z = k; }
+    for (let k = a + 1; a >= 0 && k < z; k++) if (g[from + step * k] !== 3) { g[from + step * k] = 3; changed = true; }
+    return changed;
+  };
+  for (let more = true; more;) {
+    more = false;
+    for (let y = 0; y < h; y++) if (span(y * w, 1, w)) more = true;
+    for (let x = 0; x < w; x++) if (span(x, w, h)) more = true;
   }
+  // Стены кончаются почти вровень — край пола ровный, без ступенек.
+  const level = (lines, n, at) => {
+    let a = n, z = -1;
+    const edges = [];
+    for (let i = 0; i < lines; i++) {
+      let p = -1, q = -1;
+      for (let k = 0; k < n; k++) if (g[at(i, k)] === 3) { if (p < 0) p = k; q = k; }
+      if (p >= 0) { edges.push([i, p, q]); a = Math.min(a, p); z = Math.max(z, q); }
+    }
+    for (const [i, p, q] of edges) {
+      if (p - a <= 5) for (let k = a; k < p; k++) g[at(i, k)] = 3;
+      if (z - q <= 5) for (let k = q + 1; k <= z; k++) g[at(i, k)] = 3;
+    }
+  };
+  level(w, h, (x, y) => y * w + x);
+  level(h, w, (y, x) => y * w + x);
+  const out = contours(grid);
+  return out.length === 1 ? out : [];
+}
+
+function trace(walls, extra) {
+  const c = C, grid = makeGrid(walls.flatMap((w) => w.pts)), { g, w, h } = grid;
+  walls.flatMap(segs).concat(extra).forEach((s) => grid.line(s, 1));
   const stack = [0]; g[0] = 2;
   while (stack.length) {
     const i = stack.pop(), x = i % w, y = (i - x) / w;
@@ -247,7 +310,11 @@ function trace(walls, extra) {
     for (let k = 0; k < part.length; k++) for (const n of [part[k] + 1, part[k] - 1, part[k] + w, part[k] - w]) if (!g[n]) { g[n] = 3; part.push(n); }
     if (part.length * c * c < 104 * 104) part.forEach((n) => { g[n] = 4; }); else any = true;
   }
-  if (!any) return [];
+  return any ? contours(grid) : [];
+}
+
+function contours({ g, w, h, ox, oy }) {
+  const c = C;
   const floor = (x, y) => {
     if (x < 0 || y < 0 || x >= w || y >= h) return false;
     if (g[y * w + x] !== 1) return g[y * w + x] === 3;

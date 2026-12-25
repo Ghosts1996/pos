@@ -110,6 +110,31 @@ const r = hallRoomContours($w, $t); console.log(JSON.stringify([r, r.length ? ha
     }
   });
 
+  test('зал нарисован не до конца (нет верхней стены, открытые углы): пол целиком', () {
+    final d = jsonDecode(File('test/fixtures/hall_open_top.json').readAsStringSync()) as Map;
+    double n(Object? v) => (v as num).toDouble();
+    final walls = [for (final (i, w) in (d['walls'] as List).indexed) HallWall(id: '$i', zone: '', points: [for (final p in w as List) Offset(n(p[0]), n(p[1]))])];
+    final tables = [for (final t in d['tables'] as List) Rect.fromLTWH(n(t[1]), n(t[2]), n(t[3]), n(t[4]))];
+    final rooms = hallRoomContours(walls, tables);
+    expect(rooms.length, 1);
+    expect(hallPatches(rooms, tables), isEmpty);
+    final path = hallFloorPath(rooms, const [])!;
+    for (final t in tables) {
+      expect(path.contains(t.center), isTrue);
+    }
+    for (final l in d['labels'] as List) {
+      expect(path.contains(Offset(n(l[1]), n(l[2]))), isTrue, reason: '${l[0]}');
+    }
+    expect(path.contains(const Offset(150, 1200)), isFalse, reason: 'угол снаружи — без пола');
+    // Верх без стены — ровной линией.
+    expect(rooms.single.where((p) => p.dy < 120).map((p) => p.dy).toSet().length, 1);
+    final web = node('''
+import fs from 'node:fs'; import { hallRoomContours } from './saas/guest-web/app/hall-art.js';
+const d = JSON.parse(fs.readFileSync('test/fixtures/hall_open_top.json', 'utf8'));
+console.log(JSON.stringify(hallRoomContours(d.walls.map((pts) => ({ pts, closed: false })), d.tables.map(([, left, top, w, h]) => ({ left, top, w, h })))));''') as List;
+    expect([for (final p in rooms.single) [p.dx, p.dy]], [for (final p in web.single as List) [n(p[0]), n(p[1])]]);
+  });
+
   test('цвета мебели из брендинга совпадают', () {
     for (final (bg, text, main) in [('#141414', '#F2F2F2', '#C49A5B'), ('#FAF7F2', '#2A211A', '#A8743A'), ('#0E1F1A', '#F1EFE6', '#C9A227'), ('#F4F7FB', '#14233A', '#1F6FEB')]) {
       final web = (node('''

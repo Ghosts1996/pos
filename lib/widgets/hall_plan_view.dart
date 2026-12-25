@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show PointMode;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -201,8 +203,32 @@ class _HallPlanViewState extends State<HallPlanView> {
 
   @override
   void dispose() {
+    _roomsLater?.cancel();
     _own.dispose();
     super.dispose();
+  }
+
+  // Редактор: стол тащат — пол ждёт, пока палец остановится, а не
+  // пересчитывается на каждый шаг.
+  List<List<Offset>> _rooms = const [];
+  List<Rect> _roomsFor = const [];
+  List<HallWall> _roomsWalls = const [];
+  Timer? _roomsLater;
+  bool _roomsDue = false;
+
+  List<List<Offset>> _roomsOf(List<Rect> spots) {
+    if (listEquals(spots, _roomsFor) && listEquals(widget.walls, _roomsWalls)) return _rooms;
+    if (!_roomsDue && !widget.fitToTables && _roomsFor.length == spots.length && widget.walls.length == _roomsWalls.length) {
+      _roomsLater?.cancel();
+      _roomsLater = Timer(const Duration(milliseconds: 250), () {
+        if (mounted) setState(() => _roomsDue = true);
+      });
+      return _rooms;
+    }
+    _roomsDue = false;
+    _roomsFor = spots;
+    _roomsWalls = widget.walls;
+    return _rooms = hallRoomContours(widget.walls, spots);
   }
 
   Widget _canvas() {
@@ -212,7 +238,7 @@ class _HallPlanViewState extends State<HallPlanView> {
       for (final t in widget.tables)
         if (hallTileOffset(t) case final o) Offset(o.left, o.top) & hallTileSize(t),
     ];
-    final rooms = kSaasMode ? hallRoomContours(widget.walls, spots) : const <List<Offset>>[];
+    final rooms = kSaasMode ? _roomsOf(spots) : const <List<Offset>>[];
     final patches = widget.fitToTables && rooms.isNotEmpty ? hallPatches(rooms, spots) : const <Rect>[];
     final sorted = [...widget.tables]..sort(compareTables);
     return SizedBox(
