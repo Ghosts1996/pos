@@ -84,7 +84,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
     }
     final picked = await showModalBottomSheet<List<VoiceOrderLine<MenuItem>>>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => VoiceOrderSheet(heard: text, parsed: parsed),
     );
@@ -786,7 +786,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
   Future<void> _allSections(List<MenuCategory> tops, MenuCategory top, int Function(String) countOf) async {
     final id = await showModalBottomSheet<String>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.86),

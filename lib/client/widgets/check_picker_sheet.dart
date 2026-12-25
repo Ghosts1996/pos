@@ -29,7 +29,7 @@ class CheckPickerSheet extends StatelessWidget {
     return showModalBottomSheet<TableCheck>(
       context: context,
       backgroundColor: KolibriColors.surface,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),

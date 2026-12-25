@@ -629,7 +629,7 @@ class _KolibriBookingScreenState extends State<KolibriBookingScreen> {
 
     final picked = await showModalBottomSheet<TableModel>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       backgroundColor: KolibriColors.surface,
       builder: (ctx) => DraggableScrollableSheet(
         initialChildSize: 0.75,

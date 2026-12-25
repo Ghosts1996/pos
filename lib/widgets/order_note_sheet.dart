@@ -43,7 +43,7 @@ String noteReadyToType(String note) {
 Future<String?> showOrderNoteSheet(BuildContext context, OrderItem item) {
   return showModalBottomSheet<String>(
     context: context,
-    isScrollControlled: true,
+    useSafeArea: true, isScrollControlled: true,
     showDragHandle: true,
     backgroundColor: AppColors.surfaceElevated,
     builder: (ctx) => _OrderNoteSheet(item: item),

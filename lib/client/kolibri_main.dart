@@ -17,6 +17,7 @@ import '../services/venue_service.dart';
 import '../utils/happy_price.dart';
 import '../utils/adaptive.dart';
 import '../utils/release_error_widget.dart';
+import '../widgets/system_bars_frame.dart';
 import '../widgets/app_update_banner.dart';
 import 'screens/kolibri_shell.dart';
 import 'screens/kolibri_demo_entry_screen.dart';
@@ -504,7 +505,10 @@ class _KolibriChainBootstrapState extends State<_KolibriChainBootstrap> {
       home: home,
       builder: (context, child) => GuestLangScope(
         child: _LangDirection(
-          child: PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+          child: SystemBarsFrame(
+            color: KolibriColors.background,
+            child: PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+          ),
         ),
       ),
     );
@@ -548,7 +552,10 @@ class KolibriApp extends StatelessWidget {
       // Плашка «Вышла новая версия» поверх любого экрана гостя.
       builder: (context, child) => GuestLangScope(
         child: _LangDirection(
-          child: PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+          child: SystemBarsFrame(
+            color: KolibriColors.background,
+            child: PeopleRefresh(child: AdaptiveAppFrame(child: AppUpdateBanner(child: child ?? const SizedBox.shrink()))),
+          ),
         ),
       ),
     );
@@ -722,6 +729,7 @@ class _GuestDemoBootstrapState extends State<_GuestDemoBootstrap> {
     }
     return MaterialApp(
       title: 'ZalPOS — демо для гостя',
+      builder: (context, child) => SystemBarsFrame(color: KolibriColors.background, child: child ?? const SizedBox.shrink()),
       debugShowCheckedModeBanner: false,
       theme: KolibriTheme.dark,
       darkTheme: KolibriTheme.dark,

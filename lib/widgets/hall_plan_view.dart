@@ -510,8 +510,7 @@ class _HallPlanViewState extends State<HallPlanView> {
         bottom: widget.zoomOnTop ? null : 10,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           // Закреплена — масштаб не меняется, на экране остаётся только замок.
-          // Телефон (SaaS): приближают пальцами — кнопки закрывали столы.
-          if (!_locked && !(kSaasMode && widget.lockId != null && viewport.width < HallPlanView.wholeFromWidth)) ...[
+          if (!_locked) ...[
             btn('hall-zoom-in', Icons.add, 'Приблизить', () => _zoomBy(kSaasMode ? 1.5 : 1.25, viewport, minScale, maxScale, clamp)),
           const SizedBox(height: 8),
           btn('hall-zoom-out', Icons.remove, 'Отдалить', () => _zoomBy(kSaasMode ? 1 / 1.5 : 0.8, viewport, minScale, maxScale, clamp)),

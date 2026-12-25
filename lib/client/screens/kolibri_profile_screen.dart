@@ -334,7 +334,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     setState(() => _deleting = false);
     final go = await showModalBottomSheet<bool>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),

@@ -614,7 +614,7 @@ class _KolibriMenuScreenState extends State<KolibriMenuScreen> {
   void _showItem(MenuItem item) {
     showModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       backgroundColor: KolibriColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(

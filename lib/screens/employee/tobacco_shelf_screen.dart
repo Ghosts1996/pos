@@ -166,7 +166,7 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
       if (!mounted) return;
       final chosen = await showModalBottomSheet<List<TobaccoCan>>(
         context: context,
-        isScrollControlled: true,
+        useSafeArea: true, isScrollControlled: true,
         builder: (_) => _ScanReview(cans: cans, onShelf: {for (final c in _shelf) c.id}),
       );
       if (chosen != null && chosen.isNotEmpty) {

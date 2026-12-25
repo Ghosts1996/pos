@@ -783,7 +783,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
 
     return showModalBottomSheet<TableModel>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       backgroundColor: AppColors.surface,
       builder: (ctx) => DraggableScrollableSheet(
         initialChildSize: 0.75,

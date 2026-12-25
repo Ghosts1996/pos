@@ -293,7 +293,7 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
     if (kSaasMode) return _openDetailsSaas(s);
     showModalBottomSheet(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (_) => DraggableScrollableSheet(
         initialChildSize: 0.6,
         maxChildSize: 0.9,

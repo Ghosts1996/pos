@@ -3997,3 +3997,23 @@ select, input { max-width: 100%; min-width: 0; }
 .dl-money li::before { content: counter(dm); position: absolute; left: 0; top: 0; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--primary); color: var(--primary); font-weight: 700; font-size: 13px; }
 .dl-money li b { display: block; margin-bottom: 3px; }
 .dl-money li span { color: var(--muted); }
+
+/* ---- Телефоны и планшеты с чёлкой: часы, вырез и полоска жестов ничего не
+   закрывают, в том числе боком и с ярлыка на главном экране. Без выреза
+   отступы равны нулю. ---- */
+.landing-nav { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.dash-topbar { padding: calc(11px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 11px calc(16px + env(safe-area-inset-left)); }
+.theme-fab { margin: env(safe-area-inset-top) env(safe-area-inset-right) 0 0; }
+.wrap:not(.landing):not(.has-tabbar) {
+  padding-top: calc(36px + env(safe-area-inset-top));
+  padding-left: calc(18px + env(safe-area-inset-left)); padding-right: calc(18px + env(safe-area-inset-right));
+}
+.lfooter, .landing-footer { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+@media (max-width: 719px) {
+  .wrap.has-tabbar { padding-top: calc(80px + env(safe-area-inset-top)); }
+  .nav-drawer { padding-top: calc(22px + env(safe-area-inset-top)); }
+}
+@media (min-width: 720px) {
+  .nav-drawer { left: env(safe-area-inset-left); }
+  .wrap.has-tabbar { margin-left: env(safe-area-inset-left) !important; }
+}

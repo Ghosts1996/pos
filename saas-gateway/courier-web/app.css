@@ -44,6 +44,9 @@
   --r-btn: 16px;
   --nav-h: calc(66px + env(safe-area-inset-bottom));
   --top: env(safe-area-inset-top);
+  /* Боком на iPhone — мимо чёлки слева и справа. */
+  --left: env(safe-area-inset-left);
+  --right: env(safe-area-inset-right);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -176,7 +179,7 @@ a { color: inherit; text-decoration: none; }
 .schema-note { position: absolute; left: 50%; transform: translateX(-50%); bottom: 34px; background: var(--glass); color: var(--muted); font-size: 13px; padding: 6px 12px; border-radius: 999px; box-shadow: var(--shadow-pill); white-space: nowrap; }
 
 /* ------------------------------------------------------------ верхние «пилюли» над картой */
-.hud { position: absolute; top: calc(var(--top) + 10px); left: 12px; right: 12px; display: flex; gap: 10px; align-items: flex-start; z-index: 4; pointer-events: none; }
+.hud { position: absolute; top: calc(var(--top) + 10px); left: calc(var(--left) + 12px); right: calc(var(--right) + 12px); display: flex; gap: 10px; align-items: flex-start; z-index: 4; pointer-events: none; }
 .hud > * { pointer-events: auto; }
 .pill { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: var(--shadow-pill); font-weight: 700; font-size: 15.5px; }
 .pill .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--faint); box-shadow: 0 0 0 4px rgba(138, 147, 163, .2); }
@@ -188,10 +191,10 @@ a { color: inherit; text-decoration: none; }
 .pill.earn b { font-size: 18px; color: var(--money); }
 .round { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: var(--shadow-pill); }
 .hud-col { position: absolute; right: 12px; top: calc(var(--top) + 68px); display: grid; gap: 10px; z-index: 4; }
-.netbar { position: absolute; left: 12px; top: calc(var(--top) + 68px); z-index: 4; display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow-pill); background: var(--amber-soft); color: var(--amber); max-width: calc(100% - 90px); }
+.netbar { position: absolute; left: calc(var(--left) + 12px); top: calc(var(--top) + 68px); z-index: 4; display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow-pill); background: var(--amber-soft); color: var(--amber); max-width: calc(100% - 90px); }
 .netbar.bad { background: var(--red-soft); color: var(--red); }
 /* Новая версия приложения: полоска под шапкой (ниже «Нет связи», если она есть). */
-.updbar { position: absolute; left: 12px; top: calc(var(--top) + 68px); z-index: 4; display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 90px); border-radius: 999px; box-shadow: var(--shadow-pill); background: var(--card); color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.updbar { position: absolute; left: calc(var(--left) + 12px); top: calc(var(--top) + 68px); z-index: 4; display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 90px); border-radius: 999px; box-shadow: var(--shadow-pill); background: var(--card); color: var(--ink); font-size: 13.5px; font-weight: 600; }
 .netbar + .updbar { top: calc(var(--top) + 112px); }
 button.updbar, .updbar-go { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 36px; }
 button.updbar { background: var(--card); border-radius: 999px; }
@@ -638,7 +641,7 @@ html[data-theme="dark"] .hero .stats3 div { background: rgba(255, 255, 255, .05)
 .zm-btn.fit { bottom: calc(92px + var(--mc)); }
 .zm-eta, .schema-note { bottom: calc(34px + var(--mc)); }
 .zmap .maplibregl-ctrl-bottom-left, .zmap .maplibregl-ctrl-bottom-right { bottom: calc(4px + var(--mc)); }
-.mapcard { position: absolute; left: 12px; right: 12px; bottom: calc(var(--nav-h) + 12px); z-index: 5; padding: 12px 12px 12px 16px; border-radius: 22px; background: var(--card); border: 1px solid var(--glass-line); box-shadow: var(--shadow-2); }
+.mapcard { position: absolute; left: calc(var(--left) + 12px); right: calc(var(--right) + 12px); bottom: calc(var(--nav-h) + 12px); z-index: 5; padding: 12px 12px 12px 16px; border-radius: 22px; background: var(--card); border: 1px solid var(--glass-line); box-shadow: var(--shadow-2); }
 .mc-row { display: flex; align-items: center; gap: 10px; }
 .mc-row .grow { min-width: 0; line-height: 1.3; }
 .mc-dest { display: block; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

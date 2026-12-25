@@ -30,10 +30,12 @@ import 'package:hookah_pos/theme/app_colors.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:http/http.dart' as http;
+import 'package:hookah_pos/widgets/system_bars_frame.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/all_screens.dart';
 import 'support/harness_lock.dart';
+import 'support/system_bars.dart';
 
 class _TestAuth implements EngineAuth {
   @override
@@ -158,6 +160,7 @@ void main() {
         SharedPreferences.setMockInitialValues({});
         t.view.physicalSize = size;
         t.view.devicePixelRatio = 1;
+        if (label == 'телефон') phoneWithBars(t);
         t.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(t.view.reset);
         addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
@@ -168,7 +171,11 @@ void main() {
         final edge = GlobalKey();
         final clock = Stopwatch()..start();
         var slowest = 0;
-        await t.pumpWidget(RepaintBoundary(key: edge, child: MaterialApp(theme: AppTheme.current, home: e.value())));
+        await t.pumpWidget(RepaintBoundary(key: edge, child: MaterialApp(
+              theme: AppTheme.current,
+              // Как в приложении: кнопки телефона экран не закрывают.
+              builder: (_, child) => SystemBarsFrame(color: AppColors.background, child: child!),
+              home: e.value())));
         final busy = find.byType(CircularProgressIndicator).hitTestable();
         for (var i = 0; i < 16 || i < 60 && busy.evaluate().isNotEmpty; i++) {
           await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
@@ -194,6 +201,9 @@ void main() {
             File('$_shots/$label — ${e.key}.png').writeAsBytesSync(png!.buffer.asUint8List());
           });
         }
+        // Часы с камерой сверху и кнопки «назад / домой» снизу ничего не закрывают.
+        // («Техкарты» — вкладка склада: часы обходит его шапка.)
+        if (label == 'телефон' && e.key != 'техкарты') problems.addAll(await underBars(t));
         // Отладочная сборка медленнее рабочей в разы; больше — экран встаёт колом.
         if (slowest > 2500) problems.add('кадр строился $slowest мс');
         // ignore: avoid_print

@@ -14,7 +14,7 @@ class CameraRemoteHelp extends StatelessWidget {
   static Future<void> show(BuildContext context, {String vendor = ''}) => showModalBottomSheet<void>(
         context: context,
         useRootNavigator: true,
-        isScrollControlled: true,
+        useSafeArea: true, isScrollControlled: true,
         showDragHandle: true,
         builder: (_) => CameraRemoteHelp(vendor: vendor),
       );

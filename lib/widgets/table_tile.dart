@@ -461,11 +461,12 @@ class _Badge extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.palette.hallFloor, width: 2.5),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
+      // Крупный шрифт — подпись ужимается, а не режется.
+      child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) Icon(icon, size: 14, color: on),
         if (icon != null && text != null) const SizedBox(width: 3),
         if (text != null) Text(text!, style: TextStyle(color: on, fontSize: 12, fontWeight: FontWeight.w700, height: 1.2)),
-      ]),
+      ])),
     );
   }
 }

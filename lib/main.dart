@@ -40,6 +40,7 @@ import 'theme/theme_controller.dart';
 import 'utils/adaptive.dart';
 import 'utils/release_error_widget.dart';
 import 'utils/startup_log.dart';
+import 'widgets/system_bars_frame.dart';
 import 'widgets/app_update_banner.dart';
 import 'widgets/missing_data_frame.dart';
 import 'widgets/people_refresh.dart';
@@ -330,7 +331,9 @@ class HookahPosApp extends StatelessWidget {
       // Оба экрана накрывают кассу, а не заменяют её: навигатор остаётся
       // на месте — под блокировкой недонабранный чек не теряется, а сброс
       // открывает вход в новое демо с чистого стека.
-      builder: (context, child) => PeopleRefresh(
+      builder: (context, child) => SystemBarsFrame(
+        color: AppColors.background,
+        child: PeopleRefresh(
         child: AdaptiveAppFrame(
         child: UiScaleFrame(child: AppUpdateBanner(
           child: ValueListenableBuilder<bool>(
@@ -375,6 +378,7 @@ class HookahPosApp extends StatelessWidget {
           ),
         ),
       )),
+      ),
       ),
     );
   }

@@ -1283,7 +1283,7 @@ class _CameraSheetState extends State<_CameraSheet> {
     }
     final chosen = await showModalBottomSheet<LanCamera>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,

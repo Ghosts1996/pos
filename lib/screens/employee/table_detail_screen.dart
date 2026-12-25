@@ -302,7 +302,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final choice = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (_) => _TimeAdjustSheet(plannedEnd: session.plannedEnd, startTime: session.startTime),
     );
     if (choice == null) return;
@@ -2388,6 +2388,7 @@ class _TotalBar extends StatelessWidget {
           ),
           // Предчек — счёт гостю на бумаге до оплаты.
           if (onPrecheck != null) ...[
+            const SizedBox(width: 8),
             SizedBox(
               height: 56,
               width: 66,

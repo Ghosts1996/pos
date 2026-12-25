@@ -219,6 +219,13 @@ void main() {
   });
 
   testWidgets('новый напиток: объём из названия, штуки сами, «В чеке это» и название в чеке', (t) async {
+    // «Кола» из соседних тестов на том же сервере — не наша подсказка.
+    await t.runAsync(() async {
+      final all = await AppScope.col('inventoryItems').get();
+      for (final d in all.docs) {
+        if (!d.id.startsWith('crd-') && '${d.data()['name']}'.startsWith('Кола')) await d.reference.delete();
+      }
+    });
     final name = 'Кола 0,33 ${DateTime.now().microsecondsSinceEpoch}';
     await open(t, MenuItemEditorScreen(category: cats[_pub]!));
     await tap(t, find.text('Добавить в меню'));

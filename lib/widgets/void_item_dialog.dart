@@ -63,7 +63,7 @@ const kRemoveReasons = ['Отказ гостя', 'Ошибка официант�
 Future<String?> askRemoveReason(BuildContext context, OrderItem line, {int qty = 1}) {
   return showModalBottomSheet<String>(
     context: context,
-    isScrollControlled: true,
+    useSafeArea: true, isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) => _RemoveReasonSheet(line: line, qty: qty),
   );

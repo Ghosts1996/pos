@@ -323,6 +323,11 @@ async function main() {
   await rules.close();
   const id = (await db.collection("couriers").where("email", "==", "nikolay@example.ru").get()).docs[0].id;
   await db.doc(`couriers/${id}`).update({ cashOnHand: 0 });
+  // Все телефоны и планшеты: часы, чёлка и полоска снизу ничего не закрывают.
+  await require("./e2e-devices.js").checkDevices(page, {
+    name: "курьер", errors, shots: shotsDir, hashes: ["orders", "map", "trips", "profile"],
+    go: (v) => page.evaluate((x) => { const b = document.querySelector(`#bnav [data-view="${x}"]`) || document.querySelectorAll("#bnav button")[{ trips: 2, profile: 3 }[x]]; if (b) b.click(); }, v),
+  });
   await call(api.handleAdminEnable, { tenantId: "A", courierId: id, enabled: false });
   await page.click('#bnav [data-a="view"][data-view="map"]');
   await page.click('[data-a="map-refresh"]');

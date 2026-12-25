@@ -9,7 +9,7 @@ import '../utils/money.dart';
 Future<List<String>?> showModifierPicker(BuildContext context, MenuItem item) =>
     showModalBottomSheet<List<String>>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       // Цвета из темы: тем же листом пользуются касса и приложение гостя.
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),

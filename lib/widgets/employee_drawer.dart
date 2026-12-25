@@ -100,7 +100,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),

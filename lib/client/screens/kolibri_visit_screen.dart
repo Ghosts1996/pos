@@ -709,7 +709,7 @@ class _KolibriVisitScreenState extends State<KolibriVisitScreen> {
   void _openTips(String sessionId) {
     showModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       backgroundColor: KolibriColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) => Padding(

@@ -104,7 +104,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   Future<void> _addFromMenu() async {
     final picked = await showModalBottomSheet<MenuItem>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       backgroundColor: AppColors.surface,
       builder: (_) => const _MenuPickerSheet(),
     );

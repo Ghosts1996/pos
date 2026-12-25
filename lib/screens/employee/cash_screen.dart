@@ -298,7 +298,7 @@ class _CashScreenState extends State<CashScreen> {
   Future<void> _showPast(ShiftModel s) async {
     await showModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,

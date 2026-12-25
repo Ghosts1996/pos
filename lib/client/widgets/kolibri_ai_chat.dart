@@ -39,7 +39,7 @@ class KolibriAiChat extends StatefulWidget {
   }) {
     return showModalBottomSheet(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),

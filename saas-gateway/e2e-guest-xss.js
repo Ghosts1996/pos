@@ -188,6 +188,9 @@ http.createServer((req, res) => {
     errors.push(`ДЕНЬ РОЖДЕНИЯ ${JSON.stringify([me.birthdayDay, me.birthdayMonth, /07\.04/.test(shown)])}`);
   }
 
+  // Все телефоны и планшеты: вбок не вылезает, часы и полоска снизу ничего не закрывают.
+  await require("./e2e-devices.js").checkDevices(page, { hashes: ["#/", "#/menu", "#/booking", "#/table", "#/profile"], errors, name: "гость", shots: process.env.SHOTS });
+
   const pwn = await page.evaluate(() => window.__pwn || null);
   const text = (await page.evaluate(() => document.body.innerText)).slice(0, 500);
   const bad = errors.filter((e) => !/favicon/.test(e));

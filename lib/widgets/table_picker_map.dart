@@ -173,7 +173,7 @@ class _TablePickerMapState extends State<TablePickerMap> {
 
     showModalBottomSheet(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),

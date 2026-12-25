@@ -26,7 +26,7 @@ class TableChecksSheet extends StatelessWidget {
       showModalBottomSheet<String>(
         context: context,
         showDragHandle: true,
-        isScrollControlled: true,
+        useSafeArea: true, isScrollControlled: true,
         builder: (_) => TableChecksSheet(table: table, currentId: currentId),
       );
 

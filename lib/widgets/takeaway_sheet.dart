@@ -41,7 +41,7 @@ class TakeawaySheet extends StatelessWidget {
 
   static Future<void> show(BuildContext context, Employee employee) => showModalBottomSheet<void>(
         context: context,
-        isScrollControlled: true,
+        useSafeArea: true, isScrollControlled: true,
         showDragHandle: true,
         builder: (_) => TakeawaySheet(employee: employee),
       );

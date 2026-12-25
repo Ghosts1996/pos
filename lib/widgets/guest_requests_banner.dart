@@ -114,7 +114,7 @@ class GuestRequestsBanner extends StatelessWidget {
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.surface,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),

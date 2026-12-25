@@ -7,7 +7,7 @@ import '../theme/theme_controller.dart';
 /// Тема меняется сразу, открытые экраны и чек остаются на месте.
 Future<void> showThemePicker(BuildContext context) => showModalBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
+      useSafeArea: true, isScrollControlled: true,
       builder: (context) => const _ThemePicker(),
     );
 
