@@ -7,13 +7,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// `zal_receipt_toggles`: у кассы с принтером и у телефона официанта — свои.
 ///
 /// Вместе с выбором хранится значение по умолчанию, при котором его сделали.
-/// Умолчание сменилось (подключили онлайн-кассу, поменяли «Интеграции») —
-/// прежний выбор больше не действует: иначе подключённая касса молча не
-/// пробивала бы чеки, потому что тумблер выключили, когда её ещё не было.
+/// Умолчание сменилось (поменяли «Интеграции») — прежний выбор больше не
+/// действует. Кассового чека здесь нет: он включён, когда онлайн-касса
+/// подключена, а выключают его на один счёт, как «Закрыть без оплаты».
 class ReceiptToggles {
   ReceiptToggles._();
 
-  static const printed = 'print', splitHookah = 'split', fiscal = 'fiscal', fields = 'fields';
+  static const printed = 'print', splitHookah = 'split', fields = 'fields';
   static const _pref = 'zal_receipt_toggles';
   static final Map<String, List<bool>> _saved = {};
 

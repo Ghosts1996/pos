@@ -29,7 +29,10 @@ import '../../widgets/stock_picker.dart';
 /// Бутылка по акцизной марке — заодно акт в ЕГАИС.
 class WriteOffScreen extends StatefulWidget {
   final String employeeName;
-  const WriteOffScreen({super.key, required this.employeeName});
+
+  /// Списываем посуду: причина сразу «Бой».
+  final bool ware;
+  const WriteOffScreen({super.key, required this.employeeName, this.ware = false});
 
   @override
   State<WriteOffScreen> createState() => _WriteOffScreenState();
@@ -41,7 +44,7 @@ class _WriteOffScreenState extends State<WriteOffScreen> with ScanNotes {
   final _doc = WriteOffDoc();
   StreamSubscription<List<InventoryItem>>? _sub;
   Map<String, InventoryItem>? _stock;
-  String _reason = kWriteOffReasons.first;
+  late String _reason = widget.ware ? kWriteOffReasons[1] : kWriteOffReasons.first;
   bool _toEgais = true, _posting = false, _done = false;
   Future<void> _queue = Future.value();
 

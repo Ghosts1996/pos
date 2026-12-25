@@ -91,10 +91,31 @@ class EgaisUtmService {
   /// отказать ([accept] false) или принять с расхождениями — [real]:
   /// номер позиции в накладной → сколько пришло на самом деле. Возвращает
   /// номер запроса в УТМ (по нему придёт квитанция Ticket).
-  Future<String> sendAct(EgaisWaybill wb, {required bool accept, Map<String, num> real = const {}, String note = '', DateTime? date}) async {
+  ///
+  /// [missing] — марки бутылок, которые НЕ пришли, по позициям: без них
+  /// ЕГАИС акт расхождений по маркированной продукции не проводит
+  /// («…количество принимаемой продукции и количество не принимаемых ШК»).
+  Future<String> sendAct(EgaisWaybill wb,
+      {required bool accept,
+      Map<String, num> real = const {},
+      Map<String, List<String>> missing = const {},
+      String note = '',
+      DateTime? date}) async {
     if (fsrarId.isEmpty) throw EgaisException('Укажите ФСРАР ИД организации в настройках ЕГАИС');
     if (wb.regId.isEmpty) throw EgaisException('Нет справки к накладной (номера в ЕГАИС) — дождитесь её в УТМ и обновите список');
-    final xml = buildActXml(fsrarId: fsrarId, wb: wb, accept: accept, real: real, note: note, date: date ?? DateTime.now());
+    if (accept) {
+      for (final p in wb.positions) {
+        final got = real[p.identity] ?? p.quantity;
+        if (got > p.quantity) {
+          throw EgaisException('${p.name}: принять больше, чем в накладной, нельзя — лишнее верните поставщику');
+        }
+        if (p.markedFully && (missing[p.identity]?.length ?? 0) != p.quantity - got) {
+          throw EgaisException('${p.name}: отметьте марки бутылок, которые не пришли');
+        }
+      }
+    }
+    final xml = buildActXml(
+        fsrarId: fsrarId, wb: wb, accept: accept, real: real, missing: missing, note: note, date: date ?? DateTime.now());
     final req = http.MultipartRequest('POST', Uri.parse('http://$utmHost:$utmPort/opt/in/WayBillAct_v4'))
       ..files.add(http.MultipartFile.fromBytes('xml_file', utf8.encode(xml), filename: 'act.xml'));
     final resp = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 30)));
@@ -104,6 +125,21 @@ class EgaisUtmService {
       throw EgaisException('УТМ не принял акт: ${err ?? 'код ${resp.statusCode}'}');
     }
     return RegExp(r'<url>([^<]+)</url>').firstMatch(body)?.group(1)?.trim() ?? '';
+  }
+
+  /// Квитанции ЕГАИС на наши документы: номер запроса → ответ. УТМ принял
+  /// файл — ещё не значит, что ЕГАИС его провёл.
+  Future<Map<String, EgaisTicket>> tickets(Set<String> requests, [List<EgaisIncomingDoc>? docs]) async {
+    final out = <String, EgaisTicket>{};
+    if (requests.isEmpty) return out;
+    for (final d in docs ?? await incomingDocuments()) {
+      if (!d.type.toLowerCase().startsWith('ticket') || !requests.contains(d.replyId)) continue;
+      final t = EgaisTicket.parse(await fetch(d.url));
+      final was = out[d.replyId];
+      // На документ приходят две квитанции: «загружен» и «проведён».
+      out[d.replyId] = was == null || t.rejected || (t.done && !was.rejected) ? t : was;
+    }
+    return out;
   }
 
   /// Отправить документ в УТМ (`/opt/in/<тип>`). Возвращает номер запроса.
@@ -137,11 +173,11 @@ class EgaisUtmService {
   /// Акт списания из торгового зала — вскрытая бутылка («Реализация»),
   /// с её акцизной маркой.
   Future<String> writeOffOpened(EgaisProduct product, List<String> marks,
-      {DateTime? date, String type = 'Реализация', String note = ''}) {
+      {DateTime? date, String type = 'Реализация', String note = '', num price = 0}) {
     if (product.alcCode.isEmpty) throw EgaisException('У бутылки нет алкокода — примите накладную заново');
     final d = date ?? DateTime.now();
     return _post('ActWriteOffShop_v2',
-        buildWriteOffShopXml(fsrarId: fsrarId, product: product, marks: marks, date: d, actNumber: _docNo('W', d), type: type, note: note));
+        buildWriteOffShopXml(fsrarId: fsrarId, product: product, marks: marks, date: d, actNumber: _docNo('W', d), type: type, note: note, price: price));
   }
 
   static String _docNo(String p, DateTime d) => '$p${d.millisecondsSinceEpoch % 1000000000}';
@@ -185,25 +221,28 @@ class EgaisUtmService {
     required String actNumber,
     String type = 'Реализация',
     String note = '',
+    num price = 0,
   }) {
     final qty = marks.isEmpty ? 1 : marks.length;
     final markXml = marks.isEmpty
         ? ''
-        : '<awr:MarkCodeInfo>${marks.map((m) => '<ce:amc>${_esc(m)}</ce:amc>').join()}</awr:MarkCodeInfo>';
+        : '<awr:MarkCodeInfo>${marks.map((m) => '<MarkCode>${_esc(m)}</MarkCode>').join()}</awr:MarkCodeInfo>';
+    // MarkCode — без пространства имён, как в схеме ЕГАИС; сумма обязательна, если причина — «Реализация».
+    final sum = type == 'Реализация' ? '<awr:SumSale>${(price * qty).toStringAsFixed(2)}</awr:SumSale>' : '';
     return '<?xml version="1.0" encoding="UTF-8"?>'
         '<ns:Documents Version="1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
         ' xmlns:ns="http://fsrar.ru/WEGAIS/WB_DOC_SINGLE_01"'
         ' xmlns:awr="http://fsrar.ru/WEGAIS/ActWriteOffShop_v2"'
         ' xmlns:pref="http://fsrar.ru/WEGAIS/ProductRef_v2"'
         ' xmlns:oref="http://fsrar.ru/WEGAIS/ClientRef_v2"'
-        ' xmlns:ce="http://fsrar.ru/WEGAIS/CommonV3">'
+        ' xmlns:ce="http://fsrar.ru/WEGAIS/CommonEnum">'
         '<ns:Owner><ns:FSRAR_ID>${_esc(fsrarId)}</ns:FSRAR_ID></ns:Owner>'
         '<ns:Document><ns:ActWriteOffShop_v2><awr:Identity>${_esc(actNumber)}</awr:Identity>'
         '<awr:Header><awr:ActNumber>${_esc(actNumber)}</awr:ActNumber><awr:ActDate>${_date(date)}</awr:ActDate>'
         '<awr:TypeWriteOff>${_esc(type)}</awr:TypeWriteOff>'
         '<awr:Note>${_esc(note.isEmpty ? 'Вскрытие тары' : note)}</awr:Note></awr:Header>'
         '<awr:Content><awr:Position><awr:Identity>1</awr:Identity>${product.toXml()}'
-        '<awr:Quantity>$qty</awr:Quantity>$markXml</awr:Position></awr:Content>'
+        '<awr:Quantity>$qty</awr:Quantity>$sum$markXml</awr:Position></awr:Content>'
         '</ns:ActWriteOffShop_v2></ns:Document></ns:Documents>';
   }
 
@@ -215,6 +254,7 @@ class EgaisUtmService {
     required EgaisWaybill wb,
     required bool accept,
     Map<String, num> real = const {},
+    Map<String, List<String>> missing = const {},
     String note = '',
     required DateTime date,
   }) {
@@ -227,7 +267,9 @@ class EgaisUtmService {
       final p = wb.positions.firstWhere((p) => p.identity == e.key);
       content.write('<wa:Position><wa:Identity>${_esc(p.identity)}</wa:Identity>'
           '<wa:InformF2RegId>${_esc(p.informF2RegId)}</wa:InformF2RegId>'
-          '<wa:RealQuantity>${e.value}</wa:RealQuantity></wa:Position>');
+          '<wa:RealQuantity>${_num(e.value)}</wa:RealQuantity>'
+          '${(missing[e.key] ?? const []).isEmpty ? '' : '<wa:MarkInfo>${missing[e.key]!.map((m) => '<ce:amc>${_esc(m)}</ce:amc>').join()}</wa:MarkInfo>'}'
+          '</wa:Position>');
     }
     return '<?xml version="1.0" encoding="UTF-8"?>'
         '<ns:Documents Version="1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
@@ -422,6 +464,9 @@ class EgaisPosition {
     this.price = 0,
   });
 
+  /// Марка есть на каждую бутылку.
+  bool get markedFully => marks.isNotEmpty && marks.length == quantity;
+
   EgaisPosition withF2(String f2) => EgaisPosition(
       identity: identity, name: name, quantity: quantity, informF2RegId: f2, product: product, marks: marks, price: price);
 }
@@ -537,6 +582,28 @@ class EgaisIncomingDoc {
     if (t.startsWith('actwriteoff')) return 'Акт списания';
     if (t.startsWith('transfertoshop') || t.startsWith('transferfromshop')) return 'Перемещение между регистрами';
     return type.isEmpty ? 'Документ' : type;
+  }
+}
+
+/// Квитанция ЕГАИС (Ticket) на отправленный документ.
+class EgaisTicket {
+  /// ЕГАИС отказал — документ не проведён.
+  final bool rejected;
+
+  /// Документ проведён, а не только загружен.
+  final bool done;
+  final String comment;
+  const EgaisTicket({required this.rejected, required this.done, this.comment = ''});
+
+  static EgaisTicket parse(String xml) {
+    final load = _tag(xml, 'Conclusion').toLowerCase();
+    // Блок и поле в нём называются одинаково: OperationResult.
+    final op = RegExp(r'<(?:[\w-]+:)?OperationResult>\s*(Accepted|Rejected)\s*<', caseSensitive: false).firstMatch(xml)?.group(1)?.toLowerCase() ?? '';
+    return EgaisTicket(
+      rejected: load == 'rejected' || op == 'rejected',
+      done: op == 'accepted',
+      comment: op == 'rejected' ? _tag(xml, 'OperationComment') : _tag(xml, 'Comments'),
+    );
   }
 }
 

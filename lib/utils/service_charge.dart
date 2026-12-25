@@ -95,7 +95,8 @@ class ServiceCharge {
   /// удешевлять — как в SessionModel.totalWithDiscount).
   static double baseOf(Iterable<OrderItem> items, double discountPercent) {
     // Недобор депозита стола (zalpos_table_deposit) — не заказ: процент с него не берём.
-    final rest = items.where((i) => !isLine(i) && i.menuItemId != kDeliveryFeeItemId && i.menuItemId != 'zalpos_table_deposit').toList();
+    // И с разбитой посуды — тоже (WareBreak).
+    final rest = items.where((i) => !isLine(i) && i.menuItemId != kDeliveryFeeItemId && i.menuItemId != 'zalpos_table_deposit' && !i.menuItemId.startsWith('zalpos_ware_')).toList();
     final sum = rest.fold<double>(0, (a, i) => a + i.total);
     final promo = PromoPolicy.promoBase(rest);
     final d = discountPercent.clamp(0, 100) / 100;

@@ -173,6 +173,10 @@ async function main() {
   const end = (await data("subscriptions/past_due")).currentPeriodEnd.toMillis();
   await Promise.all([pay(71), pay(71), pay(71)]);
   ok((await data("subscriptions/past_due")).currentPeriodEnd.toMillis() === end, "повтор уведомления срок не прибавляет");
+  // Сервер выключился между продлением и отметкой счёта: повтор только отмечает.
+  await store.doc("billingInvoices/71").update({ status: "pending" });
+  await pay(71);
+  ok((await data("subscriptions/past_due")).currentPeriodEnd.toMillis() === end, "счёт не отмечен, а срок уже продлён — второй раз не прибавляем");
   await put("past_due");
 
   // 7. Сеть: счёт на одну точку, а точек три; удалённое заведение в сеть не переводится.

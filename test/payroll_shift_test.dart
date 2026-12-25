@@ -196,4 +196,27 @@ void main() {
       expect(payrollSummary(Employee(id: 'x', name: 'Б', pinCode: '1', role: 'employee')), '');
     });
   });
+
+  group('Лазейки', () {
+    final day = DateTime(2026, 12, 10, 12);
+    StaffShiftModel sh(int from, int to, {bool auto = false, String id = 's'}) => StaffShiftModel(
+        id: id, employeeId: 'e1', employeeName: 'Анна', status: 'closed', autoClosed: auto,
+        startedAt: day.add(Duration(minutes: from)), endedAt: day.add(Duration(minutes: to)));
+    final hourly = Employee(id: 'e1', name: 'А', pinCode: '1', role: 'employee', hourlyRateEnabled: true, hourlyRate: 100);
+
+    test('смены накрыли друг друга — время оплачено один раз', () {
+      // Открытая 12:00–20:00 и ручная 18:00–22:00; третья целиком внутри.
+      final r = PayrollCalculator.calculate(employee: hourly, closedShifts: [sh(0, 480), sh(360, 600), sh(60, 120)]);
+      expect([r.totalHours, r.hourlyPay, r.overlapHours], [10, 1000, 3]);
+      final s = PayrollCalculator.calculate(employee: _emp(), closedShifts: [sh(0, 480), sh(360, 600)]);
+      expect([s.shiftsPaid, s.shiftPay], [1, 3000]);
+    });
+
+    test('короткая смена, два оклада за сутки и забытый уход — на проверку', () {
+      final r = PayrollCalculator.calculate(employee: _emp(), closedShifts: [sh(0, 5), sh(300, 600, auto: true)]);
+      expect([r.shiftsPaid, r.shortShifts, r.doubleDays, r.autoShifts, r.needsReview], [2, 1, 1, 1, true]);
+      final ok = PayrollCalculator.calculate(employee: _emp(), closedShifts: [sh(0, 600), sh(1440, 2040)]);
+      expect([ok.shiftsPaid, ok.needsReview], [2, false]);
+    });
+  });
 }

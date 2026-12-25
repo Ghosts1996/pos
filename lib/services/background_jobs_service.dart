@@ -64,6 +64,8 @@ class BackgroundJobsService {
       await _markNoShows();
       // Чеки, по которым склад списать не успели (выключили кассу, не было связи).
       if (kSaasMode) await FirestoreService().finishPendingStock();
+      // Ревизия закрыта, а остатки поменять до конца не успели.
+      if (kSaasMode) await FirestoreService().resumeInventoryCounts();
     } catch (_) {
       // Фоновые задания не должны ломать работу кассы.
     } finally {

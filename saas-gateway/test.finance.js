@@ -33,6 +33,8 @@ const t = store.collection("tenants").doc(TID);
   const S = t.collection("sessions");
   await S.doc("s1").set({ status: "closed", closedAt: ts(msk(12, 5)), orderItems: [{ name: "Стейк", price: 5000, qty: 2 }], paymentCash: 10000 });
   await S.doc("s2").set({ status: "closed", closedAt: ts(msk(12, 6)), orderItems: [{ name: "Ужин", price: 20000, qty: 1 }], paymentCard: 20000 });
+  // Октябрь: заказ агрегатора, он переведёт меньше на свою комиссию.
+  await S.doc("s9").set({ status: "closed", closedAt: ts(msk(10, 10)), orderItems: [{ name: "Пицца", price: 1000, qty: 1 }], paymentAggregator: 1000, aggregatorCommission: 25 });
   await S.doc("s3").set({ status: "closed", closedAt: ts(msk(12, 6)), training: true, orderItems: [{ name: "Учебный", price: 999, qty: 1 }], paymentCash: 999 });
   await S.doc("s4").set({ status: "closed", closedAt: ts(msk(11, 28)), orderItems: [{ name: "Ноябрь", price: 7000, qty: 1 }], paymentCash: 7000 });
   await S.doc("s5").set({ status: "closed", closedAt: ts(msk(11, 29)), refunded: true, refundedAt: ts(msk(12, 2)), orderItems: [{ name: "Вернули", price: 2000, qty: 1 }], paymentCash: 2000 });
@@ -49,6 +51,8 @@ const t = store.collection("tenants").doc(TID);
   await A.doc("a3").set({ type: "payout", amount: 9999, at: ts(msk(12, 3)), cancelled: true });
   // Касса: выплата поставщику 1 000 из кассы, внесение 500.
   await t.collection("cashOps").doc("c1").set({ type: "payout", amount: 1000, createdAt: ts(msk(12, 8)) });
+  // Аванс выдали из ящика — он уже в зарплате, второй раз в расход не идёт.
+  await t.collection("cashOps").doc("c3").set({ type: "payout", amount: 5000, comment: "Аванс (зарплата)", createdAt: ts(msk(12, 3)) });
   await t.collection("cashOps").doc("c2").set({ type: "deposit", amount: 500, createdAt: ts(msk(12, 8)) });
 
   // Права: менеджеру деньги не показываем.
@@ -82,6 +86,10 @@ const t = store.collection("tenants").doc(TID);
   // Календарь: аренда 25 декабря попадает в 30 дней от 20 декабря.
   assert.ok(r.body.calendar.some((x) => x.on === "2026-12-25" && x.amount === 50000), JSON.stringify(r.body.calendar));
   assert.equal(r.body.regular.length, 1);
+
+  r = await call("owner", { month: "2026-10" });
+  assert.deepEqual([r.body.pnl.revenue, r.body.pnl.aggregatorFee, r.body.pnl.profit], [1000, 250, 750], "комиссия агрегатора уменьшает прибыль");
+  assert.deepEqual([r.body.cash.in.aggregator, r.body.cash.out.aggregatorFee, r.body.cash.net], [1000, 250, 750]);
 
   // Прекратить аренду с января: в январе её нет, в декабре осталась.
   const rentId = r.body.regular[0].id;

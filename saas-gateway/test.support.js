@@ -1703,12 +1703,12 @@ test("шаблоны: частый вопрос — ответ без ИИ; по
 test("шаблоны: из подтверждённого решения бот сам заводит кандидата, сверив альтернативы; кнопка включает", async () => {
   const h = harness();
   await setup(h);
-  await h.bot.handleUpdate(pm("Как подключить весы к кассе для развесного товара?"));
+  await h.bot.handleUpdate(pm("Как подключить кофемашину к кассе для развесного товара?"));
   await h.bot.idle();
   const [t] = tickets(h.store);
-  await h.bot.handleUpdate(inTopic("Весы пока не подключаются: вес вводят вручную в карточке позиции.", t.topicId));
-  h.aiReplies.push('{"save":true,"merge":false,"q":"Можно ли подключить весы","a":"Весы к кассе не подключаются, вес вводят вручную.","tags":["весы"],"why":"частый вопрос"}');
-  h.aiReplies.push('{"action":"new","q":["Можно подключить весы?","Весы к кассе","Работают ли электронные весы","Как взвешивать товар"],"a":"Весы к кассе пока не подключаются: вес вводят вручную в карточке позиции.","audience":"any","direct":true,"why":"частый вопрос, ответ общий"}');
+  await h.bot.handleUpdate(inTopic("Кофемашину пока не подключаются: вес вводят вручную в карточке позиции.", t.topicId));
+  h.aiReplies.push('{"save":true,"merge":false,"q":"Можно ли подключить кофемашину","a":"Кофемашину к кассе не подключаются, вес вводят вручную.","tags":["кофемашину"],"why":"частый вопрос"}');
+  h.aiReplies.push('{"action":"new","q":["Можно подключить кофемашину?","Кофемашину к кассе","Работают ли электронные кофемашину","Как взвешивать товар"],"a":"Кофемашину к кассе пока не подключаются: вес вводят вручную в карточке позиции.","audience":"any","direct":true,"why":"частый вопрос, ответ общий"}');
   await h.bot.handleUpdate(pm("Спасибо, помогло!"));
   await h.bot.idle();
   const tplPrompt = JSON.stringify(h.aiCalls[h.aiCalls.length - 1].messages);
@@ -1721,7 +1721,7 @@ test("шаблоны: из подтверждённого решения бот 
 
   // Решение специалиста уже проверено — похожий вопрос получает его из базы, без ИИ.
   const n = h.aiCalls.length;
-  await h.bot.handleUpdate(pm("Можно подключить весы?", 47));
+  await h.bot.handleUpdate(pm("Можно подключить кофемашину?", 47));
   await h.bot.idle();
   assert.strictEqual(h.aiCalls.length, n, "проверенное решение потратило токены");
   assert.ok(sends(h.calls, 47).some((c) => /вес вводят вручную/.test(c.body.text)));
@@ -1729,7 +1729,7 @@ test("шаблоны: из подтверждённого решения бот 
   // Сотрудник включил — дальше отвечает без ИИ.
   await h.bot.handleUpdate({ callback_query: { id: "cq1", from: { id: 7 }, data: `sb:tplon:${id}`, message: { message_id: 5, chat: { id: GROUP } } } });
   assert.strictEqual(h.store.get(`supportTemplates/${id}`).status, "active");
-  await h.bot.handleUpdate(pm("Можно подключить весы?", 48));
+  await h.bot.handleUpdate(pm("Можно подключить кофемашину?", 48));
   await h.bot.idle();
   assert.strictEqual(h.aiCalls.length, n, "включённый шаблон потратил токены");
 });
@@ -2297,6 +2297,10 @@ test("частые вопросы подписчиков — готовым от
     if (q === "где советы что сделать сегодня" && /^g_/.test(String(got))) continue;
     assert.strictEqual(got, id, `«${q}» → ${got}`);
   }
+  // Живые вопросы владельцев и кассиров (просмотрены вручную) — сразу и верно.
+  const live = Object.entries(require("./test-fixtures/support-questions.json"));
+  assert.ok(live.length > 280, `живых вопросов: ${live.length}`);
+  assert.deepStrictEqual(live.map(([q, id]) => [q, id, pick(q)]).filter(([, id, got]) => got !== id), [], "вопрос → нужный ответ → что ответил");
   // Жалобы и сбои — не готовым текстом: разбирается ИИ и зовёт человека.
   for (const q of ["касса вылетает при оплате картой что делать", "ошибка 231 при печати чека атол", "у меня пропали все чеки за вчера срочно",
     "бот в максе прислал чужие данные", "весы показывают неправильный вес и списали лишнее"]) assert.strictEqual(pick(q), null, `«${q}» не должен уйти шаблоном`);

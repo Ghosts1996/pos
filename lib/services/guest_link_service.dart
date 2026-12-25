@@ -10,6 +10,7 @@ import '../models/client_models.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
 import '../models/table_model.dart';
+import '../utils/guest_items.dart';
 import '../utils/happy_price.dart';
 import '../utils/hourly.dart';
 import '../utils/phone_utils.dart';
@@ -908,7 +909,10 @@ class GuestLinkService {
 
   /// [employeeId] — кто принял заказ: позиции записываются на него (по
   /// нему кальянщику и бармену идёт процент, см. PayrollSales).
-  Future<void> acceptGuestOrder(GuestOrder order, String employeeName, {String employeeId = ''}) async {
+  /// Возвращает названия позиций, которые сейчас в стоп-листе: у стола они в
+  /// счёт не встают, в заказе с собой и доставке — встают (гость их уже
+  /// оформил), но кассир должен об этом знать.
+  Future<List<String>> acceptGuestOrder(GuestOrder order, String employeeName, {String employeeId = ''}) async {
     final sessionRef = AppScope.col('sessions').doc(order.sessionId);
     final orderRef = _orders.doc(order.id);
     // Цены, названия и признак табака — из меню, а не из заказа: его пишет
@@ -918,7 +922,14 @@ class GuestLinkService {
     final now = HappyPrices.clock();
     final asked = (now.difference(order.createdAt)).abs() <= const Duration(minutes: 30) ? order.createdAt : now;
     final hall = order.orderType.isEmpty && order.tableId != TableModel.takeawayId;
-    final priced = await FirestoreService().menuPricedItems(order.items, happyAt: hall ? asked : null);
+    // Цены из оформленного на сервере заказа (наценка доставки, агрегатора).
+    final before = kSaasMode && !hall ? (await sessionRef.get()).data() : null;
+    final Object? made = before == null ? null : before['pricedLines'];
+    final fs = FirestoreService();
+    final fromMenu =
+        await fs.menuPricedItems(order.items, happyAt: hall ? asked : null, skipUnavailable: kSaasMode && made == null);
+    final priced = made == null ? fromMenu : withOrderPrices(fromMenu, made);
+    final stopped = kSaasMode ? await fs.stoppedNames(order.items) : const <String>[];
 
     // Ошибки бросаем после транзакции: в вебе исключение изнутри неё
     // теряет свой текст.
@@ -1003,6 +1014,7 @@ class GuestLinkService {
       if (kSaasMode && HourlyLines.isService(i)) continue;
       SignalHub.instance.itemAdded(order.sessionId, station: i.effectiveKind, lineId: i.lineId, name: i.displayName, qty: i.qty);
     }
+    return stopped;
   }
 
   Future<void> markOrderReady(GuestOrder order, String employeeName) async {

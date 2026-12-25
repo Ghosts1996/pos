@@ -57,3 +57,15 @@ Map<String, double> zoneDecrements(Map<String, double> byKind) => {
       for (final e in byKind.entries)
         if (e.value > 0) 'zones.${e.key}': -e.value,
     };
+
+/// Насчитали меньше, чем числится по цехам, — убавить цеха в той же доле:
+/// иначе основной склад ушёл бы в минус. Пусто — цеха помещаются.
+Map<String, double> zoneShrink(Map<String, double> zones, double total) {
+  final sum = zones.values.fold<double>(0, (a, v) => a + (v > 0 ? v : 0));
+  final keep = total > 0 ? total : 0.0;
+  if (sum <= keep + 1e-6) return const {};
+  return {
+    for (final e in zones.entries)
+      if (e.value > 0) e.key: double.parse((e.value * (1 - keep / sum)).toStringAsFixed(6)),
+  };
+}

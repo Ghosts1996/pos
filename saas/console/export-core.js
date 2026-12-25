@@ -79,10 +79,10 @@ function stockSheet({ stock }, at) {
   return {
     name: 'Склад',
     rows: [
-      ['Продукт', 'Категория', 'Единица', `Остаток на ${stampOf(at)}`, 'Цена закупки за кг, л, шт', 'Мин. остаток', 'Штрихкод', 'Маркировка', 'Готовим под заказ'],
+      ['Продукт', 'Категория', 'Единица', `Остаток на ${stampOf(at)}`, 'Цена закупки за кг, л, шт', 'Мин. остаток', 'Штрихкод', 'Маркировка', 'Готовим под заказ', 'Посуда'],
       ...[...stock].sort((a, b) => text(a.category).localeCompare(text(b.category), 'ru') || byName(a, b)).map((i) => [
         text(i.name), text(i.category), UNIT[i.unit] || 'шт', round(i.quantity), num(i.costPrice) > 0 ? round(i.costPrice, 100) : '',
-        num(i.minQuantity) > 0 ? round(i.minQuantity) : '', codesText(i), yes(i.isMarked === true), yes(i.madeToOrder === true),
+        num(i.minQuantity) > 0 ? round(i.minQuantity) : '', codesText(i), yes(i.isMarked === true), yes(i.madeToOrder === true), yes(i.ware === true),
       ]),
     ],
   };

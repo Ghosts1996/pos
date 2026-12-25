@@ -203,7 +203,7 @@ class OfflineLease {
   /// Для тестов.
   static void debugSet({String tenant = 't', DateTime? lastContact, DateTime? paidUntil, DateTime? maxSeen, List<String>? keys}) {
     _tenant = tenant;
-    _keys = keys ?? kLeaseKeys;
+    _keys = keys ?? const [];
     _signed = null;
     _lastContact = lastContact?.toUtc();
     _paidUntil = paidUntil?.toUtc();

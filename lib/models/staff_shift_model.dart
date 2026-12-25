@@ -35,6 +35,10 @@ class StaffShiftModel {
   /// (syncedAt/endSyncedAt — когда), больше чем на 5 минут.
   final bool offlineTap;
 
+  /// Уход не отметили: касса закрыла смену сама, когда сотрудник начал
+  /// следующую.
+  final bool autoClosed;
+
   final bool cancelled;
   final String _cancelledByName;
   String get cancelledByName => Pd.whoName(_cancelledByName);
@@ -53,6 +57,7 @@ class StaffShiftModel {
     this.editedAt,
     this.cancelled = false,
     this.offlineTap = false,
+    this.autoClosed = false,
     String cancelledByName = '',
   }) : _cancelledByName = cancelledByName, _employeeName = employeeName, _editedByName = editedByName;
 
@@ -108,6 +113,7 @@ class StaffShiftModel {
       editedByName: (data['editedBy'] ?? '').toString(),
       editedAt: (data['editedAt'] as Timestamp?)?.toDate(),
       cancelled: data['cancelled'] == true,
+      autoClosed: data['autoClosed'] == true,
       offlineTap: _late(data['startedAt'], data['syncedAt']) || _late(data['endedAt'], data['endSyncedAt']),
       cancelledByName: (data['cancelledBy'] ?? '').toString(),
     );

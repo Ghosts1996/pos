@@ -47,7 +47,7 @@ class StaffPerms {
     bookings: 'Брони и лист ожидания',
     reports: 'Смотреть X-отчёт и выручку',
     history: 'Открывать историю чеков',
-    stock: 'Склад и инвентаризация',
+    stock: 'Склад и ревизия',
   };
 
   static final Map<String, Map<String, bool>> _perms = {};

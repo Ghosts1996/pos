@@ -165,7 +165,7 @@ const RESERVED_SLUGS = new Set([
 const TENANT_SUBCOLLECTIONS = [
   "aiActions", "aiJobs", "aiLogs", "aiUsage", "auditLog", "bonusOperations",
   "branding", "cashOps", "clients", "devices", "discountCards", "employees",
-  "giftCardClaims", "giftCards", "guestOrders", "hallLabels", "incomingCalls", "kegs", "aggregatorOrders", "hallWalls", "happyHours", "inventory",
+  "formerEmployees", "giftCardClaims", "giftCards", "guestOrders", "hallLabels", "incomingCalls", "kegs", "aggregatorOrders", "hallWalls", "happyHours", "inventory",
   "inventoryCounts", "inventoryItems", "inventoryMovements", "jobRuns",
   "marking_codes_sold", "menuCategories", "menuItems", "meta", "payrollAdjustments", "phoneIndex",
   "printJobs", "pushQueue", "referralCodes", "reservations", "reservationSlots",
@@ -10044,10 +10044,14 @@ async function readInvoice(body, tenantId, { complete, vendorOf }) {
 }
 
 async function handleGuestMenuTranslate(req, res) {
-  await verifyAuth(req); // любой вошедший гость (в т.ч. анонимный)
+  const decoded = await verifyAuth(req);
   const { tenantId, lang, probe } = await parseJsonBody(req);
   if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
   if (!MENU_LANGS[lang]) throw new HttpError(400, "Язык: en, zh, tr, de, ar, os, es, kk или uz");
+  // Перевод делает ИИ заведения — только для его гостей и сотрудников.
+  const tenant = (await db().collection("tenants").doc(tenantId).get()).data() || null;
+  const member = await tenantCache.member(tenantId, decoded.uid);
+  if (!(member && member.status === "active") && !(await isTenantGuest(tenantId, decoded.uid, tenant))) return sendJson(res, 200, { available: false, reason: "not-guest" });
   if (probe === true) {
     const cached = (await db().collection("menuTranslations").doc(`${tenantId}_${lang}`).get()).exists;
     return sendJson(res, 200, { available: cached || !!(await venueAiVendor(tenantId)) });

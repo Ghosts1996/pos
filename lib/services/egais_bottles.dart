@@ -26,7 +26,7 @@ class EgaisBottles {
   static DocumentReference<Map<String, dynamic>> get _actsRef => AppScope.col('settings').doc('egaisActs');
 
   /// Марка без пробелов и переводов строки (сканер добавляет Enter/Tab).
-  static String normalizeMark(String raw) => raw.replaceAll(RegExp(r'[\s\u001d]'), '').trim();
+  static String normalizeMark(String raw) => raw.replaceAll(RegExp(r'[\s\u001d]'), '').toUpperCase();
 
   /// Акцизная/федеральная марка: старая (PDF-417) — 68 знаков, новая
   /// (DataMatrix) — 150. Иначе это штрихкод бутылки, а не марка.
@@ -45,14 +45,16 @@ class EgaisBottles {
 
   /// Документы бутылок по принятой накладной: по марке — бутылка. Позиции
   /// без марок (пиво, сидр) сюда не попадают — их вскрытие не списывается.
-  static List<Map<String, dynamic>> docsFromWaybill(EgaisWaybill wb, {String kind = 'accepted', Map<String, num> real = const {}}) {
+  /// [missing] — марки, которые не пришли (акт расхождений): их у нас нет.
+  static List<Map<String, dynamic>> docsFromWaybill(EgaisWaybill wb, {Map<String, List<String>> missing = const {}}) {
+    final skip = {for (final l in missing.values) for (final m in l) normalizeMark(m)};
     final out = <Map<String, dynamic>>[];
     for (final p in wb.positions) {
       final product = p.product;
       if (product == null || p.marks.isEmpty) continue;
       for (final m in p.marks) {
         final mark = normalizeMark(m);
-        if (mark.isEmpty) continue;
+        if (mark.isEmpty || skip.contains(mark)) continue;
         out.add({
           'id': idOf(mark),
           'amc': mark,
@@ -66,6 +68,7 @@ class EgaisBottles {
           'waybillDate': wb.date,
           'shipper': wb.shipper,
           'position': p.identity,
+          'price': p.price,
           'f2RegId': p.informF2RegId,
         });
       }
@@ -75,8 +78,8 @@ class EgaisBottles {
 
   /// Записать бутылки принятой накладной. Статус (вскрыта/списана) не
   /// трогаем — повторная запись той же накладной ничего не ломает.
-  static Future<int> registerWaybill(EgaisWaybill wb) async {
-    final docs = docsFromWaybill(wb);
+  static Future<int> registerWaybill(EgaisWaybill wb, {Map<String, List<String>> missing = const {}}) async {
+    final docs = docsFromWaybill(wb, missing: missing);
     for (var i = 0; i < docs.length; i += 300) {
       final batch = AppDb.instance.batch();
       for (final d in docs.skip(i).take(300)) {
@@ -98,7 +101,12 @@ class EgaisBottles {
     }
     final status = bottle['status'];
     if (status == 'writtenOff') return 'Эту бутылку уже списали${_when(bottle['writtenOffAt'])} — второй раз нельзя.';
-    if (status == 'opening') return 'Эту бутылку сейчас списывают на другой кассе — подождите минуту и обновите.';
+    // Касса выключилась посреди списания — через пять минут бутылка снова
+    // свободна; если акт всё же ушёл, второй ЕГАИС отклонит сам.
+    final since = bottle['openedAt'];
+    final fresh = since is num &&
+        (ServerClock.now() ?? DateTime.now()).millisecondsSinceEpoch - since < const Duration(minutes: 5).inMilliseconds;
+    if (status == 'opening' && fresh) return 'Эту бутылку сейчас списывают на другой кассе — подождите минуту и обновите.';
     final act = acts[bottle['regId']];
     final kind = act is Map ? act['kind'] : null;
     if (kind == 'rejected') return 'От накладной № ${bottle['waybillNo']} отказались — бутылка не ваша.';
@@ -167,11 +175,12 @@ class EgaisBottles {
     });
     try {
       final product = EgaisProduct.fromMap(Map<String, dynamic>.from(bottle['product'] as Map? ?? const {}));
-      final req = await utm.writeOffOpened(product, [mark], date: now, type: type, note: note);
+      final req = await utm.writeOffOpened(product, [mark], date: now, type: type, note: note, price: (bottle['price'] as num?) ?? 0);
       await ref.update({
         'status': 'writtenOff',
         'writtenOffAt': now.millisecondsSinceEpoch,
         'writeOffReq': req,
+        'rejected': FieldValue.delete(),
         if (type != 'Реализация') 'writeOffType': type,
       });
       return '${bottle['name']} — акт списания отправлен в УТМ. Квитанция ЕГАИС придёт во входящие.';
@@ -195,10 +204,12 @@ class EgaisBottles {
       if (act is! Map || (act['kind'] != 'accepted' && act['kind'] != 'differences')) {
         throw EgaisException('Сначала примите накладную');
       }
-      if (act['shopAt'] != null || act['shopBusy'] == true) {
+      final busy = act['shopBusy'];
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (act['shopAt'] != null || (busy is num && now - busy < const Duration(minutes: 10).inMilliseconds)) {
         throw EgaisException('Накладная уже переведена в торговый зал');
       }
-      tx.set(_actsRef, {'acts': {wb.regId: {'shopBusy': true}}}, SetOptions(merge: true));
+      tx.set(_actsRef, {'acts': {wb.regId: {'shopBusy': now, 'shopFailed': FieldValue.delete()}}}, SetOptions(merge: true));
     });
     try {
       final req = await utm.transferToShop(lines);
@@ -212,6 +223,63 @@ class EgaisBottles {
       await _actsRef.set({'acts': {wb.regId: {'shopBusy': FieldValue.delete()}}}, SetOptions(merge: true))
           .catchError((Object _) {});
       rethrow;
+    }
+  }
+
+  /// Читает квитанции ЕГАИС на отправленные акты и списания. Отказал —
+  /// накладную или бутылку можно отправить снова, причина видна.
+  static Future<void> applyTickets(EgaisUtmService utm, [List<EgaisIncomingDoc>? docs]) async {
+    final acts = await _acts();
+    final since = DateTime.now().subtract(const Duration(days: 14)).millisecondsSinceEpoch;
+    final bottles = [
+      for (final d in (await _col.where('writtenOffAt', isGreaterThanOrEqualTo: since).get()).docs)
+        if (d.data()['status'] == 'writtenOff' && d.data()['proved'] != true && '${d.data()['writeOffReq'] ?? ''}'.isNotEmpty) d,
+    ];
+    final wanted = <String>{
+      for (final a in acts.values.whereType<Map>()) ...[
+        if (a['proved'] != true && '${a['reply'] ?? ''}'.isNotEmpty) '${a['reply']}',
+        if (a['shopProved'] != true && a['shopAt'] != null && '${a['shopReq'] ?? ''}'.isNotEmpty) '${a['shopReq']}',
+      ],
+      for (final d in bottles) '${d.data()['writeOffReq']}',
+    };
+    final got = await utm.tickets(wanted, docs);
+    if (got.isEmpty) return;
+    String why(EgaisTicket t) => t.comment.isEmpty ? 'без пояснения' : t.comment;
+    final patch = <String, dynamic>{};
+    for (final e in acts.entries) {
+      final a = e.value;
+      if (a is! Map) continue;
+      final act = got['${a['reply'] ?? ''}'], shop = got['${a['shopReq'] ?? ''}'];
+      final p = <String, dynamic>{
+        if (act != null && act.rejected) ...{
+          'failed': why(act),
+          'kind': FieldValue.delete(),
+          'reply': FieldValue.delete(),
+          'real': FieldValue.delete(),
+          'missing': FieldValue.delete(),
+        } else if (act != null && act.done)
+          'proved': true,
+        if (shop != null && shop.rejected) ...{
+          'shopFailed': why(shop),
+          'shopAt': FieldValue.delete(),
+          'shopReq': FieldValue.delete(),
+        } else if (shop != null && shop.done)
+          'shopProved': true,
+      };
+      if (p.isNotEmpty) patch[e.key] = p;
+    }
+    if (patch.isNotEmpty) await _actsRef.set({'acts': patch}, SetOptions(merge: true));
+    for (final d in bottles) {
+      final t = got['${d.data()['writeOffReq']}'];
+      if (t == null || !(t.rejected || t.done)) continue;
+      await d.reference.update(t.rejected
+          ? {
+              'rejected': why(t),
+              'status': FieldValue.delete(),
+              'writtenOffAt': FieldValue.delete(),
+              'writeOffReq': FieldValue.delete(),
+            }
+          : {'proved': true});
     }
   }
 

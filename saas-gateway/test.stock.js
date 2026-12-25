@@ -171,7 +171,7 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { con
     assert.equal((await item("milk")).quantity, 17);
     const m = (await moves("milk")).find((x) => x.type === "count");
     assert.equal(m.delta, -2);
-    assert.equal(m.reason, "Инвентаризация");
+    assert.equal(m.reason, "Ревизия");
     assert.equal((await call("owner", { action: "count", lines: [] })).code, 400);
     assert.equal((await call("owner", { action: "count", lines: [{ itemId: "milk", qty: -1 }] })).code, 400);
     assert.equal((await call("owner", { action: "count", lines: [{ itemId: "milk", qty: 1 }, { itemId: "milk", qty: 2 }] })).code, 400);

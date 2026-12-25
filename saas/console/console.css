@@ -2125,6 +2125,8 @@ html.zd-open { overflow: hidden; }
 .agg-item { border-top: 1px solid var(--border); padding: 12px 0; }
 .agg-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .agg-on { font-size: 13px; color: var(--success, #22a06b); font-weight: 600; }
+.agg-mark { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 6px; }
+.agg-mark input { width: 76px; }
 .agg-kv { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
 .agg-kv code { word-break: break-all; font-size: 13px; user-select: all; }
 .agg-secret code { background: color-mix(in srgb, var(--warning, #c98a1b) 14%, transparent); padding: 4px 6px; border-radius: 6px; }
@@ -3685,6 +3687,9 @@ body.su-open { overflow: hidden; }
 .stk-chips button i { font-style: normal; font-weight: 650; color: var(--text); margin-left: 3px; font-variant-numeric: tabular-nums; }
 .stk-chips button.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .stk-chips button.on i { color: inherit; }
+.stk-sec { margin: 0 0 12px; }
+.stk-ware { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.stk-ware input { width: 20px; height: 20px; margin: 0; flex: none; }
 .stk-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px 170px 110px; gap: 4px 14px; align-items: center; min-height: 52px; padding: 6px 8px; border-top: 1px solid var(--border); font-size: 14.5px; }
 .stk-row[data-open] { cursor: pointer; border-radius: 10px; transition: background-color .15s var(--ease, ease); }
 .stk-row[data-open]:hover { background: var(--copper-soft, var(--accent-soft)); }
@@ -3917,3 +3922,12 @@ body.su-open { overflow: hidden; }
   .rcp-create button { flex: 1; }
   .rcp-save { margin: 16px -16px calc(-18px - env(safe-area-inset-bottom)); bottom: calc(-18px - env(safe-area-inset-bottom)); padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); }
 }
+
+/* Длинное без пробелов (пример запроса, ключ, название) переносится, а не раздвигает страницу. */
+code, .small, summary { overflow-wrap: anywhere; }
+select, input { max-width: 100%; min-width: 0; }
+
+.pricing-compare { text-align: center; margin: 18px 0 0; font-size: 15px; color: var(--muted); }
+.pricing-compare a { color: var(--primary); }
+/* Переход к блоку главной: заголовок не прячется под шапку. */
+.landing .landing-section { scroll-margin-top: 72px; }

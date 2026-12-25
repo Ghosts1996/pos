@@ -147,7 +147,7 @@ function req(method, p, { token, body, raw, headers = {} } = {}) {
     assert.match(s2.data().deliveryComment, /Маргарита: Двойной сыр/);
     assert.match(s2.data().deliveryComment, /Ролл дня ×2/);
     r = await req("POST", `${base}/order`, { token: tok, body: { eatsId: "x-11", items: [{ id: "marg", name: "Маргарита", quantity: 1, modifications: [{ id: "marg~0~0", name: "Пикантный" }] }] } });
-    assert.match((await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data().deliveryComment, /Проверьте добавки — Маргарита: в заказе «Пикантный», в чеке «Острый»/);
+    assert.match((await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data().deliveryComment, /Проверьте: Маргарита: в заказе «Пикантный», в чеке «Острый»/);
     await doc("tenants/a1/menuItems/marg").update({ modifierGroups: margWas.modifierGroups });
 
     // Яндекс изменил состав — кассир видит новый, один раз.
@@ -162,6 +162,51 @@ function req(method, p, { token, body, raw, headers = {} } = {}) {
     // Битое тело — понятный отказ, а не «внутренняя ошибка».
     for (const raw of ["{", "null", "[1]", "5"]) assert.equal((await req("POST", `${base}/order`, { token: tok, raw })).status, 400, raw);
 
+    // Заказ уже оплачен: из-за стоп-листа, снятой позиции, обязательной
+    // добавки или большого количества его не отклоняем — кассир видит, что не так.
+    await doc("tenants/a1/menuItems/marg").update({ available: false, modifierGroups: [{ name: "Борт", min: 1, max: 1, options: [{ name: "Сырный", price: 90 }] }] });
+    r = await req("POST", `${base}/order`, { token: tok, body: { eatsId: "x-20", paymentInfo: { itemsCost: 24000 }, items: [
+      { id: "marg", name: "Маргарита", quantity: 40 }, { id: "gone1", name: "Пирог", quantity: 1 }] } });
+    assert.equal(r.status, 200, r.raw);
+    const s20 = (await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data();
+    assert.equal(s20.appTotal, 590 * 40);
+    assert.match(s20.deliveryComment, /Нет в этом чеке.*Пирог ×1/);
+    assert.match(s20.deliveryComment, /«Маргарита» сейчас в стоп-листе; «Маргарита»: проверьте добавки/);
+    assert.equal(s20.deliveryOpen, true, "оплаченный, но не отданный заказ не пропадёт из списка");
+    await doc("tenants/a1/menuItems/marg").update({ available: true, modifierGroups: margWas.modifierGroups });
+
+    // Отменили до подтверждения на кассе — заказ уходит целиком, на кухню его уже не отправить.
+    await req("DELETE", `${base}/order/${r.json.orderId}`, { token: tok, body: { comment: "Клиент передумал" } });
+    const gone = (await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data();
+    assert.deepEqual([gone.status, gone.deliveryStatus, gone.deliveryOpen], ["cancelled", "cancelled", false]);
+    assert.ok(!(await doc("tenants/a1/tables/takeaway").get()).data().activeSessionIds.includes(r.json.orderId), "служебный стол свободен от него");
+    const left = (await store.collection("tenants/a1/guestOrders").where("sessionId", "==", r.json.orderId).get()).docs.map((d) => d.data().status);
+    assert.deepEqual(left, ["rejected"]);
+    assert.equal((await req("GET", `${base}/order/${r.json.orderId}/status`, { token: tok })).json.status, "CANCELLED");
+
+    // Наценка: одна и та же цена в меню агрегатора и в чеке; скрытый раздел не отдаём.
+    assert.equal((await req("POST", "/aggregatorLink", { token: me.idToken, body: { tenantId: "a1", kind: "yandex", action: "settings", markupPct: -5 } })).status, 400);
+    r = await req("POST", "/aggregatorLink", { token: me.idToken, body: { tenantId: "a1", kind: "yandex", action: "settings", markupPct: 15 } });
+    assert.equal(r.json.markupPct, 15);
+    await set("tenants/a1/menuCategories/c9", { name: "Черновики", hidden: true });
+    await set("tenants/a1/menuItems/draft", { name: "Проба", price: 100, categoryId: "c9" });
+    await set("tenants/a1/settings/integrations", { kassaVat: "vat5" });
+    r = await req("GET", `${base}/menu/${clientId}/composition`, { token: tok });
+    const up = r.json.items.find((i) => i.id === "marg");
+    assert.deepEqual([up.price, up.modifierGroups[0].modifiers[0].price, up.vat], [679, 104, 5]);
+    assert.ok(!r.json.items.some((i) => i.id === "draft"));
+    r = await req("POST", `${base}/order`, { token: tok, body: { eatsId: "x-21", paymentInfo: { itemsCost: 1566 }, items: [
+      { id: "marg", name: "Маргарита", quantity: 2, modifications: [{ id: "marg~0~0", name: "Сырный" }] }] } });
+    const s21 = (await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data();
+    assert.equal(s21.appTotal, 1566);
+    assert.equal(s21.deliveryComment, undefined, "всё сошлось — замечаний нет");
+    assert.deepEqual(s21.pricedLines, [{ id: "marg", name: "Маргарита", qty: 2, price: 783, mods: ["Сырный"] }]);
+    r = await req("GET", `${base}/order/${r.json.orderId}`, { token: tok });
+    assert.deepEqual(r.json.items, [{ id: "marg", name: "Маргарита", quantity: 2, price: 783 }]);
+    r = await req("POST", `${base}/order`, { token: tok, body: { eatsId: "x-22", paymentInfo: { itemsCost: 500 }, items: [{ id: "marg", quantity: 1 }] } });
+    assert.match((await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data().deliveryComment, /гость заплатил 500 ₽, в чеке 679 ₽/);
+    await req("POST", "/aggregatorLink", { token: me.idToken, body: { tenantId: "a1", kind: "yandex", action: "settings", markupPct: 0 } });
+
     // Выключены «с собой и доставка» — заказ не принимаем.
     await set("tenants/a1/meta/venueProfile", { deliveryEnabled: false });
     r = await req("POST", `${base}/order`, { token: tok, body: { ...order, eatsId: "x-2" } });
@@ -175,10 +220,18 @@ function req(method, p, { token, body, raw, headers = {} } = {}) {
     assert.equal((await req("POST", kbase, { body: { id: "K1", items: [] } })).status, 401);
     r = await req("POST", kbase, { token: ktok, body: { event: "order.created", order: { id: "K-100", items: [{ external_id: "marg", quantity: 1 }], comment: "без лука" } } });
     assert.equal(r.status, 200, r.raw);
-    assert.equal(r.json.number, 11);
+    const kno = r.json.number;
+    assert.equal(kno, 14);
     const ks = (await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data();
     assert.equal(ks.source, "kuper");
     assert.equal((await req("GET", `${kbase}/orders/K-100`, { token: ktok })).json.status, "new");
+    // Повтор и изменение состава — тот же заказ; чужой статус — не новый заказ.
+    r = await req("POST", kbase, { token: ktok, body: { event: "order.updated", order: { id: "K-100", items: [{ external_id: "marg", quantity: 5 }] } } });
+    assert.equal(r.json.number, kno);
+    assert.equal((await calls(/Купер изменил заказ/)).length, 1);
+    r = await req("POST", kbase, { token: ktok, body: { event: "order.delivered", order: { id: "K-777", items: [{ external_id: "marg", quantity: 1 }] } } });
+    assert.equal(r.json.orderId, undefined);
+    r = { json: { orderId: (await store.collection("tenants/a1/sessions").where("source", "==", "kuper").get()).docs[0].id } };
     await req("POST", kbase, { token: ktok, body: { event: "order.canceled", order: { id: "K-100", cancel_reason: "нет курьера" } } });
     assert.equal((await doc(`tenants/a1/sessions/${r.json.orderId}`).get()).data().deliveryStatus, "cancelled");
 

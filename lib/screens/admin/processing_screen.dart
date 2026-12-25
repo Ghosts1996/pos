@@ -174,7 +174,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
           stream: _stock,
           builder: (context, snap) {
             if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-            final items = snap.data!.where((i) => i.active).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+            final items = snap.data!.where((i) => i.active && !i.ware).toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
             final byId = {for (final i in items) i.id: i};
             final raw = _rawId == null ? null : byId[_rawId];
             final fam = raw == null ? null : familyOf(raw.unit);

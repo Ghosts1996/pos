@@ -1170,9 +1170,15 @@ const stockTile = (t, s, icon, { main = false, tap = '' } = {}) => `<div${tap ? 
   <span style="${main ? '' : 'color:var(--brass, #C9A24A)'}">${ic(icon, 20)}</span><b style="display:block;margin-top:8px;font-size:15px">${t}</b><span style="font-size:11.5px;opacity:.8">${s}</span></div>`;
 X.stockHome = () => X.scr('Склад', `<div class="gx-mu" style="font-size:11px;letter-spacing:.1em;margin-top:4px">НА СКЛАДЕ</div>
   <div style="font:600 32px/1.1 var(--serif, Georgia)">184 300 ₽</div><div class="gx-mu" style="font-size:12px;margin-bottom:12px">86 продуктов · по ценам закупки</div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">${stockTile('Приход', 'Сканером или по накладной', 'plus', { main: true, tap: 'in' })}${stockTile('Списание', 'Порча, бой, персонал', 'minus', { tap: 'out' })}${stockTile('Пересчёт', 'Сверить полки с кассой', 'checks')}${stockTile('Ещё', 'Разделка, заказ, перенос', 'box')}</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">${stockTile('Приход', 'Сканером или по накладной', 'plus', { main: true, tap: 'in' })}${stockTile('Списание', 'Порча, бой, персонал', 'minus', { tap: 'out' })}${stockTile('Ревизия', 'Сверить полки с кассой', 'checks')}${stockTile('Ещё', 'Разделка, заказ, перенос', 'box')}</div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${X.chips(['Все · 86', 'Заканчивается · 5', 'Срок годности · 2'], 0)}</div>
   ${X.card(`${X.line('<b>Кола 0,33</b>', '<b>24 шт</b>')}${X.line('<b>Молоко 3,2 %</b>', '<b style="color:#D9A84E">0,9 л</b>')}${X.line('<b>Кофе в зёрнах</b>', '<b>6,2 кг</b>')}`)}`);
+X.wareHome = () => X.scr('Склад', `<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border:1px solid var(--bd);border-radius:12px;margin-bottom:12px;text-align:center;font-size:13px"><span style="padding:8px">Продукты</span><b style="padding:8px;border-radius:9px;background:var(--ac);color:var(--on-ac, #fff)">Посуда</b></div>
+  <div style="font:600 30px/1.1 var(--serif, Georgia)">46 200 ₽</div><div class="gx-mu" style="font-size:12px;margin-bottom:12px">18 видов · по ценам закупки</div>
+  ${X.card(`${X.line('<b>Бокал винный</b>', '<b>64 шт</b>')}${X.line('<b>Тарелка 26 см</b>', '<b>90 шт</b>')}${X.line('<b>Вилка столовая</b>', '<b>120 шт</b>')}`)}`);
+X.wareBreak = () => X.scr('Бой посуды', `${X.card(X.line('<b>Взять с гостя</b>', N.ok('да')))}
+  <div class="gx-unfold" data-mark="g1">${X.card(`<b>Бокал винный</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">1 шт · с гостя 350 ₽ · было 64 → станет 63</div>`)}</div>`,
+  { bottom: btn('Списать и добавить 350 ₽', { tap: 'brk' }) });
 X.stockScanIn = () => X.scr('Приход товара', `<div class="gx-unfold" data-mark="s1"><div class="gx-card" style="padding:10px 12px;margin-bottom:10px;border-color:rgba(78,154,106,.6);font-size:13.5px">${N.ok('✓ Кола 0,33 · 24 шт')}</div></div>
   <div class="gx-unfold" data-mark="s2">${X.card(`<b>Кола 0,33</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">24 шт · было 24 → станет 48</div>`)}</div>
   <div class="gx-unfold" data-mark="s3">${X.card(`<b>Молоко 3,2 %</b><div class="gx-mu" style="font-size:12.5px;margin-top:4px">12 л · короб · годен до 09.01</div>`)}</div>
@@ -1182,12 +1188,12 @@ X.stockScanOut = () => X.scr('Списание', `${X.h('Почему списы
   ${X.h('Что списываем')}<div class="gx-unfold" data-mark="w1">${X.card(`<b>Кола 0,33</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">3 шт</b><span class="gx-mu" style="font-size:12.5px">48 → 45 шт</span></div>`)}</div>
   <div class="gx-unfold" data-mark="w2">${X.card(`<b>Джин 0,7 л</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">0,7 л</b><span class="gx-mu" style="font-size:12.5px">2,1 → 1,4 л</span></div><div style="font-size:12px;margin-top:6px">${N.ok('Акт в ЕГАИС отправится сам')}</div>`)}</div>`,
   { bottom: btn('Списать · 2', { tap: 'post' }) });
-X.inv = ({ started = false } = {}) => X.scr('Инвентаризация', started ? `<div class="gx-mu" style="font-size:12px;margin-bottom:8px">Инвентаризация в процессе · посчитано 2 из 4</div>
+X.inv = ({ started = false } = {}) => X.scr('Ревизия', started ? `<div class="gx-mu" style="font-size:12px;margin-bottom:8px">Ревизия в процессе · посчитано 2 из 4</div>
   ${[['Смесь для микса', '1,24 кг', 'c1', '1,18'], ['Уголь кокосовый', '3,5 кг', '', '3,5'], ['Лимоны', '0,4 кг', 'c3', ''], ['Молоко 3,2%', '6 л', '', '6']].map(([n, exp, k, val]) =>
     `<div style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--bd)"><div style="flex:1"><b style="font-size:14px">${n}</b><div class="gx-mu" style="font-size:11.5px">по учёту ${exp}</div></div>${field('', { type: k, val: k ? '' : val, ph: k ? 'факт' : '', style: 'width:96px;height:40px' })}</div>`).join('')}
   <div class="gx-unfold"${mk('res')}><div class="gx-card" style="padding:10px 12px;margin-top:10px;border-color:rgba(217,168,78,.6)"><b style="font-size:13.5px">Расхождений: 2</b><div style="font-size:12.5px;line-height:1.5;margin-top:4px">Смесь для микса −60 г · Лимоны −0,1 кг<br>Остатки поправлены, запись в журнале.</div></div></div>`
-  : `<div style="text-align:center;padding:120px 10px 0"><span class="gx-mu">${ic('checks', 34)}</span><b style="display:block;font-size:18px;margin:12px 0 6px">Новая инвентаризация</b><div class="gx-mu" style="font-size:13px;line-height:1.4">Пересчитайте то, что есть на самом деле. Сотрудники тоже могут считать: меню ☰ → «Инвентаризация».</div></div>`,
-  { bottom: started ? btn('Завершить инвентаризацию', { tap: 'fin' }) : btn('Начать инвентаризацию', { tap: 'start' }) });
+  : `<div style="text-align:center;padding:120px 10px 0"><span class="gx-mu">${ic('checks', 34)}</span><b style="display:block;font-size:18px;margin:12px 0 6px">Новая ревизия</b><div class="gx-mu" style="font-size:13px;line-height:1.4">Пересчитайте то, что есть на самом деле. Сотрудники тоже могут считать: меню ☰ → «Ревизия».</div></div>`,
+  { bottom: started ? btn('Итог ревизии', { tap: 'fin' }) : btn('Начать ревизию', { tap: 'start' }) });
 
 /* ---- Интеграции ---- */
 X.integ = (icon, title, sub, body) => X.scr('Интеграции', `<div class="gx-card" style="padding:14px">
@@ -2616,6 +2622,13 @@ export const SCENES = {
       { screen: X.stockItem(), enter: 'push', cap: '«Приход» оформляет поставку, «Списание» порчу или угощение. В «Истории движений» видно каждое изменение и кто его сделал.', acts: [{ tap: 'in', mark: 'in' }, { wait: 1600 }] },
     ],
   },
+  ware: {
+    label: 'Посуда: учёт и бой',
+    frames: [
+      { screen: X.wareHome(), cap: 'Склад → «Посуда»: бокалы, тарелки, приборы — отдельно от продуктов.', acts: [{ wait: 2000 }] },
+      { screen: X.wareBreak(), enter: 'push', cap: 'Гость разбил бокал — «Бой посуды» в счёте стола: спишется со склада и добавится в счёт.', acts: [{ wait: 700 }, { mark: 'g1' }, { wait: 1400 }, { tap: 'brk' }, { wait: 900 }] },
+    ],
+  },
   'stock-scan': {
     label: 'Склад на кассе: приход и списание сканером',
     frames: [
@@ -2640,11 +2653,11 @@ export const SCENES = {
     ],
   },
   inventory: {
-    label: 'Инвентаризация',
+    label: 'Ревизия',
     frames: [
-      { screen: X.inv(), cap: 'Админ → «Склад» → «Инвентаризация» → «Начать инвентаризацию».', acts: [{ wait: 700 }, { tap: 'start' }] },
-      { screen: X.inv({ started: true }), enter: 'push', cap: 'Пересчитайте, что есть на самом деле, и впишите.', acts: [{ type: 'c1', text: '1,18' }, { type: 'c3', text: '0,3' }, { tap: 'fin' }] },
-      { screen: X.inv({ started: true }), cap: '«Завершить инвентаризацию» — касса покажет расхождения и поправит остатки.', acts: [{ mark: 'res' }, { wait: 2000 }] },
+      { screen: X.inv(), cap: 'Админ → «Склад» → «Ревизия» → «Начать ревизию».', acts: [{ wait: 700 }, { tap: 'start' }] },
+      { screen: X.inv({ started: true }), enter: 'push', cap: 'Сканируйте товар или вписывайте, сколько есть на самом деле. Считать можно вдвоём и втроём сразу.', acts: [{ type: 'c1', text: '1,18' }, { type: 'c3', text: '0,3' }, { tap: 'fin' }] },
+      { screen: X.inv({ started: true }), cap: '«Итог ревизии» — недостача и излишек, потом «Провести ревизию»: остатки исправятся.', acts: [{ mark: 'res' }, { wait: 2000 }] },
     ],
   },
   egais: {

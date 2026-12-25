@@ -15,7 +15,7 @@ const { serveOf, servedAt } = require("./menu-hours");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { remoteSaleBanned, priceItems, openNow, localNow } = require("./guest-delivery");
+const { remoteSaleBanned, priceItems, pricedLines, openNow, localNow } = require("./guest-delivery");
 const { createOnce } = require("./once");
 
 const KEY_RE = /^[A-Za-z0-9]{24}$/;
@@ -161,9 +161,9 @@ function createKiosk(deps) {
       const active = Array.isArray(table?.activeSessionIds) ? table.activeSessionIds.map(String) : [];
       tx.set(sessionRef, {
         tableId: TAKEAWAY_TABLE, tableName: label, employeeName: "Киоск", employeeId: "", guestTag: "",
-        orderType: "takeaway", orderNo, deliveryStatus: "new", source: "kiosk", clientUid: "", payMethod: "on_receipt",
+        orderType: "takeaway", orderNo, deliveryStatus: "new", deliveryOpen: true, source: "kiosk", clientUid: "", payMethod: "on_receipt",
         ...(here ? { deliveryComment: "Гость ест в заведении" } : {}),
-        appTotal: total, startTime: nowTs, plannedEnd: Timestamp.fromMillis(now() + 3 * 3600e3),
+        appTotal: total, pricedLines: pricedLines(items), startTime: nowTs, plannedEnd: Timestamp.fromMillis(now() + 3 * 3600e3),
         refillCount: 0, refillHistory: [], discountCardId: "", discountPercent: 0, orderItems: [], status: "active", closedAt: null,
         paymentCash: 0, paymentCard: 0, paymentTerminal: 0, paymentComp: 0, closedWithoutPayment: false, receiptPrinted: false,
         fiscalReceiptPrinted: false, tipsCash: 0, tipsCard: 0, refunded: false, refundedAt: null,

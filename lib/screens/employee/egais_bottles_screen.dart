@@ -30,6 +30,13 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Что ответил ЕГАИС на прошлые списания: отказал — бутылку спишут снова.
+    EgaisBottles.applyTickets(widget.service).catchError((Object _) {});
+  }
+
+  @override
   void dispose() {
     _field.dispose();
     _focus.dispose();
@@ -175,10 +182,21 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
             ListTile(
               dense: true,
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-              leading: Icon(b['status'] == 'writtenOff' ? Icons.check : Icons.hourglass_top,
-                  color: b['status'] == 'writtenOff' ? AppColors.success : AppColors.warning),
+              leading: Icon(
+                  b['rejected'] != null
+                      ? Icons.error_outline
+                      : b['status'] == 'writtenOff'
+                          ? Icons.check
+                          : Icons.hourglass_top,
+                  color: b['rejected'] != null
+                      ? AppColors.danger
+                      : b['status'] == 'writtenOff'
+                          ? AppColors.success
+                          : AppColors.warning),
               title: Text('${b['name']}${_volume(b)}'),
-              subtitle: Text('${_time(b['openedAt'])} · ${b['openedBy'] ?? ''}'),
+              subtitle: Text(b['rejected'] != null
+                  ? 'ЕГАИС не провёл: ${b['rejected']}. Отсканируйте марку и спишите снова'
+                  : '${_time(b['openedAt'])} · ${b['openedBy'] ?? ''}${b['proved'] == true ? ' · ЕГАИС подтвердил' : ''}'),
             ),
         ]);
       },

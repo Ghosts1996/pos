@@ -355,3 +355,27 @@ tr:last-child td { border-bottom: 0; }
   .fmt-stage li { animation: none; opacity: 1; transform: none; }
   .fmt-card, .fmt-cta .btn { transition: none; }
 }
+
+/* «Коротко» — прямой ответ под заголовком статьи. */
+.short { border-left: 3px solid var(--primary); background: var(--surface); border-radius: 0 var(--radius) var(--radius) 0; padding: 16px 20px; margin: 0 0 26px; }
+.short .block-title { color: var(--primary); font-size: 14px; letter-spacing: .04em; margin: 0 0 6px; }
+.short p { margin: 0; }
+.cta-links { font-size: 15px; margin: 10px 0 0 !important; }
+
+/* Вопросы по темам: заголовок вопроса — сам переключатель. */
+.qa { border-bottom: 1px solid var(--border); }
+.qa summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; gap: 14px; padding: 14px 0; }
+.qa summary::-webkit-details-marker { display: none; }
+.qa summary::after { content: '+'; color: var(--primary); font-size: 22px; line-height: 1.1; flex: none; }
+.qa[open] summary::after { content: '−'; }
+.qa summary h3 { margin: 0; font-size: 18px; }
+.qa p { padding-right: 24px; }
+.faq-cta { text-align: center; margin: 28px 0 8px !important; }
+.faq-cta span { color: var(--muted); font-size: 14px; }
+
+/* Сравнение тарифов: столбцы — тарифы; на телефоне помещаются все три. */
+.plans-table table { min-width: 0; }
+.plans-table th[scope='row'] { font-weight: 500; background: var(--surface); width: 34%; }
+.plans-table td, .plans-table thead th:not(:first-child) { text-align: center; }
+.plans-table b { font-size: 17px; white-space: nowrap; }
+@media (max-width: 520px) { .plans-table table { font-size: 13.5px; } .plans-table th, .plans-table td { padding: 9px 5px; } .plans-table th[scope='row'] { width: 27%; padding-left: 10px; } .plans-table b { font-size: 14.5px; } }

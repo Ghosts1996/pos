@@ -10,7 +10,7 @@ import '../utils/parse.dart';
 /// пива в кегах, и штуки — банки пива, бутылки, угли, чашки, крышки и любые
 /// другие штучные позиции. При добавлении позиции админ просто выбирает
 /// подходящую единицу — сама складская логика (остаток, движения,
-/// инвентаризация) от выбора единицы не зависит.
+/// ревизия) от выбора единицы не зависит.
 enum InventoryUnit { g, kg, ml, l, pcs }
 
 extension InventoryUnitX on InventoryUnit {
@@ -151,7 +151,7 @@ class InventoryItem {
   final double minQuantity;
 
   /// Отслеживается ли позиция сейчас. Позволяет админу временно убрать
-  /// позицию из активного учёта и инвентаризаций, не теряя её остаток и
+  /// позицию из активного учёта и ревизий, не теряя её остаток и
   /// историю движений (в отличие от полного удаления).
   final bool active;
 
@@ -229,7 +229,12 @@ class InventoryItem {
     this.madeToOrder = false,
     this.codes = const [],
     this.codeQty = const {},
+    this.ware = false,
   });
+
+  /// Посуда и инвентарь (SaaS): тарелки, бокалы, щипцы — тот же склад
+  /// (приход, бой, ревизия), но не для техкарт и не в сумме продуктов.
+  final bool ware;
 
   /// Позиция — заготовка со своим рецептом.
   bool get isPrepared => recipe.isNotEmpty && recipeOutput > 0;
@@ -267,6 +272,7 @@ class InventoryItem {
           .toList(),
       recipeOutput: (data['recipeOutput'] as num?)?.toDouble() ?? 0,
       madeToOrder: data['madeToOrder'] == true,
+      ware: data['ware'] == true,
       codes: [
         if (data['codes'] is List)
           for (final c in data['codes'] as List)
@@ -301,6 +307,7 @@ class InventoryItem {
         'recipe': recipe.map((c) => c.toMap()).toList(),
         'recipeOutput': recipeOutput,
         if (kSaasMode) 'madeToOrder': madeToOrder,
+        if (kSaasMode && ware) 'ware': true,
       };
 
   /// Тот же продукт с номером из базы (после создания).
@@ -323,6 +330,7 @@ class InventoryItem {
         madeToOrder: madeToOrder,
         codes: codes,
         codeQty: codeQty,
+        ware: ware,
       );
 
   InventoryItem copyWith({
@@ -342,11 +350,13 @@ class InventoryItem {
     bool? madeToOrder,
     List<String>? codes,
     Map<String, double>? codeQty,
+    bool? ware,
   }) =>
       InventoryItem(
         id: id,
         codes: codes ?? this.codes,
         codeQty: codeQty ?? this.codeQty,
+        ware: ware ?? this.ware,
         recipe: recipe ?? this.recipe,
         recipeOutput: recipeOutput ?? this.recipeOutput,
         madeToOrder: madeToOrder ?? this.madeToOrder,
@@ -367,7 +377,7 @@ class InventoryItem {
 }
 
 /// Запись в истории движений одной позиции склада — приход, списание,
-/// ручная корректировка или результат инвентаризации. История ведётся
+/// ручная корректировка или результат ревизии. История ведётся
 /// отдельной коллекцией (а не переписыванием остатка "молча"), чтобы всегда
 /// можно было посмотреть, откуда взялась та или иная цифра остатка.
 class InventoryMovement {
@@ -377,7 +387,7 @@ class InventoryMovement {
   final InventoryUnit unit;
 
   /// receipt — приход, writeoff — списание/расход, correction — ручная
-  /// корректировка, count — результат инвентаризации, production —
+  /// корректировка, count — результат ревизии, production —
   /// приготовлена заготовка, refund — вернули на склад по возврату чека.
   final String type;
 
@@ -450,7 +460,7 @@ class InventoryMovement {
       case 'writeoff':
         return 'Списание';
       case 'count':
-        return 'Инвентаризация';
+        return 'Ревизия';
       case 'production':
         return 'Заготовка';
       case 'refund':
@@ -501,7 +511,7 @@ class InventoryMovement {
       };
 }
 
-/// Одна строка инвентаризации — снимок ожидаемого (системного) остатка
+/// Одна строка ревизии — снимок ожидаемого (системного) остатка
 /// позиции на момент старта пересчёта плюс фактически введённое количество.
 class InventoryCountEntry {
   final String itemId;
@@ -509,17 +519,26 @@ class InventoryCountEntry {
   final String category;
   final InventoryUnit unit;
 
-  /// Остаток по системе на момент старта инвентаризации.
+  /// Остаток по системе на момент старта ревизии.
   final double expectedQty;
 
   /// Фактически посчитанное количество; null — ещё не введено.
   final double? countedQty;
 
   /// Остаток по системе в момент, когда позицию посчитали. Касса во время
-  /// инвентаризации продолжает продавать: всё, что списалось после
+  /// ревизии продолжает продавать: всё, что списалось после
   /// подсчёта, учитывается при завершении ([inventoryCountFinalQty]), и
   /// заведению не нужно закрываться на пересчёт.
   final double? systemAtCount;
+
+  /// Цена закупки на начало ревизии, ₽ за [InventoryUnit.priceUnit]; 0 — нет.
+  final double cost;
+
+  /// Посуда и инвентарь ([InventoryItem.ware]).
+  final bool ware;
+
+  /// Как вводили: «3+10+0,5» — бар, склад и открытая бутылка.
+  final String expr;
 
   InventoryCountEntry({
     required this.itemId,
@@ -529,7 +548,20 @@ class InventoryCountEntry {
     required this.expectedQty,
     this.countedQty,
     this.systemAtCount,
+    this.cost = 0,
+    this.ware = false,
+    this.expr = '',
   });
+
+  /// Пустая строка ревизии по продукту склада.
+  factory InventoryCountEntry.of(InventoryItem i) => InventoryCountEntry(
+      itemId: i.id, name: i.name, category: i.category, unit: i.unit, expectedQty: i.quantity, cost: i.costPrice, ware: i.ware);
+
+  /// Расхождение в рублях по цене закупки; нет цены или не посчитано — 0.
+  double get diffSum => diff == null || cost <= 0 ? 0 : unit.convertTo(diff!, unit.priceUnit) * cost;
+
+  /// Сходится: разница меньше округления.
+  bool get isEven => (diff ?? 0).abs() <= 0.0001;
 
   bool get isCounted => countedQty != null;
 
@@ -547,6 +579,9 @@ class InventoryCountEntry {
         expectedQty: (data['expectedQty'] as num?)?.toDouble() ?? 0,
         countedQty: (data['countedQty'] as num?)?.toDouble(),
         systemAtCount: (data['systemAtCount'] as num?)?.toDouble(),
+        cost: (data['cost'] as num?)?.toDouble() ?? 0,
+        ware: data['ware'] == true,
+        expr: asText(data['expr']),
       );
 
   Map<String, dynamic> toMap() => {
@@ -557,9 +592,12 @@ class InventoryCountEntry {
         'expectedQty': expectedQty,
         'countedQty': countedQty,
         if (systemAtCount != null) 'systemAtCount': systemAtCount,
+        if (cost > 0) 'cost': cost,
+        if (ware) 'ware': true,
+        if (expr.isNotEmpty) 'expr': expr,
       };
 
-  InventoryCountEntry copyWith({double? countedQty, double? systemAtCount, bool clear = false}) =>
+  InventoryCountEntry copyWith({double? countedQty, double? systemAtCount, String? expr, bool clear = false}) =>
       InventoryCountEntry(
         itemId: itemId,
         name: name,
@@ -568,17 +606,20 @@ class InventoryCountEntry {
         expectedQty: expectedQty,
         countedQty: clear ? null : (countedQty ?? this.countedQty),
         systemAtCount: clear ? null : (systemAtCount ?? this.systemAtCount),
+        cost: cost,
+        ware: ware,
+        expr: clear ? '' : (expr ?? this.expr),
       );
 }
 
-/// Остаток после инвентаризации без остановки продаж: посчитанное плюс всё,
+/// Остаток после ревизии без остановки продаж: посчитанное плюс всё,
 /// что изменилось по системе после подсчёта (продажи, приходы).
 /// Пример: посчитали 10 л при системных 12, потом продали 1 л (система 11)
 /// — итог 9 л, недостача 2 л.
 double inventoryCountFinalQty({required double counted, double? systemAtCount, required double currentQty}) =>
     systemAtCount == null ? counted : counted + (currentQty - systemAtCount);
 
-/// Сессия инвентаризации (пересчёта остатков). В один момент времени
+/// Сессия ревизии (пересчёта остатков). В один момент времени
 /// активна максимум одна — как и со сменой кассы, это отражает реальный
 /// процесс: пересчёт склада делают за один проход, а не параллельно
 /// несколькими людьми по разным спискам.
@@ -596,6 +637,12 @@ class InventoryCount {
   String get closedBy => Pd.whoName(_closedBy);
   final List<InventoryCountEntry> entries;
 
+  /// Вслепую: считающий не видит, сколько должно быть.
+  final bool blind;
+
+  /// Что считаем, словами: «Посуда», «Бар»; пусто — весь склад.
+  final List<String> scope;
+
   InventoryCount({
     required this.id,
     required this.status,
@@ -604,6 +651,8 @@ class InventoryCount {
     this.closedAt,
     String closedBy = '',
     this.entries = const [],
+    this.blind = false,
+    this.scope = const [],
   }) : _startedBy = startedBy, _closedBy = closedBy;
 
   int get totalCount => entries.length;
@@ -623,6 +672,8 @@ class InventoryCount {
       entries: ((data['entries'] ?? []) as List)
           .map((e) => InventoryCountEntry.fromMap(Map<String, dynamic>.from(e as Map)))
           .toList(),
+      blind: data['blind'] == true,
+      scope: [for (final x in asList(data['scope'])) '$x'],
     );
   }
 
@@ -633,5 +684,7 @@ class InventoryCount {
         'closedAt': closedAt != null ? Timestamp.fromDate(closedAt!) : null,
         'closedBy': Pd.who(_closedBy),
         'entries': entries.map((e) => e.toMap()).toList(),
+        if (blind) 'blind': true,
+        if (scope.isNotEmpty) 'scope': scope,
       };
 }

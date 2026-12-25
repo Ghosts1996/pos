@@ -409,7 +409,7 @@ function createTaxes(deps) {
         ym,
         income: r2(c.in.cash + c.in.card + c.in.online + c.in.aggregator - c.out.cashRefunds + bank.taxIncome),
         // Официальные оклады вписаны — зарплата считается по ним (в taxYear), выплаты из кассы не берём.
-        expenses: r2((bank.loaded ? bank.taxExpense - (official ? bank.salary || 0 : 0) : c.out.purchases) + (official ? 0 : c.out.salary) + c.out.acquiring + c.out.expenses + c.out.cashPayouts),
+        expenses: r2((bank.loaded ? bank.taxExpense - (official ? bank.salary || 0 : 0) : c.out.purchases) + (official ? 0 : c.out.salary) + c.out.acquiring + num(c.out.aggregatorFee) + c.out.expenses + c.out.cashPayouts),
         payroll: r2(num(md.payrollTaxes)),
         bank: bank.loaded,
       };
@@ -486,6 +486,7 @@ function createTaxes(deps) {
         }
         if (!bankOps.length && md.sum.cash.out.purchases > 0) add(last, "Накладные поставщиков за месяц", "Закупки (по приходам склада; загрузите выписку банка — будет по оплатам)", 0, md.sum.cash.out.purchases);
         if (md.sum.cash.out.acquiring > 0) add(last, "Отчёт банка по эквайрингу", "Комиссия банка за эквайринг", 0, md.sum.cash.out.acquiring);
+        if (md.sum.cash.out.aggregatorFee > 0) add(last, "Отчёты агрегаторов доставки", "Комиссия агрегаторов", 0, md.sum.cash.out.aggregatorFee);
         if (official && md.payroll) add(last, "Расчётная ведомость", `Зарплата по окладам и взносы (${md.payroll.people} чел.)`, 0, md.payroll.gross + md.payroll.contrib + md.payroll.injury);
         else if (md.sum.cash.out.salary > 0) add(last, "Ведомость выплат", "Зарплата, выданная из кассы", 0, md.sum.cash.out.salary);
       }

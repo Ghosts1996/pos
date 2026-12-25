@@ -7,12 +7,14 @@ import '../build_info.dart';
 import '../models/delivery_status.dart';
 import '../models/employee.dart';
 import '../models/session_model.dart';
+import '../screens/employee/payment_screen.dart';
 import '../services/firestore_service.dart';
 import '../services/kitchen_print.dart';
 import '../theme/app_colors.dart';
 import '../utils/human_error.dart';
 import '../utils/money.dart';
 import '../utils/phone_utils.dart';
+import 'accept_guest_order.dart';
 import 'printer_issue_snack.dart';
 
 /// SaaS: откуда пришёл заказ гостя (ссылка ?from= из кабинета).
@@ -63,12 +65,17 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
 
   Future<void> _accept() async {
     var ok = false;
+    var stopped = const <String>[];
     await _run(() async {
-      await FirestoreService()
+      stopped = await FirestoreService()
           .acceptAppOrder(s, employeeName: widget.employee.name, employeeId: widget.employee.id);
       ok = true;
     }, done: 'Заказ подтверждён — позиции в чеке, кухня видит заказ');
     if (!ok) return;
+    if (stopped.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8), content: Text(stoppedNote(stopped, inBill: true))));
+    }
     final problem = await printAcceptedOrder(s.id);
     if (problem != null && mounted) {
       showPrinterIssue(context, 'Не напечаталось: $problem',
@@ -77,14 +84,57 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
   }
 
   Future<void> _cancel() async {
-    final reason = await showDialog<String>(context: context, builder: (_) => _CancelDialog(paid: s.guestPaidTotal));
+    final reason = await showDialog<String>(context: context, builder: (_) => _CancelDialog(paid: s.guestPaidTotal, aggregator: _aggName));
     if (reason == null || !mounted) return;
     await _run(
       () => FirestoreService().cancelDeliveryOrder(s.id, reason: reason, employeeName: widget.employee.name),
       done: s.guestPaidTotal > 0
           ? 'Заказ отменён. Верните гостю ${rub(s.guestPaidTotal)} в кабинете банка'
-          : 'Заказ отменён — гость увидит причину',
+          : _aggName.isEmpty
+              ? 'Заказ отменён — гость увидит причину'
+              : 'Заказ отменён — $_aggName увидит отмену',
     );
+  }
+
+  /// SaaS: заказ из Яндекс Еды или Купера (saas-gateway/aggregators.js).
+  String get _aggName => !kSaasMode
+      ? ''
+      : switch (s.source) { 'yandex_eda' => 'Яндекс Еда', 'kuper' => 'Купер', _ => '' };
+
+  /// Агрегатор отменил заказ, который уже начали готовить: чек открыт, пока
+  /// кассир не решит, что с ним.
+  Future<void> _dropCancelled() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Убрать отменённый заказ?'),
+        content: Text('Чек ${rub(s.totalWithDiscount)} закроется без продажи. Если $_aggName оплатит отменённый заказ — '
+            'не убирайте, а откройте чек и закройте его обычной оплатой.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Оставить')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Убрать')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run(
+        () => FirestoreService().cancelDeliveryOrder(s.id,
+            reason: s.cancelReason.isEmpty ? 'Отменил агрегатор' : s.cancelReason, employeeName: widget.employee.name),
+        done: 'Заказ убран');
+  }
+
+  /// Заказ агрегатора отдали — остался чек: сумма «через агрегатор» уже
+  /// подставлена, кассиру остаётся подтвердить.
+  Future<void> _closeAggregatorCheck() async {
+    final fresh = await FirestoreService()
+        .sessionStream(s.id)
+        .first
+        .timeout(const Duration(seconds: 6))
+        .catchError((Object _) => null as SessionModel?);
+    if (fresh == null || fresh.status != 'active' || fresh.orderItems.isEmpty || !mounted) return;
+    await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) =>
+            PaymentScreen(session: fresh, employeeId: widget.employee.id, employeeName: widget.employee.name)));
   }
 
   Future<void> _advance() async {
@@ -101,6 +151,10 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
     }
     await _run(() => FirestoreService()
         .setDeliveryStatus(s.id, to, courierName: courier.name, courierPhone: courier.phone));
+    // В списке — сразу к чеку; в самом чеке кнопка оплаты и так на экране.
+    if (to == 'done' && _aggName.isNotEmpty && widget.compact && s.status == 'active' && mounted) {
+      await _closeAggregatorCheck();
+    }
   }
 
   @override
@@ -109,14 +163,8 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
     final status = DeliveryFlow.normalize(s.orderType, s.deliveryStatus);
     // SaaS: заказ с киоска самообслуживания подтверждают так же, как из приложения.
     final fromKiosk = kSaasMode && s.source == 'kiosk';
-    // SaaS: заказ из Яндекс Еды или Купера (saas-gateway/aggregators.js).
-    final aggName = !kSaasMode
-        ? ''
-        : s.source == 'yandex_eda'
-            ? 'Яндекс Еда'
-            : s.source == 'kuper'
-                ? 'Купер'
-                : '';
+    final aggName = _aggName;
+    final dropped = aggName.isNotEmpty && status == 'cancelled' && s.status == 'active';
     final awaitingCall = (s.fromApp || fromKiosk || aggName.isNotEmpty) && status == 'new';
     final waited = DateTime.now().difference(s.startTime).inMinutes;
     final name = s.customerName.isNotEmpty ? s.customerName : s.guestTag;
@@ -236,6 +284,15 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
                 style: const TextStyle(fontSize: 13),
               ),
             ),
+          if (dropped)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '$aggName отменил${aggName == 'Купер' ? '' : 'а'} заказ${s.cancelReason.isEmpty ? '' : ': ${s.cancelReason}'}. '
+                'Чек ещё открыт: уберите заказ или закройте чек оплатой, если агрегатор его возместит.',
+                style: TextStyle(fontSize: 13, color: AppColors.warning),
+              ),
+            ),
           if (s.guestPaidTotal > 0 && s.status == 'active' && !widget.compact)
             const Padding(
               padding: EdgeInsets.only(top: 8),
@@ -271,7 +328,9 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
                   label: const Text('Подтвердить'),
                 ),
                 OutlinedButton(onPressed: _busy ? null : _cancel, child: const Text('Отклонить')),
-              ] else ...[
+              ] else if (dropped)
+                FilledButton.tonal(onPressed: _busy ? null : _dropCancelled, child: const Text('Убрать заказ'))
+              else ...[
                 if (DeliveryFlow.actionLabel(s.orderType, s.deliveryStatus) != null)
                   FilledButton.tonal(
                     onPressed: _busy ? null : _advance,
@@ -291,7 +350,10 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
 /// Причина отмены — её увидит гость в приложении.
 class _CancelDialog extends StatefulWidget {
   final double paid;
-  const _CancelDialog({required this.paid});
+
+  /// Название агрегатора: гостя у заведения нет, причину видит он.
+  final String aggregator;
+  const _CancelDialog({required this.paid, this.aggregator = ''});
 
   @override
   State<_CancelDialog> createState() => _CancelDialogState();
@@ -305,7 +367,14 @@ class _CancelDialogState extends State<_CancelDialog> {
     'Не доставляем по этому адресу',
     'Заведение скоро закрывается',
   ];
-  String _reason = _reasons.first;
+  static const _aggReasons = [
+    'Нет части позиций',
+    'Кухня не успевает',
+    'Заведение скоро закрывается',
+    'Не приехал курьер',
+  ];
+  late final List<String> _list = widget.aggregator.isEmpty ? _reasons : _aggReasons;
+  late String _reason = _list.first;
   final _other = TextEditingController();
 
   @override
@@ -338,7 +407,7 @@ class _CancelDialogState extends State<_CancelDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (final r in _reasons) RadioListTile<String>(dense: true, title: Text(r), value: r),
+                for (final r in _list) RadioListTile<String>(dense: true, title: Text(r), value: r),
                 const RadioListTile<String>(dense: true, title: Text('Другая причина'), value: ''),
               ],
             ),
@@ -348,7 +417,8 @@ class _CancelDialogState extends State<_CancelDialog> {
               controller: _other,
               autofocus: true,
               maxLength: 120,
-              decoration: const InputDecoration(labelText: 'Причина — её увидит гость'),
+              decoration: InputDecoration(
+                  labelText: 'Причина — её увидит ${widget.aggregator.isEmpty ? 'гость' : widget.aggregator}'),
             ),
         ],
       ),

@@ -378,7 +378,7 @@ export function createRecipeManager(deps) {
       const have = known();
       const nameOf = (it) => searchHay(it.name || '').trim();
       found = Object.entries(have).map(([key, it]) => ({ ...it, id: key }))
-        .filter((it) => it.active !== false && it.id !== id && (dish || isNew || !contains(it.id, id, have)))
+        .filter((it) => it.active !== false && it.ware !== true && it.id !== id && (dish || isNew || !contains(it.id, id, have)))
         .filter((it) => { const hay = searchHay(it.name || '', it.category || ''); return words.every((x) => hay.includes(x)); })
         .sort((a, b) => (nameOf(b).startsWith(start) ? 1 : 0) - (nameOf(a).startsWith(start) ? 1 : 0) || byName(a, b));
       const same = found.some((it) => nameOf(it) === start);

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
+import '../data/app_db.dart';
 import 'app_scope.dart';
 import '../models/fiscal_receipt.dart';
 import '../models/marking_code.dart';
@@ -57,14 +58,64 @@ class ChestnyZnakService {
     if (where.isEmpty || itemId.isEmpty) return taken;
     final check = (await AppScope.col('sessions').doc(where).get()).data();
     if (check == null) return taken;
-    if (check['refunded'] == true) return null;
+    // Возврат, отменённый заказ, учебный чек — упаковка осталась у вас.
+    if (check['refunded'] == true || check['status'] == 'cancelled' || check['training'] == true) return null;
     var qty = 0;
     for (final o in (check['orderItems'] as List? ?? const [])) {
       if (o is Map && o['menuItemId'] == itemId) qty += (o['qty'] as num?)?.toInt() ?? 0;
     }
-    final codes = (await col.where('receiptId', isEqualTo: where).get()).docs.where((d) => d.data()['menuItemId'] == itemId).length;
-    if (codes > qty) return null;
+    final used = _used((await col.where('receiptId', isEqualTo: where).get()).docs, itemId, qty);
+    if (used.every((d) => d.id != sold.id)) return null;
     return where == receiptId ? 'Эта упаковка уже в чеке' : taken;
+  }
+
+  /// Коды, которые правда в чеке: [qty] последних. Отсканировали бутылку,
+  /// убрали её из счёта и взяли другую — код первой остаётся в базе, но
+  /// продаётся вторая.
+  static List<QueryDocumentSnapshot<Map<String, dynamic>>> _used(
+      Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs, String itemId, int qty) {
+    // Время ставит сервер: пока его нет, код отсканирован только что.
+    int at(QueryDocumentSnapshot<Map<String, dynamic>> d) {
+      final t = d.data()['soldAt'];
+      return t is Timestamp ? t.millisecondsSinceEpoch : 1 << 52;
+    }
+
+    final list = docs.where((d) => d.data()['menuItemId'] == itemId).toList()..sort((a, b) => at(a).compareTo(at(b)));
+    return list.length <= qty ? list : list.sublist(list.length - (qty < 0 ? 0 : qty));
+  }
+
+  /// Позиции [left] в счёте стало меньше (сколько осталось): лишние коды
+  /// забываем — упаковка на полке, её продадут в другом чеке.
+  Future<void> release(String receiptId, Map<String, int> left) async {
+    final docs = (await AppScope.col('marking_codes_sold').where('receiptId', isEqualTo: receiptId).get()).docs;
+    if (docs.isEmpty) return;
+    final batch = AppDb.instance.batch();
+    var any = false;
+    for (final e in left.entries) {
+      final keep = {for (final d in _used(docs, e.key, e.value)) d.id};
+      for (final d in docs) {
+        if (d.data()['menuItemId'] != e.key || keep.contains(d.id)) continue;
+        batch.delete(d.reference);
+        any = true;
+      }
+    }
+    if (any) await batch.commit();
+  }
+
+  /// Счёт разделили или объединили: коды едут за своими позициями — иначе
+  /// бутылка попала бы в кассовый чек без кода. [moved], [kept] — сколько
+  /// штук позиции ушло в счёт [toId] и осталось в [fromId].
+  Future<void> followItems(String fromId, String toId,
+      {required Map<String, int> moved, Map<String, int> kept = const {}}) async {
+    final docs = (await AppScope.col('marking_codes_sold').where('receiptId', isEqualTo: fromId).get()).docs;
+    if (docs.isEmpty) return;
+    final batch = AppDb.instance.batch();
+    for (final e in moved.entries) {
+      for (final d in _used(docs, e.key, e.value + (kept[e.key] ?? 0)).take(e.value)) {
+        batch.update(d.reference, {'receiptId': toId});
+      }
+    }
+    await batch.commit();
   }
 
   /// Онлайн-проверка кода напрямую в ИС МП «Честный знак» (методом
@@ -143,10 +194,14 @@ class ChestnyZnakService {
   /// которой код был привязан при сканировании — по ней экран оплаты
   /// сопоставляет код с конкретной строкой чека (см. `payment_screen.dart`,
   /// `_sendToKassa`).
-  Future<List<AttachedMarkingCode>> codesForReceiptDetailed(String receiptId) async {
+  ///
+  /// [qty] — сколько штук позиции в чеке: лишние коды (упаковку убрали) не
+  /// берём.
+  Future<List<AttachedMarkingCode>> codesForReceiptDetailed(String receiptId, {Map<String, int>? qty}) async {
     final snap =
         await AppScope.col('marking_codes_sold').where('receiptId', isEqualTo: receiptId).get();
-    return snap.docs
+    final docs = qty == null ? snap.docs : [for (final e in qty.entries) ..._used(snap.docs, e.key, e.value)];
+    return docs
         .map((d) => AttachedMarkingCode(
               code: MarkingCode(
                 // Без жёстких приведений: запись без поля не должна ронять

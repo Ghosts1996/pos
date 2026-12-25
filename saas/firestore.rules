@@ -661,6 +661,18 @@ service cloud.firestore {
         ((after[m - 1].at >= request.time - clockSkew() && after[m - 1].at <= request.time + clockSkew()) ||
          (n == 0 && !wasPaid && after[m - 1].at == timestamp.value(0)));
     }
+    // Уволенные: условия оплаты — чтобы рассчитать за отработанное. Пишутся
+    // один раз, пока карточка ещё есть, и ровно такими, как в ней.
+    match /tenants/{tenantId}/formerEmployees/{employeeId} {
+      allow read: if isStaff(tenantId);
+      allow create: if isStaff(tenantId) &&
+        !pinTouched(request.resource.data) &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)/employees/$(employeeId)) &&
+        snapshotOk(request.resource.data, get(/databases/$(database)/documents/tenants/$(tenantId)/employees/$(employeeId)).data) &&
+        request.resource.data.get('payHistory', []) ==
+          get(/databases/$(database)/documents/tenants/$(tenantId)/employees/$(employeeId)).data.get('payHistory', []);
+      allow update, delete: if false;
+    }
     // PIN сотрудника (pinHash, pinHash2, pinCode) задают владелец или
     // администратор (кабинет) и подключённые кассы заведения. Управляющий
     // со входом в кабинет не поставит себе чужой PIN администратора.
@@ -1377,8 +1389,10 @@ service cloud.firestore {
         (d.get('cancelled', false) == false && (
           (o.status == 'open' && d.status == 'closed' && d.startedAt == o.startedAt &&
             d.endedAt is timestamp && d.endedAt <= request.time + clockSkew() && d.endedAt > o.startedAt &&
-            changed.hasOnly(['status', 'endedAt', 'manual', 'editedBy', 'editedById', 'editedAt', 'endSyncedAt']) &&
-            (d.get('manual', false) == true || d.endedAt >= request.time - clockSkew() || offlineTapOk(d, d.endedAt, 'endSyncedAt'))) ||
+            changed.hasOnly(['status', 'endedAt', 'manual', 'editedBy', 'editedById', 'editedAt', 'endSyncedAt', 'autoClosed']) &&
+            // Забытая смена: касса закрывает её сама, не дольше восьми часов.
+            ((d.get('autoClosed', false) == true && d.endedAt <= o.startedAt + duration.value(8, 'h')) ||
+             d.get('manual', false) == true || d.endedAt >= request.time - clockSkew() || offlineTapOk(d, d.endedAt, 'endSyncedAt'))) ||
           (d.get('manual', false) == true && d.startedAt is timestamp && d.endedAt is timestamp &&
             d.endedAt <= request.time + clockSkew() && d.endedAt > d.startedAt &&
             d.endedAt - d.startedAt <= duration.value(24, 'h') &&

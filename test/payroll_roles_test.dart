@@ -33,6 +33,8 @@ SessionModel _check({
   double discount = 0,
   bool refunded = false,
   DateTime? closedAt,
+  DateTime? refundedAt,
+  double deposit = 0,
 }) {
   final total = items.fold<double>(0, (a, i) => a + i.total);
   return SessionModel(
@@ -51,6 +53,8 @@ SessionModel _check({
     paymentCard: card,
     paymentComp: comp,
     refunded: refunded,
+    refundedAt: refundedAt,
+    paymentDeposit: deposit,
   );
 }
 
@@ -226,5 +230,38 @@ void main() {
       expect(r.longShifts, 1);
       expect(r.needsReview, isTrue);
     });
+  });
+
+  test('депозит — деньги, бой посуды — нет; лишние штуки в авторах не дают больше 100 %', () {
+    final emps = [_emp('w', check: 10), _emp('k', hookah: 10)];
+    double pay(SessionModel s, String id) => PayrollCalculator.calculate(
+        employee: emps.firstWhere((e) => e.id == id), closedShifts: const [],
+        credits: PayrollSales.attribute(sessions: [s], employees: emps, shifts: const []).of(id)).salesPercentPay;
+    expect(pay(_check(waiter: 'w', items: [_drink(2)], cash: 0, deposit: 1000), 'w'), 100);
+    final glass = OrderItem(menuItemId: 'zalpos_ware_x', name: 'Бой посуды: Бокал', price: 350, qty: 2, noPromo: true);
+    expect(pay(_check(waiter: 'w', items: [_drink(2), glass]), 'w'), closeTo(100, .001));
+    expect(pay(_check(waiter: 'w', items: [_hookah(1, by: const {'k': 3})]), 'k'), 200);
+  });
+
+  test('забытая открытой смена не получает долю котла вечно', () {
+    final emps = [_emp('k', hookah: 10), _emp('gone', hookah: 10)];
+    StaffShiftModel open(String id, DateTime at) => StaffShiftModel(id: id, employeeId: id, employeeName: id, startedAt: at);
+    final r = PayrollSales.attribute(sessions: [
+      _check(waiter: 'x', items: [_hookah(1)]),
+    ], employees: emps, shifts: [open('k', _t0.subtract(const Duration(hours: 5))), open('gone', _t0.subtract(const Duration(days: 3)))]);
+    expect([r.of('k').single.amount, r.of('gone').length], [2000, 0]);
+  });
+
+  test('возврат после конца месяца: процент снимается в месяце возврата, а не дважды', () {
+    final emps = [_emp('w', check: 10)];
+    final feb = DateTime(2027, 2), mar = DateTime(2027, 3);
+    final s = _check(waiter: 'w', items: [_drink(2)], refunded: true, closedAt: DateTime(2027, 1, 30), refundedAt: DateTime(2027, 2, 2));
+    double sum(PayrollSalesResult r) => r.of('w').fold(0, (a, c) => a + c.amount);
+    expect(sum(PayrollSales.attribute(sessions: [s], employees: emps, shifts: const [], periodEnd: feb)), 1000);
+    expect(sum(PayrollSales.attribute(sessions: const [], returns: [s], employees: emps, shifts: const [], periodEnd: mar)), -1000);
+    // Возвраты до выпуска этой версии уже вычтены из периода продажи.
+    final old = _check(waiter: 'w', items: [_drink(2)], refunded: true, closedAt: DateTime(2026, 11, 30), refundedAt: DateTime(2026, 12, 2));
+    expect(PayrollSales.counts(old, periodEnd: DateTime(2026, 12)), isFalse);
+    expect(PayrollSales.isLateReturn(old, DateTime(2026, 12)), isFalse);
   });
 }

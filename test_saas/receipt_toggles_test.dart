@@ -1,7 +1,7 @@
 // ignore_for_file: invalid_use_of_visible_for_testing_member
-// Тумблеры чека на экране оплаты (SaaS): как кассир оставил — так и открылось
-// после перезапуска кассы; онлайн-кассу подключили позже — прежнее «выключен»
-// не действует, кассовый чек снова пробивается сам.
+// Тумблеры чека на экране оплаты (SaaS): бумажный чек — как кассир оставил,
+// так и открылось после перезапуска кассы; кассовый — включён, пока касса
+// подключена, выключают его на один счёт.
 //   LOCAL_DB_URL=http://127.0.0.1:8787 flutter test --dart-define=SAAS_MODE=true test_saas/receipt_toggles_test.dart
 @Timeout(Duration(minutes: 5))
 library;
@@ -118,39 +118,42 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('положение тумблеров переживает перезапуск', (t) async {
+  testWidgets('положение тумблеров бумажного чека переживает перезапуск', (t) async {
     await restart(t);
     expect([on(t, paper), on(t, fiscal)], [false, false], reason: 'первый запуск — как раньше');
     await tap(t, paper);
     expect(on(t, split), isTrue);
     await tap(t, split);
-    await tap(t, fiscal);
 
     await restart(t);
-    expect([on(t, paper), on(t, split), on(t, fiscal)], [true, false, true]);
+    expect([on(t, paper), on(t, split)], [true, false]);
     await tap(t, paper);
-    await tap(t, fiscal);
 
     await restart(t);
-    expect([on(t, paper), on(t, fiscal)], [false, false]);
+    expect(on(t, paper), isFalse);
     expect(find.text(split), findsNothing);
     await tap(t, paper);
     expect(on(t, split), isFalse, reason: 'и этот выбор на месте');
     await close(t);
   });
 
-  testWidgets('подключили онлайн-кассу — чеки пробиваются; выключили сами — видно, что не идут', (t) async {
-    // Без кассы тумблер включили и выключили.
-    await restart(t);
-    await tap(t, fiscal);
-    await tap(t, fiscal);
+  testWidgets('кассовый чек выключают на один счёт — следующий снова пробьётся', (t) async {
     kassaService = _Kassa();
     await restart(t);
     expect(on(t, fiscal), isTrue);
+    expect(find.textContaining('без кассового чека'), findsNothing);
     await tap(t, fiscal);
-    await restart(t);
     expect(on(t, fiscal), isFalse);
-    expect(find.textContaining('чеки не пробиваются'), findsOneWidget);
+    expect(find.textContaining('без кассового чека'), findsOneWidget, reason: 'кнопка оплаты предупреждает');
+    expect(find.text('Выключен только для этого счёта'), findsOneWidget);
+
+    await restart(t);
+    expect(on(t, fiscal), isTrue, reason: 'выбор не запоминается');
+
+    // «Без оплаты» кассового чека не бывает — и тумблера тоже.
+    await tap(t, 'Закрыть без оплаты');
+    expect(find.text(fiscal), findsNothing);
+    expect(find.textContaining('без кассового чека'), findsNothing);
     await close(t);
   });
 }

@@ -513,7 +513,7 @@ class _RecipeEditorState extends State<_RecipeEditor> {
     // Нельзя положить в заготовку ту, что сама (через вложенные) содержит её — петля.
     final byId = {for (final i in all) i.id: i};
     final list = all
-        .where((i) => i.active && i.id != selfId && (selfId.isEmpty || !kSaasMode || !recipeContains(i, selfId, byId)))
+        .where((i) => i.active && !i.ware && i.id != selfId && (selfId.isEmpty || !kSaasMode || !recipeContains(i, selfId, byId)))
         .toList()
       ..sort((a, b) => a.name.compareTo(b.name));
     return pickStockProduct(context, list, used: used, service: _fs);

@@ -53,7 +53,7 @@ class _MenuEditorScreenState extends State<MenuEditorScreen> {
     final items = await _fs.inventoryItemsStream().first;
     if (!mounted) return;
     setState(() {
-      _inventoryItems = items.where((i) => i.active).toList()..sort((a, b) => a.name.compareTo(b.name));
+      _inventoryItems = items.where((i) => i.active && !i.ware).toList()..sort((a, b) => a.name.compareTo(b.name));
     });
   }
 

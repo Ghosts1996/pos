@@ -3,8 +3,9 @@ import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/payroll_adjustment.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/services/payroll_item_bonus.dart';
+import 'package:hookah_pos/services/payroll_sales.dart';
 
-SessionModel _check(List<OrderItem> items, {bool refunded = false, double discount = 0, double? cash}) => SessionModel(
+SessionModel _check(List<OrderItem> items, {bool refunded = false, double discount = 0, double? cash, DateTime? closedAt, DateTime? refundedAt}) => SessionModel(
       id: 's',
       tableId: 't',
       tableName: 'Стол 1',
@@ -13,6 +14,8 @@ SessionModel _check(List<OrderItem> items, {bool refunded = false, double discou
       plannedEnd: DateTime(2026, 10, 9),
       orderItems: items,
       status: 'closed',
+      closedAt: closedAt ?? DateTime(2026, 10, 9, 23),
+      refundedAt: refundedAt,
       refunded: refunded,
       discountPercent: discount,
       paymentCash: cash ?? items.fold<double>(0, (a, i) => a + i.total) * (1 - discount / 100),
@@ -81,5 +84,33 @@ void main() {
     expect(list.fold<double>(0, (a, x) => a + x.signedAccrual), 700);
     expect(list.fold<double>(0, (a, x) => a + x.paidOut), 5000);
     expect(list.where((a) => a.isAccrual).length, 2);
+  });
+
+  test('бонус поменяли — проданное раньше по прежнему; за счёт заведения — без бонуса', () {
+    final changed = DateTime(2026, 10, 20);
+    final menu = {
+      'cake': MenuItem(id: 'cake', categoryId: 'c', name: 'Чизкейк', price: 400, staffBonus: 90, bonusWas: [
+        (DateTime(2026, 10, 5), 0, 0),
+        (changed, 50, 0),
+      ]),
+    };
+    double of(DateTime at, {double? cash}) =>
+        itemBonuses([
+          _check([OrderItem(menuItemId: 'cake', name: 'Чизкейк', price: 400, qty: 1, by: const {'a': 1})], closedAt: at, cash: cash),
+        ], menu)['a']?.amount ??
+        0;
+    expect([of(DateTime(2026, 10, 1)), of(DateTime(2026, 10, 9)), of(DateTime(2026, 10, 21))], [0, 50, 90]);
+    expect(of(DateTime(2026, 10, 21), cash: 0), 0);
+  });
+
+  test('возврат в следующем месяце: в прошлом бонус остаётся, снимается в месяце возврата', () {
+    final menu = {'cake': MenuItem(id: 'cake', categoryId: 'c', name: 'Чизкейк', price: 400, staffBonus: 50)};
+    final sale = _check([OrderItem(menuItemId: 'cake', name: 'Чизкейк', price: 400, qty: 2, by: const {'a': 2})],
+        refunded: true, closedAt: DateTime(2027, 1, 30), refundedAt: DateTime(2027, 2, 3));
+    final feb = DateTime(2027, 2, 1), mar = DateTime(2027, 3, 1);
+    expect(PayrollSales.isLateReturn(sale, feb), isTrue);
+    expect(itemBonuses([sale], menu, periodEnd: feb)['a']!.amount, 100);
+    expect(itemBonuses(const [], menu, returns: [sale], periodEnd: mar)['a']!.amount, -100);
+    expect(itemBonuses([sale], menu, periodEnd: mar)['a'], isNull, reason: 'продали и вернули в одном периоде');
   });
 }

@@ -429,12 +429,12 @@ class OrderItem {
 
   /// Новое количество. Если штук стало меньше, учёт авторов урезается с
   /// самых крупных долей — сумма никогда не больше [qty].
-  OrderItem copyWith({int? qty}) {
+  OrderItem copyWith({int? qty, double? price}) {
     final q = qty ?? this.qty;
     return OrderItem(
       menuItemId: menuItemId,
       name: name,
-      price: price,
+      price: price ?? this.price,
       qty: q,
       noPromo: noPromo,
       kind: kind,
@@ -1045,4 +1045,13 @@ class SessionModel {
 String orderNumberLabel(String id, int orderNo) {
   if (orderNo > 0) return '$orderNo';
   return id.length <= 4 ? id.toUpperCase() : id.substring(id.length - 4).toUpperCase();
+}
+
+/// Сколько штук каждой позиции меню в счёте.
+Map<String, int> qtyByItem(Iterable<OrderItem> items) {
+  final out = <String, int>{};
+  for (final i in items) {
+    if (i.menuItemId.isNotEmpty) out[i.menuItemId] = (out[i.menuItemId] ?? 0) + i.qty;
+  }
+  return out;
 }

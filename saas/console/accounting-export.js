@@ -317,7 +317,7 @@ function zipStore(files) {
  *  inventoryMovements; items — позиции склада (для остатков). Цена закупки
  *  (unitCost) — за кг / л / шт, количество в журнале — в г / мл / шт. */
 export const MOVE_LABEL = {
-  receipt: 'Приход', writeoff: 'Списание', production: 'Производство', count: 'Инвентаризация', correction: 'Корректировка',
+  receipt: 'Приход', writeoff: 'Списание', production: 'Производство', count: 'Ревизия', correction: 'Корректировка',
   refund: 'Возврат в склад', transfer: 'Перемещение', processing: 'Разделка', sale: 'Продажа',
 };
 const BASE_UNIT = { g: 'кг', kg: 'кг', ml: 'л', l: 'л', pcs: 'шт' };

@@ -510,6 +510,13 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     // Ссылка курьеру без приложения — только если курьер не из приложения.
     const kbApp = tgmod.deliveryKeyboard({ id: "x", orderType: "delivery", deliveryStatus: "courier", courierSet: true, courierId: "cr1" }, "https://a", "https://c");
     assert.ok(!kbApp.inline_keyboard.flat().some((b) => b.text === "🛵 Ссылка курьеру"));
+    // Киоск и агрегаторы: пока касса не подтвердила, статус из чата не меняют — чек остался бы пустым.
+    for (const source of ["kiosk", "yandex_eda", "kuper"]) {
+      assert.deepEqual(tgmod.deliveryKeyboard({ id: "z", orderType: "takeaway", deliveryStatus: "new", source }).inline_keyboard, []);
+      assert.equal(tgmod.deliveryKeyboard({ id: "z", orderType: "takeaway", deliveryStatus: "accepted", source }).inline_keyboard.length, 1);
+    }
+    const aggText = tgmod.deliveryCardText({ id: "w", orderNo: 5, orderType: "takeaway", deliveryStatus: "new", source: "yandex_eda", payMethod: "aggregator" }, "Europe/Moscow", [{ name: "Суп", price: 300, qty: 2 }]);
+    assert.match(aggText, /№5 · Яндекс Еда[\s\S]*Позиций: 2 · 600[\s\S]*в агрегаторе[\s\S]*Подтвердите заказ на кассе/);
     // Гость заказал в старом приложении и цену не видел — напоминание при звонке.
     const legacyText = tgmod.deliveryCardText({ id: "y", orderType: "delivery", deliveryStatus: "new", source: "app", delivery: { fee: 200, feeUnseen: true } }, "Europe/Moscow", [{ name: "Суп", price: 300, qty: 1 }]);
     assert.match(legacyText, /Позиций: 1 · 500/);

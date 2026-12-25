@@ -1,3 +1,5 @@
+import '../../services/ware_break.dart';
+import '../../widgets/ware_break_sheet.dart';
 import '../../services/app_scope.dart';
 import '../../services/wallet_service.dart';
 import 'dart:async';
@@ -82,12 +84,18 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   Employee? _me;
   StreamSubscription<List<Employee>>? _meSub;
 
+  /// В заведении ведут посуду — есть кнопка «Бой посуды».
+  bool _hasWare = false;
+
   @override
   void initState() {
     super.initState();
     _sessionId = widget.sessionId;
     refreshPrintFlags().then((_) {
       if (mounted) setState(() {});
+    });
+    WareBreak.available().then((v) {
+      if (v && mounted) setState(() => _hasWare = true);
     });
     _meSub = _fs.employeesStream().listen((list) {
       final fresh = list.where((e) => e.id == widget.employee.id).firstOrNull;
@@ -935,7 +943,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       if (!auto) {
         if (kSaasMode) {
           showPrinterIssue(context, 'Принтер цеха не подключён',
-              detail: 'Админ → «Интеграции» → принтеры цехов (кухня, бар, кальяны)');
+              detail: 'Админ → «Интеграции» → принтеры цехов (кухня, бар, кальяны)', setup: true);
         } else {
           _showError('Принтер не подключён. Подключите его в «Интеграциях» — Bluetooth или Wi‑Fi.');
         }
@@ -964,7 +972,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final printer = activeReceiptPrinter;
     if (printer == null) {
       if (kSaasMode) {
-        showPrinterIssue(context, 'Чековый принтер не подключён', detail: 'Админ → «Интеграции» → «Чековый принтер»');
+        showPrinterIssue(context, 'Чековый принтер не подключён', detail: 'Админ → «Интеграции» → «Чековый принтер»', setup: true);
       } else {
         _showError('Чековый принтер не подключён. Подключите его в «Интеграциях» — Bluetooth или Wi‑Fi.');
       }
@@ -978,8 +986,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       session = await _withServiceLine(session);
       if (!mounted) return;
     }
+    Future<void> Function()? again;
     try {
-      await printer.printPrecheck(PrecheckData(
+      final data = PrecheckData(
         venueName: VenueService.instance.cached.name.trim(),
         tableName: session.tableName,
         guestTag: session.guestTag,
@@ -989,7 +998,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         subtotal: session.orderTotal,
         discountPercent: session.discountPercent,
         total: session.totalWithDiscount,
-      ));
+      );
+      again = () => (activeReceiptPrinter ?? printer).printPrecheck(data);
+      await again();
       // Отметка «предчек был» (SaaS): позиция, убранная после него, — событие видеоконтроля.
       if (kSaasMode && session.precheckAt == null) {
         AppScope.col('sessions').doc(session.id).update(
@@ -999,7 +1010,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       if (kSaasMode) {
-        showPrinterIssue(context, 'Предчек не напечатался', detail: humanError(e));
+        showPrinterIssue(context, 'Предчек не напечатался', detail: humanError(e), retry: again);
       } else {
         _showError('Не удалось напечатать предчек: ${humanError(e, lower: true)}');
       }
@@ -1338,6 +1349,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         hint: discounted ? 'убрать' : 'по карте',
         onTap: () => discounted ? _removeCard(session.id) : _applyCard(session.id),
       ),
+      if (_hasWare)
+        _TableAction(
+          icon: Icons.wine_bar_outlined,
+          label: 'Бой посуды',
+          hint: 'списать, в счёт',
+          onTap: () => showWareBreak(context, employee: _me ?? widget.employee, session: session),
+        ),
       _TableAction(
         icon: Icons.swap_horiz_rounded,
         label: 'Пересадить',

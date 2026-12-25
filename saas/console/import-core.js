@@ -57,6 +57,7 @@ export const KINDS = {
       F('barcode', 'Штрихкод', ['штрихкод', 'штрих код', 'gtin', 'ean', 'barcode'], X),
       F('marked', 'Маркировка (да/нет)', ['маркировка', 'маркированный', 'честный знак'], X),
       F('toOrder', 'Заготовка под заказ (да/нет)', ['под заказ', 'готовим под заказ'], X),
+      F('ware', 'Посуда (да/нет)', ['посуда', 'посуда и инвентарь', 'инвентарь'], X),
     ],
   },
   recipes: {
@@ -810,7 +811,7 @@ function stockExtras(r, map) {
   return filled({
     gtin: codes.find((c) => c.length <= 14) || '',
     codes: codes.length > 1 || codes.some((c) => c.length === 19) ? [...new Set(codes.map((c) => (c.length <= 14 ? c.padStart(14, '0') : c)))] : undefined,
-    isMarked: parseYes(cell(r, map.marked)), madeToOrder: parseYes(cell(r, map.toOrder)),
+    isMarked: parseYes(cell(r, map.marked)), madeToOrder: parseYes(cell(r, map.toOrder)), ware: parseYes(cell(r, map.ware)),
   });
 }
 

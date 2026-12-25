@@ -145,6 +145,13 @@ function priceItems(lines, menu, categoryNames, markup = null, local = null) {
   return { items: out, banned };
 }
 
+/**
+ * Цены, которые гость видел при заказе (наценка и своя цена доставки,
+ * наценка агрегатора), — в чек: касса, подтверждая заказ, считает по меню
+ * зала и без этого списка теряла бы наценку. Чек гость не пишет.
+ */
+const pricedLines = (items) => items.map((i) => ({ id: i.menuItemId, name: i.name, qty: i.qty, price: i.price, mods: i.mods || [] }));
+
 function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, recordContact, onlinePayReady, pii, now = () => new Date(), roadDistance = null }) {
   const tenantRef = (t) => db().collection("tenants").doc(t);
 
@@ -381,11 +388,14 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
         ...(!rf && comment ? { deliveryComment: comment } : {}),
         ...(!rf && geo ? { deliveryGeo: geo } : {}),
         deliveryStatus: "new",
+        // Оплатили раньше, чем отдали, — заказ остаётся в «С собой и доставка».
+        deliveryOpen: true,
         source: "app",
         ...(channel ? { channel } : {}),
         clientUid: decoded.uid,
         payMethod,
         appTotal: round2(total + fee),
+        pricedLines: pricedLines(priced.items),
         ...(delivery ? { delivery } : {}),
         // Строку «Доставка» сервер добавит в чек после подтверждения (startFeeWatcher).
         ...(fee > 0 ? { deliveryFeePending: true } : {}),
@@ -469,7 +479,7 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
       const table = (await tx.get(tableRef)).data();
       const nowTs = admin.firestore.Timestamp.now();
       tx.update(ref, {
-        status: "cancelled", deliveryStatus: "cancelled", cancelReason: "Отменён гостем",
+        status: "cancelled", deliveryStatus: "cancelled", deliveryOpen: false, cancelReason: "Отменён гостем",
         cancelledBy: "guest", cancelledAt: nowTs, closedAt: nowTs,
       });
       if (table) {
@@ -623,4 +633,4 @@ function createGuestDelivery({ db, admin, verifyAuth, parseJsonBody, sendJson, H
   return { handleCreate, handleCancel, handleInfo, handleQuote, ensureFee, startFeeWatcher };
 }
 
-module.exports = { ORDER_CHANNELS, createGuestDelivery, remoteSaleBanned, priceItems, openNow, windowOf, localNow, normalizePhone };
+module.exports = { ORDER_CHANNELS, pricedLines, createGuestDelivery, remoteSaleBanned, priceItems, openNow, windowOf, localNow, normalizePhone };

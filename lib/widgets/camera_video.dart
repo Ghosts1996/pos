@@ -384,6 +384,9 @@ class _CameraVideoState extends State<CameraVideo> {
     if (u != null && isLanCameraHost(u.host) && !await CamRelay.canReach(u.host, u.hasPort ? u.port : 554)) {
       if (!mounted) return;
       final m = ScaffoldMessenger.maybeOf(context);
+      // Окно камеры могут закрыть раньше, чем нажмут кнопку в сообщении.
+      final nav = Navigator.maybeOf(context, rootNavigator: true);
+      final vendor = widget.vendor;
       m?.showSnackBar(const SnackBar(content: Text('Соединяемся с камерой через кассу заведения…')));
       try {
         url = await CamRelay.instance.tunnel(first);
@@ -395,8 +398,12 @@ class _CameraVideoState extends State<CameraVideo> {
       } catch (e) {
         m?.showSnackBar(SnackBar(
           content: Text(e is String ? (kSaasMode ? cameraHumanError(e) : e) : 'Не удалось соединиться с кассой заведения'),
-          action: kSaasMode && mounted
-              ? SnackBarAction(label: 'Как смотреть из дома', onPressed: () => CameraRemoteHelp.show(context, vendor: widget.vendor))
+          action: kSaasMode && nav != null
+              ? SnackBarAction(
+                  label: 'Как смотреть из дома',
+                  onPressed: () {
+                    if (nav.mounted) CameraRemoteHelp.show(nav.context, vendor: vendor);
+                  })
               : null,
         ));
         return;

@@ -23,6 +23,8 @@
 //   slug: kak-vybrat-programmu-dlya-kafe
 //   title: Как выбрать программу для кафе
 //   description: Короткое описание для поиска, до 160 символов.
+//   short: Прямой ответ на вопрос из заголовка, 1–3 предложения (по желанию).
+//   faq: Вопрос? :: Ответ.   (по желанию, несколько строк)
 //   tags: Выбор системы, Открытие заведения
 //   ---
 //   Текст в Markdown: ## и ### заголовки, абзацы, списки «- » и «1. »,
@@ -194,7 +196,8 @@ export function readPosts(dir = POSTS_DIR, warn = () => {}) {
       i++;
       while (i < lines.length && lines[i].trim() !== '---') {
         const m = /^([a-z]+):\s*(.*)$/.exec(lines[i]);
-        if (m) meta[m[1]] = m[2].trim();
+        if (m && m[1] === 'faq') (meta.faq ||= []).push(m[2].split('::').map((x) => x.trim()));
+        else if (m) meta[m[1]] = m[2].trim();
         i++;
       }
       i++;
@@ -209,6 +212,9 @@ export function readPosts(dir = POSTS_DIR, warn = () => {}) {
         slug: meta.slug || '',
         title: meta.title || '',
         description: meta.description || '',
+        // «Коротко» — прямой ответ сразу под заголовком; faq — «Вопрос :: Ответ».
+        short: meta.short || '',
+        faq: (meta.faq || []).filter((x) => x.length === 2 && x[0] && x[1]),
         tags: (meta.tags || '').split(',').map((t) => t.trim()).filter(Boolean),
         // Внеочередной пост (новость о новой функции): выходит в свою дату,
         // в расписание «по 2 поста через день» не считается.
@@ -290,6 +296,7 @@ ${body}
   <p class="muted foot-note">Материалы блога носят справочный характер. Законы и цены меняются — сверяйтесь с первоисточниками и консультируйтесь с бухгалтером или юристом.</p>
   <p class="muted foot-note">Оплата банковскими картами «Мир», Visa, Mastercard и через СБП — платёжный сервис Robokassa</p>
   <p class="muted foot-req">ИП Бикоев Константин Николаевич · ИНН 151211052290 · ОГРНИП 326150000028364</p>
+  <p class="muted foot-req">Поддержка: <a href="mailto:zalpos@mail.ru">zalpos@mail.ru</a>, чат на сайте и в кабинете · <a href="/kontakty/">Контакты и документы</a></p>
 </div></footer>
 </body>
 </html>
@@ -321,8 +328,14 @@ function pager(page, pages, base) {
 const CTA = `<aside class="cta">
   <p>${BRAND} — касса и управление заведением: карта зала, оплата и фискальные чеки, склад, брони, бонусы и приложение гостя. Подходит кофейне, ресторану и сети из десятков точек. Касса на Android и Windows, кабинет в браузере. 7 дней бесплатно, карта не нужна.</p>
   <a class="btn" href="/">Подключить бесплатно на zalpos.ru</a>
-  <a class="btn btn-ghost" href="/guide/">Как всё устроено</a>
+  <a class="btn btn-ghost" href="/?to=demo">Потыкать живую кассу на сайте</a>
+  <p class="cta-links"><a href="/?to=calc">Посчитать выгоду за год</a> · <a href="/podpiska/#tarify">Сравнить тарифы</a> · <a href="/guide/">Как всё устроено</a></p>
 </aside>`;
+
+/** Дней пробного периода — из тарифов. */
+function trialOf(plans) {
+  return Number((plans || catalogPlans()).find((p) => Number(p.trialDays) > 0)?.trialDays) || 7;
+}
 
 /** «Читайте также»: заголовок и дата, как список ссылок. */
 function relatedBlock(list) {
@@ -577,8 +590,10 @@ ${appCta}`;
     }
   }
 
-  const faq = readFaq();
+  const faq = readFaq().map((f) => ({ ...f, g: f.g || 'Другое' }));
   if (faq.length) {
+    const order = ['Тарифы и оплата', 'Начало работы и техника', 'Чеки, налоги и маркировка', 'Склад и деньги', 'Гости и доставка', 'Данные и безопасность'];
+    const groups = [...new Set([...order, ...faq.map((f) => f.g)])].filter((g) => faq.some((f) => f.g === g));
     const intro = `Ответы на частые вопросы о ${BRAND}: пробный период и оплата, устройства и установка кассы, онлайн-касса и 54-ФЗ, данные гостей, перенос из другой программы.`;
     const head = ldJson({
       '@context': 'https://schema.org',
@@ -587,8 +602,11 @@ ${appCta}`;
     });
     const body = `<nav class="crumbs"><a href="/">Главная</a> / Частые вопросы</nav>
 <header class="list-head"><h1>Частые вопросы о ${BRAND}</h1><p>${typo(esc(intro))}</p></header>
+<nav class="topics">${groups.map((g, i) => `<a href="#t${i + 1}">${esc(g)} <span>${faq.filter((f) => f.g === g).length}</span></a>`).join('')}</nav>
 <div class="content">
-${faq.map((f) => `<h2>${uiText(f.q)}</h2>\n<p>${uiText(f.a)}</p>`).join('\n')}
+${groups.map((g, i) => `<h2 id="t${i + 1}">${esc(g)}</h2>
+${faq.filter((f) => f.g === g).map((f) => `<details class="qa"><summary><h3>${uiText(f.q)}</h3></summary><p>${uiText(f.a)}</p></details>`).join('\n')}
+${i % 2 ? `<p class="faq-cta"><a class="btn" href="/#/signup">Попробовать ${trialOf(plans)} дней бесплатно</a><span>Без карты, перенос меню и склада — бесплатно</span></p>` : ''}`).join('\n')}
 </div>
 ${appCta.replace('эта инструкция', 'есть подробная инструкция').replace('Открыть инструкцию с видео', 'Инструкция с видео')}`;
     page(faqDir, 'index.html', `${SITE}/faq/`, layout({
@@ -602,7 +620,7 @@ ${appCta.replace('эта инструкция', 'есть подробная и�
   }
   // Страницы под вид заведения и «Переезд на ZalPOS».
   const landings = readLandings();
-  const trialDays = Number((plans || catalogPlans()).find((p) => Number(p.trialDays) > 0)?.trialDays) || 7;
+  const trialDays = trialOf(plans);
   const startPrice = Math.min(...(plans || catalogPlans()).filter((p) => !p.isChainPlan && Number(p.priceRub) > 0).map((p) => Number(p.priceRub)), Infinity);
   // Старые страницы — заново. Только свои папки: блог, инструкцию и файлы
   // кабинета в той же папке сайта не трогаем.
@@ -1007,22 +1025,54 @@ ${guide.map((sec) => `<h2>${esc(sec.title)}</h2>
           { '@type': 'ListItem', position: 2, name: 'Что входит в подписку', item: url },
         ],
       });
-    const planTable = (list) => list.length ? `<div class="table-wrap"><table>
-<thead><tr><th>Тариф</th><th>Цена</th><th>Что входит</th></tr></thead>
-<tbody>${list.map((p) => `<tr><td><b>${esc(p.name)}</b></td><td>${esc(p.price)}</td><td>${esc(p.includes.join('; '))}</td></tr>`).join('')}</tbody>
-</table></div>` : '';
+    // «Тема: подробности» — темой наружу, подробности по нажатию (текст в странице есть всегда).
+    const factHtml = (x) => {
+      const m = /^([^:.]{3,70}): (.+)$/s.exec(x);
+      const text = uiText(m ? m[2][0].toUpperCase() + m[2].slice(1) : x).replace(/https:\/\/zalpos\.ru(\/[a-z0-9/-]*)/g, '<a href="$1">открыть страницу</a>');
+      return m ? `<details class="qa"><summary><h3>${uiText(m[1])}</h3></summary><p>${text}</p></details>` : `<p>${text}</p>`;
+    };
+    // Сравнение: тарифы — столбцами, строки — только то, чем они отличаются,
+    // и одной строкой то, что есть везде.
+    const money = (n) => (Number(n) > 0 ? `${Math.round(Number(n)).toLocaleString('ru-RU')} ₽` : '—');
+    const upTo = (n) => (Number(n) > 0 ? String(n) : 'без лимита');
+    const planTable = (list) => {
+      if (!list.length) return '';
+      const chain = list[0].isChainPlan;
+      // Одинаковое во всех тарифах — одной ячейкой: видно, что разницы нет.
+      const row = (name, f) => {
+        const v = list.map(f);
+        return `<tr><th scope="row">${name}</th>${new Set(v).size === 1 ? `<td colspan="${v.length}">${v[0]}</td>` : v.map((x) => `<td>${x}</td>`).join('')}</tr>`;
+      };
+      return `<div class="table-wrap plans-table"><table>
+<thead><tr><th></th>${list.map((p) => `<th scope="col">${esc(p.name || p.id)}</th>`).join('')}</tr></thead>
+<tbody>${[
+    row(chain ? 'Первая точка, в месяц' : 'В месяц', (p) => `<b>${money(p.priceRub)}</b>`),
+    chain ? row('Каждая следующая точка', (p) => money(p.priceRubAdditional)) : '',
+    row('За 6 месяцев', (p) => money(p.priceRubSemiannual)),
+    row('За год', (p) => money(p.priceRubYearly)),
+    row(`Устройств с кассой${chain ? ' на точке' : ''}`, (p) => upTo(p.maxDevices)),
+    row(`Курьеров${chain ? ' на точке' : ''}`, (p) => (Number(p.maxCouriers) === 0 ? '—' : upTo(p.maxCouriers))),
+    row('Сотрудников', () => 'без ограничений'),
+    row('ИИ-помощники', (p) => (p.aiEnabled ? 'входят' : '—')),
+    row('Все функции', () => 'касса, склад, бухгалтерия, доставка, приложение гостя — без доплат'),
+    row('Приоритетная поддержка', (p) => (p.prioritySupport ? 'есть' : '—')),
+  ].join('')}</tbody>
+</table></div>`;
+    };
+    const rawPlans = facts.plans.raw || [];
     const body = `<nav class="crumbs"><a href="/">Главная</a> / Что входит в подписку</nav>
 <article class="post">
   <h1>Что входит в подписку ${BRAND}</h1>
   <div class="content">
 <p class="lead">${uiText(facts.summary)}</p>
-<h2>Главное</h2>
-<ul>${facts.facts.map((x) => `<li>${uiText(x)}</li>`).join('')}</ul>
-<h2>Тарифы для одного заведения</h2>
-${planTable(facts.plans.single)}
-${facts.plans.chain.length ? `<h2>Тарифы для сети</h2>
-${planTable(facts.plans.chain)}` : ''}
+<h2 id="tarify">Тарифы для одного заведения</h2>
+<p>Модулей за отдельные деньги нет: функции во всех тарифах одинаковые. Выбирайте по числу устройств с кассой и курьеров. Две точки и больше — смотрите тарифы для сети: гости, бонусы и кабинет общие, вторая и следующие точки дешевле первой.</p>
+${planTable(rawPlans.filter((p) => !p.isChainPlan))}
+${facts.plans.chain.length ? `<h2 id="set">Тарифы для сети</h2>
+${planTable(rawPlans.filter((p) => p.isChainPlan))}` : ''}
 <p>Скидка при оплате за 6 месяцев — ${esc(facts.plans.halfDiscount || 'нет')}, за год — ${esc(facts.plans.yearDiscount || 'нет')}. Актуальные цены всегда в разделе «Тарифы» на главной.</p>
+<h2>Главное — по темам</h2>
+${facts.facts.filter((x) => !x.startsWith('Тарифы отличаются')).map(factHtml).join('\n')}
 <h2>Возможности — в каждом тарифе</h2>
 ${facts.features.map((x) => `<h3>${esc(x.title)}</h3>
 <p>${uiText(x.desc)}</p>`).join('\n')}
@@ -1035,17 +1085,55 @@ ${facts.sections.map((sec) => `<h3>${esc(sec.title)}</h3>
 </article>
 <aside class="cta">
   <p>Пробный период — бесплатно, карта не нужна. Перенос меню и склада из прежней кассы — тоже бесплатно.</p>
-  <a class="btn" href="/">Подключить бесплатно</a>
-  <a class="btn btn-ghost" href="/guide/">Инструкция с видео</a>
+  <a class="btn" href="/#/signup">Подключить бесплатно</a>
+  <a class="btn btn-ghost" href="/?to=calc">Посчитать выгоду за год</a>
 </aside>`;
     page(out, 'podpiska/index.html', url, layout({
-      title: `Что входит в подписку ${BRAND}: тарифы, возможности, подключения`,
+      title: `Тарифы ${BRAND}: сравнение и что входит в подписку`,
       description: `Тарифы ${BRAND} с ценами, что входит в каждый: касса, зал, склад, доставка, приложение гостя и курьера, Честный знак, ЕГАИС, банки и 1С. Без процента с продаж.`,
       canonical: url,
       body,
       extraHead: head,
       back: { href: '/', wide: 'На главную', narrow: 'Главная' },
     }), '0.9');
+  }
+  // Кто мы и где документы: обычной страницей — главная живёт на скриптах.
+  {
+    const url = `${SITE}/kontakty/`;
+    const doc = (href, name, what) => `<li><a href="${href}">${name}</a> — ${what}</li>`;
+    page(out, 'kontakty/index.html', url, layout({
+      title: `Контакты, реквизиты и документы ${BRAND}`,
+      description: `Кто стоит за ${BRAND}, как связаться с поддержкой, реквизиты для договора и счёта, оферта, политика данных, оплата и возврат.`,
+      canonical: url,
+      extraHead: ldJson({
+        '@context': 'https://schema.org', '@type': 'Organization', '@id': `${SITE}/#org`, name: BRAND, url: `${SITE}/`, logo: `${SITE}/favicon.png`,
+        legalName: 'ИП Бикоев Константин Николаевич', taxID: '151211052290', email: 'zalpos@mail.ru',
+        contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: 'zalpos@mail.ru', availableLanguage: 'Russian' },
+      }),
+      body: `<nav class="crumbs"><a href="/">Главная</a> / Контакты и документы</nav>
+<article class="post">
+  <h1>Контакты и документы ${BRAND}</h1>
+  <div class="content">
+<p class="lead">${BRAND} разрабатывает и поддерживает ИП Бикоев Константин Николаевич. Программа, база и резервные копии — на серверах в России.</p>
+<h2>Как связаться</h2>
+<ul><li>Чат поддержки — на <a href="/">главной странице</a> (значок в углу) и в кабинете, раздел «Поддержка».</li><li>Почта — <a href="mailto:zalpos@mail.ru">zalpos@mail.ru</a>.</li><li>Работает ли сервис сейчас — <a href="/#/status">статус сервиса</a>.</li></ul>
+<h2>Реквизиты</h2>
+<ul><li>ИП Бикоев Константин Николаевич</li><li>ИНН 151211052290</li><li>ОГРНИП 326150000028364</li><li>В реестре операторов персональных данных Роскомнадзора — № 15-26-005190</li></ul>
+<h2>Документы</h2>
+<ul>${[
+    doc('/#/legal/offer', 'Оферта', 'условия подписки: что вы получаете, оплата, сроки, ответственность'),
+    doc('/#/legal/payment', 'Оплата и возврат', 'способы оплаты, автопродление, возврат за неиспользованные дни'),
+    doc('/#/legal/privacy', 'Политика конфиденциальности', 'какие данные храним, где, сколько и зачем'),
+    doc('/#/legal/consent', 'Согласие на обработку данных', 'то, что вы подтверждаете при регистрации'),
+    doc('/#/demo-photos', 'Авторы фотографий', 'снимки блюд в демо и лицензии'),
+  ].join('')}</ul>
+<h2>Коротко об условиях</h2>
+<ul><li>Пробный период — ${trialOf(plans)} дней, карта не нужна.</li><li>Перенос меню, склада и гостей из прежней программы — бесплатно.</li><li>Процент с продаж, доставки и онлайн-оплаты ${BRAND} не берёт.</li><li>Данные после окончания подписки хранятся 14 дней, выгрузить их можно в любой момент.</li></ul>
+  </div>
+</article>
+${CTA}`,
+      back: { href: '/', wide: 'На главную', narrow: 'Главная' },
+    }), '0.5');
   }
   keep.save();
   return { urls, guide: arts.length, faq: faq.length, landings: landings.length };
@@ -1125,15 +1213,19 @@ export function build({ today = todayMsk(), all = false, out = CONSOLE, postsDir
         { '@type': 'ListItem', position: 2, name: 'Блог', item: `${SITE}/blog/` },
         { '@type': 'ListItem', position: 3, name: p.title, item: url },
       ],
-    }) + `<meta property="article:published_time" content="${p.date}">\n`
+    }) + (p.faq.length ? ldJson({
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: p.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+    }) : '') + `<meta property="article:published_time" content="${p.date}">\n`
       + (p.updated ? `<meta property="article:modified_time" content="${p.updated}">\n` : '')
       + p.tags.map((t) => `<meta property="article:tag" content="${esc(t)}">\n`).join('');
     const body = `<nav class="crumbs"><a href="/">Главная</a> / <a href="/blog/">Блог</a>${p.tags[0] ? ` / <a href="/blog/tema/${slugify(p.tags[0])}/">${esc(p.tags[0])}</a>` : ''}</nav>
 <article class="post">
   <h1>${typo(esc(p.title))}</h1>
   <p class="meta">Опубликовано <time datetime="${p.date}">${humanDate(p.date)}</time> · ${readingMinutes(p.body)} мин чтения${p.updated ? ` · обновлено ${humanDate(p.updated)}` : ''}</p>
-${toc.length >= 2 ? `  <nav class="toc" aria-label="Содержание"><p class="block-title">Содержание</p><ol>${toc.map((h) => `<li><a href="#${h.id}">${typo(esc(h.text))}</a></li>`).join('')}</ol></nav>\n` : ''}  <div class="content">
-${rendered.html}
+${p.short ? `  <div class="short"><p class="block-title">Коротко</p><p>${typo(esc(p.short))}</p></div>\n` : ''}${toc.length >= 2 ? `  <nav class="toc" aria-label="Содержание"><p class="block-title">Содержание</p><ol>${toc.map((h) => `<li><a href="#${h.id}">${typo(esc(h.text))}</a></li>`).join('')}</ol></nav>\n` : ''}  <div class="content">
+${rendered.html}${p.faq.length ? `\n<h2 id="voprosy">Вопросы и ответы</h2>\n${p.faq.map(([q, a]) => `<h3>${typo(esc(q))}</h3>\n<p>${typo(esc(a))}</p>`).join('\n')}` : ''}
   </div>
 ${p.tags.length ? `  <p class="tags">${p.tags.map((t) => `<a href="/blog/tema/${slugify(t)}/">${esc(t)}</a>`).join('')}</p>\n` : ''}</article>
 ${related.length ? relatedBlock(related) : ''}
@@ -1164,14 +1256,14 @@ ${tagNav}
 ${pager(n, pages, base)}`;
       write(`${base.replace(/^\/blog\//, '')}${n === 1 ? '' : `page/${n}/`}index.html`, layout({
         title: n > 1 ? `${metaTitle} — страница ${n}` : metaTitle,
-        description: intro,
+        description: n > 1 ? `Страница ${n} из ${pages}. ${intro}` : intro,
         canonical,
         body,
       }));
     }
     return pages;
   };
-  const blogIntro = 'Статьи для владельцев и управляющих кафе, ресторанов, баров и лаунжей: как выбрать кассу и POS-систему, считать фудкост, вести склад, работать с ЕГАИС и 54-ФЗ, мотивировать персонал и возвращать гостей.';
+  const blogIntro = 'Владельцам кафе, ресторанов, баров и лаунжей: как выбрать кассу, считать фудкост, вести склад, работать с ЕГАИС и 54-ФЗ, возвращать гостей.';
   const blogPages = listPages(posts, '/blog/', 'Блог ZalPOS', blogIntro, `Блог ${BRAND}: автоматизация кафе и ресторанов`);
   const tagPages = new Map();
   for (const [s, t] of tags) {

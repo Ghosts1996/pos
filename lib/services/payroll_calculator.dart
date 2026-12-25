@@ -50,6 +50,16 @@ class PayrollResult {
   final Set<String> editors;
   final int longShifts;
 
+  /// Закрыты сами: сотрудник забыл отметить уход (часы — до 8).
+  final int autoShifts;
+
+  /// Оклад за смену короче часа и второй оклад за те же сутки.
+  final int shortShifts;
+  final int doubleDays;
+
+  /// Часы, которые накрыли друг друга в двух сменах, — оплачены один раз.
+  final double overlapHours;
+
   PayrollResult({
     required this.employee,
     required this.normalHours,
@@ -78,6 +88,10 @@ class PayrollResult {
     this.selfEditedShifts = 0,
     this.editors = const {},
     this.longShifts = 0,
+    this.autoShifts = 0,
+    this.shortShifts = 0,
+    this.doubleDays = 0,
+    this.overlapHours = 0,
   });
 
   double get totalHours => normalHours + overtimeHours;
@@ -90,7 +104,8 @@ class PayrollResult {
   double get total => wages + tips;
 
   /// Есть что проверить: ручные правки или очень длинные смены.
-  bool get needsReview => manualShifts > 0 || longShifts > 0;
+  bool get needsReview =>
+      manualShifts > 0 || longShifts > 0 || autoShifts > 0 || shortShifts > 0 || doubleDays > 0 || overlapHours > 0.01;
 }
 
 /// Считает зарплату сотрудника за период по его же личным сменам и
@@ -107,6 +122,9 @@ class PayrollCalculator {
   /// это одна рабочая смена — оклад за неё один, а часы для переработки
   /// складываются. Иначе один выход на работу оплачивался бы дважды.
   static const shiftMergeGap = Duration(hours: 3);
+
+  /// Оклад за смену короче — пометка «проверьте»: могли нажать случайно.
+  static const shortShiftHours = 1.0;
 
   /// Смена длиннее — пометка «проверьте» в отчёте.
   static const longShiftHours = 14.0;
@@ -166,6 +184,13 @@ class PayrollCalculator {
     double checkRevenue = 0, checkPay = 0;
     double hookahRevenue = 0, hookahPersonal = 0, hookahPay = 0;
     double barRevenue = 0, barPersonal = 0, barPay = 0;
+    final paidDays = <DateTime, int>{};
+    for (final g in groups) {
+      if (g.terms?.shiftRateEnabled != true) continue;
+      final d = g.start.subtract(const Duration(hours: 5)); // рабочие сутки — с пяти утра
+      final day = DateTime(d.year, d.month, d.day);
+      paidDays[day] = (paidDays[day] ?? 0) + 1;
+    }
     if (credits.isEmpty && salesRevenue > 0) {
       checkRevenue = salesRevenue;
       checkPay = salesRevenue * employee.payTerms.percentFor('check') / 100;
@@ -229,12 +254,17 @@ class PayrollCalculator {
       selfEditedShifts: manual.where((s) => s.selfEdited).length,
       editors: {for (final s in manual) if (s.editedByName.isNotEmpty) s.editedByName},
       longShifts: closed.where((s) => s.paidHours > longShiftHours).length,
+      autoShifts: closed.where((s) => s.autoClosed && !s.manual).length,
+      shortShifts: groups.where((g) => g.terms?.shiftRateEnabled == true && g.hours < shortShiftHours).length,
+      doubleDays: paidDays.values.where((n) => n > 1).length,
+      overlapHours: closed.fold<double>(0, (a, s) => a + s.paidHours) - groups.fold<double>(0, (a, g) => a + g.hours),
     );
   }
 
   /// Закрытые смены с положительной длиной по времени начала. Соседние
   /// склеиваются в одну рабочую смену, если [mergeable] для обеих (оклад
-  /// за смену) и перерыв меньше [shiftMergeGap].
+  /// за смену) и перерыв меньше [shiftMergeGap]. Смены, которые накрыли друг
+  /// друга (ручная запись поверх открытой), — одно время, а не два.
   static List<_WorkedShift> _group(
     List<StaffShiftModel> shifts,
     bool Function(StaffShiftModel) mergeable, {
@@ -246,21 +276,25 @@ class PayrollCalculator {
     DateTime? lastEnd;
     var lastMergeable = false;
     for (final s in closed) {
-      final m = mergeable(s);
-      if (lastEnd != null && m && lastMergeable && s.effectiveStart.difference(lastEnd) < shiftMergeGap) {
-        out.last.hours += s.paidHours;
+      final m = mergeable(s), end = s.endedAt!;
+      final from = lastEnd != null && lastEnd.isAfter(s.effectiveStart) ? lastEnd : s.effectiveStart;
+      if (!end.isAfter(from)) continue;
+      final hours = end.difference(from).inSeconds / 3600.0;
+      if (lastEnd != null && m && lastMergeable && from.difference(lastEnd) < shiftMergeGap) {
+        out.last.hours += hours;
       } else {
-        out.add(_WorkedShift(s.paidHours, termsOf?.call(s)));
+        out.add(_WorkedShift(from, hours, termsOf?.call(s)));
         lastMergeable = m;
       }
-      if (lastEnd == null || s.endedAt!.isAfter(lastEnd)) lastEnd = s.endedAt;
+      lastEnd = end;
     }
     return out;
   }
 }
 
 class _WorkedShift {
+  final DateTime start;
   double hours;
   final PayTerms? terms;
-  _WorkedShift(this.hours, this.terms);
+  _WorkedShift(this.start, this.hours, this.terms);
 }

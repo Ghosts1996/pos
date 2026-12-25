@@ -1843,6 +1843,27 @@ describe("Зарплата: часы и ставки нельзя накрути
       { status: "closed", endedAt: serverTimestamp() }));
   });
 
+  it("забытую смену касса закрывает сама — не дольше восьми часов", async () => {
+    const start = Date.now() - 30 * H;
+    await seedShift("old", { employeeId: "e1", status: "open", startedAt: ts(start), endedAt: null, manual: false });
+    const db = ctxFor("empA"), ref = doc(db, "tenants/tenantA/staffShifts/old");
+    await assertFails(updateDoc(ref, { status: "closed", autoClosed: true, endedAt: ts(start + 15 * H) }));
+    await assertSucceeds(updateDoc(ref, { status: "closed", autoClosed: true, endedAt: ts(start + 8 * H) }));
+  });
+
+  it("условия уволенного: ровно как в карточке, один раз", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/employees/e9"), { role: "employee", hourlyRateEnabled: true, hourlyRate: 200, payHistory: [] });
+    });
+    const db = ctxFor("empA"), ref = doc(db, "tenants/tenantA/formerEmployees/e9");
+    await assertFails(setDoc(ref, { hourlyRateEnabled: true, hourlyRate: 900, payHistory: [] }));
+    await assertFails(setDoc(ref, { hourlyRateEnabled: true, hourlyRate: 200, payHistory: [], pinHash: "x" }));
+    await assertFails(setDoc(doc(db, "tenants/tenantA/formerEmployees/nobody"), { hourlyRate: 200 }));
+    await assertSucceeds(setDoc(ref, { hourlyRateEnabled: true, hourlyRate: 200, payHistory: [] }));
+    await assertFails(updateDoc(ref, { hourlyRate: 900 }));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/formerEmployees/e9")));
+  });
+
   it("ручная правка — только с пометкой manual, не в будущем и не длиннее суток", async () => {
     const db = ctxFor("empA");
     const start = Date.now() - 30 * H;

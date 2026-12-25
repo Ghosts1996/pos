@@ -763,7 +763,7 @@ function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
   const app = s.source === "app";
   const lines = [
     ...(pointName ? [`${POINT_MARK} ${pointName}`] : []),
-    `${type === "delivery" ? "🛵 ДОСТАВКА" : "🥡 САМОВЫВОЗ"} · №${orderNo(s.id, s.orderNo)}${CHANNEL_LABEL[s.channel] ? ` · ${CHANNEL_LABEL[s.channel]}` : app ? " · 📱 из приложения" : s.source === "kiosk" ? " · 🖐 киоск" : ""}`,
+    `${type === "delivery" ? "🛵 ДОСТАВКА" : "🥡 САМОВЫВОЗ"} · №${orderNo(s.id, s.orderNo)}${CHANNEL_LABEL[s.channel] ? ` · ${CHANNEL_LABEL[s.channel]}` : needsConfirm(s) ? ` · ${CONFIRM_SOURCES[s.source]}` : ""}`,
     type === "delivery" ? "Везём гостю по адресу" : "Гость заберёт сам в заведении",
     `Статус: ${flow.label(type, s.deliveryStatus)}`,
     `Позиций: ${qty} · ${rub(total)}`,
@@ -780,8 +780,9 @@ function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
   if (paid > 0) lines.push(`💳 Оплачено онлайн: ${rub(paid)}`);
   else if (s.payMethod === "online") lines.push("Оплата: онлайн после подтверждения");
   else if (s.payMethod === "on_receipt") lines.push("Оплата: при получении");
-  if (app && flow.normalize(type, s.deliveryStatus) === "new") {
-    lines.push("☎️ Позвоните гостю с кассы и подтвердите заказ — телефон там");
+  else if (s.payMethod === "aggregator") lines.push("Оплата: в агрегаторе");
+  if (needsConfirm(s) && flow.normalize(type, s.deliveryStatus) === "new") {
+    lines.push(app ? "☎️ Позвоните гостю с кассы и подтвердите заказ — телефон там" : "👉 Подтвердите заказ на кассе — он уйдёт на кухню");
   }
   if (items.length) {
     lines.push(items.slice(0, 15).map((i) => `• ${i.name}${i.mods && i.mods.length ? ` (${i.mods.join(", ")})` : ""} ×${i.qty}`).join("\n"));
@@ -802,11 +803,16 @@ function deliveryCardText(s, tz, pendingItems = [], pointName = "") {
   return lines.join("\n");
 }
 
+// Заказ ждёт «Подтвердить» на кассе: до этого позиций в чеке нет, и статус
+// из чата оставил бы на кассе пустой чек.
+const CONFIRM_SOURCES = { app: "📱 из приложения", kiosk: "🖐 киоск", yandex_eda: "Яндекс Еда", kuper: "Купер" };
+const needsConfirm = (s) => Object.prototype.hasOwnProperty.call(CONFIRM_SOURCES, s.source || "");
+
 function deliveryKeyboard(s, addressUrl, courierUrl = null) {
   const type = s.orderType === "delivery" ? "delivery" : "takeaway";
   const rows = [];
-  // Заказ из приложения подтверждают на кассе после звонка гостю.
-  const awaitingCall = s.source === "app" && flow.normalize(type, s.deliveryStatus) === "new";
+  // Заказ из приложения, киоска, агрегатора подтверждают на кассе.
+  const awaitingCall = needsConfirm(s) && flow.normalize(type, s.deliveryStatus) === "new";
   const next = awaitingCall ? null : flow.next(type, s.deliveryStatus);
   if (next) rows.push([{ text: `▶️ ${flow.actionLabel(type, s.deliveryStatus)}`, callback_data: `s:${s.id}:${next}`, style: next === "done" ? "success" : "primary" }]);
   if (type === "delivery") {
@@ -2115,8 +2121,8 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         const inWork = s && (s.status === "active" || s.deliveryOpen === true);
         if (!s || !inWork || s.tableId !== TAKEAWAY_TABLE) { result = "Заказ уже закрыт"; return; }
         const type = s.orderType === "delivery" ? "delivery" : "takeaway";
-        if (s.source === "app" && flow.normalize(type, s.deliveryStatus) === "new") {
-          result = "Подтвердите на кассе после звонка гостю";
+        if (needsConfirm(s) && flow.normalize(type, s.deliveryStatus) === "new") {
+          result = s.source === "app" ? "Подтвердите на кассе после звонка гостю" : "Подтвердите заказ на кассе";
           return;
         }
         if (!flow.canMove(type, s.deliveryStatus, arg)) {
@@ -2990,7 +2996,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     const card = (await cardRef.get()).data();
     const venue = await venueOf(tid);
     let pending = [];
-    if (s.source === "app" && !(s.orderItems || []).length) {
+    if (needsConfirm(s) && !(s.orderItems || []).length) {
       const g = await tenantRef(tid).collection("guestOrders").where("sessionId", "==", s.id).get();
       pending = g.docs.map((d) => d.data()).filter((o) => o.status === "new").flatMap((o) => o.items || []);
     }

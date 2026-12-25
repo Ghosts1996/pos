@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../services/ware_break.dart';
+import 'ware_break_sheet.dart';
 import '../services/staff_session_store.dart';
 import '../models/employee.dart';
 import '../models/shift_model.dart';
@@ -59,6 +61,7 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
   final _fs = FirestoreService();
   final _link = GuestLinkService();
   bool _busy = false;
+  late final _ware = WareBreak.available();
   // Подписки — один раз на открытие меню. Новый поток при каждой
   // перерисовке заново подключал StreamBuilder: пункты на миг пропадали,
   // лента меняла высоту и дёргалась при прокрутке (видео владельца 15.12).
@@ -593,11 +596,24 @@ class _EmployeeDrawerState extends State<EmployeeDrawer> {
       ),
       _item(
         icon: Icons.fact_check_outlined,
-        title: 'Инвентаризация',
+        title: 'Ревизия',
         subtitle: 'Пересчёт фактических остатков склада',
         tint: stockTint,
         onTap: () => _goIf(StaffPerms.stock, InventoryCountEntryScreen(employee: widget.employee)),
       ),
+      if (kSaasMode)
+        FutureBuilder<bool>(
+          future: _ware,
+          builder: (_, s) => s.data != true
+              ? const SizedBox.shrink()
+              : _item(
+                  icon: Icons.wine_bar_outlined,
+                  title: 'Бой посуды',
+                  subtitle: 'Разбили — списать со склада',
+                  tint: stockTint,
+                  onTap: () => showWareBreak(context, employee: widget.employee),
+                ),
+        ),
       if (kSaasMode && profile.showJournals)
         _item(
           icon: Icons.checklist_rounded,

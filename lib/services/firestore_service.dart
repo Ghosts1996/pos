@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'app_scope.dart';
+import 'chestny_znak_service.dart';
+import 'keg_service.dart';
 import 'people_directory.dart';
 import 'signals/signal_hub.dart';
 import '../utils/courses.dart';
@@ -50,6 +52,7 @@ import '../utils/guest_items.dart';
 import '../utils/loyalty_refund.dart';
 import '../utils/recipe_math.dart';
 import '../utils/stock_codes.dart';
+import '../utils/revision.dart';
 import '../utils/stock_zones.dart';
 import '../utils/checkout_checks.dart';
 import '../utils/reopen_check.dart';
@@ -220,19 +223,23 @@ class FirestoreService {
 
   /// Гость оформил заказ в приложении, сотрудник позвонил и подтверждает:
   /// позиции встают в чек (цены — из меню), статус — «Принят».
-  Future<void> acceptAppOrder(SessionModel session, {required String employeeName, String employeeId = ''}) async {
+  /// Возвращает позиции заказа, которые сейчас в стоп-листе.
+  Future<List<String>> acceptAppOrder(SessionModel session,
+      {required String employeeName, String employeeId = ''}) async {
+    final stopped = <String>{};
     final link = GuestLinkService();
     final pending = await AppScope.col('guestOrders')
         .where('sessionId', isEqualTo: session.id)
         .where('status', isEqualTo: 'new')
         .get();
     for (final d in pending.docs) {
-      await link.acceptGuestOrder(GuestOrder.fromDoc(d), employeeName, employeeId: employeeId);
+      stopped.addAll(await link.acceptGuestOrder(GuestOrder.fromDoc(d), employeeName, employeeId: employeeId));
     }
     final fresh = (await AppScope.col('sessions').doc(session.id).get()).data();
     if (DeliveryFlow.normalize(session.orderType, fresh?['deliveryStatus'] as String?) == 'new') {
       await setDeliveryStatus(session.id, 'accepted');
     }
+    return stopped.toList();
   }
 
   /// Отмена заказа с собой/доставки: чек уходит из работы, новые позиции
@@ -250,7 +257,9 @@ class FirestoreService {
       final data = (await tx.get(ref)).data();
       if (data == null) return 'Заказ не найден';
       final type = (data['orderType'] ?? '').toString();
-      if (!DeliveryFlow.canCancel(type, data['deliveryStatus'] as String?)) {
+      // Агрегатор уже отменил, а чек остался открытым — его можно убрать.
+      final left = kSaasMode && data['deliveryStatus'] == 'cancelled' && (data['status'] ?? 'active') == 'active';
+      if (!left && !DeliveryFlow.canCancel(type, data['deliveryStatus'] as String?)) {
         return 'Заказ уже ${DeliveryFlow.label(type, data['deliveryStatus'] as String?).toLowerCase()}';
       }
       final table = (await tx.get(tableRef)).data();
@@ -270,7 +279,7 @@ class FirestoreService {
         if (kSaasMode) 'fiscalNeed': true,
       });
       if (wasActive && table != null) {
-        final ids = ((table['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList()..remove(sessionId);
+        final ids = ((table['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList()..removeWhere((e) => e == sessionId);
         tx.update(tableRef, {'activeSessionIds': ids, 'status': ids.isEmpty ? 'free' : 'occupied'});
       }
       for (final d in pending.docs) {
@@ -724,6 +733,7 @@ class FirestoreService {
     final tableRef = AppScope.col('tables').doc(tableId);
     final newRef = AppScope.col('sessions').doc();
 
+    var gone = const <String, int>{}, stay = const <String, int>{};
     await _db.runTransaction((tx) async {
       final fromSnap = await tx.get(fromRef);
       final tableSnap = await tx.get(tableRef);
@@ -797,12 +807,15 @@ class FirestoreService {
         ServiceCharge.syncItems(keep, raw);
         part['orderItems'] = moved.map((e) => e.toMap()).toList();
       }
+      gone = qtyByItem(moved);
+      stay = qtyByItem(keep);
       tx.set(newRef, part);
       tx.update(fromRef, {'orderItems': keep.map((e) => e.toMap()).toList()});
       ids.add(newRef.id);
       tx.update(tableRef, {'activeSessionIds': ids, 'status': 'occupied'});
     });
 
+    await ChestnyZnakService().followItems(sessionId, newRef.id, moved: gone, kept: stay).catchError((Object _) {});
     await syncTableBusyUntil(tableId);
     return newRef.id;
   }
@@ -815,6 +828,7 @@ class FirestoreService {
     final intoRef = AppScope.col('sessions').doc(intoId), fromRef = AppScope.col('sessions').doc(fromId);
     var fromTable = '', intoTable = '', fromName = '';
     var moved = 0.0;
+    var gone = const <String, int>{};
     await _db.runTransaction((tx) async {
       final intoSnap = await tx.get(intoRef), fromSnap = await tx.get(fromRef);
       if (!intoSnap.exists || !fromSnap.exists) throw StateError('Счёт не найден — возможно, его уже закрыли');
@@ -825,6 +839,7 @@ class FirestoreService {
       intoTable = into.tableId;
       fromName = from.tableName;
       moved = from.totalWithDiscount;
+      gone = qtyByItem(from.orderItems);
       final tableRef = AppScope.col('tables').doc(from.tableId);
       final table = from.tableId.isEmpty ? null : (await tx.get(tableRef)).data();
 
@@ -859,6 +874,7 @@ class FirestoreService {
         tx.update(tableRef, {'activeSessionIds': ids, 'status': ids.isEmpty ? 'free' : 'occupied'});
       }
     });
+    await ChestnyZnakService().followItems(fromId, intoId, moved: gone).catchError((Object _) {});
     // Чаевые, которые гость уже попросил добавить к счёту, едут следом.
     try {
       final tips = await AppScope.col('tips').where('sessionId', isEqualTo: fromId).get();
@@ -871,6 +887,31 @@ class FirestoreService {
     if (intoTable != fromTable) await syncTableBusyUntil(intoTable);
     unawaited(AuditLogService.instance.log(
         action: 'checks_merged', employeeName: employeeName, sessionId: intoId, tableName: fromName, amount: moved));
+  }
+
+  /// Маркированный товар в счёте без отсканированного кода: «Кола 0,5 × 2».
+  /// Такая бутылка уйдёт в кассовый чек без «Честного знака».
+  Future<List<String>> unscannedMarked(SessionModel s) async {
+    final qty = qtyByItem(s.orderItems);
+    if (qty.isEmpty) return const [];
+    final menu = await menuItemsByIds(qty.keys.toSet());
+    final linked = [for (final m in menu.values) if (m.inventoryItemId.isNotEmpty && !m.byWeight) m];
+    if (linked.isEmpty) return const [];
+    final stock = await _stockByIds({for (final m in linked) m.inventoryItemId});
+    final marked = [
+      for (final m in linked)
+        if (stock[m.inventoryItemId]?.isMarked == true && stock[m.inventoryItemId]!.unit == InventoryUnit.pcs) m,
+    ];
+    if (marked.isEmpty) return const [];
+    final kegs = await KegService.instance.onTap();
+    final codes = <String, int>{};
+    for (final c in await ChestnyZnakService().codesForReceiptDetailed(s.id, qty: qty)) {
+      codes[c.menuItemId] = (codes[c.menuItemId] ?? 0) + 1;
+    }
+    return [
+      for (final m in marked)
+        if (kegForItem(kegs, m.id) == null && qty[m.id]! > (codes[m.id] ?? 0)) '${m.name} × ${qty[m.id]! - (codes[m.id] ?? 0)}',
+    ];
   }
 
   /// Ключ строки заказа для [splitOffItems].
@@ -998,6 +1039,16 @@ class FirestoreService {
         qty: qty);
   }
 
+  /// Готовые строки в открытый счёт (бой посуды): такая же, с той же ценой, —
+  /// прибавляется к прежней.
+  Future<void> addReadyLines(String sessionId, List<OrderItem> lines) => _editCheckItems(sessionId, (items) {
+        for (final l in lines) {
+          final k = items.indexWhere((i) => i.lineId == l.lineId && i.price == l.price);
+          k < 0 ? items.add(l) : items[k] = HourlyLines.served(items[k].plus(l.qty, employeeId: l.by.keys.firstOrNull ?? ''));
+        }
+        return true;
+      });
+
   /// Тайм-кафе: строка «Время в тайм-кафе» по времени за столом и числу
   /// гостей. Уже есть — пересчитываем её же (см. TimeCafe.line).
   Future<void> setTimeCafeLine(String sessionId, Duration sat, int guests, {double? perGuest}) async {
@@ -1068,6 +1119,16 @@ class FirestoreService {
         skipWeighed: skipWeighed,
         skipUnavailable: skipUnavailable,
         happyAt: happyAt);
+  }
+
+  /// Какие из позиций сейчас в стоп-листе.
+  Future<List<String>> stoppedNames(List<OrderItem> items) async {
+    final ids = {for (final i in items) if (i.menuItemId.isNotEmpty) i.menuItemId};
+    final docs = await Future.wait(ids.map((id) => AppScope.col('menuItems').doc(id).get()));
+    return [
+      for (final d in docs)
+        if (d.exists && d.data()?['available'] == false) '${d.data()?['name'] ?? ''}',
+    ];
   }
 
   /// Изменить количество позиции в заказе на delta (может быть отрицательным).
@@ -1308,16 +1369,26 @@ class FirestoreService {
   /// [edit] меняет список и возвращает true, если есть что сохранить.
   Future<void> _editCheckItems(String sessionId, bool Function(List<OrderItem> items) edit) async {
     final ref = AppScope.col('sessions').doc(sessionId);
+    var was = const <String, int>{}, now = const <String, int>{};
+    // Убрали упаковку с кодом «Честного знака» — код снова свободен.
+    void freeCodes() {
+      final less = {for (final e in was.entries) if ((now[e.key] ?? 0) < e.value) e.key: now[e.key] ?? 0};
+      if (kSaasMode && less.isNotEmpty) unawaited(ChestnyZnakService().release(sessionId, less).catchError((Object _) {}));
+    }
+
     if (NetStatus.online.value) {
       try {
         await _db.runTransaction((tx) async {
           final data = (await tx.get(ref)).data();
           if (data == null) return;
           final items = _openCheckItems(data);
+          was = qtyByItem(items);
           // Процент за обслуживание (SaaS) пересчитывается вместе со счётом.
           final changed = edit(items) | HourlyLines.sync(items) | ServiceCharge.syncItems(items, data);
+          now = qtyByItem(items);
           if (changed) tx.update(ref, {'orderItems': items.map((e) => e.toMap()).toList()});
         });
+        freeCodes();
         return;
       } on FirebaseException catch (e) {
         if (e.code != 'unavailable') rethrow;
@@ -1328,10 +1399,13 @@ class FirestoreService {
     final data = snap.data();
     if (data == null) throw StateError('Чека нет в памяти устройства — дождитесь связи');
     final items = _openCheckItems(data);
+    was = qtyByItem(items);
     if (!(edit(items) | HourlyLines.sync(items) | ServiceCharge.syncItems(items, data))) return;
     // Без await: без сети подтверждение сервера придёт только после её
     // возвращения, а локальная копия обновляется сразу.
     unawaited(ref.update({'orderItems': items.map((e) => e.toMap()).toList()}).catchError((Object _) {}));
+    now = qtyByItem(items);
+    freeCodes();
   }
 
   /// Позиции чека, который ещё можно править. Закрытый чек уже оплачен и
@@ -1704,7 +1778,7 @@ class FirestoreService {
     // 2. Убираем сессию из стола
     final tableRef = AppScope.col('tables').doc(tableId);
     Map<String, dynamic> freed(Map<String, dynamic>? data) {
-      final ids = ((data?['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList()..remove(sessionId);
+      final ids = ((data?['activeSessionIds'] ?? []) as List).map((e) => e.toString()).toList()..removeWhere((e) => e == sessionId);
       return {'activeSessionIds': ids, 'status': ids.isEmpty ? 'free' : 'occupied'};
     }
 
@@ -2117,7 +2191,7 @@ class FirestoreService {
   }
 
   /// Отменили позицию, которую уже приготовили: продукты потрачены —
-  /// списываем их по рецепту, иначе инвентаризация покажет недостачу.
+  /// списываем их по рецепту, иначе ревизия покажет недостачу.
   Future<int> writeOffVoidedItem(OrderItem line, {int qty = 1, String why = '', String employeeName = ''}) {
     final one = OrderItem(
       menuItemId: line.menuItemId,
@@ -2874,11 +2948,38 @@ class FirestoreService {
       ..sort((a, b) => a.at.compareTo(b.at));
   }
 
-  Future<void> addPayrollAdjustment(PayrollAdjustment a) => AppScope.col('payrollAdjustments').add(a.toMap());
+  /// [cashShiftId] — выдали наличными из кассы этой смены: в «Наличных в
+  /// кассе» сразу появляется выплата, и смена сходится.
+  Future<void> addPayrollAdjustment(PayrollAdjustment a, {String cashShiftId = ''}) async {
+    final batch = _db.batch();
+    final op = cashShiftId.isEmpty ? null : AppScope.col('cashOps').doc();
+    batch.set(AppScope.col('payrollAdjustments').doc(), {...a.toMap(), if (op != null) 'cashOpId': op.id});
+    if (op != null) {
+      batch.set(
+          op,
+          CashOp(
+            id: op.id,
+            shiftId: cashShiftId,
+            type: CashOpType.payout,
+            amount: a.amount,
+            comment: a.type == PayrollAdjustment.advance ? 'Аванс (зарплата)' : 'Зарплата',
+            employeeName: a.createdBy,
+            createdAt: DateTime.now(),
+          ).toMap());
+    }
+    await batch.commit();
+  }
 
-  Future<void> cancelPayrollAdjustment(String id, String by) => AppScope.col('payrollAdjustments')
-      .doc(id)
-      .update({'cancelled': true, 'cancelledBy': Pd.who(by), 'cancelledAt': Timestamp.fromDate(DateTime.now())});
+  Future<void> cancelPayrollAdjustment(PayrollAdjustment a, String by) async {
+    final mark = {'cancelled': true, 'cancelledBy': Pd.who(by), 'cancelledAt': Timestamp.fromDate(DateTime.now())};
+    final batch = _db.batch()..update(AppScope.col('payrollAdjustments').doc(a.id), mark);
+    // Деньги были из кассы — возвращаются в неё.
+    if (a.cashOpId.isNotEmpty) {
+      final op = AppScope.col('cashOps').doc(a.cashOpId);
+      if ((await op.get()).data()?['cancelled'] == false) batch.update(op, mark);
+    }
+    await batch.commit();
+  }
 
   // ---------- НАЛИЧНЫЕ В КАССЕ ----------
 
@@ -3190,6 +3291,9 @@ class FirestoreService {
   Future<void> updateStaffShift(StaffShiftModel before, StaffShiftModel after, {required Employee editor}) async {
     await AppScope.col('staffShifts').doc(before.id).update({
       'startedAt': Timestamp.fromDate(after.startedAt),
+      // Начало поправили руками — считаем с него, а не с открытия заведения.
+      if (before.countFrom != null && after.startedAt.difference(before.startedAt).inMinutes.abs() >= 1)
+        'countFrom': FieldValue.delete(),
       'endedAt': after.endedAt != null ? Timestamp.fromDate(after.endedAt!) : null,
       'status': after.endedAt != null ? 'closed' : 'open',
       'manual': true,
@@ -3398,6 +3502,15 @@ class FirestoreService {
         if (!b.containsKey(k)) k: FieldValue.delete(),
     };
     if (patch.isEmpty) return false;
+    // Бонус сотруднику поменяли — проданное до этой минуты считается по
+    // прежнему (MenuItem.bonusAt).
+    if (patch.containsKey('staffBonus') || patch.containsKey('staffBonusPct')) {
+      final log = [...was.bonusWas, (DateTime.now(), was.staffBonus, was.staffBonusPct)];
+      patch['bonusWas'] = [
+        for (final (until, rub, pct) in log.skip(log.length > 30 ? log.length - 30 : 0))
+          {'until': Timestamp.fromDate(until), 'rub': rub, 'pct': pct},
+      ];
+    }
     // Вкл/выкл продажи руками — решение за админом: отметку автостопа снимаем.
     if (patch.containsKey('available')) {
       patch['autoStoppedBy'] = FieldValue.delete();
@@ -3521,6 +3634,24 @@ class FirestoreService {
   /// Список сотрудников разово — для отчётов. Не `employeesStream().first`:
   /// первый снимок подписки отдаётся из локального кэша, и сотрудник,
   /// заведённый на другом планшете, в «Зарплату» не попадал.
+  static const _payKeys = [
+    'name', 'role', 'position', 'hourlyRateEnabled', 'hourlyRate', 'shiftRateEnabled', 'shiftRate', //
+    'overtimeEnabled', 'overtimeThresholdHours', 'overtimeMultiplier', 'overtimeHourRate', 'salesPercentEnabled',
+    'salesPercentRate', 'checkPercentExcludesHookah', 'hookahPercentRate', 'barPercentRate', 'revenueSteps', 'payHistory',
+  ];
+
+  static Map<String, dynamic> _formerRecord(Map<String, dynamic> d) => {
+        for (final k in _payKeys)
+          if (d.containsKey(k)) k: d[k],
+        'firedAt': FieldValue.serverTimestamp(),
+      };
+
+  /// Уволенные — для расчёта за время, которое они отработали.
+  Future<List<Employee>> formerEmployeesOnce() async {
+    final snap = await AppScope.col('formerEmployees').get();
+    return snap.docs.map(Employee.fromDoc).toList();
+  }
+
   Future<List<Employee>> employeesOnce() async {
     final snap = await AppScope.col('employees').get();
     return snap.docs.map((d) => Employee.fromDoc(d)).toList();
@@ -3608,9 +3739,23 @@ class FirestoreService {
     final open =
         await AppScope.col('staffShifts').where('employeeId', isEqualTo: id).where('status', isEqualTo: 'open').get();
     for (final d in open.docs) {
-      await clockOut(d.id, id);
+      final since = (d.data()['startedAt'] as Timestamp?)?.toDate();
+      // Забытую смену не закрываем «сейчас»: в расчёт попали бы сутки и недели.
+      final stale = since != null && isStaleShift(since);
+      await clockOut(d.id, id, endedAt: stale ? since.add(const Duration(hours: 8)) : null);
     }
-    await AppScope.col('employees').doc(id).delete();
+    // Условия оплаты уволенного остаются: отработанное до увольнения ещё не
+    // выплачено, и из «Зарплаты» он пропадать не должен.
+    final ref = AppScope.col('employees').doc(id);
+    if (kSaasMode) {
+      try {
+        final d = (await ref.get()).data();
+        if (d != null) await AppScope.col('formerEmployees').doc(id).set(_formerRecord(d));
+      } catch (_) {
+        // Нет связи или старые правила — увольнению это не мешает.
+      }
+    }
+    await ref.delete();
     await _removeTipsMember(id);
   }
 
@@ -3792,6 +3937,7 @@ class FirestoreService {
   Future<void> updateInventoryItem(InventoryItem item, {Set<String>? only}) async {
     final ref = AppScope.col('inventoryItems').doc(item.id);
     final map = item.toMap()..remove('quantity');
+    if (only?.contains('ware') ?? false) map['ware'] = item.ware;
     if (only != null) map.removeWhere((k, _) => k != 'updatedAt' && !only.contains(k));
     final current = await ref.get();
     final currentUnitName = current.data()?['unit'] as String?;
@@ -3934,7 +4080,7 @@ class FirestoreService {
             reason: switch (move.type) {
               'receipt' => 'Отмена: приход',
               'writeoff' => 'Отмена: списание',
-              'count' => 'Отмена: инвентаризация',
+              'count' => 'Отмена: ревизия',
               _ => 'Отмена: корректировка',
             },
             employeeName: employeeName,
@@ -3955,7 +4101,7 @@ class FirestoreService {
 
   /// Включить/выключить отслеживание позиции — на усмотрение админа.
   /// Выключенная позиция остаётся в справочнике с историей и остатком, но
-  /// пропадает из активного списка и из будущих инвентаризаций, пока её не
+  /// пропадает из активного списка и из будущих ревизий, пока её не
   /// включат обратно.
   Future<void> setInventoryItemActive(String id, bool active) {
     return AppScope.col('inventoryItems').doc(id).update({'active': active});
@@ -4699,13 +4845,13 @@ class FirestoreService {
         .map((snap) => snap.docs.map((d) => InventoryMovement.fromDoc(d)).toList());
   }
 
-  // ---------- СКЛАД (ИНВЕНТАРИЗАЦИЯ) ----------
-  // Инвентаризация — отдельный процесс сверки: фиксируем системный остаток
+  // ---------- СКЛАД (РЕВИЗИЯ) ----------
+  // Ревизия — отдельный процесс сверки: фиксируем системный остаток
   // каждой активной позиции на момент старта, затем сотрудник вводит
   // фактически посчитанное количество, а по завершении расхождения разом
   // применяются к остаткам и попадают в историю движений с типом 'count'.
 
-  /// Стрим текущей незавершённой инвентаризации, если она есть — чтобы при
+  /// Стрим текущей незавершённой ревизии, если она есть — чтобы при
   /// заходе на экран сразу продолжить, а не потерять уже введённые цифры.
   Stream<InventoryCount?> openInventoryCountStream() => _openInventoryCountS.get(
       _k(),
@@ -4721,25 +4867,29 @@ class FirestoreService {
     return InventoryCount.fromDoc(snap.docs.first);
   }
 
-  /// Начинает новую инвентаризацию — снимает текущие остатки всех АКТИВНЫХ
-  /// позиций склада как ожидаемые значения. Позиции, выключенные из
-  /// отслеживания, в пересчёт не попадают.
-  Future<String> startInventoryCount(String employeeName) async {
+  /// Начинает новую ревизию — снимает текущие остатки всех АКТИВНЫХ
+  /// позиций склада как ожидаемые значения. Выключенные позиции и заготовки
+  /// «под заказ» (остатка у них не бывает) в пересчёт не попадают.
+  /// [where] — только эти позиции ([scope] — как это назвать); [blind] —
+  /// вслепую, без остатков.
+  /// Ревизия уже идёт (начали на другом устройстве) — вернём её.
+  Future<String> startInventoryCount(String employeeName, {bool Function(InventoryItem)? where, List<String> scope = const [], bool blind = false}) async {
+    final open = await currentOpenInventoryCount();
+    if (open != null) return open.id;
     final itemsSnap = await AppScope.col('inventoryItems').where('active', isEqualTo: true).get();
-    final entries = itemsSnap.docs.map((d) {
-      final item = InventoryItem.fromDoc(d);
-      return InventoryCountEntry(
-        itemId: item.id,
-        name: item.name,
-        category: item.category,
-        unit: item.unit,
-        expectedQty: item.quantity,
-      );
-    }).toList();
+    // Посуда — после продуктов, отдельной частью списка.
+    final entries = [
+      for (final d in itemsSnap.docs)
+        if (InventoryItem.fromDoc(d) case final i
+            when !i.expandsOnSale && (where == null || where(i)))
+          InventoryCountEntry.of(i),
+    ];
+    if (entries.isEmpty) throw StateError('На складе нет позиций для пересчёта');
     // Группировка по категории и алфавиту делает лист пересчёта удобным
     // для похода по подсобке — сотрудник идёт полкой за полкой, а не
     // прыгает по случайному порядку добавления позиций в базу.
     entries.sort((a, b) {
+      if (a.ware != b.ware) return a.ware ? 1 : -1;
       final catCmp = a.category.compareTo(b.category);
       return catCmp != 0 ? catCmp : a.name.compareTo(b.name);
     });
@@ -4751,6 +4901,8 @@ class FirestoreService {
       startedAt: DateTime.now(),
       startedBy: employeeName,
       entries: entries,
+      blind: blind,
+      scope: scope,
     ).toMap());
     return ref.id;
   }
@@ -4762,112 +4914,161 @@ class FirestoreService {
         .map((doc) => doc.exists ? InventoryCount.fromDoc(doc) : null);
   }
 
+  /// Остаток по системе прямо сейчас: с сервера, нет связи — из памяти кассы.
+  Future<double?> _systemQty(String itemId) async {
+    final ref = AppScope.col('inventoryItems').doc(itemId);
+    Map<String, dynamic>? data;
+    try {
+      if (NetStatus.online.value) {
+        data = (await ref.get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 6))).data();
+      }
+    } catch (_) {}
+    data ??= (await ref.get(const GetOptions(source: Source.cache))).data();
+    return (data?['quantity'] as num?)?.toDouble();
+  }
+
   /// Записывает фактически посчитанное количество для одной позиции внутри
-  /// текущей инвентаризации. countedQty == null стирает уже введённое
+  /// текущей ревизии. countedQty == null стирает уже введённое
   /// значение (если сотрудник хочет пересчитать позицию заново).
-  Future<void> setInventoryCountValue(String countId, String itemId, double? countedQty) async {
+  ///
+  /// Вместе с числом запоминается остаток по системе в этот момент: продажи
+  /// после него учтутся при завершении. Момент берём до записи — без связи она
+  /// уйдёт позже, и остаток к тому времени был бы другим. [addition] — досчитали
+  /// ещё полку к уже посчитанному: момент остаётся первым. [item] — продукт,
+  /// которого в списке не было (отсканировали новый).
+  Future<void> setInventoryCountValue(String countId, String itemId, double? countedQty,
+      {String expr = '', bool addition = false, InventoryItem? item}) async {
     final ref = AppScope.col('inventoryCounts').doc(countId);
-    final itemRef = AppScope.col('inventoryItems').doc(itemId);
+    final systemNow = countedQty == null ? null : await _systemQty(itemId);
     await _db.runTransaction((tx) async {
       final doc = await tx.get(ref);
       final data = doc.data();
       if (data == null) return;
-      final entries = ((data['entries'] ?? []) as List)
-          .map((e) => InventoryCountEntry.fromMap(Map<String, dynamic>.from(e as Map)))
-          .toList();
-      final idx = entries.indexWhere((e) => e.itemId == itemId);
-      if (idx < 0) return;
-      // Запоминаем системный остаток в момент подсчёта — продажи после
-      // этого учтутся при завершении.
-      final item = countedQty == null ? null : await tx.get(itemRef);
-      final systemNow = (item?.data()?['quantity'] as num?)?.toDouble();
-      entries[idx] = entries[idx].copyWith(countedQty: countedQty, systemAtCount: systemNow, clear: countedQty == null);
+      if (data['status'] != 'in_progress') throw StateError('Эту ревизию уже завершили на другом устройстве');
+      final entries = [
+        for (final e in asList(data['entries'])) InventoryCountEntry.fromMap(Map<String, dynamic>.from(e as Map)),
+      ];
+      var idx = entries.indexWhere((e) => e.itemId == itemId);
+      if (idx < 0) {
+        if (item == null || countedQty == null) return;
+        entries.add(InventoryCountEntry.of(item));
+        idx = entries.length - 1;
+      }
+      final was = entries[idx];
+      entries[idx] = was.copyWith(
+        countedQty: countedQty,
+        systemAtCount: addition && was.isCounted ? was.systemAtCount : systemNow,
+        expr: expr,
+        clear: countedQty == null,
+      );
       tx.update(ref, {'entries': entries.map((e) => e.toMap()).toList()});
     });
   }
 
-  /// Завершает инвентаризацию: по каждой посчитанной позиции остаток в
+  /// Завершает ревизию: по каждой посчитанной позиции остаток в
   /// справочнике склада приравнивается к фактически введённому количеству,
   /// а расхождение (если оно есть) фиксируется отдельным движением типа
   /// 'count' в истории — так же прозрачно, как приход или списание.
   /// Позиции, которые никто не успел посчитать, остаются без изменений.
   ///
-  /// Расхождение считаем от остатка на момент завершения, а не от снимка
-  /// при старте: пока шёл пересчёт, продажи уже списывали склад, и движение
-  /// должно показывать, на сколько остаток изменился именно сейчас.
+  /// Расхождение — это «посчитали − было по системе в ту же минуту»; всё, что
+  /// продали или приняли после, в остатке остаётся.
+  ///
+  /// Сначала ревизия закрывается, потом частями меняются остатки: часть и
+  /// отметка «сделана» — одной записью. Оборвалась связь, выключили кассу —
+  /// остальное доделает [resumeInventoryCounts], дважды ничего не применится.
   Future<void> completeInventoryCount(String countId, String employeeName) async {
+    // Остатки меняются от чисел сервера: без связи закрыть можно было бы по
+    // устаревшей копии.
+    if (kSaasMode && !NetStatus.online.value) {
+      throw StateError('Провести ревизию можно, когда вернётся интернет. Посчитанное сохранено.');
+    }
     final ref = AppScope.col('inventoryCounts').doc(countId);
-    final now = DateTime.now();
-    // Сначала забираем инвентаризацию себе транзакцией: две кассы, нажавшие
-    // «Завершить» одновременно, обе прочли бы in_progress и применили
-    // расхождения дважды. Уже завершили или отменили — выходим.
-    final data = await _db.runTransaction<Map<String, dynamic>?>((tx) async {
+    final mine = await _db.runTransaction<bool>((tx) async {
       final snap = await tx.get(ref);
       final d = snap.data();
-      if (d == null || d['status'] != 'in_progress') return null;
+      if (d == null || d['status'] != 'in_progress') return false;
+      final entries = [
+        for (final e in asList(d['entries'])) InventoryCountEntry.fromMap(Map<String, dynamic>.from(e as Map)),
+      ];
+      final t = RevisionTotals.of(entries);
       tx.update(ref, {
         'status': 'completed',
         'applied': false,
-        'closedAt': Timestamp.fromDate(now),
+        'applyParts': 0,
+        'closedAt': Timestamp.fromDate(DateTime.now()),
         'closedBy': Pd.who(employeeName),
+        'result': {'short': t.short, 'over': t.over, 'counted': t.counted, 'diffs': t.diffs},
       });
-      return d;
+      return true;
     });
-    if (data == null) return;
-    final entries = ((data['entries'] ?? []) as List)
-        .map((e) => InventoryCountEntry.fromMap(Map<String, dynamic>.from(e as Map)))
-        .where((e) => e.countedQty != null)
-        .toList();
-    final current = await Future.wait(entries.map((e) => AppScope.col('inventoryItems').doc(e.itemId).get()));
-
-    // Лимит батча — 500 операций, на позицию их до двух.
-    var batch = _db.batch();
-    var ops = 0;
-    for (var i = 0; i < entries.length; i++) {
-      final entry = entries[i];
-      final snap = current[i];
-      if (!snap.exists) continue; // позицию удалили, пока считали
-      final before = (snap.data()?['quantity'] as num?)?.toDouble() ?? 0;
-      final counted =
-          inventoryCountFinalQty(counted: entry.countedQty!, systemAtCount: entry.systemAtCount, currentQty: before);
-      final diff = counted - before;
-      // Приращением, а не записью числа: продажа, прошедшая в эту же
-      // секунду, не потеряется.
-      batch.update(snap.reference, {
-        'quantity': FieldValue.increment(diff),
-        'updatedAt': Timestamp.fromDate(now),
-      });
-      ops++;
-      if (diff.abs() > 0.0001) {
-        final moveRef = AppScope.col('inventoryMovements').doc();
-        batch.set(
-          moveRef,
-          InventoryMovement(
-            id: moveRef.id,
-            itemId: entry.itemId,
-            itemName: entry.name,
-            unit: entry.unit,
-            type: 'count',
-            delta: diff,
-            resultingQty: counted,
-            reason: 'Инвентаризация',
-            employeeName: employeeName,
-            createdAt: now,
-          ).toMap(),
-        );
-        ops++;
-      }
-      if (ops >= 400) {
-        await batch.commit();
-        batch = _db.batch();
-        ops = 0;
-      }
-    }
-    batch.update(ref, {'applied': true});
-    await batch.commit();
+    if (mine) await _applyInventoryCount(ref);
   }
 
-  /// Отменяет инвентаризацию без применения введённых цифр к остаткам —
+  /// Ревизии, которые закрыли, но не успели провести по складу.
+  Future<void> resumeInventoryCounts() async {
+    final snap = await AppScope.col('inventoryCounts').where('applied', isEqualTo: false).limit(5).get();
+    for (final d in snap.docs) {
+      // applyParts нет — старая ревизия другой версии: её не трогаем.
+      if (d.data()['status'] == 'completed' && d.data()['applyParts'] is num) await _applyInventoryCount(d.reference);
+    }
+  }
+
+  static const _countPart = 100;
+
+  Future<void> _applyInventoryCount(DocumentReference<Map<String, dynamic>> ref) async {
+    final data = (await ref.get()).data() ?? const <String, dynamic>{};
+    final entries = [
+      for (final e in asList(data['entries'])) InventoryCountEntry.fromMap(Map<String, dynamic>.from(e as Map)),
+    ].where((e) => e.isCounted).toList();
+    final who = '${data['closedBy'] ?? ''}';
+    final levels = <String, (double, InventoryUnit)>{};
+    for (var part = 0; part * _countPart < entries.length || part == 0; part++) {
+      final rows = entries.skip(part * _countPart).take(_countPart).toList();
+      final last = (part + 1) * _countPart >= entries.length;
+      final now = await Future.wait(rows.map((e) => AppScope.col('inventoryItems').doc(e.itemId).get()));
+      await _db.runTransaction<void>((tx) async {
+        final d = (await tx.get(ref)).data();
+        if (d == null || d['applied'] != false || ((d['applyParts'] as num?) ?? 0) > part) return; // уже сделано
+        final at = DateTime.now();
+        for (final (i, e) in rows.indexed) {
+          final item = now[i].exists ? InventoryItem.fromDoc(now[i]) : null;
+          if (item == null) continue; // позицию удалили, пока считали
+          final counted =
+              inventoryCountFinalQty(counted: e.countedQty!, systemAtCount: e.systemAtCount, currentQty: item.quantity);
+          final diff = tidy(counted - item.quantity);
+          if (diff.abs() <= 0.0001) continue;
+          // Приращением, а не записью числа: продажа, прошедшая в эту же
+          // секунду, не потеряется.
+          tx.update(now[i].reference, {
+            'quantity': FieldValue.increment(diff),
+            'updatedAt': Timestamp.fromDate(at),
+            for (final z in zoneShrink(item.zones, counted).entries) 'zones.${z.key}': FieldValue.increment(-z.value),
+          });
+          levels[e.itemId] = (counted, item.unit);
+          tx.set(
+              AppScope.col('inventoryMovements').doc('cnt_${ref.id}_${e.itemId}'),
+              InventoryMovement(
+                id: '',
+                itemId: e.itemId,
+                itemName: e.name,
+                unit: e.unit,
+                type: 'count',
+                delta: diff,
+                resultingQty: counted,
+                reason: 'Ревизия',
+                employeeName: who,
+                createdAt: at,
+              ).toMap());
+        }
+        tx.update(ref, {'applyParts': part + 1, if (last) 'applied': true});
+      });
+    }
+    // Нашли продукт — блюдо снова в продаже; кончился — в стоп.
+    if (levels.isNotEmpty) unawaited(syncStopLists(levels).catchError((Object _) {}));
+  }
+
+  /// Отменяет ревизию без применения введённых цифр к остаткам —
   /// на случай, если пересчёт начали по ошибке или его пришлось прервать.
   Future<void> cancelInventoryCount(String countId, String employeeName) {
     return AppScope.col('inventoryCounts').doc(countId).update({
@@ -4877,7 +5078,7 @@ class FirestoreService {
     });
   }
 
-  /// Последние завершённые/отменённые инвентаризации — для истории.
+  /// Последние завершённые/отменённые ревизии — для истории.
   Future<List<InventoryCount>> recentInventoryCounts({int limit = 20}) async {
     final snap = await AppScope.col('inventoryCounts').orderBy('startedAt', descending: true).limit(limit).get();
     return snap.docs.map((d) => InventoryCount.fromDoc(d)).toList();

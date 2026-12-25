@@ -94,7 +94,7 @@ class _RecipesTabState extends State<RecipesTab> {
             stream: _stock,
             builder: (context, stock) {
               if (!menu.hasData || !stock.hasData) return const Center(child: CircularProgressIndicator());
-              return _body(cats.data ?? const [], menu.data!, {for (final i in stock.data!) i.id: i});
+              return _body(cats.data ?? const [], menu.data!, {for (final i in stock.data!) if (!i.ware) i.id: i});
             },
           ),
         ),

@@ -309,18 +309,19 @@ Future<InventoryItem?> showNewProduct(
   bool amounts = true,
   List<InventoryItem> items = const [],
   FirestoreService? service,
+  bool ware = false,
 }) =>
     showDialog<InventoryItem>(
       context: context,
       builder: (_) => _NewProductDialog(
-          name: name, code: code, hint: hint, amounts: amounts, items: items, fs: service ?? FirestoreService()),
+          ware: ware, name: name, code: code, hint: hint, amounts: amounts, items: items, fs: service ?? FirestoreService()),
     );
 
 class _NewProductDialog extends StatefulWidget {
   final String name;
   final ScanCode? code;
   final ProductHint? hint;
-  final bool amounts;
+  final bool amounts, ware;
   final List<InventoryItem> items;
   final FirestoreService fs;
   const _NewProductDialog({
@@ -330,6 +331,7 @@ class _NewProductDialog extends StatefulWidget {
     this.code,
     this.hint,
     this.amounts = true,
+    this.ware = false,
   });
 
   @override
@@ -344,6 +346,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   late InventoryUnit _unit = _guessUnit();
   String? _nameError, _qtyError, _costError, _error;
   bool _saving = false;
+  late bool _ware = widget.ware;
 
   /// Код с упаковки и что о нём знает справочник: пришли вместе с окном или
   /// отсканированы прямо в нём.
@@ -464,6 +467,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   /// Категория — как у самого похожего продукта, чтобы склад не расползался;
   /// нет похожих — раздел из справочника, если такой на складе уже есть.
   String _guessCategory() {
+    if (widget.ware) return '';
     final like = _like;
     if (like != null && like.category.isNotEmpty) return like.category;
     final hint = _hint?.category.trim() ?? '';
@@ -474,6 +478,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   /// Весы — килограммы, акцизная марка — литры (порции наливают), прочее со
   /// штрихкодом или с объёмом в названии — штуки, остальное — килограммы.
   InventoryUnit _guessUnit() {
+    if (widget.ware) return InventoryUnit.pcs;
     final code = _code, like = _like;
     if (code != null && code.weightKg > 0) return like != null && like.unit.compatibleWith(InventoryUnit.kg) ? like.unit : InventoryUnit.kg;
     final hinted = _hint?.unit;
@@ -487,7 +492,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   }
 
   /// Что выйдет из выбранной единицы: штуки или порции.
-  String get _unitNote => switch (_unit) {
+  String get _unitNote => _ware ? '' : switch (_unit) {
         InventoryUnit.pcs => 'Продаёте целиком: банка, бутылка, пачка — считаем штуками.',
         InventoryUnit.l || InventoryUnit.ml => 'Наливаете порциями — списывать будем по техкарте: 50 мл, 0,5 л.',
         _ => '',
@@ -528,6 +533,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
           codes: key.isEmpty || code!.many ? const [] : [key],
           codeQty: pack > 0 && _unit == _hint?.unit && key.isNotEmpty && !code!.many ? {key: pack} : const {},
           isMarked: code?.kind == ScanKind.mark,
+          ware: _ware,
         ),
         employeeName: Pd.actorName,
       );
@@ -546,7 +552,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
   Widget build(BuildContext context) {
     final categories = {
       for (final i in widget.items)
-        if (i.category.trim().isNotEmpty) i.category.trim(),
+        if (i.ware == _ware && i.category.trim().isNotEmpty) i.category.trim(),
     }.toList()
       ..sort();
     return HidScannerListener(
@@ -554,7 +560,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
       onCode: _scan,
       child: AlertDialog(
       scrollable: true,
-      title: const Text('Новый продукт на склад'),
+      title: Text(_ware ? 'Новая посуда' : 'Новый продукт на склад'),
       content: SizedBox(
         width: 460,
         child: Column(
@@ -568,9 +574,20 @@ class _NewProductDialogState extends State<_NewProductDialog> {
               // Клавиатура сама не выезжает: сначала — кнопка сканирования.
               autofocus: false,
               textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(labelText: 'Название', hintText: 'Картофель', errorText: _nameError),
+              decoration: InputDecoration(labelText: 'Название', hintText: _ware ? 'Бокал винный 350 мл' : 'Картофель', errorText: _nameError),
             ),
             const SizedBox(height: 14),
+            if (kSaasMode) ...[
+              ChoiceBar<bool>(
+                items: const [ChoiceBarItem(false, 'Продукт'), ChoiceBarItem(true, 'Посуда')],
+                value: _ware,
+                onChanged: (v) => setState(() {
+                  _ware = v;
+                  if (v && !_unitTouched) _unit = InventoryUnit.pcs;
+                }),
+              ),
+              const SizedBox(height: 14),
+            ],
             Text('В чём ведём остаток', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
             const SizedBox(height: 6),
             ChoiceBar<InventoryUnit>(
@@ -633,7 +650,7 @@ class _NewProductDialogState extends State<_NewProductDialog> {
                 controller: ctrl,
                 focusNode: focus,
                 textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(labelText: 'Категория склада', hintText: 'Бакалея, Бар, Молочное…'),
+                decoration: InputDecoration(labelText: _ware ? 'Категория' : 'Категория склада', hintText: _ware ? 'Бокалы, Тарелки, Приборы…' : 'Бакалея, Бар, Молочное…'),
                 onChanged: (v) => _category.text = v,
               ),
             ),

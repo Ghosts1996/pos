@@ -178,7 +178,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 
   /// Подключённые агрегаторы — как были на момент открытия окна.
-  final List<AggregatorSettings> _aggregators = enabledAggregators;
+  /// Заказ пришёл из Яндекс Еды или Купера, а в «Интеграциях» кассы агрегатор
+  /// не отмечен — способ оплаты всё равно нужен: гость уже заплатил ему.
+  late final List<AggregatorSettings> _aggregators = [
+    ...enabledAggregators,
+    if (kSaasMode && widget.session.payMethod == 'aggregator' && aggregatorById(widget.session.source) == null)
+      if (Aggregator.byId(widget.session.source) != null)
+        AggregatorSettings(id: widget.session.source, enabled: true),
+  ];
 
   /// Через какой агрегатор оплачен заказ. Подключён один — выбран сразу.
   String _aggId = '';
@@ -245,8 +252,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
   FiscalReceiptResult? _lastFiscal;
 
   /// Касса подключена — чек пробивается по умолчанию: по 54-ФЗ он нужен
-  /// при каждой оплате. Без кассы тумблер выключен.
-  bool _printFiscalReceipt = _remembered(ReceiptToggles.fiscal, kassaService.isAvailable);
+  /// при каждой оплате. Без кассы тумблер выключен. Как и «Закрыть без
+  /// оплаты», действует на один этот счёт: выключили — следующий чек снова
+  /// пробьётся.
+  bool _printFiscalReceipt = kassaService.isAvailable;
 
   /// Учебный режим (SaaS): чек закрывает стажёр. Ни фискального чека, ни
   /// терминала банка, ни бонусов гостя, ни списания склада — только тренировка.
@@ -357,6 +366,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
       _comp,
     ];
     _repayCtrl.addListener(() => setState(() {}));
+    if (kSaasMode && kassaService.isAvailable) {
+      _fs.unscannedMarked(widget.session).then((v) {
+        if (mounted && v.isNotEmpty) setState(() => _unscanned = v);
+      }).ignore();
+    }
 
     // По умолчанию вся сумма — наличными: сотрудник просто переносит часть
     // на другой способ оплаты, если гость платит смешанно (как на кассе Restik).
@@ -883,7 +897,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             const SizedBox(height: 8),
             Text(
               'Если товар на самом деле есть — после оплаты поправьте остаток в «Склад» '
-              '(приход или инвентаризация). Закрыть чек сейчас? Остаток уйдёт в минус.',
+              '(приход или ревизия). Закрыть чек сейчас? Остаток уйдёт в минус.',
               style: TextStyle(color: AppColors.textMuted, fontSize: 13),
             ),
           ],
@@ -1145,8 +1159,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
           // не дольше 20 секунд.
           await _printOnThermalPrinter().timeout(const Duration(seconds: 20), onTimeout: () {
             if (mounted) {
-              showPrinterIssue(context, 'Принтер не ответил — счёт закрыт',
-                  detail: 'Проверьте бумагу, питание и связь');
+              showPrinterIssue(context, 'Чек не напечатался — счёт закрыт',
+                  detail: 'Принтер не ответил. Проверьте бумагу, питание и связь', retry: _paperRetry);
             }
           });
         } else {
@@ -1184,6 +1198,17 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
   }
 
+  /// То, что ещё не напечаталось: «Напечатать ещё раз» работает и после того,
+  /// как экран оплаты закрылся.
+  Future<void> Function()? _paperRetry;
+
+  static Future<void> _printPaper(ReceiptPrinter printer, List<ReceiptData> paper) async {
+    while (paper.isNotEmpty) {
+      await (activeReceiptPrinter ?? printer).printReceipt(paper.first);
+      paper.removeAt(0);
+    }
+  }
+
   /// Печать информационного чека на маленьком чековом принтере (не
   /// фискальный — фискальный чек по-прежнему требует отдельной онлайн-кассы,
   /// см. переключатель "Распечатать фискальный чек" выше и README).
@@ -1194,7 +1219,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     if (printer == null) {
       if (mounted) {
         if (kSaasMode) {
-          showPrinterIssue(context, 'Принтер не настроен', detail: 'Админ → «Интеграции» → «Чековый принтер»');
+          showPrinterIssue(context, 'Принтер не подключён', detail: 'Админ → «Интеграции» → «Чековый принтер»', setup: true);
         } else {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('Принтер не настроен — выберите его в Настройках → Интеграции'),
@@ -1277,6 +1302,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         return !kSaasMode || list.isEmpty ? const [] : [('Сумма', full), ...list];
       }
 
+      final paper = <ReceiptData>[];
       final payable = kSaasMode ? toKop((_total - comp).clamp(0, double.infinity)) : _total;
       if (_splitHookah && hookah.isNotEmpty && rest.isNotEmpty) {
         final discount = widget.session.discountPercent / 100;
@@ -1285,7 +1311,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             toKop(hookah.fold<double>(0, (a, i) => a + i.total * (PromoPolicy.restricted(i) ? 1 : 1 - discount)));
         final hookahOff = toKop(hookahFull - hookahTotal);
         final restTotal = toKop((payable - hookahTotal).clamp(0, double.infinity));
-        await printer.printReceipt(ReceiptData(
+        paper.add(ReceiptData(
           venueName: name,
           title: 'Кальяны',
           tableName: widget.session.tableName,
@@ -1298,7 +1324,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           footerNote: 'Кухня и бар — отдельным чеком',
           sellerLines: seller,
         ));
-        await printer.printReceipt(ReceiptData(
+        paper.add(ReceiptData(
           venueName: name,
           title: 'Кухня и бар',
           tableName: widget.session.tableName,
@@ -1311,7 +1337,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           sellerLines: seller,
         ));
       } else {
-        await printer.printReceipt(ReceiptData(
+        paper.add(ReceiptData(
           venueName: name,
           tableName: widget.session.tableName,
           employeeName: widget.session.employeeName,
@@ -1324,10 +1350,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
           fiscal: fiscalCopy,
         ));
       }
+      _paperRetry = () => _printPaper(printer, paper);
+      await _printPaper(printer, paper);
     } catch (e) {
       if (mounted) {
         if (kSaasMode) {
-          showPrinterIssue(context, 'Чек не напечатался', detail: humanError(e));
+          showPrinterIssue(context, 'Чек не напечатался', detail: humanError(e), retry: _paperRetry);
         } else {
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text('Не удалось напечатать чек: ${humanError(e, lower: true)}')));
@@ -1363,7 +1391,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
     try {
       final cz = ChestnyZnakService();
-      final markingCodes = await cz.codesForReceiptDetailed(widget.session.id);
+      final markingCodes = await cz.codesForReceiptDetailed(widget.session.id, qty: qtyByItem(widget.session.orderItems));
       // Группируем отсканированные коды по menuItemId — каждая штука
       // маркированного товара должна попасть в чек ОТДЕЛЬНОЙ строкой с
       // quantity=1 и своим кодом в теге 1162 (так требует ФФД, нельзя
@@ -1752,6 +1780,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 if (kSaasMode) const SizedBox(height: 4) else const Divider(height: 28),
               ],
               if (kassa2Active && !_closeWithoutPayment) _entitiesNote(),
+              if (_unscanned.isNotEmpty && _printFiscalReceipt && !_closeWithoutPayment) _unscannedNote(),
               if (!_closeWithoutPayment) _tipsSection(),
               if (_walletOn && !_closeWithoutPayment) _walletSection(),
               if (!kSaasMode) ..._moneyBlock(),
@@ -1759,9 +1788,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
               // относятся; контакт для электронного чека — после них.
               _contactField(),
               if (kSaasMode) const SizedBox(height: 4) else const Divider(height: 28),
-              if (!kSaasMode) ...[_noPayToggle(), ..._checkToggles()],
+              if (!kSaasMode) ...[_noPayToggle(), ..._checkToggles(), if (!_training) _fiscalToggle()],
               if (kSaasMode) ...[
                 _toggleCard(_checkToggles()),
+                // «Без оплаты» кассовый чек не пробивает — тумблер ни к чему.
+                if (!_training && !_closeWithoutPayment) ...[
+                  const SizedBox(height: 12),
+                  _toggleCard([_fiscalToggle()]),
+                ],
                 const SizedBox(height: 12),
                 _toggleCard([_noPayToggle()]),
               ],
@@ -1899,7 +1933,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         child: Column(children: rows),
       );
 
-  /// Чеки: бумажный, раздельный, кассовый.
+  /// Бумажный чек: один или раздельный.
   List<Widget> _checkToggles() => [
       _toggleRow('Распечатать чек', _printReceipt,
           (v) => _flip(ReceiptToggles.printed, v, false, () => _printReceipt = v)),
@@ -1910,21 +1944,23 @@ class _PaymentScreenState extends State<PaymentScreen> {
               (v) => _flip(ReceiptToggles.splitHookah, v, printHookahSeparately, () => _splitHookah = v),
               hint: _splitHookah ? 'Два чека: «Кальяны» и «Кухня и бар»' : 'Всё одним общим чеком'),
         ),
-      if (!_training)
-        _toggleRow(
-            'Распечатать фискальный чек',
-            _printFiscalReceipt,
-            (v) => _flip(ReceiptToggles.fiscal, v, kassaService.isAvailable, () => _printFiscalReceipt = v),
-            hint: _aggIssuesReceipt && _printFiscalReceipt
-                ? 'Касса чек не пробьёт: его пробивает агрегатор (${_aggChoice!.label})'
-                // Выбор запоминается — пусть будет видно, что чеки не идут.
-                : kSaasMode && !_printFiscalReceipt && kassaService.isAvailable && !_closeWithoutPayment
-                    ? 'Выключен: кассовые чеки не пробиваются, пока не включите'
-                    : _autoCharge > 0
-                        ? '«Оплатить» само отправит на терминал ${rub(_autoCharge)}'
-                            '${_tipsSplit.terminal > 0.004 ? ' (вместе с чаевыми)' : ''} и пробьёт кассовый чек'
-                        : null),
       ];
+
+  /// Кассовый чек по 54-ФЗ — для этого счёта.
+  Widget _fiscalToggle() => _toggleRow(
+      'Распечатать фискальный чек', _printFiscalReceipt, (v) => setState(() => _printFiscalReceipt = v),
+      hint: _aggIssuesReceipt && _printFiscalReceipt
+          ? 'Касса чек не пробьёт: его пробивает агрегатор (${_aggChoice!.label})'
+          : _noFiscal
+              ? 'Выключен только для этого счёта'
+              : _autoCharge > 0
+                  ? '«Оплатить» само отправит на терминал ${rub(_autoCharge)}'
+                      '${_tipsSplit.terminal > 0.004 ? ' (вместе с чаевыми)' : ''} и пробьёт кассовый чек'
+                  : null);
+
+  /// Касса подключена, а чек на этот счёт выключили.
+  bool get _noFiscal =>
+      kSaasMode && !_printFiscalReceipt && !_training && !_closeWithoutPayment && kassaService.isAvailable;
 
   // Переключение в «без оплаты» обязано вернуть уже списанные
   // бонусы/сертификат: чек закрывается за счёт заведения, а не
@@ -2080,7 +2116,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
       tile(_cash, Icons.payments_outlined, 'Наличные'),
       tile(_card, Icons.credit_card, 'Картой'),
       tile(_terminal, _qrTerminal ? Icons.qr_code_2 : Icons.point_of_sale_outlined, _qrTerminal ? 'QR / СБП' : 'Терминал'),
-      if (_aggregators.isNotEmpty) tile(_agg, Icons.delivery_dining_outlined, 'Агрегатор'),
+      if (_aggregators.isNotEmpty) tile(_agg, Icons.delivery_dining_outlined,
+          _aggregators.length == 1 ? _aggregators.first.label : _aggChoice?.label ?? 'Агрегатор'),
     ];
     // Банк терминала попадает в отчёт только через кнопку терминала.
     final left = toKop(_terminal.parse() - _terminalReceived);
@@ -2215,7 +2252,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       child: Text(
                           _closeWithoutPayment
                               ? 'Закрыть без оплаты'
-                              : 'Оплатить ${rub(_due)}${_autoCharge > 0 ? (_qrTerminal ? ' по QR' : ' на терминале') : ''}',
+                              : 'Оплатить ${rub(_due)}${_autoCharge > 0 ? (_qrTerminal ? ' по QR' : ' на терминале') : ''}'
+                                  '${_noFiscal ? ' без кассового чека' : ''}',
                           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
                     ),
             ),
@@ -2261,6 +2299,25 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// стола и «погасить долг вместе со счётом» — карточкой над полями оплаты.
   /// Два юрлица: какая часть счёта уйдёт на какую кассу (до скидки —
   /// скидка делится по позициям каждого чека).
+  /// Бутылки «Честного знака», которые добавили без сканера.
+  List<String> _unscanned = const [];
+
+  Widget _unscannedNote() => Container(
+        key: const ValueKey('pay-unscanned'),
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: AppColors.wash(AppColors.warning, .12), borderRadius: BorderRadius.circular(12)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.qr_code_scanner_rounded, size: 20, color: AppColors.warning),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('Не отсканирован код «Честного знака»: ${_unscanned.join(', ')}. '
+                'Вернитесь в меню счёта и отсканируйте — иначе товар уйдёт в чек без кода.',
+                style: const TextStyle(fontSize: 13, height: 1.4)),
+          ),
+        ]),
+      );
+
   Widget _entitiesNote() {
     var a = 0.0, b = 0.0;
     for (final l in widget.session.orderItems) {

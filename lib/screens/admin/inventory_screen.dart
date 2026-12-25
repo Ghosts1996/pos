@@ -6,7 +6,7 @@ import '../../models/inventory_models.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_colors.dart';
 import 'inventory_item_detail_screen.dart';
-import 'inventory_count_screen.dart';
+import '../../widgets/revision_home.dart';
 import 'purchase_screen.dart';
 import 'recipes_tab.dart';
 import 'stock_home.dart';
@@ -20,7 +20,7 @@ import '../../utils/parse.dart';
 /// граммовку табака, литры/мл сиропов и алкоголя, штуки банок пива, угли,
 /// расходники и т.д. Три раздела: "Остатки" (справочник + история
 /// движений по каждой позиции), "Рецепты" (что списывает каждое блюдо меню)
-/// и "Инвентаризация" (периодическая сверка фактических остатков с системными).
+/// и "Ревизия" (периодическая сверка фактических остатков с системными).
 class InventoryScreen extends StatelessWidget {
   final Employee employee;
   const InventoryScreen({super.key, required this.employee});
@@ -97,14 +97,14 @@ class InventoryScreen extends StatelessWidget {
               ),
           ],
           bottom: TabBar(
-            // SaaS: компактнее — «Инвентаризация» целиком на телефоне 360 px.
+            // SaaS: компактнее — «Ревизия» целиком на телефоне 360 px.
             labelPadding: kSaasMode ? const EdgeInsets.symmetric(horizontal: 6) : null,
             labelStyle: kSaasMode ? const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, letterSpacing: -0.1) : null,
             unselectedLabelStyle: kSaasMode ? const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, letterSpacing: -0.1) : null,
             tabs: const [
               Tab(text: 'Остатки'),
               Tab(text: 'Техкарты'),
-              Tab(text: 'Инвентаризация'),
+              Tab(text: 'Ревизия'),
             ],
           ),
         ),
@@ -114,7 +114,7 @@ class InventoryScreen extends StatelessWidget {
             children: [
               _StockTab(employee: employee, onOrder: () => _showOrderList(context)),
               const RecipesTab(),
-              _CountTab(employee: employee),
+              RevisionHome(employee: employee),
             ],
           ),
         ),
@@ -420,150 +420,5 @@ class _ItemTile extends StatelessWidget {
       ),
       onTap: onTap,
     );
-  }
-}
-
-// ==================== ИНВЕНТАРИЗАЦИЯ ====================
-
-class _CountTab extends StatelessWidget {
-  final Employee employee;
-  const _CountTab({required this.employee});
-
-  @override
-  Widget build(BuildContext context) {
-    final fs = FirestoreService();
-    return StreamBuilder<InventoryCount?>(
-      stream: fs.openInventoryCountStream(),
-      builder: (context, snap) {
-        final open = snap.data;
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (open != null)
-              Card(
-                // Кнопка отдельной строкой, а не в trailing: рядом с длинной
-                // подписью она забирала ширину себе, и на телефоне заголовок
-                // печатался по одной букве в строку.
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.fact_check_outlined, color: AppColors.accent),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Text('Инвентаризация в процессе',
-                                style: TextStyle(fontWeight: FontWeight.w600)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Посчитано ${open.countedCount} из ${open.totalCount} · '
-                        'начата ${_fmtDate(open.startedAt)} · ${open.startedBy}',
-                        style: TextStyle(color: AppColors.textMuted, fontSize: 13),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => InventoryCountScreen(countId: open.id, employee: employee),
-                          )),
-                          child: const Text('Продолжить'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Новая инвентаризация', style: TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Закрываться не нужно: касса продаёт как обычно. Вводите фактическое '
-                        'количество по каждой позиции — система запомнит остаток в момент подсчёта, '
-                        'а продажи после него учтёт сама при завершении.',
-                        style: TextStyle(color: AppColors.textMuted, fontSize: 13),
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () async {
-                          final id = await fs.startInventoryCount(employee.name);
-                          if (context.mounted) {
-                            Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => InventoryCountScreen(countId: id, employee: employee),
-                            ));
-                          }
-                        },
-                        icon: const Icon(Icons.playlist_add_check),
-                        label: const Text('Начать инвентаризацию'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
-              child: Text('История', style: TextStyle(color: AppColors.textMuted, fontWeight: FontWeight.w600)),
-            ),
-            FutureBuilder<List<InventoryCount>>(
-              future: fs.recentInventoryCounts(),
-              builder: (context, histSnap) {
-                if (!histSnap.hasData) {
-                  return const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                final history = histSnap.data!.where((c) => c.status != 'in_progress').toList();
-                if (history.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text('Завершённых инвентаризаций пока нет', style: TextStyle(color: AppColors.textMuted)),
-                  );
-                }
-                return Column(
-                  children: history
-                      .map((c) => Card(
-                            child: ListTile(
-                              leading: Icon(
-                                c.status == 'completed' ? Icons.check_circle_outline : Icons.cancel_outlined,
-                                color: c.status == 'completed' ? AppColors.success : AppColors.textMuted,
-                              ),
-                              title: Text(_fmtDate(c.startedAt)),
-                              subtitle: Text(c.status == 'completed'
-                                  ? 'Посчитано ${c.countedCount}/${c.totalCount} · расхождений: ${c.discrepancyCount} · ${c.startedBy}'
-                                  : 'Отменена · ${c.startedBy}'),
-                              onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                                builder: (_) => InventoryCountScreen(
-                                  countId: c.id,
-                                  employee: employee,
-                                  readOnly: true,
-                                ),
-                              )),
-                            ),
-                          ))
-                      .toList(),
-                );
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  String _fmtDate(DateTime d) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(d.day)}.${two(d.month)}.${d.year} ${two(d.hour)}:${two(d.minute)}';
   }
 }

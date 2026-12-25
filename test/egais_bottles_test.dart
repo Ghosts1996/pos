@@ -1,5 +1,7 @@
 // ЕГАИС у общепита: бутылки из накладной по акцизным маркам, перевод
 // в торговый зал, списание вскрытой бутылки ровно по её марке.
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/services/egais_bottles.dart';
 import 'package:hookah_pos/services/egais_service.dart';
@@ -36,7 +38,50 @@ String waybillXml() => '''<?xml version="1.0" encoding="UTF-8"?>
 EgaisWaybill wb() => EgaisWaybill.parse(waybillXml(), url: 'u1')!.withReg(const EgaisRegInfo(
       identity: 'W1', number: '154', regId: 'TTN-0001', informF2ByPosition: {'1': 'FB-0001', '2': 'FB-0002'}));
 
+String ticket(String load, [String op = '', String why = '']) => '<ns:Documents><ns:Document><ns:Ticket>'
+    '<tc:Result><tc:Conclusion>$load</tc:Conclusion><tc:Comments>файл</tc:Comments></tc:Result>'
+    '${op.isEmpty ? '' : '<tc:OperationResult><tc:OperationName>Confirm</tc:OperationName><tc:OperationResult>$op</tc:OperationResult><tc:OperationComment>$why</tc:OperationComment></tc:OperationResult>'}'
+    '</ns:Ticket></ns:Document></ns:Documents>';
+
 void main() {
+  test('квитанция: загружен — ещё не проведён; отказ — с причиной', () {
+    expect([EgaisTicket.parse(ticket('Accepted')).done, EgaisTicket.parse(ticket('Accepted')).rejected], [false, false]);
+    expect(EgaisTicket.parse(ticket('Accepted', 'Accepted')).done, isTrue);
+    final no = EgaisTicket.parse(ticket('Accepted', 'Rejected', 'Марка не числится'));
+    expect([no.rejected, no.done, no.comment], [true, false, 'Марка не числится']);
+    expect(EgaisTicket.parse(ticket('Rejected')).comment, 'файл');
+  });
+
+  test('акт расхождений: марки бутылок, которые не пришли', () async {
+    final xml = EgaisUtmService.buildActXml(
+        fsrarId: '030000000001', wb: wb(), accept: true, real: {'1': 1}, missing: {'1': [mark2]}, date: DateTime(2026, 12, 19));
+    expect(xml, contains('<wa:RealQuantity>1</wa:RealQuantity><wa:MarkInfo><ce:amc>$mark2</ce:amc></wa:MarkInfo>'));
+    final utm = EgaisUtmService(utmHost: '127.0.0.1', utmPort: 9, fsrarId: '030000000001');
+    Matcher says(String t) => throwsA(isA<EgaisException>().having((e) => e.message, 'message', contains(t)));
+    await expectLater(utm.sendAct(wb(), accept: true, real: {'1': 1}), says('марки'));
+    await expectLater(utm.sendAct(wb(), accept: true, real: {'2': 25}), says('верните поставщику'));
+    expect(EgaisBottles.docsFromWaybill(wb(), missing: {'1': [mark2]}).map((d) => d['amc']), [mark1],
+        reason: 'бутылку, которой нет, не записываем');
+  });
+
+  // Схемы ЕГАИС в репозиторий не кладём: EGAIS_XML=<папка> выгрузит документы
+  // для проверки xmllint.
+  test('документы для проверки по схемам', () {
+    final dir = Platform.environment['EGAIS_XML'];
+    if (dir == null) return;
+    final d = DateTime(2026, 12, 19), p = wb().positions.first.product!;
+    void put(String n, String xml) => File('$dir/$n.xml').writeAsStringSync(xml);
+    put('act', EgaisUtmService.buildActXml(fsrarId: '030000000001', wb: wb(), accept: true, date: d));
+    put('no', EgaisUtmService.buildActXml(fsrarId: '030000000001', wb: wb(), accept: false, date: d));
+    put('diff', EgaisUtmService.buildActXml(
+        fsrarId: '030000000001', wb: wb(), accept: true, real: {'1': 1, '2': 18.5}, missing: {'1': [mark2]}, date: d));
+    put('shop', EgaisUtmService.buildTransferToShopXml(fsrarId: '030000000001', lines: EgaisBottles.shopLines(wb()), date: d, number: 'T1'));
+    for (final t in ['Реализация', 'Порча', 'Иные цели']) {
+      put('off-$t', EgaisUtmService.buildWriteOffShopXml(
+          fsrarId: '030000000001', product: p, marks: [mark1], date: d, actNumber: 'W1', type: t, price: 300));
+    }
+  });
+
   test('накладная: продукция, производитель и марки каждой бутылки', () {
     final w = wb();
     final p = w.positions.first;
@@ -74,7 +119,10 @@ void main() {
     final ok = {'TTN-0001': {'kind': 'accepted', 'shopAt': 1}};
     expect(EgaisBottles.openProblem(b, ok), isNull);
     expect(EgaisBottles.openProblem({...b, 'status': 'writtenOff'}, ok), contains('уже списали'));
-    expect(EgaisBottles.openProblem({...b, 'status': 'opening'}, ok), contains('другой кассе'));
+    final now = DateTime.now().millisecondsSinceEpoch;
+    expect(EgaisBottles.openProblem({...b, 'status': 'opening', 'openedAt': now - 60000}, ok), contains('другой кассе'));
+    expect(EgaisBottles.openProblem({...b, 'status': 'opening', 'openedAt': now - 600000}, ok), isNull,
+        reason: 'касса выключилась посреди списания — бутылка не заперта навсегда');
   });
 
   test('перевод в зал: по позициям со справкой Б, с учётом расхождений', () {
@@ -99,7 +147,10 @@ void main() {
     expect(xml, contains('<ns:ActWriteOffShop_v2>'));
     expect(xml, contains('<awr:TypeWriteOff>Реализация</awr:TypeWriteOff>'));
     expect(xml, contains('<awr:Quantity>1</awr:Quantity>'));
-    expect(xml, contains('<ce:amc>$mark1</ce:amc>'));
+    expect(xml, contains('<awr:MarkCodeInfo><MarkCode>$mark1</MarkCode></awr:MarkCodeInfo>'));
+    expect(xml, contains('<awr:SumSale>0.00</awr:SumSale>'), reason: 'по схеме обязательна у «Реализации»');
+    expect(EgaisUtmService.buildWriteOffShopXml(
+        fsrarId: '1', product: product, marks: [mark1], date: DateTime(2026), actNumber: 'W1', type: 'Порча'), isNot(contains('SumSale')));
     expect(xml, isNot(contains(mark2)));
     expect(xml, contains('<pref:AlcCode>0300000000001</pref:AlcCode>'));
     expect(xml, contains('<oref:UL><oref:ClientRegId>010000000001</oref:ClientRegId>'));

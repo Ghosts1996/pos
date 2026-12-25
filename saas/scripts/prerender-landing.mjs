@@ -74,7 +74,8 @@ ${top}
   <section class="landing-section pre-seo">
     <div class="landing-inner">
       <h2 class="landing-h2">Частые вопросы</h2>
-${[...LANDING_FAQ_IDX.map((n) => faq[n]), ...faq.filter((_, n) => !LANDING_FAQ_IDX.includes(n))].filter(Boolean).map((i) => `      <h3>${plain(i.q)}</h3>\n      <p>${plain(i.a)}</p>`).join('\n')}
+${LANDING_FAQ_IDX.map((n) => faq[n]).filter(Boolean).map((i) => `      <h3>${plain(i.q)}</h3>\n      <p>${plain(i.a)}</p>`).join('\n')}
+      <p><a class="btn btn-primary" href="/#/signup">Попробовать бесплатно</a></p>
       <p class="pre-links"><a href="/blog/">Статьи для владельцев заведений</a> · <a href="/guide/">Инструкция по кассе</a> · <a href="/faq/">Все вопросы</a></p>
     </div>
   </section>

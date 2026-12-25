@@ -1,3 +1,4 @@
+import '../utils/parse.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/sale_kind.dart';
 import 'inventory_models.dart';
@@ -299,6 +300,19 @@ class MenuItem {
   /// главнее [staffBonus] в рублях: действует что-то одно.
   final double staffBonusPct;
 
+  /// Прежние бонусы сотруднику: до какого момента действовали, ₽ и %.
+  final List<(DateTime until, double rub, double pct)> bonusWas;
+
+  /// Бонус, действовавший в момент продажи: (₽ за штуку, %).
+  (double, double) bonusAt(DateTime? at) {
+    if (at != null) {
+      for (final (until, rub, pct) in bonusWas) {
+        if (at.isBefore(until)) return (rub, pct);
+      }
+    }
+    return (staffBonus, staffBonusPct);
+  }
+
   /// Название для кассового чека, если в меню оно другое («Love 66» →
   /// «Кальян фруктовый»). Пусто — как в меню.
   final String fiscalName;
@@ -332,6 +346,7 @@ class MenuItem {
     this.byWeight = false,
     this.hourly = false,
     this.staffBonusPct = 0,
+    this.bonusWas = const [],
     this.fiscalName = '',
     this.exciseKind = '',
   });
@@ -465,6 +480,11 @@ class MenuItem {
       byWeight: data['byWeight'] == true,
       hourly: data['hourly'] == true,
       staffBonusPct: ((data['staffBonusPct'] as num?)?.toDouble() ?? 0).clamp(0, 100).toDouble(),
+      bonusWas: [
+        for (final e in (data['bonusWas'] as List?) ?? const [])
+          if (e is Map && asDate(e['until']) != null)
+            (asDate(e['until'])!, (e['rub'] as num?)?.toDouble() ?? 0, (e['pct'] as num?)?.toDouble() ?? 0),
+      ]..sort((a, b) => a.$1.compareTo(b.$1)),
       fiscalName: (data['fiscalName'] as String?) ?? '',
       exciseKind: (data['exciseKind'] as String?) ?? '',
       modifierGroups: ((data['modifierGroups'] as List?) ?? const [])
@@ -531,6 +551,7 @@ class MenuItem {
         byWeight: byWeight ?? this.byWeight,
         hourly: hourly ?? this.hourly,
         staffBonusPct: staffBonusPct ?? this.staffBonusPct,
+        bonusWas: bonusWas,
         fiscalName: fiscalName ?? this.fiscalName,
         exciseKind: exciseKind ?? this.exciseKind,
         staffBonus: staffBonus ?? this.staffBonus,

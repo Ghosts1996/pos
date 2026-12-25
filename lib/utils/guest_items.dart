@@ -76,3 +76,29 @@ List<OrderItem> priceGuestItems(
   }
   return out;
 }
+
+/// Заказ оформлен на сервере (приложение гостя, киоск, Яндекс Еда, Купер):
+/// в чек идут цены, которые гость видел, — с наценкой доставки или агрегатора
+/// ([raw] — `pricedLines` чека, гость его не пишет). Позицию, которую уже
+/// сняли с меню, добавляем как в заказе: её оплатили.
+List<OrderItem> withOrderPrices(List<OrderItem> items, Object? raw) {
+  final price = <String, double>{};
+  final gone = <OrderItem>[];
+  final have = {for (final i in items) i.lineId};
+  for (final l in raw is List ? raw : const []) {
+    if (l is! Map) continue;
+    final id = '${l['id'] ?? ''}', p = (l['price'] as num?)?.toDouble() ?? -1, qty = (l['qty'] as num?)?.toInt() ?? 0;
+    if (id.isEmpty || p < 0) continue;
+    final mods = [for (final m in (l['mods'] is List ? l['mods'] as List : const [])) '$m'];
+    final key = OrderItem.lineIdOf(id, mods);
+    price[key] = p;
+    if (have.contains(key) || qty <= 0 || items.any((i) => i.menuItemId == id)) continue;
+    final at = gone.indexWhere((g) => g.lineId == key);
+    if (at >= 0) {
+      gone[at] = gone[at].copyWith(qty: gone[at].qty + qty);
+    } else {
+      gone.add(OrderItem(menuItemId: id, name: '${l['name'] ?? 'Позиция'}', price: p, qty: qty, mods: mods));
+    }
+  }
+  return [for (final i in items) price[i.lineId] == null ? i : i.copyWith(price: price[i.lineId]), ...gone];
+}

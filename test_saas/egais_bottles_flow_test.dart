@@ -10,7 +10,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:cloud_firestore/cloud_firestore.dart' show SetOptions;
+import 'package:cloud_firestore/cloud_firestore.dart' show GetOptions, SetOptions, Source;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness_lock.dart';
@@ -51,6 +51,8 @@ void main() {
   late HttpServer utmServer;
   final sent = <String, String>{};
   var failUtm = false;
+  final tickets = <String, String>{}; // номер запроса → квитанция
+  var n = 0;
 
   setUpAll(() async {
     FieldValueRecorder.install();
@@ -62,9 +64,18 @@ void main() {
     utmServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     utmServer.listen((req) async {
       final body = await utf8.decoder.bind(req).join();
+      final base = 'http://127.0.0.1:${utmServer.port}/opt/out';
+      if (req.method == 'GET') {
+        final id = req.uri.pathSegments.last;
+        req.response.write(id == 'out'
+            ? '<A>${[for (final k in tickets.keys) '<url replyId="$k">$base/Ticket/$k</url>'].join()}</A>'
+            : tickets[id]);
+        await req.response.close();
+        return;
+      }
       sent[req.uri.pathSegments.last] = body;
       req.response.headers.contentType = ContentType('text', 'xml', charset: 'utf-8');
-      req.response.write(failUtm ? '<A><error>Ключ не найден</error></A>' : '<A><url>req-${sent.length}</url></A>');
+      req.response.write(failUtm ? '<A><error>Ключ не найден</error></A>' : '<A><url>req-${++n}</url></A>');
       await req.response.close();
     });
   });
@@ -106,12 +117,35 @@ void main() {
 
     expect(await EgaisBottles.open(utm, m1, employeeName: 'Анна'), contains('Коньяк Тест'));
     final act = sent['ActWriteOffShop_v2']!;
-    expect(act, contains('<ce:amc>$m1</ce:amc>'));
+    expect(act, contains('<MarkCode>$m1</MarkCode>'));
     expect(act, isNot(contains(m2)), reason: 'списана только отсканированная бутылка');
 
     await expectLater(EgaisBottles.open(utm, m1, employeeName: 'Анна'), throwsA(isA<EgaisException>()));
     expect((await EgaisBottles.lookup(m1)).problem, contains('уже списали'));
     expect((await EgaisBottles.lookup(m2)).problem, isNull, reason: 'соседняя бутылка не тронута');
     expect((await EgaisBottles.lookup(mark('Z'))).problem, contains('нет в принятых'));
+
+    // ЕГАИС не провёл списание — причина видна, бутылку можно списать снова.
+    String answer(String op) => '<x><Conclusion>Accepted</Conclusion><OperationResult><OperationResult>$op</OperationResult>'
+        '<OperationComment>Марка не числится</OperationComment></OperationResult></x>';
+    Future<Map<String, dynamic>> bottle(String m) async =>
+        (await AppScope.col('egaisBottles').doc(EgaisBottles.idOf(m)).get(const GetOptions(source: Source.server))).data()!;
+    tickets['${(await bottle(m1))['writeOffReq']}'] = answer('Rejected');
+    await EgaisBottles.applyTickets(utm);
+    expect((await bottle(m1))['rejected'], 'Марка не числится');
+    expect((await EgaisBottles.lookup(m1)).problem, isNull);
+    await EgaisBottles.open(utm, m1.toLowerCase(), employeeName: 'Анна');
+    tickets['${(await bottle(m1))['writeOffReq']}'] = answer('Accepted');
+    await EgaisBottles.applyTickets(utm);
+    expect([(await bottle(m1))['proved'], (await bottle(m1))['rejected'], (await bottle(m1))['status']], [true, null, 'writtenOff']);
+
+    // Перевод в зал отклонён — его можно повторить, бутылки ждут.
+    Future<Map> actNow() async => ((await actsRef.get(const GetOptions(source: Source.server))).data()!['acts'] as Map)[regId] as Map;
+    tickets['${(await actNow())['shopReq']}'] = answer('Rejected');
+    await EgaisBottles.applyTickets(utm);
+    expect([(await actNow())['shopAt'], (await actNow())['shopFailed']], [null, 'Марка не числится']);
+    expect((await EgaisBottles.lookup(m2)).problem, contains('торговый зал'));
+    await EgaisBottles.transferWaybill(utm, wb);
+    expect((await EgaisBottles.lookup(m2)).problem, isNull);
   });
 }

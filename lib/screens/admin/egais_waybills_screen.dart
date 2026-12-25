@@ -6,8 +6,10 @@ import '../../data/app_db.dart';
 import '../../services/app_scope.dart';
 import '../../services/egais_bottles.dart';
 import '../../services/egais_service.dart';
+import '../../theme/app_colors.dart';
 import '../../utils/egais_invoice.dart';
 import '../../utils/human_error.dart';
+import 'egais_marks_check_screen.dart';
 import 'receiving_screen.dart';
 
 /// Накладные поставщиков из УТМ: принять целиком, принять с расхождениями
@@ -48,8 +50,10 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
       _error = null;
     });
     try {
-      final list = await widget.service.waybills(widget.docs);
+      final docs = widget.docs ?? await widget.service.incomingDocuments();
+      final list = await widget.service.waybills(docs);
       try {
+        await EgaisBottles.applyTickets(widget.service, docs).catchError((Object _) {});
         final d = await _actsRef.get();
         _acts = Map<String, dynamic>.from((d.data()?['acts'] as Map?) ?? const {});
       } catch (_) {}
@@ -59,7 +63,7 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
     }
   }
 
-  Future<void> _send(EgaisWaybill wb, {required bool accept, Map<String, num> real = const {}}) async {
+  Future<void> _send(EgaisWaybill wb, {required bool accept, Map<String, num> real = const {}, Map<String, List<String>> missing = const {}}) async {
     final what = !accept
         ? 'Отказаться от накладной № ${wb.number}? Поставщик получит отказ, продукция к вам не поступит.'
         : real.isEmpty
@@ -85,7 +89,7 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
       taken = await AppDb.instance.runTransaction<String?>((tx) async {
         final snap = await tx.get(_actsRef);
         final acts = (snap.data()?['acts'] as Map?) ?? const {};
-        if (acts[wb.regId] != null) return 'Ответ по этой накладной уже отправлен с другой кассы — ждите квитанцию ЕГАИС во входящих.';
+        if (_answeredBy(acts[wb.regId])) return 'Ответ по этой накладной уже отправлен с другой кассы — ждите квитанцию ЕГАИС во входящих.';
         tx.set(
             _actsRef,
             {
@@ -93,9 +97,12 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
                 wb.regId: {
                   'kind': kind,
                   'at': FieldValue.serverTimestamp(),
+                  'sending': DateTime.now().millisecondsSinceEpoch,
+                  'failed': FieldValue.delete(),
                   'number': wb.number,
                   // Сколько пришло по позициям — для перевода в торговый зал.
                   if (real.isNotEmpty) 'real': real,
+                  if (missing.isNotEmpty) 'missing': missing,
                 }
               }
             },
@@ -110,11 +117,20 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
       return;
     }
     try {
-      final reply = await widget.service.sendAct(wb, accept: accept, real: real);
+      final reply = await widget.service.sendAct(wb, accept: accept, real: real, missing: missing);
+      // Номер запроса — по нему придёт квитанция ЕГАИС.
+      await _actsRef.set({
+        'acts': {
+          wb.regId: {'sending': FieldValue.delete(), 'reply': reply}
+        }
+      }, SetOptions(merge: true)).catchError((Object _) {});
       // Принятые бутылки с акцизными марками — для списания при вскрытии.
       var bottles = 0;
-      if (accept) bottles = await EgaisBottles.registerWaybill(wb).catchError((Object _) => 0);
-      _acts = {..._acts, wb.regId: {'kind': kind, if (real.isNotEmpty) 'real': real}};
+      if (accept) bottles = await EgaisBottles.registerWaybill(wb, missing: missing).catchError((Object _) => 0);
+      _acts = {
+        ..._acts,
+        wb.regId: {'kind': kind, 'reply': reply, if (real.isNotEmpty) 'real': real, if (missing.isNotEmpty) 'missing': missing}
+      };
       if (!mounted) return;
       if (bottles > 0) {
         ScaffoldMessenger.of(context)
@@ -158,7 +174,7 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
     setState(() => _busy.add(wb.url));
     try {
       // Бутылки могли не записаться при приёмке (старая версия кассы) — дописываем.
-      await EgaisBottles.registerWaybill(wb).catchError((Object _) => 0);
+      await EgaisBottles.registerWaybill(wb, missing: _missingOf(act)).catchError((Object _) => 0);
       final text = await EgaisBottles.transferWaybill(widget.service, wb, real: real);
       _acts = {..._acts, wb.regId: {...(act is Map ? Map<String, dynamic>.from(act) : const {}), 'shopAt': DateTime.now()}};
       if (mounted) setState(() => _done[wb.url] = text);
@@ -211,12 +227,52 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
     for (final c in ctrls.values) {
       c.dispose();
     }
-    if (real == null) return;
-    if (real.isEmpty) {
-      await _send(wb, accept: true);
-    } else {
-      await _send(wb, accept: true, real: real);
+    if (real == null || !mounted) return;
+    final over = wb.positions.where((p) => (real[p.identity] ?? 0) > p.quantity).firstOrNull;
+    if (over != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${over.name}: больше, чем в накладной, принять нельзя — лишнее верните поставщику')));
+      return;
     }
+    // Маркированные бутылки: в акте нужны марки тех, что не пришли.
+    final short = [for (final p in wb.positions) if (p.markedFully && real.containsKey(p.identity)) p];
+    var missing = const <String, List<String>>{};
+    if (short.isNotEmpty) {
+      final got = await Navigator.of(context)
+          .push<Map<String, List<String>>>(MaterialPageRoute(builder: (_) => EgaisMarksCheckScreen(positions: short, real: real)));
+      if (got == null) return;
+      missing = got;
+    }
+    await _send(wb, accept: true, real: real, missing: missing);
+  }
+
+  /// Ответ на накладную уже ушёл. Отказ ЕГАИС или касса, выключившаяся до
+  /// отправки (10 минут без номера запроса), — можно ответить снова.
+  static bool _answeredBy(Object? a) {
+    if (a is! Map || a['kind'] == null) return false;
+    final sending = a['sending'];
+    return sending is! num || DateTime.now().millisecondsSinceEpoch - sending < const Duration(minutes: 10).inMilliseconds;
+  }
+
+  static Map<String, List<String>> _missingOf(Object? act) => {
+        if (act is Map && act['missing'] is Map)
+          for (final e in (act['missing'] as Map).entries) '${e.key}': [for (final m in (e.value as List? ?? const [])) '$m'],
+      };
+
+  /// Чем закончилось: ответ ЕГАИС, а не только УТМ.
+  Widget _egaisWord(Object? a) {
+    if (a is! Map) return const SizedBox.shrink();
+    final bad = a['failed'] ?? a['shopFailed'];
+    if (bad == null && a['proved'] != true) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        bad == null
+            ? 'ЕГАИС провёл приёмку${a['shopProved'] == true ? ' и перевод в торговый зал' : ''}'
+            : 'ЕГАИС не провёл ${a['failed'] != null ? 'ответ' : 'перевод в торговый зал'}: $bad. Отправьте снова.',
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: bad == null ? AppColors.success : AppColors.danger),
+      ),
+    );
   }
 
   static String _answeredText(Object? a) {
@@ -305,6 +361,7 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
                                   for (final p in wb.positions.take(8)) Text('• ${p.name} — ${_fmt(p.quantity)}', style: const TextStyle(fontSize: 13)),
                                   if (wb.positions.length > 8) Text('… и ещё ${wb.positions.length - 8}', style: const TextStyle(fontSize: 13)),
                                   const SizedBox(height: 8),
+                                  _egaisWord(_acts[wb.regId]),
                                   if (wb.regId.isEmpty)
                                     const Text('Справки к накладной ещё нет — ответить можно, когда она придёт в УТМ.',
                                         style: TextStyle(fontSize: 13))
@@ -313,7 +370,7 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
                                       Text(_done[wb.url]!, style: const TextStyle(fontSize: 13)),
                                       if (_acts[wb.regId] is Map && (_acts[wb.regId] as Map)['kind'] != 'rejected') _toStockButton(wb),
                                     ])
-                                  else if (_acts[wb.regId] != null)
+                                  else if (_answeredBy(_acts[wb.regId]))
                                     _answered(wb)
                                   else if (_busy.contains(wb.url))
                                     const LinearProgressIndicator()

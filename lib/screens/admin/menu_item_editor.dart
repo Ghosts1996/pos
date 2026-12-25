@@ -199,7 +199,7 @@ class _MenuItemEditorScreenState extends State<MenuItemEditorScreen> {
       if (!mounted) return;
       setState(() {
         final first = _stock == null;
-        _stock = {for (final i in l) i.id: i};
+        _stock = {for (final i in l) if (!i.ware) i.id: i};
         // Прежняя карточка разрешала привязать товар без количества.
         if (first && _was.bareLink && _amount.text.isEmpty && _linked?.unit == InventoryUnit.pcs) {
           _amountUnit = InventoryUnit.pcs;

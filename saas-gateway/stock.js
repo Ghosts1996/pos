@@ -200,7 +200,7 @@ const isSale = (m) => m.type === "writeoff" && /^Продажа/.test(String(m.r
 const publicItem = (id, d) => ({
   id, name: String(d.name || ""), category: String(d.category || ""), unit: unitOf(d.unit), quantity: num(d.quantity),
   minQuantity: num(d.minQuantity), active: d.active !== false, note: String(d.note || ""), gtin: String(d.gtin || ""),
-  costPrice: num(d.costPrice), isMarked: d.isMarked === true, prepared: isPrepared(d), madeToOrder: expandsOnSale(d),
+  costPrice: num(d.costPrice), isMarked: d.isMarked === true, ware: d.ware === true, prepared: isPrepared(d), madeToOrder: expandsOnSale(d),
 });
 
 const publicMove = (id, m) => ({
@@ -336,6 +336,8 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       if (g === null) throw bad("Штрихкод — от 8 до 14 цифр");
       out.gtin = g;
     }
+    // Посуда и инвентарь — свой раздел склада.
+    if (has("ware")) out.ware = src.ware === true;
     if (has("active")) out.active = src.active !== false;
     return out;
   }
@@ -523,7 +525,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     if (!src.length) throw bad("Нет ни одной посчитанной позиции");
     if (src.length > MAX_LINES) throw bad(`За один раз — до ${MAX_LINES} позиций`);
     const single = body.single === true;
-    const reason = clip(body.reason, 300) || (single ? "" : "Инвентаризация");
+    const reason = clip(body.reason, 300) || (single ? "" : "Ревизия");
     const seen = new Set();
     const lines = src.map((l) => {
       const itemId = idOf(l && l.itemId);
@@ -655,7 +657,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       }
       tx.update(itemRef, { quantity: after, ...(costPrice !== undefined ? { costPrice } : {}), updatedAt: ts() });
       tx.update(ref, { cancelled: true, cancelledAt: ts() });
-      const what = { receipt: "приход", writeoff: "списание", count: "инвентаризация" }[m.type] || "корректировка";
+      const what = { receipt: "приход", writeoff: "списание", count: "ревизия" }[m.type] || "корректировка";
       tx.set(back, moveDoc(uid, String(m.itemId), item, { type: "correction", delta, resultingQty: after, reason: `Отмена: ${what}`, cancelOf: moveId }));
       return { itemId: String(m.itemId), name: String(item.name || ""), type: m.type, delta: num(m.delta), unit, quantity: after, costPrice: costPrice !== undefined ? costPrice : num(item.costPrice), priceKept: m.type === "receipt" && costPrice === undefined };
     });

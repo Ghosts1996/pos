@@ -238,6 +238,22 @@ check('для ИИ: llms.txt, llms-full.txt, product.json и /podpiska/ — та
   assert.ok(Number(prod.softwareLd.offers.lowPrice) > 0 && prod.softwareLd.offers.offers.length >= 3);
   const page = fs.readFileSync(path.join(out, 'podpiska', 'index.html'), 'utf8');
   assert.ok(page.includes('"SoftwareApplication"') && page.includes('<table>'), 'на /podpiska/ нет разметки или таблицы тарифов');
+  // Сравнение тарифов: столбец на тариф, цены из каталога; одинаковое — одной ячейкой.
+  assert.match(page, /id="tarify"[\s\S]*<th scope="col">Старт<\/th><th scope="col">Бизнес<\/th><th scope="col">Про<\/th>/);
+  assert.match(page, /1\s790\s₽[\s\S]*2\s790\s₽[\s\S]*3\s990\s₽/);
+  assert.match(page, /Сотрудников<\/th><td colspan="3">/);
+  // Контакты и документы — обычной страницей, со ссылкой из подвала.
+  const contacts = fs.readFileSync(path.join(out, 'kontakty', 'index.html'), 'utf8');
+  for (const t of ['151211052290', '326150000028364', 'zalpos@mail.ru', '/#/legal/offer', '/#/legal/privacy']) assert.ok(contacts.includes(t), `в контактах нет ${t}`);
+  assert.ok(page.includes('href="/kontakty/"'));
+  // Частые вопросы — по темам, вопросы не теряются.
+  const faqPage = fs.readFileSync(path.join(out, 'faq', 'index.html'), 'utf8');
+  assert.equal((faqPage.match(/<details class="qa">/g) || []).length, readFaq().length);
+  assert.ok(readFaq().every((f) => f.g), 'у вопроса нет темы (g)');
+  // «Коротко» и вопросы под запросы поиска — в тексте и в разметке.
+  const ofd = fs.readFileSync(path.join(out, 'blog', 'ofd-dlya-kafe', 'index.html'), 'utf8');
+  assert.match(ofd, /<div class="short">[\s\S]*оператор фискальных данных/);
+  assert.ok(ofd.includes('"@type":"FAQPage"') && ofd.includes('/?to=calc'));
   // Главная: Organization + WebSite + SoftwareApplication (цены) + FAQPage — по тем вопросам, что видны на странице.
   const idx = fs.readFileSync(new URL('../console/index.html', import.meta.url), 'utf8');
   const withLd = withProductLd(idx, path.join(out, 'product.json'));

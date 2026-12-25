@@ -87,6 +87,8 @@ function calendar(list, fromYmd) {
  * Свести месяц. data — collect() из accounting-mail; fifoRep — fifoReport за
  * месяц; cashOps, expenses — строки; settings — {acquiringPct}; X — accounting-export.
  */
+const SALARY_RE = /зарплат|аванс|оклад/i; // как cashOpPosting в ledger.js
+
 function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts }) {
   const sessions = (data.sessions || []).filter((s) => s && s.status === "closed" && !s.closedWithoutPayment && s.training !== true);
   const refunds = (data.refunds || []).filter((s) => s && s.refunded === true && !s.closedWithoutPayment && s.training !== true);
@@ -103,11 +105,14 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
   const debt = pay("paymentDebt");
   const pct = Math.max(0, Math.min(10, num(settings.acquiringPct)));
   const acquiring = r2(((card + online) * pct) / 100);
+  // Агрегатор переводит деньги за вычетом комиссии: её касса пишет в каждый чек.
+  const aggregatorFee = r2(sessions.reduce((a, s) => a + num(s.paymentAggregator) * Math.max(0, Math.min(100, num(s.aggregatorCommission))) / 100, 0));
   const adj = (data.adjustments || []).filter((a) => a && !a.cancelled && !a.cancelledAt);
   const salary = r2(adj.filter((a) => a.type === "payout" || a.type === "advance").reduce((s, a) => s + Math.abs(num(a.amount)), 0));
   const ops = (cashOps || []).filter((o) => o && o.cancelled !== true);
   const opSum = (t) => r2(ops.filter((o) => o.type === t).reduce((s, o) => s + num(o.amount), 0));
-  const cashPayouts = opSum("payout");
+  // Зарплата из ящика уже в «зарплате» — второй раз не считаем (так же в проводках).
+  const cashPayouts = r2(ops.filter((o) => o.type === "payout" && !SALARY_RE.test(String(o.comment || ""))).reduce((s, o) => s + num(o.amount), 0));
   const cashRefunds = opSum("refund");
   const cashIn = opSum("deposit");
   const exp = expenses;
@@ -120,13 +125,13 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
   const gross = r2(netRevenue - cogs);
   // Угощение — в выручке по цене меню, но денег за него не пришло: расход, как и
   // в «Бухгалтерии» (Дт 44 Кт 90.01).
-  const profit = r2(gross - losses - comp - salary - acquiring - expTotal);
+  const profit = r2(gross - losses - comp - salary - acquiring - aggregatorFee - expTotal);
   const purchases = r2(receipts);
   const inflow = r2(cash + card + online + aggregator + cashIn);
-  const outflow = r2(purchases + salary + cashPayouts + cashRefunds + expTotal + acquiring);
+  const outflow = r2(purchases + salary + cashPayouts + cashRefunds + expTotal + acquiring + aggregatorFee);
   return {
     pnl: {
-      revenue, refunded, netRevenue, cogs, gross, losses, salary, acquiring, acquiringPct: pct, expenses: expTotal, byCat, profit,
+      revenue, refunded, netRevenue, cogs, gross, losses, salary, acquiring, acquiringPct: pct, aggregatorFee, expenses: expTotal, byCat, profit,
       margin: netRevenue > 0 ? Math.round((profit / netRevenue) * 1000) / 10 : null,
       foodcost: netRevenue > 0 ? Math.round((cogs / netRevenue) * 1000) / 10 : null,
       checks: sessions.length, avgCheck: sessions.length ? r2(revenue / sessions.length) : 0,
@@ -135,7 +140,7 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
     cash: {
       inflow, outflow, net: r2(inflow - outflow),
       in: { cash, card, online, aggregator, cashIn },
-      out: { purchases, salary, cashPayouts, cashRefunds, expenses: expTotal, acquiring },
+      out: { purchases, salary, cashPayouts, cashRefunds, expenses: expTotal, acquiring, aggregatorFee },
     },
   };
 }

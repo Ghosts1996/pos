@@ -17,6 +17,7 @@ import '../../widgets/empty_state_card.dart';
 import '../../widgets/expiring_stock_banner.dart';
 import '../../widgets/list_search_field.dart';
 import '../../widgets/stock_picker.dart';
+import '../../widgets/editor_parts.dart';
 import 'chain_transfer_screen.dart';
 import 'inventory_item_detail_screen.dart';
 import 'processing_screen.dart';
@@ -59,6 +60,9 @@ class _StockHomeState extends State<StockHome> {
   StockFilter _filter = StockFilter.all;
   String _q = '';
 
+  /// Раздел «Посуда»: тот же склад — приход, бой, ревизия, — но не продукты.
+  bool _ware = false;
+
   static bool _shown(InventoryItem i) => !(i.expandsOnSale && i.quantity.abs() < 0.0005);
 
   Set<StockFilter> _tagsOf(InventoryItem i, Set<String> old) => !i.active
@@ -73,7 +77,7 @@ class _StockHomeState extends State<StockHome> {
 
   void _open(InventoryItem i) => _go(InventoryItemDetailScreen(itemId: i.id, employee: widget.employee));
   Future<void> _new(List<InventoryItem> all) async {
-    final made = await showNewProduct(context, items: all, service: _fs);
+    final made = await showNewProduct(context, items: all, service: _fs, ware: _ware);
     if (made != null && mounted) _open(made);
   }
 
@@ -91,7 +95,9 @@ class _StockHomeState extends State<StockHome> {
         ),
       );
 
-  Widget _list(List<InventoryItem> all, List<(InventoryItem, ExpiringBatch)> expiring) {
+  Widget _list(List<InventoryItem> every, List<(InventoryItem, ExpiringBatch)> expiring) {
+    // Поиск — по всему складу, список — по выбранному разделу.
+    final all = _q.trim().isNotEmpty ? every : [for (final i in every) if (i.ware == _ware) i];
     final old = {for (final (i, _) in expiring) i.id};
     final tags = {for (final i in all) i.id: _tagsOf(i, old)};
     final counts = {for (final f in StockFilter.values) f: tags.values.where((t) => t.contains(f)).length};
@@ -118,22 +124,36 @@ class _StockHomeState extends State<StockHome> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         if (!searching) ...[
-          SliverToBoxAdapter(child: _Summary(items: [for (final i in all) if (i.active) i])),
-          SliverToBoxAdapter(child: _actions(all)),
-          SliverToBoxAdapter(child: _OrderRow(all: all, menu: _menu, onTap: widget.onOrder)),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: ChoiceBar<bool>(
+                key: const Key('stock-section'),
+                items: const [ChoiceBarItem(false, 'Продукты'), ChoiceBarItem(true, 'Посуда')],
+                value: _ware,
+                onChanged: (v) => setState(() {
+                  _ware = v;
+                  _filter = StockFilter.all;
+                }),
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(child: _Summary(items: [for (final i in all) if (i.active) i], ware: _ware)),
+          SliverToBoxAdapter(child: _actions(every)),
+          if (!_ware) SliverToBoxAdapter(child: _OrderRow(all: every, menu: _menu, onTap: widget.onOrder)),
         ],
         SliverToBoxAdapter(
           child: Row(children: [
             const SizedBox(width: 4),
-            Expanded(child: ListSearchField(hint: 'Найти продукт на складе', onChanged: (v) => setState(() => _q = v))),
+            Expanded(child: ListSearchField(hint: _ware ? 'Найти посуду' : 'Найти продукт на складе', onChanged: (v) => setState(() => _q = v))),
             Padding(
               padding: const EdgeInsets.only(top: 6, right: 16),
               child: IconButton.filledTonal(
                 key: const Key('stock-new'),
-                tooltip: 'Новый продукт',
+                tooltip: _ware ? 'Новая посуда' : 'Новый продукт',
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: const Icon(Icons.add_rounded),
-                onPressed: () => _new(all),
+                onPressed: () => _new(every),
               ),
             ),
           ]),
@@ -165,11 +185,13 @@ class _StockHomeState extends State<StockHome> {
         if (!searching && filter == StockFilter.expiring)
           SliverToBoxAdapter(child: ExpiringStockBanner(onOpen: _open, load: () => _expiring)),
         if (all.isEmpty)
-          const SliverToBoxAdapter(
+          SliverToBoxAdapter(
             child: EmptyStateCard(
-              icon: Icons.inventory_2_outlined,
-              title: 'На складе пока пусто',
-              text: 'Отсканируйте первую поставку в «Приходе» или добавьте продукт кнопкой «+».',
+              icon: _ware ? Icons.wine_bar_outlined : Icons.inventory_2_outlined,
+              title: _ware ? 'Посуды пока нет' : 'На складе пока пусто',
+              text: _ware
+                  ? 'Добавьте бокалы, тарелки и приборы кнопкой «+». Бой — в «Списание», а раз в месяц сверяйте ревизией.'
+                  : 'Отсканируйте первую поставку в «Приходе» или добавьте продукт кнопкой «+».',
             ),
           )
         else if (visible.isEmpty)
@@ -214,13 +236,13 @@ class _StockHomeState extends State<StockHome> {
         key: const Key('stock-writeoff'),
         icon: Icons.outbox_rounded,
         title: 'Списание',
-        text: 'Порча, бой, персонал',
-        onTap: () => _go(WriteOffScreen(employeeName: widget.employee.name)),
+        text: _ware ? 'Разбили, потеряли' : 'Порча, бой, персонал',
+        onTap: () => _go(WriteOffScreen(employeeName: widget.employee.name, ware: _ware)),
       ),
       _ActionTile(
         key: const Key('stock-count'),
         icon: Icons.fact_check_outlined,
-        title: 'Пересчёт',
+        title: 'Ревизия',
         text: 'Сверить полки с кассой',
         onTap: () => DefaultTabController.maybeOf(context)?.animateTo(2),
       ),
@@ -347,7 +369,11 @@ class _OrderRow extends StatelessWidget {
 /// На какую сумму лежит товар.
 class _Summary extends StatelessWidget {
   final List<InventoryItem> items;
-  const _Summary({required this.items});
+  final bool ware;
+  const _Summary({required this.items, this.ware = false});
+
+  String _count(int n) =>
+      '$n ${ware ? pluralRu(n, 'вид', 'вида', 'видов') : pluralRu(n, 'продукт', 'продукта', 'продуктов')}';
 
   @override
   Widget build(BuildContext context) {
@@ -356,19 +382,19 @@ class _Summary extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('НА СКЛАДЕ', style: AppFonts.overline),
+        Text(ware ? 'ПОСУДА И ИНВЕНТАРЬ' : 'НА СКЛАДЕ', style: AppFonts.overline),
         const SizedBox(height: 4),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(sum > 0 ? rub(sum.roundToDouble()) : '$n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')}',
+          child: Text(sum > 0 ? rub(sum.roundToDouble()) : _count(n),
               key: const Key('stock-sum'), style: AppFonts.display(38)),
         ),
         const SizedBox(height: 2),
         Text(
           sum > 0
-              ? '$n ${pluralRu(n, 'продукт', 'продукта', 'продуктов')} · по ценам закупки'
-              : 'Сумма появится, когда у продуктов будет цена закупки',
+              ? '${_count(n)} · по ценам закупки'
+              : 'Сумма появится, когда ${ware ? 'у посуды' : 'у продуктов'} будет цена закупки',
           style: TextStyle(color: AppColors.textMuted, fontSize: 13),
         ),
       ]),

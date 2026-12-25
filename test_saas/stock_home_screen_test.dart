@@ -221,7 +221,7 @@ void main() {
     await t.tapAt(const Offset(20, 60));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('stock-count')));
-    await wait(t, () => find.text('Начать инвентаризацию').evaluate().isNotEmpty, 'пересчёт');
+    await wait(t, () => find.text('Начать ревизию').evaluate().isNotEmpty, 'пересчёт');
     await close(t);
   });
 

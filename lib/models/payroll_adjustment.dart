@@ -25,6 +25,9 @@ class PayrollAdjustment {
   String get createdBy => Pd.whoName(_createdBy);
   final bool cancelled;
 
+  /// Выдали наличными из кассы — номер операции в «Наличных в кассе».
+  final String cashOpId;
+
   const PayrollAdjustment({
     this.id = '',
     required this.employeeId,
@@ -35,6 +38,7 @@ class PayrollAdjustment {
     required this.at,
     String createdBy = '',
     this.cancelled = false,
+    this.cashOpId = '',
   }) : _createdBy = createdBy, _employeeName = employeeName;
 
   /// Меняет начисленное (а не выданное).
@@ -64,6 +68,7 @@ class PayrollAdjustment {
       at: at is Timestamp ? at.toDate() : DateTime.now(),
       createdBy: (d['createdBy'] ?? '').toString(),
       cancelled: d['cancelled'] == true,
+      cashOpId: (d['cashOpId'] ?? '').toString(),
     );
   }
 

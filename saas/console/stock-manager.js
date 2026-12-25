@@ -17,7 +17,7 @@ const PER = { g: 'за килограмм', kg: 'за килограмм', ml: '
 const FAMILY = { g: ['kg', 'g'], kg: ['kg', 'g'], ml: ['l', 'ml'], l: ['l', 'ml'], pcs: ['pcs'] };
 const FULL_UNIT = { g: 'Граммы (г)', kg: 'Килограммы (кг)', ml: 'Миллилитры (мл)', l: 'Литры (л)', pcs: 'Штуки (шт)' };
 const REASONS = ['Порча / истёк срок', 'Бой / брак', 'Питание персонала', 'Угощение гостю', 'Проработка блюда'];
-const TYPE = { receipt: 'Приход', writeoff: 'Списание', count: 'Инвентаризация', production: 'Заготовка', refund: 'Возврат', transfer: 'Перемещение', processing: 'Разделка', correction: 'Корректировка' };
+const TYPE = { receipt: 'Приход', writeoff: 'Списание', count: 'Ревизия', production: 'Заготовка', refund: 'Возврат', transfer: 'Перемещение', processing: 'Разделка', correction: 'Корректировка' };
 const CANCELLED = { receipt: 'отменён', count: 'отменена', correction: 'отменена' };
 const ROWS = 40;
 
@@ -44,6 +44,9 @@ export const VIEWS = [
   ['noprice', 'Без цены', noPrice],
   ['off', 'Выключенные', () => true],
 ];
+
+/** Посуда и инвентарь — свой раздел: в техкарты и закупку еды не идут. */
+export const inSection = (items, ware) => items.filter((x) => (x.ware === true) === ware);
 
 export function filterItems(items, { q = '', view = 'all' } = {}) {
   const words = searchWords(q);
@@ -93,6 +96,7 @@ export function createStockManager(deps) {
   let canEdit = !!deps.canEdit;
   let q = '';
   let view = 'all';
+  let ware = false; // раздел «Посуда»
   let all = false;
   let counting = null; // { at, lines: { id: { v, was } }, busy, error, opId }
   let sheet = null; // открытая карточка
@@ -139,7 +143,7 @@ export function createStockManager(deps) {
   };
   const barHtml = () => {
     const t = countTotals();
-    return `<div class="stk-bar-text"><b>Посчитано ${t.n} из ${items.filter((x) => x.active !== false).length}</b>
+    return `<div class="stk-bar-text"><b>Посчитано ${t.n} из ${inSection(items, ware).filter((x) => x.active !== false).length}</b>
         <span class="small muted">${t.minus ? `недостача ${rub(t.minus)}` : ''}${t.minus && t.plus ? ' · ' : ''}${t.plus ? `излишек ${rub(t.plus)}` : ''}${!t.minus && !t.plus ? (t.n ? 'всё сходится' : 'впишите, сколько на полках') : ''}</span>
         ${counting.error ? `<span class="small bad" role="alert">${esc(counting.error)}</span>` : ''}</div>
       <div class="stk-bar-btns"><button type="button" class="btn btn-ghost" id="stk-c-exit">Отмена</button>
@@ -173,9 +177,11 @@ export function createStockManager(deps) {
   function html(list, opts = {}) {
     items = list || [];
     if (opts.canEdit !== undefined) canEdit = !!opts.canEdit;
-    const t = stockTotals(items);
+    // Ищут — ищем везде: раздел не должен прятать найденное.
+    const mine = q ? items : inSection(items, ware);
+    const t = stockTotals(inSection(items, ware));
     if (view !== 'all' && !t.by[view]) view = 'all';
-    const shown = filterItems(items, { q, view: counting ? 'all' : view });
+    const shown = filterItems(mine, { q, view: counting ? 'all' : view });
     const cut = all || q || counting ? shown.slice(0, 1000) : shown.slice(0, ROWS);
     const draft = !counting && canEdit ? readDraft() : null;
     if (!items.length) {
@@ -183,15 +189,16 @@ export function createStockManager(deps) {
         <p class="small muted" style="margin:10px 0 0">На складе пока пусто. Заведите первый продукт, загрузите накладную ниже или перенесите склад из прежней системы («Перенос данных»).</p></div>`;
     }
     return `<div class="card stk${counting ? ' is-counting' : ''}">
-      <div class="stk-head"><div><b>${counting ? 'Пересчёт склада' : 'Остатки'}</b>
-          <div class="small muted">${counting ? 'Впишите, сколько на самом деле. Продажи во время пересчёта учтутся сами.' : `${fmt(t.count)} ${plural(t.count, 'продукт', 'продукта', 'продуктов')}${t.value ? ` на ${rub(Math.round(t.value))}` : ''}`}</div></div>
-        ${canEdit && !counting ? `<div class="stk-tools"><button type="button" class="btn btn-ghost" id="stk-count">Пересчёт</button><button type="button" class="btn btn-primary" id="stk-new">Новый продукт</button></div>` : ''}</div>
-      ${draft ? `<div class="stk-draft"><span>Пересчёт не закончен: посчитано ${Object.keys(draft.lines).length}.</span><button type="button" class="btn-link" id="stk-c-resume">Продолжить</button><button type="button" class="btn-link muted" id="stk-c-drop">Сбросить</button></div>` : ''}
+      <div class="stk-head"><div><b>${counting ? (ware ? 'Ревизия посуды' : 'Ревизия склада') : 'Остатки'}</b>
+          <div class="small muted">${counting ? 'Впишите, сколько на самом деле. Продажи во время пересчёта учтутся сами.' : `${fmt(t.count)} ${ware ? plural(t.count, 'вид посуды', 'вида посуды', 'видов посуды') : plural(t.count, 'продукт', 'продукта', 'продуктов')}${t.value ? ` на ${rub(Math.round(t.value))}` : ''}`}</div></div>
+        ${canEdit && !counting ? `<div class="stk-tools"><button type="button" class="btn btn-ghost" id="stk-count">Ревизия</button><button type="button" class="btn btn-primary" id="stk-new">${ware ? 'Добавить посуду' : 'Новый продукт'}</button></div>` : ''}</div>
+      ${counting ? '' : `<div class="stk-chips stk-sec" role="group" aria-label="Раздел склада">${[[false, 'Продукты'], [true, 'Посуда']].map(([w, label]) => `<button type="button" data-ware="${w ? 1 : ''}" class="${w === ware ? 'on' : ''}" aria-pressed="${w === ware}">${label} <i>${inSection(items, w).filter((x) => x.active !== false).length}</i></button>`).join('')}</div>`}
+      ${draft ? `<div class="stk-draft"><span>Ревизия не закончена: посчитано ${Object.keys(draft.lines).length}.</span><button type="button" class="btn-link" id="stk-c-resume">Продолжить</button><button type="button" class="btn-link muted" id="stk-c-drop">Сбросить</button></div>` : ''}
       <div class="stk-filter"><input id="stk-q" type="search" placeholder="Название, категория или штрихкод" value="${esc(q)}" aria-label="Поиск по складу" autocomplete="off">
         ${counting ? '' : `<div class="stk-chips" role="group" aria-label="Показать">${VIEWS.filter(([k]) => k === 'all' || t.by[k]).map(([k, label]) => `<button type="button" data-view="${k}" class="${k === view ? 'on' : ''}" aria-pressed="${k === view}">${label}${k === 'all' ? '' : ` <i>${t.by[k]}</i>`}</button>`).join('')}</div>`}</div>
       <div class="stk-list">
         ${counting ? '' : '<div class="stk-row head" aria-hidden="true"><span>Продукт</span><span>Остаток</span><span>Цена закупки</span><span>На сумму</span></div>'}
-        ${cut.map(rowHtml).join('') || '<p class="small muted" style="padding:14px 2px;margin:0">Ничего не нашлось.</p>'}</div>
+        ${cut.map(rowHtml).join('') || `<p class="small muted" style="padding:14px 2px;margin:0">${ware && !q && view === 'all' ? 'Бокалы, тарелки, приборы, инвентарь — заведите их здесь. Разбили — на кассе в счёте стола есть «Бой посуды»: спишется со склада и, если нужно, добавится гостю в счёт.' : 'Ничего не нашлось.'}</p>`}</div>
       ${shown.length > cut.length ? `<button type="button" class="btn btn-ghost stk-more" id="stk-more">Показать все ${fmt(shown.length)}</button>` : ''}
       ${counting ? `<div class="stk-bar" id="stk-bar">${barHtml()}</div>` : ''}
       ${canEdit || counting ? '' : '<p class="small muted" style="margin:10px 0 0">Менять остатки и цены может владелец или администратор.</p>'}</div>`;
@@ -208,7 +215,7 @@ export function createStockManager(deps) {
     if (!lines.length || counting.busy) return;
     const t = countTotals();
     const text = `Посчитано ${lines.length} ${plural(lines.length, 'продукт', 'продукта', 'продуктов')}.${t.minus ? ` Недостача ${rub(t.minus)}.` : ''}${t.plus ? ` Излишек ${rub(t.plus)}.` : ''} Остатки станут такими, как вы вписали. Остальные продукты не изменятся.`;
-    if (!(await confirm(text, { title: 'Провести пересчёт?', ok: 'Провести' }))) return;
+    if (!(await confirm(text, { title: 'Провести ревизию?', ok: 'Провести' }))) return;
     counting.busy = true;
     counting.error = '';
     redraw();
@@ -220,7 +227,7 @@ export function createStockManager(deps) {
       }
       counting = null;
       saveDraft();
-      toast(changed ? `Пересчёт проведён: изменено ${changed}` : 'Пересчёт проведён: всё сошлось');
+      toast(changed ? `Ревизия проведена: изменено ${changed}` : 'Ревизия проведена: всё сошлось');
       deps.onStock();
     } catch (e) {
       counting.busy = false;
@@ -237,6 +244,7 @@ export function createStockManager(deps) {
       if (search.value !== q) search.value = q; // перерисовка вернула прежний текст, а поиск уже сброшен
       search.oninput = () => { q = search.value; redraw(); };
     }
+    root.querySelectorAll('.stk-sec [data-ware]').forEach((b) => { b.onclick = () => { ware = !!b.dataset.ware; view = 'all'; all = false; redraw(); }; });
     root.querySelectorAll('.stk-chips [data-view]').forEach((b) => { b.onclick = () => { view = b.dataset.view; all = false; redraw(); }; });
     on('stk-more', () => { all = true; redraw(); });
     on('stk-new', () => openNew());
@@ -326,6 +334,7 @@ export function createStockManager(deps) {
       <button type="button" class="stk-shot">${ICON.code}<span>Снять код</span></button></div><input type="file" accept="image/*" capture="environment" class="stk-shot-file" tabindex="-1" aria-label="Снимок штрихкода" hidden><small class="stk-shot-note muted" role="status" hidden></small>`, '', 'wide')}`;
   const moreFields = (x) => `
     ${field('Сигнал «мало», когда осталось', `<div class="stk-in"><input name="minQuantity" type="text" inputmode="decimal" autocomplete="off" value="${num(x.minQuantity) > 0 ? fieldNum(x.minQuantity) : ''}" placeholder="не следить"><i data-unit>${UNIT[x.unit]}</i></div>`)}
+    <label class="stk-ware"><input name="ware" type="checkbox"${x.ware ? ' checked' : ''}> <span>Это посуда или инвентарь — отдельный раздел, в техкарты не идёт</span></label>
     ${field('Заметка', `<input name="note" type="text" maxlength="500" autocomplete="off" value="${esc(x.note || '')}">`, '', 'wide')}`;
 
   function open(id, form = '', arg = null) {
@@ -452,7 +461,7 @@ export function createStockManager(deps) {
       } else if (st.form === 'edit') {
         if (!val('name')) return fail('Укажите название');
         if (val('minQuantity') && need('minQuantity', true) === null) return fail('Порог — число');
-        body = { action: 'edit', patch: { name: val('name'), category: val('category'), unit: val('unit'), minQuantity: val('minQuantity'), codes: val('codes'), note: val('note') } };
+        body = { action: 'edit', patch: { name: val('name'), category: val('category'), unit: val('unit'), minQuantity: val('minQuantity'), ware: F.elements.ware.checked, codes: val('codes'), note: val('note') } };
       } else if (st.form === 'fix') {
         if (need('price') === null) return fail('Цена — число больше нуля');
         body = { action: 'move', moveId: st.arg.id, price: val('price'), supplier: val('supplier'), expiresAt: val('expiresAt'), setPrice: F.elements.setPrice.checked };
@@ -616,12 +625,12 @@ export function createStockManager(deps) {
   // --------------------------------------------------- новый продукт
   function openNew(name = '') {
     if (sheet) sheet.shut();
-    const w = mountSheet({ label: 'Новый продукт' });
+    const w = mountSheet({ label: ware ? 'Новая посуда' : 'Новый продукт' });
     const opId = newOp();
     let dirty = false;
     let busy = false;
-    const x = { name, category: '', unit: 'kg', minQuantity: 0, note: '' };
-    w.card.innerHTML = `<div class="stk-top"><div class="stk-title"><h2>Новый продукт</h2></div><button type="button" class="stk-x" aria-label="Закрыть">${ICON.close}</button></div>
+    const x = { name, category: '', unit: ware ? 'pcs' : 'kg', minQuantity: 0, note: '', ware };
+    w.card.innerHTML = `<div class="stk-top"><div class="stk-title"><h2>${ware ? 'Новая посуда' : 'Новый продукт'}</h2></div><button type="button" class="stk-x" aria-label="Закрыть">${ICON.close}</button></div>
       <form class="stk-form solo" novalidate><div class="stk-grid">${cardFields(x)}
         ${field('Сколько уже есть', `<div class="stk-in"><input name="qty" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><i data-unit>${UNIT[x.unit]}</i></div>`)}
         ${field('Цена закупки', `<div class="stk-in"><input name="costPrice" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><i data-price-unit>₽ за ${PRICE_UNIT[x.unit]}</i></div>`)}</div>
@@ -670,8 +679,9 @@ export function createStockManager(deps) {
       okBtn.disabled = true;
       okBtn.setAttribute('aria-busy', 'true');
       try {
-        await call({ action: 'create', opId, ...Object.fromEntries(['name', 'category', 'unit', 'qty', 'costPrice', 'minQuantity', 'codes', 'note', 'supplier', 'expiresAt'].map((n) => [n, val(n)])) });
-        toast('Продукт добавлен');
+        await call({ action: 'create', opId, ...Object.fromEntries(['name', 'category', 'unit', 'qty', 'costPrice', 'minQuantity', 'codes', 'note', 'supplier', 'expiresAt'].map((n) => [n, val(n)])), ware: F.elements.ware.checked });
+        toast(F.elements.ware.checked ? 'Посуда добавлена' : 'Продукт добавлен');
+        ware = F.elements.ware.checked;
         deps.onStock();
         w.close();
       } catch (er) {

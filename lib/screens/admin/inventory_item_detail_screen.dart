@@ -11,6 +11,7 @@ import '../../utils/money.dart';
 import '../../utils/table_label.dart';
 import '../../utils/human_error.dart';
 import '../../widgets/cost_price.dart';
+import '../../widgets/editor_parts.dart';
 import '../../widgets/recipe_editor.dart';
 import '../../widgets/expiry_field.dart';
 import '../../services/scanner_service.dart';
@@ -447,6 +448,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
     final costCtrl = TextEditingController(text: item.costPrice > 0 ? numText(item.costPrice) : '');
     final costWas = costCtrl.text;
     InventoryUnit unit = item.unit;
+    var ware = item.ware;
 
     String? nameError, minError, costError;
     final ok = await showDialog<bool>(
@@ -458,6 +460,14 @@ class InventoryItemDetailScreen extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (kSaasMode && !item.isPrepared) ...[
+                  ChoiceBar<bool>(
+                    items: const [ChoiceBarItem(false, 'Продукт'), ChoiceBarItem(true, 'Посуда')],
+                    value: ware,
+                    onChanged: (v) => setSt(() => ware = v),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 TextField(controller: nameCtrl, decoration: InputDecoration(labelText: 'Название', errorText: nameError)),
                 const SizedBox(height: 12),
                 TextField(controller: categoryCtrl, decoration: const InputDecoration(labelText: 'Категория')),
@@ -537,8 +547,9 @@ class InventoryItemDetailScreen extends StatelessWidget {
         unit: unit,
         minQuantity: minQty,
         note: noteCtrl.text.trim(),
+        ware: ware,
       ),
-      only: kSaasMode ? const {'name', 'category', 'unit', 'minQuantity', 'note'} : null,
+      only: kSaasMode ? {'name', 'category', 'unit', 'minQuantity', 'note', if (ware != item.ware) 'ware'} : null,
     );
     if (priceChanged) await fs.setInventoryCost(item.copyWith(unit: unit), price, employeeName: employee.name);
   }
@@ -564,7 +575,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
             content: Text(
                 '«${item.name}» списывается при продаже: $names${usedIn.length > 5 ? ' и ещё ${usedIn.length - 5}' : ''}. '
                 'Если удалить её, эти блюда перестанут списывать продукт, и остатки с себестоимостью разойдутся с жизнью.\n\n'
-                'Выключите позицию — она пропадёт из списков и инвентаризаций, а техкарты и история останутся. '
+                'Выключите позицию — она пропадёт из списков и ревизий, а техкарты и история останутся. '
                 'Удалить можно, когда уберёте её из техкарт.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
