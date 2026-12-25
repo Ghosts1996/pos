@@ -60,7 +60,7 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('новый заказ от гостя, готово к выдаче: 2')), findsOneWidget);
   }, skip: !kSaasMode);
 
-  testWidgets('имя гостя видно на столе и целиком в карточке стола', (tester) async {
+  testWidgets('имя гостя — в карточке стола первым и целиком, на схеме его нет', (tester) async {
     tester.view.physicalSize = const Size(360, 740);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -80,7 +80,7 @@ void main() {
         ]),
       ),
     ));
-    expect(find.text('Компания у окна'), findsOneWidget, reason: 'на столе');
+    expect(find.text('Компания у окна'), findsNothing, reason: 'на схеме подпись мешает (владелец, 26.12.2026)');
     expect(find.textContaining('Компания у окна, время вышло', findRichText: true), findsOneWidget, reason: 'в карточке — первым');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
