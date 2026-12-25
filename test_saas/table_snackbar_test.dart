@@ -18,6 +18,7 @@ import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
+import 'package:hookah_pos/screens/admin/floor_plan_editor_screen.dart';
 import 'package:hookah_pos/screens/employee/floor_plan_screen.dart';
 import 'package:hookah_pos/screens/employee/menu_selection_screen.dart';
 import 'package:hookah_pos/screens/employee/table_detail_screen.dart';
@@ -144,6 +145,36 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(scaffold.isDrawerOpen, isFalse);
     expect(find.text('Сейчас в зале'), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('редактор зала: корзинка удаляет стол после подтверждения, «назад» закрывает панель', (t) async {
+    await t.runAsync(() => FirestoreService().addTable(TableModel(id: 'snk-del', name: 'Лишний', x: 0.1, y: 0.1)));
+    await show(t, const FloorPlanEditorScreen(), 1);
+    await t.tap(find.text('Лишний'));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.byTooltip('Удалить стол'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.byTooltip('Удалить стол'), findsNothing);
+    await t.tap(find.text('Лишний'));
+    await t.pump(const Duration(milliseconds: 400));
+    if (Platform.environment['SHOTS'] case final dir?) {
+      await expectLater(find.byType(MaterialApp), matchesGoldenFile('$dir/editor-delete.png'));
+    }
+    await t.tap(find.byTooltip('Удалить стол'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('Отмена'));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.text('Лишний'), findsWidgets);
+    await t.tap(find.byTooltip('Удалить стол'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.widgetWithText(FilledButton, 'Удалить'));
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(find.text('Лишний'), findsNothing);
     await close(t);
   });
 

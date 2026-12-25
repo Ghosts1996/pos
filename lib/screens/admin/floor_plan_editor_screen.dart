@@ -302,34 +302,40 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     }
   }
 
+  /// Удалить стол: одно подтверждение. Стол с открытым чеком не удаляется.
+  Future<void> _deleteTable(TableModel table) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Удалить стол?'),
+        content: Text('«${table.name}» исчезнет со схемы. Вернуть его будет нельзя.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await _fs.deleteTableSafe(table.id);
+      if (mounted && _selectedId == table.id) setState(() => _selectedId = null);
+    } on TableOccupiedDeleteException catch (e) {
+      _snack(e.toString());
+    } catch (e) {
+      _snack('Не удалось удалить стол: ${humanError(e, lower: true)}');
+    }
+  }
+
   Future<void> _editTable(TableModel table) async {
     final result = await _showTableDialog(existing: table);
     if (result == null || !mounted) return;
     if (result.delete) {
-      final confirm = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          scrollable: true,
-          title: const Text('Удалить стол?'),
-          content: Text('Стол «${table.name}» будет удалён без возможности отмены.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Удалить'),
-            ),
-          ],
-        ),
-      );
-      if (confirm != true) return;
-      try {
-        await _fs.deleteTableSafe(table.id);
-      } on TableOccupiedDeleteException catch (e) {
-        _snack(e.toString());
-      } catch (e) {
-        _snack('Не удалось удалить стол: ${humanError(e, lower: true)}');
-      }
+      await _deleteTable(table);
       return;
     }
     try {
@@ -1431,6 +1437,18 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
             onPressed: onTap,
           ),
         );
+    Widget move(IconData icon, String tip, VoidCallback onTap, {bool danger = false}) => IconButton(
+          tooltip: tip,
+          icon: Icon(icon, size: 21),
+          padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            backgroundColor: danger ? AppColors.wash(AppColors.danger, 0.16) : AppColors.secondary,
+            foregroundColor: danger ? AppColors.danger : AppColors.textPrimary,
+            minimumSize: const Size(0, 48),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: onTap,
+        );
     return _bar(Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         SizedBox(width: 62, height: 54, child: _TableThumb(table: t)),
@@ -1455,16 +1473,20 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         round(Icons.close, 'Готово', () => setState(() => _selectedId = null)),
       ]),
       const SizedBox(height: 12),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: [
-          round(Icons.arrow_back, 'Влево', () => _nudge(t, -1, 0)),
-          round(Icons.arrow_forward, 'Вправо', () => _nudge(t, 1, 0)),
-          round(Icons.arrow_upward, 'Вверх', () => _nudge(t, 0, -1)),
-          round(Icons.arrow_downward, 'Вниз', () => _nudge(t, 0, 1)),
-          if (tableShapeRotates(t.shape)) round(Icons.rotate_right, 'Повернуть', () => _rotate(t)),
-        ]),
-      ),
+      Row(children: [
+        for (final (n, b) in [
+          (Icons.arrow_back, 'Влево', () => _nudge(t, -1, 0)),
+          (Icons.arrow_forward, 'Вправо', () => _nudge(t, 1, 0)),
+          (Icons.arrow_upward, 'Вверх', () => _nudge(t, 0, -1)),
+          (Icons.arrow_downward, 'Вниз', () => _nudge(t, 0, 1)),
+          if (tableShapeRotates(t.shape)) (Icons.rotate_right, 'Повернуть', () => _rotate(t)),
+        ].indexed) ...[
+          if (n > 0) const SizedBox(width: 6),
+          Expanded(child: move(b.$1, b.$2, b.$3)),
+        ],
+        const SizedBox(width: 6),
+        Expanded(child: move(Icons.delete_outline, 'Удалить стол', () => _deleteTable(t), danger: true)),
+      ]),
       const SizedBox(height: 10),
       Row(children: [
         Expanded(
