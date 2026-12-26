@@ -25,6 +25,11 @@ class ClockTicker extends ValueNotifier<DateTime> {
   late final AppLifecycleListener _lifecycle;
   bool _visible = true;
 
+  /// Секундомер стоял (слушателей не было) — отдаём настоящее время, а не
+  /// то, на котором остановились: иначе первую секунду видно старое.
+  @override
+  DateTime get value => _timer == null ? DateTime.now() : super.value;
+
   void _start() {
     if (!_visible || !hasListeners) return;
     _timer ??= Timer.periodic(

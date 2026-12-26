@@ -33,6 +33,7 @@ import '../services/people_directory.dart';
 import '../data/app_db.dart';
 import '../services/app_auth.dart';
 import 'i18n/tr_text.dart';
+import 'widgets/guest_startup_error.dart';
 
 /// Точка входа приложения гостя: тот же Firebase, модели и сервисы, что у
 /// кассы, свой main (`flutter build apk -t lib/client/kolibri_main.dart`).
@@ -101,6 +102,14 @@ void main() async {
     return;
   }
 
+  await _startVenue();
+}
+
+bool _coreReady = false;
+
+/// Приложение одного заведения: вход, профиль, брендинг. Отдельно от main —
+/// экран ошибки повторяет запуск, не заставляя гостя перезапускать приложение.
+Future<void> _startVenue() async {
   String? startupError;
   var ready = false;
   var guestAppOff = false;
@@ -108,12 +117,15 @@ void main() async {
 
   if (DefaultFirebaseOptions.isConfigured) {
     try {
-      if (DefaultFirebaseOptions.useFirebase) await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-      await AppDb.init();
-      // Вход гостя — свой вход платформы на сервере в РФ, как у кассы
-      // (lib/main.dart); прежний вход Firebase один раз меняется на свой с тем
-      // же uid. Без этого приложение гостя оставалось на Firebase.
-      await AppAuth.instance.init();
+      if (!_coreReady) {
+        if (DefaultFirebaseOptions.useFirebase) await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+        await AppDb.init();
+        // Вход гостя — свой вход платформы на сервере в РФ, как у кассы
+        // (lib/main.dart); прежний вход Firebase один раз меняется на свой с тем
+        // же uid. Без этого приложение гостя оставалось на Firebase.
+        await AppAuth.instance.init();
+        _coreReady = true;
+      }
 
       if (kSaasMode) {
         await HallLock.load();
@@ -166,7 +178,7 @@ void main() async {
   // Обновления изнутри — только у сборок из «Собрать APK» (см. AppUpdateService).
   if (ready) AppUpdateService.start(app: 'guest');
 
-  runApp(KolibriApp(ready: ready, startupError: startupError, title: appTitle, guestAppOff: guestAppOff));
+  runApp(KolibriApp(ready: ready, startupError: startupError, onRetry: _startVenue, title: appTitle, guestAppOff: guestAppOff));
 }
 
 /// kSaasPresetSlug превращается в tenantId один раз и сохраняется на диск:
@@ -485,7 +497,13 @@ class _KolibriChainBootstrapState extends State<_KolibriChainBootstrap> {
         home = KolibriShell(key: ValueKey(AppScope.tenantId), initialIndex: _openTab);
         break;
       case _ChainBootPhase.error:
-        home = _StartupError(details: _error);
+        home = GuestStartupError(
+          details: _error,
+          onRetry: () async {
+            if (mounted) setState(() => _phase = _ChainBootPhase.loading);
+            await _bootstrap();
+          },
+        );
         break;
       case _ChainBootPhase.off:
         home = const _GuestAppOff();
@@ -520,6 +538,7 @@ class _KolibriChainBootstrapState extends State<_KolibriChainBootstrap> {
 class KolibriApp extends StatelessWidget {
   final bool ready;
   final String? startupError;
+  final Future<void> Function()? onRetry;
   final String title;
   final bool guestAppOff;
 
@@ -527,6 +546,7 @@ class KolibriApp extends StatelessWidget {
     super.key,
     required this.ready,
     this.startupError,
+    this.onRetry,
     this.title = 'ZalPOS',
     this.guestAppOff = false,
   });
@@ -550,7 +570,7 @@ class KolibriApp extends StatelessWidget {
           ? const _GuestAppOff()
           : ready
               ? const KolibriShell()
-              : _StartupError(details: startupError),
+              : GuestStartupError(details: startupError, onRetry: onRetry),
       // Плашка «Вышла новая версия» поверх любого экрана гостя.
       builder: (context, child) => GuestLangScope(
         child: _LangDirection(
@@ -590,45 +610,6 @@ class _GuestAppOff extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(color: KolibriColors.textMuted),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StartupError extends StatelessWidget {
-  final String? details;
-  const _StartupError({this.details});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.wifi_off, size: 48, color: KolibriColors.textMuted),
-              const SizedBox(height: 16),
-              const Text(
-                'Не удалось подключиться',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Проверьте интернет и перезапустите приложение.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: KolibriColors.textMuted),
-              ),
-              if (details != null) ...[
-                const SizedBox(height: 16),
-                Text(details!,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: KolibriColors.textMuted, fontSize: 11)),
-              ],
             ],
           ),
         ),

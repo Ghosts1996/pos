@@ -46,7 +46,8 @@ void main() {
         ),
       ),
     ));
-    expect(tester.getTopLeft(find.text('Стол 3: новый заказ от гостя')).dy, lessThan(tester.getTopLeft(find.textContaining('бронь')).dy));
+    expect(find.text('Стол 3: новый заказ от гостя'), findsOneWidget, reason: 'самое срочное');
+    expect(find.text('ещё 1'), findsOneWidget, reason: 'бронь — следом');
     await tester.tap(find.byKey(const Key('hall-legend')));
     await tester.pumpAndSettle();
     expect(find.text('Что значит свет над столом'), findsOneWidget);

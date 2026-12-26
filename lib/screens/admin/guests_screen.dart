@@ -12,7 +12,14 @@ import '../../utils/adaptive.dart';
 import '../../build_info.dart';
 import '../../widgets/wallet_widgets.dart';
 import '../../utils/parse.dart';
+import '../../theme/app_theme.dart';
+import '../../utils/table_label.dart';
+import '../../widgets/app_backdrop.dart';
 import '../../widgets/data_wait.dart';
+import '../../widgets/empty_state_card.dart';
+import '../../widgets/guest_coin.dart';
+import '../../widgets/link_app_dialog.dart';
+import '../../widgets/list_search_field.dart';
 
 /// Справочник гостей приложения для администратора: уровень
 /// лояльности, кешбэк, число визитов, сумма трат и бонусный баланс —
@@ -27,37 +34,10 @@ class GuestsScreen extends StatefulWidget {
 
 class _GuestsScreenState extends State<GuestsScreen> {
   final _link = GuestLinkService();
-  final _search = TextEditingController();
   // Одна подписка на экран — поиск делает setState на каждую букву.
   late final Stream<List<ClientProfile>> _clients = _link.allClientsStream();
   String _query = '';
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
-  }
-
-  /// Цвет уровня; в светлой теме — темнее, чтобы значок читался на бумаге.
-  Color _tierColor(String tier) {
-    final c = _tierTone(tier);
-    return AppColors.isLight ? Color.lerp(c, Colors.black, 0.42)! : c;
-  }
-
-  Color _tierTone(String tier) {
-    switch (tier) {
-      case 'Алмаз':
-        return const Color(0xFFA9C3DA);
-      case 'Платина':
-        return const Color(0xFFDAD4C8);
-      case 'Золото':
-        return const Color(0xFFCFA567);
-      case 'Серебро':
-        return const Color(0xFFB7B9BD);
-      default:
-        return const Color(0xFFC08552); // Бронза
-    }
-  }
+  _Order _sort = _Order.spent;
 
   Future<void> _deleteGuest(ClientProfile profile) async {
     final name = profile.name.isEmpty ? 'Гость' : profile.name;
@@ -176,7 +156,7 @@ class _GuestsScreenState extends State<GuestsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        title: Text('Новый номер · ${profile.name.isEmpty ? 'Гость' : profile.name}'),
+        title: Text('Новый номер'),
         content: TextField(
           controller: ctrl,
           autofocus: true,
@@ -202,7 +182,7 @@ class _GuestsScreenState extends State<GuestsScreen> {
       if (await _link.isPhoneTakenByOther(normalized, profile.uid)) {
         if (mounted) {
           say('Этот номер уже у другого гостя. Если это тот же человек с нового телефона — '
-              'нажмите «Объединить с новым устройством».');
+              'откройте его карточку и нажмите «Привязать приложение».');
         }
         return;
       }
@@ -215,206 +195,334 @@ class _GuestsScreenState extends State<GuestsScreen> {
     }
   }
 
-  /// Гость пришёл с нового устройства и назвал номер, на который уже
-  /// заведён профиль (приложение само не даст ему сохранить занятый
-  /// номер и покажет «ID устройства» — его и нужно ввести сюда). Переносит
-  /// бонусы, визиты, сумму трат и историю операций со старого профиля на
-  /// новое устройство и удаляет дубль.
-  Future<void> _mergeDevices() async {
-    final phoneCtrl = TextEditingController();
-    final uidCtrl = TextEditingController();
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        title: const Text('Объединить с новым устройством'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Гость называет свой номер телефона и показывает «ID устройства» '
-              'из профиля на новом телефоне.',
-              style: TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: phoneCtrl,
-              autofocus: true,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Номер телефона гостя'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: uidCtrl,
-              decoration: const InputDecoration(labelText: 'ID устройства (с нового телефона)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Объединить'),
-          ),
-        ],
-      ),
-    );
-    if (result != true) return;
-    final phone = phoneCtrl.text.trim();
-    final uid = uidCtrl.text.trim();
-    if (phone.isEmpty || uid.isEmpty) return;
+  Future<void> _linkApp(ClientProfile g) async {
+    if (!await showLinkApp(context, g, service: _link) || !mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Приложение привязано — бонусы и история уже в нём')));
+  }
 
-    try {
-      await _link.mergeGuestProfiles(phone: phone, newDeviceInput: uid);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Готово — бонусы и история перенесены')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Не удалось объединить: ${humanError(e, lower: true)}')));
-      }
+  /// Карточка гостя и всё, что с ним можно сделать.
+  Future<void> _open(ClientProfile g) async {
+    final act = await showModalBottomSheet<_Act>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (_) => _GuestCard(guest: g),
+    );
+    if (act == null || !mounted) return;
+    switch (act) {
+      case _Act.app:
+        await _linkApp(g);
+      case _Act.bonus:
+        await _adjustBonuses(g);
+      case _Act.wallet:
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => GuestWalletScreen(uid: g.uid, guestName: g.name)));
+      case _Act.birthday:
+        await _editBirthday(g);
+      case _Act.phone:
+        await _changePhone(g);
+      case _Act.delete:
+        await _deleteGuest(g);
     }
+  }
+
+  bool _found(ClientProfile g) {
+    if (_query.isEmpty) return true;
+    final digits = _query.replaceAll(RegExp(r'\D'), '');
+    // «8 921…» и «+7 (921)…» — тот же номер; буквы — по имени.
+    if (digits.length >= 3 && !RegExp('[a-zа-яё]', caseSensitive: false).hasMatch(_query)) {
+      final d = digits.length > 3 && (digits[0] == '8' || digits[0] == '7') ? digits.substring(1) : digits;
+      return g.phone.contains(d) || g.phone.contains(digits);
+    }
+    return searchMatches(_query, [g.name, g.phone]);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Гости'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.merge_type),
-            tooltip: 'Объединить с новым устройством',
-            onPressed: _mergeDevices,
+    return AppBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Гости'), backgroundColor: Colors.transparent),
+        body: CenteredBody(
+          maxWidth: 760,
+          child: StreamBuilder<List<ClientProfile>>(
+            stream: _clients,
+            builder: (context, snap) {
+              if (!snap.hasData) return DataWait(snap.error);
+              final all = snap.data!;
+              if (all.isEmpty) {
+                return const Align(
+                  alignment: Alignment.topCenter,
+                  child: EmptyStateCard(
+                    icon: Icons.people_outline_rounded,
+                    title: 'Гостей пока нет',
+                    text: 'Гость появится здесь сам, когда откроет ваше приложение или наведёт камеру на код на столе.',
+                  ),
+                );
+              }
+              final guests = all.where(_found).toList();
+              _sort.apply(guests);
+              return CustomScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  SliverToBoxAdapter(child: ListSearchField(hint: 'Имя или телефон', onChanged: (v) => setState(() => _query = v.trim()))),
+                  SliverToBoxAdapter(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                      child: Row(children: [
+                        for (final o in _Order.values)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(label: Text(o.label), selected: _sort == o, onSelected: (_) => setState(() => _sort = o)),
+                          ),
+                      ]),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                      child: Text(
+                        _query.isEmpty ? _guests(all.length) : (guests.isEmpty ? 'Никого не нашли' : 'Нашли ${guests.length}'),
+                        style: TextStyle(fontSize: 13.5, color: AppColors.textMuted),
+                      ),
+                    ),
+                  ),
+                  SliverList.builder(
+                    itemCount: guests.length,
+                    itemBuilder: (_, i) => _GuestRow(guest: guests[i], first: i == 0, last: i == guests.length - 1, onTap: () => _open(guests[i])),
+                  ),
+                  SliverToBoxAdapter(child: SizedBox(height: 28 + MediaQuery.paddingOf(context).bottom)),
+                ],
+              );
+            },
           ),
-        ],
+        ),
       ),
-      body: CenteredBody(
-        maxWidth: 760,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: TextField(
-                controller: _search,
-                onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Поиск по имени или телефону',
-                  isDense: true,
+    );
+  }
+
+  static String _guests(int n) => '$n ${pluralRu(n, 'гость', 'гостя', 'гостей')}';
+}
+
+enum _Act { app, bonus, wallet, birthday, phone, delete }
+
+enum _Order {
+  spent('Больше тратят'),
+  recent('Были недавно'),
+  often('Чаще ходят'),
+  bonus('Больше бонусов');
+
+  final String label;
+  const _Order(this.label);
+
+  /// Список уже приходит по тратам — остальное сортируем поверх.
+  void apply(List<ClientProfile> l) => switch (this) {
+        spent => null,
+        recent => l.sort((a, b) => (b.lastVisitAt ?? DateTime(0)).compareTo(a.lastVisitAt ?? DateTime(0))),
+        often => l.sort((a, b) => b.visits.compareTo(a.visits)),
+        bonus => l.sort((a, b) => b.bonusBalance.compareTo(a.bonusBalance)),
+      };
+}
+
+const _months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+String _day(DateTime d) {
+  final now = DateTime.now(), days = DateTime(now.year, now.month, now.day).difference(DateTime(d.year, d.month, d.day)).inDays;
+  if (days == 0) return 'сегодня';
+  if (days == 1) return 'вчера';
+  return '${d.day} ${_months[d.month - 1]}${d.year == now.year ? '' : ' ${d.year}'}';
+}
+
+class _GuestRow extends StatelessWidget {
+  const _GuestRow({required this.guest, required this.first, required this.last, required this.onTap});
+  final ClientProfile guest;
+  final bool first, last;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = guest;
+    final seated = g.activeSessionId.isNotEmpty, debt = kSaasMode && g.debtBalance > 0.004;
+    final note = debt
+        ? 'долг ${rub(g.debtBalance)}'
+        : seated
+            ? 'сейчас в зале'
+            : g.visits == 0
+                ? 'визитов ещё не было'
+                : g.lastVisitAt == null
+                    ? ''
+                    : 'визит ${_day(g.lastVisitAt!)}';
+    final noteTone = debt ? AppColors.danger : (seated ? AppColors.accent : AppColors.textMuted);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Material(
+        key: Key('guest-${g.uid}'),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(first ? 22 : 0), bottom: Radius.circular(last ? 22 : 0)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 14),
+            child: Row(children: [
+              GuestCoin(guest: g),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(0, 13, 16, 13),
+                  decoration: BoxDecoration(border: last ? null : Border(bottom: BorderSide(color: AppColors.palette.divider))),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(g.name.isEmpty ? 'Гость без имени' : g.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 16.5, height: 1.2, fontWeight: FontWeight.w600, color: g.name.isEmpty ? AppColors.textMuted : AppColors.textPrimary)),
+                        const SizedBox(height: 3),
+                        _phone(g, 13.5),
+                        if (note.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(note,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 13, height: 1.3, fontWeight: debt || seated ? FontWeight.w600 : FontWeight.w400, color: noteTone)),
+                        ],
+                      ]),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Text(_num(g.bonusBalance),
+                          style: TextStyle(fontSize: 19, height: 1.15, fontWeight: FontWeight.w700, letterSpacing: -.3, color: AppColors.textPrimary, fontFeatures: AppFonts.tabular)),
+                      Text(pluralRu(g.bonusBalance.round(), 'бонус', 'бонуса', 'бонусов'), style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+                    ]),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Номер всегда целиком в одну строку: крупный шрифт его ужимает, а не режет.
+Widget _phone(ClientProfile g, double size) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(g.phone.isEmpty ? 'телефон не указан' : formatPhone(g.phone),
+          maxLines: 1, style: TextStyle(fontSize: size, height: 1.3, color: AppColors.textMuted, fontFeatures: AppFonts.tabular)),
+    );
+
+String _num(double v) => rub(v.roundToDouble()).replaceAll('₽', '').trim();
+
+/// Карточка гостя снизу: кто это, его цифры и что с ним можно сделать.
+class _GuestCard extends StatelessWidget {
+  const _GuestCard({required this.guest});
+  final ClientProfile guest;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = guest;
+    Widget cell(String value, String label, int flex) => Expanded(
+          flex: flex,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(value,
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -.5, color: AppColors.textPrimary, fontFeatures: AppFonts.tabular))),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+          ]),
+        );
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            GuestCoin(guest: g, size: 66),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(g.name.isEmpty ? 'Гость без имени' : g.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 23, height: 1.15, fontWeight: FontWeight.w700, letterSpacing: -.6, color: AppColors.textPrimary)),
+                const SizedBox(height: 4),
+                _phone(g, 15),
+              ]),
+            ),
+            if (g.phone.isNotEmpty) RoundAction(icon: Icons.call_outlined, tip: 'Позвонить', onTap: () => callGuest(context, g.phone)),
+          ]),
+          const SizedBox(height: 20),
+          Row(children: [
+            cell(_num(g.bonusBalance), pluralRu(g.bonusBalance.round(), 'бонус', 'бонуса', 'бонусов'), 4),
+            const SizedBox(width: 12),
+            cell('${g.visits}', pluralRu(g.visits, 'визит', 'визита', 'визитов'), 3),
+            const SizedBox(width: 12),
+            cell(rub(g.totalSpent.roundToDouble()), 'потрачено', 5),
+          ]),
+          const SizedBox(height: 12),
+          Text(
+            [
+              'Уровень «${g.tier}», возвращаем ${percentText(g.cashbackPercent)}%',
+              if (g.activeSessionId.isNotEmpty) 'сейчас в зале' else if (g.lastVisitAt != null && g.visits > 0) 'последний визит ${_day(g.lastVisitAt!)}',
+            ].join(', '),
+            style: TextStyle(fontSize: 14, height: 1.35, color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 18),
+          _rows(context, [
+            (_Act.app, Icons.phone_iphone_rounded, 'Привязать приложение', ''),
+            if (kSaasMode) (_Act.bonus, Icons.stars_outlined, 'Начислить или списать бонусы', ''),
+            if (kSaasMode)
+              (_Act.wallet, Icons.account_balance_wallet_outlined, 'Депозит и долг',
+                  g.debtBalance > 0.004 ? 'долг ${rub(g.debtBalance)}' : (g.depositBalance > 0.004 ? rub(g.depositBalance) : '')),
+            if (kSaasMode)
+              (_Act.birthday, Icons.cake_outlined, 'День рождения', g.birthdayMonth == 0 ? 'не указан' : '${g.birthdayDay} ${_months[g.birthdayMonth - 1]}'),
+            (_Act.phone, Icons.edit_outlined, 'Сменить номер', ''),
+          ]),
+          const SizedBox(height: 10),
+          _rows(context, [(_Act.delete, Icons.delete_outline_rounded, 'Удалить гостя', '')]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _rows(BuildContext context, List<(_Act, IconData, String, String)> rows) => Material(
+        color: AppColors.isLight ? AppColors.background : AppColors.palette.divider.withValues(alpha: .35),
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          for (final (act, icon, title, value) in rows)
+            InkWell(
+              key: Key('guest-act-${act.name}'),
+              onTap: () => Navigator.pop(context, act),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 54),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Row(children: [
+                    Icon(icon, size: 22, color: act == _Act.delete ? AppColors.danger : AppColors.accent),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Text(title,
+                          style: TextStyle(fontSize: 16, height: 1.2, fontWeight: FontWeight.w500, color: act == _Act.delete ? AppColors.danger : AppColors.textPrimary)),
+                    ),
+                    if (value.isNotEmpty) ...[
+                      const SizedBox(width: 10),
+                      Text(value,
+                          style: TextStyle(fontSize: 14.5, color: value.startsWith('долг') ? AppColors.danger : AppColors.textMuted, fontFeatures: AppFonts.tabular)),
+                    ],
+                  ]),
                 ),
               ),
             ),
-            Expanded(
-              child: StreamBuilder<List<ClientProfile>>(
-                stream: _clients,
-                builder: (context, snap) {
-                  if (!snap.hasData) return DataWait(snap.error);
-                  var guests = snap.data!;
-                  if (_query.isNotEmpty) {
-                    guests = guests
-                        .where((g) =>
-                            g.name.toLowerCase().contains(_query) ||
-                            g.phone.toLowerCase().contains(_query))
-                        .toList();
-                  }
-                  if (guests.isEmpty) {
-                    return const Center(child: Text('Гостей не найдено'));
-                  }
-                  return ListView.separated(
-                    itemCount: guests.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (context, i) {
-                      final g = guests[i];
-                      final tierColor = _tierColor(g.tier);
-                      return ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: tierColor.withValues(alpha: 0.2),
-                          child: Icon(Icons.person, color: tierColor),
-                        ),
-                        title: Text(g.name.isEmpty ? 'Гость' : g.name),
-                        subtitle: Text(
-                          '${g.phone.isEmpty ? 'без телефона' : g.phone} · '
-                          'уровень «${g.tier}» (${percentText(g.cashbackPercent)}% кешбэк)\n'
-                          'Визитов: ${g.visits} · потрачено ${rub(g.totalSpent)} · '
-                          'бонусов ${rub(g.bonusBalance)}',
-                        ),
-                        isThreeLine: true,
-                        trailing: PopupMenuButton<String>(
-                          icon: const Icon(Icons.more_vert),
-                          onSelected: (v) {
-                            if (v == 'phone') _changePhone(g);
-                            if (v == 'bonus') _adjustBonuses(g);
-                            if (v == 'birthday') _editBirthday(g);
-                            if (v == 'wallet') {
-                              Navigator.of(context).push(MaterialPageRoute(
-                                  builder: (_) => GuestWalletScreen(uid: g.uid, guestName: g.name)));
-                            }
-                            if (v == 'delete') _deleteGuest(g);
-                          },
-                          itemBuilder: (_) => [
-                            if (kSaasMode)
-                              const PopupMenuItem(
-                                value: 'wallet',
-                                child: ListTile(
-                                  leading: Icon(Icons.account_balance_wallet_outlined),
-                                  title: Text('Депозит и долг'),
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            if (kSaasMode)
-                              PopupMenuItem(
-                                value: 'birthday',
-                                child: ListTile(
-                                  leading: const Icon(Icons.cake_outlined),
-                                  title: Text(g.birthdayMonth == 0
-                                      ? 'День рождения'
-                                      : 'День рождения · ${'${g.birthdayDay}'.padLeft(2, '0')}.${'${g.birthdayMonth}'.padLeft(2, '0')}'),
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            if (kSaasMode)
-                              const PopupMenuItem(
-                                value: 'bonus',
-                                child: ListTile(
-                                  leading: Icon(Icons.stars_outlined),
-                                  title: Text('Начислить или списать бонусы'),
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            const PopupMenuItem(
-                              value: 'phone',
-                              child: ListTile(
-                                leading: Icon(Icons.edit_outlined),
-                                title: Text('Сменить номер'),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: ListTile(
-                                leading: Icon(Icons.delete_outline, color: AppColors.danger),
-                                title: Text('Удалить гостя', style: TextStyle(color: AppColors.danger)),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      backgroundColor: AppColors.background,
-    );
-  }
+        ]),
+      );
 }
 
 class _BonusAdjust {
@@ -468,12 +576,12 @@ class _BonusAdjustDialogState extends State<_BonusAdjustDialog> {
     final p = widget.profile;
     return AlertDialog(
       scrollable: true,
-      title: Text('Бонусы · ${p.name.isEmpty ? 'Гость' : p.name}'),
+      title: Text('Бонусы гостя'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Сейчас на счёте: ${p.bonusBalance.round()} бонусов',
+          Text('${p.name.isEmpty ? 'Гость' : p.name}: сейчас ${p.bonusBalance.round()} ${pluralRu(p.bonusBalance.round(), 'бонус', 'бонуса', 'бонусов')}',
               style: TextStyle(color: AppColors.textMuted)),
           const SizedBox(height: 14),
           SegmentedButton<bool>(

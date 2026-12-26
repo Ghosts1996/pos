@@ -1127,12 +1127,18 @@ X.reviews = () => X.scr('Отзывы гостей', `${X.chips(['Все отз�
   <div class="gx-fold"${mk('bad')}>${X.card(`<div style="display:flex;justify-content:space-between"><b>Игорь</b>${X.stars(5)}</div><div style="font-size:13px;margin-top:4px">Лучший микс в городе, Максим — мастер!</div>`)}
   ${X.card(`<div style="display:flex;justify-content:space-between"><b>Мария</b>${X.stars(4)}</div><div style="font-size:13px;margin-top:4px">Вкусно, но долго несли десерт.</div>`)}</div>
   ${X.card(`<div style="display:flex;justify-content:space-between"><b>Гость без имени</b>${X.stars(2)}</div><div style="font-size:13px;margin-top:4px">Ждали счёт 20 минут.</div><div class="gx-mu" style="font-size:12px;margin-top:6px">Стол 6 · вчера, 23:10 · Телефон: +7 ••• ••• 31-08</div>`, 'border-color:rgba(236,106,76,.5)')}`);
-X.guests = () => X.scr('Гости', `<div class="gx-f" style="height:46px;margin-bottom:10px" data-tap="q" data-type="q"><span class="gx-val"></span><span class="gx-ph">Поиск по имени или телефону</span></div>
-  <div class="gx-unfold"${mk('found')} style="--max:400px">${X.card(`<div style="display:flex;align-items:center;gap:12px"><div class="gx-ava" style="width:44px;height:44px">А</div><div style="flex:1"><b style="font-size:16px">Аня</b><div class="gx-mu" style="font-size:12px">+7 ••• ••• 45-67 · Золото · 640 бонусов</div></div></div>
-    <div class="gx-mu" style="font-size:12px;margin:10px 0">23 визита · всего 38 400 ₽ · последний — вчера, Стол 1</div>
-    ${btn('Сменить номер', { kind: 'ghost sm', style: 'width:100%;margin-bottom:8px' })}${btn('Объединить с новым устройством', { kind: 'ghost sm', tap: 'merge', style: 'width:100%;margin-bottom:8px' })}${btn('Удалить гостя', { kind: 'text', style: 'width:100%;color:var(--bad)' })}`)}</div>`);
-X.mergeDialog = dialog('Объединить с новым устройством', `<p>Аня поставила приложение на новый телефон. Попросите её открыть «Профиль» и продиктовать код.</p>${field('Код из профиля на новом телефоне', { type: 'mc', focus: true })}`,
-  `${btn('Отмена', { kind: 'text' })}${btn('Объединить', { kind: 'sm', tap: 'ok' })}`);
+const coin = (l, m, z = 44) => `<div style="flex:none;width:${z}px;height:${z}px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 ${z * 0.5}px/1 var(--serif);color:rgba(20,14,6,.86);background:linear-gradient(135deg,${m});box-shadow:inset 0 0 0 ${z * 0.07}px rgba(20,14,6,.16),0 2px 5px rgba(0,0,0,.3)">${l}</div>`;
+const GOLD = '#FBE9A6,#E3BC4B,#C2962A', SILVER = '#F4F6F8,#C9CED3,#9EA5AC', BRONZE = '#F0C9A0,#D9995C,#C4844A';
+X.guests = () => X.scr('Гости', `<div class="gx-f" style="height:46px;margin-bottom:12px" data-tap="q" data-type="q"><span class="gx-val"></span><span class="gx-ph">Имя или телефон</span></div>
+  <div class="gx-gr" style="background:var(--sf);border-radius:20px;overflow:hidden">${[['А', GOLD, 'Аня', '+7 (921) ••• 45-67', 'визит вчера', '640', 'an'], ['И', SILVER, 'Игорь', '+7 (904) ••• 09-85', 'сейчас в зале', '189'], ['Р', BRONZE, 'Роман', '+7 (931) ••• 30-17', 'визит 12 декабря', '86']].map(([l, m, n, ph, v, b, k]) =>
+    `<div class="gx-row" style="min-height:72px"${k ? tp(k) : ''}>${coin(l, m)}<div class="gx-row-t"><b style="font-size:15.5px">${n}</b><span>${ph}</span><span>${v}</span></div><div style="text-align:right"><b style="font-size:17px">${b}</b><div class="gx-mu" style="font-size:11.5px">бонусов</div></div></div>`).join('')}</div>`);
+X.guestCard = `<div class="gx-panel gx-sheet"><div style="display:flex;align-items:center;gap:14px;margin:10px 0 16px">${coin('А', GOLD, 58)}<div><b style="font-size:20px">Аня</b><div class="gx-mu" style="font-size:13px">+7 (921) ••• 45-67</div></div></div>
+  <div style="display:flex;gap:18px;margin-bottom:14px">${[['640', 'бонусов'], ['23', 'визита'], ['38 400 ₽', 'потрачено']].map(([v, t]) => `<div style="flex:1"><b style="font-size:19px">${v}</b><div class="gx-mu" style="font-size:12px">${t}</div></div>`).join('')}</div>
+  <div style="border-radius:18px;overflow:hidden;background:var(--el)">${[['Привязать приложение', 'app'], ['Начислить или списать бонусы'], ['Депозит и долг'], ['День рождения'], ['Сменить номер']].map(([t, k]) => `<div class="gx-row" style="min-height:46px"${k ? tp(k) : ''}><b style="font-size:14.5px;font-weight:500">${t}</b></div>`).join('')}</div></div>`;
+X.linkDialog = dialog('Привязать приложение', `<p>Аня открывает приложение, заходит в «Профиль» и показывает «ID устройства» внизу экрана.</p>${field('ID устройства', { type: 'mc', focus: true })}`,
+  `${btn('Отмена', { kind: 'text' })}${btn('Найти', { kind: 'sm', tap: 'ok' })}`);
+X.linkDialog2 = dialog('Это приложение гостя?', `<p><b>ID K7QM4X</b><br>Новый профиль, визитов ещё не было.</p><p>В него перейдёт всё из карточки «Аня»: 640 бонусов, визиты, история и брони.</p>`,
+  `${btn('Назад', { kind: 'text' })}${btn('Привязать', { kind: 'sm', tap: 'yes' })}`);
 
 /* ---- Склад ---- */
 X.stock = ({ added = false } = {}) => X.scr('Склад', `${X.chips(['Остатки', 'История', 'Что заказать'])}
@@ -2614,9 +2620,10 @@ export const SCENES = {
     label: 'База гостей',
     frames: [
       GADMIN_TO('Гости'),
-      { screen: X.guests(), enter: 'push', cap: 'Поиск по имени или телефону: уровень, визиты и бонусы гостя.', acts: [{ type: 'q', text: 'Аня' }, { mark: 'found' }, { wait: 800 }] },
-      { screen: X.guests(), cap: 'Если гость сменил номер, нажмите «Сменить номер». Если у гостя новый телефон, нажмите «Объединить с новым устройством», и бонусы перенесутся.', acts: [{ tap: 'merge' }] },
-      { screen: X.guests(), over: { kind: 'dialog', html: X.mergeDialog }, cap: 'По просьбе гостя данные удаляются кнопкой «Удалить гостя».', acts: [{ type: 'mc', text: '4821-77' }, { tap: 'ok' }, { wait: 500 }] },
+      { screen: X.guests(), enter: 'push', cap: 'Монета рядом с именем — уровень гостя, справа его бонусы. Нажмите на гостя.', acts: [{ wait: 1100 }, { tap: 'an' }] },
+      { screen: X.guests(), over: { kind: 'sheet', html: X.guestCard }, cap: 'Карточка гостя. Поставил приложение на новый телефон — «Привязать приложение».', acts: [{ wait: 1200 }, { tap: 'app' }] },
+      { screen: X.guests(), over: { kind: 'dialog', html: X.linkDialog }, cap: 'Впишите ID с экрана гостя. Раскладка и регистр не важны.', acts: [{ type: 'mc', text: 'K7QM4X' }, { tap: 'ok' }] },
+      { screen: X.guests(), over: { kind: 'dialog', html: X.linkDialog2 }, cap: 'Касса покажет, чьё это приложение. Подтвердите — и бонусы уже в новом телефоне.', acts: [{ wait: 1100 }, { tap: 'yes' }, { wait: 500 }] },
     ],
   },
   stock: {
@@ -2984,7 +2991,7 @@ export const SCENES = {
   wallet: {
     label: 'Депозиты и долги гостей',
     frames: [
-      { screen: Z.wallet(), cap: 'Админ → «Гости» → ⋮ у гостя → «Депозит и долг». «Внести депозит» — касса пробьёт чек «аванс».', acts: [{ wait: 500 }, { tap: 'dep' }] },
+      { screen: Z.wallet(), cap: 'Админ → «Гости» → нажмите на гостя → «Депозит и долг». «Внести депозит» — касса пробьёт чек «аванс».', acts: [{ wait: 500 }, { tap: 'dep' }] },
       { screen: Z.wallet(), over: { kind: 'dialog', html: Z.walletDialog }, cap: 'Сумма и способ: наличные или карта.', acts: [{ type: 'sum', text: '3000' }, { tap: 'ok' }] },
       { screen: Z.wallet(), cap: 'Старый долг из тетради — «Записать долг» по PIN администратора. Всё видно в истории гостя.', acts: [{ mark: 'in' }, { wait: 500 }, { tap: 'debt', mark: 'debt' }, { wait: 1500 }] },
       { screen: Z.walletPay(), enter: 'push', cap: 'При оплате найдите гостя по телефону — появятся «С депозита» и «В долг». Касса сама выберет правильный признак расчёта в чеке.', acts: [{ type: 'dep', text: '3 000' }, { type: 'debt', text: '400' }, { tap: 'pay', mark: 'ok' }, { wait: 1400 }] },

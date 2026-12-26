@@ -17,6 +17,7 @@ import '../widgets/guest_consent_checks.dart';
 import 'kolibri_order_screen.dart';
 import '../i18n/tr_text.dart';
 import '../i18n/guest_lang.dart';
+import '../../utils/human_error.dart';
 
 /// Оформление доставки или «заберу сам». Заказ уходит на сервер: тот
 /// сверяет цены с меню, записывает контакт в базу в РФ и передаёт заказ
@@ -159,7 +160,7 @@ class _KolibriCheckoutScreenState extends State<KolibriCheckoutScreen> {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => KolibriOrderScreen(sessionId: id)));
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
     } finally {
       if (mounted) setState(() => _sending = false);
     }

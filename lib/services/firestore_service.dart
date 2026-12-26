@@ -69,6 +69,7 @@ import '../data/local_firestore.dart';
 import '../data/server_clock.dart';
 import '../utils/stock_expiry.dart';
 import '../utils/stock_processing.dart';
+import '../utils/typed_code.dart';
 
 /// На сколько частей можно разделить счёт одного стола (SaaS).
 const kMaxSplitChecks = 12;
@@ -3602,13 +3603,16 @@ class FirestoreService {
   /// Ищет только среди активных карт — деактивированную карту сотрудник
   /// применить не сможет, даже зная номер.
   Future<DiscountCard?> findCardByNumber(String number) async {
-    final snap = await AppScope.col('discountCards')
-        .where('cardNumber', isEqualTo: number)
-        .where('active', isEqualTo: true)
-        .limit(1)
-        .get();
-    if (snap.docs.isEmpty) return null;
-    return DiscountCard.fromDoc(snap.docs.first);
+    // Номер — как завели карту; не нашлась — те же буквы другой раскладкой.
+    for (final n in {number.trim(), typedCode(number)}) {
+      final snap = await AppScope.col('discountCards')
+          .where('cardNumber', isEqualTo: n)
+          .where('active', isEqualTo: true)
+          .limit(1)
+          .getSure();
+      if (snap.docs.isNotEmpty) return DiscountCard.fromDoc(snap.docs.first);
+    }
+    return null;
   }
 
   // ---------- СОТРУДНИКИ ----------

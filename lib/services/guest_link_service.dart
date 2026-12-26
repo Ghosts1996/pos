@@ -27,6 +27,7 @@ import 'signals/signal_hub.dart';
 import '../data/app_db.dart';
 import '../build_info.dart';
 import '../utils/parse.dart';
+import '../utils/typed_code.dart';
 
 /// Мост между кассой и приложением гостя:
 /// профиль гостя, привязка к живому чеку, вызовы персонала, заказы из-за
@@ -217,58 +218,65 @@ class GuestLinkService {
       // Режим rf: номер знает только справочник в РФ.
       final uid = await People.instance.guestUidByPhone(normalized);
       if (uid.isEmpty) return null;
-      final doc = await _clients.doc(uid).get();
+      final doc = await _clients.doc(uid).getSure();
       return doc.exists ? ClientProfile.fromDoc(doc) : null;
     }
-    final snap = await _clients.where('phone', isEqualTo: normalized).limit(1).get();
+    final snap = await _clients.where('phone', isEqualTo: normalized).limit(1).getSure();
     if (snap.docs.isEmpty) return null;
     return ClientProfile.fromDoc(snap.docs.first);
   }
 
-  /// Найти профиль по короткому ID устройства (6 символов).
-  Future<ClientProfile?> findByShortDeviceId(String shortId) async {
-    final snap = await _clients
-        .where('shortDeviceId', isEqualTo: shortId.toUpperCase())
-        .limit(1)
-        .get();
-    if (snap.docs.isEmpty) return null;
-    return ClientProfile.fromDoc(snap.docs.first);
-  }
+  /// ID устройства, как его набрали на кассе: раскладка, регистр, пробелы и
+  /// дефисы не важны.
+  static String normalizeDeviceId(String raw) => typedCode(raw).replaceAll('-', '');
 
-  /// Объединение гостя, пришедшего с НОВОГО устройства, с его же старым
-  /// профилем (найденным по номеру телефона).
-  ///
-  /// [newDeviceInput] — либо короткий ID устройства (6 символов, напр. UXVA4J),
-  /// либо полный Firebase UID. Метод сам разбирается что это такое.
-  Future<void> mergeGuestProfiles({
-    required String phone,
-    required String newDeviceInput,
-  }) async {
-    final normalized = normalizePhone(phone);
-    final old = await findByPhone(normalized);
-    if (old == null) {
-      throw StateError('Гость с номером $normalized не найден');
-    }
-
-    // Определяем реальный uid нового устройства:
-    // если ввод короткий (≤10 символов) — ищем по shortDeviceId,
-    // иначе считаем что это Firebase UID напрямую.
-    String newUid;
-    if (newDeviceInput.length <= 10) {
-      final byShort = await findByShortDeviceId(newDeviceInput);
-      if (byShort == null) {
-        throw StateError(
-          'Устройство с ID $newDeviceInput не найдено — '
-          'попросите гостя открыть приложение и профиль ещё раз',
-        );
+  /// Найти профиль по короткому ID устройства (6 символов). Спрашиваем сам
+  /// сервер, а не память кассы: гость только что открыл приложение, и касса о
+  /// нём ещё не знает. Его профиль может быть в пути — ждём пару секунд. Связи
+  /// нет — это «нет связи», а не «не найдено».
+  Future<ClientProfile?> findByShortDeviceId(String shortId, {Duration wait = const Duration(milliseconds: 1500)}) async {
+    final id = normalizeDeviceId(shortId);
+    for (var i = 0; i < 3; i++) {
+      if (i > 0) await Future<void>.delayed(wait);
+      final snap = await _clients.where('shortDeviceId', isEqualTo: id).get(const GetOptions(source: Source.server));
+      if (snap.docs.isNotEmpty) {
+        // Гость выходил из аккаунта и входил снова: на одном телефоне остались
+        // два профиля с тем же ID. Живой — тот, с которым открывали последним.
+        final docs = snap.docs.toList()..sort((a, b) => _deviceSeen(b.data()).compareTo(_deviceSeen(a.data())));
+        return ClientProfile.fromDoc(docs.first);
       }
-      newUid = byShort.uid;
-    } else {
-      newUid = newDeviceInput;
     }
+    return null;
+  }
 
+  static int _deviceSeen(Map<String, dynamic> d) {
+    final at = d['shortDeviceAt'] ?? d['createdAt'];
+    return at is Timestamp ? at.millisecondsSinceEpoch : 0;
+  }
+
+  /// Приложение гостя: «этот телефон сейчас с этим профилем».
+  Future<void> markDevice(String uid, String shortId) =>
+      updateProfile(uid, {'shortDeviceId': shortId, 'shortDeviceAt': Timestamp.now()});
+
+  static const kOpenProfileHint = 'попросите гостя закрыть приложение, открыть снова и зайти в «Профиль»';
+
+  /// Приложение гостя по «ID устройства» из его профиля (или полному uid).
+  Future<ClientProfile?> findApp(String input) async {
+    if (normalizeDeviceId(input).length <= 10) return findByShortDeviceId(input);
+    final doc = await _clients.doc(input.trim()).get(const GetOptions(source: Source.server));
+    return doc.exists ? ClientProfile.fromDoc(doc) : null;
+  }
+
+  /// Привязать приложение гостя к его карточке: бонусы, визиты, депозит, долг,
+  /// история, брони и открытый счёт переходят в профиль приложения, карточка
+  /// становится им. [phone] — какой номер оставить; не указан — тот, что гость
+  /// сам записал в приложении, а если его нет — номер карточки.
+  Future<void> linkApp({required ClientProfile guest, required ClientProfile app, String? phone}) async {
+    final old = guest;
+    final newUid = app.uid;
+    final normalized = normalizePhone(phone ?? (app.phone.isNotEmpty ? app.phone : guest.phone));
     if (old.uid == newUid) {
-      throw StateError('Это уже тот же самый профиль');
+      throw StateError('Это приложение уже привязано к этому гостю');
     }
     final newRef = _clients.doc(newUid);
     final oldRef = _clients.doc(old.uid);
@@ -277,13 +285,14 @@ class GuestLinkService {
     await _db.runTransaction((tx) async {
       final newSnap = await tx.get(newRef);
       if (!newSnap.exists) {
-        throw StateError('Устройство с ID $newUid не найдено — попросите гостя '
-            'открыть приложение и профиль ещё раз');
+        throw StateError('Профиль приложения не найден — $kOpenProfileHint');
       }
       // Старый профиль — свежий: пока искали, бонусы могли потратить. И
       // деньги уходят с него этой же записью: перенос оборвался — повтор
       // ничего не удвоит.
-      final was = (await tx.get(oldRef)).data() ?? const <String, dynamic>{};
+      final oldSnap = await tx.get(oldRef);
+      if (!oldSnap.exists) throw StateError('Карточку гостя уже привязали или удалили на другой кассе');
+      final was = oldSnap.data()!;
       double money(Map<String, dynamic> d, String k) => ((d[k] as num?) ?? 0).toDouble();
       final newData = newSnap.data()!;
       final newBonus = (newData['bonusBalance'] ?? 0).toDouble();
@@ -291,8 +300,21 @@ class GuestLinkService {
       final newVisits = (newData['visits'] as num?)?.toInt() ?? 0;
       final newName = Pd.guestName(newUid, (newData['name'] as String?) ?? '');
       mergedName = newName.isNotEmpty ? newName : old.name;
+      bool empty(String k) => ((newData[k] as String?) ?? '').isEmpty && ((was[k] as String?) ?? '').isNotEmpty;
+      final seen = was['lastVisitAt'], seenNew = newData['lastVisitAt'];
 
       tx.set(newRef, {
+        // Гость за столом по старому профилю — счёт открывается и в новом.
+        if (empty('activeSessionId'))
+          for (final k in const ['activeSessionId', 'activeTableId', 'activeTenantId'])
+            if (was[k] != null) k: was[k],
+        if (seen is Timestamp && (seenNew is! Timestamp || seen.compareTo(seenNew) > 0))
+          for (final k in const ['lastVisitAt', 'lastVisitId', 'ratedVisitId'])
+            if (was[k] != null) k: was[k],
+        if (old.favoriteItemIds.isNotEmpty) 'favoriteItemIds': FieldValue.arrayUnion(old.favoriteItemIds),
+        for (final k in const ['aiProfile', 'referralCode', 'referredBy'])
+          if (empty(k)) k: was[k],
+        if (was['referralRewarded'] == true) 'referralRewarded': true,
         if (Pd.mirror) 'phone': normalized,
         if (Pd.mirror) 'name': mergedName,
         'bonusBalance': money(was, 'bonusBalance') + newBonus,
@@ -336,6 +358,13 @@ class GuestLinkService {
       }
     }
 
+    // Код «Пригласить друга» и предстоящие брони — тоже его.
+    final code = ((await oldRef.get()).data()?['referralCode'] as String?) ?? '';
+    if (code.isNotEmpty) await AppScope.loyaltyCol('referralCodes').doc(code).set({'uid': newUid});
+    for (final d in (await AppScope.col('reservations').where('clientUid', isEqualTo: old.uid).get()).docs) {
+      if (const ['new', 'confirmed'].contains(d.data()['status'])) await d.reference.update({'clientUid': newUid});
+    }
+
     // Переносим и историю визитов. Она лежит подколлекцией внутри профиля,
     // а Firestore при удалении документа подколлекции НЕ удаляет — без
     // этого переноса визиты остались бы висеть под уже удалённым профилем,
@@ -353,7 +382,8 @@ class GuestLinkService {
 
     // Имя и телефон — выжившему профилю в справочнике, у удалённого стираем.
     await People.instance.put('guest', newUid,
-        name: mergedName.isEmpty ? null : mergedName, phone: normalized.isEmpty ? null : normalized);
+        name: mergedName.isEmpty ? null : mergedName, phone: normalized.isEmpty ? null : normalized,
+        email: app.email.isEmpty && old.email.isNotEmpty ? old.email : null);
     await People.instance.erase('guest', old.uid);
 
     // Указатель «номер → uid» переводим на выживший профиль, иначе номер
@@ -361,6 +391,9 @@ class GuestLinkService {
     if (normalized.isNotEmpty && Pd.mirror) {
       try {
         await _phoneIndex.doc(normalized).set({'uid': newUid});
+        for (final p in {normalizePhone(old.phone), normalizePhone(app.phone)}) {
+          if (p.isNotEmpty && p != normalized) await _phoneIndex.doc(p).delete();
+        }
       } catch (_) {}
     }
 

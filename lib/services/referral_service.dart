@@ -4,6 +4,7 @@ import 'app_scope.dart';
 import 'venue_service.dart';
 import 'push_service.dart';
 import '../data/app_db.dart';
+import '../utils/typed_code.dart';
 
 /// Реферальная программа «приведи друга».
 ///
@@ -14,7 +15,7 @@ class ReferralService {
   ReferralService._();
   static final ReferralService instance = ReferralService._();
 
-  final _db = AppDb.instance;
+  FirebaseFirestore get _db => AppDb.instance;
 
   /// Обезличенный указатель «код → uid».
   ///
@@ -70,7 +71,7 @@ class ReferralService {
   /// оплаченного визита, иначе код можно фармить без посещения.
   /// Возвращает текст результата для показа гостю.
   Future<String> applyCode({required String uid, required String code}) async {
-    final normalized = code.trim().toUpperCase();
+    final normalized = typedCode(code);
     if (normalized.isEmpty) return 'Введите код.';
     if (!enabled) return 'Приглашения друзей здесь сейчас не действуют.';
 
@@ -85,7 +86,7 @@ class ReferralService {
       return 'Код можно применить только до первого визита.';
     }
 
-    final inviterDoc = await _codes.doc(normalized).get();
+    final inviterDoc = await _codes.doc(normalized).getSure();
     final inviterId = (inviterDoc.data()?['uid'] as String?) ?? '';
     if (!inviterDoc.exists || inviterId.isEmpty) return 'Такого кода нет.';
     if (inviterId == uid) return 'Это ваш собственный код.';

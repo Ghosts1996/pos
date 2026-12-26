@@ -411,7 +411,7 @@ Future<String?> confirmAdminForDebt(BuildContext context) async {
   return name;
 }
 
-/// Экран гостя «Депозит и долг» (Админ → «Гости» → ⋮ и «Депозиты и долги»).
+/// Экран гостя «Депозит и долг» (Админ → «Гости» → карточка гостя и «Депозиты и долги»).
 class GuestWalletScreen extends StatelessWidget {
   final String uid;
   final String guestName;

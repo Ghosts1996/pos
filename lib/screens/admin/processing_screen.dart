@@ -8,6 +8,7 @@ import '../../utils/adaptive.dart';
 import '../../utils/stock_processing.dart';
 import '../../utils/parse.dart';
 import '../../widgets/data_wait.dart';
+import '../../utils/human_error.dart';
 
 /// Разделка и переработка (только SaaS): одно сырьё → несколько выходов.
 /// Касса · Админ · Склад → значок ножниц. Тот же акт, что в кабинете:
@@ -161,7 +162,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не проведено: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не проведено: ${humanError(e, lower: true)}')));
     }
   }
 

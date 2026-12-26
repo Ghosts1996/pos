@@ -232,7 +232,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     // Записываем shortDeviceId в Firestore при каждом открытии профиля —
     // кассир сможет найти устройство по 6-значному коду сразу.
     if (_auth.uid.isNotEmpty) {
-      await _link.updateProfile(_auth.uid, {'shortDeviceId': id});
+      await _link.markDevice(_auth.uid, id);
     }
   }
 

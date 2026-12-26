@@ -9026,7 +9026,9 @@ async function handleRegisterGuestRecovery(req, res) {
 // 1/I/L — чтобы не путать при переписывании. Храним только отпечаток кода
 // (guestLoginCodes/{sha256}); новый код заменяет прежний.
 const LOGIN_CODE_ABC = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-const normLoginCode = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "")
+// Набирают с русской клавиатуры: буквы-близнецы — те же самые буквы.
+const RU_TWINS = { А: "A", В: "B", Е: "E", К: "K", М: "M", Н: "H", О: "O", Р: "P", С: "C", Т: "T", У: "Y", Х: "X" };
+const normLoginCode = (v) => String(v || "").toUpperCase().replace(/[А-Я]/g, (c) => RU_TWINS[c] || "").replace(/[^A-Z0-9]/g, "")
   .replace(/O/g, "0").replace(/[IL]/g, "1");
 const LOGIN_CODE_RE = new RegExp(`^[${LOGIN_CODE_ABC}]{8}$`);
 

@@ -11,6 +11,7 @@ import '../utils/constants.dart';
 import '../utils/hall_layout.dart';
 import '../utils/table_label.dart';
 import 'app_backdrop.dart';
+import 'clock_ticker.dart';
 import 'dish_photo.dart';
 import 'hall_table_art.dart';
 
@@ -59,15 +60,16 @@ class HallTableInfo {
   String get who => (state.isBusy ? session?.guestTag : reservation?.guestName)?.trim() ?? '';
 
   /// Подпись под названием: гости, время, бронь. Имя — отдельно ([who]).
-  String caption(DateTime now, {bool zone = false}) {
+  /// [live] — с секундами: карточка перерисовывает строку раз в секунду.
+  String caption(DateTime now, {bool zone = false, bool live = false}) {
     final s = session;
     final parts = <String>[];
     if (state.isBusy) {
       final r = rest(now);
       if (r != null) {
-        parts.add(r.isNegative ? 'время вышло ${hallTimeLabel(r).substring(1)} назад' : 'ещё ${hallTimeLabel(r)}');
+        parts.add(r.isNegative ? 'время вышло ${hallTimeLabel(r).substring(1)} назад' : 'ещё ${live ? hallClockLabel(r) : hallTimeLabel(r)}');
       } else if (s != null) {
-        parts.add('сидят ${hallTimeLabel(now.difference(s.startTime))}');
+        parts.add('сидят ${live ? hallClockLabel(now.difference(s.startTime)) : hallTimeLabel(now.difference(s.startTime))}');
       }
       if (checks > 1) {
         parts.add('$checks ${pluralRu(checks, 'чек', 'чека', 'чеков')}');
@@ -107,6 +109,8 @@ class HallPanel extends StatelessWidget {
     required this.onPay,
     required this.onStart,
     required this.onPick,
+    this.hidden = false,
+    this.onHide,
   });
 
   final HallTableInfo? info;
@@ -118,6 +122,10 @@ class HallPanel extends StatelessWidget {
   final bool wide;
   final VoidCallback onOpen, onMenu, onPay, onStart;
   final ValueChanged<TableModel> onPick;
+
+  /// Полоска «сколько занято» свёрнута до стрелки (телефон).
+  final bool hidden;
+  final ValueChanged<bool>? onHide;
 
   @override
   Widget build(BuildContext context) => info == null ? _summary(context) : _table(context, info!);
@@ -157,16 +165,7 @@ class HallPanel extends StatelessWidget {
           ]),
           const SizedBox(height: 3),
           // Имя — первым и во всю ширину карточки: его не должно обрезать.
-          Text.rich(
-            TextSpan(children: [
-              if (i.who.isNotEmpty)
-                TextSpan(text: '${i.who}, ', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-              TextSpan(text: i.caption(now)),
-            ]),
-            maxLines: wide ? 2 : 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: i.tone),
-          ),
+          if (i.state.isBusy) TickerBuilder(builder: (_, t) => _caption(i, t, live: true)) else _caption(i, now),
         ]),
       ),
     );
@@ -204,13 +203,24 @@ class HallPanel extends StatelessWidget {
     return _bottom(low, [
       head,
       if (lines.isNotEmpty && i.checks <= 1) ...[
-        SizedBox(height: low ? 8 : 14),
-        SizedBox(height: low ? 52 : 74, child: _dishes(lines)),
+        SizedBox(height: low ? 8 : 12),
+        SizedBox(height: low ? 52 : 64, child: _dishes(lines)),
       ],
-      SizedBox(height: low ? 10 : 16),
+      SizedBox(height: low ? 10 : 14),
       buttons,
     ]);
   }
+
+  Widget _caption(HallTableInfo i, DateTime at, {bool live = false}) => Text.rich(
+        TextSpan(children: [
+          if (i.who.isNotEmpty)
+            TextSpan(text: '${i.who}, ', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+          TextSpan(text: i.caption(at, live: live)),
+        ]),
+        maxLines: wide ? 2 : 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: i.tone, fontFeatures: const [FontFeature.tabularFigures()]),
+      );
 
   Widget _big(String label, VoidCallback onTap) => FilledButton(
         key: const Key('hall-panel-main'),
@@ -297,31 +307,34 @@ class HallPanel extends StatelessWidget {
     final guests = busy.fold<int>(0, (a, i) => a + (i.session?.guests ?? 0));
     final sum = busy.fold<double>(0, (a, i) => a + (i.session?.totalWithDiscount ?? 0));
     final next = _next();
-    Widget cell(String value, String label) => Expanded(
+    Widget cell(String value, String label, {int flex = 1}) => Expanded(
+          flex: flex,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(value,
                     maxLines: 1,
-                    style: _title.copyWith(fontSize: 22, color: AppColors.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
-            const SizedBox(height: 2),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                    style: _title.copyWith(
+                        fontSize: wide ? 22 : 19, letterSpacing: -0.4, color: AppColors.textPrimary, fontFeatures: const [FontFeature.tabularFigures()]))),
+            const SizedBox(height: 1),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: wide ? 13 : 12.5, color: AppColors.textMuted)),
           ]),
         );
-    final cells = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      cell('${busy.length} из ${all.length}', 'занято'),
-      const SizedBox(width: 12),
-      cell('$guests', pluralRu(guests, 'гость', 'гостя', 'гостей')),
-      const SizedBox(width: 12),
-      cell(_rub(sum), 'в счетах'),
+    final cells = Row(children: [
+      cell('${busy.length} из ${all.length}', 'занято', flex: 4),
+      const SizedBox(width: 10),
+      cell('$guests', pluralRu(guests, 'гость', 'гостя', 'гостей'), flex: 3),
+      const SizedBox(width: 10),
+      cell(_rub(sum), 'в счетах', flex: 5),
+      if (!wide) _info(context),
     ]);
     final soon = [
-      for (final e in next.take(wide ? 6 : (low ? 1 : 2)))
+      for (final e in next.take(wide ? 6 : 1))
         InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: () => onPick(e.$1.table),
           child: SizedBox(
-            height: 44,
+            height: wide ? 44 : 40,
             child: Row(children: [
               Icon(e.$2, size: 19, color: e.$4),
               const SizedBox(width: 11),
@@ -329,8 +342,10 @@ class HallPanel extends StatelessWidget {
                 child: Text(e.$3,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                    style: TextStyle(fontSize: wide ? 15 : 14.5, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
               ),
+              if (!wide && next.length > 1)
+                Text('ещё ${next.length - 1}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMuted)),
               Icon(Icons.chevron_right_rounded, size: 20, color: AppColors.textMuted),
             ]),
           ),
@@ -344,42 +359,101 @@ class HallPanel extends StatelessWidget {
           child: Text('Сейчас в зале', maxLines: 1, style: _title.copyWith(color: AppColors.textPrimary)),
         ),
       ),
-      const SizedBox(width: 10),
-      if (!wide || low)
-        InkWell(
-          key: const Key('hall-legend'),
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => _showLegend(context),
-          child: SizedBox(
-            height: low ? 32 : 44,
-            child: Row(children: [
-              for (final s in const [HallSignal.ending, HallSignal.reserved, HallSignal.ready])
-                Padding(padding: const EdgeInsets.only(left: 4), child: _dot(s, 9)),
-              const SizedBox(width: 8),
-              Text('Цвета', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textMuted)),
-            ]),
-          ),
-        ),
+      _info(context),
     ]);
     if (wide) {
       return _side(
-        head: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, const SizedBox(height: 18), cells]),
+        head: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, const SizedBox(height: 14), cells]),
         body: ListView(padding: const EdgeInsets.only(top: 10), children: [
           const Divider(),
           const SizedBox(height: 6),
           if (soon.isEmpty) _hint() else ...soon,
         ]),
-        foot: low ? null : legend(),
+        foot: null,
       );
     }
-    return _bottom(low, [
-      title,
-      SizedBox(height: low ? 10 : 14),
-      cells,
-      SizedBox(height: low ? 6 : 10),
-      if (soon.isEmpty) _hint() else ...soon,
-    ]);
+    final urgent = next.where((e) => e.$1.urgent).firstOrNull?.$4;
+    // Одна строка событий есть всегда: появилось событие — схема не прыгает.
+    return GestureDetector(
+      onVerticalDragEnd: onHide == null
+          ? null
+          : (d) {
+              final v = d.primaryVelocity ?? 0;
+              if (v.abs() > 150 && (v > 0) != hidden) onHide!(v > 0);
+            },
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: hidden
+            ? Center(heightFactor: 1, child: _grip(urgent))
+            : RaisedPanel(
+                key: const Key('hall-summary'),
+                margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                padding: EdgeInsets.zero,
+                child: Stack(alignment: Alignment.topCenter, children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(18, onHide == null ? 10 : 20, 8, low ? 2 : 6),
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      cells,
+                      Divider(height: low ? 6 : 10, endIndent: 10),
+                      if (soon.isEmpty) SizedBox(height: 40, child: Align(alignment: Alignment.centerLeft, child: _hint())) else ...soon,
+                    ]),
+                  ),
+                  if (onHide != null) _grip(null),
+                ]),
+              ),
+      ),
+    );
   }
+
+  /// Ручка полоски: стрелка вниз прячет, вверх — поднимает. Всегда на одном
+  /// месте, посередине. Спрятана, а за столом срочное — рядом точка его цвета.
+  Widget _grip(Color? urgent) => Semantics(
+        button: true,
+        label: hidden ? 'Показать, сколько занято' : 'Скрыть',
+        child: InkWell(
+          key: Key(hidden ? 'hall-show' : 'hall-hide'),
+          borderRadius: BorderRadius.circular(22),
+          onTap: () => onHide!(!hidden),
+          child: SizedBox(
+            width: 128,
+            height: hidden ? 40 : 44,
+            child: Stack(alignment: Alignment.topCenter, children: [
+              if (hidden)
+                Positioned(
+                  top: 6,
+                  child: Container(width: 84, height: 26, decoration: RaisedPanel.decoration(13).copyWith(boxShadow: const [])),
+                ),
+              Positioned(
+                top: hidden ? 15 : 9,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: hidden ? -1 : 1),
+                  duration: const Duration(milliseconds: 220),
+                  builder: (_, v, __) => CustomPaint(size: const Size(28, 7), painter: _Chevron(v, AppColors.textMuted)),
+                ),
+              ),
+              if (urgent != null)
+                Positioned(
+                  top: 14,
+                  right: 30,
+                  child: Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(shape: BoxShape.circle, color: urgent, boxShadow: [BoxShadow(color: urgent.withValues(alpha: .6), blurRadius: 7)])),
+                ),
+            ]),
+          ),
+        ),
+      );
+
+  /// «i» — что значит свет над столами.
+  Widget _info(BuildContext context) => IconButton(
+        key: const Key('hall-legend'),
+        tooltip: 'Что значат цвета',
+        onPressed: () => _showLegend(context),
+        icon: Icon(Icons.info_outline_rounded, size: 23, color: AppColors.textMuted),
+      );
 
   static Widget _dot(HallSignal s, double size) {
     final art = HallArt.now;
@@ -396,7 +470,7 @@ class HallPanel extends StatelessWidget {
   }
 
   /// Каким светом что горит — на тех же цветах, что и схема.
-  static Widget legend({bool large = false}) => Column(
+  static Widget legend() => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -409,13 +483,13 @@ class HallPanel extends StatelessWidget {
             HallSignal.call,
           ])
             Padding(
-              padding: EdgeInsets.symmetric(vertical: large ? 11 : 5),
+              padding: const EdgeInsets.symmetric(vertical: 11),
               child: Row(children: [
-                _dot(s, large ? 14 : 10),
-                SizedBox(width: large ? 16 : 12),
+                _dot(s, 14),
+                const SizedBox(width: 16),
                 Expanded(
                   child: Text(s == HallSignal.call ? 'Гость зовёт или время вышло' : s.label,
-                      style: TextStyle(fontSize: large ? 16 : 13.5, height: 1.2, color: large ? AppColors.textPrimary : AppColors.textMuted)),
+                      style: TextStyle(fontSize: 16, height: 1.2, color: AppColors.textPrimary)),
                 ),
               ]),
             ),
@@ -433,15 +507,18 @@ class HallPanel extends StatelessWidget {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text('Что значит свет над столом', style: _title.copyWith(fontSize: 21, color: AppColors.textPrimary)),
               const SizedBox(height: 10),
-              legend(large: true),
+              legend(),
             ]),
           ),
         ),
       );
 
   Widget _hint() => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Text('Нажмите на стол, чтобы открыть его счёт.', style: TextStyle(fontSize: 14.5, color: AppColors.textMuted)),
+        padding: EdgeInsets.symmetric(vertical: wide ? 10 : 0),
+        child: Text('Нажмите на стол, чтобы открыть счёт',
+            maxLines: wide ? 3 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: wide ? 14.5 : 13.5, color: AppColors.textMuted)),
       );
 
   /// Ближайшие события зала: зовут, готово, время вышло, бронь.
@@ -474,17 +551,8 @@ class HallPanel extends StatelessWidget {
 
   Widget _bottom(bool low, List<Widget> children) => RaisedPanel(
         margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        padding: EdgeInsets.fromLTRB(18, low ? 12 : 18, 18, low ? 12 : 18),
-        child: ConstrainedBox(
-          // Высота у всех карточек одна — схема над ними не прыгает.
-          constraints: BoxConstraints(minHeight: low ? 150 : 192),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        ),
+        padding: EdgeInsets.fromLTRB(18, low ? 12 : 15, 18, low ? 12 : 15),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       );
 
   Widget _side({required Widget head, required Widget body, required Widget? foot}) => RaisedPanel(
@@ -902,4 +970,30 @@ class HallFreeTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Широкая пологая стрелка: 1 — вниз, −1 — вверх.
+class _Chevron extends CustomPainter {
+  const _Chevron(this.turn, this.color);
+  final double turn;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final d = size.height / 2 * turn, y = size.height / 2;
+    canvas.drawPath(
+        Path()
+          ..moveTo(0, y - d)
+          ..lineTo(size.width / 2, y + d)
+          ..lineTo(size.width, y - d),
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round);
+  }
+
+  @override
+  bool shouldRepaint(_Chevron old) => old.turn != turn || old.color != color;
 }

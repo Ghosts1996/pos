@@ -581,6 +581,9 @@ function roleWord(form) {
   return w[{ nom: 0, acc: 1, dat: 2 }[form] || 0];
 }
 const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+/// Код с русской клавиатуры: буквы-близнецы («ТЕЕАН6» и «TEEAH6») — те же.
+const RU_TWINS = { А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', У: 'Y', Х: 'X' };
+const typedCode = (v) => String(v || '').toUpperCase().replace(/\s/g, '').replace(/[А-Я]/g, (c) => RU_TWINS[c] || c);
 /// Кто принимает заказ — подсказка у кнопки заказа.
 function orderHint() {
   const food = TARGET_NOM[orderTarget(false)];
@@ -928,7 +931,7 @@ async function ensureProfile() {
   // ID устройства пишем всегда: значение не меняется, а кассир должен
   // найти гостя по нему сразу, не дожидаясь, пока тот откроет профиль.
   try {
-    await setDoc(ref, { shortDeviceId: shortDeviceId() }, { merge: true });
+    await setDoc(ref, { shortDeviceId: shortDeviceId(), shortDeviceAt: Timestamp.fromDate(new Date()) }, { merge: true });
   } catch (_) {}
 }
 
@@ -5421,7 +5424,7 @@ function renderExtrasTips() {
 async function activateGiftCard() {
   const msg = $('xCardMsg');
   const btn = $('xCardBtn');
-  const code = ($('xCard').value || '').trim().toUpperCase();
+  const code = typedCode($('xCard').value);
 
   const say = (text, ok) => {
     msg.textContent = text;
@@ -5672,7 +5675,7 @@ async function ensureReferralCode() {
 /// приходя в заведение. Проверки те же, что в приложении.
 async function applyReferralCode() {
   const msg = $('xRefMsg');
-  const code = ($('xRef').value || '').trim().toUpperCase();
+  const code = typedCode($('xRef').value);
   const p = state.profile || {};
 
   const say = (text) => { msg.textContent = text; };

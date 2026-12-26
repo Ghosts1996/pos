@@ -5,6 +5,7 @@ import '../../utils/human_error.dart';
 import '../theme/kolibri_theme.dart';
 import '../i18n/tr_text.dart';
 import '../i18n/guest_lang.dart';
+import '../../utils/typed_code.dart';
 
 /// Вход в демо приложения гостя (сборка с kSaasGuestDemo, кнопка на
 /// сайте): код демо-сети из кассы в демо-режиме — тогда заказы, вызовы и
@@ -34,7 +35,7 @@ class _KolibriDemoEntryScreenState extends State<KolibriDemoEntryScreen> {
   }
 
   Future<void> _openByCode() async {
-    final code = _code.text.trim().toLowerCase();
+    final code = typedSlug(_code.text);
     if (!RegExp(r'^demo-[a-z0-9]{3,32}$').hasMatch(code)) {
       setState(() => _error = 'Код демо выглядит так: demo-ab12cd — он на экране входа кассы в демо-режиме');
       return;

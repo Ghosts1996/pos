@@ -708,6 +708,14 @@ String hallTimeLabel(Duration d) {
   return late ? '−$s' : s;
 }
 
+/// Идущее время с секундами: «1:29:47», «4:05», просрочено — «−2:10».
+String hallClockLabel(Duration d) {
+  final a = d.abs();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final ms = '${two(a.inMinutes % 60)}:${two(a.inSeconds % 60)}';
+  return '${d.isNegative ? '−' : ''}${a.inHours > 0 ? '${a.inHours}:$ms' : ms}';
+}
+
 /// Заголовок стола: «4» → «Стол 4», «VIP 1», «Барная стойка» — как есть.
 String hallTitle(String name) {
   final n = name.trim();

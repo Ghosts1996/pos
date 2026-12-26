@@ -11,6 +11,7 @@ import '../utils/phone_utils.dart';
 import '../theme/app_colors.dart';
 import '../utils/human_error.dart';
 import '../utils/money.dart';
+import '../utils/typed_code.dart';
 
 /// Панель списания бонусов на экране оплаты.
 ///
@@ -127,7 +128,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
     });
     try {
       ClientProfile? found;
-      final doc = await AppScope.loyaltyCol('clients').doc(g.uid).get();
+      final doc = await AppScope.loyaltyCol('clients').doc(g.uid).getSure();
       if (doc.exists) found = ClientProfile.fromDoc(doc);
       found ??= g.phone.isEmpty ? null : await _link.findByPhone(g.phone);
       if (!mounted) return;

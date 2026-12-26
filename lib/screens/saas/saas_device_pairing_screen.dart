@@ -15,6 +15,7 @@ import '../image_preload_screen.dart';
 import '../../utils/human_error.dart';
 import '../../utils/startup_log.dart';
 import '../../services/app_auth.dart';
+import '../../utils/typed_code.dart';
 
 /// Присоединение планшета к заведению SaaS-платформы — SaaS-аналог
 /// [StaffDeviceSetupScreen] из одно-арендной версии. Отличие: вместо
@@ -104,13 +105,17 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
   }
 
   Future<void> _join() async {
-    final slug = _slug.text.trim();
-    final code = _code.text.trim();
+    final slug = typedSlug(_slug.text);
+    final code = typedCode(_code.text);
     final nameError = DeviceNameField.validate(_label.text);
     setState(() => _nameError = nameError);
     if (nameError != null) return;
     if (slug.isEmpty || code.isEmpty) {
       setState(() => _error = 'Заполните код заведения и код приглашения');
+      return;
+    }
+    if (RegExp('[а-яё]').hasMatch(slug)) {
+      setState(() => _error = 'Код заведения пишется латинскими буквами, например kafe-leto. Он — в кабинете, раздел «Устройства»');
       return;
     }
     setState(() {

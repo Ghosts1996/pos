@@ -9,6 +9,7 @@ import '../../services/venue_service.dart';
 import '../../utils/money.dart';
 import '../theme/kolibri_theme.dart';
 import '../i18n/tr_text.dart';
+import '../../utils/human_error.dart';
 
 /// Онлайн-оплата из приложения: счёт за столом или заказ доставки. Сумму
 /// считает сервер по счёту (вместе с чаевыми «к счёту»), гость платит в
@@ -73,7 +74,7 @@ class _GuestSbpPayCardState extends State<GuestSbpPayCard> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.toString())));
+            .showSnackBar(SnackBar(content: Text(humanError(e))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);

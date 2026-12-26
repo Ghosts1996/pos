@@ -12,6 +12,7 @@ import '../services/kolibri_auth_service.dart';
 import '../theme/kolibri_theme.dart';
 import '../widgets/guest_sbp_pay_card.dart';
 import '../i18n/tr_text.dart';
+import '../../utils/human_error.dart';
 
 /// Заказ доставки или с собой глазами гостя: статус шаг за шагом, состав,
 /// оплата онлайн после подтверждения, отмена, пока заказ ещё не приняли.
@@ -88,7 +89,7 @@ class _OrderBody extends StatelessWidget {
     try {
       await DeliveryOrderService.instance.cancel(order.id);
     } catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
     }
   }
 

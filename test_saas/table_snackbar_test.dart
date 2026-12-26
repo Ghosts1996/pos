@@ -70,6 +70,12 @@ void main() {
     engine.start();
     AppDb.debugUse(LocalFirestore(engine), engine: engine);
     AppScope.enterTenant('tenantA');
+    // Стенд общий: столы, меню и вызовы соседних файлов — не наш зал.
+    for (final c in ['tables', 'menuItems', 'menuCategories', 'waiterCalls', 'guestOrders']) {
+      for (final d in (await AppScope.col(c).get()).docs) {
+        await d.reference.delete();
+      }
+    }
     final fs = FirestoreService();
     await AppScope.col('menuCategories').doc('snk-hot').set({'name': 'Горячие блюда и закуски', 'kind': 'kitchen', 'order': 1});
     await AppScope.col('menuCategories').doc('snk-bar').set({'name': 'Напитки и коктейли', 'kind': 'bar', 'order': 2});
@@ -162,14 +168,14 @@ void main() {
 
   testWidgets('зал: «назад» закрывает карточку стола и боковое меню, а не выходит', (t) async {
     await show(t, FloorPlanScreen(employee: emp), 1);
-    expect(find.text('Сейчас в зале'), findsOneWidget);
+    expect(find.byKey(const Key('hall-summary')), findsOneWidget);
     await t.tap(find.byType(TableTile).first);
     await t.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const Key('hall-panel-main')), findsOneWidget);
     await t.binding.handlePopRoute();
     await t.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const Key('hall-panel-main')), findsNothing);
-    expect(find.text('Сейчас в зале'), findsOneWidget);
+    expect(find.byKey(const Key('hall-summary')), findsOneWidget);
     final scaffold = t.state<ScaffoldState>(find.byType(Scaffold).first);
     scaffold.openDrawer();
     await t.pump();
@@ -179,7 +185,7 @@ void main() {
     await t.pump();
     await t.pump(const Duration(seconds: 1));
     expect(scaffold.isDrawerOpen, isFalse);
-    expect(find.text('Сейчас в зале'), findsOneWidget);
+    expect(find.byKey(const Key('hall-summary')), findsOneWidget);
     await close(t);
   });
 

@@ -6,6 +6,7 @@ import '../models/venue_models.dart';
 import 'push_service.dart';
 import '../utils/shared_stream.dart';
 import '../data/app_db.dart';
+import '../utils/typed_code.dart';
 
 /// Бонусные сертификаты: код, по которому гость получает бонусы на счёт.
 /// Заведение выпускает код (например, для поста в канале), гость вводит
@@ -14,7 +15,7 @@ class GiftCardService {
   GiftCardService._();
   static final GiftCardService instance = GiftCardService._();
 
-  final _db = AppDb.instance;
+  FirebaseFirestore get _db => AppDb.instance;
   final _rnd = Random.secure();
 
   CollectionReference<Map<String, dynamic>> get _col => AppScope.col('giftCards');
@@ -62,9 +63,9 @@ class GiftCardService {
   /// Найти сертификат по коду. Гость читает его по id — по правилам базы
   /// перебрать всю коллекцию он не может.
   Future<GiftCard?> find(String code) async {
-    final normalized = code.trim().toUpperCase();
+    final normalized = typedCode(code);
     if (normalized.isEmpty) return null;
-    final doc = await _col.doc(normalized).get();
+    final doc = await _col.doc(normalized).getSure();
     return doc.exists ? GiftCard.fromDoc(doc) : null;
   }
 
@@ -80,7 +81,7 @@ class GiftCardService {
     required String code,
     required String clientUid,
   }) async {
-    final normalized = code.trim().toUpperCase();
+    final normalized = typedCode(code);
     if (normalized.isEmpty) return 'Введите код сертификата.';
 
     final card = await find(normalized);

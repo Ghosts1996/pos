@@ -52,7 +52,7 @@ void main() {
   late LocalEngine engine;
   late LocalFirestore db;
 
-  setUpAll(() {
+  setUpAll(() async {
     FieldValueRecorder.install();
     final dir = Directory.systemTemp.createTempSync('cashier');
     engine = LocalEngine(baseUrl: _url, storageDir: dir, auth: _TestAuth('ownerA'));
@@ -60,6 +60,10 @@ void main() {
     db = LocalFirestore(engine);
     AppDb.debugUse(db, engine: engine);
     AppScope.enterTenant(_tenant);
+    // Соседние файлы кладут смены напрямую — «открытой» должна быть только своя.
+    for (final d in (await AppScope.col('shifts').where('status', isEqualTo: 'open').get()).docs) {
+      await d.reference.delete();
+    }
   });
   tearDownAll(() async {
     engine.dispose();

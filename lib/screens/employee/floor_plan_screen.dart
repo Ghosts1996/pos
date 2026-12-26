@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show setEquals;
@@ -56,7 +57,8 @@ class FloorPlanScreen extends StatefulWidget {
 }
 
 class _FloorPlanScreenState extends State<FloorPlanScreen> {
-  static const _viewKey = 'hall_view_mode_v1';
+  static const _viewKey = 'hall_view_mode_v1', _hiddenKey = 'zal_hall_summary_hidden';
+  bool _summaryHidden = false;
   String? _picked; // стол, чья карточка открыта
   final _scaffold = GlobalKey<ScaffoldState>();
   final _fs = FirestoreService();
@@ -126,7 +128,19 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final v = prefs.getString(_viewKey);
-      if (mounted && v != null) setState(() => _planMode = v == 'plan');
+      if (!mounted) return;
+      setState(() {
+        if (v != null) _planMode = v == 'plan';
+        _summaryHidden = prefs.getBool(_hiddenKey) ?? false;
+      });
+    } catch (_) {}
+  }
+
+  /// Свернуть или поднять полоску под схемой — касса помнит.
+  Future<void> _hideSummary(bool hidden) async {
+    setState(() => _summaryHidden = hidden);
+    try {
+      await (await SharedPreferences.getInstance()).setBool(_hiddenKey, hidden);
     } catch (_) {}
   }
 
@@ -399,12 +413,14 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
         for (final z in keys) _zoneTab(z, z.isEmpty ? kNoZoneLabel : z, zone),
       ];
 
-  /// Схема и карточка выбранного стола: на телефоне — под схемой, от 900 —
-  /// справа. Карточка всегда одной высоты, схема из-за неё не прыгает.
+  /// Схема и карточка выбранного стола: на телефоне — поверх низа схемы, от
+  /// 900 — справа.
   Widget _planBody(List<HallTableInfo> tables, List<HallTableInfo> all, String zone, bool wide) {
     final picked = all.where((i) => i.table.id == _picked).firstOrNull;
-    final panel = HallPanel(
-      info: picked,
+    HallPanel panelFor(HallTableInfo? info) => HallPanel(
+      info: info,
+      hidden: _summaryHidden,
+      onHide: _hideSummary,
       all: all,
       now: DateTime.now(),
       photos: _photos,
@@ -422,14 +438,50 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
     if (wide) {
       return Row(children: [
         Expanded(child: map),
-        SizedBox(width: _panelWidth(MediaQuery.sizeOf(context).width), child: panel),
+        SizedBox(width: _panelWidth(MediaQuery.sizeOf(context).width), child: panelFor(picked)),
       ]);
     }
-    return Column(children: [
-      Expanded(child: map),
-      SafeArea(key: _panelKey, top: false, child: panel),
-    ]);
+    // Место под схемой — только на строку «сколько занято»: карточка стола
+    // поднимается поверх, и схема под ней не сжимается и не прыгает. Нажали
+    // на стол у нижнего края — схема приподнимается, чтобы он остался виден.
+    return LayoutBuilder(builder: (context, box) {
+      final shift = picked == null ? 0.0 : math.max(0.0, _tapY + 70 - (box.maxHeight - _panelHeight));
+      return ClipRect(
+        child: Stack(children: [
+          Column(children: [
+            Expanded(
+              child: Listener(
+                onPointerDown: (e) => _tapY = e.localPosition.dy + shift,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  transform: Matrix4.translationValues(0, -shift, 0),
+                  child: map,
+                ),
+              ),
+            ),
+            SafeArea(key: picked == null ? _panelKey : null, top: false, child: panelFor(null)),
+          ]),
+          if (picked != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: TweenAnimationBuilder<double>(
+                key: const ValueKey('hall-card-up'),
+                tween: Tween(begin: 0.25, end: 0),
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                builder: (_, v, child) => FractionalTranslation(translation: Offset(0, v), child: child),
+                child: SafeArea(key: _panelKey, top: false, child: panelFor(picked)),
+              ),
+            ),
+        ]),
+      );
+    });
   }
+
+  double _tapY = 0; // где нажали на схему
 
   void _tap(HallTableInfo i) {
     // Второе нажатие на тот же стол — сразу весь счёт.

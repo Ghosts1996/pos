@@ -8,6 +8,7 @@ library;
 
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness_lock.dart';
@@ -50,6 +51,35 @@ void main() {
     for (final e in engines) {
       e.dispose();
     }
+  });
+
+  // Человек впервые поставил приложение: профиля ещё нет. Сервер отказывал
+  // (пустая дата визита) — «Не удалось подключиться» вместо меню.
+  test('новый гость: приложение само создаёт профиль и читает меню', () async {
+    final uid = 'fresh${DateTime.now().microsecondsSinceEpoch}';
+    AppDb.debugUse(open(uid), engine: engines.last);
+    AppScope.enterTenant('tenantA');
+    final link = GuestLinkService();
+    expect((await link.ensureProfile(uid)).visits, 0);
+    await link.updateProfile(uid, {'shortDeviceId': 'ABC123'});
+    expect((await link.ensureProfile(uid)).uid, uid);
+
+    // Касса переносит на него бонусы прежнего телефона по ID с экрана гостя,
+    // набранному русскими буквами.
+    final phone = '79${uid.substring(uid.length - 9)}';
+    AppDb.debugUse(open('ownerA'), engine: engines.last);
+    AppScope.enterTenant('tenantA');
+    await AppScope.loyaltyCol('clients').doc('old$uid').set({'name': 'Анна', 'phone': phone, 'bonusBalance': 300, 'visits': 4});
+    await AppScope.loyaltyCol('clients').doc(uid).set({'shortDeviceId': 'TEEA${uid.substring(uid.length - 5)}'}, SetOptions(merge: true));
+    final kassa = GuestLinkService();
+    await kassa.linkApp(guest: (await kassa.findByPhone(phone))!, app: (await kassa.findApp(' теЕА${uid.substring(uid.length - 5)} '))!);
+    final d = (await AppScope.loyaltyCol('clients').doc(uid).get()).data()!;
+    expect([d['bonusBalance'], d['visits']], [300, 4]);
+  });
+
+  test('ID устройства: раскладка, регистр и пробелы не важны', () {
+    expect(GuestLinkService.normalizeDeviceId(' теЕ-АН6'), 'TEEAH6');
+    expect(GuestLinkService.normalizeDeviceId('uxva4j'), 'UXVA4J');
   });
 
   test('гость с номером сканирует QR стола — «Мой стол» получает счёт', () async {

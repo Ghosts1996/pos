@@ -200,7 +200,10 @@ class TableTile extends StatelessWidget {
       if (editorMode || guestView && !busy)
         line(guestView ? _seatsTr : seatsLabel(table.seats), size: 12)
       else if (busy) ...[
-        if (time != null) line(time),
+        if (time != null)
+          guestView
+              ? line(time)
+              : _LiveClock(end: end!, start: startTime, size: 13, style: TextStyle(color: sub, fontWeight: FontWeight.w600)),
         if (billTotal != null && billTotal! > 0)
           line(formatKopecks((billTotal! * 100).round()), color: main, size: 13, weight: FontWeight.w700),
         if (time == null && (billTotal == null || billTotal! <= 0)) line(guestView ? GuestLang.instance.tr('Занят') : 'Занят'),
@@ -894,6 +897,34 @@ class _StateTickerState extends State<_StateTicker> {
 
   @override
   Widget build(BuildContext context) => widget.builder(context, _now);
+}
+
+/// Время стола с секундами — в своём слое фиксированного размера: сам стол
+/// каждую секунду не перерисовывается.
+class _LiveClock extends StatelessWidget {
+  const _LiveClock({required this.end, required this.start, required this.size, required this.style});
+
+  final DateTime end;
+  final DateTime? start;
+  final double size;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: size * 5,
+        height: size * 1.2,
+        child: RepaintBoundary(
+          child: TickerBuilder(builder: (context, now) {
+            final rest = end.difference(now);
+            final d = AppConstants.isUnlimitedRemaining(rest) ? now.difference(start ?? now) : rest;
+            return FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(hallClockLabel(d),
+                  maxLines: 1, style: style.copyWith(fontSize: size, height: 1.2, fontFeatures: const [FontFeature.tabularFigures()])),
+            );
+          }),
+        ),
+      );
 }
 
 /// Место под таймер фиксированного размера в своём слое: секунды меняют

@@ -57,12 +57,43 @@ void main() {
     await put('gm-new-device-000000000000', {'name': '', 'bonusBalance': 50, 'totalSpent': 500, 'visits': 1, 'shortDeviceId': 'GMNEW1'});
     await AppScope.loyaltyCol('walletOps').doc('gm-op').set({'clientUid': 'gm-old', 'type': 'deposit_in', 'amount': 1500.5});
 
-    await service.mergeGuestProfiles(phone: '79005550011', newDeviceInput: 'GMNEW1');
+    await service.linkApp(guest: (await service.findByPhone('79005550011'))!, app: (await service.findApp('GMNEW1'))!);
     final d = (await get('gm-new-device-000000000000'))!;
     expect([d['bonusBalance'], d['totalSpent'], d['visits'], d['depositBalance'], d['debtLimit']], [350, 12500, 8, 1500.5, 3000]);
     expect([d['birthdayDay'], d['birthdayMonth']], [5, 3]);
     expect(await get('gm-old'), isNull);
     expect((await AppScope.loyaltyCol('walletOps').doc('gm-op').get()).data()!['clientUid'], 'gm-new-device-000000000000');
+  });
+
+  test('«Привязать приложение» из карточки: гость без номера, стол, бронь, код друга, избранное', () async {
+    await put('ln-old', {
+      'name': 'Роман', 'phone': '', 'bonusBalance': 86, 'totalSpent': 5895, 'visits': 3, 'referralCode': 'LNCODE', //
+      'activeSessionId': 'ln-check', 'activeTableId': 'ln-table', 'favoriteItemIds': ['a'],
+      'lastVisitAt': Timestamp.fromMillisecondsSinceEpoch(1000000), 'lastVisitId': 'ln-v',
+    });
+    await AppScope.loyaltyCol('clients').doc('ln-old').collection('visits').doc('ln-v').set({'total': 100, 'date': Timestamp.now()});
+    await AppScope.col('reservations').doc('ln-new').set({'clientUid': 'ln-old', 'status': 'confirmed'});
+    await AppScope.col('reservations').doc('ln-past').set({'clientUid': 'ln-old', 'status': 'done'});
+    await put('ln-app', {'name': '', 'phone': '79005550099', 'visits': 0, 'shortDeviceId': 'LNAPP7', 'lastVisitAt': null, 'activeSessionId': '', 'favoriteItemIds': ['b']});
+
+    final guest = (await service.profileOnce('ln-old'))!, app = (await service.findApp('lnapp7'))!;
+    // Обе кассы нажали «Привязать» разом — деньги переходят один раз.
+    final both = await Future.wait([
+      for (var i = 0; i < 2; i++)
+        service.linkApp(guest: guest, app: app).then((_) => true, onError: (_) => false),
+    ]);
+    expect(both, contains(true));
+    final d = (await get('ln-app'))!;
+    expect([d['bonusBalance'], d['totalSpent'], d['visits'], d['name'], d['phone']], [86, 5895, 3, 'Роман', '79005550099']);
+    expect([d['activeSessionId'], d['activeTableId'], d['lastVisitId'], d['referralCode']], ['ln-check', 'ln-table', 'ln-v', 'LNCODE']);
+    expect(d['favoriteItemIds'], unorderedEquals(['a', 'b']));
+    expect((await AppScope.loyaltyCol('referralCodes').doc('LNCODE').get()).data()!['uid'], 'ln-app');
+    expect((await AppScope.col('reservations').doc('ln-new').get()).data()!['clientUid'], 'ln-app');
+    expect((await AppScope.col('reservations').doc('ln-past').get()).data()!['clientUid'], 'ln-old', reason: 'прошлое — отчёты заведения');
+    expect((await AppScope.loyaltyCol('clients').doc('ln-app').collection('visits').doc('ln-v').get()).exists, isTrue);
+    expect(await get('ln-old'), isNull);
+    await expectLater(service.linkApp(guest: guest, app: app), throwsStateError, reason: 'повтор не удваивает');
+    expect((await get('ln-app'))!['bonusBalance'], 86);
   });
 
   test('бонусы за визит: выключили на другой кассе — эта тоже не начисляет', () async {

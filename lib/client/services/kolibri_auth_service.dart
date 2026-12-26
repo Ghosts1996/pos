@@ -8,6 +8,7 @@ import '../../build_info.dart';
 import '../../models/client_models.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/app_auth.dart';
+import '../../utils/typed_code.dart';
 
 enum _Restore { restored, unavailable, failed }
 
@@ -105,7 +106,7 @@ class KolibriAuthService {
     final shortId = await getShortDeviceId();
     final profile = await _link.ensureProfile(uid);
     // Всегда записываем shortDeviceId (идемпотентно — значение не меняется).
-    await _link.updateProfile(uid, {'shortDeviceId': shortId});
+    await _link.markDevice(uid, shortId);
     unawaited(_registerRecovery());
     return profile;
   }
@@ -197,7 +198,7 @@ class KolibriAuthService {
 
   /// Короткий код «K7QM-4XTR» (буквы любые, пробелы и дефисы не важны).
   static String? shortCodeOf(String raw) {
-    final c = raw.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final c = typedCode(raw).replaceAll(RegExp(r'[^A-Z0-9]'), '');
     return RegExp(r'^[A-Z0-9]{8}$').hasMatch(c) ? c : null;
   }
 

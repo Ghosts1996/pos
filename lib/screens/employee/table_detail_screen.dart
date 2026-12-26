@@ -136,7 +136,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   void _showError(Object e) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(humanError(e))));
   }
 
   Future<void> _startSession() async {

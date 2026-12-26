@@ -9,6 +9,7 @@ import '../services/guest_consent.dart';
 import '../theme/kolibri_theme.dart';
 import 'privacy_notice.dart';
 import '../i18n/tr_text.dart';
+import '../../utils/human_error.dart';
 
 /// Галочка согласия на обработку над кнопкой, которая отправляет имя или
 /// телефон. Пока она не отмечена, экран держит кнопку неактивной
@@ -229,7 +230,7 @@ Future<bool> ensureGuestConsent(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
+          .showSnackBar(SnackBar(content: Text(humanError(e))));
     }
     return false;
   }
