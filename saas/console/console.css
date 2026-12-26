@@ -161,8 +161,8 @@ button, .btn {
 button:active:not(:disabled), .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn-primary { background: var(--ink); color: var(--on-ink); }
 .btn-primary:not(:disabled):hover { background: var(--ink-hover); }
-.btn-ghost { background: transparent; color: var(--text); border-color: var(--border-strong); }
-.btn-ghost:not(:disabled):hover { background: var(--surface-2); }
+.btn-ghost, .btn-secondary { background: transparent; color: var(--text); border-color: var(--border-strong); }
+.btn-ghost:not(:disabled):hover, .btn-secondary:not(:disabled):hover { background: var(--surface-2); }
 button:disabled { opacity: .45; cursor: default; }
 .btn-link {
   background: none; border: none; color: var(--primary);
@@ -2223,12 +2223,12 @@ button:active:not(:disabled), .btn:active:not(:disabled) { transform: scale(.98)
 }
 .btn-primary:not(:disabled):active { transform: scale(.98); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25); }
 :root[data-theme="dark"] .btn-primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 1px 2px rgba(0, 0, 0, .4), 0 8px 20px -12px rgba(0, 0, 0, .8); }
-.btn-ghost {
+.btn-ghost, .btn-secondary {
   background: rgba(255, 255, 255, .42); border-color: var(--border-strong); color: var(--text);
   box-shadow: var(--hl);
 }
-:root[data-theme="dark"] .btn-ghost { background: rgba(255, 238, 214, .03); }
-.btn-ghost:not(:disabled):hover { background: var(--surface); border-color: var(--copper-line); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+:root[data-theme="dark"] .btn-ghost, :root[data-theme="dark"] .btn-secondary { background: rgba(255, 238, 214, .03); }
+.btn-ghost:not(:disabled):hover, .btn-secondary:not(:disabled):hover { background: var(--surface); border-color: var(--copper-line); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
 .btn-lg { padding: 16px 26px; font-size: 15.5px; border-radius: 13px; min-height: 52px; }
 button:focus-visible, .btn:focus-visible, a:focus-visible, [role="button"]:focus-visible, summary:focus-visible {
   outline: none; box-shadow: var(--ring);
@@ -2239,7 +2239,7 @@ button[aria-busy="true"]::after, .btn[aria-busy="true"]::after {
   content: ''; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px;
   border-radius: 50%; border: 2px solid var(--on-ink); border-right-color: transparent; animation: spin .7s linear infinite;
 }
-.btn-ghost[aria-busy="true"]::after { border-color: var(--text); border-right-color: transparent; }
+.btn-ghost[aria-busy="true"]::after, .btn-secondary[aria-busy="true"]::after { border-color: var(--text); border-right-color: transparent; }
 button:disabled:not([aria-busy="true"]) { opacity: .45; }
 
 /* ---- Ссылки: без синевы, подчёркивание с отступом проявляется при наведении ---- */
