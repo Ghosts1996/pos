@@ -1,9 +1,12 @@
-import '../../utils/camera_links.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
+import '../../utils/camera_links.dart';
+import '../cam_relay.dart';
 import 'tapo_client.dart';
 import 'tapo_media.dart';
 
@@ -38,6 +41,11 @@ class TapoRecording {
   static String scheme = 'https';
   static Directory? cacheDir;
 
+  /// Камеры нет в этой сети (касса дома, на мобильной связи): те же два порта
+  /// через устройство в заведении. Тесты подменяют.
+  static Future<List<int>> Function(String host, List<int> ports) viaVenue =
+      (host, ports) => CamRelay.instance.ports(host, ports);
+
   static Future<TapoClip> fetch({
     required String host,
     required String password,
@@ -48,9 +56,22 @@ class TapoRecording {
     void Function(String status)? onStatus,
     String? method,
   }) async {
-    final client = scheme == 'https' && controlPort == 443
+    var control = controlPort, record = mediaPort;
+    if (!await CamRelay.canReach(host, control)) {
+      onStatus?.call('Касса не в сети камеры — берём запись через устройство в заведении…');
+      try {
+        final p = await viaVenue(host, [control, record]);
+        host = '127.0.0.1';
+        (control, record) = (p[0], p[1]);
+      } catch (e) {
+        debugPrint('tapo: через заведение не вышло: $e');
+        throw const TapoException('Запись лежит в камере, а эта касса сейчас не в сети заведения. Включите на моноблоке '
+            'или планшете, который всегда там: Админ → «Раздача с этого устройства» → «Раздавать камеры»');
+      }
+    }
+    final client = scheme == 'https' && control == 443
         ? TapoClient.forCamera(host, password)
-        : TapoClient(host, password, port: controlPort, scheme: scheme);
+        : TapoClient(host, password, port: control, scheme: scheme);
     onStatus?.call('Входим в камеру…');
     final corr = await client.timeCorrection(now);
     final nowCam = now.millisecondsSinceEpoch ~/ 1000 - corr;
@@ -88,7 +109,7 @@ class TapoRecording {
     final methods = method == null ? const ['download', 'playback'] : [method];
     for (final method in methods) {
       onStatus?.call('Скачиваем запись из камеры…');
-      final media = TapoMediaSession(host, password, port: mediaPort);
+      final media = TapoMediaSession(host, password, port: record);
       try {
         await media.start();
         final params = method == 'download'

@@ -6,6 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import '../build_info.dart';
 import '../utils/adaptive.dart';
+import '../widgets/win_alerts.dart';
 
 /// Локальные уведомления на POS-планшете.
 ///
@@ -91,11 +92,8 @@ class NotificationService {
 
   Future<void> init() async {
     if (_ready) return;
-    // flutter_local_notifications не имеет Windows-реализации вовсе (даже
-    // не заглушки) — любой вызов плагина ушёл бы в MissingPluginException.
-    // Без него на Windows не будет уведомлений зала (угли/брони/вызовы) —
-    // это принятое ограничение первой версии Windows-сборки, а не баг:
-    // кассир видит их прямо на экране (зал/чек), пока приложение открыто.
+    // У flutter_local_notifications нет Windows — касса показывает
+    // уведомления сама, карточкой со звуком (WinAlerts).
     if (kIsWeb || isWindowsApp) {
       _ready = true;
       return;
@@ -204,7 +202,8 @@ class NotificationService {
     bool timer = false,
   }) async {
     await init();
-    if (kIsWeb || isWindowsApp) return;
+    if (isWindowsApp) return WinAlerts.show(id, title, body);
+    if (kIsWeb) return;
     await _plugin.show(
       id,
       title,
@@ -229,14 +228,16 @@ class NotificationService {
   /// повторяют смарт-часы, привязанные к телефону.
   Future<void> showUrgent({required int id, required String title, required String body}) async {
     await init();
-    if (kIsWeb || isWindowsApp) return;
+    if (isWindowsApp) return WinAlerts.show(id, title, body, urgent: true);
+    if (kIsWeb) return;
     await _plugin.show(id, title, body, _urgentDetails(id, body));
   }
 
   /// Срочное в назначенное время — «блюдо остывает на раздаче».
   Future<void> scheduleUrgentAt({required int id, required DateTime when, required String title, required String body}) async {
     await init();
-    if (kIsWeb || isWindowsApp) return;
+    if (isWindowsApp) return WinAlerts.schedule(id, when, title, body, urgent: true);
+    if (kIsWeb) return;
     if (when.isBefore(DateTime.now().add(const Duration(seconds: 30)))) return;
     await _schedule(id: id, when: when, title: title, body: body, details: _urgentDetails(id, body));
   }
@@ -269,7 +270,8 @@ class NotificationService {
   /// «Принял». Флаг 4 — Notification.FLAG_INSISTENT.
   Future<void> showAlarm({required int id, required String title, required String body}) async {
     await init();
-    if (kIsWeb || isWindowsApp) return;
+    if (isWindowsApp) return WinAlerts.show(id, title, body, urgent: true);
+    if (kIsWeb) return;
     await _plugin.show(
       id,
       title,
@@ -333,6 +335,8 @@ class NotificationService {
     required NotificationDetails details,
     String? payload,
   }) async {
+    if (isWindowsApp) return WinAlerts.schedule(id, when, title, body);
+    if (kIsWeb) return;
     Future<void> put(AndroidScheduleMode mode) => _plugin.zonedSchedule(
           id,
           title,
@@ -401,13 +405,15 @@ class NotificationService {
 
   Future<void> cancel(int id) async {
     await init();
-    if (kIsWeb || isWindowsApp) return;
+    if (isWindowsApp) return WinAlerts.cancel(id);
+    if (kIsWeb) return;
     await _plugin.cancel(id);
   }
 
   Future<void> cancelAll() async {
     await init();
-    if (kIsWeb || isWindowsApp) return;
+    if (isWindowsApp) return WinAlerts.cancelAll();
+    if (kIsWeb) return;
     await _plugin.cancelAll();
   }
 

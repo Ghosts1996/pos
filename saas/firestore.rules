@@ -738,7 +738,14 @@ service cloud.firestore {
     // Подписи на схеме зала («Вход», «Кухня», заметки) — тоже видны гостю.
     function hallLabelOk() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['zone', 'text', 'x', 'y', 'createdAt']) &&
+      // kind и дальше — дверь или лестница (lib/models/hall_fixture.dart).
+      return d.keys().hasOnly(['zone', 'text', 'x', 'y', 'createdAt', 'kind', 'shape', 'angle', 'mirror', 'w', 'len', 'points']) &&
+        d.get('kind', 'door') in ['door', 'stairs'] &&
+        d.get('shape', '') is string && d.get('shape', '').size() <= 20 &&
+        d.get('mirror', false) is bool && d.get('angle', 0) is number &&
+        d.get('w', 1) is number && d.get('w', 1) > 0 && d.get('w', 1) <= 1000 &&
+        d.get('points', []) is list && d.get('points', []).size() <= 80 &&
+        d.get('len', 1) is number && d.get('len', 1) > 0 && d.get('len', 1) <= 1000 &&
         d.zone is string && d.zone.size() <= 60 &&
         d.text is string && d.text.size() > 0 && d.text.size() <= 60 &&
         d.x is number && d.y is number;

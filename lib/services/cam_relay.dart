@@ -9,6 +9,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_scope.dart';
+import 'printers/lan_scan.dart' show isPrivateLan;
 import '../data/server_clock.dart';
 import 'camera_onvif.dart';
 
@@ -289,7 +290,8 @@ class CamRelay {
     final host = '${d['host'] ?? ''}';
     final port = (d['port'] as num?)?.toInt() ?? 554;
     final at = (d['createdAt'] as num?)?.toInt() ?? 0;
-    if (host.isEmpty) return;
+    // Только камеры сети заведения: наружу по чужой просьбе не ходим.
+    if (!isPrivateLan(host)) return;
     // Время просьбы — по часам сервера (у обеих касс), поэтому разница в
     // часах телефонов не мешает. Давняя просьба — касса, которая её
     // оставила, закрылась: молча пропускаем (и убираем совсем старые).
@@ -482,6 +484,12 @@ class CamRelay {
         relaysHint(await relays(forOffers: asked), DateTime.fromMillisecondsSinceEpoch(nowMs()), camHost: u.host);
     throw '${last ?? 'Не удалось соединиться с кассой заведения'}\n$hint';
   }
+
+  /// Порты камеры [host], проброшенные через устройство в заведении: номера на
+  /// этом телефоне в том же порядке. Нужны записи с карты памяти — у неё, в
+  /// отличие от эфира, два порта: управление и скачивание.
+  Future<List<int>> ports(String host, List<int> list) async =>
+      [for (final u in await Future.wait([for (final p in list) tunnel('tcp://$host:$p')])) Uri.parse(u).port];
 
   static Future<String> _gathered(RTCPeerConnection pc) async {
     final done = Completer<void>();

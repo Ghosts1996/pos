@@ -452,6 +452,22 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   res = mkRes();
   await tg.handleMoment({ url: momentBtn.url.replace(/^https?:\/\/[^/]+(\/saas)?/, "") + "&nf=1" }, res);
   assert.match(res.body, /Касса не открылась/);
+  // Официальное приложение камеры: открывает касса, а без кассы — страница в магазине.
+  const camsWas = store.get("tenants/A/meta/cameras");
+  store.set("tenants/A/meta/cameras", { cameras: [{ name: "Бар", vendor: "tapo" }, { name: "Зал", vendor: "Tapo" }, { name: "Вход", vendor: "custom" }] });
+  const momentUrl = momentBtn.url.replace(/^https?:\/\/[^/]+(\/saas)?/, "");
+  res = mkRes();
+  await tg.handleMoment({ url: momentUrl }, res);
+  assert.equal(res.body.match(/Открыть приложение Tapo/g).length, 1, "одно приложение — одна кнопка");
+  assert.match(res.body, /intent:\/\/moment\?t=A&amp;a=a1&amp;v=tapo#Intent;scheme=zalpos;package=com\.hookahpossaas/);
+  assert.ok(!/rtsp|Бар|Зал/.test(res.body), "ни адресов камер, ни их названий");
+  res = mkRes();
+  await tg.handleMoment({ url: momentUrl + "&nf=1" }, res);
+  assert.match(res.body, /play\.google\.com\/store\/apps\/details\?id=com\.tplink\.iot/);
+  store.set("tenants/A/meta/cameras", camsWas);
+  const dartApps = require("fs").readFileSync(require("path").join(__dirname, "../lib/services/camera_app_launcher.dart"), "utf8");
+  const inDart = Object.fromEntries([...dartApps.matchAll(/'([\w-]+)': CameraOfficialApp\('([^']+)', '([^']+)'\)/g)].map((m) => [m[1], [m[2], m[3]]]));
+  assert.deepEqual(require("./telegram").CAMERA_APPS, inDart, "список приложений камер — как в кассе");
   // Отчёт «Текущая смена» — должности и ссылка, без имён.
   sent.length = 0;
   await hookA({ message: { chat: { id: 501, type: "private" }, from: { id: 501 }, text: "👥 Текущая смена" } });

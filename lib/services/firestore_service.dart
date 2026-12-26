@@ -526,8 +526,20 @@ class FirestoreService {
     return Future.value();
   }
 
-  Future<void> syncTableBusyUntil(String tableId) async {
-    if (tableId.isEmpty) return;
+  Future<void> syncTableBusyUntil(String tableId) {
+    if (tableId.isEmpty) return Future.value();
+    // По одному на стол: счёт открыли и тут же закрыли — более ранняя сводка
+    // не должна записаться последней.
+    final next = (_busySync[tableId] ?? Future.value()).then((_) => _syncBusyNow(tableId));
+    _busySync[tableId] = next;
+    return next.whenComplete(() {
+      if (identical(_busySync[tableId], next)) _busySync.remove(tableId);
+    });
+  }
+
+  static final _busySync = <String, Future<void>>{};
+
+  Future<void> _syncBusyNow(String tableId) async {
     try {
       final snap = await AppScope.col('sessions')
           .where('tableId', isEqualTo: tableId)
@@ -708,7 +720,9 @@ class FirestoreService {
 
     // Витрину открытых чеков собираем после транзакции: внутри неё нельзя
     // прочитать запросом остальные чеки стола.
-    await syncTableBusyUntil(table.id);
+    final synced = syncTableBusyUntil(table.id);
+    // Счёт уже открыт — экран не ждёт (SaaS).
+    kSaasMode ? unawaited(synced.catchError((Object _) {})) : await synced;
     return sessionRef.id;
   }
 
@@ -988,7 +1002,7 @@ class FirestoreService {
     var catKind = '';
     if (menuItem.categoryId.isNotEmpty) {
       try {
-        final cat = await AppScope.col('menuCategories').doc(menuItem.categoryId).get();
+        final cat = await _quickGet(AppScope.col('menuCategories').doc(menuItem.categoryId));
         catName = (cat.data()?['name'] ?? '').toString();
         catKind = SaleKind.normalize(cat.data()?['kind'] as String?);
         if (!noPromo) noPromo = PromoPolicy.looksTobacco(catName);
@@ -1005,7 +1019,7 @@ class FirestoreService {
     // отправит заказ (услуги на кухню не идут вовсе).
     // Нет принтера у цеха — позиция сразу уходит в работу, без напоминания.
     final draft = kSaasMode && kitchenByButton && !service && stationHasPrinter(kind);
-    await _editCheckItems(sessionId, (items) {
+    await _editCheckItems(sessionId, quick: true, (items) {
       final idx = items.indexWhere((i) => i.lineId == lineId);
       if (hourly && idx >= 0) {
         // Почасовая уже идёт: часы прибавляются сами, второй раз не ставим.
@@ -1150,7 +1164,7 @@ class FirestoreService {
     if (marks.isEmpty && HappyPrices.active().isEmpty) return false;
     if (parts.first.isEmpty || parts.first.startsWith('zalpos_') || weightKgOf(mods) > 0) return false;
     try {
-      final d = await AppScope.col('menuItems').doc(parts.first).get().timeout(const Duration(seconds: 5));
+      final d = await _quickGet(AppScope.col('menuItems').doc(parts.first)).timeout(const Duration(seconds: 5));
       if (!d.exists) return false;
       final item = MenuItem.fromDoc(d);
       final rule = HappyPrices.ruleFor(item);
@@ -1163,7 +1177,7 @@ class FirestoreService {
   }
 
   Future<void> _changeQty(String sessionId, String lineId, int delta, String employeeId) =>
-      _editCheckItems(sessionId, (items) {
+      _editCheckItems(sessionId, quick: true, (items) {
         final idx = items.indexWhere((i) => i.lineId == lineId);
         if (idx < 0) return false;
         // «+1» к уже заказанному — тоже новый заказ для цеха.
@@ -1220,7 +1234,7 @@ class FirestoreService {
   /// Экран «Кухня и бар»: отметить строки чека готовыми целиком.
   Future<void> markItemsReady(String sessionId, Set<String> lineIds) async {
     var changed = false;
-    await _editCheckItems(sessionId, (items) {
+    await _editCheckItems(sessionId, quick: true, (items) {
       for (var k = 0; k < items.length; k++) {
         if (lineIds.contains(items[k].lineId) && items[k].pending > 0) {
           items[k] = items[k].markReady();
@@ -1235,7 +1249,7 @@ class FirestoreService {
 
   /// Кухня (бар, кальянщик) приняла новые штуки в работу — у официанта
   /// они становятся «готовится».
-  Future<void> markItemsAccepted(String sessionId, Set<String> lineIds) => _editCheckItems(sessionId, (items) {
+  Future<void> markItemsAccepted(String sessionId, Set<String> lineIds) => _editCheckItems(sessionId, quick: true, (items) {
         var changed = false;
         for (var k = 0; k < items.length; k++) {
           if (lineIds.contains(items[k].lineId) && items[k].fresh > 0) {
@@ -1247,7 +1261,7 @@ class FirestoreService {
       });
 
   /// Готовое отдали гостю: «Подано» у официанта или «Выдано» на раздаче.
-  Future<void> markItemsServed(String sessionId, Set<String> lineIds) => _editCheckItems(sessionId, (items) {
+  Future<void> markItemsServed(String sessionId, Set<String> lineIds) => _editCheckItems(sessionId, quick: true, (items) {
         var changed = false;
         for (var k = 0; k < items.length; k++) {
           if (lineIds.contains(items[k].lineId) && items[k].toServe > 0) {
@@ -1261,7 +1275,7 @@ class FirestoreService {
   /// «Подано» прямо в счёте (SaaS): строки уже у гостя, даже если на кухне не
   /// нажимали «Готово». [onlyReady] — отметить только готовое.
   Future<void> markItemsGiven(String sessionId, Set<String> lineIds, {bool onlyReady = false}) =>
-      _editCheckItems(sessionId, (items) {
+      _editCheckItems(sessionId, quick: true, (items) {
         var changed = false;
         for (var k = 0; k < items.length; k++) {
           if (!lineIds.contains(items[k].lineId)) continue;
@@ -1349,14 +1363,26 @@ class FirestoreService {
   }
 
   /// Полностью убрать позицию из заказа независимо от количества.
-  Future<void> removeOrderItem(String sessionId, String lineId) => _editCheckItems(sessionId, (items) {
+  Future<void> removeOrderItem(String sessionId, String lineId) => _editCheckItems(sessionId, quick: true, (items) {
         final before = items.length;
         items.removeWhere((i) => i.lineId == lineId);
         return items.length != before;
       });
 
+  /// Справочник (раздел, блюдо) — из памяти устройства, не дожидаясь сервера.
+  static Future<DocumentSnapshot<Map<String, dynamic>>> _quickGet(DocumentReference<Map<String, dynamic>> ref) async {
+    if (kSaasMode) {
+      try {
+        return await ref.get(const GetOptions(source: Source.cache));
+      } on FirebaseException {
+        // Ещё не читали — спросим сервер.
+      }
+    }
+    return ref.get();
+  }
+
   Future<void> _editLine(String sessionId, String lineId, OrderItem Function(OrderItem) change) =>
-      _editCheckItems(sessionId, (items) {
+      _editCheckItems(sessionId, quick: true, (items) {
         final idx = items.indexWhere((i) => i.lineId == lineId);
         if (idx < 0) return false;
         items[idx] = change(items[idx]);
@@ -1368,7 +1394,11 @@ class FirestoreService {
   /// устройства: экран обновляется сразу, а запись уйдёт на сервер сама,
   /// когда интернет вернётся. Сервис не останавливается.
   /// [edit] меняет список и возвращает true, если есть что сохранить.
-  Future<void> _editCheckItems(String sessionId, bool Function(List<OrderItem> items) edit) async {
+  /// [quick] — обычное нажатие официанта (SaaS): счёт на экране меняется
+  /// сразу, сервер сверяет вслед. Изменила другая касса — [edit] повторится по
+  /// данным сервера. Там, где от итога зависит печать, — без него: бегунок
+  /// с двух касс не должен выйти дважды.
+  Future<void> _editCheckItems(String sessionId, bool Function(List<OrderItem> items) edit, {bool quick = false}) async {
     final ref = AppScope.col('sessions').doc(sessionId);
     var was = const <String, int>{}, now = const <String, int>{};
     // Убрали упаковку с кодом «Честного знака» — код снова свободен.
@@ -1377,18 +1407,31 @@ class FirestoreService {
       if (kSaasMode && less.isNotEmpty) unawaited(ChestnyZnakService().release(sessionId, less).catchError((Object _) {}));
     }
 
+    Future<void> write(Transaction tx) async {
+      final data = (await tx.get(ref)).data();
+      if (data == null) return;
+      final items = _openCheckItems(data);
+      was = qtyByItem(items);
+      // Процент за обслуживание (SaaS) пересчитывается вместе со счётом.
+      final changed = edit(items) | HourlyLines.sync(items) | ServiceCharge.syncItems(items, data);
+      now = qtyByItem(items);
+      if (changed) tx.update(ref, {'orderItems': items.map((e) => e.toMap()).toList()});
+    }
+
+    final db = _db;
+    if (kSaasMode && quick && db is LocalFirestore) {
+      try {
+        await db.runTransactionOffline(write);
+        freeCodes();
+        return;
+      } on FirebaseException catch (e) {
+        // Счёта нет в памяти устройства — обычным путём, с сервера.
+        if (e.code != 'unavailable') rethrow;
+      }
+    }
     if (NetStatus.online.value) {
       try {
-        await _db.runTransaction((tx) async {
-          final data = (await tx.get(ref)).data();
-          if (data == null) return;
-          final items = _openCheckItems(data);
-          was = qtyByItem(items);
-          // Процент за обслуживание (SaaS) пересчитывается вместе со счётом.
-          final changed = edit(items) | HourlyLines.sync(items) | ServiceCharge.syncItems(items, data);
-          now = qtyByItem(items);
-          if (changed) tx.update(ref, {'orderItems': items.map((e) => e.toMap()).toList()});
-        });
+        await _db.runTransaction(write);
         freeCodes();
         return;
       } on FirebaseException catch (e) {
@@ -1817,10 +1860,22 @@ class FirestoreService {
     // Чек уже закрыт и оплата записана: сбой дальше (стол, склад) — не
     // повод говорить кассиру «оплата не прошла» и проводить её второй раз.
     try {
-      await _db.runTransaction((tx) async {
+      Future<void> free(Transaction tx) async {
         final doc = await tx.get(tableRef);
         tx.update(tableRef, freed(doc.data()));
-      });
+      }
+
+      var quick = false;
+      if (kSaasMode && local != null) {
+        // Стол на экране свободен сразу, сервер сверяет вслед.
+        try {
+          await local.runTransactionOffline(free);
+          quick = true;
+        } on FirebaseException catch (e) {
+          if (e.code != 'unavailable') rethrow; // стола нет в памяти устройства
+        }
+      }
+      if (!quick) await _db.runTransaction(free);
     } catch (e) {
       // Стол не освободился (его нет, сбой) — склад и остальное всё равно
       // делаем: раньше продажа тогда не списывалась со склада вовсе.
@@ -1836,7 +1891,9 @@ class FirestoreService {
       }
     }
     try {
-      await _afterClose(sessionId, tableId, alreadyClosed || kSaasMode || isTraining, orderItems, employeeName);
+      final after = _afterClose(sessionId, tableId, alreadyClosed || kSaasMode || isTraining, orderItems, employeeName);
+      // Витрина стола и отвязка гостя кассира не держат: оплата уже записана.
+      kSaasMode ? unawaited(after.catchError((Object _) {})) : await after;
     } catch (e) {
       debugPrint('closeSessionWithPayment: чек $sessionId закрыт, но после закрытия ошибка: $e');
     }

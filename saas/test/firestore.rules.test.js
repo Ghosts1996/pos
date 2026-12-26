@@ -2554,6 +2554,13 @@ describe("Подписи на схеме зала", () => {
     await assertFails(setDoc(doc(owner, "tenants/tenantA/hallLabels/b2"), label({ text: "x".repeat(61) })));
     await assertFails(setDoc(doc(owner, "tenants/tenantA/hallLabels/b3"), label({ x: "585" })));
     await assertFails(setDoc(doc(owner, "tenants/tenantA/hallLabels/b4"), label({ color: "red" })));
+    // Двери и лестницы: вид, поворот, размер — и ничего лишнего.
+    const fix = { kind: "stairs", shape: "path", angle: 90, mirror: true, w: 78, len: 208, points: [0, 78, 0, -78] };
+    await assertSucceeds(setDoc(doc(owner, "tenants/tenantA/hallLabels/f1"), label({ text: "Лестница", ...fix })));
+    await assertFails(setDoc(doc(ctxFor("guestA"), "tenants/tenantA/hallLabels/f2"), label(fix)));
+    for (const bad of [{ kind: "bomb" }, { len: 5000 }, { w: "78" }, { shape: "x".repeat(30) }, { mirror: 1 }, { angle: "90" }, { points: "x" }, { points: Array(90).fill(1) }]) {
+      await assertFails(setDoc(doc(owner, "tenants/tenantA/hallLabels/f3"), label({ ...fix, ...bad })));
+    }
   });
 });
 

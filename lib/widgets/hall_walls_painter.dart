@@ -2,12 +2,14 @@ import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
 
 import '../build_info.dart';
+import '../models/hall_fixture.dart';
 import '../models/hall_label.dart';
 import '../models/hall_wall.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../utils/hall_layout.dart';
 import '../utils/hall_room.dart';
+import 'hall_fixture_art.dart';
 import 'hall_floor.dart';
 import 'hall_table_art.dart';
 
@@ -74,6 +76,10 @@ class HallWallsPainter extends CustomPainter {
 
   /// Место подписи на холсте — для кадра схемы и касаний в редакторе.
   static Rect labelRect(HallLabel l) {
+    if (l.fixture case final f?) {
+      final box = f.bounds.shift(l.at);
+      return l.caption.isEmpty ? box : Rect.fromLTRB(box.left, box.top, box.right, box.bottom + 26);
+    }
     final tp = labelPainter(l.text, const Color(0xFF000000));
     return Rect.fromCenter(center: l.at, width: tp.width, height: tp.height);
   }
@@ -111,12 +117,24 @@ class HallWallsPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     _paintWalls(canvas, size);
+    // Двери — поверх стен: проём прорезает стену.
+    _paintFixtures(canvas, HallFixtureKind.door);
     // Подписи — поверх стен: «Вход» у проёма, «Кухня» в комнате.
     for (final l in labels) {
-      if (!l.isValid) continue;
+      final text = l.caption;
+      if (text.isEmpty) continue;
       final color = highlighted.contains(l.id) && highlightColor != null ? highlightColor! : labelColorFor(line);
-      final tp = labelPainter(l.text, color);
-      tp.paint(canvas, l.at - Offset(tp.width / 2, tp.height / 2));
+      final tp = labelPainter(text, color);
+      final at = l.fixture == null ? l.at : l.at + Offset(0, l.fixture!.bounds.bottom + 14);
+      tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
+    }
+  }
+
+  void _paintFixtures(Canvas canvas, HallFixtureKind kind) {
+    for (final l in labels) {
+      if (l.fixture?.kind != kind) continue;
+      paintHallFixture(canvas, l.fixture!, l.at, floor: floor, wall: line,
+          selected: highlighted.contains(l.id) ? highlightColor : null);
     }
   }
 
@@ -125,13 +143,14 @@ class HallWallsPainter extends CustomPainter {
       for (final w in walls)
         if (w.isValid) w
     ];
-    if (shown.isEmpty && (patches.isEmpty || !kSaasMode)) return;
+    if (shown.isEmpty && (patches.isEmpty || !kSaasMode)) return _paintFixtures(canvas, HallFixtureKind.stairs);
     final paths = {for (final w in shown) w.id: pathOf(w)};
     Color edgeOf(HallWall w) => highlighted.contains(w.id) && highlightColor != null ? highlightColor! : line;
     if (kSaasMode) {
       _paintRooms(canvas, shown, paths, edgeOf);
       return;
     }
+    _paintFixtures(canvas, HallFixtureKind.stairs);
 
     // Пол помещения — лёгкий отсвет от края к центру.
     for (final w in shown.where(enclosesRoom)) {
@@ -212,6 +231,8 @@ class HallWallsPainter extends CustomPainter {
     } else if (shadow) {
       shadows(canvas);
     }
+    // Лестницы — на полу, стена их край закрывает.
+    _paintFixtures(canvas, HallFixtureKind.stairs);
     final light = HallArt.isLight;
     // Слоями по всем стенам: перегородка врастает в стену без шва.
     for (final w in shown) {
@@ -243,7 +264,7 @@ class HallWallsPainter extends CustomPainter {
     }
     for (var i = 0; i < labels.length; i++) {
       final a = old.labels[i], b = labels[i];
-      if (a.id != b.id || a.text != b.text || a.at != b.at) return true;
+      if (a.id != b.id || a.text != b.text || a.at != b.at || a.fixture != b.fixture) return true;
     }
     for (var i = 0; i < walls.length; i++) {
       if (!_same(old.walls[i], walls[i])) return true;

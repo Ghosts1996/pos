@@ -32,6 +32,9 @@ class _Device {
 
   /// Настроено ли на этой кассе; null — настраивать нечего (сканер).
   final bool? connected;
+
+  /// Что написать, пока такое устройство не проверяли.
+  final String idle;
   final List<String> steps;
   final List<String> trouble;
 
@@ -46,6 +49,7 @@ class _Device {
     required this.connected,
     required this.steps,
     required this.trouble,
+    this.idle = 'Отсканируйте любой товар',
     this.ask,
     this.check,
   });
@@ -174,14 +178,34 @@ class _HardwareScreenState extends State<HardwareScreen> {
             title: 'ЕГАИС',
             connected: HardwareCheck.egaisOn,
             steps: const [
-              'На компьютере установлена программа УТМ, в него вставлен крипто-ключ.',
-              'Нажмите «Настроить», впишите адрес этого компьютера и ФСРАР ИД.',
+              'На компьютере установлена программа УТМ, в него вставлен Рутокен или JaCarta. Подойдёт и этот моноблок.',
+              'Нажмите «Настроить» → «Найти»: касса сама найдёт УТМ и возьмёт ФСРАР ИД с ключа.',
             ],
             trouble: const [
               'Компьютер с УТМ включён и в той же сети, ключ вставлен.',
               'Порт 8080 не закрыт защитой Windows.',
             ],
             check: HardwareCheck.egais,
+          ),
+        if (isWindowsApp)
+          const _Device(
+            id: 'signature',
+            icon: Icons.key_outlined,
+            title: 'Рутокен',
+            connected: null,
+            idle: 'Электронная подпись организации',
+            steps: [
+              'Вставьте Рутокен в USB этого компьютера.',
+              'Для ЕГАИС держите его вставленным всегда: УТМ подписывает им накладные и списания.',
+              'Для «Честного знака» он нужен, чтобы войти в личный кабинет и подписать документы. '
+                  'Продавать можно и без него: коды проверяет ТС ПИоТ.',
+            ],
+            trouble: [
+              'На Рутокене горит огонёк. Не горит — вставьте в другой USB, лучше сзади корпуса, без удлинителя.',
+              'Установлены «Драйверы Рутокен» с сайта rutoken.ru.',
+              'Подпись закончилась — новую бесплатно выдаёт налоговая.',
+            ],
+            check: HardwareCheck.signature,
           ),
         _Device(
           id: 'marking',
@@ -303,7 +327,7 @@ class _HardwareScreenState extends State<HardwareScreen> {
     final (String status, Color color) = off
         ? ('Не подключено', AppColors.textMuted)
         : mark == null
-            ? (d.connected == null ? 'Отсканируйте любой товар' : 'Подключено — проверьте', AppColors.warning)
+            ? (d.connected == null ? d.idle : 'Подключено — проверьте', AppColors.warning)
             : mark.ok
                 ? ('Работает · ${_when(mark.at)}', AppColors.success)
                 : ('Не работает · ${_when(mark.at)}', AppColors.danger);
@@ -350,7 +374,7 @@ class _HardwareScreenState extends State<HardwareScreen> {
                 Divider(height: 1, color: AppColors.border),
                 const SizedBox(height: 14),
                 // Работает — шаги уже не нужны, остаётся проверка.
-                if (off || d.check == null) ...[_numbered(d.steps), const SizedBox(height: 14)],
+                if (off || d.check == null || (d.connected == null && mark == null)) ...[_numbered(d.steps), const SizedBox(height: 14)],
                 if (busy) const LinearProgressIndicator(minHeight: 2),
                 if (r != null) ...[_result(d, r), const SizedBox(height: 12)],
                 if (_asking.contains(d.id)) ...[

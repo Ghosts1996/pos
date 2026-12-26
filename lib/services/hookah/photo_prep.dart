@@ -24,6 +24,33 @@ class PreparedPhoto {
 Future<PreparedPhoto?> preparePhoto(Uint8List bytes, {int maxSide = 1700, int maxBase64 = 950000}) =>
     compute(_prepare, _Job(bytes, maxSide, maxBase64));
 
+/// Фото блюда для загрузки: до 1600 точек, JPEG не больше [limit]. На
+/// Android снимок уменьшает система, на Windows приходит оригинал с
+/// фотоаппарата, и сервер такой не принимает. null — файл не картинка.
+Future<Uint8List?> fitMenuPhoto(Uint8List bytes, {int limit = 900 * 1024}) => compute(_fit, (bytes, limit));
+
+Uint8List? _fit((Uint8List, int) job) {
+  final src = img.decodeImage(job.$1);
+  if (src == null) return null;
+  var im = img.bakeOrientation(src);
+  for (var side = 1600; ; side = side * 3 ~/ 4) {
+    if (math.max(im.width, im.height) > side) {
+      im = img.copyResize(im,
+          width: im.width >= im.height ? side : null,
+          height: im.width >= im.height ? null : side,
+          interpolation: img.Interpolation.average);
+    }
+    // Прозрачный фон в JPEG стал бы чёрным — кладём на белый.
+    final flat = im.hasAlpha
+        ? img.compositeImage(img.Image(width: im.width, height: im.height)..clear(img.ColorRgb8(255, 255, 255)), im)
+        : im;
+    for (final q in const [85, 72, 60]) {
+      final out = img.encodeJpg(flat, quality: q);
+      if (out.length <= job.$2 || (side < 500 && q == 60)) return out;
+    }
+  }
+}
+
 class _Job {
   final Uint8List bytes;
   final int maxSide;

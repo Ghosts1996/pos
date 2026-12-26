@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'app_scope.dart';
+import 'printers/lan_scan.dart';
 import 'package:http/http.dart' as http;
 
 /// ЕГАИС в заведении общепита — только если продаётся алкоголь.
@@ -34,11 +35,17 @@ class EgaisUtmService {
       }
       final docs = parseIncoming(resp.body);
       final waybills = docs.where((d) => d.isWaybill).length;
+      final key = await keyInfo();
+      final id = key?.fsrarId ?? '';
+      final wrong = fsrarId.isNotEmpty && id.isNotEmpty && id != fsrarId;
       return EgaisConnectionStatus(
-        ok: true,
+        ok: !wrong,
         message: 'УТМ на связи. Входящих документов: ${docs.length}'
             '${waybills > 0 ? ', из них накладных поставщиков: $waybills' : ''}.'
-            '${fsrarId.isEmpty ? ' Укажите ФСРАР ИД организации.' : ''}',
+            '${fsrarId.isEmpty && id.isEmpty ? ' Укажите ФСРАР ИД организации.' : ''}'
+            '${wrong ? ' В компьютер вставлен ключ другой организации: ФСРАР ИД $id, а в настройках $fsrarId.' : ''}'
+            '${key?.note() ?? ''}',
+        fsrarId: id,
       );
     } catch (e) {
       return EgaisConnectionStatus(
@@ -48,6 +55,42 @@ class EgaisUtmService {
             '$utmPort не закрыт файрволом. ($e)',
       );
     }
+  }
+
+  /// Что УТМ знает о вставленном ключе (Рутокен, JaCarta): чей он и до
+  /// какого числа. Старые версии УТМ этого не сообщают — тогда null.
+  Future<EgaisKeyInfo?> keyInfo() async {
+    for (final path in const ['/api/info/list', '/diagnosis']) {
+      try {
+        final r = await http.get(Uri.parse('http://$utmHost:$utmPort$path')).timeout(const Duration(seconds: 4));
+        if (r.statusCode != 200) continue;
+        final k = EgaisKeyInfo.parse(utf8.decode(r.bodyBytes, allowMalformed: true));
+        if (k != null) return k;
+      } catch (_) {/* этой страницы у него нет */}
+    }
+    return null;
+  }
+
+  /// Найти УТМ: на самом компьютере с кассой, затем в сети заведения.
+  /// Возвращает адреса, которые и правда ответили как УТМ.
+  static Future<List<String>> find({Future<List<String>> Function(int port)? scan, int port = 8080}) async {
+    Future<bool> isUtm(String h) async {
+      try {
+        final r = await http.get(Uri.parse('http://$h:$port/opt/out')).timeout(const Duration(seconds: 3));
+        return r.statusCode == 200 && r.body.contains('<A');
+      } catch (_) {
+        return false;
+      }
+    }
+
+    // Адрес компьютера в сети нужен и ему самому: по «localhost» другие кассы УТМ не найдут.
+    final here = await isUtm('127.0.0.1');
+    final hosts = {
+      ...(await localNetworkInfo()).own.where(isPrivateLan),
+      ...await (scan ?? (p) => scanLanPrinters(port: p, timeout: const Duration(milliseconds: 800)))(port),
+    }.toList();
+    final found = [for (final (i, ok) in (await Future.wait(hosts.map(isUtm))).indexed) if (ok) hosts[i]];
+    return found.isEmpty && here ? const ['127.0.0.1'] : found;
   }
 
   /// Входящие документы из УТМ (новые сверху).
@@ -610,7 +653,61 @@ class EgaisTicket {
 class EgaisConnectionStatus {
   final bool ok;
   final String message;
-  const EgaisConnectionStatus({required this.ok, required this.message});
+
+  /// ФСРАР ИД вставленного ключа, если УТМ его назвал.
+  final String fsrarId;
+  const EgaisConnectionStatus({required this.ok, required this.message, this.fsrarId = ''});
+}
+
+/// Ключ организации, вставленный в компьютер с УТМ.
+class EgaisKeyInfo {
+  final String fsrarId;
+
+  /// Раньше всего закончится (на носителе два сертификата: ГОСТ и RSA).
+  final DateTime? expires;
+  const EgaisKeyInfo({this.fsrarId = '', this.expires});
+
+  /// Что сказать о сроке; пусто — всё в порядке.
+  String note([DateTime? now]) {
+    final e = expires;
+    if (e == null) return '';
+    final days = e.difference(now ?? DateTime.now()).inDays;
+    final date = '${'${e.day}'.padLeft(2, '0')}.${'${e.month}'.padLeft(2, '0')}.${e.year}';
+    if (e.isBefore(now ?? DateTime.now())) {
+      return ' Срок ключа на Рутокене вышел $date — ЕГАИС не примет документы. Перевыпустите ключ: '
+          'электронную подпись — в налоговой, ключ ЕГАИС — в личном кабинете на egais.ru.';
+    }
+    if (days <= 30) return ' Ключ на Рутокене действует до $date — перевыпустите заранее.';
+    return ' Ключ действует до $date.';
+  }
+
+  static EgaisKeyInfo? parse(String body) {
+    var id = '';
+    final dates = <DateTime>[];
+    void walk(Object? v, String key) {
+      if (v is Map) {
+        v.forEach((k, x) => walk(x, '$k'));
+      } else if (v is List) {
+        for (final x in v) {
+          walk(x, key);
+        }
+      } else if (v != null) {
+        final k = key.toLowerCase(), s = '$v'.trim();
+        if (id.isEmpty && const {'ownerid', 'cn', 'fsrarid'}.contains(k) && RegExp(r'^\d{12}$').hasMatch(s)) id = s;
+        final d = k == 'expiredate' ? RegExp(r'^(\d{4})-(\d\d)-(\d\d)').firstMatch(s) : null;
+        if (d != null) dates.add(DateTime(int.parse(d[1]!), int.parse(d[2]!), int.parse(d[3]!)));
+      }
+    }
+
+    try {
+      walk(jsonDecode(body), '');
+    } catch (_) {
+      id = RegExp(r'<CN>\s*(\d{12})\s*</CN>', caseSensitive: false).firstMatch(body)?[1] ?? '';
+    }
+    if (id.isEmpty && dates.isEmpty) return null;
+    dates.sort();
+    return EgaisKeyInfo(fsrarId: id, expires: dates.firstOrNull);
+  }
 }
 
 class EgaisException implements Exception {

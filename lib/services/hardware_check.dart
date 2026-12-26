@@ -13,6 +13,7 @@ import 'piot_service.dart';
 import 'printer_service.dart';
 import 'printers/device_printers.dart';
 import 'scales/scale.dart';
+import 'win/signature_token.dart';
 
 /// Итог проверки: получилось ли и что показать человеку.
 class HwResult {
@@ -93,6 +94,15 @@ class HardwareCheck {
     if (s == null) return const HwResult(false, 'Не указан компьютер с УТМ');
     final r = await s.checkConnection();
     return HwResult(r.ok, r.message.replaceFirst(RegExp(r'\s*\(.*Exception.*\)$', dotAll: true), ''));
+  }
+
+  static Future<HwResult> signature() async {
+    try {
+      final (ok, text) = (await SignatureToken.read()).describe();
+      return HwResult(ok, text);
+    } catch (_) {
+      return const HwResult(false, 'Windows не ответила. Попробуйте ещё раз.');
+    }
   }
 
   static bool get egaisOn => activeEgaisService != null;

@@ -44,6 +44,7 @@ import 'widgets/system_bars_frame.dart';
 import 'widgets/app_update_banner.dart';
 import 'widgets/missing_data_frame.dart';
 import 'widgets/people_refresh.dart';
+import 'widgets/win_alerts.dart';
 import 'data/app_db.dart';
 import 'data/missing_data.dart';
 import 'services/app_auth.dart';
@@ -335,7 +336,7 @@ class HookahPosApp extends StatelessWidget {
         color: AppColors.background,
         child: PeopleRefresh(
         child: AdaptiveAppFrame(
-        child: UiScaleFrame(child: AppUpdateBanner(
+        child: UiScaleFrame(child: _windowsAlerts(AppUpdateBanner(
           child: ValueListenableBuilder<bool>(
             valueListenable: DemoGate.expired,
             builder: (context, demoExpired, _) => ValueListenableBuilder<Employee?>(
@@ -377,9 +378,12 @@ class HookahPosApp extends StatelessWidget {
             ),
           ),
         ),
-      )),
+      ))),
       ),
       ),
     );
   }
 }
+
+/// Уведомления Windows-кассы — поверх любого её экрана.
+Widget _windowsAlerts(Widget child) => isWindowsApp ? WinAlertsHost(child: child) : child;

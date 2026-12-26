@@ -194,6 +194,9 @@ http.createServer((req, res) => {
     ["h7", "Стол 7", "corner", 3, 6, 0.86, 0.45], ["h8", "Стол 8", "bar", 1, 4, 0.05, 0.75], ["h9", "Стол 9", "long", 1, 6, 0.26, 0.75]];
   for (const [id, name, shape, rotation, seats, x, y, busy] of HT) await set(`tenants/tx/tables/${id}`, { name, shape, rotation, seats, x, y, zone: "Зал", status: busy ? "occupied" : "free", activeSessionIds: busy ? ["q"] : [], ...(busy ? { busyUntil: T(now + 3600000) } : {}), maxOpenSessions: 2 });
   await set("tenants/tx/hallLabels/l1", { zone: "Зал", text: "Вход", x: 470, y: 760 });
+  await set("tenants/tx/hallLabels/l2", { zone: "Зал", text: "Дверь", x: 760, y: 760, kind: "door", shape: "double", angle: 0, mirror: false, w: 13, len: 130 });
+  await set("tenants/tx/hallLabels/l3", { zone: "Зал", text: "2 этаж", x: 850, y: 300, kind: "stairs", shape: "path", angle: 0, mirror: false, w: 78, len: 156, points: [-90, 200, -90, 0, 60, 0, 60, -170] });
+  await set("tenants/tx/hallLabels/l4", { zone: "Зал", text: X("fix"), x: 560, y: 560, kind: "stairs", shape: X("fix"), angle: X("fix"), mirror: X("fix"), w: X("fix"), len: X("fix"), points: [X("fix"), 1, 2] });
   // Стены двумя кусками с проёмом двери: пол — внутри них.
   await set("tenants/tx/hallWalls/w1", { zone: "Зал", points: [420, 760, 14, 760, 14, 14, 1010, 14], closed: false });
   await set("tenants/tx/hallWalls/w2", { zone: "Зал", points: [1010, 14, 1010, 760, 520, 760], closed: false });

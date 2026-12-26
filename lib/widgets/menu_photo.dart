@@ -1,26 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../utils/adaptive.dart';
+
 /// Откуда взять фото блюда или категории: галерея или камера.
-Future<ImageSource?> pickPhotoSource(BuildContext context) => showModalBottomSheet<ImageSource>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Выбрать из галереи'),
-              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('Сделать фото'),
-              onTap: () => Navigator.pop(ctx, ImageSource.camera),
-            ),
-          ],
-        ),
+/// На компьютере камеры нет — сразу выбор файла.
+Future<ImageSource?> pickPhotoSource(BuildContext context) async {
+  if (isWindowsApp) return ImageSource.gallery;
+  return showModalBottomSheet<ImageSource>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Wrap(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('Выбрать из галереи'),
+            onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: const Text('Сделать фото'),
+            onTap: () => Navigator.pop(ctx, ImageSource.camera),
+          ),
+        ],
       ),
-    );
+    ),
+  );
+}
 
 /// Табак, кальяны и принадлежности гостю можно показывать только списком без
 /// изображений (ст. 19 закона № 15-ФЗ), фото — лишь для персонала.

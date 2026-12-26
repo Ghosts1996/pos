@@ -21,6 +21,7 @@ import 'ai_settings_screen.dart';
 import 'ai_insights_screen.dart';
 import 'activity_log_screen.dart';
 import 'cameras_screen.dart';
+import 'share_device_screen.dart';
 import 'stories_editor_screen.dart';
 import 'reviews_screen.dart';
 import 'table_qr_screen.dart';
@@ -94,6 +95,9 @@ class AdminHomeScreen extends StatelessWidget {
         if (kSaasMode)
           _AdminTile('Камеры', hint: 'Онлайн-просмотр и видеоконтроль касс', Icons.videocam_outlined,
               (ctx) => CamerasScreen(employee: employee)),
+        if (kSaasMode)
+          _AdminTile('Раздача с этого устройства', hint: 'Печать и камеры для других касс', Icons.share_outlined,
+              (ctx) => const ShareDeviceScreen()),
       ],
     };
 

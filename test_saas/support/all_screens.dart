@@ -10,6 +10,7 @@ import 'package:hookah_pos/screens/admin/admin_home_screen.dart';
 import 'package:hookah_pos/screens/admin/ai_insights_screen.dart';
 import 'package:hookah_pos/screens/admin/ai_settings_screen.dart';
 import 'package:hookah_pos/screens/admin/cameras_screen.dart';
+import 'package:hookah_pos/screens/admin/share_device_screen.dart';
 import 'package:hookah_pos/screens/admin/cash_drawer_settings_screen.dart';
 import 'package:hookah_pos/screens/admin/category_hours_screen.dart';
 import 'package:hookah_pos/screens/admin/category_order_screen.dart';
@@ -141,6 +142,7 @@ Map<String, Widget Function()> allScreens({
     'сертификаты': () => GiftCardsScreen(employee: emp),
     'счастливые часы': () => const HappyHoursScreen(),
     'оборудование': () => const HardwareScreen(),
+    'раздача с устройства': () => const ShareDeviceScreen(),
     'почасовая оплата': () => const HourlySettingsScreen(),
     'ревизия': () => InventoryCountScreen(countId: countId, employee: emp),
     'разделка': () => ProcessingScreen(employee: emp),

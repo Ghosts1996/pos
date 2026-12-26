@@ -64,6 +64,16 @@ const API_BASE = (process.env.TELEGRAM_API_BASE || "https://api.telegram.org").r
 const HOOK_BASE = (process.env.TELEGRAM_HOOK_BASE || "").replace(/\/+$/, "");
 const API_TIMEOUT_MS = 20000;
 /** Соединение не установилось — запрос до Telegram не дошёл, повтор не задвоит. */
+
+/** Марка камеры → официальное приложение: как kCameraOfficialApps в кассе (сверяет test.telegram.js). */
+const CAMERA_APPS = {
+  tapo: ["Tapo", "com.tplink.iot"], vigi: ["VIGI", "com.tplink.vigi"], xiaomi: ["Mi Home", "com.xiaomi.smarthome"],
+  aqara: ["Aqara Home", "com.lumiunited.aqarahome.play"], reolink: ["Reolink", "com.mcu.reolink"], "ezviz-cloud": ["EZVIZ", "com.ezviz"],
+  "imou-cloud": ["Imou Life", "com.mm.android.smartlifeiot"], hikvision: ["Hik-Connect", "com.connect.enduser"],
+  ltv: ["Hik-Connect", "com.connect.enduser"], annke: ["Hik-Connect", "com.connect.enduser"], dahua: ["DMSS", "com.mm.android.DMSS"],
+  rvi: ["DMSS", "com.mm.android.DMSS"], xmeye: ["XMEye", "com.mobile.myeye"], eufy: ["Eufy Security", "com.oceanwing.battery.cam"],
+};
+
 function isConnectFail(e) {
   const c = String((e && e.cause && e.cause.code) || "");
   return /UND_ERR_CONNECT_TIMEOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|ENOTFOUND/.test(c);
@@ -1681,6 +1691,17 @@ ${phone ? `<a class="btn" href="tel:${esc(tel)}">Позвонить гостю</
   }
 
   /** Страница «Момент»: открыть кассу на событии журнала (окно камеры). */
+  /** Официальные приложения камер точки (без повторов) — для страницы момента. */
+  async function cameraApps(tid) {
+    const cams = ((await tenantRef(tid).collection("meta").doc("cameras").get()).data() || {}).cameras;
+    const out = new Map();
+    for (const c of Array.isArray(cams) ? cams : []) {
+      const v = String((c && c.vendor) || "").toLowerCase(), a = CAMERA_APPS[v];
+      if (a && !out.has(a[1])) out.set(a[1], { v, name: a[0], pkg: a[1] });
+    }
+    return [...out.values()].slice(0, 4);
+  }
+
   async function handleMoment(req, res) {
     const u = new URL(req.url, "http://x");
     const t = u.searchParams.get("t") || "";
@@ -1704,12 +1725,18 @@ ${phone ? `<a class="btn" href="tel:${esc(tel)}">Позвонить гостю</
     const back = `${publicUrl}/staffMoment?${u.searchParams.toString().replace(/&?nf=1/, "")}&nf=1`;
     const intent = `intent://moment?t=${encodeURIComponent(t)}&a=${encodeURIComponent(id)}#Intent;scheme=zalpos;package=com.hookahpossaas;S.browser_fallback_url=${encodeURIComponent(back)};end`;
     const noApp = u.searchParams.get("nf") === "1";
+    // Приложение камеры открывает касса: браузеру Android чужое приложение запускать не даёт.
+    const apps = await cameraApps(t).catch(() => []);
+    const appLink = (x) => (noApp ? `https://play.google.com/store/apps/details?id=${x.pkg}`
+      : intent.replace("#Intent", `&v=${x.v}#Intent`));
     return page(200, `<div class="kicker">Момент в кассе${place ? ` · ${esc(place)}` : ""}</div><h2>Смотреть момент</h2>
 <div class="event">${esc(text).replace(/\n/g, "<br>")}</div>
 ${at ? `<div class="rows" style="border-top:0"><div class="row"><span>Когда</span><b>${esc(day)}, ${esc(hhmm(at, venue.timezone))}</b></div></div>` : ""}
 ${noApp ? `<p class="muted"><b>Касса не открылась.</b> На этом телефоне нет кассы ZalPOS этого заведения — откройте момент на кассе: Админ → «Журнал действий» → значок камеры у события.</p>` : ""}
 <a class="btn" href="${esc(intent)}">Открыть в кассе</a>
-<a class="btn ghost" href="${esc(deep)}">Если касса не открылась — нажмите здесь</a>
+${noApp ? "" : `<a class="btn ghost" href="${esc(deep)}">Если касса не открылась — нажмите здесь</a>`}
+${apps.map((x) => `<a class="btn ghost" href="${esc(appLink(x))}">Открыть приложение ${esc(x.name)}</a>`).join("\n")}
+${apps.length && at ? `<p class="muted" style="margin-top:10px">В приложении выберите камеру, откройте записи и время <b>${esc(day)}, ${esc(hhmm(at, venue.timezone))}</b>.</p>` : ""}
 <p class="muted" style="margin-top:14px">Видео идёт с камеры прямо в кассу заведения и не проходит через мессенджер и серверы ZalPOS. Открывается на телефоне или планшете с кассой этого заведения, после входа администратора по PIN.</p>`);
   }
 
@@ -3517,7 +3544,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
   };
 }
 
-module.exports = {
+module.exports = { CAMERA_APPS,
   createTelegram, buildSummary, buildShiftSummary, buildChainSummary, alertText, cashCloseAlert, shiftSummaryLabel, businessDayKeyOf, summaryDone, laterDay, longShiftAlert, lastBusinessDay, businessDayStart, localParts, encrypt, decrypt,
   deliveryCardText, bookingText, bookingKeyboard, bookingSig, deliveryKeyboard, salesStats, addressSig, courierSig, whoSig, roleLabel, allowedList, parseAllowed, staleCashText, menuKeyboard, homeKeyboard, reportKeyboard,
   secretKey, fmtTg, stripHtml,

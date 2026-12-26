@@ -72,6 +72,21 @@ void main() {
     expect(ok.toClient.sublist(ok.toClient.length - 6), [0x24, 0, 0, 2, 7, 8]);
   });
 
+  test('запись с карты: вход по TLS и скачивание идут каналом без единой правки', () {
+    final tls = [0x16, 0x03, 0x01, 0x02, 0x00, ...List.generate(300, (i) => i % 256)];
+    final post = latin1.encode('POST /stream HTTP/1.1\r\nHost: 192.168.0.154:8800\r\n'
+        'Authorization: Digest username="admin", uri="/stream"\r\n\r\n');
+    final deny = latin1.encode('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm="TP-LINK IP-Camera", nonce="1"\r\n\r\n');
+    for (final (port, out, back) in [(443, tls, tls), (8800, post, deny)]) {
+      final px = RtspCamProxy('192.168.0.154', port, 'user', 'pass');
+      expect(px.fromClient(out), out);
+      final r = px.fromCamera(Uint8List.fromList(back));
+      expect(r.toClient, back);
+      expect(r.toCamera, isEmpty, reason: 'касса заведения за телефон не входит');
+      expect(RtspRewriter('192.168.0.154', port, 1).feed(back), back);
+    }
+  });
+
   test('через кассу заведения — лёгкий поток камеры', () {
     expect(relayStream('rtsp://192.168.0.154:554/stream1'), 'rtsp://192.168.0.154:554/stream2');
     expect(relayStream('rtsp://10.0.0.5:554/Streaming/Channels/101'), 'rtsp://10.0.0.5:554/Streaming/Channels/102');

@@ -8,6 +8,7 @@ import '../../build_info.dart';
 import '../../utils/money.dart';
 import '../../utils/hourly.dart';
 
+import '../../models/hall_fixture.dart';
 import '../../models/hall_label.dart';
 import '../../models/hall_wall.dart';
 import '../../models/table_model.dart';
@@ -17,6 +18,7 @@ import '../../utils/hall_layout.dart';
 import '../../utils/table_label.dart';
 import '../../widgets/hall_table_art.dart';
 import '../../widgets/app_backdrop.dart';
+import '../../widgets/hall_fixture_art.dart';
 import '../../widgets/hall_plan_view.dart';
 import '../../widgets/hall_walls_painter.dart';
 import '../../widgets/table_shape.dart';
@@ -75,9 +77,33 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   /// Что делает палец в режиме рисования: стены или подписи.
   _DrawTool _tool = _DrawTool.wall;
 
+  /// Выбранная дверь или лестница: внизу — её вид, размер и поворот.
+  String? _selectedFixtureId;
+
+  /// Вид, который встанет по касанию схемы.
+  final Map<HallFixtureKind, HallFixture> _fresh = {
+    for (final k in HallFixtureKind.values) k: HallFixture.fresh(k, k.shapes.first.$1),
+  };
+
+  /// Только что убрали: «Вернуть» — в самой панели, а не всплывающим
+  /// сообщением: оно закрывало «Готово» (скриншот владельца 26.12.2026).
+  ({String text, VoidCallback back})? _removed;
+  Timer? _removedTimer;
+
+  /// Высота нижней панели: сообщения показываются над ней.
+  final _barKey = GlobalKey();
+  double _barHeight = 0;
+
   /// Подпись, которую тащат, и где она сейчас (на холсте).
   String? _dragLabelId;
   Offset? _dragLabelAt;
+  HallFixture? _dragFixture;
+
+  /// Лестница, которую рисуют пальцем: след на холсте, снизу вверх.
+  List<Offset> _stairs = [];
+
+  /// Точка выбранной лестницы, которую тянут: её поворот или конец.
+  int? _dragVertex;
 
   // ---- Рисование стен ----
   /// Режим «Стены»: палец рисует стены, столы не трогаются.
@@ -121,6 +147,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     _panTimer?.cancel();
     _wallsSub?.cancel();
     _labelsSub?.cancel();
+    _removedTimer?.cancel();
     _transform.dispose();
     super.dispose();
   }
@@ -165,10 +192,12 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
   List<HallWall> get _zoneWalls => _walls.where((w) => w.zone == _zone).toList();
 
-  /// Подписи зоны; перетаскиваемая — там, где сейчас палец.
+  /// Подписи зоны; перетаскиваемая — там, где сейчас палец. Лестница, которую
+  /// рисуют, видна сразу — уже со ступенями.
   List<HallLabel> get _zoneLabels => [
+        if (_stairsLabel('draft') case final l?) l,
         for (final l in _labels)
-          if (l.zone == _zone) l.id == _dragLabelId && _dragLabelAt != null ? l.copyWith(at: _dragLabelAt) : l,
+          if (l.zone == _zone) l.id == _dragLabelId && _dragLabelAt != null ? l.copyWith(at: _dragLabelAt, fixture: _dragFixture) : l,
       ];
 
   /// Только что перетащенный стол — показываем на новом месте сразу, не
@@ -890,6 +919,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       _tool = tool;
       _selectedId = null;
       _selectedWallId = null;
+      _selectedFixtureId = null;
       _drawnIds.clear();
     });
   }
@@ -899,6 +929,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     setState(() {
       _wallMode = false;
       _selectedWallId = null;
+      _selectedFixtureId = null;
+      _removed = null;
       _drawnIds.clear();
     });
   }
@@ -994,6 +1026,10 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   HallLabel? _labelAt(Offset local) {
     final pad = math.max(8.0, 14 / _canvasScale());
     for (final l in _zoneLabels.reversed) {
+      if (l.fixture case final f? when f.isPath) {
+        if (f.hit(local - l.at, 6)) return l;
+        continue;
+      }
       if (HallWallsPainter.labelRect(l).inflate(pad).contains(local)) return l;
     }
     return null;
@@ -1010,24 +1046,61 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         setState(() {
           _dragLabelId = null;
           _dragLabelAt = null;
+          _dragFixture = null;
+          _dragVertex = null;
         });
       }
-      if (_preview != null) setState(() => _preview = null);
+      if (_preview != null || _stairs.isNotEmpty) {
+        setState(() {
+          _preview = null;
+          _stairs = [];
+        });
+      }
       return;
     }
     _multiTouch = false;
     _wallDownGlobal = e.position;
     _wallDownLocal = e.localPosition;
-    if (_tool == _DrawTool.label) _dragLabelId = _labelAt(e.localPosition)?.id;
+    if (_tool != _DrawTool.wall) {
+      _dragVertex = _vertexAt(e.localPosition);
+      _dragLabelId = _dragVertex != null ? _selectedFixtureId : _labelAt(e.localPosition)?.id;
+    }
   }
 
   void _wallPointerMove(PointerMoveEvent e) {
     final downLocal = _wallDownLocal, downGlobal = _wallDownGlobal;
     if (_multiTouch || downLocal == null || downGlobal == null) return;
-    if (_tool == _DrawTool.label) {
-      // Подпись едет за пальцем; схема под ней не двигается.
-      if (_dragLabelId == null || ((e.position - downGlobal).distance < 8 && _dragLabelAt == null)) return;
-      setState(() => _dragLabelAt = _labelSnap(e.localPosition));
+    if (_tool != _DrawTool.wall) {
+      // Подпись, дверь, лестница едут за пальцем; схема под ними не двигается.
+      final label = _labels.where((l) => l.id == _dragLabelId).firstOrNull;
+      if (label == null && _tool == _DrawTool.stairs && _fresh[HallFixtureKind.stairs]!.isPath) {
+        // Рисуют лестницу: след пальца, повороты — где повернул палец.
+        if (_stairs.isEmpty && (e.position - downGlobal).distance < 8) return;
+        setState(() {
+          _selectedFixtureId = null;
+          if (_stairs.isEmpty) _stairs = [downLocal];
+          if ((e.localPosition - _stairs.last).distance >= 4) _stairs = [..._stairs, e.localPosition];
+        });
+        return;
+      }
+      if (label == null || ((e.position - downGlobal).distance < 8 && _dragLabelAt == null)) return;
+      final f = label.fixture;
+      // Берут не обязательно за середину — рисунок не должен прыгать под палец.
+      final to = f == null ? e.localPosition : label.at + (e.localPosition - downLocal);
+      final v = _dragVertex;
+      final place = f == null
+          ? (at: _labelSnap(to), fixture: null)
+          : v != null
+              ? (at: label.at, fixture: _moveVertex(label, v, e.localPosition))
+              : f.kind == HallFixtureKind.stairs
+                  // Шагами сетки от прежнего места: углы остаются на сетке.
+                  ? (at: _shiftSnap(label.at, e.localPosition - downLocal), fixture: f)
+                  : _placeFixture(f, to);
+      setState(() {
+        _dragLabelAt = place.at;
+        _dragFixture = place.fixture;
+        if (f != null) _selectFixture(label);
+      });
       return;
     }
     if (!_stroking) {
@@ -1053,21 +1126,46 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     final tapped = _wallDownGlobal != null && (e.position - _wallDownGlobal!).distance < 8;
     _wallDownLocal = null;
     _wallDownGlobal = null;
-    if (_tool == _DrawTool.label) {
+    if (_tool != _DrawTool.wall) {
       final id = _dragLabelId, to = _dragLabelAt;
       final label = _labels.where((l) => l.id == id).firstOrNull;
-      if (label != null && to != null) {
+      if (_stairs.isNotEmpty) {
+        final l = _stairsLabel(_fs.newHallLabelId());
+        setState(() => _stairs = []);
+        if (l == null) {
+          _snack('Проведите пальцем подлиннее — от нижней ступени к верхней');
+        } else {
+          _putLabel(l);
+          setState(() {
+            _removed = null;
+            _selectedFixtureId = l.id;
+          });
+        }
+      } else if (label != null && to != null) {
         // Перетащили — сохраняем новое место; до ответа базы подпись
         // остаётся там, где её отпустили.
-        final moved = label.copyWith(at: to);
-        setState(() => _labels = [for (final l in _labels) l.id == id ? moved : l]);
-        _fs.saveHallLabel(moved).catchError((e) => _snack('Не удалось переставить подпись: ${humanError(e, lower: true)}'));
+        final moved = label.copyWith(at: to, fixture: _dragFixture);
+        // Потянули точку — середина лестницы теперь в другом месте.
+        _putLabel(_dragVertex == null ? moved : _onPath(moved, [for (final p in moved.fixture!.path) to + p]));
       } else if (local != null && tapped) {
-        unawaited(label != null ? _editLabel(existing: label) : _editLabel(at: _labelSnap(local)));
+        final kind = _tool.fixture;
+        if (label?.fixture != null) {
+          setState(() => _selectFixture(label!));
+        } else if (label != null) {
+          unawaited(_editLabel(existing: label));
+        } else if (kind == null) {
+          unawaited(_editLabel(at: _labelSnap(local)));
+        } else if (_selectedFixtureId != null) {
+          setState(() => _selectedFixtureId = null);
+        } else {
+          _addFixture(kind, local);
+        }
       }
       setState(() {
         _dragLabelId = null;
         _dragLabelAt = null;
+        _dragFixture = null;
+        _dragVertex = null;
       });
       return;
     }
@@ -1088,6 +1186,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     _stroking = false;
     _dragLabelId = null;
     _dragLabelAt = null;
+    _dragFixture = null;
+    _dragVertex = null;
+    if (_stairs.isNotEmpty) setState(() => _stairs = []);
     if (_preview != null) setState(() => _preview = null);
   }
 
@@ -1133,10 +1234,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     try {
       await _fs.deleteHallWall(wall.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: const Text('Стена удалена'),
-        action: SnackBarAction(label: 'Вернуть', onPressed: () => _fs.saveHallWall(wall.id, wall)),
-      ));
+      _showRemoved('Стена удалена', () => _fs.saveHallWall(wall.id, wall));
     } catch (e) {
       _snack('Не удалось удалить стену: ${humanError(e, lower: true)}');
     }
@@ -1149,23 +1247,217 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     return Offset(snap(p.dx, kHallCanvas.width), snap(p.dy, kHallCanvas.height));
   }
 
+  // ---------- Двери и лестницы ----------
+
+  void _showRemoved(String text, Future<void> Function() back) {
+    if (!mounted) return;
+    _removedTimer?.cancel();
+    setState(() => _removed = (
+          text: text,
+          back: () {
+            _removedTimer?.cancel();
+            setState(() => _removed = null);
+            back().catchError((e) => _snack('Не удалось вернуть: ${humanError(e, lower: true)}'));
+          }
+        ));
+    _removedTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted) setState(() => _removed = null);
+    });
+  }
+
+  /// Записать подпись, дверь или лестницу: на схеме — сразу.
+  void _putLabel(HallLabel l) {
+    setState(() => _labels = [
+          for (final x in _labels)
+            if (x.id != l.id) x,
+          l,
+        ]);
+    _fs.saveHallLabel(l).catchError((e) => _snack('Не удалось сохранить: ${humanError(e, lower: true)}'));
+  }
+
+  /// Выбрать; инструмент — под то, что выбрали.
+  void _selectFixture(HallLabel l) {
+    _selectedFixtureId = l.id;
+    _tool = l.fixture!.kind == HallFixtureKind.door ? _DrawTool.door : _DrawTool.stairs;
+  }
+
+  void _addFixture(HallFixtureKind kind, Offset at) {
+    var place = _placeFixture(_fresh[kind]!, at);
+    if (kind == HallFixtureKind.door && _zoneWalls.isNotEmpty) {
+      // Открывается туда, где коснулись; прямо по стене — внутрь помещения.
+      var to = at - place.at;
+      if (to.distance < 8) {
+        to = _zoneWalls.map((w) => w.bounds).reduce((a, b) => a.expandToInclude(b)).center - place.at;
+      }
+      final a = place.fixture!.angle * math.pi / 180;
+      if (to.dx * math.sin(a) - to.dy * math.cos(a) < 0) {
+        place = (at: place.at, fixture: place.fixture!.copyWith(angle: place.fixture!.angle + 180));
+      }
+    }
+    final l = HallLabel(id: _fs.newHallLabelId(), zone: _zone, text: kind.title, at: place.at, fixture: place.fixture);
+    _putLabel(l);
+    setState(() {
+      _removed = null;
+      _selectedFixtureId = l.id;
+    });
+  }
+
+  /// След пальца → лестница: лишние точки убраны, повороты остались. «Ровно»
+  /// — по сетке и под 45°, без него — как провели, плавно.
+  HallLabel? _stairsLabel(String id) {
+    if (_stairs.length < 2) return null;
+    final f = _fresh[HallFixtureKind.stairs]!;
+    final trace = simplifyTrace(_stairs, _straight ? math.max(20.0, f.w * 0.36) : 7);
+    final out = <Offset>[_straight ? _labelSnap(trace.first) : trace.first];
+    for (final p in trace.skip(1)) {
+      final q = _straight ? _snap45(out.last, p) : p;
+      if ((q - out.last).distance < (_straight ? 26 : 8)) continue;
+      // Тот же ход дальше — не поворот.
+      if (_straight && out.length > 1) {
+        final a = (out.last - out[out.length - 2]).direction, b = (q - out.last).direction;
+        if ((a - b).abs() < 0.01) out.removeLast();
+      }
+      out.add(q);
+    }
+    if (out.length > HallFixture.maxPathPoints) out.removeRange(HallFixture.maxPathPoints, out.length);
+    var length = 0.0;
+    for (var i = 0; i + 1 < out.length; i++) {
+      length += (out[i + 1] - out[i]).distance;
+    }
+    if (length < 50) return null;
+    return _onPath(HallLabel(id: id, zone: _zone, text: HallFixtureKind.stairs.title, at: Offset.zero, fixture: f), out);
+  }
+
+  /// Лестница по точкам холста: место — середина, точки — от неё.
+  HallLabel _onPath(HallLabel l, List<Offset> canvas) {
+    var box = Rect.fromPoints(canvas.first, canvas.first);
+    for (final p in canvas) {
+      box = box.expandToInclude(Rect.fromPoints(p, p));
+    }
+    final at = Offset(box.center.dx.roundToDouble(), box.center.dy.roundToDouble());
+    return l.copyWith(at: at, fixture: l.fixture!.copyWith(angle: 0, mirror: false, path: [for (final p in canvas) p - at]));
+  }
+
+  /// Точка от [from] к пальцу: под прямым углом или 45°, длина — по сетке.
+  Offset _snap45(Offset from, Offset p) {
+    const step = kHallGridStep / 2, k = math.pi / 4;
+    final v = p - from, a = (v.direction / k).round() * k;
+    final along = v.dx * math.cos(a) + v.dy * math.sin(a);
+    // По диагонали шаг сетки длиннее: оба её края попадают в узлы.
+    final unit = (a / k).round().isOdd ? step * math.sqrt2 : step;
+    final len = math.max(0, (along / unit).round()) * unit;
+    double round(double x) => (x * 100).roundToDouble() / 100;
+    return Offset(round(from.dx + math.cos(a) * len), round(from.dy + math.sin(a) * len));
+  }
+
+  Offset _shiftSnap(Offset from, Offset by) {
+    const step = kHallGridStep / 2;
+    return Offset((from.dx + (by.dx / step).round() * step).clamp(0.0, kHallCanvas.width).toDouble(),
+        (from.dy + (by.dy / step).round() * step).clamp(0.0, kHallCanvas.height).toDouble());
+  }
+
+  /// Точка выбранной лестницы под пальцем.
+  int? _vertexAt(Offset p) {
+    final l = _labels.where((l) => l.id == _selectedFixtureId).firstOrNull, f = l?.fixture;
+    if (f == null || !f.isPath) return null;
+    int? hit;
+    var best = math.max(14.0, 22 / _canvasScale());
+    for (final (i, o) in f.path.indexed) {
+      final d = (l!.at + o - p).distance;
+      if (d < best) {
+        best = d;
+        hit = i;
+      }
+    }
+    return hit;
+  }
+
+  HallFixture _moveVertex(HallLabel l, int i, Offset to) {
+    final path = [...l.fixture!.path];
+    path[i] = (_straight ? _labelSnap(to) : to) - l.at;
+    return l.fixture!.copyWith(path: path);
+  }
+
+  /// Куда встанет: лестница — по сетке, дверь — в ближайшую стену, вдоль неё.
+  ({Offset at, HallFixture? fixture}) _placeFixture(HallFixture f, Offset p) {
+    final grid = (at: _labelSnap(p), fixture: f);
+    if (f.kind != HallFixtureKind.door) return grid;
+    Offset? best;
+    var dir = Offset.zero, dist = math.max(40.0, _magnet * 1.4);
+    for (final w in _zoneWalls) {
+      final n = w.points.length;
+      for (var i = 0; i < (w.closed ? n : n - 1); i++) {
+        final a = w.points[i], b = w.points[(i + 1) % n], v = b - a, len = v.distance;
+        if (len < 1) continue;
+        // Вдоль стены — по полшага сетки от угла, проём не вылезает за край.
+        const step = kHallGridStep / 2;
+        final edge = math.min(f.len / 2, len / 2);
+        final along = ((p - a).dx * v.dx + (p - a).dy * v.dy) / len;
+        final t = ((along / step).round() * step).clamp(edge, len - edge).toDouble();
+        final at = a + v * (t / len);
+        if ((p - at).distance < dist) {
+          best = at;
+          dir = v;
+          dist = (p - at).distance;
+        }
+      }
+    }
+    if (best == null) return grid;
+    var angle = dir.direction * 180 / math.pi;
+    // Дверь осталась открываться в ту же сторону, куда и открывалась.
+    if (math.cos((angle - f.angle) * math.pi / 180) < 0) angle += 180;
+    return (at: best, fixture: f.copyWith(angle: angle));
+  }
+
+  void _changeFixture(HallLabel l, HallFixture f) {
+    // Следующая — такой же ширины и вида, но нарисуют её заново.
+    _fresh[f.kind] = f.isPath ? HallFixture.fresh(f.kind, f.shape).copyWith(w: f.w) : f.copyWith(angle: 0, mirror: false);
+    // Проём стал шире — в стене он снова встаёт целиком.
+    final place = f.kind == HallFixtureKind.door ? _placeFixture(f, l.at) : (at: l.at, fixture: f);
+    final near = (place.at - l.at).distance <= f.len;
+    _putLabel(near ? l.copyWith(at: place.at, fixture: place.fixture) : l.copyWith(fixture: f));
+  }
+
+  Future<void> _deleteFixture(HallLabel l) async {
+    setState(() {
+      _selectedFixtureId = null;
+      _labels = [
+        for (final x in _labels)
+          if (x.id != l.id) x,
+      ];
+    });
+    try {
+      await _fs.deleteHallLabel(l.id);
+      _showRemoved(l.fixture!.kind == HallFixtureKind.door ? 'Дверь удалена' : 'Лестница удалена', () => _fs.saveHallLabel(l));
+    } catch (e) {
+      _snack('Не удалось удалить: ${humanError(e, lower: true)}');
+    }
+  }
+
   /// Новая подпись в точке [at] или правка [existing] (там же — удалить).
   Future<void> _editLabel({HallLabel? existing, Offset? at}) async {
-    final ctrl = TextEditingController(text: existing?.text ?? '');
+    final kind = existing?.fixture?.kind;
+    final ctrl = TextEditingController(text: existing?.caption ?? '');
     String? error;
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         void save() {
           final text = ctrl.text.trim().replaceAll(RegExp(r'\s+'), ' ');
-          if (text.isEmpty) return setSt(() => error = 'Введите подпись');
+          if (text.isEmpty && kind == null) return setSt(() => error = 'Введите подпись');
           if (text.length > HallLabel.maxLength) return setSt(() => error = 'Не длиннее ${HallLabel.maxLength} символов');
           Navigator.pop(ctx, text);
         }
 
         return AlertDialog(
           scrollable: true,
-          title: Text(existing == null ? 'Подпись на схеме' : 'Подпись «${existing.text}»'),
+          title: Text(kind == HallFixtureKind.stairs
+              ? 'Куда ведёт лестница'
+              : kind != null
+                  ? 'Подпись у двери'
+                  : existing == null
+                      ? 'Надпись на схеме'
+                      : 'Надпись «${existing.text}»'),
           content: SizedBox(
             width: 380,
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1176,25 +1468,30 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
                   labelText: 'Текст',
-                  hintText: 'Например, Вход или Курящая зона',
+                  hintText: kind == HallFixtureKind.stairs ? 'Например, 2 этаж' : 'Например, Вход или Курящая зона',
                   errorText: error,
                 ),
                 onSubmitted: (_) => save(),
               ),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final t in kHallLabelSuggestions)
+                for (final t in switch (kind) {
+                  HallFixtureKind.stairs => const ['2 этаж', 'Терраса', 'Подвал', 'VIP-зал', 'Крыша'],
+                  HallFixtureKind.door => const ['Вход', 'Выход', 'Кухня', 'WC', 'Терраса', 'Склад'],
+                  null => kHallLabelSuggestions,
+                })
                   ActionChip(label: Text(t), onPressed: () => setSt(() => ctrl.text = t)),
               ]),
               const SizedBox(height: 10),
               Text(
-                'Подпись видна на схеме в зале, у гостя в приложении и на сайте — заглавными, как на чертеже. '
-                'Её можно перетащить пальцем.',
+                kind == null
+                    ? 'Надпись видна на схеме в зале, у гостя в приложении и на сайте. Её можно перетащить пальцем.'
+                    : 'Подпись встанет под рисунком. Оставьте пустой — будет без подписи.',
                 style: TextStyle(fontSize: 12, color: AppColors.textMuted),
               ),
             ]),
           ),
           actions: [
-            if (existing != null)
+            if (existing != null && kind == null)
               TextButton(
                 onPressed: () => Navigator.pop(ctx, _deleteLabel),
                 child: Text('Удалить', style: TextStyle(color: AppColors.danger)),
@@ -1205,18 +1502,14 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         );
       }),
     );
-    ctrl.dispose();
+    // ctrl не закрываем: окно ещё исчезает и перерисовывается вместе со схемой.
     if (result == null || !mounted) return;
     try {
       if (result == _deleteLabel && existing != null) {
         await _fs.deleteHallLabel(existing.id);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: const Text('Подпись удалена'),
-          action: SnackBarAction(label: 'Вернуть', onPressed: () => _fs.saveHallLabel(existing)),
-        ));
+        _showRemoved('Надпись удалена', () => _fs.saveHallLabel(existing));
       } else if (existing != null) {
-        await _fs.saveHallLabel(existing.copyWith(text: result));
+        _putLabel(existing.copyWith(text: result.isEmpty && kind != null ? kind.title : result));
       } else {
         await _fs.saveHallLabel(HallLabel(id: _fs.newHallLabelId(), zone: _zone, text: result, at: at ?? Offset.zero));
       }
@@ -1232,8 +1525,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Убрать стены и подписи зоны?'),
-        content: const Text('Столы останутся на местах, стены и подписи можно будет нарисовать заново.'),
+        title: const Text('Убрать всё, что нарисовано в зоне?'),
+        content: const Text('Стены, двери, лестницы и надписи исчезнут, столы останутся на местах.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
           FilledButton(
@@ -1276,86 +1569,227 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
               guides: [for (final w in _zoneWalls) ...w.points, ..._draft],
               color: AppColors.accent,
               floor: AppColors.surface,
+              handles: [
+                for (final l in _zoneLabels)
+                  if (l.id == _selectedFixtureId && l.fixture?.isPath == true)
+                    for (final p in l.fixture!.path) l.at + p,
+              ],
             ),
           ),
         ),
       );
 
-  /// Панель рисования стен.
+  /// Панель рисования: что рисуем, а ниже — кнопки для выбранного.
   Widget _wallBar() {
-    final selected = _selectedWallId != null && _tool == _DrawTool.wall;
-    final labelTool = _tool == _DrawTool.label;
-    final String hint;
-    if (labelTool) {
-      hint = 'Коснитесь схемы там, где нужна надпись: вход, кухня, заметка';
-    } else if (selected) {
-      hint = 'Стена выбрана';
-    } else if (_draft.isEmpty) {
-      hint = 'Ведите пальцем: стена ляжет ровно по сетке. Схему двигают двумя пальцами';
-    } else if (_draft.length >= 3) {
-      hint = 'Коснитесь первой точки, и контур замкнётся';
-    } else {
-      hint = 'Ведите дальше из последней точки, стены соединятся';
-    }
+    final picked = _zoneLabels.where((l) => l.id == _selectedFixtureId && l.fixture != null).firstOrNull;
+    final wall = _selectedWallId != null && _tool == _DrawTool.wall;
+    final hint = picked != null
+        ? (picked.fixture!.isPath ? 'Тяните точки или всю лестницу' : 'Тащите пальцем, чтобы подвинуть')
+        : switch (_tool) {
+            _DrawTool.label => 'Коснитесь схемы там, где нужна надпись',
+            _DrawTool.door => 'Коснитесь стены там, где дверь',
+            _DrawTool.stairs when _fresh[HallFixtureKind.stairs]!.isPath => 'Ведите пальцем снизу вверх, с поворотами',
+            _DrawTool.stairs => 'Коснитесь схемы там, где лестница',
+            _DrawTool.wall when wall => 'Стена выбрана',
+            _DrawTool.wall when _draft.isEmpty => 'Ведите пальцем — будет стена. Двигать схему — двумя',
+            _DrawTool.wall when _draft.length >= 3 => 'Коснитесь первой точки, и контур замкнётся',
+            _DrawTool.wall => 'Ведите дальше из последней точки',
+          };
+    final removed = _removed;
+    final actions = <Widget>[
+      if (_tool == _DrawTool.stairs && _fresh[HallFixtureKind.stairs]!.isPath)
+        _act('Ровно', Icons.straighten, () => setState(() => _straight = !_straight),
+            on: _straight, tip: 'Повороты под 45° и 90°; выключите — лестница ляжет плавно, как провели'),
+      if (_tool == _DrawTool.wall && !wall) ...[
+        _act('Ровно', Icons.straighten, () => setState(() => _straight = !_straight),
+            on: _straight, tip: 'Стены строго по горизонтали, вертикали или под 45°'),
+        _act('Отменить', Icons.undo, _draft.isNotEmpty || _drawnIds.isNotEmpty ? _undoWall : null),
+      ],
+      if (_draft.length >= 3) _act('Замкнуть', Icons.crop_square, () => _finishDraft(closed: true)),
+      if (wall) _act('Удалить стену', Icons.delete_outline, _deleteSelectedWall, danger: true),
+      if (!wall && picked == null && _draft.isEmpty && (_zoneWalls.isNotEmpty || _zoneLabels.isNotEmpty))
+        _act('Убрать всё', Icons.layers_clear_outlined, _clearZoneWalls),
+    ];
+    const gap = SizedBox(height: 10);
     return _bar(Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(hint, style: TextStyle(fontSize: 14, height: 1.3, color: AppColors.textMuted)),
-            const SizedBox(height: 12),
-            Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              SegmentedButton<_DrawTool>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: _DrawTool.wall, icon: Icon(Icons.architecture, size: 18), label: Text('Стена')),
-                  ButtonSegment(value: _DrawTool.label, icon: Icon(Icons.title, size: 18), label: Text('Надпись')),
-                ],
-                selected: {_tool},
-                onSelectionChanged: (v) {
-                  unawaited(_finishDraft());
-                  setState(() {
-                    _tool = v.first;
-                    _selectedWallId = null;
-                  });
-                },
-              ),
-              if (!labelTool)
-                FilterChip(
-                  avatar: Icon(Icons.straighten, size: 16, color: _onChip(_straight)),
-                  label: const Text('Ровные углы'),
-                  tooltip: 'Стены строго по горизонтали, вертикали или под 45°',
-                  selected: _straight,
-                  onSelected: (v) => setState(() => _straight = v),
+      Row(children: [
+        Expanded(
+          child: Text(removed?.text ?? hint,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 14, height: 1.25, color: removed == null ? AppColors.textMuted : AppColors.textPrimary)),
+        ),
+        const SizedBox(width: 8),
+        if (removed != null)
+          TextButton(onPressed: removed.back, child: const Text('Вернуть'))
+        else
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 46), padding: const EdgeInsets.symmetric(horizontal: 18)),
+            onPressed: picked != null ? () => setState(() => _selectedFixtureId = null) : _exitWallMode,
+            icon: const Icon(Icons.check, size: 18),
+            label: const Text('Готово'),
+          ),
+      ]),
+      gap,
+      if (picked == null)
+        _row([
+          for (final t in _DrawTool.values)
+            _choice(t.title, _tool == t, Icon(t.icon, size: 22), () {
+              unawaited(_finishDraft());
+              setState(() {
+                _tool = t;
+                _selectedWallId = null;
+              });
+            }),
+        ]),
+      if (picked != null || _tool.fixture != null) ...[
+        if (picked == null) gap,
+        _shapes(picked),
+      ],
+      if (picked != null) ...[
+        gap,
+        _row([
+          if (picked.fixture!.isPath)
+            _act('Ровно', Icons.straighten, () => setState(() => _straight = !_straight), on: _straight, tip: 'Точки встают по сетке'),
+          picked.fixture!.hasWidth ? _size(picked, 'Ширина', wide: true) : _size(picked, 'Размер', wide: false),
+        ]),
+        gap,
+        _row([
+          _act('Повернуть', Icons.rotate_90_degrees_cw_outlined, () => _changeFixture(picked, picked.fixture!.turned())),
+          _act('Подпись', Icons.title, () => _editLabel(existing: picked)),
+          _act('Удалить', Icons.delete_outline, () => _deleteFixture(picked), danger: true),
+        ]),
+      ] else if (actions.isNotEmpty) ...[
+        gap,
+        _row(actions),
+      ],
+    ]));
+  }
+
+  Widget _row(List<Widget> items) => IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (i, w) in items.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(child: w),
+          ],
+        ]),
+      );
+
+  /// Виды двери или лестницы картинками.
+  Widget _shapes(HallLabel? picked) {
+    final kind = picked?.fixture?.kind ?? _tool.fixture!;
+    final now = picked?.fixture ?? _fresh[kind]!;
+    return _row([
+      for (final (id, title) in kind.shapes)
+        _choice(
+          title,
+          now.shape == id,
+          SizedBox(
+            height: 34,
+            child: HallFixtureThumb(_sample(kind, id), floor: AppColors.surface, wall: AppColors.textMuted),
+          ),
+          () {
+            if (now.shape == id) return;
+            var next = HallFixture.fresh(kind, id);
+            if (kind == HallFixtureKind.door) next = next.copyWith(angle: now.angle, mirror: now.mirror);
+            if (picked != null) return _changeFixture(picked, next);
+            setState(() => _fresh[kind] = next);
+          },
+        ),
+    ]);
+  }
+
+  /// Образец на кнопке: у лестницы по линии — с поворотом.
+  static HallFixture _sample(HallFixtureKind kind, String shape) {
+    final f = HallFixture.fresh(kind, shape);
+    return f.isPath ? f.copyWith(w: 60, path: const [Offset(-90, 40), Offset(20, 40), Offset(20, -50)]) : f;
+  }
+
+  /// Плитка выбора: картинка и название под ней.
+  Widget _choice(String title, bool on, Widget picture, VoidCallback onTap) => Semantics(
+        button: true,
+        selected: on,
+        child: Material(
+          color: on ? AppColors.wash(AppColors.accent, 0.2) : AppColors.secondary,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: on ? BorderSide(color: AppColors.accent, width: 1.6) : BorderSide.none,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+              child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+                IconTheme.merge(data: IconThemeData(color: on ? AppColors.accent : AppColors.textPrimary), child: picture),
+                const SizedBox(height: 5),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(title,
+                      maxLines: 1,
+                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.15),
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                 ),
-              if (selected)
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger),
-                  onPressed: _deleteSelectedWall,
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  label: const Text('Удалить стену'),
-                ),
-              if (!selected && _draft.isEmpty && (_zoneWalls.isNotEmpty || _zoneLabels.isNotEmpty))
-                TextButton(onPressed: _clearZoneWalls, child: const Text('Убрать все')),
-              if (!labelTool)
-                OutlinedButton.icon(
-                  onPressed: _draft.isNotEmpty || _drawnIds.isNotEmpty ? _undoWall : null,
-                  icon: const Icon(Icons.undo, size: 18),
-                  label: const Text('Отменить'),
-                ),
-              if (_draft.length >= 3)
-                OutlinedButton.icon(
-                  onPressed: () => _finishDraft(closed: true),
-                  icon: const Icon(Icons.crop_square, size: 18),
-                  label: const Text('Замкнуть'),
-                ),
-              FilledButton.icon(
-                onPressed: _exitWallMode,
-                icon: const Icon(Icons.check, size: 18),
-                label: const Text('Готово'),
-              ),
+              ]),
+            ),
+          ),
+        ),
+      );
+
+  /// Кнопка действия: значок и слово в одну строку.
+  Widget _act(String title, IconData icon, VoidCallback? onTap, {bool on = false, bool danger = false, String? tip}) => Tooltip(
+        message: tip ?? title,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            foregroundColor: danger ? AppColors.danger : (on ? AppColors.accent : null),
+            side: on ? BorderSide(color: AppColors.accent, width: 1.6) : null,
+          ),
+          onPressed: onTap,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 18),
+              const SizedBox(width: 6),
+              Text(title),
             ]),
-          ]));
+          ),
+        ),
+      );
+
+  /// «− Длина +»: шаг — четверть плитки стола.
+  Widget _size(HallLabel l, String title, {required bool wide}) {
+    final f = l.fixture!;
+    final value = wide ? f.w : f.len;
+    final min = wide ? HallFixture.minW : f.minLen, max = wide ? HallFixture.maxW : f.maxLen;
+    Widget step(IconData icon, String tip, double by) {
+      final next = (value + by).clamp(min, max).toDouble();
+      return IconButton(
+        tooltip: tip,
+        icon: Icon(icon, size: 20),
+        onPressed: next == value ? null : () => _changeFixture(l, (wide ? f.copyWith(w: next) : f.copyWith(len: next)).fitted()),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(color: AppColors.secondary, borderRadius: BorderRadius.circular(24)),
+      child: Row(children: [
+        step(Icons.remove, '$title: меньше', -HallFixture.lenStep),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          ),
+        ),
+        step(Icons.add, '$title: больше', HallFixture.lenStep),
+      ]),
+    );
   }
 
   /// Нижняя панель редактора: инструменты, выбранный стол, рисование стен.
   Widget _bar(Widget child) => SafeArea(
+        key: _barKey,
         top: false,
         child: Center(
           heightFactor: 1,
@@ -1417,7 +1851,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         const SizedBox(width: 8),
         tool('Стены', Icons.architecture, 'Нарисовать стены помещения', _enterWallMode),
         const SizedBox(width: 8),
-        tool('Надпись', Icons.title, 'Подписать вход, кухню, заметку', () => _enterWallMode(_DrawTool.label)),
+        tool('Двери', Icons.door_front_door_outlined, 'Дверь, лестница, надпись', () => _enterWallMode(_DrawTool.door)),
       ]),
     ]));
   }
@@ -1516,7 +1950,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       canPop: !_wallMode && _selectedId == null,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_wallMode) {
+        if (_wallMode && _selectedFixtureId != null) {
+          setState(() => _selectedFixtureId = null);
+        } else if (_wallMode) {
           _exitWallMode();
         } else {
           setState(() => _selectedId = null);
@@ -1526,12 +1962,24 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     );
   }
 
+  void _measureBar() {
+    final box = _barKey.currentContext?.findRenderObject();
+    if (!mounted || box is! RenderBox || !box.hasSize) return;
+    if ((box.size.height - _barHeight).abs() > 0.5) setState(() => _barHeight = box.size.height);
+  }
+
   Widget _scaffold(BuildContext context) {
-    return AppBackdrop(
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureBar());
+    final theme = Theme.of(context);
+    // Сообщения — над панелью, а не поверх её кнопок.
+    return Theme(
+      data: theme.copyWith(
+          snackBarTheme: theme.snackBarTheme.copyWith(insetPadding: EdgeInsets.fromLTRB(15, 5, 15, 8 + _barHeight))),
+      child: AppBackdrop(
         child: Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-          backgroundColor: Colors.transparent, title: Text(_wallMode ? 'Стены и надписи' : 'Редактор зала')),
+          backgroundColor: Colors.transparent, title: Text(_wallMode ? 'Стены, двери, лестницы' : 'Редактор зала')),
       body: StreamBuilder<List<TableModel>>(
         stream: _stream,
         builder: (context, snap) {
@@ -1605,7 +2053,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                       tables: _inZone,
                       walls: _zoneWalls,
                       labels: _zoneLabels,
-                      highlightedWallId: _dragLabelId ?? _selectedWallId,
+                      highlightedWallId: _dragLabelId ?? _selectedFixtureId ?? _selectedWallId,
                       panEnabled: !_wallMode,
                       showHint: !_wallMode,
                       transformationController: _transform,
@@ -1663,7 +2111,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
           );
         },
       ),
-    ));
+    )));
   }
 }
 
@@ -1810,12 +2258,16 @@ class _WallDraftPainter extends CustomPainter {
   final Color color;
   final Color floor;
 
+  /// Точки выбранной лестницы — за них тянут.
+  final List<Offset> handles;
+
   _WallDraftPainter({
     required this.draft,
     required this.preview,
     required this.guides,
     required this.color,
     required this.floor,
+    this.handles = const [],
   });
 
   void _dashed(Canvas canvas, Offset a, Offset b, Paint paint) {
@@ -1830,6 +2282,11 @@ class _WallDraftPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    for (final c in handles) {
+      canvas.drawCircle(c + const Offset(0, 2), 10, Paint()..color = Colors.black.withValues(alpha: 0.35));
+      canvas.drawCircle(c, 9, Paint()..color = Colors.white);
+      canvas.drawCircle(c, 6, Paint()..color = color);
+    }
     final p = preview;
     if (p != null) {
       // Направляющие: угол вровень с другим углом по вертикали или
@@ -1897,8 +2354,18 @@ class _WallDraftPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WallDraftPainter old) =>
-      old.preview != preview || !listEquals(old.draft, draft) || old.color != color || old.guides.length != guides.length;
+      old.preview != preview || !listEquals(old.handles, handles) || !listEquals(old.draft, draft) || old.color != color || old.guides.length != guides.length;
 }
 
 /// Инструмент режима рисования.
-enum _DrawTool { wall, label }
+enum _DrawTool {
+  wall('Стена', Icons.architecture),
+  door('Дверь', Icons.door_front_door_outlined, HallFixtureKind.door),
+  stairs('Лестница', Icons.stairs_outlined, HallFixtureKind.stairs),
+  label('Надпись', Icons.title);
+
+  const _DrawTool(this.title, this.icon, [this.fixture]);
+  final String title;
+  final IconData icon;
+  final HallFixtureKind? fixture;
+}

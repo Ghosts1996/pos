@@ -409,3 +409,205 @@ export function hallShortName(name) {
   const m = /^\s*стол\s*№?\s*(\S{1,4})\s*$/i.exec(String(name || ''));
   return m ? m[1] : String(name || '').trim();
 }
+
+// ---- Двери и лестницы (lib/models/hall_fixture.dart) ----
+const FIX_SHAPES = { door: ['single', 'double', 'slide', 'arch'], stairs: ['path', 'spiral'] };
+export const FIX_TITLES = { door: 'Дверь', stairs: 'Лестница' };
+const FIX_PATH = [[0, 78], [0, -78]];
+const fin = (x) => typeof x === 'number' && Number.isFinite(x);
+
+/// Середина лестницы, нарисованной по линии: [x, y, x, y…] от её точки на схеме.
+function fixPath(raw) {
+  if (!Array.isArray(raw)) return FIX_PATH;
+  const out = [], lim = (v) => Math.min(2500, Math.max(-2500, v));
+  for (let i = 0; i + 1 < raw.length && out.length < 40; i += 2) {
+    if (!fin(raw[i]) || !fin(raw[i + 1])) return FIX_PATH;
+    const p = [lim(raw[i]), lim(raw[i + 1])], q = out[out.length - 1];
+    if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= 4) out.push(p);
+  }
+  return out.length < 2 ? FIX_PATH : out;
+}
+
+/// Поля подписи → рисунок; null — обычная надпись.
+export function hallFixtureOf(v) {
+  const kind = v && Object.hasOwn(FIX_SHAPES, String(v.kind)) ? v.kind : null;
+  if (!kind) return null;
+  const n = (x, min, max, or) => (fin(x) ? Math.min(max, Math.max(min, x)) : or);
+  const door = kind === 'door', shape = FIX_SHAPES[kind].includes(v.shape) ? v.shape : FIX_SHAPES[kind][0];
+  const max = door ? 312 : 624, min = door ? 52 : 78;
+  const len = n(v.len, 40, max, door ? (shape === 'double' || shape === 'slide' ? 104 : 78) : 156);
+  return { kind, shape, angle: ((n(v.angle, -360, 720, 0) % 360) + 360) % 360, mirror: v.mirror === true,
+    w: door ? 13 : n(v.w, 52, 208, 78), len: Math.min(max, Math.max(min, len)), ...(shape === 'path' ? { path: fixPath(v.points) } : {}) };
+}
+
+/// Рисунок по частям вокруг середины: [{ role, pts, t, from, to }] — как HallFixture.parts.
+export function hallFixtureParts(f) {
+  const out = [], a = f.angle * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), { len, w, shape } = f;
+  const put = ([px, y]) => { const x = f.mirror ? -px : px; return [x * cos - y * sin, x * sin + y * cos]; };
+  const add = (role, pts, { t = 0, from = [0, 0], to = [0, 0] } = {}) => out.push({ role, pts: pts.map(put), t, from: put(from), to: put(to) });
+  const on = (q, deg) => [q * Math.cos(deg * Math.PI / 180), q * Math.sin(deg * Math.PI / 180)];
+  const arc = (r, from, to, n) => Array.from({ length: n + 1 }, (_, i) => on(r, from + (to - from) * i / n));
+  if (f.kind === 'door') {
+    const h = len / 2;
+    add('glow', [[-h, -6], [h, -6], [h + len * 0.2, -len * 0.7], [-h - len * 0.2, -len * 0.7]], { from: [0, -6], to: [0, -len * 0.7] });
+    add('sill', [[-h, -8], [h, -8], [h, 8], [-h, 8]], { from: [0, -8], to: [0, 8] });
+    add('inlay', [[-h, -5], [h, -5]]);
+    add('inlay', [[-h, 5], [h, 5]]);
+    const leaf = (dir, r) => {
+      const hx = (2 - h) * dir, c = Math.cos(12 * Math.PI / 180), q = Math.sin(12 * Math.PI / 180);
+      const at = (along, across) => [hx + (c * along + q * across) * dir, across * c - along * q];
+      add('leaf', [at(0, -4), at(r, -4), at(r, 4), at(0, 4)], { from: at(0, -4), to: at(0, 4) });
+      add('panel', [at(r * 0.10, 0), at(r * 0.40, 0)]);
+      add('panel', [at(r * 0.48, 0), at(r * 0.76, 0)]);
+      add('handle', [at(r * 0.82, -5.4), at(r * 0.93, -5.4)]);
+      add('hinge', [at(1, 0)]);
+    };
+    if (shape === 'single') leaf(1, len - 4);
+    if (shape === 'double') { leaf(1, h - 3); leaf(-1, h - 3); }
+    if (shape === 'slide') {
+      add('glass', [[-h, -6], [6, -6], [6, -0.5], [-h, -0.5]], { from: [-h, -6], to: [6, -0.5] });
+      add('glass', [[-6, 0.5], [h, 0.5], [h, 6], [-6, 6]], { from: [-6, 0.5], to: [h, 6] });
+      add('handle', [[-12, -7], [0, -7]]);
+      add('handle', [[0, 7], [12, 7]]);
+    }
+    if (shape === 'arch') { add('column', [[-h - 4, 0]]); add('column', [[h + 4, 0]]); }
+    else for (const x of [-h - 2, h + 2]) add('jamb', [[x - 4, -10], [x + 4, -10], [x + 4, 10], [x - 4, 10]], { from: [x, -10], to: [x, 10] });
+    return out;
+  }
+  const rail = (raw, posts) => {
+    const line = [];
+    for (const p of raw) { const q = line[line.length - 1]; if (!q || Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 0.01) line.push(p); }
+    const dots = [];
+    let left = 26;
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [x0, y0] = line[i], [x1, y1] = line[i + 1], d = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+      let at = left;
+      for (; at < d; at += 26) dots.push([x0 + (x1 - x0) * at / d, y0 + (y1 - y0) * at / d]);
+      left = at - d;
+    }
+    add('rail', line); add('dots', dots); add('posts', posts);
+  };
+  const flight = (n, total, at, knots) => {
+    const mid = (a1, b1, k) => [a1[0] + (b1[0] - a1[0]) * k, a1[1] + (b1[1] - a1[1]) * k];
+    for (let i = 0; i < n; i++) {
+      const s0 = total * i / n, s1 = total * (i + 1) / n, t = n === 1 ? 1 : i / (n - 1), p = at(s0), q = at(s1);
+      const inner = knots.filter((k) => k > s0 + 0.01 && k < s1 - 0.01).map(at);
+      add('step', [p[0], p[2], ...inner.map((k) => k[2]), q[2], q[0], ...inner.map((k) => k[0]).reverse()], { t, from: p[1], to: q[1] });
+      [0.32, 0.52, 0.7].forEach((k, j) => {
+        const c = at(s0 + (s1 - s0) * k), g = (i * 5 + j * 13) % 7 / 40;
+        add('grain', [mid(c[0], c[2], 0.06 + g), mid(c[0], c[2], 0.94 - g / 2)]);
+      });
+      add('nose', [p[0], p[2]]);
+    }
+  };
+  if (shape === 'spiral') {
+    const r = len / 2, r0 = Math.max(7, r * 0.17), from = 105, sweep = 330, knots = [];
+    for (let g = 5.5; g < sweep; g += 5.5) knots.push(g);
+    add('base', [[0, 0], ...arc(r, from, from + sweep, 48)]);
+    flight(15, sweep, (s) => [on(r0 * 0.7, from + s), on(r * 0.6, from + s), on(r, from + s)], knots);
+    rail(arc(r, from, from + sweep, 48), arc(r, from, from + sweep, 6));
+    add('pole', arc(r0, 0, 360, 24));
+    return out;
+  }
+  const p = f.path, hw = w / 2, last = p.length - 1;
+  const dist = (x, y) => Math.sqrt((x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]));
+  const dir = (i) => { const d = Math.max(dist(p[i], p[i + 1]), 0.001); return [(p[i + 1][0] - p[i][0]) / d, (p[i + 1][1] - p[i][1]) / d]; };
+  const pieces = [], knots = [], corners = [];
+  let cur = p[0], total = 0;
+  for (let i = 0; i < last; i++) {
+    const u = dir(i);
+    let cut = 0, turn = 0;
+    if (i + 1 < last) {
+      const v = dir(i + 1);
+      turn = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
+      if (Math.abs(turn) > 3) turn = turn < 0 ? -3 : 3;
+      if (Math.abs(turn) > 0.03) {
+        const room = Math.min(dist(p[i], p[i + 1]) * (i === 0 ? 0.95 : 0.5), dist(p[i + 1], p[i + 2]) * (i + 2 === last ? 0.95 : 0.5));
+        cut = Math.min(hw * Math.tan(Math.abs(turn) / 2), room);
+      }
+    }
+    const end = [p[i + 1][0] - u[0] * cut, p[i + 1][1] - u[1] * cut], size = dist(cur, end);
+    pieces.push({ at: total, size, p: cur, u, r: 0, turn: 0 });
+    total += size;
+    cur = end;
+    if (cut > 0) {
+      const r = cut / Math.tan(Math.abs(turn) / 2), arcLen = r * Math.abs(turn), n = Math.max(1, Math.ceil(Math.abs(turn) / 0.2));
+      pieces.push({ at: total, size: arcLen, p: end, u, r, turn });
+      for (let k = 0; k <= n; k++) knots.push(total + arcLen * k / n);
+      if (Math.abs(turn) > 0.5) { const side = turn > 0 ? 1 : -1; corners.push([end[0] - u[1] * side * r, end[1] + u[0] * side * r]); }
+      total += arcLen;
+      const v = dir(i + 1);
+      cur = [p[i + 1][0] + v[0] * cut, p[i + 1][1] + v[1] * cut];
+    }
+  }
+  const at = (s) => {
+    let q = pieces[0];
+    for (const x of pieces) if (x.at <= s + 1e-9) q = x;
+    const along = Math.min(s - q.at, q.size);
+    let c = [q.p[0] + q.u[0] * along, q.p[1] + q.u[1] * along], u = q.u, left = hw, right = hw;
+    if (q.r > 0) {
+      const side = q.turn > 0 ? 1 : -1, g = along / q.r * side, o = [q.p[0] - q.u[1] * side * q.r, q.p[1] + q.u[0] * side * q.r];
+      u = [q.u[0] * Math.cos(g) - q.u[1] * Math.sin(g), q.u[0] * Math.sin(g) + q.u[1] * Math.cos(g)];
+      c = [o[0] + u[1] * side * q.r, o[1] - u[0] * side * q.r];
+      if (side > 0) right = Math.min(hw, q.r); else left = Math.min(hw, q.r);
+    }
+    return [[c[0] + u[1] * left, c[1] - u[0] * left], c, [c[0] - u[1] * right, c[1] + u[0] * right]];
+  };
+  const edge = [at(0), ...knots.map(at), at(total)], left = edge.map((e) => e[0]), right = edge.map((e) => e[2]);
+  add('base', [...left, ...[...right].reverse()]);
+  flight(Math.max(2, Math.round(total / 17)), total, at, knots);
+  rail(left, [left[0], left[left.length - 1]]);
+  rail(right, [right[0], right[right.length - 1], ...corners]);
+  return out;
+}
+
+/// Рамка рисунка вокруг середины.
+export function hallFixtureBox(f) {
+  const pts = [[0, 0], ...hallFixtureParts(f).filter((p) => p.role !== 'glow').flatMap((p) => p.pts)], xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return { l: Math.min(...xs), t: Math.min(...ys), r: Math.max(...xs), b: Math.max(...ys) };
+}
+
+/// Дверь или лестница картинкой, середина — в точке x, y (paintHallFixture).
+let fixSeq = 0;
+export function hallFixtureSvg(f, x, y) {
+  const r = (v) => Math.round(v * 10) / 10, id = `haFix${(fixSeq = (fixSeq + 1) % 1e6)}`, defs = [];
+  const d = (pts, close) => `M${pts.map(([a, b]) => `${r(a)} ${r(b)}`).join(' L')}${close ? 'Z' : ''}`;
+  // Старые телефоны color-mix не знают: рядом, атрибутом, — цвет без оттенка.
+  const plain = new Map(), base = (c) => plain.get(c) || c;
+  const mix = (a, b, t) => { const c = `color-mix(in srgb, ${b} ${Math.round(t * 1000) / 10}%, ${a})`; plain.set(c, base(a)); return c; };
+  const wood = 'var(--ha-wood)', low = 'var(--ha-woodlow)', brass = 'var(--ha-brass)', shine = mix(brass, '#fff', 0.55);
+  const grad = (p, stops) => {
+    const g = `${id}g${defs.length}`;
+    defs.push(`<linearGradient id="${g}" gradientUnits="userSpaceOnUse" x1="${r(p.from[0])}" y1="${r(p.from[1])}" x2="${r(p.to[0])}" y2="${r(p.to[1])}">${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${base(c)}" stop-opacity="${a}" style="stop-color:${c}"/>`).join('')}</linearGradient>`);
+    return `url(#${g})`;
+  };
+  const area = (p, fill, more = '') => `<path d="${d(p.pts, true)}" fill="${base(fill)}" style="fill:${fill}" ${more}/>`;
+  const line = (p, w, c, more = '') => `<path d="${d(p.pts)}" fill="none" stroke="${base(c)}" style="stroke:${c}" stroke-width="${w}" stroke-linejoin="round" ${more}/>`;
+  const dark = (p, w, alpha, dx, dy) => `<path d="${d(p.pts)}" fill="none" stroke="#000" stroke-opacity="${alpha}" stroke-width="${w}" stroke-linejoin="round" transform="translate(${dx} ${dy})"/>`;
+  const under = (p, alpha, dx, dy) => `<path d="${d(p.pts, true)}" fill="#000" fill-opacity="${alpha}" stroke="#000" stroke-opacity="${alpha / 2}" stroke-width="4" stroke-linejoin="round" transform="translate(${dx} ${dy})"/>`;
+  const knob = ([a, b], q) => `<circle cx="${r(a + 0.8)}" cy="${r(b + 1.6)}" r="${r(q)}" fill="#000" fill-opacity=".35"/><circle cx="${r(a)}" cy="${r(b)}" r="${r(q)}" fill="${base(mix(brass, '#000', 0.22))}" style="fill:${mix(brass, '#000', 0.22)}"/><circle cx="${r(a - q * 0.12)}" cy="${r(b - q * 0.14)}" r="${r(q * 0.76)}" fill="${base(brass)}" style="fill:${brass}"/><circle cx="${r(a - q * 0.3)}" cy="${r(b - q * 0.34)}" r="${r(q * 0.32)}" fill="${base(shine)}" style="fill:${shine}"/>`;
+  const body = hallFixtureParts(f).map((p) => {
+    switch (p.role) {
+      case 'base': return under(p, 0.2, 3, 7) + under(p, 0.18, 2, 4);
+      case 'step': { const c = mix(mix(low, wood, 0.3), mix(wood, '#fff', 0.05), p.t); return area(p, grad(p, [[0, mix(c, '#fff', 0.1)], [0.5, c], [1, mix(c, '#000', 0.5)]])); }
+      case 'grain': return line(p, 0.8, '#000', 'stroke-opacity=".1"');
+      case 'nose': return `<g style="opacity:var(--ha-glowon)">${line(p, 4, 'var(--ha-glow)', 'stroke-opacity=".5"')}</g>` + line(p, 1.4, brass);
+      case 'rail': return dark(p, 5, 0.22, 2, 3.5) + line(p, 7.5, '#fff', 'stroke-opacity=".18" stroke-linecap="round"') + line(p, 4, mix(brass, '#000', 0.28), 'stroke-linecap="round"') + line(p, 2.8, brass, 'stroke-linecap="round"') + line(p, 0.9, shine, 'stroke-linecap="round" transform="translate(-.5 -.6)"');
+      case 'dots': return p.pts.map(([a, b]) => `<circle cx="${r(a)}" cy="${r(b)}" r="2.5" fill="${base(mix(brass, '#000', 0.4))}" style="fill:${mix(brass, '#000', 0.4)}"/><circle cx="${r(a - 0.4)}" cy="${r(b - 0.5)}" r="1.6" fill="${base(shine)}" style="fill:${shine}"/>`).join('');
+      case 'posts': return p.pts.map((o) => knob(o, 4.8)).join('');
+      case 'pole': { const q = f.shape === 'spiral' ? Math.max(7, f.len / 2 * 0.17) : 7; return knob([0, 0], q) + `<circle r="${r(q * 0.62)}" fill="${base(mix(low, '#000', 0.2))}" style="fill:${mix(low, '#000', 0.2)}"/>` + knob([0, 0], q * 0.4); }
+      case 'glow': return area(p, grad(p, [[0, 'var(--ha-glow)', 0.24], [0.45, 'var(--ha-glow)', 0.09], [1, 'var(--ha-glow)', 0]]), 'filter="url(#haSoft)"');
+      case 'sill': { const c = mix('var(--ha-floor)', brass, 0.32); return area(p, 'var(--ha-floor)') + area(p, grad(p, [[0, mix(c, '#fff', 0.12)], [0.5, c], [1, mix(c, '#000', 0.22)]])); }
+      case 'inlay': return line(p, 1, brass, 'stroke-opacity=".75"');
+      case 'leaf': return under(p, 0.24, 3, 6) + area(p, grad(p, [[0, mix(wood, '#fff', 0.34)], [0.35, mix(wood, '#fff', 0.08)], [1, mix(low, '#000', 0.08)]])) + `<path d="${d(p.pts, true)}" fill="none" stroke="${base(mix(low, '#000', 0.35))}" style="stroke:${mix(low, '#000', 0.35)}" stroke-width=".9"/>`;
+      case 'panel': return line(p, 2.4, '#000', 'stroke-opacity=".28" stroke-linecap="round"');
+      case 'handle': return line(p, 3.6, mix(brass, '#000', 0.3), 'stroke-linecap="round"') + line(p, 2.4, brass, 'stroke-linecap="round"');
+      case 'hinge': return knob(p.pts[0], 2.2);
+      case 'glass': return under(p, 0.2, 2, 4) + area(p, grad(p, [[0, '#EAF4F6', 0.8], [0.5, '#BCD3D8', 0.4], [1, '#E4F0F2', 0.7]])) + `<path d="${d(p.pts, true)}" fill="none" stroke="${base(brass)}" style="stroke:${brass}" stroke-width="1.3"/>`;
+      case 'jamb': return under(p, 0.2, 2, 4) + area(p, grad(p, [[0, mix(wood, '#fff', 0.26)], [0.5, wood], [1, low]])) + `<path d="${d(p.pts, true)}" fill="none" stroke="${base(brass)}" style="stroke:${brass}" stroke-opacity=".85" stroke-width="1.1"/>`;
+      case 'column': { const [a, b] = p.pts[0].map(r); return `<circle cx="${a + 2}" cy="${b + 5}" r="12.5" fill="#000" fill-opacity=".28"/><circle cx="${a}" cy="${b}" r="12" fill="#BFAE95"/><circle cx="${r(a - 1.4)}" cy="${r(b - 1.8)}" r="9.6" fill="#DDD0BC"/><circle cx="${r(a - 2.6)}" cy="${r(b - 3.2)}" r="5.4" fill="#F4ECDF"/><circle cx="${a}" cy="${b}" r="11.2" fill="none" stroke="${base(brass)}" style="stroke:${brass}" stroke-width="1.6"/><circle cx="${a}" cy="${b}" r="8.6" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="2.2" stroke-dasharray=".9 3.6"/>`; }
+      default: return '';
+    }
+  }).join('');
+  return `<g class="hw-fix" transform="translate(${r(x)} ${r(y)})"><defs>${defs.join('')}</defs>${body}</g>`;
+}

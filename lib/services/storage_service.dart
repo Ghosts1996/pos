@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../build_info.dart';
 import 'app_lock.dart';
+import 'hookah/photo_prep.dart';
 import 'app_scope.dart';
 import 'app_auth.dart';
 
@@ -53,8 +54,12 @@ class StorageService {
     required String folder,
     required String entityId,
   }) async {
-    final bytes = await file.readAsBytes();
-    final ext = _extensionOf(file.name);
+    var bytes = await file.readAsBytes();
+    var ext = _extensionOf(file.name);
+    if (kSaasMode && bytes.length > 900 * 1024) {
+      final small = await fitMenuPhoto(bytes);
+      if (small != null) (bytes, ext) = (small, 'jpg');
+    }
     // SaaS: фото — в папку своего заведения на сервере платформы, а не в
     // общий бакет, где заведения видели и могли стереть файлы друг друга.
     if (AppScope.isSaasMode && kSaasGatewayUrl.isNotEmpty) {

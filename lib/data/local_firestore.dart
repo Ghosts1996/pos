@@ -1,6 +1,7 @@
 // ignore_for_file: subtype_of_sealed_class
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_firestore_platform_interface/cloud_firestore_platform_interface.dart'
@@ -177,7 +178,8 @@ class LocalFirestore implements FirebaseFirestore {
         }
         if (e.code != 'aborted') rethrow;
         last = e;
-        await Future<void>.delayed(Duration(milliseconds: 50 * (attempt + 1)));
+        // Вразнобой: иначе кассы, столкнувшиеся на одном счёте, столкнутся снова.
+        await Future<void>.delayed(Duration(milliseconds: 20 + Random().nextInt(60 * (attempt + 1))));
       }
     }
     throw last ?? dbError('aborted', 'Транзакция не удалась');
@@ -192,12 +194,17 @@ class LocalFirestore implements FirebaseFirestore {
     final tx = LocalTransaction(this, offline: true);
     final result = await handler(tx).timeout(timeout);
     final writes = tx.buildWrites();
-    if (writes.isNotEmpty) _queue(handler, writes, timeout, maxAttempts, guard: tx.guard);
+    if (writes.isNotEmpty) {
+      _queue(handler, writes, timeout, maxAttempts, guard: tx.guard, unverified: {
+        for (final e in tx._readVers.entries)
+          if (e.value == null) e.key
+      });
+    }
     return result;
   }
 
   void _queue<T>(TransactionHandler<T> handler, List<PendingWrite> writes, Duration timeout, int maxAttempts,
-      {String? key, WriteGuard? guard}) {
+      {String? key, WriteGuard? guard, Set<String> unverified = const {}}) {
     Future<void> retry() async {
       try {
         await _onlineAttempts(handler, timeout, maxAttempts, replay: true);
@@ -206,7 +213,7 @@ class LocalFirestore implements FirebaseFirestore {
       }
     }
 
-    unawaited(engine.enqueue(writes, retry: retry, key: key, guard: guard).catchError((Object e) {
+    unawaited(engine.enqueue(writes, retry: retry, key: key, guard: guard, unverified: unverified, shown: true).catchError((Object e) {
       debugPrint('local-db: отложенная транзакция не прошла: $e');
     }));
   }

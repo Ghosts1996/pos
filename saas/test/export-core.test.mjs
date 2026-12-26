@@ -54,7 +54,9 @@ const hallDocs = {
     { id: 'takeaway', name: 'С собой', x: 0, y: 0, zone: '' },
   ],
   walls: [{ id: 'w', zone: 'Зал', points: [0, 0, 500.5, 0, 500.5, 300], closed: true }, { id: 'w2', zone: 'Зал', points: [10, 10, 90, 10], closed: false }],
-  labels: [{ id: 'l', zone: 'Зал', text: 'Вход', x: 12.5, y: 700 }],
+  labels: [{ id: 'l', zone: 'Зал', text: 'Вход', x: 12.5, y: 700 },
+    { id: 'd', zone: 'Зал', text: 'Дверь', x: 300, y: 14, kind: 'door', shape: 'double', angle: 180, mirror: false, w: 13, len: 130 },
+    { id: 's', zone: 'Зал', text: '2 этаж', x: 500, y: 300, kind: 'stairs', shape: 'path', angle: 0, mirror: false, w: 104, len: 156, points: [0, 78, 0, -52, 91, -52.5] }],
 };
 data.hall = hallPlanOf(hallDocs);
 
@@ -162,7 +164,9 @@ test('схема зала: столы, стены и подписи — на т�
     { name: 'Стол 1', seats: 4, shape: 'circle', rotation: 0, x: 0.1235, y: 0.5, checks: 3, hourlyPrice: 0, deposit: 0 },
   ]);
   assert.deepEqual(hall.walls, [{ points: [0, 0, 500.5, 0, 500.5, 300], closed: true }, { points: [10, 10, 90, 10], closed: false }]);
-  assert.deepEqual(hall.labels, [{ text: 'Вход', x: 12.5, y: 700 }]);
+  assert.deepEqual(hall.labels, [{ text: 'Вход', x: 12.5, y: 700 },
+    { text: 'Дверь', x: 300, y: 14, kind: 'door', shape: 'double', angle: 180, mirror: false, w: 13, len: 130 },
+    { text: '2 этаж', x: 500, y: 300, kind: 'stairs', shape: 'path', angle: 0, mirror: false, w: 104, len: 156, points: [0, 78, 0, -52, 91, -52.5] }]);
   assert.deepEqual(plan.zones.find((z) => z.name === '').tables.map((t) => t.name), ['7'], 'стол без зоны');
   assert.equal(hallPlanFromSheet({ rows: [['Зона', 'Что', 'Форма', 'X', 'Y']] }), null, 'пустой лист — не схема');
 });

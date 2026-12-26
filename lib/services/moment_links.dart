@@ -8,6 +8,7 @@ import '../utils/camera_links.dart';
 import '../widgets/camera_record_button.dart';
 import 'app_lock.dart';
 import 'app_scope.dart';
+import 'camera_app_launcher.dart';
 import 'demo_gate.dart';
 
 /// Ссылка «🎥 Момент» из бота заведения (только SaaS-касса).
@@ -39,6 +40,12 @@ class MomentLinks {
     return (tenantId: t, auditId: a);
   }
 
+  /// «Открыть в приложении камеры» (`&v=<марка>`): страница в браузере чужое
+  /// приложение запустить не может, а касса может. Только приложения из
+  /// нашего списка марок.
+  static CameraOfficialApp? appOf(Uri? uri) =>
+      uri == null || uri.scheme != 'zalpos' || uri.host != 'moment' ? null : cameraOfficialApp(uri.queryParameters['v'] ?? '');
+
   /// Время события: касса пишет `occurredAt` числом (мс), `createdAt` —
   /// отметкой базы; бывает и строкой ISO или картой {seconds}.
   static DateTime? timeOf(Object? v) {
@@ -64,10 +71,20 @@ class MomentLinks {
     if (_sub != null) return;
     AppLock.instance.locked.addListener(_retry);
     try {
-      final first = parse(await _links.getInitialLink());
-      if (first != null) _pending = first;
+      final uri = await _links.getInitialLink();
+      final app = appOf(uri), first = parse(uri);
+      if (app != null) {
+        unawaited(Future<void>.delayed(const Duration(milliseconds: 600), () => openCameraApp(app)));
+      } else if (first != null) {
+        _pending = first;
+      }
     } catch (_) {}
     _sub = _links.uriLinkStream.listen((uri) {
+      final app = appOf(uri);
+      if (app != null) {
+        unawaited(openCameraApp(app));
+        return;
+      }
       final m = parse(uri);
       if (m == null) return;
       _pending = m;

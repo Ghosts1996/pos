@@ -78,7 +78,7 @@ test("ответ ИИ → схема кассы: зоны, имена, форм�
 test("план от кабинета — снова в рамки (лишние поля, мусор, границы)", () => {
   const p = sanitizePlan({ zones: [
     { name: "Зал", tables: [{ name: "Стол 1", shape: "hexagon", x: 99, y: -5, seats: 900, rotation: 7, evil: 1 }, { name: "Стол 1", x: 0.2, y: 0.2 }],
-      walls: [{ points: [0, 0, 99999, 10, "x", 5] }, { points: [0, 0, 100, 0, 100, 100], closed: true }], labels: [{ text: "", x: 1, y: 1 }] },
+      walls: [{ points: [0, 0, 99999, 10, "x", 5] }, { points: [0, 0, 100, 0, 100, 100], closed: true }], labels: [{ text: "", x: 1, y: 1 }, { text: "Дверь", x: 5, y: 5, kind: "door", shape: "?", angle: -90, len: 9e9, w: "a", mirror: 1, evil: 1 }, { text: "x", x: 5, y: 5, kind: "constructor" }] },
     { name: "Зал", tables: [{ name: "дубль", x: 0, y: 0 }] },
   ] });
   assert.equal(p.zones.length, 1, "зона с тем же названием не дублируется");
@@ -90,7 +90,7 @@ test("план от кабинета — снова в рамки (лишние 
   assert.equal(a.evil, undefined);
   assert.equal(b.name, "Стол 1 (2)");
   assert.equal(p.zones[0].walls.length, 1, "стена с мусором отброшена");
-  assert.equal(p.zones[0].labels.length, 0);
+  assert.deepEqual(p.zones[0].labels, [{ text: "Дверь", x: 5, y: 5, kind: "door", shape: "single", angle: 270, mirror: false, w: 78, len: 624 }, { text: "x", x: 5, y: 5 }], "дверь — только известные поля и размеры");
 });
 
 test("распознать → добавить → заменить (стол с открытым чеком остаётся) → отменить", async () => {

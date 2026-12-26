@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show Rect, Size;
+import 'dart:ui' show Offset, Rect, Size;
 
 import '../build_info.dart';
 import '../models/reservation_model.dart';
@@ -324,3 +324,21 @@ Map<String, ReservationModel> nextReservationsByTable(
 
 /// «19:30» — время брони для плитки.
 String hhmm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+/// След пальца без лишних точек: остаются концы и повороты — всё, что ушло
+/// от прямой дальше [eps] (Рамер — Дуглас — Пекер).
+List<Offset> simplifyTrace(List<Offset> pts, double eps) {
+  if (pts.length < 3) return pts;
+  final a = pts.first, v = pts.last - a, len = v.distance;
+  var far = 0, best = 0.0;
+  for (var i = 1; i < pts.length - 1; i++) {
+    final d = pts[i] - a;
+    final off = len < 0.001 ? d.distance : (d.dx * v.dy - d.dy * v.dx).abs() / len;
+    if (off > best) {
+      best = off;
+      far = i;
+    }
+  }
+  if (best <= eps) return [a, pts.last];
+  return [...simplifyTrace(pts.sublist(0, far + 1), eps), ...simplifyTrace(pts.sublist(far), eps).skip(1)];
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../utils/adaptive.dart';
 import '../../models/session_model.dart';
 import '../../services/app_lock.dart';
 import '../../services/bar/bar_ingredients.dart';
@@ -189,7 +190,7 @@ class _ShelfTab extends StatelessWidget {
               ])
             else
               Wrap(spacing: 8, runSpacing: 8, children: [
-                FilledButton.icon(
+                if (!isWindowsApp) FilledButton.icon(
                   key: const Key('bar-scan-camera'),
                   onPressed: () => onScan(ImageSource.camera),
                   icon: const Icon(Icons.photo_camera_outlined),
@@ -198,7 +199,7 @@ class _ShelfTab extends StatelessWidget {
                 OutlinedButton.icon(
                   onPressed: () => onScan(ImageSource.gallery),
                   icon: const Icon(Icons.photo_library_outlined),
-                  label: const Text('Из галереи'),
+                  label: Text(isWindowsApp ? 'Фото полки' : 'Из галереи'),
                 ),
                 OutlinedButton.icon(
                   key: const Key('bar-add-manual'),

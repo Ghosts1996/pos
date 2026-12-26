@@ -376,18 +376,20 @@ class _TobaccoShelfScreenState extends State<TobaccoShelfScreen> {
               Row(children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: _scanning ? null : () => _scan(ImageSource.camera),
+                    onPressed: _scanning ? null : () => _scan(isWindowsApp ? ImageSource.gallery : ImageSource.camera),
                     icon: _scanning
                         ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.photo_camera_outlined),
-                    label: Text(_scanning ? 'Читаю банки… до минуты' : 'Сфотографировать полку'),
+                    label: Text(_scanning ? 'Читаю банки… до минуты' : isWindowsApp ? 'Выбрать фото полки' : 'Сфотографировать полку'),
                   ),
                 ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: _scanning ? null : () => _scan(ImageSource.gallery),
-                  child: const Icon(Icons.photo_library_outlined),
-                ),
+                if (!isWindowsApp) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _scanning ? null : () => _scan(ImageSource.gallery),
+                    child: const Icon(Icons.photo_library_outlined),
+                  ),
+                ],
               ]),
               const SizedBox(height: 6),
               Text(

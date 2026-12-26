@@ -10,6 +10,7 @@ import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import '../utils/adaptive.dart';
 import '../utils/kitchen_slips.dart';
+import 'printers/lan_scan.dart' show isPrivateLan;
 import 'printers/raster_text.dart';
 import 'signals/signal_settings.dart';
 import '../models/aggregator.dart';
@@ -994,7 +995,16 @@ class NetworkReceiptPrinter extends ReceiptPrinter {
   final int port;
   Socket? _socket;
 
-  NetworkReceiptPrinter({required this.ip, this.port = 9100});
+  /// Принтер не виден с этого устройства (телефон на мобильной связи, другая
+  /// сеть) — печатать через кассу, которая раздаёт печать.
+  final bool viaHub;
+
+  NetworkReceiptPrinter({required this.ip, this.port = 9100, this.viaHub = true});
+
+  /// Адреса, до которых это устройство не достучалось: две минуты не ждём
+  /// каждый раз по пять секунд, а сразу печатаем через раздающую кассу.
+  static final _far = <String, DateTime>{};
+  bool get _hub => kSaasMode && viaHub && printHubOn && !DevicePrinterPrefs.hub && port == 9100 && isPrivateLan(ip);
 
   @override
   bool get isConnected => _socket != null;
@@ -1021,6 +1031,10 @@ class NetworkReceiptPrinter extends ReceiptPrinter {
 
   @override
   Future<void> printBytes(List<int> bytes) async {
+    final far = _far[ip];
+    if (_hub && far != null && DateTime.now().difference(far) < const Duration(minutes: 2)) {
+      return HubReceiptPrinter(ip: ip).printBytes(bytes);
+    }
     try {
       await _send(bytes);
     } catch (_) {
@@ -1035,10 +1049,21 @@ class NetworkReceiptPrinter extends ReceiptPrinter {
 
   Future<void> _send(List<int> bytes) async {
     try {
-      final socket = _socket ?? await Socket.connect(ip, port, timeout: const Duration(seconds: 5));
+      final Socket socket;
+      try {
+        socket = _socket ?? await Socket.connect(ip, port, timeout: const Duration(seconds: 5));
+      } catch (_) {
+        if (!_hub) rethrow;
+        // Ничего ещё не отправлено — второй раз не напечатается.
+        _far[ip] = DateTime.now();
+        return await HubReceiptPrinter(ip: ip).printBytes(bytes);
+      }
+      _far.remove(ip);
       socket.add(bytes);
       await socket.flush();
       if (_socket == null) await socket.close();
+    } on PrinterException {
+      rethrow;
     } catch (e) {
       if (kSaasMode) throw PrinterException(networkPrinterError(ip, port, e));
       throw PrinterException('Не удалось напечатать на сетевом принтере $ip:$port — $e');
@@ -1241,9 +1266,9 @@ Future<void> applyDevicePrinter() async {
 /// То же без чтения памяти устройства — после правки настроек на экране.
 void pickDevicePrinter() {
   final own = DevicePrinterPrefs.printer() ?? sharedReceiptPrinter;
-  if (DevicePrinterPrefs.hub && own != null) {
+  if (DevicePrinterPrefs.hub) {
     activeReceiptPrinter = own;
-    unawaited(PrintHub.start(own).catchError((Object _) {}));
+    unawaited(PrintHub.start(own, label: isWindowsApp ? 'Компьютер Windows' : 'Планшет Android').catchError((Object _) {}));
     return;
   }
   PrintHub.stop();

@@ -132,6 +132,17 @@ function cardsSheet({ cards }) {
 
 // ---------------------------------------------------------------- схема зала
 
+/** Двери и лестницы лежат вместе с подписями: поле kind и свои размеры. */
+const FIXTURE = {
+  door: { name: 'дверь', shapes: { single: 'Обычная', double: 'Двойная', slide: 'Раздвижная', arch: 'Проём' } },
+  stairs: { name: 'лестница', shapes: { path: 'По линии', spiral: 'Винтовая' } },
+};
+function fixtureOf(l) {
+  if (!FIXTURE[l.kind]) return {};
+  return { kind: l.kind, shape: FIXTURE[l.kind].shapes[l.shape] ? l.shape : Object.keys(FIXTURE[l.kind].shapes)[0], angle: round(l.angle, 10), mirror: l.mirror === true, w: round(l.w, 10) || 78, len: round(l.len, 10) || 104,
+    ...(Array.isArray(l.points) && l.points.length >= 4 ? { points: l.points.map((v) => round(v, 10)) } : {}) };
+}
+
 /** Столы, стены и подписи из базы → план по зонам (как у «Схемы зала по фото»). */
 export function hallPlanOf({ tables = [], walls = [], labels = [] }) {
   const zones = new Map();
@@ -150,7 +161,7 @@ export function hallPlanOf({ tables = [], walls = [], labels = [] }) {
     });
   }
   for (const w of walls) if ((w.points || []).length >= 4) zone(w.zone).walls.push({ points: w.points.map((v) => round(v, 10)), closed: w.closed === true });
-  for (const l of labels) if (text(l.text)) zone(l.zone).labels.push({ text: text(l.text), x: round(l.x, 10), y: round(l.y, 10) });
+  for (const l of labels) if (text(l.text)) zone(l.zone).labels.push({ text: text(l.text), x: round(l.x, 10), y: round(l.y, 10), ...fixtureOf(l) });
   return { zones: [...zones.values()].sort((a, b) => b.tables.length - a.tables.length) };
 }
 
@@ -159,7 +170,10 @@ function hallSheet(plan) {
   for (const z of plan.zones) {
     for (const t of z.tables) rows.push([z.name, 'стол', t.name, t.seats, SHAPE[t.shape], t.rotation || '', t.x, t.y, '', t.checks || '', t.hourlyPrice || '', t.deposit || '']);
     for (const w of z.walls) rows.push([z.name, w.closed ? 'комната' : 'стена', '', '', '', '', '', '', w.points.join(' ')]);
-    for (const l of z.labels) rows.push([z.name, 'подпись', l.text, '', '', '', l.x, l.y]);
+    for (const l of z.labels) {
+      if (l.kind) rows.push([z.name, FIXTURE[l.kind].name, l.text, '', FIXTURE[l.kind].shapes[l.shape], l.angle || '', l.x, l.y, `${l.len} ${l.w}${(l.points || []).map((v) => ` ${v}`).join('')}${l.mirror ? ' зеркально' : ''}`]);
+      else rows.push([z.name, 'подпись', l.text, '', '', '', l.x, l.y]);
+    }
   }
   return { name: 'Схема зала', rows };
 }
@@ -190,6 +204,11 @@ export function hallPlanFromSheet(sheet) {
     } else if (what === 'стена' || what === 'комната') {
       const points = get(r, 'Точки').split(/[\s;]+/).map(parseNumber).filter((v) => v != null);
       if (points.length >= 4) z.walls.push({ points: points.slice(0, points.length - (points.length % 2)), closed: what === 'комната' });
+    } else if (Object.values(FIXTURE).some((f) => f.name === what)) {
+      const kind = Object.keys(FIXTURE).find((k) => FIXTURE[k].name === what), shapes = FIXTURE[kind].shapes;
+      const [len, w, ...points] = get(r, 'Точки').split(/\s+/).map(parseNumber).filter((v) => v != null);
+      z.labels.push({ text: get(r, 'Название') || what[0].toUpperCase() + what.slice(1), x: n(r, 'X') || 0, y: n(r, 'Y') || 0,
+        ...fixtureOf({ kind, shape: Object.keys(shapes).find((k) => shapes[k].toLowerCase() === get(r, 'Форма').toLowerCase()), angle: n(r, 'Поворот') || 0, len, w, points, mirror: /зеркально/i.test(get(r, 'Точки')) }) });
     } else if (what === 'подпись') z.labels.push({ text: get(r, 'Название'), x: n(r, 'X') || 0, y: n(r, 'Y') || 0 });
   }
   const plan = { zones: [...zones.values()].filter((z) => z.tables.length || z.walls.length || z.labels.length) };

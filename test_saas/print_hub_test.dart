@@ -128,4 +128,49 @@ void main() {
     }
     expect(await jobsLeft(), isFalse);
   });
+
+  test('бегунок с телефона вне сети — на принтер кухни через раздающую кассу', () async {
+    final kitchen = _Printer();
+    final asked = <String>[];
+    PrintHub.lanPrinter = (ip) {
+      asked.add(ip);
+      return kitchen;
+    };
+    addTearDown(() => PrintHub.lanPrinter = (ip) => NetworkReceiptPrinter(ip: ip, viaHub: false));
+    // Чекового принтера у раздающей кассы нет — бегункам это не мешает.
+    await PrintHub.start(null, label: 'Компьютер Windows');
+    addTearDown(PrintHub.stop);
+    await HubReceiptPrinter(ip: '192.168.1.60').printBytes([1, 2, 3]);
+    expect(asked, ['192.168.1.60']);
+    expect(kitchen.sent.single, [1, 2, 3]);
+    final h = await PrintHub.hub();
+    expect(h!.live, isTrue);
+    expect(h.label, 'Компьютер Windows');
+    // Чек — а принтера нет: понятная причина.
+    await expectLater(HubReceiptPrinter().printBytes([1]),
+        throwsA(isA<PrinterException>().having((e) => e.message, 'текст', contains('не подключён чековый принтер'))));
+    // Адрес не из сети заведения раздающая касса не открывает.
+    await expectLater(HubReceiptPrinter(ip: '8.8.8.8').printBytes([1]), throwsA(isA<PrinterException>()));
+    expect(asked, ['192.168.1.60']);
+    expect(await jobsLeft(), isFalse);
+  });
+
+  test('принтер цеха не виден с телефона — сам идёт через раздачу, второй раз не ждёт', () async {
+    final kitchen = _Printer();
+    PrintHub.lanPrinter = (_) => kitchen;
+    addTearDown(() => PrintHub.lanPrinter = (ip) => NetworkReceiptPrinter(ip: ip, viaHub: false));
+    await PrintHub.start(null);
+    addTearDown(PrintHub.stop);
+    printHubOn = true;
+    addTearDown(() => printHubOn = false);
+    // Адреса нет в этой сети: соединение не установится.
+    final far = NetworkReceiptPrinter(ip: '10.255.255.1');
+    await far.printBytes([5]);
+    final sw = Stopwatch()..start();
+    await far.printBytes([6]);
+    expect(sw.elapsedMilliseconds, lessThan(3000), reason: 'помнит, что адрес недоступен');
+    expect(kitchen.sent, [[5], [6]]);
+    printHubOn = false;
+    await expectLater(far.printBytes([7]), throwsA(isA<PrinterException>()));
+  });
 }

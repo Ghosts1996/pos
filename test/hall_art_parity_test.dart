@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/client/theme/kolibri_theme.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/models/tenant_models.dart';
+import 'package:hookah_pos/models/hall_fixture.dart';
 import 'package:hookah_pos/models/hall_wall.dart';
 import 'package:hookah_pos/utils/hall_layout.dart';
 import 'package:hookah_pos/utils/hall_room.dart';
@@ -37,6 +38,55 @@ console.log(JSON.stringify(out));''') as List;
       final r = hallTopRect(t, hallTileSize(t));
       expect([r.left, r.top, r.width, r.height], [for (final v in g.skip(2)) (v as num).toDouble()], reason: '${g[0]} ${g[1]}');
     }
+  });
+
+  test('двери и лестницы — тот же рисунок', () {
+    final rnd = math.Random(26);
+    final mine = <HallFixture>[
+      for (final k in HallFixtureKind.values)
+        for (final (shape, _) in k.shapes)
+          for (var i = 0; i < 12; i++)
+            HallFixture.fromMap(HallFixture.fromMap({
+              'kind': k.id,
+              'shape': shape,
+              'angle': rnd.nextInt(8) * 45 + (i > 8 ? 13.5 : 0),
+              'mirror': rnd.nextBool(),
+              // Мусор из базы оба читают одинаково.
+              'w': i == 10 ? 'x' : 26.0 * rnd.nextInt(12),
+              'len': i == 11 ? null : 26.0 * rnd.nextInt(30),
+              // Лестница по линии: прямая, с поворотами, петлёй, почти на месте.
+              if (i > 0) 'points': [for (var k = 0; k < 2 + rnd.nextInt(12); k++) (rnd.nextDouble() - 0.5) * (i == 9 ? 30 : 600)],
+              if (i == 8) 'points': [0, 100, 0, 0, 0, 100, 40, 100],
+            })!.toMap())!,
+    ];
+    final got = node('''
+import { hallFixtureOf, hallFixtureParts } from './saas/guest-web/app/hall-art.js';
+console.log(JSON.stringify(${jsonEncode([for (final f in mine) f.toMap()])}.map((m) => hallFixtureParts(hallFixtureOf(m)).map((p) => [p.role, p.t, p.pts, p.from, p.to]))));''') as List;
+    expect(got.length, mine.length);
+    for (final (i, f) in mine.indexed) {
+      final parts = f.parts, web = got[i] as List;
+      expect([for (final p in web) (p as List)[0]], [for (final p in parts) p.role], reason: '${f.toMap()}');
+      for (final (j, p) in parts.indexed) {
+        expect((web[j] as List)[1], closeTo(p.t, 1e-9));
+        final pts = (web[j] as List)[2] as List;
+        expect(pts.length, p.points.length);
+        for (final (k, o) in [(3, p.from), (4, p.to)]) {
+          expect(((web[j] as List)[k] as List)[0], closeTo(o.dx, 1e-6));
+          expect(((web[j] as List)[k] as List)[1], closeTo(o.dy, 1e-6));
+        }
+        for (final o in p.points) {
+          expect(o.dx.isFinite && o.dy.isFinite, isTrue, reason: '${f.toMap()} ${p.role}');
+        }
+        for (final (n, o) in p.points.indexed) {
+          expect((pts[n] as List)[0], closeTo(o.dx, 1e-6), reason: '${f.toMap()} ${p.role}');
+          expect((pts[n] as List)[1], closeTo(o.dy, 1e-6), reason: '${f.toMap()} ${p.role}');
+        }
+      }
+    }
+    expect(node('''
+import { hallFixtureOf } from './saas/guest-web/app/hall-art.js';
+console.log(JSON.stringify([{}, { kind: 'constructor' }, { kind: 'door', len: 1e9, angle: NaN }].map(hallFixtureOf)));'''),
+        [null, null, {'kind': 'door', 'shape': 'single', 'angle': 0, 'mirror': false, 'w': 13, 'len': 312}]);
   });
 
   test('пол — внутри стен: отдельные куски, проём двери, перегородки', () {

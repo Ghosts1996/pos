@@ -8,6 +8,7 @@ import '../data/app_db.dart';
 import '../data/server_clock.dart';
 import 'app_scope.dart';
 import 'printer_service.dart';
+import 'printers/lan_scan.dart' show isPrivateLan;
 
 /// Облачная печать (только SaaS): у официанта на телефоне принтера нет —
 /// чек уходит через сервер на кассу с принтером («Печатать за всех» в
@@ -37,6 +38,25 @@ class PrintHub {
   static StreamSubscription? _sub;
   static Timer? _beat;
   static ReceiptPrinter? _printer;
+
+  /// Принтеры цехов по адресу в сети заведения (тесты подменяют).
+  static ReceiptPrinter Function(String ip) lanPrinter = (ip) => NetworkReceiptPrinter(ip: ip, viaHub: false);
+
+  /// Кто раздаёт печать: имя устройства и когда отмечалось (null — никто).
+  static Future<({String label, DateTime at, bool live})?> hub() async {
+    try {
+      final d = (await AppScope.col(collection).doc(beatDoc).get()).data();
+      final seen = (d?['seenAt'] as num?)?.toInt();
+      if (seen == null) return null;
+      return (
+        label: '${d?['label'] ?? 'Касса'}',
+        at: DateTime.fromMillisecondsSinceEpoch(seen),
+        live: nowMs() - seen <= staleAfter.inMilliseconds
+      );
+    } catch (_) {
+      return null;
+    }
+  }
   static final _busy = <String>{};
   static Future<void> _chain = Future.value();
   static String _hubId = '';
@@ -44,8 +64,9 @@ class PrintHub {
 
   static bool get running => _sub != null;
 
-  /// Запустить приём заданий: печатать их принтером [printer].
-  static Future<void> start(ReceiptPrinter printer, {String label = 'Касса'}) async {
+  /// Запустить приём заданий: чеки — принтером [printer] (null — своего нет),
+  /// бегунки — на принтеры цехов в сети заведения.
+  static Future<void> start(ReceiptPrinter? printer, {String label = 'Касса'}) async {
     stop();
     _printer = printer;
     _label = label;
@@ -95,10 +116,10 @@ class PrintHub {
   }
 
   static Future<void> _handle(String id) async {
-    final printer = _printer;
-    if (printer == null) return;
+    if (!running) return;
     final ref = AppScope.col(collection).doc(id);
     String? data;
+    var ip = '';
     try {
       data = await AppDb.instance.runTransaction<String?>((tx) async {
         final s = await tx.get(ref);
@@ -111,6 +132,7 @@ class PrintHub {
           tx.delete(ref);
           return null;
         }
+        ip = '${d['ip'] ?? ''}'.trim();
         tx.update(ref, {'status': 'printing', 'hubId': _hubId});
         return d['data'] as String? ?? '';
       });
@@ -119,11 +141,16 @@ class PrintHub {
     }
     if (data == null) return;
     try {
+      // Чужой адрес раздающее устройство по заданию не открывает.
+      if (ip.isNotEmpty && !isPrivateLan(ip)) throw PrinterException('Адрес принтера $ip — не из сети заведения');
+      final printer = ip.isEmpty ? _printer : lanPrinter(ip);
+      if (printer == null) throw PrinterException('К раздающему устройству не подключён чековый принтер');
       await printer.printBytes(base64Decode(data));
       await ref.delete();
     } catch (e) {
       try {
-        await ref.update({'status': 'error', 'error': '$e'});
+        final why = e is PrinterException ? e.message : '$e';
+        await ref.update({'status': 'error', 'error': why});
       } catch (_) {}
     }
   }
@@ -132,8 +159,11 @@ class PrintHub {
 /// «Принтер» телефона без своего принтера: отправляет печать на кассу —
 /// принт-сервер (см. [PrintHub]).
 class HubReceiptPrinter extends ReceiptPrinter {
-  HubReceiptPrinter({this.from = ''});
+  HubReceiptPrinter({this.from = '', this.ip = ''});
   final String from;
+
+  /// Принтер цеха в сети заведения; пусто — чековый принтер раздающей кассы.
+  final String ip;
 
   @override
   bool get isConnected => true;
@@ -153,8 +183,8 @@ class HubReceiptPrinter extends ReceiptPrinter {
     } catch (_) {}
     final seen = (beat?['seenAt'] as num?)?.toInt();
     if (seen == null || PrintHub.nowMs() - seen > PrintHub.staleAfter.inMilliseconds) {
-      throw PrinterException('Касса с принтером не на связи. Откройте ZalPOS на кассе, где подключён принтер '
-          '(там в «Интеграциях» включено «Печатать за всех»).');
+      throw PrinterException('Касса, которая раздаёт печать, не на связи. Откройте на ней ZalPOS '
+          '(там включено: Админ → «Раздача с этого устройства»).');
     }
     final ref = col.doc();
     await ref.set({
@@ -162,6 +192,7 @@ class HubReceiptPrinter extends ReceiptPrinter {
       'data': base64Encode(bytes),
       'createdAt': PrintHub.nowMs(),
       if (from.isNotEmpty) 'from': from,
+      if (ip.isNotEmpty) 'ip': ip,
     });
     Map<String, dynamic>? last;
     try {

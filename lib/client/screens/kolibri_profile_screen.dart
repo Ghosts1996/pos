@@ -850,15 +850,14 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
                       Icon(Icons.badge_outlined, size: 16, color: KolibriColors.textMuted),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          'ID устройства: $_shortDeviceId',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: KolibriColors.textMuted,
-                            letterSpacing: 2,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('ID устройства:', style: TextStyle(fontSize: 13, color: KolibriColors.textMuted)),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(_shortDeviceId,
+                                style: TextStyle(fontSize: 23, height: 1.25, fontWeight: FontWeight.w700, color: KolibriColors.textPrimary, letterSpacing: 3)),
                           ),
-                        ),
+                        ]),
                       ),
                       Icon(Icons.copy, size: 14, color: KolibriColors.textMuted),
                     ],

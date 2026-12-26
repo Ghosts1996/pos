@@ -29,6 +29,15 @@ const GRID = TILE / 4;
 const SHAPES = ["rect", "circle", "long", "oval", "corner", "bar"];
 // Своя схема из файла (кабинет → «Скачать») бывает больше распознанной с фото.
 const LIMITS = { zones: 20, tables: 400, walls: 200, wallPoints: 400, labels: 100 };
+// Двери и лестницы на схеме (lib/models/hall_fixture.dart) — только в файле, скачанном в ZalPOS.
+const FIXTURES = { door: ["single", "double", "slide", "arch"], stairs: ["path", "spiral"] };
+function fixtureOf(l) {
+  const shapes = Object.hasOwn(FIXTURES, String(l.kind)) ? FIXTURES[l.kind] : null;
+  if (!shapes) return {};
+  const n = (v, min, max, or) => { const x = num(v); return x === null ? or : round1(clamp(x, min, max)); };
+  return { kind: l.kind, shape: shapes.includes(l.shape) ? l.shape : shapes[0], angle: ((n(l.angle, -360, 720, 0) % 360) + 360) % 360, mirror: l.mirror === true, w: n(l.w, 13, 208, 78), len: n(l.len, 40, 624, 104),
+    ...(l.kind === "stairs" && Array.isArray(l.points) ? { points: l.points.slice(0, 80 - (l.points.length % 2)).map((v) => n(v, -2500, 2500, 0)) } : {}) };
+}
 const LABEL_MAX = 40;
 const NAME_MAX = 24;
 const ZONE_MAX = 30;
@@ -256,7 +265,7 @@ function sanitizePlan(plan) {
     }).filter(Boolean);
     const labels = (Array.isArray(z.labels) ? z.labels : []).slice(0, LIMITS.labels).map((l) => {
       const text = clean(l && l.text, LABEL_MAX), x = num(l && l.x), y = num(l && l.y);
-      return text && x !== null && y !== null ? { text, x: round1(clamp(x, 0, CANVAS.w)), y: round1(clamp(y, 0, CANVAS.h)) } : null;
+      return text && x !== null && y !== null ? { text, x: round1(clamp(x, 0, CANVAS.w)), y: round1(clamp(y, 0, CANVAS.h)), ...fixtureOf(l) } : null;
     }).filter(Boolean);
     if (tables.length || walls.length || labels.length) out.push({ name, tables, walls, labels });
   }
@@ -396,7 +405,7 @@ function createHallImport(deps) {
       for (const l of z.labels) {
         const ref = t.collection("hallLabels").doc();
         created.labels.push(ref.id);
-        ops.push({ ref, data: { zone: z.name, text: l.text, x: l.x, y: l.y } });
+        ops.push({ ref, data: { zone: z.name, ...l } });
       }
     }
     await commit(ops);

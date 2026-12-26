@@ -14,8 +14,10 @@ import 'package:google_mlkit_commons/google_mlkit_commons.dart' as mlkit_commons
 
 import '../build_info.dart';
 import '../theme/app_colors.dart';
+import '../utils/adaptive.dart';
 import '../utils/human_error.dart';
 import '../utils/scan_code.dart';
+import '../widgets/code_entry.dart';
 import 'app_lock.dart';
 import 'hid_keys.dart';
 
@@ -308,6 +310,7 @@ Future<String?> _scanBarcodeFromCameraPhoto() async {
 /// кодов «Честного знака») и обычные EAN/QR — детектор сам определяет
 /// формат.
 Future<String?> showCameraScanner(BuildContext context, {String title = 'Сканирование'}) {
+  if (kSaasMode && isWindowsApp) return showCodeEntry(context, title: title);
   return Navigator.of(context).push<String>(
     MaterialPageRoute(
       fullscreenDialog: true,
@@ -332,6 +335,7 @@ typedef ScanHandler = Future<ScanNote?> Function(BuildContext context, String co
 /// каждый код уходит в [onCode], ответ виден поверх картинки. Код считается
 /// один раз, пока его не уберут из кадра.
 Future<void> showCameraScannerLoop(BuildContext context, {required String title, required ScanHandler onCode}) {
+  if (kSaasMode && isWindowsApp) return showCodeEntry(context, title: title, onCode: onCode);
   return Navigator.of(context).push<void>(
     MaterialPageRoute(
       fullscreenDialog: true,
@@ -379,6 +383,7 @@ class SameCodeGuard {
 /// подхватывается полноэкранный [showCameraScanner] (со своими
 /// собственными автоматическими повторами).
 Future<String?> showCompactCameraScanner(BuildContext context, {String title = 'Сканирование'}) async {
+  if (kSaasMode && isWindowsApp) return showCodeEntry(context, title: title);
   final result = await showDialog<String>(
     context: context,
     builder: (_) => _CompactCameraScannerDialog(title: title),

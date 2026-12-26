@@ -11,7 +11,8 @@ import '../theme/app_colors.dart';
 /// заблокированном экране. Включает две вещи: процессор и Wi-Fi не засыпают
 /// (служба кассы) и касса без ограничений батареи (системный экран).
 class CamRelayHoldCard extends StatefulWidget {
-  const CamRelayHoldCard({super.key});
+  final String title;
+  const CamRelayHoldCard({super.key, this.title = 'Это устройство передаёт камеры'});
 
   static bool Function() supported = () =>
       !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows);
@@ -77,7 +78,7 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
           SwitchListTile(
             value: _on!,
             onChanged: _set,
-            title: const Text('Это устройство передаёт камеры'),
+            title: Text(widget.title),
             subtitle: Text(
                 'Включите на устройствах, которые остаются в Wi-Fi заведения (телефон, планшет, компьютер с кассой). '
                 'Тогда камеры можно смотреть с любой кассы из дома и с мобильной связи. Можно включить на нескольких: '

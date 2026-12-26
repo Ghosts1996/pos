@@ -18,6 +18,14 @@ void main() {
     expect(MomentLinks.parse(null), isNull);
   });
 
+  test('кнопка «Открыть приложение Tapo» со страницы момента', () {
+    expect(MomentLinks.appOf(Uri.parse('zalpos://moment?t=A&a=x&v=tapo'))?.androidPackage, 'com.tplink.iot');
+    // Обычный момент и чужое приложение — нет.
+    expect(MomentLinks.appOf(Uri.parse('zalpos://moment?t=A&a=x')), isNull);
+    expect(MomentLinks.appOf(Uri.parse('zalpos://moment?t=A&a=x&v=com.bank.app')), isNull);
+    expect(MomentLinks.appOf(Uri.parse('https://moment?v=tapo')), isNull);
+  });
+
   test('время события: число мс (так пишет касса), секунды, строка, отметка базы', () {
     final want = DateTime.fromMillisecondsSinceEpoch(1765000000000);
     expect(MomentLinks.timeOf(1765000000000), want);

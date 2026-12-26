@@ -307,6 +307,8 @@ class PendingWrite {
   final bool opt;
   const PendingWrite(this.op, this.path, {this.data, this.merge = false, this.ver, this.opt = false});
 
+  PendingWrite withVer(int v) => PendingWrite(op, path, data: data, merge: merge, ver: v, opt: opt);
+
   Map<String, Object?> toWire() => {
         'op': op,
         'path': path,
@@ -467,7 +469,16 @@ class PendingBatch {
   final String key;
   final WriteGuard? guard;
 
-  PendingBatch(this.id, this.writes, {this.retry, String? key, this.guard}) : key = key ?? newBatchKey() {
+  /// Документы, которые транзакция прочитала вместе со своими же ещё не
+  /// отправленными записями: версию для сверки сервер назовёт, когда примет их.
+  final Set<String> unverified;
+
+  /// Записи, поверх которых посчитана эта транзакция, легли на сервер иначе
+  /// (вмешалось другое устройство) — считать её заново.
+  bool rebase = false;
+
+  PendingBatch(this.id, this.writes, {this.retry, String? key, this.guard, this.unverified = const {}})
+      : key = key ?? newBatchKey() {
     // Ошибку записи без ожидающего (unawaited) не роняем в зону приложения.
     done.future.catchError((_) {});
     accepted.future.catchError((_) {});
@@ -1154,17 +1165,45 @@ class LocalEngine {
   /// Пачка записей: сразу видна на устройстве, на сервер уходит по очереди.
   /// [key] — ключ записи, которую уже пробовали отправить: ответ не пришёл, и
   /// сервер мог её применить — по ключу он её узнает и второй раз не запишет.
-  Future<void> enqueue(List<PendingWrite> writes, {Future<void> Function()? retry, String? key, WriteGuard? guard}) {
+  /// [shown] — экран уже показал результат: отказ сервера кассир увидит плашкой.
+  Future<void> enqueue(List<PendingWrite> writes,
+      {Future<void> Function()? retry, String? key, WriteGuard? guard, Set<String> unverified = const {}, bool shown = false}) {
     if (writes.isEmpty) return Future.value();
-    final b = PendingBatch(_nextBatch++, writes, retry: retry, key: key, guard: guard);
+    final b = PendingBatch(_nextBatch++, writes, retry: retry, key: key, guard: guard, unverified: unverified);
     pending.add(b);
     _savePending();
     for (final w in writes) {
       _changed(w.path);
     }
     _kickFlush();
-    if (knownOffline) b.accept();
+    if (knownOffline || shown) b.accept();
     return b.accepted.future;
+  }
+
+  /// Сервер принял [b]: следующим транзакциям, посчитанным поверх неё, —
+  /// версия для сверки. Без неё правка с другой кассы, пришедшая между двумя
+  /// нажатиями, затиралась бы целым списком позиций.
+  void _verifyNext(PendingBatch b, List results) {
+    for (final r in results) {
+      final path = (r as Map)['path'] as String, ver = (r['ver'] as num?)?.toInt() ?? 0;
+      for (final p in pending) {
+        if (identical(p, b) || p.retry == null || p.rebase || !p.unverified.contains(path)) continue;
+        if (r['gone'] == true || ver == 0) {
+          p.rebase = true;
+          continue;
+        }
+        final i = p.writes.indexWhere((w) => w.path == path);
+        i < 0 ? p.writes.add(PendingWrite('check', path, ver: ver)) : p.writes[i] = p.writes[i].withVer(ver);
+      }
+    }
+  }
+
+  /// [b] отклонили или провели заново — всё, что посчитано поверх неё, тоже заново.
+  void _rebaseNext(PendingBatch b) {
+    final touched = {for (final w in b.writes) w.path};
+    for (final p in pending) {
+      if (!identical(p, b) && p.retry != null && p.unverified.any(touched.contains)) p.rebase = true;
+    }
   }
 
   bool _flushing = false;
@@ -1185,8 +1224,11 @@ class LocalEngine {
       while (pending.isNotEmpty) {
         final b = pending.first;
         try {
+          if (b.rebase) throw dbError('aborted', 'Посчитано поверх отклонённой записи');
           final j = await post('/db/commit', {'key': b.key, 'writes': [for (final w in b.writes) w.toWire()]});
-          _applyAck(b.writes, j['results'] as List? ?? const []);
+          final results = j['results'] as List? ?? const [];
+          _applyAck(b.writes, results);
+          _verifyNext(b, results);
           _settle(b);
           // Своя запись могла дать доступ (гость занял чек и записал его в
           // профиль — теперь чек ему можно читать): подписки, которым
@@ -1224,7 +1266,7 @@ class LocalEngine {
             _retryTimer = Timer(const Duration(seconds: 60), _kickFlush);
             return;
           }
-          if (e.code == 'aborted' && b.writes.any((w) => w.ver != null)) {
+          if (e.code == 'aborted' && (b.rebase || b.writes.any((w) => w.ver != null))) {
             // Отложенная транзакция: прочитанное успело измениться на другом
             // устройстве. Выполняем её заново по свежим данным сервера (она
             // первая в очереди — порядок записей сохраняется).
@@ -1233,6 +1275,7 @@ class LocalEngine {
             for (final w in b.writes) {
               _changed(w.path);
             }
+            _rebaseNext(b);
             final retry = b.retry;
             if (retry != null) {
               try {
@@ -1246,7 +1289,8 @@ class LocalEngine {
                 return;
               } on FirebaseException catch (err) {
                 // Блокировка подписки — как нет связи: повтор позже, не терять.
-                final wait = err.code == 'unavailable' || err.code == 'subscription-blocked' || err.code == 'device-limit' || err.code == 'device-disabled';
+                // «aborted» — документ прямо сейчас правят другие кассы: очередь дойдёт.
+                final wait = err.code == 'unavailable' || err.code == 'aborted' || err.code == 'subscription-blocked' || err.code == 'device-limit' || err.code == 'device-disabled';
                 if (!wait) {
                   _settle(b);
                   debugPrint('local-db: транзакция после конфликта отклонена: $err');
@@ -1256,12 +1300,17 @@ class LocalEngine {
                 }
                 pending.insert(0, b);
                 _savePending();
-                _retryTimer = Timer(Duration(seconds: _retryDelay), _kickFlush);
+                _retryTimer = Timer(
+                    err.code == 'aborted' ? Duration(milliseconds: 100 + _batchRand.nextInt(300)) : Duration(seconds: _retryDelay),
+                    _kickFlush);
                 return;
               } catch (err) {
                 _settle(b);
                 debugPrint('local-db: транзакция после конфликта отклонена: $err');
-                if (b.accepted.isCompleted) lastRejected.value = 'Сервер не принял изменение. Проверьте последний чек.';
+                if (b.accepted.isCompleted) {
+                  lastRejected.value =
+                      err is StateError ? err.message : 'Сервер не принял изменение. Проверьте последний чек.';
+                }
                 if (!b.done.isCompleted) b.done.completeError(err);
               }
             } else {
@@ -1333,6 +1382,7 @@ class LocalEngine {
           // Касса уже показала «сохранено» (запись принята без связи) — сообщаем.
           if (b.accepted.isCompleted) lastRejected.value = _rejectText(e);
           _settle(b);
+          _rebaseNext(b);
           for (final w in b.writes) {
             _changed(w.path);
           }

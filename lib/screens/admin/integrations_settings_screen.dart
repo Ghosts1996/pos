@@ -1008,6 +1008,29 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     }
   }
 
+  /// УТМ стоит на этом же моноблоке или на другом компьютере заведения.
+  Future<void> _findUtm() async {
+    setState(() {
+      _testing = true;
+      _utmResult = 'Ищем УТМ в сети заведения…';
+    });
+    List<String> found = const [];
+    try {
+      found = await EgaisUtmService.find();
+    } catch (_) {}
+    if (!mounted) return;
+    if (found.isEmpty) {
+      setState(() {
+        _testing = false;
+        _utmResult = 'УТМ не найден. Проверьте: Рутокен вставлен, программа УТМ запущена, компьютер в этой же сети, '
+            'а Windows не закрывает порт 8080.';
+      });
+      return;
+    }
+    _utmHostCtrl.text = found.first;
+    await _testUtm();
+  }
+
   Future<void> _testUtm() async {
     setState(() {
       _testing = true;
@@ -1033,6 +1056,10 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     setState(() {
       _testing = false;
       _utmResult = status.message;
+      if (kSaasMode && _fsrarIdCtrl.text.trim().isEmpty && status.fsrarId.isNotEmpty) {
+        _fsrarIdCtrl.text = status.fsrarId;
+        _utmResult = '${status.message} ФСРАР ИД взяли с ключа.';
+      }
       _egaisDocs = docs;
     });
   }
@@ -2153,8 +2180,17 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             TextField(
               controller: _utmHostCtrl,
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: 'IP компьютера с УТМ', hintText: '192.168.1.50'),
+              decoration: InputDecoration(
+                labelText: 'IP компьютера с УТМ',
+                hintText: '192.168.1.50',
+                suffixIcon: !kSaasMode
+                    ? null
+                    : TextButton(onPressed: _testing ? null : _findUtm, child: const Text('Найти')),
+              ),
             ),
+            if (kSaasMode)
+              const _Hint('Рутокен (или JaCarta) с подписью организации держите вставленным в тот компьютер, где '
+                  'работает УТМ, — хоть в этот моноблок. Всем кассам достаточно его адреса.'),
             OutlinedButton.icon(
               onPressed: _testing ? null : _testUtm,
               icon: const Icon(Icons.wifi_tethering),

@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hookah_pos/services/cam_relay.dart';
 import 'package:hookah_pos/services/tapo/tapo_client.dart';
 import 'package:hookah_pos/services/tapo/tapo_crypto.dart';
 import 'package:hookah_pos/services/tapo/tapo_media.dart';
@@ -378,6 +379,36 @@ void main() {
       expect(statuses.last, 'Готово');
     });
   }
+
+  test('касса не в сети камеры: запись идёт через устройство в заведении', () async {
+    final now = DateTime.now(), camNow = now.millisecondsSinceEpoch ~/ 1000 - 3600;
+    final cam = FakeTapo(tpap: true, segStart: camNow - 3600, segEnd: camNow - 30);
+    await cam.start();
+    addTearDown(cam.stop);
+    final reach = CamRelay.canReach, via = TapoRecording.viaVenue;
+    addTearDown(() {
+      CamRelay.canReach = reach;
+      TapoRecording.viaVenue = via;
+    });
+    CamRelay.canReach = (_, __) async => false;
+    final asked = <Object>[];
+    TapoRecording.viaVenue = (host, ports) async {
+      asked.addAll([host, ...ports]);
+      return [cam.http.port, cam.media.port];
+    };
+    TapoRecording.controlPort = 443;
+    final clip = await TapoRecording.fetch(
+        host: '192.168.0.154', password: _pwd, at: now.subtract(const Duration(minutes: 5)), now: now);
+    expect(asked, ['192.168.0.154', 443, 8800]);
+    expect(clip.bytes, 120 * 200 * 188);
+
+    // В заведении никто не раздаёт — что включить и где.
+    TapoRecording.viaVenue = (_, __) async => throw 'нет ответа';
+    await expectLater(
+      TapoRecording.fetch(host: '192.168.0.154', password: _pwd, at: now.subtract(const Duration(minutes: 5)), now: now),
+      throwsA(isA<TapoException>().having((e) => e.message, 'm', contains('Раздавать камеры'))),
+    );
+  });
 
   test('на это время записи нет — понятная причина', () async {
     final now = DateTime.now();

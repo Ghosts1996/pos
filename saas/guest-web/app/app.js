@@ -19,7 +19,7 @@ import {
   disableNetwork, enableNetwork, writeBatch,
 } from './zal-db.js';
 // Перевод интерфейса (8 языков) — словари i18n/<язык>.json.
-import { hallDefsSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
+import { FIX_TITLES, hallDefsSvg, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
 import { mountHallView } from './hall-view.js';
 import { LANGS, setLang, savedLang, currentLang, langInfo, t as tr } from './i18n.js';
 
@@ -892,7 +892,11 @@ async function boot() {
     $('tabbar').hidden = false;
     if (!routerReady) {
       routerReady = true;
-      window.addEventListener('hashchange', route);
+      window.addEventListener('hashchange', () => {
+        // «Назад» на телефоне при открытом окне — окно не остаётся поверх другого экрана.
+        document.querySelectorAll('.sheet-backdrop, .modsheet').forEach((el) => el.click());
+        route();
+      });
     }
     route();
   });
@@ -2518,7 +2522,8 @@ async function claimSession(tableId, sessionId, tableKey = '') {
 function screenTable() {
   const p = state.profile;
   const sessionId = (p && p.activeSessionId) || '';
-  if (!sessionId) return tableEmpty();
+  if (!sessionId && $('reviewDone')) return; // просим отзыв на картах — не стираем
+  if (!sessionId) return tableAfterVisit(p);
 
   screenEl().innerHTML = `<div class="spinner"></div>`;
 
@@ -2528,6 +2533,23 @@ function screenTable() {
     if (s.status !== 'active') return tableFinished(s);
     drawTable(s);
   }, () => tableEmpty()));
+}
+
+/// Стола уже нет: касса отвязывает его сразу при оплате. Визит свежий и не
+/// оценён — «Спасибо за визит» по записи визита, как в приложении.
+async function tableAfterVisit(p) {
+  const id = (p && p.lastVisitId) || '';
+  if (!id || id === p.ratedVisitId) return tableEmpty();
+  if (reviewDraft.id !== id) screenEl().innerHTML = '<div class="spinner"></div>';
+  let v = null;
+  try {
+    const d = await getDoc(doc(state.loyaltyRoot, 'clients', state.uid, 'visits', id));
+    if (d.exists()) v = d.data();
+  } catch (_) { /* без связи — обычный экран стола */ }
+  if (location.hash !== '#/table' || (state.profile || {}).activeSessionId) return;
+  const at = v && toDate(v.date);
+  if (!at || Date.now() - at > 12 * 3600000) return tableEmpty();
+  tableFinished({ id, tableName: v.tableName }, Number(v.paid) > 0 ? Number(v.paid) : Number(v.total) || 0, Number(v.bonusEarned) || 0);
 }
 
 function tableEmpty() {
@@ -3656,12 +3678,21 @@ function reviewMapLinks() {
   ].filter(([, u]) => u);
 }
 
-function tableFinished(s) {
+/// Начатый отзыв: экран перерисовывается вместе с профилем (касса как раз
+/// начисляет бонусы), и набранное не должно пропадать.
+let reviewDraft = { id: '', rating: 0, text: '' };
+
+/// Визит оценён или гость нажал «Не сейчас» — больше не спрашиваем.
+const markVisitRated = (id) => setDoc(doc(state.loyaltyRoot, 'clients', state.uid), { ratedVisitId: id }, { merge: true });
+
+/// total — сколько заплатили; у ещё видимого чека считаем сами, со скидкой.
+function tableFinished(s, total = sessionBill(s), bonus = 0) {
   clearScreen();
-  const total = sessionBill(s); // со скидкой — столько гость и заплатил
+  if (reviewDraft.id !== s.id) reviewDraft = { id: s.id, rating: 0, text: '' };
   screenEl().innerHTML = `
     <h1>Спасибо за визит!</h1>
     <p class="muted">Счёт (${esc(tableTitle(s.tableName))}) закрыт на ${money(total)}.</p>
+    ${bonus > 0 ? `<p style="color:var(--gold)">Начислено ${Math.floor(bonus).toLocaleString('ru-RU')} ${plural(Math.floor(bonus), 'бонус', 'бонуса', 'бонусов')}</p>` : ''}
     <h2>Как всё прошло?</h2>
     <div class="card">
       <div class="stars" id="stars">
@@ -3669,10 +3700,18 @@ function tableFinished(s) {
       </div>
       <textarea id="reviewText" rows="3" maxlength="2000" placeholder="Что понравилось, что нет (необязательно)" style="margin-top:14px"></textarea>
       <button class="btn-primary" id="sendReview" disabled>Отправить отзыв</button>
+      <button class="btn-link" id="reviewLater" style="width:100%;margin-top:6px">Не сейчас</button>
     </div>`;
 
-  let rating = 0;
+  let rating = reviewDraft.rating;
+  $('reviewText').value = reviewDraft.text;
+  $('reviewText').oninput = () => { reviewDraft.text = $('reviewText').value; };
+  $('reviewLater').onclick = async () => {
+    try { await markVisitRated(s.id); await unbind({ quiet: true }); } catch (_) { return toast('Нет связи с сервером'); }
+    if (location.hash === '#/table') tableEmpty();
+  };
   const paint = () => {
+    reviewDraft.rating = rating;
     screenEl().querySelectorAll('[data-star]').forEach((el) => {
       el.classList.toggle('on', Number(el.dataset.star) <= rating);
     });
@@ -3695,6 +3734,7 @@ function tableFinished(s) {
         aiSummary: '',
         createdAt: Timestamp.fromDate(new Date()),
       });
+      await markVisitRated(s.id).catch(() => {});
       const maps = rating >= 4 ? reviewMapLinks() : [];
       if (maps.length) {
         await unbind({ quiet: true });
@@ -3706,7 +3746,7 @@ function tableFinished(s) {
             ${maps.map(([name, url]) => `<a class="btn btn-primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${ic('star')}Оставить отзыв в ${esc(name)}</a>`).join('')}
             <button class="btn btn-ghost" id="reviewDone">Не сейчас</button>
           </div>`;
-        $('reviewDone').onclick = () => route();
+        $('reviewDone').onclick = () => { $('reviewDone').remove(); route(); };
         return;
       }
       await unbind();
@@ -4610,8 +4650,8 @@ function screenProfile() {
         border-radius:10px;padding:11px 12px;display:flex;align-items:center;
         gap:8px;cursor:pointer">
         <span class="muted">${ic('card')}</span>
-        <span class="grow" style="font-weight:700;letter-spacing:2px;color:var(--muted)">
-          ID устройства: ${esc(shortDeviceId())}</span>
+        <span class="grow"><span class="muted small" style="display:block">ID устройства:</span>
+          <b data-notr style="font-size:23px;letter-spacing:3px;line-height:1.25">${esc(shortDeviceId())}</b></span>
         <span class="muted small">копировать</span>
       </div>
     </div>
@@ -5962,14 +6002,22 @@ function parseHallLabel(doc) {
     text: String(v.text || '').trim().replace(/\s+/g, ' ').slice(0, 40),
     x: Math.max(0, Math.min(HALL.canvasW, num(v.x))),
     y: Math.max(0, Math.min(HALL.canvasH, num(v.y))),
+    // Дверь или лестница: рисунок, а подпись — только своя («2 этаж»).
+    fix: hallFixtureOf(v),
   };
 }
 
 /// Рамка подписи для hallContentRect: заглавные с разрядкой ~0.86 кегля на знак.
 function hallLabelGeom(l) {
+  if (l.fix) {
+    const b = hallFixtureBox(l.fix), cap = hallFixtureCaption(l) ? 26 : 0;
+    return { left: l.x + b.l, top: l.y + b.t, w: b.r - b.l, h: b.b - b.t + cap };
+  }
   const w = l.text.length * HALL_LABEL_SIZE * 0.86, h = HALL_LABEL_SIZE * 1.2;
   return { left: l.x - w / 2, top: l.y - h / 2, w, h };
 }
+
+const hallFixtureCaption = (l) => (l.text === FIX_TITLES[l.fix.kind] ? '' : l.text);
 
 /// Рамка стены — как плитка стола для hallContentRect: стены тоже в кадре.
 function hallWallGeom(w) {
@@ -5992,11 +6040,12 @@ function hallWallsSvg(walls, area, labels, spots) {
   const rim = hallRim(rooms, walls).map((x) => d(x.pts, x.closed)).join('') + pads;
   const xy = rooms.flat().concat(patches.flatMap((p) => [[p.l, p.t], [p.r, p.b]])), xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
   const box = xy.length ? { l: Math.min(...xs), t: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : { l: area.l, t: area.t, w: area.w, h: area.h };
+  const fix = (kind) => labels.filter((x) => x.fix && x.fix.kind === kind).map((x) => hallFixtureSvg(x.fix, x.x, x.y)).join('');
   const line = (cls) => `<path class="${cls}" d="${walls.map((x) => d(x.pts, x.closed)).join('')}"/>`;
   return `<svg class="hall-walls" viewBox="${r(area.l)} ${r(area.t)} ${r(area.w)} ${r(area.h)}" aria-hidden="true">
     ${hallDefsSvg(box)}${hallFloorSvg(floor, rim)}
-    ${walls.length ? `<g class="hw">${line('hw-edge')}${line('hw-body')}${line('hw-brass')}</g>` : ''}
-    ${labels.map((x) => `<text class="hw-label" x="${r(x.x)}" y="${r(x.y)}" text-anchor="middle"
+    ${fix('stairs')}${walls.length ? `<g class="hw">${line('hw-edge')}${line('hw-body')}${line('hw-brass')}</g>` : ''}${fix('door')}
+    ${labels.map((x) => (x.fix ? { ...x, text: hallFixtureCaption(x), y: x.y + hallFixtureBox(x.fix).b + 14 } : x)).filter((x) => x.text).map((x) => `<text class="hw-label" x="${r(x.x)}" y="${r(x.y)}" text-anchor="middle"
         dominant-baseline="central">${esc(x.text)}</text>`).join('')}
   </svg>`;
 }
