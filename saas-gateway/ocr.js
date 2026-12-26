@@ -16,6 +16,7 @@ const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const supportOcr = require("./support-ocr");
+const { imageSize, safeImage } = require("./image-guard");
 
 // Tesseract и ImageMagick — в один поток: на занятом сервере их потоки ждут
 // друг друга впустую, и снимок на полсекунды читался больше минуты.
@@ -72,12 +73,16 @@ const PREP = {
     "-compose", "Difference", "-composite", "-negate", "-resize", "200%", "+repage"],
 };
 
-async function prepare(dir, src, name, magick, ms) {
+// Вдвое — мелкие буквы читаются увереннее; крупный снимок — насколько хватит памяти.
+const grow = ({ width, height }) => `${Math.max(100, Math.min(200, Math.floor(100 * Math.sqrt(16e6 / (width * height)))))}%`;
+const LIMITS = ["-limit", "memory", "256MiB", "-limit", "map", "256MiB", "-limit", "disk", "1GiB"];
+
+async function prepare(dir, src, name, magick, ms, pic) {
   const args = PREP[name];
   if (!args) return src;
   if (!magick) return null;
   const file = path.join(dir, `${name}.png`);
-  const full = typeof args === "function" ? [...args(src), file] : [src, ...args, file];
+  const full = [...LIMITS, ...(typeof args === "function" ? args(src) : [src, ...args]).map((a) => (a === "200%" ? grow(pic) : a)), file];
   try { await run("convert", full, ms); } catch (_) { return null; }
   return file;
 }
@@ -89,14 +94,16 @@ async function prepare(dir, src, name, magick, ms) {
 async function readTexts(buf, { preps = ["raw", "t60", "t50", "t70"], psm = 4, timeoutMs = 60000 } = {}) {
   const st = await available();
   if (!st.ok) return null;
+  const pic = safeImage(buf);
+  if (!pic) return [];
   return serial(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zal-ocr-"));
     try {
-      const src = path.join(dir, "src.img");
+      const src = path.join(dir, `src.${pic.type}`);
       fs.writeFileSync(src, buf);
       const out = [];
       for (const prep of preps) {
-        const file = await prepare(dir, src, prep, st.magick, timeoutMs);
+        const file = await prepare(dir, src, prep, st.magick, timeoutMs, pic);
         if (!file) continue;
         try {
           const text = st.engine === "cli"
@@ -119,14 +126,15 @@ async function readTexts(buf, { preps = ["raw", "t60", "t50", "t70"], psm = 4, t
  */
 async function turnAndCut(buf, { deg = 0, parts = 1, maxSide = 1600, timeoutMs = 30000 } = {}) {
   const st = await available();
-  if (!st.magick) return null;
+  const pic = safeImage(buf);
+  if (!st.magick || !pic) return null;
   return serial(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zal-cut-"));
     try {
-      const src = path.join(dir, "src.img");
+      const src = path.join(dir, `src.${pic.type}`);
       fs.writeFileSync(src, buf);
       const flat = path.join(dir, "flat.png");
-      await run("convert", [src, "-auto-orient", "-rotate", String(Number(deg) || 0), "+repage", flat], timeoutMs);
+      await run("convert", [...LIMITS, src, "-auto-orient", "-rotate", String(Number(deg) || 0), "+repage", flat], timeoutMs);
       const { width, height } = imageSize(fs.readFileSync(flat));
       if (!width || !height) return null;
       const wide = width >= height;
@@ -140,7 +148,7 @@ async function turnAndCut(buf, { deg = 0, parts = 1, maxSide = 1600, timeoutMs =
           const x = cols > 1 ? Math.round(((width - w) * c) / (cols - 1)) : 0;
           const y = rows > 1 ? Math.round(((height - h) * r) / (rows - 1)) : 0;
           const file = path.join(dir, `p${r}${c}.jpg`);
-          await run("convert", [flat, "-crop", `${w}x${h}+${x}+${y}`, "+repage", "-resize", `${maxSide}x${maxSide}`, "-sharpen", "0x0.8", "-quality", "82", file], timeoutMs);
+          await run("convert", [...LIMITS, flat, "-crop", `${w}x${h}+${x}+${y}`, "+repage", "-resize", `${maxSide}x${maxSide}`, "-sharpen", "0x0.8", "-quality", "82", file], timeoutMs);
           out.push(fs.readFileSync(file));
         }
       }
@@ -160,12 +168,14 @@ async function turnAndCut(buf, { deg = 0, parts = 1, maxSide = 1600, timeoutMs =
 async function readWords(buf, { prep = "t60", psm = 11, timeoutMs = 60000 } = {}) {
   const st = await available();
   if (!st.ok) return null;
+  const pic = safeImage(buf);
+  if (!pic) return { words: [], width: 0, height: 0 };
   return serial(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zal-ocr-"));
     try {
-      const src = path.join(dir, "src.img");
+      const src = path.join(dir, `src.${pic.type}`);
       fs.writeFileSync(src, buf);
-      const file = (await prepare(dir, src, prep, st.magick, timeoutMs)) || src;
+      const file = (await prepare(dir, src, prep, st.magick, timeoutMs, pic)) || src;
       if (st.engine !== "cli") {
         const img = fs.readFileSync(file);
         const size = imageSize(img);
@@ -188,24 +198,6 @@ async function readWords(buf, { prep = "t60", psm = 11, timeoutMs = 60000 } = {}
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
-}
-
-/** Размер PNG или JPEG по заголовку файла (для запасного движка). */
-function imageSize(buf) {
-  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-  if (buf[0] === 0xff && buf[1] === 0xd8) {
-    let i = 2;
-    while (i + 9 < buf.length) {
-      if (buf[i] !== 0xff) { i++; continue; }
-      const m = buf[i + 1];
-      const len = buf.readUInt16BE(i + 2);
-      if ((m >= 0xc0 && m <= 0xc3) || (m >= 0xc5 && m <= 0xc7) || (m >= 0xc9 && m <= 0xcb) || (m >= 0xcd && m <= 0xcf)) {
-        return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
-      }
-      i += 2 + len;
-    }
-  }
-  return { width: 0, height: 0 };
 }
 
 /** Ошибочные латинские буквы в русских словах («Mолоко» → «Молоко»). */

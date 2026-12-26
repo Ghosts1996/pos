@@ -11,6 +11,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { safeImage } = require("./image-guard");
 
 const IDLE_MS = 10 * 60 * 1000;   // распознаватель держит ~100 МБ памяти — выгружаем без дела
 const TIMEOUT_MS = 25 * 1000;     // одна картинка
@@ -88,7 +89,7 @@ function clean(text) {
 
 /** Распознать по одной картинке за раз (иначе память). */
 function recognize(buffer) {
-  if (!available() || !buffer || !buffer.length || buffer.length > MAX_BYTES) return Promise.resolve("");
+  if (!available() || !buffer || !buffer.length || buffer.length > MAX_BYTES || !safeImage(buffer)) return Promise.resolve("");
   const job = queue.then(async () => {
     const w = await getWorker();
     let timer;
@@ -119,7 +120,7 @@ function recognize(buffer) {
  * (4 — колонки, 11 — разрозненные надписи).
  */
 function recognizeRaw(buffer, { psm = 4, words = false, timeoutMs = 60000 } = {}) {
-  if (!available() || !buffer || !buffer.length || buffer.length > 24 * 1024 * 1024) return Promise.resolve(null);
+  if (!available() || !buffer || !buffer.length || buffer.length > 24 * 1024 * 1024 || !safeImage(buffer)) return Promise.resolve(null);
   const job = queue.then(async () => {
     const w = await getWorker();
     let timer;

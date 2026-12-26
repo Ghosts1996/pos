@@ -40,7 +40,9 @@ class UiScale {
   /// маленьком моноблоке «Очень крупно» иначе не уместит кнопки.
   static double effective(double wanted, Size screen) {
     if (screen.isEmpty) return 1;
-    return math.max(1, math.min(wanted, math.min(screen.width / 800, screen.height / 560)));
+    // Монитор 4K без масштаба Windows: «Обычный» там был бы мельче газеты.
+    final base = screen.shortestSide >= 1800 ? 1.6 : 1.0;
+    return math.max(1, math.min(wanted * base, math.min(screen.width / 800, screen.height / 560)));
   }
 }
 

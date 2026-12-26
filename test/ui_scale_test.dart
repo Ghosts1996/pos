@@ -12,6 +12,9 @@ void main() {
     expect(UiScale.effective(1.5, const Size(800, 600)), 1);
     expect(UiScale.effective(1.3, const Size(640, 480)), 1, reason: 'мельче обычного не делаем');
     expect(UiScale.effective(1.3, Size.zero), 1);
+    expect(UiScale.effective(1, const Size(3840, 2160)), 1.6, reason: '4K без масштаба Windows — крупнее само');
+    expect(UiScale.effective(1.5, const Size(3840, 2160)), closeTo(2.4, .001));
+    expect(UiScale.effective(1, const Size(2560, 1440)), 1);
   });
 
   if (kSaasMode) testWidgets('крупнее: кнопка больше, нажимается, меню на месте, набранное не теряется', (t) async {

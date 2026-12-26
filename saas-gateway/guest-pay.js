@@ -143,7 +143,10 @@ function bankHttp(url, { method = "GET", headers = {}, body = null, timeoutMs = 
       res.on("error", (e) => reject(new BankUnreachable(e.message || String(e))));
       res.on("end", () => resolve({ status: res.statusCode || 0, text: Buffer.concat(chunks).toString("utf8") }));
     });
-    req.on("timeout", () => req.destroy(new Error("timeout")));
+    const late = () => req.destroy(new Error("timeout"));
+    const hard = setTimeout(late, timeoutMs + 5000); // «капающий» ответ — не вечно
+    req.on("close", () => clearTimeout(hard));
+    req.on("timeout", late);
     req.on("error", (e) => reject(new BankUnreachable(e.message || String(e))));
     if (payload) req.write(payload);
     req.end();

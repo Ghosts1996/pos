@@ -260,13 +260,10 @@ function createPartners(deps) {
     if (hit && now() - hit.at < 10 * 60 * 1000) return hit;
     let out;
     try {
-      const ctl = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = ctl ? setTimeout(() => ctl.abort(), 10000) : null;
       const r = await fetchImpl(npdApi, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inn, requestDate: isoDay(atMs) }), ...(ctl ? { signal: ctl.signal } : {}),
+        body: JSON.stringify({ inn, requestDate: isoDay(atMs) }), signal: AbortSignal.timeout(10000),
       });
-      if (timer) clearTimeout(timer);
       const j = await r.json().catch(() => ({}));
       out = r.ok && typeof j.status === "boolean"
         ? { ok: j.status, message: String(j.message || "").slice(0, 300) }

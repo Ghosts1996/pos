@@ -134,8 +134,44 @@ let n = 0;
   n++;
 }
 
+// ---------- 5а. Вредный снимок: маленький файл, огромная картинка; не картинка вовсе
+async function badImages() {
+  const { safeImage } = require("./image-guard");
+  const zlib = require("zlib");
+  const png = (w, h) => {
+    const chunk = (type, data) => {
+      const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+      const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32 ? zlib.crc32(body) : 0);
+      return Buffer.concat([len, body, crc]);
+    };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 0;
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(Buffer.alloc((w + 1) * h))), chunk("IEND", Buffer.alloc(0))]);
+  };
+  const bomb = png(12000, 12000);
+  assert.ok(bomb.length < 400000, "файл маленький");
+  assert.strictEqual(safeImage(bomb), null);
+  assert.ok(safeImage(png(4000, 3000)), "снимок телефона — можно");
+  const webp = Buffer.alloc(40); webp.write("RIFF", 0, "latin1"); webp.write("WEBPVP8X", 8, "latin1"); webp.writeUIntLE(20000 - 1, 24, 3); webp.writeUIntLE(20000 - 1, 27, 3);
+  assert.deepStrictEqual(ocr.imageSize(webp), { width: 20000, height: 20000 });
+  const strange = ['<svg xmlns="http://www.w3.org/2000/svg"><image href="text:/etc/passwd"/></svg>', "push graphic-context\nimage over 0,0 0,0 '/etc/passwd'\npop graphic-context", "%PDF-1.4 ...............................", "", "GIF89a..........................."];
+  for (const b of [bomb, webp, ...strange.map((x) => Buffer.from(x))]) {
+    assert.strictEqual(safeImage(b), null);
+    const st = await ocr.available();
+    if (!st.ok) continue;
+    const t = Date.now();
+    assert.deepStrictEqual(await ocr.readTexts(b), []);
+    assert.deepStrictEqual((await ocr.readWords(b)).words, []);
+    assert.strictEqual(await ocr.turnAndCut(b), null);
+    assert.strictEqual(await require("./support-ocr").recognize(b), "");
+    assert.ok(Date.now() - t < 1000, "вредный снимок даже не открываем");
+  }
+  n++;
+}
+
 // ---------- 6. Настоящие снимки (если есть распознавание)
 async function realImages() {
+  await badImages();
   const st = await ocr.available();
   if (!st.ok) { console.log("ocr: распознавания на машине нет — снимки пропущены"); return; }
   const b64 = (f) => fs.readFileSync(path.join(__dirname, "test-fixtures/ocr", f)).toString("base64");

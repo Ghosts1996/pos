@@ -2470,6 +2470,13 @@ class FirestoreService {
         _bonusOp(tx, uid, sessionId, 'refund_reversal', 'refund', r.refund.taken, now);
         _bonusOp(tx, uid, sessionId, 'redeem_cancelled', 'refund', r.refund.returned, now);
         update['refundLoyalty'] = r.refund.toMap(uid);
+      } else if (client != null && visit == null && _num(data['bonusSpent']) > 0) {
+        // Касса выключилась между закрытием чека и записью визита: кешбэка
+        // не было, но бонусы гость потратил — их возвращаем.
+        final back = LoyaltyRefund(taken: 0, returned: _num(data['bonusSpent']), spent: 0, visits: 0);
+        tx.update(clientRef!, {'bonusBalance': tidy(_num(client['bonusBalance']) + back.returned)});
+        _bonusOp(tx, uid, sessionId, 'redeem_cancelled', 'refund', back.returned, now);
+        update['refundLoyalty'] = back.toMap(uid);
       }
       // Депозит и долг гостя (SaaS): возврат чека возвращает списанное с
       // депозита и снимает долг по этому чеку.

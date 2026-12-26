@@ -140,7 +140,7 @@ function parseRow(line) {
 /** Текст распознанной накладной → вид ответа ИИ (invoiceFromAi). */
 function invoiceFromText(text) {
   const src = String(text || "").replace(/\r/g, "");
-  const lines = src.split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = src.split("\n").map((l) => l.trim()).filter((l) => l && l.length <= 1000);
   const innM = /ИНН\s*[:№]?\s*(\d{10}|\d{12})\b/i.exec(src);
   let supplier = "";
   // \b не знает русских букв — границу слова пишем сами.

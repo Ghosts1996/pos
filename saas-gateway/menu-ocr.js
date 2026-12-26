@@ -59,7 +59,7 @@ function isCategory(line) {
 
 /** Текст меню → позиции (вид ответа ИИ). */
 function menuFromText(text) {
-  const lines = String(text || "").replace(/\r/g, "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = String(text || "").replace(/\r/g, "").split("\n").map((l) => l.trim()).filter((l) => l && l.length <= 1000);
   const items = [];
   let category = "";
   let pendingName = ""; // название, чья цена — на следующей строке

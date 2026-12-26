@@ -429,7 +429,7 @@ function createMailer(env = process.env) {
   return {
     // attachments — файлы (бумаги владельцу, legal-papers.js): [{ filename, content, contentType }].
     // fromName — чек от имени заведения: «Веранда» <адрес платформы>.
-    send: ({ to, subject, text, html, attachments, fromName }) => transport.sendMail({ from: fromName ? { name: String(fromName), address: (/<([^>]+)>/.exec(from) || [])[1] || from } : from, to, subject, text, html, headers: { "Auto-Submitted": "auto-generated" }, ...(attachments ? { attachments } : {}) }),
+    send: ({ to, subject, text, html, attachments, fromName }) => transport.sendMail({ from: fromName ? { name: String(fromName), address: (/<([^<>]+)>/.exec(from) || [])[1] || from } : from, to, subject, text, html, headers: { "Auto-Submitted": "auto-generated" }, ...(attachments ? { attachments } : {}) }),
   };
 }
 

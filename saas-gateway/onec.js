@@ -153,7 +153,7 @@ function createOnec(deps) {
     if (r.status === 404) throw new HttpError(400, "По этому адресу нет OData 1С — проверьте адрес публикации базы");
     if (r.status >= 400) {
       let msg = "";
-      try { const j = JSON.parse(text); msg = (j["odata.error"] && j["odata.error"].message && j["odata.error"].message.value) || ""; } catch (_) { msg = text.replace(/<[^>]+>/g, " ").trim(); }
+      try { const j = JSON.parse(text); msg = (j["odata.error"] && j["odata.error"].message && j["odata.error"].message.value) || ""; } catch (_) { msg = text.replace(/<[^<>]+>/g, " ").trim(); }
       throw new HttpError(502, `1С ответила ошибкой ${r.status}${msg ? `: ${String(msg).slice(0, 200)}` : ""}`);
     }
     return text;

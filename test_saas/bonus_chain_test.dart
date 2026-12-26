@@ -162,6 +162,18 @@ void main() {
     expect(await balance(uid), 400);
   });
 
+  test('касса выключилась сразу после закрытия: визита нет, но возврат отдаёт потраченные бонусы — один раз', () async {
+    final uid = await guest('kira', 300);
+    final s = await check();
+    await link.redeemBonuses(clientUid: uid, sessionId: s.id, requested: 300);
+    expect(await fs.closeSessionWithPayment(s.id, s.tableId, cash: 700, card: 0, comp: 300, bonusSpent: 300, orderItems: s.orderItems, employeeName: 'Анна', //
+        expectedTotal: 1000, loyaltyClientUid: uid), isTrue);
+    expect(await Future.wait([fs.refundSession(s.id), fs.refundSession(s.id)]), unorderedEquals([true, false]));
+    expect(await balance(uid), 300);
+    await fs.undoRefundSession(s.id);
+    expect([await balance(uid), await byOps(uid)], [0, 0], reason: 'отменили возврат — снова потрачены');
+  });
+
   test('счёт влили в другой — бонусы, списанные в счёт него, вернулись', () async {
     final uid = await guest('gleb', 250);
     final a = await check(), b = await check();

@@ -5102,7 +5102,8 @@ async function guestBrand(tenantId, chainOnly = "") {
  * заведения, поэтому манифест отдаёт сервер — по заведению и адресу.
  */
 /** Подпись под иконкой: целые слова, пока помещаются («Кафе у Ольги и Петра» → «Кафе у Ольги»). */
-function homeShortName(name, max = 15) {
+function homeShortName(full, max = 15) {
+  const name = full.slice(0, 200);
   if (name.length <= max) return name;
   const words = name.split(/\s+/);
   let out = "";
@@ -13145,6 +13146,8 @@ server.listen(port, "127.0.0.1", () => {
       .then(() => applyPlanCatalogOnce())
       .catch((e) => console.warn(`тарифы: сетка не применена — ${e.message}`));
   }
+  if (require.main === module) setTimeout(() => payAccess.digestOnce((html) => supportBot.notifyAdmins(html))
+    .catch((e) => console.warn(`работа без оплаты: сводка не отправлена — ${e.message}`)), 90000);
   // Точки демо-заведений — на своих адресах (раньше уезжали к курьеру домой).
   if (require.main === module) setTimeout(() => courier.fixDemoVenues().then((n) => { if (n) console.log(`демо: точки заведений возвращены на место — ${n}`); })
     .catch((e) => console.warn(`демо: точки заведений не проверены — ${e.message}`)), 20000);

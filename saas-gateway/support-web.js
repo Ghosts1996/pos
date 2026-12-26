@@ -21,6 +21,8 @@ const SEARCH_PROVIDERS = {
 const PAGE_MAX_BYTES = 1.5 * 1024 * 1024;
 const UA = "Mozilla/5.0 (compatible; ZalPOS-Support/1.0; +https://zalpos.ru)";
 
+const codePoint = (n) => (n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "");
+
 /** HTML → читаемый текст. */
 function htmlToText(html) {
   return String(html || "")
@@ -28,13 +30,13 @@ function htmlToText(html) {
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)[^>]*>/gi, "\n")
     .replace(/<li[^>]*>/gi, "\n• ")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^<>]+>/g, " ")
     .replace(/&nbsp;/g, " ").replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&laquo;/g, "«").replace(/&raquo;/g, "»")
     .replace(/&mdash;/g, "—").replace(/&ndash;/g, "–").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => codePoint(parseInt(n, 16)))
     .replace(/&amp;/g, "&")
-    .replace(/[ \t\r\f\v]+/g, " ")
+    .replace(/[^\S\n]+/g, " ")
     .replace(/\s*\n\s*/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

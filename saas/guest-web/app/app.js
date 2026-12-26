@@ -616,6 +616,7 @@ async function resolveTenant() {
       ...(prefer ? { prefer } : {}),
     }),
   });
+  serverDown(tenantResp);
   // Защита сервера на время закрыла адрес сети (shield.js) — не «не найдено».
   if (tenantResp.status === 429) {
     const j = await tenantResp.json().catch(() => ({}));
@@ -633,6 +634,7 @@ async function resolveTenant() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ slug }),
   });
+  serverDown(chainResp);
   const chainJson = await chainResp.json().catch(() => ({}));
   if (!chainResp.ok) throw new Error(chainJson.error || 'Заведение не найдено');
   return {
@@ -722,6 +724,11 @@ function registerServiceWorker() {
 }
 
 /// Адрес сети закрыт защитой сервера на время — объясняем, а не «нет связи».
+/** Сервер перезапускается (5xx) — это не «заведение не найдено»: код на столе в порядке. */
+function serverDown(resp) {
+  if (resp.status >= 500) throw Object.assign(new Error('Сервер ненадолго недоступен — страница откроется сама через несколько секунд'), { network: true });
+}
+
 function blockedHtml(msg) {
   return `
     <h1>Доступ временно закрыт</h1>
@@ -749,6 +756,7 @@ async function boot() {
         <button class="btn-primary" id="bootRetry">Повторить</button>`;
       const r = document.getElementById('bootRetry');
       if (r) r.onclick = () => location.reload();
+      setTimeout(() => location.reload(), 15000); // вернётся — откроется само
       return;
     }
     screenEl().innerHTML = `

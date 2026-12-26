@@ -216,7 +216,24 @@ function createPayAccess({ db, admin, now = () => Date.now(), log = console }) {
     return filled;
   }
 
-  return { ctx, isStrict, closed, note, flush, report, setStrict };
+  /** Один раз — владельцу платформы: только числа, без названий и номеров. */
+  async function digestOnce(send) {
+    const d = (await stateRef().get()).data() || {};
+    if (d.strict === true || d.digestAt) return "";
+    const r = await report();
+    const line = (n, text) => (n ? `\n• ${n} — ${text}` : "");
+    const text = `🧮 <b>Работа без оплаты</b>\nЖивых заведений: ${r.venues}, работают: ${r.working}.`
+      + (line(r.noStatus, `без отметки об оплате${r.fromSubscription ? ` (у ${r.fromSubscription} она возьмётся из подписки)` : ""}`)
+        + line(r.noChain, "числятся в сети, которой нет") + line(r.noSubscription, "без подписки")
+        + line(r.subscriptionEnded, "подписка закончилась, а заведение открыто") + line(r.noEndDate, "подписка без даты окончания")
+        || "\nЗаведений с непонятной оплатой нет.")
+      + `\nЕсли включить строгий режим, закроется: <b>${r.willClose}</b>. Включаете вы: Панель → «Заведения» → «Работа без оплаты», там же видно, какие.`;
+    if (!(await send(text))) return ""; // бот не подключён — пришлём в другой раз
+    await stateRef().set({ digestAt: admin.firestore.Timestamp.fromMillis(now()) }, { merge: true });
+    return text;
+  }
+
+  return { ctx, isStrict, closed, note, flush, report, setStrict, digestOnce };
 }
 
 module.exports = { createPayAccess, ROUTE_ACCESS, OPERATIONAL, cleanVenueId, statusProblem, venueProblem };

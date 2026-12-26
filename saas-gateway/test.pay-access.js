@@ -210,6 +210,19 @@ async function main() {
   ok((await server.trialAlreadyUsed("u-new", "ivanpetrov+2@googlemail.com")) === true, "второй пробный — без бесплатных дней");
   await call("POST", "/adminPayGate", { action: "disable" }, boss.idToken);
 
+  // Сводка владельцу платформы: один раз, только числа; бота нет — позже.
+  {
+    const { createPayAccess } = require("./pay-access");
+    const pa = createPayAccess({ db: () => store, admin: require("firebase-admin") });
+    const sent = [];
+    ok((await pa.digestOnce(() => 0)) === "" , "бот не подключён — сводка ждёт");
+    const text = await pa.digestOnce((h) => sent.push(h));
+    const r = await pa.report();
+    ok(sent.length === 1 && text.includes(`Живых заведений: ${r.venues}`) && text.includes(`закроется: <b>${r.willClose}</b>`), "числа — как в панели");
+    ok(r.list.every((v) => !text.includes(v.id) && (!v.name || !text.includes(v.name))), "ни названий, ни номеров");
+    ok((await pa.digestOnce((h) => sent.push(h))) === "" && sent.length === 1, "второй раз не шлём");
+  }
+
   const { keysFrom, leaseUntil } = require("./kassa-lease");
   await store.doc("subscriptions/active").set({ status: "active", currentPeriodEnd: T(Date.now() + 5 * DAY) });
   const pub = (await call("GET", "/kassaLeaseKey")).json.key;

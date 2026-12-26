@@ -147,6 +147,30 @@ test("сторож: о новой накладной — один раз, пер
   assert.equal((await call("t3", { action: "status" })).data.configured, false);
 });
 
+test("провайдер «капает» ответ по байту или отвечает не тем — понятная ошибка в срок, а не вечное ожидание", async () => {
+  const http = require("http");
+  const srv = http.createServer((req, res) => {
+    res.writeHead(200);
+    if (req.url.startsWith("/bad")) return res.end("<html>");
+    const t = setInterval(() => res.write(" "), 20);
+    res.on("close", () => clearInterval(t));
+  }).listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  let way = "/drip";
+  const h = E.createEdo({
+    db: () => store, admin, verifyAuth: async () => ({ uid: "u1" }), sendJson: () => {}, HttpError, requireTenantRole: async () => {},
+    parseJsonBody: async () => ({ tenantId: "t9", action: "settings", settings: { provider: "diadoc", login: "u", password: "pass", apiKey: "KEY" } }),
+    encrypt: (v) => encrypt(secretKey(), v), decrypt: (v) => decrypt(secretKey(), v), waitMs: 300,
+    fetchImpl: (url, o) => (way === "/bad" && url.includes("Authenticate") ? Promise.resolve(json(200, "T")) : fetch(`http://127.0.0.1:${srv.address().port}${way}`, o)),
+  });
+  const started = Date.now();
+  await assert.rejects(h.handle({}, {}), /не ответил/);
+  assert.ok(Date.now() - started < 3000);
+  way = "/bad";
+  await assert.rejects(h.handle({}, {}), /ответил непонятно/);
+  srv.closeAllConnections(); srv.close();
+});
+
 test("разбор списков", () => {
   const s = E.sbisSummary({ "Идентификатор": "x", "Номер": "1", "Сумма": "1 234,50", "Контрагент": { "СвФЛ": { "Фамилия": "Иванов", "Имя": "Пётр" } }, "Вложение": [{ "Тип": "УпдСчфДоп", "Файл": { "Ссылка": "https://online.sbis.ru/f" } }] });
   assert.equal(s.total, 1234.5);

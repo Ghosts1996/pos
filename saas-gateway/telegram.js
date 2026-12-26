@@ -151,7 +151,7 @@ const POINT_MARK = "📍";
 // ---------------------------------------------------------------- оформление
 
 const escHtml = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const stripHtml = (v) => String(v || "").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const stripHtml = (v) => String(v || "").replace(/<[^<>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /**
  * Текст отчёта или сигнала → HTML Telegram: заголовок (первая строка со

@@ -62,7 +62,7 @@ function sbisSummary(d) {
 function createEdo(deps) {
   const {
     db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, encrypt, decrypt,
-    ownerAlert = async () => {}, fetchImpl = (...a) => fetch(...a), now = () => Date.now(),
+    ownerAlert = async () => {}, fetchImpl = (...a) => fetch(...a), now = () => Date.now(), waitMs = 30000,
   } = deps;
   const settingsRef = (tid) => db().collection("edo").doc(tid);
   const stateRef = (tid) => db().collection("edoState").doc(tid);
@@ -77,14 +77,16 @@ function createEdo(deps) {
   }
 
   async function request(url, opts, who) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
+    // Срок — на весь ответ, вместе с файлом: провайдер, который «капает» по
+    // байту, иначе держал бы ежечасную проверку накладных вечно.
     try {
-      return await fetchImpl(url, { ...opts, signal: ctrl.signal });
+      const res = await fetchImpl(url, { ...opts, signal: AbortSignal.timeout(waitMs) });
+      const body = Buffer.from(await res.arrayBuffer());
+      return { ok: res.ok, status: res.status, arrayBuffer: async () => body, text: async () => body.toString("utf8"), json: async () => {
+        try { return JSON.parse(body.toString("utf8")); } catch (_) { throw new HttpError(502, `${who} ответил непонятно (код ${res.status}) — попробуйте позже`); }
+      } };
     } catch (e) {
-      throw new HttpError(502, e.name === "AbortError" ? `${who} не ответил за 30 секунд — попробуйте позже` : `Нет связи с ${who} — попробуйте позже`);
-    } finally {
-      clearTimeout(timer);
+      throw new HttpError(502, /^(Abort|Timeout)Error$/.test(e.name) ? `${who} не ответил за 30 секунд — попробуйте позже` : `Нет связи с ${who} — попробуйте позже`);
     }
   }
 

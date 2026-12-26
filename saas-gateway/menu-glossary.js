@@ -252,7 +252,8 @@ function exact(lang, src) {
   if (lang !== "os") return null;
   const hit = WORDS[norm(src)];
   if (hit) return capFirst(src, hit);
-  const m = String(src || "").trim().match(TAIL_RE);
+  const line = String(src || "").trim();
+  const m = line.length <= 200 && line.match(TAIL_RE);
   if (!m) return null;
   const head = WORDS[norm(m[1])];
   if (!head) return null;

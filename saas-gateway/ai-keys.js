@@ -160,7 +160,11 @@ async function aiFetch(url, { method = "GET", headers = {}, body, timeoutMs = 60
         resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, text, contentType: res.headers["content-type"] || "" });
       });
     });
-    req.on("timeout", () => req.destroy(new Error("время ожидания истекло")));
+    const late = () => req.destroy(new Error("время ожидания истекло"));
+    // timeout у запроса — это тишина в канале; ответ, который «капает», ждём не дольше.
+    const hard = setTimeout(late, timeoutMs + 5000);
+    req.on("close", () => clearTimeout(hard));
+    req.on("timeout", late);
     req.on("error", reject);
     if (body) req.write(body);
     req.end();

@@ -60,7 +60,7 @@ function numberOf(v) {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v !== "string") return null;
   const s = v.replace(/[\s\u00a0\u202f₽]/g, "").replace(",", ".");
-  return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null;
+  return s.length <= 40 && /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null;
 }
 
 /** Штрихкод упаковки: 8–14 цифр; из кода «Честного знака» — его GTIN. */
