@@ -23,7 +23,7 @@ import { buildAccountingSheets, buildStockReportSheets, buildXlsx, unfiscalized 
 import { menuAbc, abcSummary } from './menu-abc.js';
 import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from './staff-schedule.js';
 import { bindJournals } from './journals.js';
-import { bindTraining, trainingCardHtml } from './training.js';
+import { bindTraining, trainingCardHtml, trainingLinkHtml } from './training.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
 import { hallPicture, hallPlanSvg } from './hall-plan.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
@@ -10267,6 +10267,7 @@ function watchDashboardData(tenantId) {
         <p class="small muted guide-intro">Как настроить заведение и работать в кассе каждый день. Найдите нужное через поиск или выберите раздел.</p>
         ${trainingCardHtml('admin', { esc })}
         ${trainingCardHtml('staff', { esc })}
+        ${trainingCardHtml('stock', { esc })}
         ${guideBodyHtml(guideOpen, true)}
         <div class="card guide-share">
           <div class="small"><b>Ссылка для сотрудников</b> — инструкция открывается без входа в кабинет:</div>
@@ -10761,6 +10762,7 @@ function watchDashboardData(tenantId) {
 
       return `
         <h2>Склад</h2>
+        ${trainingLinkHtml('stock', 'Посмотрите видео: склад от прихода до ревизии')}
         ${stockItems && stockItems.length ? `<nav class="set-toc" aria-label="Разделы склада">${[
           ['f-stk-box', 'Остатки'], ['f-rcp-box', 'Техкарты'], ['f-upd-sec', 'Приход по накладной'], ['f-rcj-sec', 'Журнал поступлений'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
           ['f-fc-sec', 'Фудкост и закупка'], ['f-fifo-sec', 'Партии и сроки'], ['f-srep-sec', 'Отчёты'],
@@ -10870,7 +10872,7 @@ function watchDashboardData(tenantId) {
     if (activeTab === 'team') bindJournalsCard(tenantId, tenant?.name || '', generalSettings?.timezone || 'Europe/Moscow',
       (id) => { const e = (employees || []).find((x) => x.id === id); return e ? empName(e) : ''; },
       (id) => { const e = (employees || []).find((x) => x.id === id); return e ? (POSITION_LABELS[e.position] || '').replace(/\s*\(.*/, '') || (e.role === 'admin' ? 'Администратор' : '') : ''; });
-    if (['team', 'guide', 'overview'].includes(activeTab)) bindTraining({ esc, uiDialog, toast });
+    if (['team', 'guide', 'overview', 'stock', 'accounting'].includes(activeTab)) bindTraining({ esc, uiDialog, toast });
     if (activeTab === 'team' && $('f-af-box')) bindAntifraudBox(tenantId, draw);
     if (activeTab === 'team' && $('f-vf-box')) bindVisionFeed(tenantId, draw);
     if (activeTab === 'guests') bindGuestsTab(tenantId, draw);

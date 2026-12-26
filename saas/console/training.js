@@ -78,6 +78,32 @@ export const TRAINING = {
       [657, 'Тариф и помощь'],
     ],
   },
+  stock: {
+    title: 'Видео про склад',
+    text: 'Как завести продукт, принять товар по накладной и QR, вести долги поставщикам, списывать, собирать техкарты и проводить ревизию.',
+    copy: 'Скопировать ссылку',
+    copied: 'Ссылка скопирована',
+    video: 'media/sklad.mp4?v=1',
+    poster: 'media/sklad.jpg?v=1',
+    length: '6:20',
+    chapters: [
+      [10, 'Как устроен склад'],
+      [31, 'Новый продукт'],
+      [53, 'Приход: сканером и вручную'],
+      [79, 'Долг и оплата поставщику'],
+      [109, 'Приход: по фото накладной'],
+      [131, 'Приход: электронная накладная'],
+      [158, 'Списание'],
+      [183, 'Исправить ошибку'],
+      [207, 'Техкарты'],
+      [232, 'Заготовки'],
+      [258, 'Разделка'],
+      [281, 'Ревизия'],
+      [306, 'Что заказать'],
+      [328, 'Посуда'],
+      [346, 'Сроки, фудкост и отчёты'],
+    ],
+  },
 };
 
 const chaptersOf = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'глава' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? 'главы' : 'глав'}`;
@@ -109,6 +135,10 @@ export function trainingCardHtml(id, { esc, open = false }) {
     <details class="train-more" data-keep="train-${id}"${open ? ' open' : ''}><summary>Содержание: ${chaptersOf(v.chapters.length)}</summary>${chaptersHtml(id, esc)}</details>
   </div>`;
 }
+
+/** Строка-ссылка на ролик там, где карточка заняла бы пол-экрана. */
+export const trainingLinkHtml = (id, text) =>
+  `<p class="small muted train-link"><a href="#" data-train-open="${id}">${text}</a>, ${TRAINING[id].length}</p>`;
 
 /** Кнопки карточек на странице. */
 export function bindTraining({ esc, uiDialog, toast }) {
