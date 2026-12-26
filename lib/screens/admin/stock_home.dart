@@ -22,6 +22,7 @@ import 'chain_transfer_screen.dart';
 import 'inventory_item_detail_screen.dart';
 import 'processing_screen.dart';
 import 'receipts_journal_screen.dart';
+import 'supplier_debts_screen.dart';
 import 'receiving_screen.dart';
 import 'writeoff_screen.dart';
 import '../../widgets/data_wait.dart';
@@ -302,6 +303,8 @@ class _StockHomeState extends State<StockHome> {
           row(ctx, 'new', Icons.add_box_outlined, 'Новый продукт', 'Отсканировать или вписать название', () => _new(all)),
           row(ctx, 'journal', Icons.receipt_long_outlined, 'Журнал поступлений', 'Что пришло, от кого и когда. Исправить ошибку',
               () => _go(const ReceiptsJournalScreen())),
+          row(ctx, 'debts', Icons.handshake_outlined, 'Расчёты с поставщиками', 'Кому и сколько должны, что уже оплатили',
+              () => _go(const SupplierDebtsScreen())),
           row(ctx, 'cut', Icons.content_cut_rounded, 'Разделка и переработка', 'Из одного сырья — несколько продуктов',
               () => _go(ProcessingScreen(employee: widget.employee))),
           if (AppScope.chainId != null)

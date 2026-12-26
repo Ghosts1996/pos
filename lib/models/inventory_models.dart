@@ -380,6 +380,27 @@ class InventoryItem {
 /// ручная корректировка или результат ревизии. История ведётся
 /// отдельной коллекцией (а не переписыванием остатка "молча"), чтобы всегда
 /// можно было посмотреть, откуда взялась та или иная цифра остатка.
+class SupplierPay {
+  final double amount;
+  final DateTime at;
+  final String _by;
+
+  /// Выплата из ящика кассы, если платили наличными из неё.
+  final String opId;
+  const SupplierPay({required this.amount, required this.at, String by = '', this.opId = ''}) : _by = by;
+  String get by => Pd.whoName(_by);
+
+  static List<SupplierPay> listOf(Object? v) => [
+        if (v is List)
+          for (final x in v)
+            if (x is Map && x['amount'] is num && x['at'] is Timestamp)
+              SupplierPay(
+                  amount: (x['amount'] as num).toDouble(), at: (x['at'] as Timestamp).toDate(), by: '${x['by'] ?? ''}', opId: '${x['opId'] ?? ''}'),
+      ];
+
+  Map<String, dynamic> toMap() => {'amount': amount, 'at': Timestamp.fromDate(at), 'by': _by, if (opId.isNotEmpty) 'opId': opId};
+}
+
 class InventoryMovement {
   final String id;
   final String itemId;
@@ -425,6 +446,10 @@ class InventoryMovement {
   final double? wasQty;
   final double prevCost;
 
+  /// Накладную взяли в долг; оплаты — у первой её строки.
+  final bool onCredit;
+  final List<SupplierPay> pays;
+
   InventoryMovement({
     required this.id,
     required this.itemId,
@@ -445,6 +470,8 @@ class InventoryMovement {
     this.invoiceKey = '',
     this.wasQty,
     this.prevCost = 0,
+    this.onCredit = false,
+    this.pays = const [],
   }) : _employeeName = employeeName;
 
   /// Списание по чеку — в истории его можно скрыть.
@@ -506,6 +533,8 @@ class InventoryMovement {
       invoiceKey: (data['invoiceKey'] ?? '').toString(),
       wasQty: (data['wasQty'] as num?)?.toDouble(),
       prevCost: (data['prevCost'] as num?)?.toDouble() ?? 0,
+      onCredit: data['onCredit'] == true,
+      pays: SupplierPay.listOf(data['pays']),
     );
   }
 

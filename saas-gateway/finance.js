@@ -89,7 +89,7 @@ function calendar(list, fromYmd) {
  */
 const SALARY_RE = /зарплат|аванс|оклад/i; // как cashOpPosting в ledger.js
 
-function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts }) {
+function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts, paidReceipts = receipts }) {
   const sessions = (data.sessions || []).filter((s) => s && s.status === "closed" && !s.closedWithoutPayment && s.training !== true);
   const refunds = (data.refunds || []).filter((s) => s && s.refunded === true && !s.closedWithoutPayment && s.training !== true);
   const total = (s) => X.checkTotal(s, excludeTobacco, X.BILL_TOBACCO_RE);
@@ -112,7 +112,7 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
   const ops = (cashOps || []).filter((o) => o && o.cancelled !== true);
   const opSum = (t) => r2(ops.filter((o) => o.type === t).reduce((s, o) => s + num(o.amount), 0));
   // Зарплата из ящика уже в «зарплате» — второй раз не считаем (так же в проводках).
-  const cashPayouts = r2(ops.filter((o) => o.type === "payout" && !SALARY_RE.test(String(o.comment || ""))).reduce((s, o) => s + num(o.amount), 0));
+  const cashPayouts = r2(ops.filter((o) => o.type === "payout" && !o.supplierPay && !SALARY_RE.test(String(o.comment || ""))).reduce((s, o) => s + num(o.amount), 0));
   const cashRefunds = opSum("refund");
   const cashIn = opSum("deposit");
   const exp = expenses;
@@ -126,7 +126,8 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
   // Угощение — в выручке по цене меню, но денег за него не пришло: расход, как и
   // в «Бухгалтерии» (Дт 44 Кт 90.01).
   const profit = r2(gross - losses - comp - salary - acquiring - aggregatorFee - expTotal);
-  const purchases = r2(receipts);
+  // Деньги за товар: оплаченное сразу и оплаты накладных, взятых в долг.
+  const purchases = r2(paidReceipts);
   const inflow = r2(cash + card + online + aggregator + cashIn);
   const outflow = r2(purchases + salary + cashPayouts + cashRefunds + expTotal + acquiring + aggregatorFee);
   return {
@@ -192,15 +193,18 @@ function createFinance(deps) {
     const settings = { acquiringPct: 0, ...(settingsSnap.exists ? settingsSnap.data() : {}) };
     // Закупки: приходы с ценой партии за месяц (цена за кг/л/шт × количество).
     const toPU = (q, u) => (u === "g" || u === "ml" ? q / 1000 : q);
-    let receipts = 0;
+    let receipts = 0, paidReceipts = 0;
     for (const m of moves) {
       const at = ms(m.createdAt);
+      for (const p of Array.isArray(m.pays) ? m.pays : []) if (p && ms(p.at) >= from && ms(p.at) < to) paidReceipts += num(p.amount);
       if (m.type !== "receipt" || at < from || at >= to || !(num(m.delta) > 0) || !fifo.isLive(m)) continue;
       // Единица строки, а не позиции: её могли сменить с граммов на килограммы.
-      receipts += toPU(num(m.delta), m.unit || (stock[m.itemId] || {}).unit) * num(m.unitCost);
+      const cost = toPU(num(m.delta), m.unit || (stock[m.itemId] || {}).unit) * num(m.unitCost);
+      receipts += cost;
+      if (m.onCredit !== true) paidReceipts += cost;
     }
     const expenses = expensesOf(list, ym, days);
-    const sum = summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts });
+    const sum = summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settings, receipts, paidReceipts });
     // Банковская выписка (bank.js): проводки по расчётному счёту и суммы для налога.
     const bank = bankMonth(bankSnap.docs.map((d) => d.data() || {}), expenses);
     // Официальная зарплата по окладам (taxes.js): начисление, НДФЛ, взносы — для бухгалтерии и налога.

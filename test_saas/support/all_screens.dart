@@ -34,6 +34,7 @@ import 'package:hookah_pos/screens/admin/payroll_screen.dart';
 import 'package:hookah_pos/screens/admin/processing_screen.dart';
 import 'package:hookah_pos/screens/admin/purchase_screen.dart';
 import 'package:hookah_pos/screens/admin/receipts_journal_screen.dart';
+import 'package:hookah_pos/screens/admin/supplier_debts_screen.dart';
 import 'package:hookah_pos/screens/admin/receiving_screen.dart';
 import 'package:hookah_pos/screens/admin/recipes_tab.dart';
 import 'package:hookah_pos/screens/admin/reports_screen.dart';
@@ -146,6 +147,7 @@ Map<String, Widget Function()> allScreens({
     'что заказать': () => const PurchaseScreen(),
     'приход': () => const ReceivingScreen(),
     'журнал поступлений': () => const ReceiptsJournalScreen(),
+    'расчёты с поставщиками': () => const SupplierDebtsScreen(),
     'техкарты': () => const Scaffold(body: RecipesTab()),
     'второе юрлицо': () => const SecondLegalEntityScreen(),
     'QR столов': () => const TableQrScreen(),

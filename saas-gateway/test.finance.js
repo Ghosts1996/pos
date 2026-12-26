@@ -87,6 +87,13 @@ const t = store.collection("tenants").doc(TID);
   assert.ok(r.body.calendar.some((x) => x.on === "2026-12-25" && x.amount === 50000), JSON.stringify(r.body.calendar));
   assert.equal(r.body.regular.length, 1);
 
+  // Август: товар на 1 000 взяли в долг, 400 отдали из ящика, остальное ещё должны.
+  await M.doc("d1").set({ itemId: "oil", type: "receipt", unit: "kg", delta: 10, unitCost: 100, createdAt: ts(msk(8, 5)), onCredit: true, creditOpen: true, pays: [{ amount: 400, at: ts(msk(8, 9)), by: "" }] });
+  await M.doc("d2").set({ itemId: "oil", type: "receipt", unit: "kg", delta: 1, unitCost: 250, createdAt: ts(msk(8, 6)) });
+  await t.collection("cashOps").doc("c9").set({ type: "payout", amount: 400, comment: "Оплата поставщику Луг", supplierPay: true, createdAt: ts(msk(8, 9)) });
+  r = await call("owner", { month: "2026-08" });
+  assert.equal(r.body.cash.out.purchases, 650, "оплачено сразу 250 + 400 по долгу, а не весь приход");
+  assert.equal(r.body.cash.out.cashPayouts, 0, "выплата поставщику из ящика второй раз не считается");
   r = await call("owner", { month: "2026-10" });
   assert.deepEqual([r.body.pnl.revenue, r.body.pnl.aggregatorFee, r.body.pnl.profit], [1000, 250, 750], "комиссия агрегатора уменьшает прибыль");
   assert.deepEqual([r.body.cash.in.aggregator, r.body.cash.out.aggregatorFee, r.body.cash.net], [1000, 250, 750]);

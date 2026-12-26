@@ -26,6 +26,7 @@ import '../../widgets/editor_parts.dart';
 import '../../widgets/receiving_line.dart';
 import '../../widgets/scan_resolver.dart';
 import '../../widgets/stock_picker.dart';
+import '../../widgets/supplier_pay.dart';
 import 'egais_waybills_screen.dart';
 import 'receipts_journal_screen.dart';
 
@@ -744,6 +745,8 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _headCard(doc),
+              const SizedBox(height: 8),
+              PaidSwitch(credit: doc.credit, onChanged: (v) => _setCredit(doc, v)),
               const SizedBox(height: 10),
               // Наверху: в длинной накладной кнопку под строками не найти.
               FilledButton.icon(
@@ -773,6 +776,12 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
         );
       },
     );
+  }
+
+  /// «В долг» — сразу спрашиваем, у кого взяли: иначе долг потом не найти.
+  void _setCredit(InvoiceDoc doc, bool v) {
+    setState(() => doc.credit = v);
+    if (v && doc.supplier.isEmpty) _editHead();
   }
 
   Widget _headCard(InvoiceDoc doc) {

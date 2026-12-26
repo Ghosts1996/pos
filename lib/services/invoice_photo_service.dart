@@ -133,6 +133,7 @@ class InvoicePhotoService {
       final extra = <String, dynamic>{
         'invoiceKey': key,
         if (doc.supplier.isNotEmpty) 'supplier': doc.supplier,
+        if (doc.credit) ...{'onCredit': true, 'creditOpen': true},
         if (l.expires != null) 'expiresAt': ymdOf(l.expires!),
         if (l.vet.isNotEmpty) 'vetUuid': l.vet,
       };

@@ -165,6 +165,9 @@ class InvoiceDoc {
   String date;
   final List<InvoiceLine> lines;
 
+  /// Товар взяли в долг: поставщику заплатят позже.
+  bool credit = false;
+
   /// Откуда строки: ai — ИИ заведения, ocr — распознавание на сервере без
   /// ИИ, text — текст PDF, manual — вписаны на кассе, scan — насканированы,
   /// egais — накладная ЕГАИС.
@@ -328,6 +331,7 @@ class InvoiceDoc {
         'date': date,
         'via': via,
         if (fixedKey.isNotEmpty) 'key': fixedKey,
+        if (credit) 'credit': true,
         'lines': [for (final l in lines) l.toJson()],
       };
 
@@ -342,5 +346,5 @@ class InvoiceDoc {
           for (final l in (d['lines'] as List? ?? const []))
             if (l is Map) InvoiceLine.fromJson(Map<String, dynamic>.from(l)),
         ],
-      );
+      )..credit = d['credit'] == true;
 }

@@ -16,6 +16,8 @@ import '../../widgets/app_backdrop.dart';
 import '../../widgets/data_wait.dart';
 import '../../widgets/expiry_field.dart';
 import '../../widgets/list_search_field.dart';
+import '../../widgets/supplier_pay.dart';
+import 'supplier_debts_screen.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String _day(DateTime d) => '${_two(d.day)}.${_two(d.month)}.${d.year}';
@@ -37,6 +39,8 @@ class _ReceiptsJournalScreenState extends State<ReceiptsJournalScreen> {
   static const _page = 300;
   int _limit = _page;
   String _query = '';
+  bool _unpaid = false;
+  late final _debts = ReceiptsJournal.debts();
   late Stream<List<InventoryMovement>> _stream = ReceiptsJournal.stream(limit: _limit);
 
   @override
@@ -62,12 +66,54 @@ class _ReceiptsJournalScreenState extends State<ReceiptsJournalScreen> {
                   padding: centeredListPadding(context, maxWidth: 760, horizontal: 4, top: 0, bottom: 0),
                   child: ListSearchField(hint: 'Поставщик, продукт или номер', onChanged: (v) => setState(() => _query = v)),
                 ),
-                Expanded(child: _list(shown, more)),
+                StreamBuilder<List<ReceiptDoc>>(
+                  stream: _debts,
+                  builder: (context, snap) => _debtBar(snap.data ?? const []),
+                ),
+                Expanded(
+                  child: _unpaid
+                      ? StreamBuilder<List<ReceiptDoc>>(
+                          stream: _debts,
+                          builder: (context, snap) => snap.hasData
+                              ? _list([
+                                  for (final d in snap.data!.reversed)
+                                    if (_query.isEmpty || searchMatches(_query, [d.supplier, d.lines.first.reason, _day(d.at), for (final l in d.lines) l.itemName])) d,
+                                ], false)
+                              : DataWait(snap.error),
+                        )
+                      : _list(shown, more),
+                ),
               ]);
             },
           ),
         ),
       );
+
+  /// Сколько всего должны и переключатель «Все / Не оплачены».
+  Widget _debtBar(List<ReceiptDoc> debts) {
+    final sum = debts.fold<double>(0, (a, d) => a + d.debt);
+    return Padding(
+      padding: centeredListPadding(context, maxWidth: 760, horizontal: 14, top: 4, bottom: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SupplierDebtCard(
+          sum: sum,
+          count: debts.length,
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SupplierDebtsScreen())),
+        ),
+        if (debts.isNotEmpty || _unpaid) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            ChoiceChip(label: const Text('Все'), selected: !_unpaid, onSelected: (_) => setState(() => _unpaid = false)),
+            ChoiceChip(
+                key: const Key('journal-unpaid'),
+                label: Text('Не оплачены ${debts.length}'),
+                selected: _unpaid,
+                onSelected: (_) => setState(() => _unpaid = true)),
+          ]),
+        ],
+      ]),
+    );
+  }
 
   Widget _list(List<ReceiptDoc> docs, bool more) {
     if (docs.isEmpty && !more) {
@@ -75,7 +121,7 @@ class _ReceiptsJournalScreenState extends State<ReceiptsJournalScreen> {
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Text(
-            _query.isEmpty ? 'Поступлений ещё не было. Проведите приход, и он появится здесь.' : 'Ничего не нашлось',
+            _unpaid && _query.isEmpty ? 'Всё оплачено, долгов нет' : _query.isEmpty ? 'Поступлений ещё не было. Проведите приход, и он появится здесь.' : 'Ничего не нашлось',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 15.5, height: 1.4, color: AppColors.textMuted),
           ),
@@ -102,7 +148,7 @@ class _ReceiptsJournalScreenState extends State<ReceiptsJournalScreen> {
       rows.add(_DocCard(
         key: ValueKey(d.id),
         doc: d,
-        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _ReceiptScreen(id: d.id, first: d, limit: _limit))),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReceiptScreen(id: d.id, first: d, limit: _limit))),
       ));
     }
     if (more) {
@@ -179,6 +225,7 @@ class _DocCard extends StatelessWidget {
                         letterSpacing: -0.3,
                         color: off || doc.sum <= 0 ? AppColors.textMuted : AppColors.textPrimary,
                         fontFeatures: const [FontFeature.tabularFigures()])),
+                if (!off && doc.sum > 0) Padding(padding: const EdgeInsets.only(top: 4), child: PayMark(doc)),
                 const SizedBox(height: 4),
                 Text(off ? _time(doc.at) : '${_time(doc.at)}, ${_lines(live.length)}', style: TextStyle(fontSize: 13.5, color: AppColors.textMuted)),
               ]),
@@ -191,17 +238,17 @@ class _DocCard extends StatelessWidget {
 }
 
 /// Одно поступление: строки, поставщик, исправления.
-class _ReceiptScreen extends StatefulWidget {
+class ReceiptScreen extends StatefulWidget {
   final String id;
   final ReceiptDoc first;
   final int limit;
-  const _ReceiptScreen({required this.id, required this.first, required this.limit});
+  const ReceiptScreen({super.key, required this.id, required this.first, required this.limit});
 
   @override
-  State<_ReceiptScreen> createState() => _ReceiptScreenState();
+  State<ReceiptScreen> createState() => _ReceiptScreenState();
 }
 
-class _ReceiptScreenState extends State<_ReceiptScreen> {
+class _ReceiptScreenState extends State<ReceiptScreen> {
   late final _stream = ReceiptsJournal.stream(limit: widget.limit);
   bool _busy = false;
 
@@ -304,6 +351,7 @@ class _ReceiptScreenState extends State<_ReceiptScreen> {
                 padding: centeredListPadding(context, maxWidth: 760, horizontal: 14, top: 4, bottom: 28),
                 children: [
                   _head(doc),
+                  if (doc.sum > 0 || doc.pays.isNotEmpty) ...[const SizedBox(height: 10), SupplierPayBlock(doc: doc)],
                   const SizedBox(height: 12),
                   Material(
                     color: AppColors.surface,

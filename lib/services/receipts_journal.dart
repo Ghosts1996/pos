@@ -4,12 +4,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'net_status.dart';
 import '../data/app_db.dart';
+import '../models/cash_op.dart';
 import '../models/inventory_models.dart';
 import '../utils/parse.dart' show tidy;
 import '../utils/recipe_math.dart' show averagedCost;
 import 'app_scope.dart';
 import 'audit_log_service.dart';
 import 'firestore_service.dart';
+import 'people_directory.dart';
 
 double _r2(double v) => (v * 100).roundToDouble() / 100;
 
@@ -26,6 +28,19 @@ class ReceiptDoc {
   /// Строки, которые не отменили.
   List<InventoryMovement> get live => [for (final l in lines) if (!l.cancelled) l];
   double get sum => _r2(live.fold(0, (a, l) => a + lineSum(l)));
+
+  // ---------- Оплата поставщику ----------
+
+  bool get onCredit => lines.any((l) => l.onCredit);
+  List<SupplierPay> get pays => [for (final l in lines) ...l.pays]..sort((a, b) => a.at.compareTo(b.at));
+  double get paid => onCredit ? _r2(pays.fold(0, (a, p) => a + p.amount)) : sum;
+
+  /// Сколько ещё должны по этой накладной.
+  double get debt => onCredit && sum > paid ? _r2(sum - paid) : 0;
+
+  /// Отдали больше, чем стоит товар: накладную после оплаты уменьшили или
+  /// отменили. Эти деньги поставщик должен вернуть или зачесть.
+  double get over => onCredit && paid > sum ? _r2(paid - sum) : 0;
 
   static double lineSum(InventoryMovement l) => _r2(l.unit.convertTo(l.delta, l.unit.priceUnit) * l.unitCost);
 
@@ -148,6 +163,7 @@ class ReceiptsJournal {
         tx.update(itemRef, {if (to != was.delta) 'quantity': after, if (p.cost != null) 'costPrice': p.cost, 'updatedAt': now});
       }
     });
+    if (was.onCredit) await _reopen(was);
     if (price != was.unitCost) {
       unawaited(AuditLogService.instance.log(action: 'stock_price_changed', employeeName: employeeName, details: {
         'itemId': m.itemId,
@@ -171,6 +187,118 @@ class ReceiptsJournal {
       } catch (_) {}
     }
     return (after: after, priceKept: kept);
+  }
+
+  // ---------- Расчёты с поставщиками ----------
+
+  /// Неоплаченные накладные — все, даже давние.
+  static Stream<List<ReceiptDoc>> debts() => AppScope.col('inventoryMovements')
+      .where('creditOpen', isEqualTo: true)
+      .snapshots()
+      .map((s) => group([for (final d in s.docs) InventoryMovement.fromDoc(d)]).where((d) => d.debt > 0).toList()
+        ..sort((a, b) => a.at.compareTo(b.at)));
+
+  /// Все поступления одного поставщика, новые — первыми.
+  static Stream<List<ReceiptDoc>> ofSupplier(String name) => AppScope.col('inventoryMovements')
+      .where('supplier', isEqualTo: name)
+      .snapshots()
+      .map((s) => group([for (final d in s.docs) InventoryMovement.fromDoc(d)].where((m) => m.type == 'receipt').toList())
+          .where((d) => d.live.isNotEmpty || d.pays.isNotEmpty)
+          .toList()
+        ..sort((a, b) => b.at.compareTo(a.at)));
+
+  /// Количество или цену исправили после оплаты — накладная снова в долгах,
+  /// если стала дороже, и уходит из них, если долга не осталось.
+  static Future<void> _reopen(InventoryMovement line) async {
+    final col = AppScope.col('inventoryMovements');
+    final snap = line.invoiceKey.isEmpty
+        ? [InventoryMovement.fromDoc(await col.doc(line.id).get())]
+        : [for (final d in (await col.where('invoiceKey', isEqualTo: line.invoiceKey).get()).docs) InventoryMovement.fromDoc(d)];
+    final doc = group([for (final m in snap) if (m.createdAt == line.createdAt) m]).firstOrNull;
+    if (doc == null) return;
+    final batch = _db.batch();
+    for (final l in doc.lines) {
+      batch.update(col.doc(l.id), {'creditOpen': doc.debt > 0});
+    }
+    await batch.commit().timeout(const Duration(seconds: 15));
+  }
+
+  /// Строка, у которой лежат оплаты: по ней же две кассы не заплатят дважды.
+  static DocumentReference<Map<String, dynamic>> _anchor(ReceiptDoc doc) =>
+      AppScope.col('inventoryMovements').doc((doc.lines.map((l) => l.id).toList()..sort()).first);
+
+  /// Пометить накладную «в долг» (или вернуть «оплачено», пока не платили).
+  static Future<void> setCredit(ReceiptDoc doc, bool credit, {required String employeeName}) async {
+    _online();
+    if (!credit && doc.pays.isNotEmpty) throw StateError('По накладной уже есть оплаты');
+    final batch = _db.batch();
+    for (final l in doc.lines) {
+      batch.update(AppScope.col('inventoryMovements').doc(l.id), {'onCredit': credit, 'creditOpen': credit});
+    }
+    await batch.commit().timeout(const Duration(seconds: 15));
+    unawaited(AuditLogService.instance.log(
+        action: credit ? 'supplier_debt' : 'supplier_debt_off', employeeName: employeeName, details: {'supplier': doc.supplier, 'amount': doc.sum}));
+  }
+
+  /// Заплатить поставщику [amount] (не больше долга). [shiftId] — деньги взяли
+  /// из ящика кассы этой смены: там появится выплата. Возвращает остаток долга.
+  static Future<double> pay(ReceiptDoc doc, double amount, {String shiftId = '', required String employeeName}) async {
+    _online();
+    if (!(amount > 0)) throw ArgumentError('Сумма должна быть больше нуля');
+    final ref = _anchor(doc), now = DateTime.now();
+    final op = shiftId.isEmpty ? null : AppScope.col('cashOps').doc();
+    var left = 0.0, took = 0.0;
+    await _db.runTransaction((tx) async {
+      final was = SupplierPay.listOf((await tx.get(ref)).data()?['pays']);
+      final rest = _r2(doc.sum - was.fold<double>(0, (a, p) => a + p.amount));
+      if (rest <= 0) throw StateError('Эту накладную уже оплатили');
+      took = _r2(amount > rest ? rest : amount);
+      left = _r2(rest - took);
+      final pays = [...was, SupplierPay(amount: took, at: now, by: Pd.who(employeeName), opId: op?.id ?? '')];
+      tx.update(ref, {'pays': [for (final p in pays) p.toMap()], 'onCredit': true, 'creditOpen': left > 0});
+      for (final l in doc.lines) {
+        if (l.id != ref.id) tx.update(AppScope.col('inventoryMovements').doc(l.id), {'onCredit': true, 'creditOpen': left > 0});
+      }
+      if (op != null) {
+        tx.set(op, {
+          ...CashOp(
+            id: op.id,
+            shiftId: shiftId,
+            type: CashOpType.payout,
+            amount: took,
+            comment: 'Оплата поставщику${doc.supplier.isEmpty ? '' : ' ${doc.supplier}'}',
+            employeeName: employeeName,
+            createdAt: now,
+          ).toMap(),
+          'supplierPay': true,
+        });
+      }
+    });
+    unawaited(AuditLogService.instance.log(
+        action: 'supplier_paid', employeeName: employeeName, details: {'supplier': doc.supplier, 'amount': took, if (op != null) 'cash': true}));
+    return left;
+  }
+
+  /// Отменить последнюю оплату: долг вернётся, деньги из ящика — тоже.
+  static Future<void> undoPay(ReceiptDoc doc, {required String employeeName}) async {
+    _online();
+    final ref = _anchor(doc), col = AppScope.col('inventoryMovements');
+    var amount = 0.0;
+    await _db.runTransaction((tx) async {
+      final was = SupplierPay.listOf((await tx.get(ref)).data()?['pays']);
+      if (was.isEmpty) throw StateError('Оплат по этой накладной нет');
+      final last = was.removeLast();
+      amount = last.amount;
+      final op = last.opId.isEmpty ? null : AppScope.col('cashOps').doc(last.opId);
+      final opOpen = op != null && (await tx.get(op)).data()?['cancelled'] == false;
+      tx.update(ref, {'pays': [for (final p in was) p.toMap()], 'creditOpen': true});
+      for (final l in doc.lines) {
+        if (l.id != ref.id) tx.update(col.doc(l.id), {'creditOpen': true});
+      }
+      if (opOpen) tx.update(op, {'cancelled': true, 'cancelledBy': Pd.who(employeeName), 'cancelledAt': Timestamp.fromDate(DateTime.now())});
+    });
+    unawaited(AuditLogService.instance.log(
+        action: 'supplier_pay_undone', employeeName: employeeName, details: {'supplier': doc.supplier, 'amount': amount}));
   }
 
   /// Поставщик у всего поступления.
