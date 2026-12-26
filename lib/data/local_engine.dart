@@ -664,6 +664,7 @@ class LocalEngine {
         if (path == _settledPath) {
           final keys = data?['keys'];
           if (keys is List) settled = keys;
+          _settledKeys.addAll(settled.whereType<String>());
           continue;
         }
         _putDoc(path, data, ver, seenAt: seenAt, notify: false, save: false);
@@ -708,6 +709,7 @@ class LocalEngine {
   /// диске файл очереди отстаёт, и после выключения питания касса без связи
   /// накладывала бы старую правку поверх новой (закрытый чек — «открыт»).
   final Set<String> _settledKeys = {};
+  bool _settledNew = false;
   static const _settledPath = '~settled';
   Future<void>? _saving;
 
@@ -778,7 +780,10 @@ class LocalEngine {
   /// Сервер ответил на пачку (принял или отказал) — она решена навсегда.
   void _settle(PendingBatch b) {
     pending.remove(b);
-    if (_store != null) _settledKeys.add(b.key);
+    if (_store != null) {
+      _settledKeys.add(b.key);
+      _settledNew = true;
+    }
     _savePending();
   }
 
@@ -791,7 +796,8 @@ class LocalEngine {
       // Сервер принял запись: сначала запоминаем итог, потом убираем её из
       // очереди. Иначе выключение питания между ними «открыло» бы без связи
       // уже закрытый чек.
-      final settled = _settledKeys.toList();
+      final settled = _settledNew ? _settledKeys.toList() : const <String>[];
+      _settledNew = false;
       if (_ackedDocs.isNotEmpty || settled.isNotEmpty) await _saveDocs(_ackedDocs, settled: settled);
       try {
         await _writeAtomic('pending.json', () => jsonEncode([
@@ -802,7 +808,9 @@ class LocalEngine {
                   'writes': [for (final w in b.writes) w.toWire()],
                 }
             ]));
-        _settledKeys.removeAll(settled); // в файле очереди их больше нет
+        // В файле очереди их больше нет — помним ещё два десятка последних:
+        // после выключения питания диск может вернуть прежний файл.
+        if (settled.length > 20) _settledKeys.removeAll(settled.take(settled.length - 20));
       } catch (e) {
         debugPrint('local-db: очередь записей не сохранена: $e');
       }

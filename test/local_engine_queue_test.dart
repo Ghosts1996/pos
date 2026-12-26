@@ -154,6 +154,10 @@ void main() {
       for (final b in engine.pending) {'key': b.key, 'writes': [for (final w in b.writes) w.toWire()]},
     ];
     await open;
+    // Файл очереди уже переписан, а выключение питания вернёт прежний.
+    final queue = File('${tmp.path}/pending.json');
+    await until(() => queue.existsSync() && queue.readAsStringSync() == '[]');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
     await ref.set({'status': 'закрыт'});
     final log = File('${tmp.path}/cache.log');
     await until(() => log.existsSync() && log.readAsStringSync().contains('закрыт'));
