@@ -447,7 +447,7 @@ class HallPanel extends StatelessWidget {
         ),
       );
 
-  /// «i» — что значит свет над столами.
+  /// «i» — что значит цвет стола.
   Widget _info(BuildContext context) => IconButton(
         key: const Key('hall-legend'),
         tooltip: 'Что значат цвета',
@@ -455,21 +455,41 @@ class HallPanel extends StatelessWidget {
         icon: Icon(Icons.info_outline_rounded, size: 23, color: AppColors.textMuted),
       );
 
-  static Widget _dot(HallSignal s, double size) {
+  /// Настоящий стол в этом состоянии: цвет в подсказке — ровно тот, что на схеме.
+  static Widget _sample(HallSignal s) {
     final art = HallArt.now;
-    final c = art.tone(s) ?? (s == HallSignal.busy ? art.busy : art.chairOff);
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: c,
-        boxShadow: s == HallSignal.free ? null : [BoxShadow(color: c.withValues(alpha: 0.55), blurRadius: size * 0.8)],
+    final seated = !const [HallSignal.free, HallSignal.reserved].contains(s);
+    return SizedBox.square(
+      dimension: 52,
+      child: FittedBox(
+        child: CustomPaint(
+          size: const Size.square(kHallTile),
+          painter: HallTablePainter(
+            TableModel(id: 'legend', name: '', x: 0, y: 0, seats: 4),
+            HallTableLook(
+              busy: seated,
+              alarm: seated ? art.tone(s) : null,
+              reserved: s == HallSignal.reserved,
+              left: s == HallSignal.busy ? 0.6 : (s == HallSignal.ending ? 0.15 : null),
+              guests: 4,
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  /// Каким светом что горит — на тех же цветах, что и схема.
+  /// Каким цветом что значит.
+  static String _colorName(HallSignal s) => switch (s) {
+        HallSignal.free => HallArt.isLight ? 'Песочный' : 'Тёмный с золотым краем',
+        HallSignal.busy => HallArt.isLight ? 'Тёмно-коричневый, по краю — сколько осталось времени' : 'Золотой, по краю — сколько осталось времени',
+        HallSignal.reserved => 'Фиолетовый, на столе — время брони',
+        HallSignal.ending => 'Оранжевый',
+        HallSignal.ready => 'Зелёный',
+        HallSignal.order => 'Голубой',
+        HallSignal.call || HallSignal.overdue => 'Красный',
+      };
+
   static Widget legend() => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -477,20 +497,24 @@ class HallPanel extends StatelessWidget {
           for (final s in const [
             HallSignal.free,
             HallSignal.busy,
-            HallSignal.reserved,
             HallSignal.ending,
             HallSignal.ready,
             HallSignal.order,
             HallSignal.call,
+            HallSignal.reserved,
           ])
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 11),
+              padding: const EdgeInsets.symmetric(vertical: 5),
               child: Row(children: [
-                _dot(s, 14),
+                _sample(s),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: Text(s == HallSignal.call ? 'Гость зовёт или время вышло' : s.label,
-                      style: TextStyle(fontSize: 16, height: 1.2, color: AppColors.textPrimary)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(s == HallSignal.call ? 'Гость зовёт или время вышло' : s.label,
+                        style: TextStyle(fontSize: 16, height: 1.2, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                    const SizedBox(height: 2),
+                    Text(_colorName(s), style: TextStyle(fontSize: 13.5, height: 1.25, color: AppColors.textMuted)),
+                  ]),
                 ),
               ]),
             ),
@@ -506,7 +530,7 @@ class HallPanel extends StatelessWidget {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Что значит свет над столом', style: _title.copyWith(fontSize: 21, color: AppColors.textPrimary)),
+              Text('Что значит цвет стола', style: _title.copyWith(fontSize: 21, color: AppColors.textPrimary)),
               const SizedBox(height: 10),
               legend(),
             ]),

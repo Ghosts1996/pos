@@ -50,7 +50,7 @@ void main() {
     expect(find.text('ещё 1'), findsOneWidget, reason: 'бронь — следом');
     await tester.tap(find.byKey(const Key('hall-legend')));
     await tester.pumpAndSettle();
-    expect(find.text('Что значит свет над столом'), findsOneWidget);
+    expect(find.text('Что значит цвет стола'), findsOneWidget);
     expect(find.text('Блюдо готово, заберите'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
