@@ -42,6 +42,9 @@ function classify(a, cfg = DEFAULTS) {
       if (pct < cfg.discountPct || d.card) return null;
       return { kind: "discount", label: `Скидка ${pct}% без карты`, weight: pct >= 30 ? 3 : 2, note: "" };
     }
+    // Бонусы вручную: щедрость «своим» видна владельцу.
+    case "bonus_adjusted":
+      return d.add === true ? { kind: "bonus", label: "Бонусы гостю вручную", weight: num(a.amount) >= 1000 ? 3 : 1, note: "" } : null;
     case "check_reopened":
       return { kind: "reopen", label: "Чек открыт заново", weight: 2, note: String(d.reason || "") };
     case "pin_bruteforce": {

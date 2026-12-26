@@ -20,6 +20,7 @@ import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/screens/employee/payment_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
+import 'package:hookah_pos/services/guest_link_service.dart';
 import 'package:hookah_pos/services/payment_terminal_service.dart';
 import 'package:hookah_pos/services/receipt_toggles.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
@@ -145,6 +146,42 @@ void main() {
   bool enabled(WidgetTester t) => t.widget<FilledButton>(find.byKey(const ValueKey('pay-button'))).onPressed != null;
 
   String? change(WidgetTester t) => t.widget<Text>(find.byKey(const ValueKey('pay-change'))).data;
+
+  testWidgets('касса выключилась после «Списать»: оплата открыта снова — бонусы зачтены, «назад» их возвращает', (t) async {
+    final link = GuestLinkService(), was = session;
+    Future<Map<String, dynamic>> guest() async => (await AppScope.loyaltyCol('clients').doc('pt-g').get()).data()!;
+    Future<void> hold(double amount) => t.runAsync(() async {
+          await AppScope.loyaltyCol('clients').doc('pt-g').set({'name': 'Анна', 'phone': '79005550055', 'bonusBalance': 500, 'visits': 1});
+          expect(await link.redeemBonuses(clientUid: 'pt-g', sessionId: was.id, requested: amount), amount);
+          session = SessionModel.fromDoc(await AppScope.col('sessions').doc(was.id).get());
+        });
+    await hold(100);
+    await open(t);
+    expect(button(t), 'Оплатить ${rub(1230)}');
+    expect(find.textContaining('Списано ${rub(100)}'), findsOneWidget);
+    await t.runAsync(() async => expect((await guest())['bonusBalance'], 400));
+    await t.tap(find.byType(BackButton).first);
+    for (var i = 0; i < 30; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await t.runAsync(() async => expect((await guest())['bonusBalance'], 500, reason: 'не оплатили — вернулись'));
+    await t.pumpWidget(const SizedBox());
+
+    // Списали 500, а из счёта потом убрали еду: бонусами можно закрыть только чай за 230.
+    await hold(500);
+    await open(t);
+    expect(button(t), 'Оплатить ${rub(1330)}');
+    await t.runAsync(() async {
+      for (var i = 0; i < 50 && (await guest())['bonusBalance'] != 500; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+      expect((await guest())['bonusBalance'], 500);
+    });
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(minutes: 2)); // ожидания записи, начатой под часами теста
+    session = was;
+  });
 
   testWidgets('способ — одним нажатием, сдача и сумма всегда на виду', (t) async {
     paymentTerminalService = _Terminal();

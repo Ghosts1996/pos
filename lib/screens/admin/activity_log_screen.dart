@@ -280,6 +280,8 @@ class _AuditTabState extends State<_AuditTab> {
     'pay_terms_changed': 'Изменены условия оплаты',
     'pin_bruteforce': 'Подбор PIN-кода: много неверных подряд',
     'cameras_changed': 'Изменён список камер',
+    'bonus_adjusted': 'Бонусы гостю вручную',
+    'guest_app_linked': 'Приложение привязано к гостю',
     'permission_override': 'Действие разрешил администратор',
     'stock_price_changed': 'Исправлена цена закупки',
     'supplier_debt': 'Поступление отмечено: взяли в долг',
@@ -320,6 +322,8 @@ class _AuditTabState extends State<_AuditTab> {
       case 'staff_shift_closed_manually':
         final end = t(details['endedAt']);
         return end.isEmpty ? '' : '\nКонец смены: $end';
+      case 'bonus_adjusted':
+        return '\n${details['add'] == true ? 'Начислены' : 'Списаны'}${'${details['reason'] ?? ''}'.isEmpty ? '' : ' — ${details['reason']}'}';
       case 'staff_shift_added':
       case 'staff_shift_cancelled':
         final r = range(details['startedAt'], details['endedAt']);

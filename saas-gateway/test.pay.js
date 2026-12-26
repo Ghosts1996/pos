@@ -154,6 +154,41 @@ test("гость дозаказал: прежняя ссылка гаснет, �
   assert.equal(store.get("tenants/t1/sessions/s1").guestPaidTotal, 500);
 });
 
+test("бонусы, уже списанные на кассе, гость второй раз не платит; QR курьера гаснет, когда гость платит сам", async () => {
+  let k = 0;
+  const { pay, store, calls } = makePay((url) => ({ status: 200, text: JSON.stringify(/register\.do/.test(url) ? { orderId: `o-${++k}`, formUrl: `https://pay.example/o-${k}` } : { orderStatus: 0 }) }));
+  const integ = { onlinePayProvider: "sber", onlinePayLogin: "shop-api", onlinePayPassword: "pw" };
+  store.set("tenants/t1/settings/integrations", { ...integ, onlinePayVerified: gp.credsPrint(gp.onlinePaySettings(integ)) });
+  store.set("tenants/t1/meta/venueProfile", { guestSbpPay: true, sellerName: "ООО «Тест»", sellerInn: "7707083893", sellerOgrn: "1027700132195", sellerAddress: "Москва, Тверская 1" });
+  store.set("tenants/t1/sessionClaims/s1", { uid: "guest1" });
+  const ses = { status: "active", clientUid: "guest1", orderItems: [{ name: "Чай", price: 100, qty: 5 }], bonusHold: { uid: "guest1", amount: 120 } };
+  store.set("tenants/t1/sessions/s1", ses);
+  const start = async () => { const res = {}; await pay.handleStart({ body: { tenantId: "t1", sessionId: "s1" } }, res); return res.body; };
+  const qr = await pay.courierPayStart("t1", "s1", { courierId: "c1", courierNo: 1 });
+  assert.equal(qr.amount, 380);
+  const own = await start();
+  assert.equal(own.amount, 380, "500 − 120 бонусов");
+  assert.notEqual(own.paymentId, qr.paymentId, "ссылка своя, а не курьера");
+  assert.equal(store.get(`tenants/t1/guestPayments/${qr.paymentId}`).status, "replaced");
+  assert.ok(calls.some((x) => /decline\.do$/.test(x.url)));
+  // Заказ завели на кассе (профиля гостя в нём нет) — QR курьера гаснет так же.
+  store.set("tenants/t1/sessions/s1", { ...ses, clientUid: "" });
+  const qr2 = await pay.courierPayStart("t1", "s1", { courierId: "c1", courierNo: 1 });
+  await start();
+  assert.equal(store.get(`tenants/t1/guestPayments/${qr2.paymentId}`).status, "replaced");
+  // Чужой счёт, переплата: платить нечего — и ничего не заводим.
+  store.set("tenants/t1/sessionClaims/s1", { uid: "guest2" });
+  await assert.rejects(start(), (e) => e.status === 403);
+  store.set("tenants/t1/sessionClaims/s1", { uid: "guest1" });
+  store.set("tenants/t1/sessions/s1", { ...ses, guestPaidTotal: 900 });
+  await assert.rejects(start(), (e) => e.status === 409 && /нечего оплачивать/.test(e.message));
+  assert.equal(gp.amountDue({ bill: 100, tips: 0, paid: 900 }), 0);
+  for (const amount of ["abc", -50, NaN, null]) {
+    store.set("tenants/t1/sessions/s1", { ...ses, bonusHold: { uid: "guest1", amount } });
+    assert.equal((await start()).amount, 500, `мусор вместо суммы: ${amount}`);
+  }
+});
+
 test("«Оплатить» нажали дважды — одна ссылка; счёт объединили, пока гость платил, — деньги в общем счёте", async () => {
   let k = 0;
   const { pay, store } = makePay(async (url) => {

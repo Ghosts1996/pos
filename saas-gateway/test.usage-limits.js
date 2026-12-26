@@ -160,7 +160,7 @@ async function main() {
   let took = 0;
   for (let i = 0; i < 80; i++) {
     const ref = `${V}/reservations/b${i}`;
-    r = await commit(x.idToken, [put(ref, { clientUid: x.uid, status: "new", tableId: "t1", phone: "79990000000", startTime: { __ts: Date.now() + 3600000 * (i + 1) }, durationMinutes: 120, guestsCount: 2 })], "203.0.113.7");
+    r = await commit(x.idToken, [put(ref, { clientUid: x.uid, status: "new", tableId: `t${i}`, phone: "79990000000", startTime: { __ts: Date.now() + 3600000 * (i + 1) }, durationMinutes: 120, guestsCount: 2 })], "203.0.113.7");
     if (r.status === 200) took++;
   }
   assert.strictEqual(took, LIMITS.create.reservations.user[0][0]);

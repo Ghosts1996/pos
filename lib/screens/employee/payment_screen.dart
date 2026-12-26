@@ -234,7 +234,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
   // способам оплаты: это уже оплаченные ранее деньги, а не выручка смены.
   // В чек они уходят в поле "за счёт заведения" (paymentComp), чтобы итог
   // сходился и X-отчёт не показывал недостачу.
-  double _bonusPaid = 0;
+  late double _bonusPaid = _usable(widget.session.bonusHold);
+  late BonusHold? _hold = widget.session.bonusHold;
+
+  /// Бонусы, уже списанные в счёт чека. Пока оплату не закончили, из счёта
+  /// могли убрать блюда — больше, чем можно закрыть бонусами, не зачитываем:
+  /// такие вернутся гостю.
+  double _usable(BonusHold? h) {
+    final s = widget.session;
+    return h == null || h.amount > toKop(s.promoBase * (1 - s.discountPercent / 100)) + 0.005 ? 0 : h.amount;
+  }
   String _clientUid = '';
 
   /// Оплата проведена — списанные бонусы/сертификаты возврату не подлежат.
@@ -384,11 +393,21 @@ class _PaymentScreenState extends State<PaymentScreen> {
     // на другой способ оплаты, если гость платит смешанно (как на кассе Restik).
     // Что гость уже оплатил по СБП со стола — сразу в «Оплату с терминала».
     _guestPaid = widget.session.guestPaidTotal;
+    if (_hold != null) {
+      _clientUid = _hold!.uid;
+      if (_bonusPaid <= 0) unawaited(GuestLinkService().releaseBonuses(widget.session.id).catchError((Object _) => 0.0));
+    }
     _defaultSplit(_total);
     _sessionSub = _fs.sessionStream(widget.session.id).listen((s) {
-      if (!mounted || s == null || (s.guestPaidTotal - _guestPaid).abs() < 0.005) return;
+      if (!mounted || s == null) return;
+      // Бонусы в счёт этого чека списали или вернули на другой кассе.
+      final held = _paidDone || _busy ? _bonusPaid : _usable(s.bonusHold);
+      if ((s.guestPaidTotal - _guestPaid).abs() < 0.005 && (held - _bonusPaid).abs() < 0.005) return;
       setState(() {
         _guestPaid = s.guestPaidTotal;
+        _bonusPaid = held;
+        _hold = s.bonusHold;
+        if (_hold != null) _clientUid = _hold!.uid;
         _followDue();
       });
     }, onError: (_) {});
@@ -591,16 +610,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _bonusPaid = 0;
 
     try {
-      if (bonus > 0 && _clientUid.isNotEmpty) {
-        await GuestLinkService().refundBonuses(
-          clientUid: _clientUid,
-          sessionId: widget.session.id,
-          amount: bonus,
-        );
-      }
+      await GuestLinkService().releaseBonuses(widget.session.id);
     } catch (_) {
-      // Сеть отвалилась — офлайн-кэш Firestore доотправит операции сам,
-      // когда связь вернётся (инкременты для этого и выбраны).
+      // Не вернулись сейчас — чек помнит списанное: зачтёт следующая оплата.
     }
   }
 
@@ -998,6 +1010,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         terminal: _closeWithoutPayment ? 0 : _revenueTerminal,
         terminalBank: _closeWithoutPayment ? '' : _terminalBankLabel,
         comp: _closeWithoutPayment ? 0 : _comp.parse() + _bonusPaid,
+        bonusSpent: _closeWithoutPayment ? 0 : _bonusPaid,
         aggregator: agg == null ? 0 : _aggAmount,
         aggregatorId: agg?.id ?? '',
         aggregatorName: agg?.label ?? '',
@@ -1155,6 +1168,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
             .then((_) => ReferralService.instance.rewardIfFirstVisit(_clientUid)));
       }
       _paidDone = true; // списанные бонусы/сертификаты ушли в оплату
+      // Бонусы списали на другой кассе, а сюда они не попали — вернуть гостю.
+      if (_bonusPaid <= 0 && _hold != null) unawaited(GuestLinkService().releaseBonuses(widget.session.id).catchError((Object _) => 0.0));
       if (kSaasMode && _terminalCharged > 0) unawaited(TerminalHeld.clear(widget.session.id));
       // Наличные — открыть денежный ящик (он подключён к чековому
       // принтеру). До печати чека, а не параллельно: Bluetooth-принтер не
@@ -1913,9 +1928,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   sessionId: widget.session.id,
                   // Бонусами можно оплатить только то, что не кальяны.
                   billTotal: _bonusLimit,
+                  hold: _bonusPaid > 0 ? _hold : null,
                   onApplied: (applied, profile) {
                     setState(() {
-                      _bonusPaid += applied;
+                      _bonusPaid = applied; // то же число, что помнит чек
                       _clientUid = profile.uid;
                       _watchGuest(profile.uid);
                       // Пересобираем поле "наличными": гость доплачивает

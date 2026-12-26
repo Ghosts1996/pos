@@ -198,6 +198,15 @@ function amountDue({ bill, tips, paid }) {
 }
 
 /**
+ * Что по счёту уже внесено: онлайн-оплаты и бонусы, которые касса списала в
+ * счёт этого чека (bonusHold), — иначе гость заплатил бы за них второй раз.
+ */
+function alreadyPaid(session) {
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+  return round2(n(session && session.guestPaidTotal) + n(session && session.bonusHold && session.bonusHold.amount));
+}
+
+/**
  * Реквизиты продавца в профиле заведения (meta/venueProfile): без них заказ
  * и оплата из приложения недоступны — гость должен видеть, у кого покупает
  * (ст. 9 и 26.1 закона «О защите прав потребителей»). Как sellerReady в
@@ -786,22 +795,24 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       .map((d) => d.data())
       .filter((x) => x.status === "pending" && x.method !== "link")
       .reduce((a, x) => a + (Number(x.amount) || 0), 0);
-    const bill = sessionBill(session, excludeTobacco);
-    let due = amountDue({ bill, tips, paid: Number(session.guestPaidTotal) || 0 });
+    let bill = sessionBill(session, excludeTobacco);
+    let due = amountDue({ bill, tips, paid: alreadyPaid(session) });
     if (due < 1) throw new HttpError(409, "По счёту нечего оплачивать");
 
     // Повторное нажатие — та же ссылка, а не второй платёж на ту же сумму.
     const fresh = Date.now() - 10 * 60 * 1000;
     const open = (await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs
       .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((p) => p.status === "pending" && p.clientUid === decoded.uid && !p.courierId);
-    const prev = open.find((p) => Math.abs((p.amount || 0) - due) < 0.005 &&
+      // QR курьера на этот же заказ — тоже: гость не должен заплатить и по нему.
+      .filter((p) => p.status === "pending" && (p.clientUid === decoded.uid || p.courierId));
+    const prev = open.find((p) => !p.courierId && Math.abs((p.amount || 0) - due) < 0.005 &&
       p.provider === creds.provider && p.url && (p.createdAt?.toMillis?.() || 0) > fresh);
     if (prev) return sendJson(res, 200, { paymentId: prev.id, payload: prev.url, url: prev.url, amount: due, provider: creds.provider });
     if (!demo && open.length && await closeStale(tenantId, creds, open)) {
       // Прежняя ссылка оказалась оплачена — остаток считаем заново.
       session = (await t.collection("sessions").doc(sessionId).get()).data() || session;
-      due = amountDue({ bill, tips, paid: Number(session.guestPaidTotal) || 0 });
+      bill = sessionBill(session, excludeTobacco);
+      due = amountDue({ bill, tips, paid: alreadyPaid(session) });
       if (due < 1) throw new HttpError(409, "Прошлая оплата прошла — счёт оплачен");
     }
 
@@ -950,7 +961,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     if (!seller) throw new HttpError(409, "Заведение не указало реквизиты продавца — примите оплату другим способом");
     const loyalty = (await t.collection("settings").doc("loyalty").get()).data() || {};
     const excludeTobacco = typeof loyalty.excludeTobaccoFromPromo === "boolean" ? loyalty.excludeTobaccoFromPromo : true;
-    const dueOf = (x) => amountDue({ bill: sessionBill(x, excludeTobacco), tips: 0, paid: Number(x.guestPaidTotal) || 0 });
+    const dueOf = (x) => amountDue({ bill: sessionBill(x, excludeTobacco), tips: 0, paid: alreadyPaid(x) });
     let due = dueOf(session);
     if (due < 1) throw new HttpError(409, "По заказу нечего оплачивать");
     // Повторное нажатие — тот же QR, а не второй платёж.

@@ -897,6 +897,8 @@ class FirestoreService {
         if (d.data()['status'] == 'pending') await d.reference.update({'sessionId': intoId});
       }
     } catch (_) {}
+    // Бонусы, списанные в счёт влитого чека и не оплаченные, — обратно гостю.
+    await GuestLinkService().releaseBonuses(fromId).catchError((Object _) => 0.0);
     await _releaseGuests(fromId);
     await syncTableBusyUntil(fromTable);
     if (intoTable != fromTable) await syncTableBusyUntil(intoTable);
@@ -1606,6 +1608,7 @@ class FirestoreService {
     double aggregatorCommission = 0,
     double deposit = 0,
     double debt = 0,
+    double bonusSpent = 0,
     String guestContact = '',
     bool closedWithoutPayment = false,
     bool receiptPrinted = false,
@@ -1662,6 +1665,8 @@ class FirestoreService {
       // Депозит и долг гостя (SaaS) — свои строки: не живые деньги смены.
       if (deposit > 0) 'paymentDeposit': deposit,
       if (debt > 0) 'paymentDebt': debt,
+      // Сколько из «за счёт заведения» — бонусы гостя: они ушли в оплату.
+      if (bonusSpent > 0) 'bonusSpent': bonusSpent,
       if (Pd.mirror) 'guestContact': guestContact,
       'closedWithoutPayment': closedWithoutPayment,
       'receiptPrinted': receiptPrinted,
@@ -2688,7 +2693,18 @@ class FirestoreService {
     try {
       final data = (await AppScope.col('sessions').doc(sessionId).get()).data();
       final uid = (data?['loyaltyClientUid'] as String?) ?? '';
-      if (uid.isNotEmpty) return uid;
+      // Карточку могли привязать к приложению — тогда гость живёт под новым
+      // номером, а история бонусов и депозита уже переписана на него.
+      if (uid.isNotEmpty) {
+        final here = await AppScope.loyaltyCol('clients').doc(uid).get();
+        if (here.exists) return uid;
+        for (final name in ['bonusOperations', if (kSaasMode) 'walletOps']) {
+          final moved = await AppScope.loyaltyCol(name).where('sessionId', isEqualTo: sessionId).limit(1).get();
+          final now = moved.docs.isEmpty ? '' : '${moved.docs.first.data()['clientUid'] ?? ''}';
+          if (now.isNotEmpty && now != uid) return now;
+        }
+        return uid;
+      }
       final ops = await AppScope.loyaltyCol('bonusOperations')
           .where('sessionId', isEqualTo: sessionId)
           .where('type', isEqualTo: 'accrual')

@@ -83,6 +83,35 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(saved(file).get(`${T}/auditLog/c2`).n, 1);
   ok("запись на диске раньше ответа; диск полон — касса повторит, второй раз не применится");
 
+  // Два гостя бронируют один стол в одну секунду — стол достаётся одному.
+  {
+    const at = (h) => ({ __ts: Date.UTC(2027, 0, 5, h) });
+    const time = admin.firestore.Timestamp;
+    const booking = (uid, table, hour, more = {}) => ({
+      clientUid: uid, status: "new", tableId: table, tableName: table, guestName: "", phone: "", guestsCount: 2, durationMinutes: 90,
+      startTime: ds.toWire(time.fromMillis(at(hour).__ts)), preOrder: [], sessionId: "", ...more,
+    });
+    const ask = (uid, id, d, key) => {
+      s.store.write(`${T}/contactReceipts/reservation_${id}`, { uid }, {});
+      return s.call(uid, "/db/commit", { ...(key ? { key } : {}), writes: [{ op: "set", path: `${T}/reservations/${id}`, data: d }] });
+    };
+    for (const g of ["g1", "g2", "g3"]) s.store.write(`${T}/clients/${g}`, { visits: 0 }, {});
+    const both = await Promise.all([ask("g1", "r1", booking("g1", "a", 15), "booking-key-000001"), ask("g2", "r2", booking("g2", "a", 16))]);
+    assert.deepStrictEqual(both.map((x) => x.status), [200, 409], JSON.stringify(both.map((x) => x.json)));
+    assert.strictEqual(both[1].json.code, "table-busy");
+    assert.strictEqual((await ask("g1", "r1", booking("g1", "a", 15), "booking-key-000001")).status, 200, "ответ потерялся — повтор своей брони не «занят»");
+    assert.strictEqual((await ask("g2", "r3", booking("g2", "b", 16))).status, 200, "соседний стол свободен");
+    assert.strictEqual((await ask("g3", "r4", booking("g3", "a", 17))).status, 200, "следом за первой бронью — можно");
+    assert.strictEqual((await ask("g2", "r5", booking("g2", "", 15))).status, 200, "без стола — подберёт хостес");
+    // Персонал решает сам: вторую бронь на тот же стол кассе не запрещаем.
+    r = await s.call("till", "/db/commit", { writes: [{ op: "set", path: `${T}/reservations/r6`, data: booking("", "a", 15) }] });
+    assert.strictEqual(r.status, 200);
+    s.store.write(`${T}/reservations/r1`, { status: "cancelled" }, { merge: true });
+    s.store.write(`${T}/reservations/r6`, { status: "cancelled" }, { merge: true });
+    assert.strictEqual((await ask("g2", "r7", booking("g2", "a", 15))).status, 200, "отменили — стол снова свободен");
+    ok("один стол на одно время: бронь у первого гостя, второму — «только что заняли»");
+  }
+
   // Удалили документ, сервер перезапустили: касса со старой копией узнаёт, что его нет.
   const had = (await s.call("till", "/db/get", { paths: [`${T}/tables/b`] })).json.docs[0];
   assert.ok(had.exists && had.ver > 0);

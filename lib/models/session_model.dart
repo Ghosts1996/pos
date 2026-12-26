@@ -627,6 +627,22 @@ class RefillEvent {
   Map<String, dynamic> toMap() => {'time': Timestamp.fromDate(time)};
 }
 
+/// Бонусы гостя, списанные в счёт чека: чей и сколько (sessions.bonusHold).
+class BonusHold {
+  final String uid;
+  final double amount;
+  const BonusHold(this.uid, this.amount);
+
+  Map<String, dynamic> toMap() => {'uid': uid, 'amount': amount};
+
+  static BonusHold? of(Map<String, dynamic>? session) {
+    final h = session?['bonusHold'];
+    if (h is! Map) return null;
+    final uid = '${h['uid'] ?? ''}', amount = h['amount'];
+    return uid.isEmpty || amount is! num || !amount.isFinite || amount <= 0 ? null : BonusHold(uid, amount.toDouble());
+  }
+}
+
 /// Модель сеанса (открытого счёта) за столом
 class SessionModel {
   final String id;
@@ -686,6 +702,9 @@ class SessionModel {
   /// Комиссия агрегатора на момент оплаты, % — для отчёта «к выплате»:
   /// договор могут поменять, а прошлые месяцы считаются по старой ставке.
   final double aggregatorCommission;
+
+  /// Бонусы, уже списанные в счёт этого чека, пока он не оплачен.
+  final BonusHold? bonusHold;
 
   /// Гость уже оплатил со стола по СБП (пишет шлюз после подтверждения банка).
   final double guestPaidTotal;
@@ -840,6 +859,7 @@ class SessionModel {
     this.aggregator = '',
     this.aggregatorName = '',
     this.aggregatorCommission = 0,
+    this.bonusHold,
     this.guestPaidTotal = 0,
     this.advancePaid = 0,
     this.reservationId = '',
@@ -923,6 +943,7 @@ class SessionModel {
       aggregator: asText(data['aggregator']),
       aggregatorName: asText(data['aggregatorName']),
       aggregatorCommission: (data['aggregatorCommission'] as num?)?.toDouble() ?? 0,
+      bonusHold: BonusHold.of(data),
       guestPaidTotal: (data['guestPaidTotal'] as num?)?.toDouble() ?? 0,
       advancePaid: (data['advancePaid'] as num?)?.toDouble() ?? 0,
       reservationId: (data['reservationId'] ?? '').toString(),

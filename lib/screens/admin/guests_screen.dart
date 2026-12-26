@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import '../../services/app_lock.dart';
+import '../../services/audit_log_service.dart';
 import '../../services/birthday_service.dart';
 import '../../services/firestore_service.dart';
 import '../../widgets/birthday_picker.dart';
@@ -127,6 +131,17 @@ class _GuestsScreenState extends State<GuestsScreen> {
 
   /// Начислить или списать бонусы вручную (SaaS): за жалобу, акцию,
   /// ошибку кассира. Причина попадает в историю бонусов гостя.
+  /// След в журнале действий: кто дал или списал бонусы, привязал приложение.
+  void _trace(String action, ClientProfile g, double amount, Map<String, dynamic> details) {
+    if (!kSaasMode) return;
+    unawaited(AuditLogService.instance.log(
+      action: action,
+      employeeName: AppLock.instance.employee?.name ?? '',
+      amount: amount,
+      details: {...details, 'guest': g.uid},
+    ));
+  }
+
   Future<void> _adjustBonuses(ClientProfile profile) async {
     final res = await showDialog<_BonusAdjust>(
       context: context,
@@ -142,6 +157,7 @@ class _GuestsScreenState extends State<GuestsScreen> {
       );
       if (!mounted) return;
       if (applied == 0) return say('Бонусы не изменились: на счёте гостя 0');
+      _trace('bonus_adjusted', profile, applied.abs(), {'add': applied > 0, if (res.note.isNotEmpty) 'reason': res.note});
       say(applied > 0
           ? 'Начислено ${applied.round()} бонусов'
           : 'Списано ${(-applied).round()} бонусов${-applied < res.amount ? ' (больше на счёте не было)' : ''}');
@@ -196,7 +212,9 @@ class _GuestsScreenState extends State<GuestsScreen> {
   }
 
   Future<void> _linkApp(ClientProfile g) async {
-    if (!await showLinkApp(context, g, service: _link) || !mounted) return;
+    if (!await showLinkApp(context, g, service: _link)) return;
+    _trace('guest_app_linked', g, g.bonusBalance, const {});
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('Приложение привязано — бонусы и история уже в нём')));
   }

@@ -30,6 +30,7 @@ const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
 const { createLocalDb } = require("./local-db");
+const { bookingClash } = require("./booking-clash");
 const { compile } = require("./rules-engine");
 
 // ------------------------------------------------------------ SQLite
@@ -331,6 +332,9 @@ function createSecureDb({ store, rulesSource, admin, now = () => Date.now() }) {
         getAfter: (q) => (overlay.has(q) ? overlay.get(q) ?? null : store.raw(q) ?? null),
       });
       if (!ok) throw denied(x.p);
+    }
+    if (plan.some((x) => bookingClash(store, auth, x.p, x.before, x.after))) {
+      throw new DataError("table-busy", "Этот стол только что заняли — выберите другой", 409);
     }
     const missing = plan.find((x) => x.missing && !x.opt);
     if (missing) throw new DataError("not-found", `Нет документа для обновления: ${missing.p}`, 404);

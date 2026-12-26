@@ -19,6 +19,7 @@ import 'pii_gateway_service.dart';
 import 'push_service.dart';
 import 'venue_service.dart';
 import '../utils/shared_stream.dart';
+import '../utils/cashback.dart';
 import '../utils/constants.dart';
 import '../utils/promo_policy.dart';
 import '../utils/venue_terms.dart';
@@ -363,6 +364,12 @@ class GuestLinkService {
     if (code.isNotEmpty) await AppScope.loyaltyCol('referralCodes').doc(code).set({'uid': newUid});
     for (final d in (await AppScope.col('reservations').where('clientUid', isEqualTo: old.uid).get()).docs) {
       if (const ['new', 'confirmed'].contains(d.data()['status'])) await d.reference.update({'clientUid': newUid});
+    }
+
+    // Бонусы, списанные в счёт ещё не оплаченного чека, — тоже его.
+    for (final d in (await AppScope.col('sessions').where('status', isEqualTo: 'active').get()).docs) {
+      final hold = BonusHold.of(d.data());
+      if (hold?.uid == old.uid) await d.reference.update({'bonusHold': BonusHold(newUid, hold!.amount).toMap()});
     }
 
     // Переносим и историю визитов. Она лежит подколлекцией внутри профиля,
@@ -1092,8 +1099,10 @@ class GuestLinkService {
   ///  • [billTotal] — сумма чека со скидкой. Она идёт в totalSpent и
   ///    двигает уровень, чем бы гость ни платил.
   ///
-  /// Идемпотентно: повторный вызов по тому же чеку ничего не начислит
-  /// (bonusAccruedFor) и не задвоит визит (id визита — id чека).
+  /// Идемпотентно: повторный вызов по тому же чеку ничего не начислит —
+  /// визит с id чека уже есть. Баланс, визит и строка истории — одной
+  /// записью: обрыв посередине оставлял кешбэк без визита, и возврат такого
+  /// чека его не забирал.
   Future<void> accrueBonuses({
     required String clientUid,
     required String sessionId,
@@ -1110,66 +1119,76 @@ class GuestLinkService {
     // Настройку могли поменять на другой кассе: проценты и «начислять ли».
     if (kSaasMode) await loadLoyaltyTierSettings().timeout(const Duration(seconds: 4), onTimeout: () {});
     final ref = _clients.doc(clientUid);
-    var bonus = 0.0;
-    var counted = false;
+    final visitRef = ref.collection('visits').doc(sessionId);
+    final opRef = AppScope.loyaltyCol('bonusOperations').doc();
 
     await _db.runTransaction((tx) async {
       final snap = await tx.get(ref);
-      if (!snap.exists) return;
+      var counted = false;
+      try {
+        counted = (await tx.get(visitRef)).exists;
+      } on FirebaseException catch (e) {
+        // Без связи касса визита не помнит — считаем новым: сервер проверит,
+        // когда очередь дойдёт.
+        if (e.code != 'unavailable') rethrow;
+      }
+      if (!snap.exists || counted) return;
 
       final data = snap.data()!;
       if (data['bonusAccruedFor'] == sessionId) return;
 
       final profile = ClientProfile.fromDoc(snap);
-      // Кешбэк — только с той доли чека, что не приходится на кальяны
-      // (табак нельзя стимулировать бонусами, см. PromoPolicy).
-      final all = items.fold(0.0, (a, i) => a + i.total);
-      final share = all > 0 ? PromoPolicy.promoBase(items) / all : 1.0;
-      bonus = (paidAmount * share * profile.cashbackPercent / 100).roundToDouble();
-      counted = true;
+      // Кешбэк — только с денег за то, что можно стимулировать бонусами
+      // (не кальяны и не табак, см. PromoPolicy).
+      final base = cashbackBase(
+        paid: paidAmount,
+        bill: billTotal,
+        total: items.fold(0.0, (a, i) => a + i.total),
+        promoBase: PromoPolicy.promoBase(items),
+        bonusSpent: bonusSpent,
+      );
+      final bonus = (base * profile.cashbackPercent / 100).roundToDouble();
+      final now = Timestamp.fromDate(DateTime.now());
+      // Гость уже сидит за другим счётом (чек разделили, он пересел) — тот
+      // счёт в его приложении не закрываем.
+      final active = '${data['activeSessionId'] ?? ''}';
+      final left = active.isEmpty || active == sessionId;
 
       tx.update(ref, {
-        'bonusBalance': profile.bonusBalance + bonus,
-        'totalSpent': profile.totalSpent + spent,
+        'bonusBalance': tidy(profile.bonusBalance + bonus),
+        'totalSpent': tidy(profile.totalSpent + spent),
         'visits': profile.visits + 1,
         'bonusAccruedFor': sessionId,
         if (data['bonusBurnAt'] != null) 'bonusBurnAt': FieldValue.delete(),
-        'activeSessionId': '',
-        'activeTableId': '',
-        if (AppScope.chainId != null) 'activeTenantId': '',
+        if (left) 'activeSessionId': '',
+        if (left) 'activeTableId': '',
+        if (left && AppScope.chainId != null) 'activeTenantId': '',
         // Чек закрыт — предложение оценить визит держится на этом поле,
         // activeSessionId здесь же обнуляется.
         'lastVisitId': sessionId,
-        'lastVisitAt': Timestamp.fromDate(DateTime.now()),
+        'lastVisitAt': now,
       });
-    });
-
-    if (!counted) return; // этот чек уже засчитан раньше
-
-    // Вечная история визитов гостя. Живёт отдельным документом, потому что
-    // сами чеки (коллекция sessions) гостю читать нельзя — там чужие счета.
-    // Id документа — id чека, поэтому повторная запись просто перезапишет
-    // ту же строку, а не создаст дубль.
-    await _clients.doc(clientUid).collection('visits').doc(sessionId).set({
-      'date': Timestamp.fromDate(DateTime.now()),
-      'tableName': tableName,
-      'total': spent,
-      'paid': paidAmount,
-      'bonusEarned': bonus,
-      'bonusSpent': bonusSpent,
-      'items': items
-          .map((i) => {'name': i.name, 'qty': i.qty, 'price': i.price})
-          .toList(),
-    });
-
-    if (bonus <= 0) return;
-    await AppScope.loyaltyCol('bonusOperations').add({
-      'clientUid': clientUid,
-      'sessionId': sessionId,
-      'type': 'accrual',
-      'amount': paidAmount,
-      'bonus': bonus,
-      'createdAt': Timestamp.fromDate(DateTime.now()),
+      // Вечная история визитов гостя. Живёт отдельным документом, потому что
+      // сами чеки (коллекция sessions) гостю читать нельзя — там чужие счета.
+      tx.set(visitRef, {
+        'date': now,
+        'tableName': tableName,
+        'total': spent,
+        'paid': paidAmount,
+        'bonusEarned': bonus,
+        'bonusSpent': bonusSpent,
+        'items': [for (final i in items) {'name': i.name, 'qty': i.qty, 'price': i.price}],
+      });
+      if (bonus > 0) {
+        tx.set(opRef, {
+          'clientUid': clientUid,
+          'sessionId': sessionId,
+          'type': 'accrual',
+          'amount': paidAmount,
+          'bonus': bonus,
+          'createdAt': now,
+        });
+      }
     });
   }
 
@@ -1214,32 +1233,55 @@ class GuestLinkService {
           .snapshots()
           .map((s) => s.docs.map(GuestVisit.fromDoc).toList()));
 
+  /// Списать бонусы в счёт оплаты чека. Возвращает, сколько списано: не
+  /// больше баланса.
+  ///
+  /// Списанное помнит сам чек (bonusHold) той же записью: касса выключилась
+  /// посреди оплаты — экран оплаты, открытый снова на любой кассе, зачтёт эти
+  /// бонусы, а не спишет ещё раз и не потеряет их. Повторное нажатие отдаёт
+  /// то, что уже списано.
   Future<double> redeemBonuses({
     required String clientUid,
     required String sessionId,
     required double requested,
   }) async {
+    if (clientUid.isEmpty || !requested.isFinite || requested <= 0) return 0;
     final ref = _clients.doc(clientUid);
+    final sessionRef = AppScope.col('sessions').doc(sessionId);
+    final opRef = AppScope.loyaltyCol('bonusOperations').doc();
     double applied = 0;
 
     await _db.runTransaction((tx) async {
+      applied = 0;
       final snap = await tx.get(ref);
+      final session = await tx.get(sessionRef);
       if (!snap.exists) return;
-      final balance = (snap.data()?['bonusBalance'] ?? 0).toDouble();
+      final data = session.data();
+      if (data != null) {
+        if ((data['status'] ?? 'active') != 'active') throw StateError('Этот чек уже закрыт');
+        final hold = BonusHold.of(data);
+        if (hold != null) {
+          if (hold.uid != clientUid) throw StateError('По этому чеку уже списаны бонусы другого гостя');
+          applied = hold.amount;
+          return;
+        }
+      }
+      final balance = ((snap.data()?['bonusBalance'] ?? 0) as num).toDouble();
       applied = requested > balance ? balance : requested;
-      if (applied <= 0) return;
-      tx.update(ref, {'bonusBalance': balance - applied});
-    });
-
-    if (applied > 0) {
-      await AppScope.loyaltyCol('bonusOperations').add({
+      if (applied <= 0) {
+        applied = 0;
+        return;
+      }
+      tx.update(ref, {'bonusBalance': tidy(balance - applied)});
+      if (data != null) tx.update(sessionRef, {'bonusHold': BonusHold(clientUid, applied).toMap()});
+      tx.set(opRef, {
         'clientUid': clientUid,
         'sessionId': sessionId,
         'type': 'redeem',
         'amount': applied,
         'createdAt': Timestamp.fromDate(DateTime.now()),
       });
-    }
+    });
     return applied;
   }
 
@@ -1253,7 +1295,7 @@ class GuestLinkService {
     String note = '',
     String by = '',
   }) async {
-    if (clientUid.isEmpty || delta == 0 || delta.isNaN) return 0;
+    if (clientUid.isEmpty || delta == 0 || !delta.isFinite) return 0;
     final ref = _clients.doc(clientUid);
     final clean = note.trim().replaceAll(RegExp(r'\s+'), ' ');
     final reason = clean.length > 120 ? clean.substring(0, 120) : clean;
@@ -1264,7 +1306,7 @@ class GuestLinkService {
       final balance = ((snap.data()?['bonusBalance'] ?? 0) as num).toDouble();
       applied = delta < 0 ? -(-delta > balance ? balance : -delta) : delta;
       if (applied == 0) return;
-      tx.update(ref, {'bonusBalance': balance + applied});
+      tx.update(ref, {'bonusBalance': tidy(balance + applied)});
       tx.set(AppScope.loyaltyCol('bonusOperations').doc(), {
         'clientUid': clientUid,
         'type': applied > 0 ? 'accrual' : 'redeem',
@@ -1278,30 +1320,37 @@ class GuestLinkService {
     return applied;
   }
 
-  /// Вернуть гостю бонусы, списанные на экране оплаты, если оплата так и
-  /// не была проведена (кассир вышел с экрана, оплату отменили).
+  /// Вернуть гостю бонусы, списанные на экране оплаты, если чек так и не
+  /// оплатили: кассир вышел с экрана, счёт отменили или влили в другой.
+  /// Возвращает, сколько вернули.
   ///
-  /// Без этого возврата получалась прямая потеря денег гостя: нажатие
-  /// «Списать» уменьшало баланс сразу, а выход с экрана оплаты оставлял
-  /// чек открытым — при следующем открытии экрана сумма к оплате была уже
-  /// полной, и бонусы просто исчезали.
-  Future<void> refundBonuses({
-    required String clientUid,
-    required String sessionId,
-    required double amount,
-  }) async {
-    if (clientUid.isEmpty || amount <= 0) return;
-    await _clients.doc(clientUid).set(
-      {'bonusBalance': FieldValue.increment(amount)},
-      SetOptions(merge: true),
-    );
-    await AppScope.loyaltyCol('bonusOperations').add({
-      'clientUid': clientUid,
-      'sessionId': sessionId,
-      'type': 'redeem_cancelled',
-      'amount': amount,
-      'createdAt': Timestamp.fromDate(DateTime.now()),
+  /// Сколько и кому — помнит чек. Поэтому второй раз не вернутся (двойное
+  /// «назад», две кассы), а бонусы, которыми чек уже оплатили на другой кассе
+  /// (sessions.bonusSpent), остаются потраченными.
+  Future<double> releaseBonuses(String sessionId) async {
+    if (sessionId.isEmpty) return 0;
+    final sessionRef = AppScope.col('sessions').doc(sessionId);
+    var back = 0.0;
+    await _db.runTransaction((tx) async {
+      back = 0;
+      final data = (await tx.get(sessionRef)).data();
+      final hold = BonusHold.of(data);
+      if (hold == null || (data!['bonusSpent'] as num? ?? 0) > 0) return;
+      final ref = _clients.doc(hold.uid);
+      final client = await tx.get(ref);
+      tx.update(sessionRef, {'bonusHold': FieldValue.delete()});
+      if (!client.exists) return;
+      back = hold.amount;
+      tx.update(ref, {'bonusBalance': tidy(((client.data()?['bonusBalance'] ?? 0) as num) + back)});
+      tx.set(AppScope.loyaltyCol('bonusOperations').doc(), {
+        'clientUid': hold.uid,
+        'sessionId': sessionId,
+        'type': 'redeem_cancelled',
+        'amount': back,
+        'createdAt': Timestamp.fromDate(DateTime.now()),
+      });
     });
+    return back;
   }
 
   // ---------- ОТЗЫВЫ ----------

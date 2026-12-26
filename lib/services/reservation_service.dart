@@ -518,7 +518,13 @@ class ReservationService {
         kind: 'reservation', id: ref.id, name: reservation.guestName, phone: reservation.phone);
     // Записанное на сервере — сразу и в копию на устройстве.
     People.instance.remember('reservation', ref.id, name: reservation.guestName, phone: reservation.phone);
-    await ref.set(reservation.toMap());
+    try {
+      await ref.set(reservation.toMap());
+    } on FirebaseException catch (e) {
+      // Другой гость нажал «Забронировать» на миг раньше (booking-clash.js).
+      if (e.code == 'table-busy') throw NoTablesAvailableException(reservation.startTime);
+      rethrow;
+    }
     await _writeSlot(
       reservationId: ref.id,
       tableId: reservation.tableId,

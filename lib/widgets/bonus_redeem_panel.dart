@@ -4,6 +4,7 @@ import '../services/app_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/client_models.dart';
+import '../models/session_model.dart' show BonusHold;
 import '../services/guest_link_service.dart';
 import '../services/people_directory.dart';
 import '../utils/phone_suggest.dart';
@@ -27,6 +28,9 @@ class BonusRedeemPanel extends StatefulWidget {
   final double billTotal;
   final void Function(double applied, ClientProfile profile) onApplied;
 
+  /// Уже списано в счёт этого чека (касса перезапускалась посреди оплаты).
+  final BonusHold? hold;
+
   /// Максимальная доля чека, которую можно закрыть бонусами (0..1).
   final double maxShare;
 
@@ -36,6 +40,7 @@ class BonusRedeemPanel extends StatefulWidget {
     required this.billTotal,
     required this.onApplied,
     this.maxShare = 0.5,
+    this.hold,
   });
 
   @override
@@ -48,7 +53,7 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
   final _amount = TextEditingController();
 
   ClientProfile? _profile;
-  double _applied = 0;
+  late double _applied = widget.hold?.amount ?? 0;
 
   /// Подсказки при вводе номера (SaaS): гости из справочника, чей номер
   /// содержит набранные цифры, — кончается на них первыми.
@@ -62,6 +67,15 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
   void initState() {
     super.initState();
     _findBySession();
+  }
+
+  @override
+  void didUpdateWidget(BonusRedeemPanel old) {
+    super.didUpdateWidget(old);
+    final now = widget.hold?.amount ?? 0;
+    if (now == (old.hold?.amount ?? 0)) return;
+    _applied = now;
+    if (_profile?.uid != widget.hold?.uid && widget.hold != null) unawaited(_findBySession());
   }
 
   @override
@@ -79,6 +93,11 @@ class _BonusRedeemPanelState extends State<BonusRedeemPanel> {
   }
 
   Future<void> _findBySession() async {
+    if (widget.hold case final h?) {
+      final p = await _link.profileOnce(h.uid).catchError((Object _) => null);
+      if (p != null && mounted) setState(() => _profile = p);
+      return;
+    }
     // loyaltyCol, а не col — у сети заведений activeSessionId лежит в общем
     // на все точки профиле (chains/{chainId}/clients), см. bindToSession в
     // GuestLinkService.
