@@ -39,6 +39,15 @@ class DeliveryOrderCard extends StatefulWidget {
 
   const DeliveryOrderCard({super.key, required this.session, required this.employee, this.compact = false});
 
+  /// Заказ пришёл сам (приложение, киоск, агрегатор) и ждёт подтверждения.
+  static bool awaitsCall(SessionModel s) =>
+      (s.fromApp || (kSaasMode && const {'kiosk', 'yandex_eda', 'kuper'}.contains(s.source))) &&
+      DeliveryFlow.normalize(s.orderType, s.deliveryStatus) == 'new';
+
+  /// Ждущие подтверждения — первыми, остальные как были, по времени.
+  static List<SessionModel> queue(List<SessionModel> all) =>
+      [...all.where(awaitsCall), ...all.where((s) => !awaitsCall(s))];
+
   @override
   State<DeliveryOrderCard> createState() => _DeliveryOrderCardState();
 }
@@ -165,7 +174,7 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
     final fromKiosk = kSaasMode && s.source == 'kiosk';
     final aggName = _aggName;
     final dropped = aggName.isNotEmpty && status == 'cancelled' && s.status == 'active';
-    final awaitingCall = (s.fromApp || fromKiosk || aggName.isNotEmpty) && status == 'new';
+    final awaitingCall = DeliveryOrderCard.awaitsCall(s);
     final waited = DateTime.now().difference(s.startTime).inMinutes;
     final name = s.customerName.isNotEmpty ? s.customerName : s.guestTag;
     final muted = TextStyle(color: AppColors.textMuted, fontSize: widget.compact ? 12 : 13);

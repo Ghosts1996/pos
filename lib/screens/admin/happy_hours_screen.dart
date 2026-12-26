@@ -75,9 +75,9 @@ class _HappyHoursScreenState extends State<HappyHoursScreen> {
                           for (final h in list)
                             _HourRow(hour: h, categories: cats, last: h == list.last, onTap: () => _edit(h, cats), onToggle: (v) => _toggle(h, v)),
                         ]),
-                      const EditorHint(
+                      EditorHint(
                         'Скидка — у позиций, которые заказали в это время. Заказанное раньше не дешевеет, заказанное позже — по обычной цене. '
-                        'На кальяны и табак скидок не бывает: это запрещает закон. Заказы с доставкой — по обычным ценам. '
+                        'На ${VenueService.instance.terms.isHookah ? 'кальяны и табак' : 'никотинсодержащие позиции 18+'} скидок не бывает: это запрещает закон. Заказы с доставкой — по обычным ценам. '
                         'Скидка по карте гостя считается уже от новой цены.',
                       ),
                     ]),

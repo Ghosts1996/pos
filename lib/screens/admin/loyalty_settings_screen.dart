@@ -9,6 +9,7 @@ import '../../build_info.dart';
 import '../../utils/promo_policy.dart';
 import '../../models/client_models.dart';
 import '../../services/app_scope.dart';
+import '../../services/venue_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../utils/adaptive.dart';
@@ -359,7 +360,7 @@ class _LoyaltySettingsScreenState extends State<LoyaltySettingsScreen> {
                     title: Text(kSaasMode ? 'Без скидок и бонусов на позиции 18+' : 'Без скидок и бонусов на кальяны'),
                     subtitle: Text(
                       _excludeTobacco
-                          ? 'Кальяны и табак не получают скидку по картам и акциям, на них не '
+                          ? '${!kSaasMode || VenueService.instance.terms.isHookah ? 'Кальяны и табак' : 'Никотинсодержащие позиции'} не получают скидку по картам и акциям, на них не '
                               'начисляются и ими не оплачиваются бонусы — так требует закон о '
                               'запрете стимулирования продажи табака (ст. 16 № 15-ФЗ).'
                           : kSaasMode

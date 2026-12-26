@@ -8,6 +8,7 @@ import '../services/firestore_service.dart';
 import '../services/pii_gateway_service.dart';
 import '../theme/app_colors.dart';
 import 'app_backdrop.dart';
+import 'data_wait.dart';
 import '../utils/human_error.dart';
 import 'delivery_order_card.dart';
 import '../services/people_directory.dart';
@@ -153,13 +154,8 @@ class TakeawaySheet extends StatelessWidget {
               child: StreamBuilder<List<SessionModel>>(
                 stream: FirestoreService().takeawaySessionsStream(),
                 builder: (context, snap) {
-                  final list = snap.data ?? const <SessionModel>[];
-                  if (!snap.hasData) {
-                    return const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: CircularProgressIndicator()),
-                    );
-                  }
+                  if (!snap.hasData) return SizedBox(height: 140, child: DataWait(snap.error));
+                  final list = DeliveryOrderCard.queue(snap.data!);
                   if (list.isEmpty) {
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 24),
