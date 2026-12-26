@@ -162,8 +162,8 @@ export function trainingCardHtml(id, { esc, open = false }) {
 }
 
 /** Строка-ссылка на ролик там, где карточка заняла бы пол-экрана. */
-export const trainingLinkHtml = (id, text) =>
-  `<p class="small muted train-link"><a href="#" data-train-open="${id}">${text}</a>, ${TRAINING[id].length}</p>`;
+export const trainingLinkHtml = (id, text, copy = false) =>
+  `<p class="small muted train-link"><a href="#" data-train-open="${id}">${text}</a>, ${TRAINING[id].length}${copy ? ` <a href="#" class="train-copy" data-train-link="${id}">Скопировать ссылку</a>` : ''}</p>`;
 
 /** Кнопки карточек на странице. */
 export function bindTraining({ esc, uiDialog, toast }) {
@@ -190,7 +190,8 @@ export function bindTraining({ esc, uiDialog, toast }) {
   document.querySelectorAll('[data-train-card] [data-train]').forEach((b) => { b.onclick = () => play(b.dataset.train, Number(b.dataset.sec) || 0); });
   document.querySelectorAll('[data-train-open]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); play(b.dataset.trainOpen); }; });
   document.querySelectorAll('[data-train-link]').forEach((b) => {
-    b.onclick = async () => {
+    b.onclick = async (e) => {
+      e.preventDefault();
       const v = TRAINING[b.dataset.trainLink];
       const url = new URL(v.video, location.href).href;
       try { await navigator.clipboard.writeText(url); toast(v.copied); } catch (_) { uiDialog({ title: 'Ссылка на видео', text: url, ok: 'Готово', cancel: '' }); }

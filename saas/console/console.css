@@ -4026,3 +4026,6 @@ select, input { max-width: 100%; min-width: 0; }
   .hs-check { order: 3; }
   .hs-pos .hs-item { min-height: 76px; }
 }
+/* Ссылка на ролик и рядом — «Скопировать ссылку» (сотруднику). */
+.train-link { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.train-copy { margin-left: auto; padding: 10px 0; }

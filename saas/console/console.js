@@ -9783,8 +9783,8 @@ function watchDashboardData(tenantId) {
         ` : ''}
       </div>
 
-      ${trainingCardHtml('staff', { esc })}
-      ${trainingCardHtml('admin', { esc })}
+      ${trainingLinkHtml('staff', 'Видеообучение персонала', true)}
+      ${trainingLinkHtml('admin', 'Видео для администратора', true)}
 
       <h2>График смен</h2>
       <div class="card sched-card" id="f-sched"><div class="small muted">Загрузка графика…</div></div>
