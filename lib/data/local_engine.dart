@@ -1167,9 +1167,9 @@ class LocalEngine {
   /// сервер мог её применить — по ключу он её узнает и второй раз не запишет.
   /// [shown] — экран уже показал результат: отказ сервера кассир увидит плашкой.
   Future<void> enqueue(List<PendingWrite> writes,
-      {Future<void> Function()? retry, String? key, WriteGuard? guard, Set<String> unverified = const {}, bool shown = false}) {
+      {Future<void> Function()? retry, String? key, WriteGuard? guard, Set<String> unverified = const {}, bool shown = false, bool rebase = false}) {
     if (writes.isEmpty) return Future.value();
-    final b = PendingBatch(_nextBatch++, writes, retry: retry, key: key, guard: guard, unverified: unverified);
+    final b = PendingBatch(_nextBatch++, writes, retry: retry, key: key, guard: guard, unverified: unverified)..rebase = rebase;
     pending.add(b);
     _savePending();
     for (final w in writes) {
@@ -1494,6 +1494,16 @@ class LocalEngine {
     if (v.pending) return (v, null);
     final base = docs[path];
     return (v, base == null || base.data == null ? 0 : base.ver);
+  }
+
+  /// Каким транзакция видела документ: версия с сервера и последняя своя
+  /// запись в очереди. Изменилось до постановки в очередь — считать заново.
+  (int, int) stampOf(String path) {
+    var last = -1;
+    for (final b in pending) {
+      if (b.id > last && b.writes.any((w) => w.path == path && w.op != 'check')) last = b.id;
+    }
+    return (docs[path]?.ver ?? 0, last);
   }
 
   /// Перед транзакцией — отправить свои записи из очереди (иначе транзакция

@@ -15,7 +15,7 @@ const BASE = { g: ['mass', 1], kg: ['mass', 1000], ml: ['vol', 1], l: ['vol', 10
 const PRICE_DIV = { g: 1000, kg: 1, ml: 1000, l: 1, pcs: 1 };
 const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
 const r3 = (x) => Math.round((Number(x) || 0) * 1000) / 1000;
-const unitOk = (u) => (BASE[u] ? u : 'g');
+const unitOk = (u) => (BASE[u] ? u : 'pcs'); // нет единицы — «шт», как в кассе
 
 /** Количество в единицах цены склада (кг, л, шт) — как costPrice. */
 export const inPriceUnit = (qty, unit) => (Number(qty) || 0) / PRICE_DIV[unitOk(unit)];

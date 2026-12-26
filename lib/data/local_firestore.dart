@@ -190,21 +190,30 @@ class LocalFirestore implements FirebaseFirestore {
   /// устройство успело изменить прочитанное, транзакция выполнится заново
   /// уже по данным сервера (пока приложение не перезапускали; после
   /// перезапуска — побеждает последняя запись).
+  ///
+  /// Пока [handler] считал, соседнее действие этой же кассы могло поставить в
+  /// очередь свою запись того же документа. Встать после неё с прежним числом
+  /// нельзя: версия совпала бы, и чужая правка пропала (официант списал бой,
+  /// администратор в ту же секунду провёл приход). Поэтому считаем заново, а
+  /// если документ не затихает — пересчитает сама очередь перед отправкой.
   Future<T> _offline<T>(TransactionHandler<T> handler, Duration timeout, int maxAttempts) async {
-    final tx = LocalTransaction(this, offline: true);
-    final result = await handler(tx).timeout(timeout);
-    final writes = tx.buildWrites();
-    if (writes.isNotEmpty) {
-      _queue(handler, writes, timeout, maxAttempts, guard: tx.guard, unverified: {
+    for (var i = 1;; i++) {
+      final tx = LocalTransaction(this, offline: true);
+      final result = await handler(tx).timeout(timeout);
+      final writes = tx.buildWrites();
+      if (writes.isEmpty) return result;
+      final stale = tx._stamps.entries.any((e) => engine.stampOf(e.key) != e.value);
+      if (stale && i < 5) continue;
+      _queue(handler, writes, timeout, maxAttempts, guard: tx.guard, rebase: stale, unverified: {
         for (final e in tx._readVers.entries)
           if (e.value == null) e.key
       });
+      return result;
     }
-    return result;
   }
 
   void _queue<T>(TransactionHandler<T> handler, List<PendingWrite> writes, Duration timeout, int maxAttempts,
-      {String? key, WriteGuard? guard, Set<String> unverified = const {}}) {
+      {String? key, WriteGuard? guard, Set<String> unverified = const {}, bool rebase = false}) {
     Future<void> retry() async {
       try {
         await _onlineAttempts(handler, timeout, maxAttempts, replay: true);
@@ -213,7 +222,7 @@ class LocalFirestore implements FirebaseFirestore {
       }
     }
 
-    unawaited(engine.enqueue(writes, retry: retry, key: key, guard: guard, unverified: unverified, shown: true).catchError((Object e) {
+    unawaited(engine.enqueue(writes, retry: retry, key: key, guard: guard, unverified: unverified, shown: true, rebase: rebase).catchError((Object e) {
       debugPrint('local-db: отложенная транзакция не прошла: $e');
     }));
   }
@@ -690,6 +699,7 @@ class LocalTransaction implements Transaction {
   final LocalFirestore db;
   final bool offline;
   final Map<String, int?> _readVers = {};
+  final Map<String, (int, int)> _stamps = {};
   final List<PendingWrite> _writes = [];
 
   /// Чтение не прошло из-за связи (запись ещё не отправлялась).
@@ -704,6 +714,7 @@ class LocalTransaction implements Transaction {
     final path = documentReference.path;
     if (offline) {
       final (v, ver) = db.engine.txGetLocal(path);
+      _stamps[path] = db.engine.stampOf(path);
       _readVers[path] = ver;
       return LocalDocSnap(LocalDocRef(db, path), v, true) as DocumentSnapshot<T>;
     }

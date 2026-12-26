@@ -421,7 +421,7 @@ class MenuItem {
       if (kSaasMode && inv.isPrepared && (inv.costPrice <= 0 || inv.expandsOnSale)) {
         final unitCost = preparedCostPrice(inv, stock);
         if (unitCost == null) return null;
-        sum += c.weightUnit.convertTo(c.weight, inv.unit.priceUnit) * unitCost;
+        sum += inv.inPriceUnits(c.weight, c.weightUnit) * unitCost;
         continue;
       }
       if (inv.costPrice <= 0) return null;

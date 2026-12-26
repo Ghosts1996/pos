@@ -304,6 +304,7 @@ int missingRecipeLines(InventoryItem prepared, Map<String, InventoryItem> stock)
 /// что уже лежит на складе ([have] по цене [oldCost]), и новой партией
 /// ([output] по цене [batchCost]). Так же считается приход по накладной.
 double averagedCost({required double have, required double oldCost, required double output, required double batchCost}) {
+  if (!(batchCost > 0)) return oldCost; // пришло без цены — средняя прежняя
   final old = have > 0 && oldCost > 0 ? have : 0.0;
   final total = old + output;
   if (total <= 0) return batchCost;
@@ -324,7 +325,7 @@ double? preparedCostPrice(InventoryItem prepared, Map<String, InventoryItem> sto
     if (kSaasMode && inv.isPrepared && (inv.costPrice <= 0 || inv.expandsOnSale)) {
       final sub = preparedCostPrice(inv, stock, depth: depth + 1, path: {...path, prepared.id});
       if (sub == null) return null;
-      sum += c.weightUnit.convertTo(c.grossWeight, inv.unit.priceUnit) * sub;
+      sum += inv.inPriceUnits(c.grossWeight, c.weightUnit) * sub;
       continue;
     }
     if (inv.costPrice <= 0) return null;

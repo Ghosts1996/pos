@@ -34,7 +34,7 @@
 // (opId) второй раз не проводится. Остаток меняется в транзакции: продажи
 // касс в эту же секунду не теряются. Данных гостей и сотрудников здесь нет.
 
-const { perPortion, portionCost, convert } = require("./foodcost");
+const { perPortion, portionCost, convert, unitOf, priceUnit, isPrepared, expandsOnSale, drawsOf } = require("./foodcost");
 const { ymdOf } = require("./stock-fifo");
 const { createRecipes } = require("./stock-recipes");
 
@@ -45,11 +45,8 @@ const MAIN_SCAN = 5000; // сколько последних строк прос
 const MAX_LINES = 400;
 const TX_LINES = 50;
 const EPS = 1e-6;
-const UNITS = new Set(["g", "kg", "ml", "l", "pcs"]);
 const UNIT_LABEL = { g: "г", kg: "кг", ml: "мл", l: "л", pcs: "шт" };
-const unitOf = (u) => (UNITS.has(u) ? u : "g");
 const familyOf = (u) => (u === "g" || u === "kg" ? "w" : u === "ml" || u === "l" ? "v" : "p");
-const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -107,35 +104,13 @@ function averageCost(item, addQty, addCost) {
   return r2((have * old + add * addCost) / (have + add));
 }
 
-const isPrepared = (it) => Array.isArray(it?.recipe) && it.recipe.length > 0 && num(it.recipeOutput) > 0;
-const expandsOnSale = (it) => !!it && it.madeToOrder === true && isPrepared(it);
-
 /** Сколько каждого продукта склада нужно на порцию (в единицах склада);
  *  заготовки «под заказ» раскрываются до продуктов — как в кассе. */
 function needsOf(m, stock) {
   return expandLines(perPortion(m, stock), stock);
 }
 /** Строки [{id, weight, unit}] → продукты склада с раскрытыми заготовками «под заказ». */
-function expandLines(lines, stock) {
-  const needs = {};
-  const add = (id, amount, unit, depth, path) => {
-    const it = stock[id];
-    if (!it) return;
-    if (expandsOnSale(it) && depth < 8 && !path.has(id)) {
-      const k = convert(amount, unit, unitOf(it.unit)) / num(it.recipeOutput);
-      const next = new Set(path).add(id);
-      for (const c of it.recipe) {
-        if (!c || !c.inventoryItemId || !(num(c.weight) > 0)) continue;
-        const loss = Math.max(0, Math.min(95, num(c.lossPercent)));
-        add(String(c.inventoryItemId), (num(c.weight) / (1 - loss / 100)) * k, unitOf(c.weightUnit), depth + 1, next);
-      }
-      return;
-    }
-    needs[id] = (needs[id] || 0) + convert(amount, unit, unitOf(it.unit));
-  };
-  for (const l of lines) add(l.id, l.weight, l.unit, 0, new Set());
-  return needs;
-}
+const expandLines = (lines, stock) => drawsOf(lines, stock);
 
 /** Продуктов на самую маленькую продажу: порция блюда, а у весового товара
  *  (рецепт — на 1 кг) — 10 г: пока лежит 900 г, его можно продавать. */
@@ -392,7 +367,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
   async function create(tid, uid, body) {
     const f = itemFields(body);
     if (body.codes !== undefined) Object.assign(f, await codeFields(tid, body.codes));
-    if (!UNITS.has(body.unit)) throw bad("Выберите единицу измерения");
+    if (unitOf(body.unit) !== body.unit) throw bad("Выберите единицу измерения");
     const price = body.costPrice === "" || body.costPrice == null ? 0 : money(body.costPrice);
     const qty = body.qty === "" || body.qty == null ? 0 : quantity(body.qty, { zero: true });
     const exp = expiry(body.expiresAt);
@@ -420,7 +395,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     const src = body.patch && typeof body.patch === "object" ? body.patch : {};
     const patch = itemFields(src, { partial: true });
     const unit = src.unit;
-    if (unit !== undefined && !UNITS.has(unit)) throw bad("Выберите единицу измерения");
+    if (unit !== undefined && unitOf(unit) !== unit) throw bad("Выберите единицу измерения");
     // Смена вида единицы (кг → шт) сломала бы техкарты с этим продуктом.
     let used = null;
     if (unit !== undefined) {
@@ -468,9 +443,13 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
   function inStockUnit(body, item) {
     const q = quantity(body.qty);
     const unit = unitOf(item.unit);
-    if (!body.unit || body.unit === unit) return r6(q);
-    if (!UNITS.has(body.unit) || familyOf(body.unit) !== familyOf(unit)) throw bad(`Количество укажите в «${UNIT_LABEL[unit]}»`);
-    return r6(convert(q, body.unit, unit));
+    const real = (v) => {
+      if (!(r6(v) > 0)) throw bad("Слишком маленькое количество — проверьте единицу измерения");
+      return r6(v);
+    };
+    if (!body.unit || body.unit === unit) return real(q);
+    if (unitOf(body.unit) !== body.unit || familyOf(body.unit) !== familyOf(unit)) throw bad(`Количество укажите в «${UNIT_LABEL[unit]}»`);
+    return real(convert(q, body.unit, unit));
   }
 
   async function receipt(tid, uid, body) {
@@ -484,7 +463,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       const qty = inStockUnit(body, item);
       const old = num(item.costPrice);
       let price = old;
-      if (body.sum !== undefined && body.sum !== null && body.sum !== "") price = r2(money(body.sum) / convert(qty, unit, priceUnit(unit)));
+      if (body.sum !== undefined && body.sum !== null && body.sum !== "") price = money(money(body.sum) / convert(qty, unit, priceUnit(unit)));
       else if (body.price !== undefined && body.price !== null && body.price !== "") price = money(body.price);
       const cost = averageCost(item, qty, price);
       const after = r6(num(item.quantity) + qty);

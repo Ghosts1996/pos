@@ -242,17 +242,26 @@ class InventoryItem {
   /// Продажа раскрывает рецепт этой заготовки (см. [madeToOrder]).
   bool get expandsOnSale => kSaasMode && madeToOrder && isPrepared;
 
+  /// [amount] в единицах [amountUnit] → в единицах цены (кг, л, шт) — через
+  /// единицу склада: стоит столько же, сколько спишется. Иначе 100 мл
+  /// продукта, который лежит в граммах, списывались как 100 г, а стоили
+  /// как 100 кг.
+  double inPriceUnits(double amount, InventoryUnit amountUnit) =>
+      unit.convertTo(amountUnit.convertTo(amount, unit), unit.priceUnit);
+
   /// Стоимость [amount] в единицах [amountUnit] по цене закупки, ₽.
   double costOf(double amount, InventoryUnit amountUnit) =>
-      costPrice <= 0 ? 0 : amountUnit.convertTo(amount, unit.priceUnit) * costPrice;
+      costPrice <= 0 ? 0 : inPriceUnits(amount, amountUnit) * costPrice;
 
   /// Мало на складе — только если порог явно задан админом.
   bool get isLow => minQuantity > 0 && quantity <= minQuantity;
 
-  factory InventoryItem.fromDoc(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>? ?? {};
+  factory InventoryItem.fromDoc(DocumentSnapshot doc) =>
+      InventoryItem.fromMap(doc.id, doc.data() as Map<String, dynamic>? ?? const {});
+
+  factory InventoryItem.fromMap(String id, Map<String, dynamic> data) {
     return InventoryItem(
-      id: doc.id,
+      id: id,
       name: data['name'] ?? '',
       category: data['category'] ?? '',
       unit: InventoryUnitX.fromName(data['unit'] as String?),

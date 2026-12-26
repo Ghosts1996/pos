@@ -105,7 +105,7 @@ function recipeSheet({ menu, stock }) {
       : m.inventoryItemId ? [{ inventoryItemId: m.inventoryItemId, weight: num(m.weight) || 1, weightUnit: num(m.weight) ? m.weightUnit : (items.get(m.inventoryItemId) || {}).unit }] : [];
     if (!lines.length || done.has(k)) continue;
     done.add(k);
-    for (const c of lines) line(text(m.name), 'блюдо', c, [Math.max(1, Math.round(num(m.recipePortions) || 1)), '']);
+    for (const c of lines) line(text(m.name), 'блюдо', c, [Math.max(1, Math.trunc(num(m.recipePortions)) || 1), '']);
   }
   for (const i of [...stock].sort(byName)) {
     for (const c of i.recipe || []) line(text(i.name), 'заготовка', c, ['', num(i.recipeOutput) > 0 ? round(i.recipeOutput) : '']);

@@ -207,7 +207,7 @@ export function lineCostFor(line, item) {
 /** Средняя цена закупки после прихода (средневзвешенная, как в учёте). */
 export function averageCost(oldQty, oldCost, addQty, addCost) {
   if (!(addCost > 0)) return oldCost || 0;
-  if (!(oldQty > 0) || !(oldCost > 0)) return addCost;
+  if (!(oldQty > 0) || !(oldCost > 0)) return Math.round(addCost * 100) / 100;
   return Math.round(((oldQty * oldCost + addQty * addCost) / (oldQty + addQty)) * 100) / 100;
 }
 

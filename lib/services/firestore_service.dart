@@ -2322,7 +2322,7 @@ class FirestoreService {
           'quantity': FieldValue.increment(output),
           'updatedAt': ts,
           if (newCost > 0 && (newCost - prepared.costPrice).abs() > 0.005)
-            'costPrice': double.parse(newCost.toStringAsFixed(2)),
+            'costPrice': toKop(newCost),
         })
         ..set(
             outRef,
@@ -2377,7 +2377,7 @@ class FirestoreService {
     if (cost != null && (cost - prepared.costPrice).abs() > 0.005) {
       await AppScope.col('inventoryItems')
           .doc(prepared.id)
-          .update({'costPrice': double.parse(cost.toStringAsFixed(2))});
+          .update({'costPrice': toKop(cost)});
     }
   }
 
@@ -4114,7 +4114,7 @@ class FirestoreService {
       final item = InventoryItem.fromDoc(itemSnap);
       unit = item.unit;
       final delta = -move.unit.convertTo(move.delta, item.unit);
-      after = item.quantity + delta;
+      after = tidy(item.quantity + delta);
       final prev = (moveSnap.data()?['prevCost'] as num?)?.toDouble() ?? 0;
       double? cost;
       if (move.type == 'receipt') {
@@ -4295,7 +4295,7 @@ class FirestoreService {
           oldCost: (data?['costPrice'] as num?)?.toDouble() ?? 0,
           output: delta,
           batchCost: unitCost);
-      return {'costPrice': double.parse(avg.toStringAsFixed(2))};
+      return {'costPrice': toKop(avg)};
     }
 
     // Цена до прихода — чтобы вернуть её, если приход отменят.
@@ -4455,12 +4455,13 @@ class FirestoreService {
         final qty = o.unit.convertTo(o.qty, it.unit);
         final wasQ = inPriceUnit(it.quantity < 0 ? 0 : it.quantity, it.unit);
         final addQ = inPriceUnit(qty, it.unit);
-        final unitCost = it.unit == o.unit ? p.unitCost : p.cost / addQ;
-        final cost = it.costPrice > 0 && wasQ > 0 ? (wasQ * it.costPrice + addQ * unitCost) / (wasQ + addQ) : unitCost;
+        // Цена выхода — за кг, литр или штуку, единица внутри семейства не важна.
+        final unitCost = p.unitCost;
+        final cost = averagedCost(have: wasQ, oldCost: it.costPrice, output: addQ, batchCost: unitCost);
         resulting = it.quantity + qty;
         batch.update(AppScope.col('inventoryItems').doc(it.id), {
           'quantity': FieldValue.increment(qty),
-          'costPrice': double.parse(cost.toStringAsFixed(2)),
+          'costPrice': toKop(cost),
           'updatedAt': ts
         });
         levels[it.id] = (resulting, it.unit);
@@ -4471,7 +4472,7 @@ class FirestoreService {
           'type': 'processing',
           'delta': qty,
           'resultingQty': resulting,
-          'unitCost': double.parse(unitCost.toStringAsFixed(2)),
+          'unitCost': unitCost,
           'coef': o.coef,
           'actId': actId,
           'reason': cut('Разделка из «${raw.name}»'),

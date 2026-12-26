@@ -31,7 +31,7 @@ const HISTORY_DAYS = 180;
 const EPS = 1e-9;
 
 const UNITS = new Set(["g", "kg", "ml", "l", "pcs"]);
-const unitOf = (u) => (UNITS.has(u) ? u : "g");
+const unitOf = (u) => (UNITS.has(u) ? u : "pcs"); // нет единицы — «шт», как в кассе
 const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
 const toPriceUnit = (q, u) => (u === "g" || u === "ml" ? q / 1000 : q);
 /** Отменённая строка журнала и её отмена: вместе дают ноль — в учёт не идут. */

@@ -41,7 +41,7 @@ double costPerPriceUnit(double price, InventoryUnit lineUnit, InventoryUnit item
 /// Средняя цена закупки после прихода (в единицах цены склада).
 double averageCost(double oldQty, double oldCost, double addQty, double addCost) {
   if (!(addCost > 0)) return oldCost;
-  if (!(oldQty > 0) || !(oldCost > 0)) return addCost;
+  if (!(oldQty > 0) || !(oldCost > 0)) return (addCost * 100).roundToDouble() / 100;
   return ((oldQty * oldCost + addQty * addCost) / (oldQty + addQty) * 100).roundToDouble() / 100;
 }
 

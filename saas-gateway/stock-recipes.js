@@ -17,25 +17,20 @@
 // recipe-math.js, revOf): если рецепт за это время поменяли на кассе,
 // сохранение отвечает 409, а не затирает чужую правку.
 
-const { portionCost, perPortion, convert } = require("./foodcost");
+const { portionCost, perPortion, convert, unitOf, priceUnit, gross, recipeOf, portionsOf, isPrepared, drawsOf } = require("./foodcost");
 
 const MAX_LINES = 100;
 const MAX_DEPTH = 8;
 const EPS = 1e-6;
 const UNIT_LABEL = { g: "г", kg: "кг", ml: "мл", l: "л", pcs: "шт" };
-const unitOf = (u) => (Object.prototype.hasOwnProperty.call(UNIT_LABEL, u) ? u : "g");
 const familyOf = (u) => (u === "g" || u === "kg" ? "w" : u === "ml" || u === "l" ? "v" : "p");
-const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const r2 = (n) => Math.round(n * 100) / 100;
 const r4 = (n) => Math.round(n * 1e4) / 1e4;
 const r6 = (n) => Math.round(n * 1e6) / 1e6;
 const lossOf = (v) => Math.max(0, Math.min(95, num(v)));
-const gross = (c) => (lossOf(c.lossPercent) <= 0 ? num(c.weight) : num(c.weight) / (1 - lossOf(c.lossPercent) / 100));
 const qtyText = (q, u) => `${String(Math.round(q * 1000) / 1000).replace(".", ",")} ${UNIT_LABEL[unitOf(u)]}`;
 
-const isPrepared = (it) => !!it && Array.isArray(it.recipe) && it.recipe.length > 0 && num(it.recipeOutput) > 0;
-const expandsOnSale = (it) => isPrepared(it) && it.madeToOrder === true;
 
 const lineOf = (c) => ({ itemId: String(c.inventoryItemId), qty: num(c.weight), unit: unitOf(c.weightUnit), loss: lossOf(c.lossPercent) });
 const linesOf = (list) => (Array.isArray(list) ? list : []).filter((c) => c && c.inventoryItemId).map(lineOf);
@@ -46,7 +41,7 @@ const linesOf = (list) => (Array.isArray(list) ? list : []).filter((c) => c && c
  *  просит её заполнить. */
 function dishRecipe(m, stock) {
   const lines = linesOf(m.components);
-  if (lines.length) return { lines, portions: Math.max(1, Math.round(num(m.recipePortions) || 1)), simple: false };
+  if (lines.length) return { lines, portions: portionsOf(m), simple: false };
   if (m.inventoryItemId) {
     const itemId = String(m.inventoryItemId);
     const it = stock && stock[itemId];
@@ -63,43 +58,32 @@ const revOf = (r) => JSON.stringify([
 ]);
 
 /** Есть ли target в рецепте заготовки id — на любой глубине. */
-function contains(id, target, stock, depth = 0) {
+function contains(id, target, stock, depth = 0, seen = new Set()) {
   const it = stock[id];
-  if (!isPrepared(it) || depth >= MAX_DEPTH) return false;
-  return it.recipe.some((c) => c && c.inventoryItemId && (String(c.inventoryItemId) === target
-    || (String(c.inventoryItemId) !== id && contains(String(c.inventoryItemId), target, stock, depth + 1))));
+  if (!isPrepared(it) || depth >= MAX_DEPTH || seen.has(id)) return false;
+  seen.add(id); // каждую заготовку смотрим один раз
+  return recipeOf(it).some((c) => {
+    const sid = String(c.inventoryItemId);
+    return sid === target || contains(sid, target, stock, depth + 1, seen);
+  });
 }
 
 /** Что спишется при приготовлении qty заготовки: { id: сколько в единице
  *  продукта }; заготовки «под заказ» внутри — до продуктов (productionDraws). */
 function productionDraws(itemId, qty, stock) {
-  const out = {};
-  const add = (id, amount, unit, depth, path) => {
-    const it = stock[id];
-    if (!it) return;
-    const need = convert(amount, unit, unitOf(it.unit));
-    if (expandsOnSale(it) && depth < MAX_DEPTH && !path.has(id)) {
-      const k = need / num(it.recipeOutput);
-      const next = new Set(path).add(id);
-      for (const c of it.recipe) {
-        if (c && c.inventoryItemId && num(c.weight) > 0 && String(c.inventoryItemId) !== id) add(String(c.inventoryItemId), gross(c) * k, unitOf(c.weightUnit), depth + 1, next);
-      }
-      return;
-    }
-    out[id] = (out[id] || 0) + need;
-  };
   const top = stock[itemId];
   const k = qty / num(top.recipeOutput);
-  for (const c of top.recipe) {
-    if (c && c.inventoryItemId && num(c.weight) > 0 && String(c.inventoryItemId) !== itemId) add(String(c.inventoryItemId), gross(c) * k, unitOf(c.weightUnit), 0, new Set([itemId]));
-  }
-  return out;
+  const lines = recipeOf(top).filter((c) => String(c.inventoryItemId) !== itemId)
+    .map((c) => ({ id: String(c.inventoryItemId), weight: gross(c) * k, unit: c.weightUnit }));
+  return drawsOf(lines, stock, new Set([itemId]));
 }
 
-/** Себестоимость заготовки, ₽ за кг, л или шт; null — у продукта нет цены. */
-function preparedCost(it, stock) {
-  const pc = portionCost({ components: it.recipe, recipePortions: 1 }, stock);
-  const out = convert(num(it.recipeOutput), unitOf(it.unit), priceUnit(unitOf(it.unit)));
+/** Себестоимость заготовки id, ₽ за кг, л или шт; null — у продукта нет цены,
+ *  продукт удалён или заготовка входит сама в себя. */
+function preparedCost(it, stock, id = "") {
+  if (!isPrepared(it) || recipeOf(it).some((c) => String(c.inventoryItemId) === id)) return null;
+  const pc = portionCost({ components: it.recipe, recipePortions: 1 }, stock, id);
+  const out = convert(num(it.recipeOutput), it.unit, priceUnit(unitOf(it.unit)));
   return pc && out > 0 ? pc.cost / out : null;
 }
 
@@ -242,7 +226,7 @@ function createRecipes({ db, HttpError, tenant, itemsCol, movesCol, loadAll, sto
         tx.set(movesCol(tid).doc(`${move.id}_p${n++}`), moveDoc(uid, id, live[id], { type: "writeoff", delta: r6(-need), resultingQty: after, reason: label }));
       }
       // Цена заготовки — средняя между остатком и новой партией, как приход.
-      const batch = preparedCost(top, live) || 0;
+      const batch = preparedCost(top, live, itemId) || 0;
       const old = num(top.costPrice);
       const cost = batch > 0 ? averageCost(top, qty, batch) : old;
       const after = r6(num(top.quantity) + qty);

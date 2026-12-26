@@ -22,7 +22,8 @@ const HISTORY_DAYS = 14;
 const DEFAULTS = { alerts: true, threshold: 35, coverDays: 3, orderDaily: false, orderHour: 16 };
 
 const UNITS = new Set(["g", "kg", "ml", "l", "pcs"]);
-const unitOf = (u) => (UNITS.has(u) ? u : "g");
+// Единицы нет или она незнакомая — «шт», как в кассе (InventoryUnitX.fromName).
+const unitOf = (u) => (UNITS.has(u) ? u : "pcs");
 const priceUnit = (u) => (u === "g" ? "kg" : u === "ml" ? "l" : u);
 
 function convert(v, from, to) {
@@ -39,10 +40,12 @@ function convert(v, from, to) {
 const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
 const round2 = (x) => Math.round(num(x) * 100) / 100;
 
-/** Стоимость amount (в единицах unit) продукта склада, ₽. */
+/** Стоимость amount (в единицах unit) продукта склада, ₽: сначала — сколько
+ *  спишется в единице склада, потом цена. Иначе 100 мл продукта, который
+ *  лежит в граммах, списывались как 100 г, а стоили как 100 кг. */
 function costOf(inv, amount, unit) {
   const price = num(inv && inv.costPrice);
-  return price <= 0 ? 0 : convert(amount, unit, priceUnit(unitOf(inv.unit))) * price;
+  return price <= 0 ? 0 : convert(convert(amount, unit, inv.unit), inv.unit, priceUnit(unitOf(inv.unit))) * price;
 }
 
 const gross = (c) => {
@@ -50,12 +53,15 @@ const gross = (c) => {
   return loss <= 0 ? num(c.weight) : num(c.weight) / (1 - loss / 100);
 };
 
+/** Число порций рецепта — целое, как в кассе (2,6 → 2). */
+const portionsOf = (m) => Math.max(1, Math.min(10000, Math.trunc(num(m.recipePortions)) || 1));
+
 /** Строки списания на одну порцию: [{id, weight, unit}]. Продукт привязали, а
  *  количество не вписали: штучный товар — одна штука (linesFor в кассе). */
 function perPortion(m, stock) {
   const comps = Array.isArray(m.components) ? m.components : [];
   if (comps.length) {
-    const n = Math.max(1, Math.round(num(m.recipePortions) || 1));
+    const n = portionsOf(m);
     return comps.filter((c) => c && c.inventoryItemId && num(c.weight) > 0)
       .map((c) => ({ id: String(c.inventoryItemId), weight: gross(c) / n, unit: unitOf(c.weightUnit) }));
   }
@@ -66,39 +72,83 @@ function perPortion(m, stock) {
 }
 
 const MAX_DEPTH = 8;
-const isPrepared = (inv) => Array.isArray(inv.recipe) && inv.recipe.length > 0 && num(inv.recipeOutput) > 0;
+/** Сколько строк рецептов раскрываем за один расчёт. У живых заведений —
+ *  десятки; заготовки «каждая в каждой» дают миллиарды и держали бы сервер. */
+const MAX_STEPS = 5000;
+const steps = () => ({ left: MAX_STEPS });
+/** Живые строки рецепта: пустые и нулевые касса не читает. */
+const recipeOf = (it) => (it && Array.isArray(it.recipe) ? it.recipe : []).filter((c) => c && c.inventoryItemId && num(c.weight) > 0);
+/** Заготовка: есть из чего готовить и сколько получается. Рецепт из одних
+ *  нулей — не рецепт: себестоимость «0 ₽» хуже, чем «не посчитать». */
+const isPrepared = (it) => num(it && it.recipeOutput) > 0 && recipeOf(it).length > 0;
+const expandsOnSale = (it) => !!it && it.madeToOrder === true && isPrepared(it);
+
+/**
+ * Количество amount (в единице продукта id) → что уйдёт со склада: заготовка
+ * «под заказ» раскрывается до продуктов. Один в один flattenStock в
+ * lib/utils/recipe_math.dart: круг или слишком глубоко — сама заготовка,
+ * удалённый продукт пропускаем. Сверяет test/stock_parity_test.dart.
+ */
+function flattenStock(id, amount, stock, depth = 0, path = new Set(), budget = steps()) {
+  const it = stock[id];
+  if (!it || !(amount > 0)) return {};
+  if (!expandsOnSale(it) || depth >= MAX_DEPTH || path.has(id) || --budget.left < 0) return { [id]: amount };
+  const k = amount / num(it.recipeOutput);
+  const next = new Set(path).add(id);
+  const out = {};
+  for (const c of recipeOf(it)) {
+    const sid = String(c.inventoryItemId);
+    if (!stock[sid] || sid === id) continue;
+    const need = convert(gross(c), c.weightUnit, stock[sid].unit) * k;
+    for (const [q, v] of Object.entries(flattenStock(sid, need, stock, depth + 1, next, budget))) out[q] = (out[q] || 0) + v;
+  }
+  return Object.keys(out).length ? out : { [id]: amount };
+}
+
+/** Строки [{id, weight, unit}] → { продукт склада: сколько уйдёт }. */
+function drawsOf(lines, stock, path = new Set()) {
+  const out = {};
+  const budget = steps();
+  for (const l of lines) {
+    if (!stock[l.id]) continue;
+    for (const [id, q] of Object.entries(flattenStock(l.id, convert(l.weight, l.unit, stock[l.id].unit), stock, 0, path, budget))) out[id] = (out[id] || 0) + q;
+  }
+  return out;
+}
 
 /**
  * Вложенные техкарты (как recipe_math.dart): заготовка без своей цены или
  * «под заказ» (madeToOrder) раскладывается по рецепту до продуктов.
  * Возвращает [{id, amount, unit}] или null — петля/нет продукта.
  */
-function expand(id, amount, unit, stock, depth = 0, path = new Set()) {
+function expand(id, amount, unit, stock, depth = 0, path = new Set(), budget = steps()) {
   const inv = stock[id];
   if (!inv) return null;
   const needsExpand = isPrepared(inv) && (num(inv.costPrice) <= 0 || inv.madeToOrder === true);
   if (!needsExpand) return [{ id, amount, unit }];
-  if (depth >= MAX_DEPTH || path.has(id)) return null;
+  if (depth >= MAX_DEPTH || path.has(id) || --budget.left < 0) return null;
   const k = convert(amount, unit, unitOf(inv.unit)) / num(inv.recipeOutput);
   const next = new Set(path).add(id);
   const out = [];
-  for (const c of inv.recipe) {
-    if (!c || !c.inventoryItemId || num(c.weight) <= 0 || String(c.inventoryItemId) === id) continue;
-    const sub = expand(String(c.inventoryItemId), gross(c) * k, unitOf(c.weightUnit), stock, depth + 1, next);
+  for (const c of recipeOf(inv)) {
+    if (String(c.inventoryItemId) === id) return null; // сама в себе — не посчитать
+    const sub = expand(String(c.inventoryItemId), gross(c) * k, unitOf(c.weightUnit), stock, depth + 1, next, budget);
     if (!sub) return null;
     out.push(...sub);
   }
   return out;
 }
 
-/** Себестоимость порции, ₽, и вклад каждого продукта. null — не всё посчитать (нет цены). */
-function portionCost(m, stock) {
+/** Себестоимость порции, ₽, и вклад каждого продукта. null — не всё посчитать
+ *  (нет цены). self — заготовка, чей рецепт считаем: круг через неё — null. */
+function portionCost(m, stock, self = "") {
   const lines = perPortion(m, stock);
   if (!lines.length) return null;
   let sum = 0;
   const parts = {};
+  const budget = steps();
   for (const l of lines) {
-    const flat = expand(l.id, l.weight, l.unit, stock);
+    const flat = expand(l.id, l.weight, l.unit, stock, 0, new Set(self ? [self] : []), budget);
     if (!flat) return null;
     for (const f of flat) {
       const inv = stock[f.id];
@@ -115,8 +165,9 @@ function portionCost(m, stock) {
  *  «под заказ» раскрыты до продуктов; cost null — у продукта нет цены закупки. */
 function portionLines(m, stock) {
   const by = new Map();
+  const budget = steps();
   for (const l of perPortion(m, stock)) {
-    for (const f of expand(l.id, l.weight, l.unit, stock) || [{ id: l.id, amount: l.weight, unit: l.unit }]) {
+    for (const f of expand(l.id, l.weight, l.unit, stock, 0, new Set(), budget) || [{ id: l.id, amount: l.weight, unit: l.unit }]) {
       const inv = stock[f.id];
       const unit = unitOf(inv ? inv.unit : f.unit);
       const row = by.get(f.id) || { id: f.id, name: String((inv && inv.name) || "Продукт удалён"), unit, qty: 0, price: num(inv && inv.costPrice), gone: !inv };
@@ -202,13 +253,7 @@ function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HIST
     // Сняли с продажи сами — под это блюдо не докупаем.
     if (m.archived === true || (m.available === false && !m.autoStoppedBy)) continue;
     const share = m.byWeight === true ? 0.01 : 1;
-    const by = {};
-    for (const l of perPortion(m, stock)) {
-      const it = stock[l.id];
-      if (!it) continue;
-      const parts = it.madeToOrder === true && isPrepared(it) ? unfold(l.id, l.weight, l.unit, stock) : [{ id: l.id, amount: l.weight, unit: l.unit }];
-      for (const f of parts) by[f.id] = (by[f.id] || 0) + convert(f.amount, f.unit, unitOf(stock[f.id].unit));
-    }
+    const by = drawsOf(perPortion(m, stock), stock);
     for (const [id, q] of Object.entries(by)) {
       if (stock[id].active === false || num(stock[id].quantity) >= q * share - 1e-6) continue;
       (dishes[id] = dishes[id] || []).push(String(m.name || ""));
@@ -224,14 +269,15 @@ function purchaseList(stock, used, { coverDays = DEFAULTS.coverDays, days = HIST
   }
   // Заготовку готовят: докупаем продукты её рецепта.
   const extra = {};
+  const budget = { left: MAX_STEPS * 10 };
   const cook = (id, q, depth, names) => {
     const it = stock[id];
-    if (!(q > 0) || depth > MAX_DEPTH) return;
+    if (!(q > 0) || depth > MAX_DEPTH || --budget.left < 0) return;
     const k = q / num(it.recipeOutput);
-    for (const c of it.recipe) {
-      const sid = String((c && c.inventoryItemId) || "");
+    for (const c of recipeOf(it)) {
+      const sid = String(c.inventoryItemId);
       const sub = stock[sid];
-      if (!sub || sid === id || !(num(c.weight) > 0)) continue;
+      if (!sub || sid === id) continue;
       const part = convert(gross(c), unitOf(c.weightUnit), unitOf(sub.unit)) * k;
       if (isPrepared(sub)) { cook(sid, sub.madeToOrder === true ? part : part - have(sub), depth + 1, names); continue; }
       extra[sid] = (extra[sid] || 0) + part;
@@ -297,17 +343,6 @@ function orderedOnWay(orders, moves, stock, now) {
     }
   }
   return out;
-}
-
-/** Заготовка «под заказ» → продукты её рецепта на любую глубину. */
-function unfold(id, amount, unit, stock, depth = 0, path = new Set()) {
-  const it = stock[id];
-  if (!it) return [];
-  if (!(it.madeToOrder === true && isPrepared(it)) || depth >= MAX_DEPTH || path.has(id)) return [{ id, amount, unit }];
-  const k = convert(amount, unit, unitOf(it.unit)) / num(it.recipeOutput);
-  const next = new Set(path).add(id);
-  return it.recipe.filter((c) => c && c.inventoryItemId && num(c.weight) > 0 && String(c.inventoryItemId) !== id)
-    .flatMap((c) => unfold(String(c.inventoryItemId), gross(c) * k, unitOf(c.weightUnit), stock, depth + 1, next));
 }
 
 function orderText(list, { venue = "Заведение", label = "", coverDays = DEFAULTS.coverDays } = {}) {
@@ -541,4 +576,4 @@ function createFoodcost(deps) {
   return { handle, checkTenant, dailyOrder, runAll, settingsOf, snapshot, checkExpiry, expiringOf };
 }
 
-module.exports = { createFoodcost, convert, costOf, perPortion, portionCost, portionLines, menuCosts, costAlerts, alertText, purchaseList, orderedOnWay, orderText, expiryText, DEFAULTS };
+module.exports = { createFoodcost, convert, unitOf, priceUnit, gross, recipeOf, portionsOf, isPrepared, expandsOnSale, flattenStock, drawsOf, costOf, perPortion, portionCost, portionLines, menuCosts, costAlerts, alertText, purchaseList, orderedOnWay, orderText, expiryText, DEFAULTS };

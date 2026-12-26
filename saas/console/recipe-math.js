@@ -11,7 +11,7 @@ export const FAMILY = { g: ['g', 'kg'], kg: ['g', 'kg'], ml: ['ml', 'l'], l: ['m
 export const MAX_DEPTH = 8;
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-export const unitOf = (u) => (UNIT[u] ? u : 'g');
+export const unitOf = (u) => (UNIT[u] ? u : 'pcs'); // нет единицы — «шт», как в кассе
 export const priceUnit = (u) => (u === 'g' ? 'kg' : u === 'ml' ? 'l' : u);
 export const compatible = (a, b) => FAMILY[unitOf(a)].includes(unitOf(b));
 
@@ -24,7 +24,9 @@ export function convert(v, from, to) {
   return v;
 }
 
-export const isPrepared = (x) => !!x && Array.isArray(x.recipe) && x.recipe.length > 0 && num(x.recipeOutput) > 0;
+/** Живые строки рецепта: пустые и нулевые касса не читает. */
+const recipeOf = (x) => (x && Array.isArray(x.recipe) ? x.recipe : []).filter((c) => c && c.inventoryItemId && num(c.weight) > 0);
+export const isPrepared = (x) => num(x && x.recipeOutput) > 0 && recipeOf(x).length > 0;
 export const expandsOnSale = (x) => isPrepared(x) && x.madeToOrder === true;
 
 /** Брутто: нетто с учётом отхода. */
@@ -48,43 +50,45 @@ export const preparedRecipe = (it) => ({ lines: linesFrom(it.recipe), output: nu
 
 /** Разложить количество продукта на то, у чего есть цена: заготовка без своей
  *  цены или «под заказ» раскрывается по рецепту. null — петля или нет продукта. */
-function expand(id, amount, unit, stock, depth = 0, path = new Set()) {
+function expand(id, amount, unit, stock, depth = 0, path = new Set(), budget = { left: 5000 }) {
   const it = stock[id];
   if (!it) return null;
   if (!(isPrepared(it) && (num(it.costPrice) <= 0 || it.madeToOrder === true))) return [{ id, amount, unit }];
-  if (depth >= MAX_DEPTH || path.has(id)) return null;
+  if (depth >= MAX_DEPTH || path.has(id) || --budget.left < 0) return null;
   const k = convert(amount, unit, it.unit) / num(it.recipeOutput);
   const next = new Set(path).add(id);
   const out = [];
-  for (const c of it.recipe) {
-    if (!c || !c.inventoryItemId || num(c.weight) <= 0 || String(c.inventoryItemId) === id) continue;
-    const sub = expand(String(c.inventoryItemId), gross(c.weight, c.lossPercent) * k, unitOf(c.weightUnit), stock, depth + 1, next);
+  for (const c of recipeOf(it)) {
+    if (String(c.inventoryItemId) === id) return null; // сама в себе — не посчитать
+    const sub = expand(String(c.inventoryItemId), gross(c.weight, c.lossPercent) * k, unitOf(c.weightUnit), stock, depth + 1, next, budget);
     if (!sub) return null;
     out.push(...sub);
   }
   return out;
 }
 
-/** Стоимость одной строки рецепта, ₽; null — у какого-то продукта нет цены. */
-export function lineCost(line, stock) {
+/** Стоимость одной строки рецепта, ₽; null — у какого-то продукта нет цены.
+ *  self — заготовка, чей рецепт считаем: круг через неё — тоже null. */
+export function lineCost(line, stock, self = '') {
   if (!(num(line.qty) > 0)) return 0;
-  const flat = expand(line.itemId, gross(line.qty, line.loss), line.unit, stock);
+  const flat = expand(line.itemId, gross(line.qty, line.loss), line.unit, stock, 0, new Set(self ? [self] : []));
   if (!flat) return null;
   let sum = 0;
   for (const f of flat) {
     const it = stock[f.id];
     const price = num(it && it.costPrice);
     if (price <= 0) return null;
-    sum += convert(f.amount, f.unit, priceUnit(unitOf(it.unit))) * price;
+    // Сначала в единицу склада (столько спишется), потом в единицу цены.
+    sum += convert(convert(f.amount, f.unit, it.unit), it.unit, priceUnit(unitOf(it.unit))) * price;
   }
   return sum;
 }
 
 /** Стоимость всех строк (на весь рецепт), ₽; null — не всё можно посчитать. */
-export function recipeCost(lines, stock) {
+export function recipeCost(lines, stock, self = '') {
   let sum = 0;
   for (const l of lines) {
-    const c = lineCost(l, stock);
+    const c = lineCost(l, stock, self);
     if (c === null) return null;
     sum += c;
   }
@@ -99,7 +103,7 @@ export function noPriceItems(lines, stock) {
     if (!it) return;
     if (isPrepared(it) && (num(it.costPrice) <= 0 || it.madeToOrder === true)) {
       if (depth >= MAX_DEPTH || path.has(id)) return;
-      for (const c of it.recipe) if (c && c.inventoryItemId && String(c.inventoryItemId) !== id) walk(String(c.inventoryItemId), depth + 1, new Set(path).add(id));
+      for (const c of recipeOf(it)) if (String(c.inventoryItemId) !== id) walk(String(c.inventoryItemId), depth + 1, new Set(path).add(id));
     } else if (num(it.costPrice) <= 0) out.add(id);
   };
   lines.forEach((l) => walk(l.itemId, 0, new Set()));
@@ -108,22 +112,30 @@ export function noPriceItems(lines, stock) {
 
 /** Что уйдёт со склада: { id: количество в единице продукта } на весь рецепт. */
 export function draws(lines, stock, k = 1, self = '') {
-  const out = {};
-  const add = (id, amount, unit, depth, path) => {
+  const budget = { left: 5000 };
+  // Один в один flattenStock в кассе и на сервере: круг, слишком глубоко или
+  // рецепт из удалённых продуктов — списывается сама заготовка.
+  const flat = (id, amount, depth, path) => {
     const it = stock[id];
-    if (!it) return;
-    const need = convert(amount, unit, it.unit);
-    if (expandsOnSale(it) && depth < MAX_DEPTH && !path.has(id)) {
-      const f = need / num(it.recipeOutput);
-      const next = new Set(path).add(id);
-      for (const c of it.recipe) {
-        if (c && c.inventoryItemId && num(c.weight) > 0 && String(c.inventoryItemId) !== id) add(String(c.inventoryItemId), gross(c.weight, c.lossPercent) * f, unitOf(c.weightUnit), depth + 1, next);
-      }
-      return;
+    if (!it || !(amount > 0)) return {};
+    if (!expandsOnSale(it) || depth >= MAX_DEPTH || path.has(id) || --budget.left < 0) return { [id]: amount };
+    const f = amount / num(it.recipeOutput);
+    const next = new Set(path).add(id);
+    const sum = {};
+    for (const c of recipeOf(it)) {
+      const sid = String(c.inventoryItemId);
+      if (!stock[sid] || sid === id) continue;
+      const need = convert(gross(c.weight, c.lossPercent), c.weightUnit, stock[sid].unit) * f;
+      for (const [q, v] of Object.entries(flat(sid, need, depth + 1, next))) sum[q] = (sum[q] || 0) + v;
     }
-    out[id] = (out[id] || 0) + need;
+    return Object.keys(sum).length ? sum : { [id]: amount };
   };
-  for (const l of lines) if (num(l.qty) > 0 && l.itemId !== self) add(l.itemId, gross(l.qty, l.loss) * k, l.unit, 0, new Set(self ? [self] : []));
+  const out = {};
+  for (const l of lines) {
+    if (!(num(l.qty) > 0) || l.itemId === self || !stock[l.itemId]) continue;
+    const need = convert(gross(l.qty, l.loss) * k, l.unit, stock[l.itemId].unit);
+    for (const [id, q] of Object.entries(flat(l.itemId, need, 0, new Set(self ? [self] : [])))) out[id] = (out[id] || 0) + q;
+  }
   return out;
 }
 
@@ -141,11 +153,11 @@ export function enoughFor(lines, stock, self = '') {
 }
 
 /** Есть ли продукт target в рецепте заготовки id (на любой глубине). */
-export function contains(id, target, stock, depth = 0) {
+export function contains(id, target, stock, depth = 0, seen = new Set()) {
   const it = stock[id];
-  if (!isPrepared(it) || depth >= MAX_DEPTH) return false;
-  return it.recipe.some((c) => c && c.inventoryItemId && (String(c.inventoryItemId) === target
-    || (String(c.inventoryItemId) !== id && contains(String(c.inventoryItemId), target, stock, depth + 1))));
+  if (!isPrepared(it) || depth >= MAX_DEPTH || seen.has(id)) return false;
+  seen.add(id);
+  return recipeOf(it).some((c) => String(c.inventoryItemId) === target || contains(String(c.inventoryItemId), target, stock, depth + 1, seen));
 }
 
 /** Что не так со строкой: '' | текст для человека. */
