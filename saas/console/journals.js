@@ -166,14 +166,18 @@ const tableHtml = (j, esc) => `<table class="jr-table${j.dense ? ' dense' : ''}"
 
 /** Печать: лист поверх кабинета, остальное на бумагу не идёт (console.css). */
 function printJournal(j, month, d) {
-  const sheet = document.createElement('div');
-  sheet.className = 'jr-print';
   // Пустой бланк — тоже бланк: заполнят от руки.
   const rows = j.rows.length ? j : { ...j, rows: Array.from({ length: 15 }, () => j.head.map(() => '')) };
-  sheet.innerHTML = `<h1>${d.esc(j.title)}</h1><p>${d.esc(d.venue)} · ${d.esc(month)}${j.note ? ` · ${d.esc(j.note)}` : ''}</p>${tableHtml(rows, d.esc)}
-    <p class="jr-sign">Ответственный ______________________ / ______________________ /</p>`;
+  printSheet(`<h1>${d.esc(j.title)}</h1><p>${d.esc(d.venue)} · ${d.esc(month)}${j.note ? ` · ${d.esc(j.note)}` : ''}</p>${tableHtml(rows, d.esc)}
+    <p class="jr-sign">Ответственный ______________________ / ______________________ /</p>`, j.wide);
+}
+
+export function printSheet(html, wide = false) {
+  const sheet = document.createElement('div');
+  sheet.className = 'jr-print';
+  sheet.innerHTML = html;
   const page = document.createElement('style');
-  page.textContent = `@page { size: A4 ${j.wide ? 'landscape' : 'portrait'}; margin: 10mm; }`;
+  page.textContent = `@page { size: A4 ${wide ? 'landscape' : 'portrait'}; margin: 10mm; }`;
   document.head.append(page);
   document.body.append(sheet);
   document.body.classList.add('jr-printing');

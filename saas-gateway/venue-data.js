@@ -18,7 +18,7 @@
 /** Документы с номером заведения вместо имени: состояния и настройки подключений. */
 const STATE_DOCS = [
   "advisorState", "mercury", "mercuryState", "edo", "edoState", "onec", "onecState", "foodcostState", "expiryState",
-  "taxState", "staffScheduleState", "journalState", "visionTenants", "webhookState", "connectorState", "pinPeppers",
+  "taxState", "staffScheduleState", "journalState", "supplierDebtState", "visionTenants", "webhookState", "connectorState", "pinPeppers",
 ];
 /** Коллекции, где заведение — в поле tenantId: ключи и адреса подключений. */
 const KEY_COLS = ["aggregatorKeys", "apiKeys", "boardKeys", "kioskKeys", "telephonyKeys", "visionKeys", "webhooks", "connectors",

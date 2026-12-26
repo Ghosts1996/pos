@@ -387,7 +387,11 @@ class SupplierPay {
 
   /// Выплата из ящика кассы, если платили наличными из неё.
   final String opId;
-  const SupplierPay({required this.amount, required this.at, String by = '', this.opId = ''}) : _by = by;
+
+  /// Не деньги, а зачёт предоплаты с этим номером (минус — перенос переплаты
+  /// в предоплату).
+  final String adv;
+  const SupplierPay({required this.amount, required this.at, String by = '', this.opId = '', this.adv = ''}) : _by = by;
   String get by => Pd.whoName(_by);
 
   static List<SupplierPay> listOf(Object? v) => [
@@ -395,10 +399,10 @@ class SupplierPay {
           for (final x in v)
             if (x is Map && x['amount'] is num && x['at'] is Timestamp)
               SupplierPay(
-                  amount: (x['amount'] as num).toDouble(), at: (x['at'] as Timestamp).toDate(), by: '${x['by'] ?? ''}', opId: '${x['opId'] ?? ''}'),
+                  amount: (x['amount'] as num).toDouble(), at: (x['at'] as Timestamp).toDate(), by: '${x['by'] ?? ''}', opId: '${x['opId'] ?? ''}', adv: '${x['adv'] ?? ''}'),
       ];
 
-  Map<String, dynamic> toMap() => {'amount': amount, 'at': Timestamp.fromDate(at), 'by': _by, if (opId.isNotEmpty) 'opId': opId};
+  Map<String, dynamic> toMap() => {'amount': amount, 'at': Timestamp.fromDate(at), 'by': _by, if (opId.isNotEmpty) 'opId': opId, if (adv.isNotEmpty) 'adv': adv};
 }
 
 class InventoryMovement {
@@ -448,7 +452,17 @@ class InventoryMovement {
 
   /// Накладную взяли в долг; оплаты — у первой её строки.
   final bool onCredit;
+
+  /// До какого числа обещали заплатить, «ГГГГ-ММ-ДД»; пусто — без срока.
+  final String payUntil;
   final List<SupplierPay> pays;
+
+  /// Сумма строки, как в накладной: 7 кг за 1000 ₽ — это 142,86 ₽ за кг, и
+  /// обратно умножением 1000 уже не получить.
+  final double lineTotal;
+
+  /// Сколько из прихода вернули поставщику (уже вычтено из [delta]).
+  final double returned;
 
   InventoryMovement({
     required this.id,
@@ -471,7 +485,10 @@ class InventoryMovement {
     this.wasQty,
     this.prevCost = 0,
     this.onCredit = false,
+    this.payUntil = '',
     this.pays = const [],
+    this.lineTotal = 0,
+    this.returned = 0,
   }) : _employeeName = employeeName;
 
   /// Списание по чеку — в истории его можно скрыть.
@@ -534,7 +551,10 @@ class InventoryMovement {
       wasQty: (data['wasQty'] as num?)?.toDouble(),
       prevCost: (data['prevCost'] as num?)?.toDouble() ?? 0,
       onCredit: data['onCredit'] == true,
+      payUntil: (data['payUntil'] ?? '').toString(),
       pays: SupplierPay.listOf(data['pays']),
+      lineTotal: (data['lineTotal'] as num?)?.toDouble() ?? 0,
+      returned: tidy((data['returned'] as num?) ?? 0),
     );
   }
 

@@ -155,8 +155,17 @@ export function costPerPriceUnit(line, itemUnit) {
   const pu = priceUnit(itemUnit);
   const perOne = convertQty(1, line.unit || itemUnit, pu);
   if (!perOne) return 0;
-  return Math.round((line.price / perOne) * 100) / 100;
+  return Math.round((eachOf(line) / perOne) * 100) / 100;
 }
+
+/** Сумма строки с бумаги; количество или цену в предпросмотре поправили — по ним. */
+export function lineTotalOf(l) {
+  const own = l.qty * l.price, sum = Number(l.sum) || 0;
+  return Math.round((sum > 0 && Math.abs(sum - own) <= l.qty * 0.005 + 0.011 ? sum : own + 1e-9) * 100) / 100;
+}
+
+/** Цена единицы — от суммы строки: у округлённой копейки расходятся. */
+const eachOf = (l) => (Number(l.sum) > 0 && l.qty > 0 ? lineTotalOf(l) / l.qty : l.price);
 
 /** Объём или вес одной штуки из названия: «Виски 0,7 л» → [0.7, 'l']; «6×0,5 л» — не угадываем. */
 function packFromName(name) {
@@ -192,7 +201,7 @@ export function lineQtyFor(line, item) {
 export function lineCostFor(line, item) {
   const per = perLineUnit(line, item);
   const inPrice = per ? convertQty(per, item.unit, priceUnit(item.unit)) : 0;
-  return inPrice > 0 ? Math.round((line.price / inPrice) * 100) / 100 : 0;
+  return inPrice > 0 ? Math.round((eachOf(line) / inPrice) * 100) / 100 : 0;
 }
 
 /** Средняя цена закупки после прихода (средневзвешенная, как в учёте). */

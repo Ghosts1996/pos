@@ -231,8 +231,6 @@ void main() {
 
   testWidgets('позвали в зал — черновик ждёт; не те коды объясняются словами', (t) async {
     await open(t);
-    await scan(t, 't=20261224T1200&s=100.00&fn=1&i=1&fp=1&n=1');
-    expect(find.textContaining('QR кассового чека'), findsOneWidget);
     await scan(t, 'https://example.org/promo');
     expect(find.textContaining('ссылка, а не код'), findsOneWidget);
     await scan(t, 'A' * 150);
@@ -254,6 +252,33 @@ void main() {
     await t.tap(find.text('Вернуть'));
     await wait(t, 4);
     expect(qtyValue(t, 'rcv-cola'), '1');
+    await close(t);
+  });
+
+  testWidgets('QR счёта и чека заполняют шапку; сумма с бумаги сверяется со строками; поставщика узнаём по коду', (t) async {
+    await open(t, doc: InvoiceDoc(lines: [InvoiceLine(name: 'Молоко', unitLabel: 'шт', unit: InventoryUnit.pcs, qty: 7, price: 0, itemId: 'rcv-cola')..setSum(1000)], via: 'scan'));
+    await scan(t, 't=20261224T1200&s=1200.00&fn=7380440801234567&i=512&fp=1&n=1');
+    expect(find.text('№ 512 от 24.12.2026'), findsOneWidget);
+    expect(find.textContaining('не хватает 200 ₽'), findsOneWidget);
+    // Имени в чеке нет — вписали один раз.
+    await t.tap(find.byKey(const Key('receive-head')));
+    await wait(t);
+    await t.enterText(find.byKey(const Key('head-supplier')), 'Рынок у дома');
+    await shot(t, 'receive-head');
+    await scan(t, 'ST00012|Name=ООО «Край»|PayeeINN=7701234567|Sum=100000|Purpose=Счёт № 15 от 20.12.2026');
+    expect(find.textContaining('Прочитано: ООО «Край» № 15'), findsOneWidget);
+    await scan(t, _cola);
+    expect(find.textContaining('Это код товара'), findsOneWidget);
+    await scan(t, 't=20261224T1200&s=1000.00&fn=7380440801234567&i=513&fp=1&n=1');
+    await t.enterText(find.byKey(const Key('head-supplier')), 'Рынок у дома');
+    await t.tap(find.byKey(const Key('head-done')));
+    await wait(t);
+    expect(find.textContaining('не хватает'), findsNothing);
+    await t.tap(find.byKey(const Key('receive-post')));
+    await wait(t, 14);
+    await open(t, doc: InvoiceDoc(lines: [], via: 'scan'));
+    await scan(t, 't=20261225T1200&s=1.00&fn=7380440801234567&i=600&fp=1&n=1');
+    expect(find.text('Рынок у дома'), findsOneWidget, reason: 'тот же магазин — имя подставилось');
     await close(t);
   });
 
@@ -288,7 +313,9 @@ void main() {
     expect(find.text('ООО «Сомелье»'), findsOneWidget);
     expect(find.text('+3000 мл · на складе 300 → станет 3300 мл'), findsOneWidget);
     expect(find.text('новый продукт · +1,4 л'), findsOneWidget);
-    expect(find.text('новый продукт · +30 л'), findsOneWidget);
+    await t.scrollUntilVisible(find.text('новый продукт · +30 л'), 200, scrollable: find.byType(Scrollable).first);
+    await t.drag(find.byType(ListView).first, const Offset(0, 1500));
+    await wait(t, 4);
     await scan(t, 'B' * 150);
     expect(find.text('отсканировано 1 из 6'), findsOneWidget, reason: 'новую марку узнали по накладной');
     expect(qtyValue(t, 'rcv-gin'), '6', reason: 'количество — из накладной');

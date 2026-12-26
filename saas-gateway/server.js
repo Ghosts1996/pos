@@ -71,6 +71,7 @@ const { createFoodcost } = require("./foodcost");
 const { createStock } = require("./stock");
 const { createStaffSchedule } = require("./staff-schedule");
 const { createJournals } = require("./journals");
+const { createSupplierDebts } = require("./supplier-debts");
 const { createWallet } = require("./wallet");
 const { createHallImport } = require("./hall-import");
 const { createTobacco } = require("./tobacco");
@@ -175,7 +176,7 @@ const TENANT_SUBCOLLECTIONS = [
   "waiterCalls", "waitlist", "guestPayments", "kassaPayments", "contactReceipts",
   "aiKnowledge", "aiReports", "aiStaffUsage", "barShelf", "tobaccoShelf", "trainingResults", "camLinks",
   "egaisBottles", "walletOps", "accessEvents", "antifraudSettings", "bankOps", "finExpenses", "finSettings",
-  "purchaseOrders", "journalDays", "fraudEvents", "ledgerEntries", "ledgerSettings", "pmsRooms", "taxSettings",
+  "purchaseOrders", "supplierOps", "journalDays", "fraudEvents", "ledgerEntries", "ledgerSettings", "pmsRooms", "taxSettings",
 ];
 
 // Демо-заведения создаются анонимно и живут 3 дня с момента запуска демо
@@ -12195,6 +12196,14 @@ if (require.main === module) {
   const tickJournals = () => journals.runAll().catch((e) => console.error("saas-gateway: журналы:", e.message || e));
   setTimeout(tickJournals, 6 * 60 * 1000).unref();
   setInterval(tickJournals, 20 * 60 * 1000).unref();
+}
+
+// Срок оплаты поставщику: завтра, сегодня, прошёл — владельцу в бот (supplier-debts.js).
+const supplierDebts = createSupplierDebts({ db, ownerAlert: (tid, text) => telegram.ownerAlert(tid, text) });
+if (require.main === module) {
+  const tickSuppliers = () => supplierDebts.runAll().catch((e) => console.error("saas-gateway: расчёты с поставщиками:", e.message || e));
+  setTimeout(tickSuppliers, 7 * 60 * 1000).unref();
+  setInterval(tickSuppliers, 30 * 60 * 1000).unref();
 }
 
 // Депозиты и долги гостей: сводка для кабинета и напоминание о старых долгах (wallet.js).

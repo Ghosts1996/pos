@@ -88,6 +88,15 @@ num tidyNum(num v) {
 double tidy(num v) => tidyNum(v).toDouble();
 
 /// Сумма до копейки: 99,9 × 3 — это 299,70, а не 299,70000000000005.
+/// Сумма строки накладной. [total] — сумма с бумаги: берём её, пока её
+/// подтверждают количество и цена. 7 кг за 1000 ₽ — это 142,86 ₽ за кг, и
+/// умножением 1000 уже не получить, а сверяются по бумаге. Так же на сервере
+/// (supplier-debts.js) и в кабинете (receipts-journal.js).
+double lineMoney(double qty, double price, double total) {
+  final own = qty * price;
+  return total > 0 && (total - own).abs() <= qty.abs() * 0.005 + 0.011 ? toKop(total) : toKop(own + 1e-9);
+}
+
 double toKop(num v) => v.isFinite ? (v * 100).roundToDouble() / 100 : 0;
 
 /// Счёт со скидкой, до копейки — одно правило у кассы, кабинета, сервера,

@@ -2560,6 +2560,22 @@ describe("Заказы поставщикам (purchaseOrders)", () => {
   });
 });
 
+describe("Расчёты с поставщиками (supplierOps)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+  });
+
+  it("персонал записывает и отменяет; удалить нельзя; гость и чужое заведение не видят", async () => {
+    const ref = doc(ctxFor("ownerA"), "tenants/tenantA/supplierOps/a1");
+    await assertSucceeds(setDoc(ref, { type: "advance", supplier: "Луг", amount: 1000, used: 0 }));
+    await assertSucceeds(updateDoc(ref, { cancelled: true }));
+    await assertFails(deleteDoc(ref));
+    await assertFails(getDoc(doc(ctxFor("guestA"), "tenants/tenantA/supplierOps/a1")));
+    await assertFails(getDoc(doc(ctxFor("ownerB"), "tenants/tenantA/supplierOps/a1")));
+    await assertFails(setDoc(doc(ctxFor("ownerB"), "tenants/tenantA/supplierOps/a2"), { type: "advance" }));
+  });
+});
+
 describe("Журналы смены (journalDays)", () => {
   beforeEach(async () => {
     await seedTwoTenants();

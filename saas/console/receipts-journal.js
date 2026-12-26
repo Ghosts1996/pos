@@ -7,7 +7,11 @@ import { UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, plural, s
 
 const PAGE = 30;
 const live = (d) => d.lines.filter((l) => !l.cancelled);
-export const lineSum = (l) => Math.round(inPrice(num(l.delta), l.unit) * num(l.unitCost) * 100) / 100;
+/** Сумма строки: с бумаги, пока её подтверждают количество и цена (lineMoney в кассе). */
+export const lineSum = (l) => {
+  const q = inPrice(num(l.delta), l.unit), own = q * num(l.unitCost), total = num(l.lineTotal);
+  return Math.round((total > 0 && Math.abs(total - own) <= Math.abs(q) * 0.005 + 0.011 ? total : own + 1e-9) * 100) / 100;
+};
 export const docSum = (d) => Math.round(live(d).reduce((s, l) => s + lineSum(l), 0) * 100) / 100;
 /** «Накладная № 15 от 20.12.2026, ООО «Вода»» → без поставщика: он и так в заголовке. */
 export const docNote = (d) => {

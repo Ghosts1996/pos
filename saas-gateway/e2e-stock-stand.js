@@ -17,7 +17,7 @@ const { createStock } = require("./stock");
 
 const shotsDir = (() => { const i = process.argv.indexOf("--shots"); return i > 0 ? process.argv[i + 1] : ""; })();
 const web = path.join(__dirname, "..", "saas", "console");
-const MODULES = ["barcode-photo.js", "stock-manager.js", "recipe-manager.js", "recipe-math.js", "stock-ui.js", "receipts-journal.js"];
+const MODULES = ["barcode-photo.js", "stock-manager.js", "recipe-manager.js", "recipe-math.js", "stock-ui.js", "receipts-journal.js", "journals.js"];
 
 async function startStand(seed) {
   const db = createLocalDb({ admin });

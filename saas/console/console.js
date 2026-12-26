@@ -8552,7 +8552,7 @@ function watchDashboardData(tenantId) {
     });
     const onManual = () => { onStock(); receiptsLog.reload(); };
     recipeMgr = createRecipeManager({
-      ...shared, onSaved: onStock, openItem: (id, form) => stockMgr.open(id, form),
+      ...shared, onSaved: onStock, openItem: (id, form) => stockMgr.open(id, form), venue: () => tenant.name || '',
       threshold: () => ((foodcostCache.get(tenantId) || {}).settings || {}).threshold || 35,
     });
     stockMgr = createStockManager({
@@ -11242,7 +11242,7 @@ function watchDashboardData(tenantId) {
                 } });
                 ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                   itemId: ref.id, itemName: l.name, unit, type: 'receipt', delta: l.qty, resultingQty: l.qty, reason, invoiceKey: d.key, createdAt: now,
-                  unitCost: U.costPerPriceUnit(l, unit) || 0, supplier: d.supplier.name || '', ...expiry,
+                  unitCost: U.costPerPriceUnit(l, unit) || 0, lineTotal: U.lineTotalOf(l), supplier: d.supplier.name || '', ...expiry,
                 } });
                 created++;
                 return;
@@ -11264,7 +11264,7 @@ function watchDashboardData(tenantId) {
               ops.push({ type: 'update', ref: doc(tcol('inventoryItems'), it.id), data: { quantity: increment(delta), costPrice: cost, updatedAt: now, ...(codes.length ? { codes: allCodes } : {}), ...(codes.length && !it.gtin ? { gtin: codes[0] } : {}) } });
               ops.push({ type: 'set', ref: doc(tcol('inventoryMovements')), data: {
                 itemId: it.id, itemName: it.name, unit: it.unit, type: 'receipt', delta, resultingQty: it.quantity, reason, invoiceKey: d.key, createdAt: now,
-                unitCost: U.lineCostFor(l, it) || 0, prevCost, supplier: d.supplier.name || '', ...expiry,
+                unitCost: U.lineCostFor(l, it) || 0, lineTotal: U.lineTotalOf(l), prevCost, supplier: d.supplier.name || '', ...expiry,
               } });
               if (codes.length && !it.gtin) it.gtin = codes[0];
               added++;

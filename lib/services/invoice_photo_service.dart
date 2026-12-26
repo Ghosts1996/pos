@@ -6,6 +6,8 @@ import 'package:image_picker/image_picker.dart';
 import '../data/app_db.dart';
 import '../models/inventory_models.dart';
 import '../models/invoice_doc.dart';
+import '../utils/money.dart';
+import '../utils/invoice_code.dart';
 import '../utils/invoice_match.dart';
 import '../utils/parse.dart';
 import '../utils/stock_codes.dart';
@@ -13,6 +15,7 @@ import '../utils/stock_expiry.dart';
 import 'app_scope.dart';
 import 'firestore_service.dart';
 import 'gateway_api.dart';
+import 'receipts_journal.dart';
 import 'hookah/photo_prep.dart';
 
 export '../models/invoice_doc.dart';
@@ -90,6 +93,36 @@ class InvoicePhotoService {
     }
   }
 
+  /// Как у нас называется поставщик с таким признаком; пусто — ещё не было.
+  static Future<String> supplierOf(String memo) async {
+    if (memo.isEmpty) return '';
+    try {
+      final snap = await AppScope.col('inventoryMovements').where('supplierCode', isEqualTo: memo).limit(50).get().timeout(const Duration(seconds: 4));
+      final rows = [for (final d in snap.docs) InventoryMovement.fromDoc(d)]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return rows.map((r) => r.supplier).firstWhere((s) => s.isNotEmpty, orElse: () => '');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Записать в шапку то, что прочли с бумаги. Возвращает, что подставили.
+  static Future<String> fillHead(InvoiceDoc doc, InvoiceCode c) async {
+    final known = await supplierOf(c.memo), name = known.isNotEmpty ? known : c.supplier;
+    if (name.isNotEmpty) doc.supplier = name;
+    if (c.inn.isNotEmpty) doc.inn = c.inn;
+    if (c.number.isNotEmpty) doc.number = c.number;
+    if (c.date.isNotEmpty) doc.date = c.date;
+    if (c.sum > 0) doc.paper = c.sum;
+    if (c.memo.isNotEmpty) doc.memo = c.memo;
+    final got = [
+      if (name.isNotEmpty) name,
+      if (c.number.isNotEmpty) '№ ${c.number}',
+      if (c.date.isNotEmpty) 'от ${c.date}',
+      if (c.sum > 0) 'на ${rub(c.sum)}',
+    ].join(' ');
+    return name.isEmpty && c.memo.isNotEmpty ? '$got. Поставщика впишите один раз, дальше касса узнает его по коду' : got;
+  }
+
   /// По этому ветсертификату приход уже проводили?
   static Future<bool> vetPosted(String uuid) async {
     try {
@@ -119,13 +152,17 @@ class InvoicePhotoService {
   /// журнала с ценой партии, поставщиком и сроком годности; новые позиции
   /// создаются, коды упаковок запоминаются за продуктом. Одной пачкой — без
   /// связи уходит в очередь. Возвращает (приходовано строк, новых позиций).
-  static Future<(int, int)> post(InvoiceDoc doc, Map<String, InventoryItem> stock, {required String employeeName}) async {
+  /// [shiftId] — открытая смена: деньги за товар взяли из её ящика.
+  static Future<(int, int)> post(InvoiceDoc doc, Map<String, InventoryItem> stock, {String shiftId = '', required String employeeName}) async {
     final now = DateTime.now();
     final ts = Timestamp.fromDate(now);
     final batch = AppDb.instance.batch();
     final reason = reasonOf(doc);
+    final memo = doc.supplier.isEmpty ? '' : doc.memo.isNotEmpty ? doc.memo : doc.inn.isEmpty ? '' : 'inn:${doc.inn}';
     final key = doc.key.isEmpty ? '${doc.via == 'scan' ? 'scan' : 'photo'}|${now.millisecondsSinceEpoch}' : doc.key;
     var added = 0;
+    final moves = <String, Map<String, dynamic>>{};
+    final col = AppScope.col('inventoryMovements');
     final current = {for (final e in stock.entries) e.key: e.value};
     // Новый товар двумя строками (две страницы, два короба) — один продукт.
     final fresh = <String, InventoryItem>{};
@@ -133,7 +170,8 @@ class InvoicePhotoService {
       final extra = <String, dynamic>{
         'invoiceKey': key,
         if (doc.supplier.isNotEmpty) 'supplier': doc.supplier,
-        if (doc.credit) ...{'onCredit': true, 'creditOpen': true},
+        if (l.sum > 0) 'lineTotal': l.sum,
+        if (memo.isNotEmpty) 'supplierCode': memo,
         if (l.expires != null) 'expiresAt': ymdOf(l.expires!),
         if (l.vet.isNotEmpty) 'vetUuid': l.vet,
       };
@@ -160,10 +198,10 @@ class InvoicePhotoService {
           isMarked: l.honestSign,
         );
         batch.set(ref, {...FirestoreService.newStockItemMap(item), 'updatedAt': ts});
-        batch.set(AppScope.col('inventoryMovements').doc(), {
+        moves[col.doc().id] = {
           'itemId': ref.id, 'itemName': name, 'unit': unit.name, 'type': 'receipt', 'delta': got,
           'resultingQty': got, 'reason': reason, 'unitCost': cost, 'employeeName': employeeName, 'createdAt': ts, ...extra,
-        });
+        };
         current[ref.id] = item;
         fresh[freshKey] = item;
         added++;
@@ -195,14 +233,18 @@ class InvoicePhotoService {
         if (l.honestSign && !it.isMarked) 'isMarked': true,
         'updatedAt': ts,
       });
-      batch.set(AppScope.col('inventoryMovements').doc(), {
+      moves[col.doc().id] = {
         'itemId': it.id, 'itemName': it.name, 'unit': it.unit.name, 'type': 'receipt', 'delta': delta,
         'resultingQty': after, 'reason': reason, if (cost > 0) 'unitCost': cost, 'prevCost': it.costPrice,
         'employeeName': employeeName, 'createdAt': ts, ...extra,
-      });
+      };
       added++;
     }
     if (added == 0) throw StateError('Нечего приходовать — все строки пропущены');
+    ReceiptsJournal.payOnReceive(batch, doc, moves, shiftId: shiftId, employeeName: employeeName, now: now);
+    for (final e in moves.entries) {
+      batch.set(col.doc(e.key), e.value);
+    }
     await FirestoreService.settled(batch.commit(), wait: const Duration(seconds: 20));
     return (added, fresh.length);
   }

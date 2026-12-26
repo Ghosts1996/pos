@@ -97,6 +97,7 @@ class _ReceiptsJournalScreenState extends State<ReceiptsJournalScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SupplierDebtCard(
           sum: sum,
+          late: debts.fold<double>(0, (a, d) => a + (d.late() ? d.debt : 0)),
           count: debts.length,
           onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SupplierDebtsScreen())),
         ),
@@ -444,6 +445,7 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                           l.unitCost > 0
                               ? '${l.unit.formatWithLabel(l.delta)} по ${numText(l.unitCost)} ₽ за ${l.unit.priceUnit.label}'
                               : l.unit.formatWithLabel(l.delta),
+                          if (l.returned > 0) 'вернули ${l.unit.formatWithLabel(l.returned)}',
                           if (l.wasQty != null) 'было ${l.unit.formatWithLabel(l.wasQty!)}',
                           if (l.expiresAt.isNotEmpty) 'годен до ${l.expiresAt.split('-').reversed.join('.')}',
                         ].join(', '),
@@ -519,26 +521,60 @@ class _LineSheetState extends State<_LineSheet> {
       return r.priceKept ? 'Исправлено. Цену закупки продукта не трогали: её меняли позже' : 'Поступление исправлено';
     }
 
-    await _work(() async {
-      try {
-        return await fix();
-      } on ReceiptMinus catch (e) {
-        if (!mounted) rethrow;
-        final ok = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Остаток уйдёт в минус'),
-            content: Text('Часть этого прихода уже продали. После исправления останется ${e.unit.formatWithLabel(e.after)}.'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Не менять')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Всё равно исправить')),
-            ],
+    await _work(() => _orMinus(fix));
+  }
+
+  /// Часть прихода уже продали — остаток уйдёт в минус: спросить.
+  Future<String> _orMinus(Future<String> Function({bool force}) run) async {
+    try {
+      return await run();
+    } on ReceiptMinus catch (e) {
+      if (!mounted) rethrow;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Остаток уйдёт в минус'),
+          content: Text('Часть этого прихода уже продали. После исправления останется ${e.unit.formatWithLabel(e.after)}.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Не менять')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Всё равно исправить')),
+          ],
+        ),
+      );
+      if (ok != true) throw StateError('Ничего не изменено');
+      return run(force: true);
+    }
+  }
+
+  Future<void> _giveBack() async {
+    final c = TextEditingController();
+    final qty = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Возврат поставщику'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Пришло ${_l.unit.formatWithLabel(_l.delta)}. Остаток и долг уменьшатся сами.', style: TextStyle(height: 1.4, color: AppColors.textMuted)),
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('journal-return-qty'),
+            controller: c,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: 'Сколько вернули', suffixText: _l.unit.label),
           ),
-        );
-        if (ok != true) throw StateError('Ничего не изменено');
-        return fix(force: true);
-      }
-    });
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(key: const Key('journal-return-ok'), onPressed: () => Navigator.pop(ctx, parseNumber(c.text) ?? 0), child: const Text('Вернули')),
+        ],
+      ),
+    );
+    if (qty == null || !mounted) return;
+    await _work(() => _orMinus(({bool force = false}) async {
+          await ReceiptsJournal.giveBack(_l, qty, force: force, employeeName: Pd.actorName);
+          return 'Возврат записан: ${_l.itemName}, ${_l.unit.formatWithLabel(qty)}';
+        }));
   }
 
   @override
@@ -579,6 +615,8 @@ class _LineSheetState extends State<_LineSheet> {
             onPressed: _busy ? null : _save,
             child: Text(_busy ? 'Сохраняем…' : 'Сохранить'),
           ),
+          const SizedBox(height: 8),
+          OutlinedButton(key: const Key('journal-return'), onPressed: _busy ? null : _giveBack, child: const Text('Вернули поставщику')),
           const SizedBox(height: 4),
           TextButton(
             key: const Key('journal-drop'),

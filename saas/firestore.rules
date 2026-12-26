@@ -1428,6 +1428,13 @@ service cloud.firestore {
     match /tenants/{tenantId}/purchaseOrders/{doc} {
       allow read, write: if isStaff(tenantId);
     }
+    // Предоплаты поставщикам и долги до начала учёта (касса, «Расчёты с
+    // поставщиками»). Удалять нельзя — отменённое остаётся с отметкой.
+    match /tenants/{tenantId}/supplierOps/{doc} {
+      allow read: if isStaff(tenantId) || isBookkeeper(tenantId);
+      allow create, update: if isStaff(tenantId);
+      allow delete: if false;
+    }
     // Журналы и чек-листы смены (касса): день — документ ГГГГ-ММ-ДД. Записи
     // работников — по номерам, без имён и диагнозов. Удалить день нельзя:
     // журнал показывают проверке.

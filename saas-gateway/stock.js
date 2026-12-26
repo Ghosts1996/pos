@@ -212,7 +212,7 @@ const publicItem = (id, d) => ({
 const publicMove = (id, m) => ({
   id, itemId: String(m.itemId || ""), name: String(m.itemName || ""), type: String(m.type || ""), delta: num(m.delta), unit: unitOf(m.unit),
   wasQty: m.wasQty === undefined ? null : num(m.wasQty), left: m.resultingQty === undefined ? null : num(m.resultingQty),
-  reason: String(m.reason || ""), supplier: String(m.supplier || ""), unitCost: num(m.unitCost), expiresAt: ymdOf(m.expiresAt), at: ms(m.createdAt),
+  reason: String(m.reason || ""), supplier: String(m.supplier || ""), unitCost: num(m.unitCost), lineTotal: num(m.lineTotal), expiresAt: ymdOf(m.expiresAt), at: ms(m.createdAt),
   who: String(m.employeeName || ""), byId: String(m.employeeId || ""), cancelled: m.cancelled === true, cancels: !!m.cancelOf,
   canCancel: isManual(m) && m.cancelled !== true && !m.cancelOf,
   canFix: m.type === "receipt" && num(m.delta) > 0 && m.cancelled !== true && !m.cancelOf,
@@ -491,7 +491,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       tx.update(ref, { quantity: after, ...(cost !== old ? { costPrice: cost } : {}), updatedAt: ts() });
       tx.set(move, moveDoc(uid, itemId, item, {
         type: "receipt", delta: qty, resultingQty: after, reason: clip(body.reason, 300), supplier: clip(body.supplier, 120),
-        ...(price > 0 ? { unitCost: price } : {}), prevCost: old, ...(exp ? { expiresAt: exp } : {}),
+        ...(price > 0 ? { unitCost: price } : {}), ...(numberOf(body.sum) > 0 ? { lineTotal: r2(numberOf(body.sum)) } : {}), prevCost: old, ...(exp ? { expiresAt: exp } : {}),
       }));
       return { quantity: after, costPrice: cost };
     });

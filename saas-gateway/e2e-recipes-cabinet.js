@@ -287,6 +287,14 @@ async function main() {
     assert.equal(await page.locator(".rcp-sheet .stk-ok, .rcp-l-del, .rcp-add, [data-setprice]").count(), 0);
     assert.equal(await line(page, "Булочка").locator("[data-q]").isDisabled(), true);
     await noSide(page, "редактор 768");
+    // Техкарта на бумагу: брутто, отход, нетто.
+    await page.evaluate(() => { window.print = () => { window.__card = document.querySelector(".jr-print").innerText; window.dispatchEvent(new Event("afterprint")); }; });
+    await page.locator(".rcp-print").click();
+    const card = await page.evaluate(() => window.__card);
+    assert.match(card, /Технологическая карта: Бургер с говядиной/);
+    assert.match(card, /Булочка/);
+    assert.match(card, /Нетто/i);
+    assert.equal(await page.locator(".jr-print").count(), 0, "лист убрали");
     await shot(page, "r768-dark-edit");
     await page.context().close();
     assert.deepEqual(errors, [], "ошибок в браузере нет");

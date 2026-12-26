@@ -12,6 +12,7 @@ import '../../services/firestore_service.dart';
 import '../../services/gateway_api.dart';
 import '../../services/invoice_photo_service.dart';
 import '../../services/people_directory.dart';
+import '../../services/receipts_journal.dart';
 import '../../services/receiving_draft.dart';
 import '../../services/scanner_service.dart';
 import '../../services/vet_certificates.dart';
@@ -19,6 +20,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
+import '../../utils/invoice_code.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
 import '../../utils/scan_code.dart';
@@ -60,6 +62,9 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   late InvoiceDoc? _doc = widget.doc;
   (InvoiceDoc, DateTime)? _saved;
   bool _reading = false, _posting = false, _dup = false;
+  StreamSubscription<Object?>? _shiftSub;
+  String? _shift, _asked;
+  double _advance = 0;
   String? _error;
   ScanNote? _note;
   Timer? _noteTimer, _draftTimer;
@@ -75,6 +80,10 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   void initState() {
     super.initState();
     _sub = _fs.inventoryItemsStream().listen(_onStock, onError: (Object _) {});
+    _shiftSub = _fs.openShiftStream().listen((s) {
+      if (mounted) setState(() => _shift = s?.id);
+    }, onError: (Object _) {});
+    unawaited(_askSupplier());
     if (_drafts) {
       ReceivingDraft.load().then((d) {
         if (mounted && d != null && _doc == null) setState(() => _saved = d);
@@ -97,6 +106,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
 
   @override
   void dispose() {
+    _shiftSub?.cancel();
     _sub?.cancel();
     _noteTimer?.cancel();
     if (_draftTimer?.isActive ?? false) {
@@ -126,6 +136,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     _saved = null;
     _doc = doc;
     _touch();
+    unawaited(_askSupplier());
   }
 
   Future<void> _checkDup() async {
@@ -163,6 +174,21 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     if (stock == null) return const ScanNote('Склад ещё загружается — отсканируйте ещё раз', ok: false);
     final code = ScanCode.parse(raw);
     if (code.kind == ScanKind.vet) return _fromVet(code.uuid);
+    // Код с накладной, счёта или чека: заполняем шапку, товара в нём нет.
+    final paper = code.kind == ScanKind.barcode ? null : InvoiceCode.parse(raw);
+    if (paper != null && (paper.memo.isNotEmpty || paper.number.toUpperCase().startsWith('TTN'))) {
+      final doc = _doc ?? InvoiceDoc.scan();
+      final got = await InvoicePhotoService.fillHead(doc, paper);
+      if (!mounted) return null;
+      if (_doc == null) {
+        _start(doc);
+      } else {
+        _touch();
+        unawaited(_askSupplier());
+      }
+      unawaited(_checkDup());
+      return ScanNote('Накладная: $got', ok: true);
+    }
     if (_doc?.hasMark(code) ?? false) return const ScanNote('Эта упаковка уже посчитана', ok: false);
     try {
       // Товар может быть понятен из самой накладной: алкокод, GTIN.
@@ -383,9 +409,10 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       constraints: const BoxConstraints(maxWidth: 640),
-      builder: (_) => _HeadSheet(doc: doc, suppliers: _fs.recentSuppliers()),
+      builder: (_) => _HeadSheet(doc: doc, suppliers: _fs.recentSuppliers(), photo: _takePhotos),
     );
     _touch();
+    unawaited(_askSupplier());
     await _checkDup();
   }
 
@@ -418,6 +445,9 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   Future<void> _post() async {
     final doc = _doc;
     if (doc == null || _posting) return;
+    if (doc.credit && doc.total <= 0) {
+      return _show(const ScanNote('Впишите цены или суммы строк: без них долг поставщику получится 0 ₽', ok: false));
+    }
     // Пока проверяли строки, ту же накладную могли провести на другой кассе.
     setState(() => _posting = true);
     final dup = _dup ||
@@ -445,7 +475,9 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     final total = doc.total;
     final vets = [for (final l in doc.active) if (l.vet.isNotEmpty) l.vet];
     try {
-      final (n, created) = await InvoicePhotoService.post(doc, _byId, employeeName: Pd.actorName);
+      final (n, created) = await InvoicePhotoService.post(doc, _byId, shiftId: _shift ?? '', employeeName: Pd.actorName);
+      var used = 0.0;
+      if (doc.credit) used = await ReceiptsJournal.useAdvances(doc.supplier, employeeName: Pd.actorName).catchError((Object _) => 0.0);
       _draftTimer?.cancel();
       if (_drafts) await ReceivingDraft.clear();
       if (!mounted) return;
@@ -457,6 +489,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
         duration: Duration(seconds: vetText.isEmpty ? 4 : 8),
         content: Text([
           'Приход проведён: строк $n${total > 0 ? ' на ${rub(total)}' : ''}${created > 0 ? ', новых продуктов — $created' : ''}.',
+          if (used > 0) 'Зачли предоплату ${rub(used)}.',
           if (vetText.isNotEmpty) vetText,
         ].join(' ')),
       ));
@@ -746,18 +779,46 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
             children: [
               _headCard(doc),
               const SizedBox(height: 8),
-              PaidSwitch(credit: doc.credit, onChanged: (v) => _setCredit(doc, v)),
+              ReceivePay(
+                doc: doc,
+                drawer: _shift != null,
+                advance: _advance,
+                onMode: (credit, part) => _setCredit(doc, credit, part),
+                onChanged: () {
+                  setState(() {});
+                  _touch();
+                },
+              ),
               const SizedBox(height: 10),
               // Наверху: в длинной накладной кнопку под строками не найти.
-              FilledButton.icon(
-                key: const Key('receive-add'),
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                onPressed: _addLine,
-                icon: const Icon(Icons.add_rounded, size: 20),
-                label: const Text('Добавить продукт'),
-              ),
+              Row(children: [
+                if (!isWindowsApp) ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('receive-scan'),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), padding: const EdgeInsets.symmetric(horizontal: 12)),
+                      onPressed: _camera,
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+                      label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Сканировать')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const Key('receive-add'),
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52), padding: const EdgeInsets.symmetric(horizontal: 12)),
+                    onPressed: _addLine,
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Добавить продукт')),
+                  ),
+                ),
+              ]),
+              if (doc.paper > 0 && doc.total > 0 && (doc.paper - doc.total).abs() >= 0.01)
+                EditorHint('На бумаге ${rub(doc.paper)}, в строках ${rub(doc.total)}: ${doc.paper > doc.total ? 'не хватает' : 'лишние'} ${rub((doc.paper - doc.total).abs())}. Проверьте количество и цены.', color: AppColors.danger),
               if (_dup) EditorHint('Эта накладная уже проводилась — проверьте, не второй ли раз.', color: AppColors.danger),
               if (note.isNotEmpty) EditorHint(note),
+              if (doc.credit && doc.total > 0 && doc.active.any((l) => l.sum <= 0)) EditorHint('Есть строки без цены: в долг они не войдут.', color: AppColors.danger),
               if (ups > 0) EditorHint('Подорожало больше чем на 5 %: $ups', color: AppColors.danger),
               const SizedBox(height: 12),
             ],
@@ -779,9 +840,29 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   }
 
   /// «В долг» — сразу спрашиваем, у кого взяли: иначе долг потом не найти.
-  void _setCredit(InvoiceDoc doc, bool v) {
-    setState(() => doc.credit = v);
-    if (v && doc.supplier.isEmpty) _editHead();
+  /// Срок подставляем такой, как этот поставщик давал в прошлый раз.
+  Future<void> _setCredit(InvoiceDoc doc, bool credit, bool part) async {
+    setState(() {
+      doc.credit = credit;
+      doc.paidNow = part ? doc.paidNow ?? 0 : null;
+      if (credit && !part) doc.fromDrawer = false;
+    });
+    _touch();
+    if (credit && doc.supplier.isEmpty) await _editHead();
+    await _askSupplier();
+  }
+
+  /// Что знаем о поставщике: предоплата у него и срок, который он давал.
+  Future<void> _askSupplier() async {
+    final doc = _doc, s = doc?.supplier ?? '';
+    if (doc == null || s == _asked) return;
+    _asked = s;
+    final b = s.isEmpty ? null : await ReceiptsJournal.load(s).then<SupplierBook?>((b) => b).catchError((Object _) => null);
+    if (!mounted || _asked != s) return;
+    setState(() {
+      _advance = b?.free ?? 0;
+      if (doc.credit && doc.payDays == null) doc.payDays = b?.term;
+    });
   }
 
   Widget _headCard(InvoiceDoc doc) {
@@ -916,7 +997,8 @@ class _SourceRow extends StatelessWidget {
 class _HeadSheet extends StatefulWidget {
   final InvoiceDoc doc;
   final Future<List<String>> suppliers;
-  const _HeadSheet({required this.doc, required this.suppliers});
+  final Future<List<XFile>> Function(ImageSource) photo;
+  const _HeadSheet({required this.doc, required this.suppliers, required this.photo});
 
   @override
   State<_HeadSheet> createState() => _HeadSheetState();
@@ -925,7 +1007,12 @@ class _HeadSheet extends StatefulWidget {
 class _HeadSheetState extends State<_HeadSheet> {
   List<String> _known = const [];
   InvoiceDoc get doc => widget.doc;
+  late final _name = TextEditingController(text: doc.supplier);
+  late final _number = TextEditingController(text: doc.number);
   late final _date = TextEditingController(text: doc.date);
+  final _nameFocus = FocusNode();
+  bool _busy = false;
+  ScanNote? _note;
 
   @override
   void initState() {
@@ -937,7 +1024,10 @@ class _HeadSheetState extends State<_HeadSheet> {
 
   @override
   void dispose() {
+    _name.dispose();
+    _number.dispose();
     _date.dispose();
+    _nameFocus.dispose();
     super.dispose();
   }
 
@@ -956,61 +1046,163 @@ class _HeadSheetState extends State<_HeadSheet> {
     _date.text = doc.date = '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
   }
 
+  void _shown(ScanNote note) {
+    if (!mounted) return;
+    setState(() {
+      _name.text = doc.supplier;
+      _number.text = doc.number;
+      _date.text = doc.date;
+      _note = note;
+    });
+  }
+
+  /// Код с бумаги: счёт, чек, штрихкод номера.
+  Future<void> _code(String raw) async {
+    final c = InvoiceCode.parse(raw);
+    if (c == null) {
+      return _shown(ScanNote(
+          raw.contains('://')
+              ? 'В этом QR только ссылка, поставщика и номера в нём нет. Снимите накладную кнопкой «По фото»'
+              : ScanCode.parse(raw).kind == ScanKind.other
+                  ? 'В этом коде нет ни поставщика, ни номера. Снимите накладную кнопкой «По фото»'
+                  : 'Это код товара. Закройте окно и сканируйте товар на экране прихода',
+          ok: false));
+    }
+    final got = await InvoicePhotoService.fillHead(doc, c);
+    _shown(ScanNote('Прочитано: $got', ok: true));
+  }
+
+  Future<void> _camera() async {
+    final raw = await showCameraScanner(context, title: 'Код на накладной или чеке');
+    if (raw != null && mounted) await _code(raw);
+  }
+
+  Future<void> _photo() async {
+    final photos = await widget.photo(isWindowsApp ? ImageSource.gallery : ImageSource.camera);
+    if (photos.isEmpty || !mounted) return;
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
+    try {
+      final d = await InvoicePhotoService.recognize(photos);
+      final got = await InvoicePhotoService.fillHead(
+          doc, InvoiceCode(supplier: d.supplier, inn: d.inn, number: d.number, date: d.date, memo: d.inn.isEmpty ? '' : 'inn:${d.inn}'));
+      _shown(got.isEmpty ? const ScanNote('Поставщик и номер на снимке не читаются. Впишите их', ok: false) : ScanNote('Прочитано: $got', ok: true));
+    } catch (e) {
+      _shown(ScanNote(e is GatewayException ? e.message : humanError(e), ok: false));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: SafeArea(
-        top: false,
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-          children: [
-            const Text('Поставщик и накладная', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 14),
-            Autocomplete<String>(
-              initialValue: TextEditingValue(text: doc.supplier),
-              optionsBuilder: (v) => _known.where((s) => s != v.text && s.toLowerCase().contains(v.text.trim().toLowerCase())).take(6),
-              onSelected: (v) => doc.supplier = v,
-              fieldViewBuilder: (_, ctrl, focus, __) => TextField(
-                key: const Key('head-supplier'),
-                controller: ctrl,
-                focusNode: focus,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(labelText: 'Поставщик'),
-                onChanged: (v) => doc.supplier = v.trim(),
+    final note = _note;
+    final style = OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), padding: const EdgeInsets.symmetric(horizontal: 12));
+    return HidScannerListener(
+      enabled: kSaasMode,
+      onCode: _code,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+            children: [
+              const Text('Поставщик и накладная', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 14),
+              Row(children: [
+                if (!isWindowsApp) ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('head-scan'),
+                      style: style,
+                      onPressed: _busy ? null : _camera,
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+                      label: const FittedBox(fit: BoxFit.scaleDown, child: Text('QR или штрихкод')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('head-photo'),
+                    style: style,
+                    onPressed: _busy ? null : _photo,
+                    icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.photo_camera_outlined, size: 20),
+                    label: FittedBox(fit: BoxFit.scaleDown, child: Text(_busy ? 'Читаю…' : 'По фото')),
+                  ),
+                ),
+              ]),
+              EditorHint(
+                note?.text ?? (isWindowsApp ? 'Сканером можно считать QR счёта или чека прямо в этом окне.' : 'QR счёта или чека, штрихкод номера. Сканером можно прямо в этом окне.'),
+                color: note == null ? null : note.ok ? AppColors.success : AppColors.danger,
               ),
-            ),
-            const SizedBox(height: 12),
-            Row(children: [
-              Expanded(
-                child: TextFormField(
-                  key: const Key('head-number'),
-                  initialValue: doc.number,
-                  decoration: const InputDecoration(labelText: '№ накладной'),
-                  onChanged: (v) => doc.number = v.trim(),
+              const SizedBox(height: 14),
+              RawAutocomplete<String>(
+                textEditingController: _name,
+                focusNode: _nameFocus,
+                optionsBuilder: (v) => _known.where((s) => s != v.text && s.toLowerCase().contains(v.text.trim().toLowerCase())).take(6),
+                onSelected: (v) => doc.supplier = v,
+                fieldViewBuilder: (_, ctrl, focus, __) => TextField(
+                  key: const Key('head-supplier'),
+                  controller: ctrl,
+                  focusNode: focus,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(labelText: 'Поставщик'),
+                  onChanged: (v) => doc.supplier = v.trim(),
+                ),
+                optionsViewBuilder: (_, pick, options) => Align(
+                  alignment: Alignment.topLeft,
+                  child: Material(
+                    elevation: 6,
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    clipBehavior: Clip.antiAlias,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: 230, maxWidth: MediaQuery.sizeOf(context).width.clamp(0, 640) - 32),
+                      child: ListView(
+                        shrinkWrap: true,
+                        padding: EdgeInsets.zero,
+                        children: [for (final s in options) ListTile(title: Text(s), onTap: () => pick(s))],
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  key: const Key('head-date'),
-                  controller: _date,
-                  readOnly: true,
-                  decoration: const InputDecoration(labelText: 'Дата', suffixIcon: Icon(Icons.event_outlined)),
-                  onTap: _pickDate,
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('head-number'),
+                    controller: _number,
+                    decoration: const InputDecoration(labelText: '№ накладной'),
+                    onChanged: (v) => doc.number = v.trim(),
+                  ),
                 ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    key: const Key('head-date'),
+                    controller: _date,
+                    readOnly: true,
+                    decoration: const InputDecoration(labelText: 'Дата', suffixIcon: Icon(Icons.event_outlined)),
+                    onTap: _pickDate,
+                  ),
+                ),
+              ]),
+              const EditorHint('По номеру и поставщику касса заметит, если ту же накладную проводят второй раз.'),
+              const SizedBox(height: 14),
+              FilledButton(
+                key: const Key('head-done'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Готово'),
               ),
-            ]),
-            const EditorHint('По номеру и поставщику касса заметит, если ту же накладную проводят второй раз.'),
-            const SizedBox(height: 14),
-            FilledButton(
-              key: const Key('head-done'),
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Готово'),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

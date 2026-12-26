@@ -51,10 +51,13 @@ class ReceivingLineCard extends StatefulWidget {
 class _ReceivingLineCardState extends State<ReceivingLineCard> {
   late final _qty = TextEditingController(text: _qtyOf());
   late final _price = TextEditingController(text: _priceOf());
+  late final _sum = TextEditingController(text: _sumOf());
+  final _sumFocus = FocusNode();
   final _qtyFocus = FocusNode();
 
   InvoiceLine get l => widget.line;
   String _qtyOf() => l.qty > 0 ? qtyText(l.qty) : '';
+  String _sumOf() => l.sum > 0 ? numText(l.sum) : '';
   String _priceOf() => l.price > 0 ? numText(l.price) : '';
 
   @override
@@ -71,12 +74,15 @@ class _ReceivingLineCardState extends State<ReceivingLineCard> {
     // Строку изменил сканер или окно правки, а не это поле.
     if ((parseNumber(_qty.text) ?? 0) != l.qty) _qty.text = _qtyOf();
     if ((parseNumber(_price.text) ?? 0) != l.price) _price.text = _priceOf();
+    if (!_sumFocus.hasFocus && (parseNumber(_sum.text) ?? 0) != l.sum) _sum.text = _sumOf();
   }
 
   @override
   void dispose() {
     _qty.dispose();
     _price.dispose();
+    _sum.dispose();
+    _sumFocus.dispose();
     _qtyFocus.dispose();
     super.dispose();
   }
@@ -128,6 +134,65 @@ class _ReceivingLineCardState extends State<ReceivingLineCard> {
           if (icon != null) ...[Icon(icon, size: 15, color: color), const SizedBox(width: 5)],
           Flexible(child: Text(text, style: TextStyle(fontSize: 12.5, height: 1.25, fontWeight: FontWeight.w600, color: color))),
         ]),
+      );
+
+  Widget _amount(InventoryUnit unit, ButtonStyle style) => Row(
+        children: [
+          OutlinedButton(style: style, onPressed: () => _step(-1), child: const Icon(Icons.remove_rounded, size: 20, semanticLabel: 'Меньше')),
+          const SizedBox(width: 5),
+          Expanded(
+            child: TextField(
+              key: ValueKey('receive-qty-${l.itemId ?? l.name}'),
+              controller: _qty,
+              focusNode: _qtyFocus,
+              textAlign: TextAlign.center,
+              textInputAction: TextInputAction.next,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: AppFonts.tabular),
+              decoration: InputDecoration(
+                labelText: unit.label,
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+                isDense: true,
+              ),
+              onChanged: (v) {
+                l.qty = (parseNumber(v) ?? 0).clamp(0, 1e6).toDouble();
+                // Сначала вписали сумму, потом количество — цена из суммы.
+                if (l.total > 0 && l.price == 0) l.setSum(l.total);
+                widget.onChanged();
+              },
+            ),
+          ),
+          const SizedBox(width: 5),
+          OutlinedButton(style: style, onPressed: () => _step(1), child: const Icon(Icons.add_rounded, size: 20, semanticLabel: 'Больше')),
+        ],
+      );
+
+  /// Цена за единицу или сумма строки: на бумаге есть обе, вписать можно любую.
+  Widget _money(String id, TextEditingController c, FocusNode? focus) => TextField(
+        key: ValueKey('receive-$id-${l.itemId ?? l.name}'),
+        controller: c,
+        focusNode: focus,
+        textInputAction: TextInputAction.next,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: AppFonts.tabular),
+        decoration: InputDecoration(
+          labelText: id == 'sum' ? 'сумма, ₽' : '₽ за ${lineUnit(l, widget.item).label}',
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          hintText: id == 'sum' ? 'сумма' : 'цена',
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          isDense: true,
+        ),
+        onChanged: (v) {
+          final x = (parsePrice(v) ?? 0).clamp(0, 1e8).toDouble();
+          if (id == 'sum') {
+            l.setSum(x);
+          } else {
+            l.price = x;
+            l.total = 0;
+          }
+          widget.onChanged();
+        },
       );
 
   @override
@@ -219,72 +284,12 @@ class _ReceivingLineCardState extends State<ReceivingLineCard> {
                 maxScaleFactor: 1.2,
                 child: Padding(
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 12,
-                      child: Row(
-                        children: [
-                          OutlinedButton(
-                            style: dense,
-                            onPressed: () => _step(-1),
-                            child: const Icon(Icons.remove_rounded, size: 20, semanticLabel: 'Меньше'),
-                          ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: TextField(
-                              key: ValueKey('receive-qty-${l.itemId ?? l.name}'),
-                              controller: _qty,
-                              focusNode: _qtyFocus,
-                              textAlign: TextAlign.center,
-                              textInputAction: TextInputAction.next,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: AppFonts.tabular),
-                              decoration: InputDecoration(
-                                labelText: unit.label,
-                                floatingLabelBehavior: FloatingLabelBehavior.always,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
-                                isDense: true,
-                              ),
-                              onChanged: (v) {
-                                l.qty = (parseNumber(v) ?? 0).clamp(0, 1e6).toDouble();
-                                widget.onChanged();
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          OutlinedButton(
-                            style: dense,
-                            onPressed: () => _step(1),
-                            child: const Icon(Icons.add_rounded, size: 20, semanticLabel: 'Больше'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 7,
-                      child: TextField(
-                        key: ValueKey('receive-price-${l.itemId ?? l.name}'),
-                        controller: _price,
-                        textInputAction: TextInputAction.next,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: AppFonts.tabular),
-                        decoration: InputDecoration(
-                          labelText: '₽ за ${unit.label}',
-                          floatingLabelBehavior: FloatingLabelBehavior.always,
-                          hintText: 'цена',
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                          isDense: true,
-                        ),
-                        onChanged: (v) {
-                          l.price = (parsePrice(v) ?? 0).clamp(0, 1e8).toDouble();
-                          widget.onChanged();
-                        },
-                      ),
-                    ),
-                  ],
-                ),
+                child: LayoutBuilder(builder: (_, box) {
+                  final money = [Expanded(child: _money('price', _price, null)), const SizedBox(width: 8), Expanded(child: _money('sum', _sum, _sumFocus))];
+                  return box.maxWidth >= 500
+                      ? Row(children: [SizedBox(width: 210, child: _amount(unit, dense)), const SizedBox(width: 12), ...money])
+                      : Column(children: [_amount(unit, dense), const SizedBox(height: 10), Row(children: money)]);
+                }),
               ),
               ),
           ],

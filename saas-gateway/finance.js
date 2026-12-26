@@ -20,6 +20,7 @@
 // Расходы — tenants/{t}/finExpenses (пишет только сервер, правилами закрыто),
 // настройки — tenants/{t}/finSettings/main (тоже только сервер). Только суммы, без ПДн.
 
+const { createSupplierDebts, calendarOf, lineSum } = require("./supplier-debts");
 const fifo = require("./stock-fifo");
 const { collect, accountingExport, venueTz } = require("./accounting-mail");
 const { midnightIn } = require("./open-api");
@@ -114,7 +115,7 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
   // Зарплата из ящика уже в «зарплате» — второй раз не считаем (так же в проводках).
   const cashPayouts = r2(ops.filter((o) => o.type === "payout" && !o.supplierPay && !SALARY_RE.test(String(o.comment || ""))).reduce((s, o) => s + num(o.amount), 0));
   const cashRefunds = opSum("refund");
-  const cashIn = opSum("deposit");
+  const cashIn = r2(ops.filter((o) => o.type === "deposit" && !o.supplierPay).reduce((s, o) => s + num(o.amount), 0)); // возврат от поставщика уже вычтен из закупок
   const exp = expenses;
   const expTotal = r2(exp.reduce((s, e) => s + num(e.amount), 0));
   const byCat = {};
@@ -162,6 +163,7 @@ function cleanExpense(b) {
 function createFinance(deps) {
   const { db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, now = () => Date.now() } = deps;
   const { Timestamp, FieldValue } = admin.firestore;
+  const supplierDebts = createSupplierDebts({ db });
   const tenant = (tid) => db().collection("tenants").doc(tid);
 
   async function loadExpenses(tid) {
@@ -175,7 +177,7 @@ function createFinance(deps) {
     const tz = await venueTz(db, tid, tsnap.data() || {});
     const { from, to, days } = monthBounds(ym, tz);
     const X = await accountingExport();
-    const [{ data, excludeTobacco, unfiscal }, stockSnap, movesSnap, opsSnap, settingsSnap, list, bankSnap, taxSnap] = await Promise.all([
+    const [{ data, excludeTobacco, unfiscal }, stockSnap, movesSnap, opsSnap, settingsSnap, list, bankSnap, taxSnap, supSnap] = await Promise.all([
       collect(db, admin, tid, from, to, basis),
       tenant(tid).collection("inventoryItems").get(),
       tenant(tid).collection("inventoryMovements").where("createdAt", ">=", Timestamp.fromMillis(Math.min(from, now()) - fifo.HISTORY_DAYS * DAY)).get(),
@@ -184,6 +186,7 @@ function createFinance(deps) {
       loadExpenses(tid),
       tenant(tid).collection("bankOps").where("ym", "==", ym).get().catch(() => ({ docs: [] })),
       tenant(tid).collection("taxSettings").doc("main").get().catch(() => null),
+      tenant(tid).collection("supplierOps").get().catch(() => ({ docs: [] })),
     ]);
     const stock = {};
     stockSnap.docs.forEach((d) => { stock[d.id] = d.data() || {}; });
@@ -191,15 +194,22 @@ function createFinance(deps) {
     const fifoRep = fifo.fifoReport(stock, moves, { now: Math.min(to, now()), from, to });
     const cashOps = opsSnap.docs.map((d) => d.data() || {}).filter((o) => ms(o.createdAt) < to);
     const settings = { acquiringPct: 0, ...(settingsSnap.exists ? settingsSnap.data() : {}) };
-    // Закупки: приходы с ценой партии за месяц (цена за кг/л/шт × количество).
-    const toPU = (q, u) => (u === "g" || u === "ml" ? q / 1000 : q);
+    // Закупки: приходы с ценой партии за месяц.
     let receipts = 0, paidReceipts = 0;
+    const inMonth = (v) => ms(v) >= from && ms(v) < to;
+    // Зачёт предоплаты (adv) — не деньги: их отдали раньше.
+    const paysOf = (m) => (Array.isArray(m.pays) ? m.pays : []).reduce((a, p) => a + (p && !p.adv && inMonth(p.at) ? num(p.amount) : 0), 0);
+    for (const d of supSnap.docs) {
+      const o = d.data() || {};
+      paidReceipts += paysOf(o);
+      if (o.type === "advance" && o.cancelled !== true && o.fromOver !== true && inMonth(o.createdAt)) paidReceipts += num(o.amount);
+    }
     for (const m of moves) {
       const at = ms(m.createdAt);
-      for (const p of Array.isArray(m.pays) ? m.pays : []) if (p && ms(p.at) >= from && ms(p.at) < to) paidReceipts += num(p.amount);
+      paidReceipts += paysOf(m);
       if (m.type !== "receipt" || at < from || at >= to || !(num(m.delta) > 0) || !fifo.isLive(m)) continue;
       // Единица строки, а не позиции: её могли сменить с граммов на килограммы.
-      const cost = toPU(num(m.delta), m.unit || (stock[m.itemId] || {}).unit) * num(m.unitCost);
+      const cost = lineSum({ ...m, unit: m.unit || (stock[m.itemId] || {}).unit });
       receipts += cost;
       if (m.onCredit !== true) paidReceipts += cost;
     }
@@ -222,7 +232,7 @@ function createFinance(deps) {
       ...sum,
       expenses: expenses.map((e) => ({ id: e.id, on: e.on, amount: r2(e.amount), category: e.category, title: e.title || "", monthly: !!e.monthly, day: e.day || null, until: e.until || "" })),
       regular: list.filter((e) => e.monthly).map((e) => ({ id: e.id, amount: r2(e.amount), category: e.category, title: e.title || "", day: e.day, date: e.date, until: e.until || "" })),
-      calendar: calendar(list, todayYmd),
+      calendar: [...calendar(list, todayYmd), ...calendarOf(await supplierDebts.debts(tid), todayYmd)].sort((a, b) => a.on.localeCompare(b.on)),
       noPrices: fifoRep.items.filter((x) => x.batches.some((b) => b.estimated)).length,
     };
   }

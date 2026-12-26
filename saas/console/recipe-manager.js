@@ -10,6 +10,7 @@ import {
   UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, plural, newOp, searchWords, searchHay,
   ICON, field, stopText, keepLock, mountSheet,
 } from './stock-ui.js';
+import { printSheet } from './journals.js';
 import {
   FAMILY, unitOf, convert, isPrepared, gross, preparedRecipe, revOf, lineCost, recipeCost, noPriceItems, draws, enoughFor, contains, lineProblem,
 } from './recipe-math.js';
@@ -43,6 +44,22 @@ const VIEWS = [
  *   onSaved() — рецепты или остатки изменились, openItem(id, form) — карточка
  *   продукта в «Остатках», threshold() — порог фудкоста, % }.
  */
+/** Технологическая карта на бумагу: на кухню и для проверки. */
+export function techCardHtml({ name, dish, portions, output, unit, lines, byWeight }, have, venue, today, esc) {
+  const n = dish ? Math.max(1, num(portions) || 1) : 1;
+  const q = (v, u) => `${fmt(v)} ${UNIT[u]}`;
+  const rows = lines.map((l) => {
+    const g = gross(l.qty, l.loss);
+    return `<tr><td>${esc((have[l.itemId] || {}).name || 'Продукт удалён')}</td>${n > 1 ? `<td>${q(g / n, l.unit)}</td><td>${q(l.qty / n, l.unit)}</td>` : ''}<td>${q(g, l.unit)}</td><td>${l.loss > 0 ? fmt(l.loss) : ''}</td><td>${q(l.qty, l.unit)}</td></tr>`;
+  }).join('');
+  const what = byWeight ? 'кг' : 'порц.';
+  const total = dish ? `${fmt(n)} ${what}` : num(output) > 0 ? q(num(output), unit) : 'не указан';
+  return `<h1>Технологическая карта: ${esc(name)}</h1><p>${esc(venue)}, ${esc(today)}. Выход: ${total}</p>
+    <table class="jr-table"><thead><tr><th>Продукт</th>${n > 1 ? `<th>Брутто на 1 ${what}</th><th>Нетто на 1 ${what}</th>` : ''}<th>Брутто${n > 1 ? ` на ${total}` : ''}</th><th>Отход, %</th><th>Нетто${n > 1 ? ` на ${total}` : ''}</th></tr></thead><tbody>${rows}</tbody></table>
+    <p style="margin-top:6mm">Приготовление:</p>${'<p style="border-bottom:.3mm solid #000;height:7mm;margin:0"></p>'.repeat(5)}
+    <p class="jr-sign" style="margin-top:8mm">Ответственный ______________________ / ______________________ /</p>`;
+}
+
 export function createRecipeManager(deps) {
   const { esc, call, toast } = deps;
   const confirm = keepLock(deps.confirm);
@@ -231,6 +248,7 @@ export function createRecipeManager(deps) {
     : field('Сколько получается', '<div class="stk-in"><input name="output" type="text" inputmode="decimal" autocomplete="off" placeholder="0"><i data-own></i></div>', 'Сколько готовой заготовки выходит из этих продуктов')}</div>
         ${dish ? '' : '<label class="stk-check"><input type="checkbox" name="mto"><span><b>Готовим под заказ</b><br><span class="muted small">Заранее не готовите: продали блюдо — спишутся сразу продукты этой техкарты. Выключено — готовите кнопкой «Приготовить», а блюда списывают готовую заготовку.</span></span></label>'}
         <p class="zd-error" role="alert" hidden></p>
+        ${isNew ? '' : '<button type="button" class="btn btn-ghost rcp-print">Распечатать техкарту</button>'}
         ${canEdit ? '<div class="stk-form-btns rcp-save"><button type="button" class="btn btn-ghost stk-no">Отмена</button><button type="submit" class="btn btn-primary stk-ok">Сохранить</button></div>' : ''}
       </form>`;
     const el = (c) => w.card.querySelector(c);
@@ -525,6 +543,11 @@ export function createRecipeManager(deps) {
       }
     }
     F.onsubmit = (e) => { e.preventDefault(); save(); };
+    if (!isNew) {
+      F.querySelector('.rcp-print').onclick = () => printSheet(techCardHtml({
+        name: src().name || '', dish, byWeight: perKg, unit: src().unit, lines: goodLines(), portions: E.portions ? parseNum(E.portions.value) : 1, output: E.output ? parseNum(E.output.value) : 0,
+      }, known(), deps.venue ? deps.venue() : '', new Date().toLocaleDateString('ru-RU'), esc));
+    }
     if (canEdit) F.querySelector('.rcp-save .stk-no').onclick = () => w.tryClose();
 
     // ---- поля под составом

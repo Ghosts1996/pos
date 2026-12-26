@@ -74,6 +74,7 @@ class InvoiceLine {
     this.vet = '',
     this.newUnit,
     this.category = '',
+    this.total = 0,
   })  : codes = codes ?? [],
         keys = keys ?? {},
         marks = marks ?? {};
@@ -98,15 +99,30 @@ class InvoiceLine {
   /// Цена закупки за единицу цены склада (₽ за кг, л, шт); 0 — не указана.
   double costFor(InventoryItem item) {
     final one = perOne(item);
-    if (one == null || one <= 0 || price <= 0) return 0;
-    return (price / item.unit.convertTo(one, item.unit.priceUnit) * 100).roundToDouble() / 100;
+    if (one == null || one <= 0 || (price <= 0 && sum <= 0)) return 0;
+    // От суммы строки, а не от округлённой цены: сто бутылок по 3,33 ₽ и
+    // строка на 333,33 ₽ дали бы разную цену литра.
+    final each = total > 0 && qty > 0 && sum > 0 ? sum / qty : price;
+    return toKop(each / item.unit.convertTo(one, item.unit.priceUnit));
   }
 
   /// Каким станет новый продукт этой строки.
   InventoryItem get asNew =>
       InventoryItem(id: '', name: name.trim(), category: category.trim(), unit: newUnit ?? unit ?? InventoryUnit.pcs);
 
-  double get sum => skip ? 0 : (qty * price * 100).roundToDouble() / 100;
+  /// Сумма строки с бумаги; 0 — не знаем, считаем по цене.
+  double total;
+
+  double get sum => skip ? 0 : lineMoney(qty, price, total);
+
+  /// Вписали сумму строки — цену посчитаем сами.
+  void setSum(double v) {
+    total = v;
+    if (qty <= 0) return;
+    // Грамм и миллилитр стоят доли копейки: до копейки не округлить.
+    final each = v / qty;
+    price = each >= 1 ? toKop(each) : tidy(each);
+  }
 
   /// Сканировали код «Честного знака» (товар и номер), а не акцизную марку.
   bool get honestSign => marks.any((m) => m.contains('|'));
@@ -117,6 +133,7 @@ class InvoiceLine {
         'unitLabel': unitLabel,
         if (unit != null) 'unit': unit!.name,
         'price': price,
+        if (total > 0) 'total': total,
         if (itemId != null) 'itemId': itemId,
         if (skip) 'skip': true,
         if (expires != null) 'expires': expires!.millisecondsSinceEpoch,
@@ -151,6 +168,7 @@ class InvoiceLine {
         vet: '${d['vet'] ?? ''}',
         newUnit: d['newUnit'] == null ? null : InventoryUnitX.fromName('${d['newUnit']}'),
         category: '${d['category'] ?? ''}',
+        total: (d['total'] as num?)?.toDouble() ?? 0,
       );
 }
 
@@ -165,8 +183,23 @@ class InvoiceDoc {
   String date;
   final List<InvoiceLine> lines;
 
+  /// Сумма с бумаги (из QR счёта или чека): сверяем со строками. 0 — нет.
+  double paper = 0;
+
+  /// Признак поставщика из кода («inn:…», «fn:…»).
+  String memo = '';
+
   /// Товар взяли в долг: поставщику заплатят позже.
   bool credit = false;
+
+  /// Сразу отдали только часть; null — ничего (или всё, если не [credit]).
+  double? paidNow;
+
+  /// Деньги взяли из ящика кассы.
+  bool fromDrawer = false;
+
+  /// Через сколько дней обещали заплатить; null — без срока.
+  int? payDays;
 
   /// Откуда строки: ai — ИИ заведения, ocr — распознавание на сервере без
   /// ИИ, text — текст PDF, manual — вписаны на кассе, scan — насканированы,
@@ -219,6 +252,7 @@ class InvoiceDoc {
               unitLabel: (l['unitLabel'] ?? '').toString(),
               unit: unitFromLabel((l['unitLabel'] ?? '').toString()),
               price: ((l['price'] as num?) ?? 0).toDouble(),
+              total: ((l['sum'] as num?) ?? 0).toDouble(),
               fixed: true,
             ),
       ],
@@ -322,7 +356,7 @@ class InvoiceDoc {
   /// Готовые к проведению строки.
   Iterable<InvoiceLine> get active => lines.where((l) => !l.skip && l.qty > 0);
 
-  double get total => lines.fold(0, (s, l) => s + l.sum);
+  double get total => toKop(lines.fold<double>(0, (s, l) => s + l.sum));
 
   Map<String, dynamic> toJson() => {
         'supplier': supplier,
@@ -331,7 +365,12 @@ class InvoiceDoc {
         'date': date,
         'via': via,
         if (fixedKey.isNotEmpty) 'key': fixedKey,
+        if (paper > 0) 'paper': paper,
+        if (memo.isNotEmpty) 'memo': memo,
         if (credit) 'credit': true,
+        if (credit && payDays != null) 'payDays': payDays,
+        if (credit && paidNow != null) 'paidNow': paidNow,
+        if (fromDrawer) 'fromDrawer': true,
         'lines': [for (final l in lines) l.toJson()],
       };
 
@@ -346,5 +385,11 @@ class InvoiceDoc {
           for (final l in (d['lines'] as List? ?? const []))
             if (l is Map) InvoiceLine.fromJson(Map<String, dynamic>.from(l)),
         ],
-      )..credit = d['credit'] == true;
+      )
+        ..paper = (d['paper'] as num?)?.toDouble() ?? 0
+        ..memo = '${d['memo'] ?? ''}'
+        ..credit = d['credit'] == true
+        ..payDays = (d['payDays'] as num?)?.toInt()
+        ..paidNow = (d['paidNow'] as num?)?.toDouble()
+        ..fromDrawer = d['fromDrawer'] == true;
 }

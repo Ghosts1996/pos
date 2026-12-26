@@ -1175,6 +1175,16 @@ X.rcjDoc = () => X.scr('Поступление', `${X.card(`<b style="font-size:
 X.rcjFix = () => X.scr('Молоко 3,2 %', `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0">${field('Пришло, л', { type: 'qty', val: '' })}${field('Цена за л, ₽', { val: '90' })}</div>
   <div class="gx-unfold" data-mark="ok"><div class="gx-card" style="padding:10px 12px;font-size:13.5px">${N.ok('Поступление исправлено')}<div class="gx-mu" style="font-size:12.5px;margin-top:3px">Остаток и средняя цена пересчитаны</div></div></div>`,
   { bottom: btn('Сохранить', { tap: 'save' }) });
+X.supPay = () => X.scr('Приход товара', `${X.card(`<b>Овощная база</b><div class="gx-mu" style="font-size:12.5px">№ 512 от 24.12.2026</div>`)}
+  <div style="display:flex;gap:6px;margin:4px 0 10px">${X.chips(['Оплачено', 'Часть', 'В долг'], 2)}</div>
+  ${field('Отдали сейчас, ₽', { type: 'sum', val: '' })}
+  <div class="gx-unfold" data-mark="rest">${X.card(`<b>В долг останется 6 000 ₽</b><div class="gx-mu" style="font-size:12.5px;margin-top:3px">Заплатить до 07.01.2027</div>`)}</div>`, { bottom: btn('Провести приход', { tap: 'post' }) });
+X.supList = () => X.scr('Расчёты с поставщиками', `${X.card(`<span class="gx-mu" style="font-size:13px">Всего должны</span><br><b style="font-size:26px">14 500 ₽</b><div style="font-size:13px;margin-top:4px">За ближайшие 7 дней отдать 8 500 ₽</div>`)}
+  <div data-tap="sup">${X.card(`${X.line('<b>Овощная база</b>', '<b>6 000 ₽</b>')}<div class="gx-mu" style="font-size:12.5px">1 накладная, заплатить до 07.01.2027</div>`)}</div>
+  ${X.card(`${X.line('<b>Молочный дом</b>', '<b>8 500 ₽</b>')}<div class="gx-mu" style="font-size:12.5px">2 накладные</div>`)}`);
+X.supDoc = () => X.scr('Овощная база', `${X.card(`<span class="gx-mu" style="font-size:13px">Мы должны</span><br><b style="font-size:26px">6 000 ₽</b>`)}
+  ${X.card(`${X.line('<span class="gx-mu">Привезли</span>', '<b>10 000 ₽</b>')}${X.line('<span class="gx-mu">Оплатили</span>', '<b>4 000 ₽</b>')}`)}
+  <div class="gx-unfold" data-mark="act">${X.card(`${N.ok('Сверка готова')}<div class="gx-mu" style="font-size:12.5px;margin-top:3px">Отправьте её поставщику в сообщении</div>`)}</div>`, { bottom: btn('Сверка', { tap: 'act' }) });
 X.stockScanOut = () => X.scr('Списание', `${X.h('Почему списываем')}<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${X.chips(['Порча / истёк срок', 'Бой / брак', 'Питание персонала', 'Угощение гостю'], 1)}</div>
   ${X.h('Что списываем')}<div class="gx-unfold" data-mark="w1">${X.card(`<b>Кола 0,33</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">3 шт</b><span class="gx-mu" style="font-size:12.5px">48 → 45 шт</span></div>`)}</div>
   <div class="gx-unfold" data-mark="w2">${X.card(`<b>Джин 0,7 л</b><div style="display:flex;align-items:center;gap:10px;margin-top:6px"><b style="font-size:17px">0,7 л</b><span class="gx-mu" style="font-size:12.5px">2,1 → 1,4 л</span></div><div style="font-size:12px;margin-top:6px">${N.ok('Акт в ЕГАИС отправится сам')}</div>`)}</div>`,
@@ -2640,6 +2650,14 @@ export const SCENES = {
       { screen: X.rcjList(), cap: 'Склад → «Ещё» → «Журнал поступлений»: что пришло, от кого и на какую сумму, по дням.', acts: [{ mark: 'd1' }, { wait: 1300 }, { tap: 'doc' }] },
       { screen: X.rcjDoc(), enter: 'push', cap: 'Привезли 10 литров, а вписали 100. Нажмите на продукт.', acts: [{ wait: 1500 }, { tap: 'milk' }] },
       { screen: X.rcjFix(), enter: 'push', cap: 'Впишите, сколько пришло на самом деле, — остаток и средняя цена закупки пересчитаются сами.', acts: [{ type: 'qty', text: '10' }, { wait: 500 }, { tap: 'save', mark: 'ok' }, { wait: 1700 }] },
+    ],
+  },
+  'supplier-debts': {
+    label: 'Расчёты с поставщиками: часть, долг, сверка',
+    frames: [
+      { screen: X.supPay(), cap: 'Привезли на 10 000 ₽, отдали 4 000. Выберите «Часть» и впишите, сколько заплатили: остаток станет долгом.', acts: [{ wait: 700 }, { type: 'sum', text: '4000' }, { mark: 'rest' }, { wait: 1500 }, { tap: 'post' }] },
+      { screen: X.supList(), enter: 'push', cap: 'Склад → «Ещё» → «Расчёты с поставщиками»: кому, сколько и до какого числа отдать.', acts: [{ wait: 1700 }, { tap: 'sup' }] },
+      { screen: X.supDoc(), enter: 'push', cap: 'Внутри: что привезли и что оплатили. «Сверка» готовит текст для поставщика.', acts: [{ wait: 1300 }, { tap: 'act', mark: 'act' }, { wait: 1700 }] },
     ],
   },
   'item-card': {

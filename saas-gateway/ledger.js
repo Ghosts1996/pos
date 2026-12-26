@@ -155,10 +155,12 @@ function cashOpPosting(op, collectionTo) {
   const c = String(op.comment || "").toLowerCase();
   if (t === "collection") return { debit: collectionTo === "75" ? "75" : "57", credit: "50", text: "Инкассация из кассы" };
   if (t === "deposit") {
+    if (op.supplierPay) return { debit: "50", credit: "60", text: "Поставщик вернул деньги" };
     if (/депозит/.test(c)) return { debit: "50", credit: "62.02", text: "Депозит гостя наличными" };
     return { debit: "50", credit: "51", text: "Внесение в кассу (размен)" };
   }
   if (t === "payout") {
+    if (op.supplierPay) return { debit: "60", credit: "50", text: "Оплата поставщику из кассы" };
     if (/зарплат|аванс|оклад/.test(c)) return null; // зарплата уже в выплатах по зарплате
     if (/поставщ|накладн|закупк/.test(c)) return { debit: "60", credit: "50", text: "Оплата поставщику из кассы" };
     if (/депозит/.test(c)) return { debit: "62.02", credit: "50", text: "Возврат депозита гостю" };
