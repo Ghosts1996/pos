@@ -222,7 +222,7 @@ void main() {
   test('случайные цепочки: баланс = история, не минус, ничего не задвоено', () async {
     final rnd = Random(seed);
     final uids = [await guest('g1', 800), await guest('g2', 150)];
-    final open = <(SessionModel, String)>[], held = <String, double>{};
+    final open = <(SessionModel, String)>[];
     final paid = <String>[], refunded = <String>[];
     Future<void> act() async {
       final t = rnd.nextDouble();
@@ -234,13 +234,16 @@ void main() {
       }
       if (t < 0.42) {
         final (s, u) = open[rnd.nextInt(open.length)];
-        held[s.id] = await link.redeemBonuses(clientUid: u, sessionId: s.id, requested: (rnd.nextInt(700) + 1).toDouble());
+        try {
+          await link.redeemBonuses(clientUid: u, sessionId: s.id, requested: (rnd.nextInt(700) + 1).toDouble());
+        } on StateError {
+          // Рядом в тот же миг этот чек оплатили — списывать уже некуда.
+        }
         return;
       }
       if (t < 0.52) {
         final (s, _) = open[rnd.nextInt(open.length)];
         await link.releaseBonuses(s.id);
-        held.remove(s.id);
         return;
       }
       if (t < 0.75) {
