@@ -359,5 +359,22 @@ if [[ -d /opt/pii-gateway ]]; then
   echo "ok"
 fi
 
+# Один раз, с разрешения владельца (27.12.2026): пределы nginx на адрес.
+# Отметка ставится до запуска — второй раз сам не пойдёт, чем бы ни кончилось.
+# Не вышло — скрипт сам возвращает настройки, обновление идёт дальше.
+nl=/var/lib/zalpos-shield/nginx-limits.once
+if [[ ! -e "$nl" ]]; then
+  say "Пределы nginx (один раз)"
+  mkdir -p "$(dirname "$nl")"; date > "$nl"
+  timeout 180 bash "$REPO/saas-gateway/nginx-limits.sh" || echo "!! пределы nginx не включились — настройки прежние"
+fi
+# Только показ: включены ли пределы и кого остановили за сегодня.
+if [[ -f /etc/nginx/conf.d/00-zalpos-limits.conf ]]; then
+  say "nginx"
+  nginx -v 2>&1 || true
+  echo "пределы включены; соединений сейчас: $(ss -Htn state established '( sport = :443 )' 2>/dev/null | wc -l), больше всего с одного адреса: $(ss -Htn state established '( sport = :443 )' 2>/dev/null | awk '{sub(/:[0-9]+$/, "", $4); n[$4]++} END {for (a in n) if (n[a] > m) m = n[a]; print m + 0}')"
+  echo "отказов по пределам в журнале: $(grep -c 'limiting' /var/log/nginx/error.log 2>/dev/null || true), предупреждений о нехватке соединений: $(grep -c 'worker_connections are not enough' /var/log/nginx/error.log 2>/dev/null || true)"
+fi
+
 echo
 echo "Готово. Проверка: curl -s https://pii.zalpos.ru/saas/health"
