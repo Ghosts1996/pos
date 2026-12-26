@@ -325,6 +325,28 @@ void main() {
     await closeScreen(t);
   });
 
+  // 27.12.2026: «Вернуть» вставало на место «Готово», и из режима стен было не выйти.
+  for (final (scale, size) in const [(1.0, Size(360, 800)), (1.6, Size(320, 640))]) {
+    testWidgets('стена удалена — «Готово» на месте и закрывает режим, ×$scale на ${size.width.toInt()}', (t) async {
+      await open(t, scale: scale, size: size);
+      await t.tap(find.text('Стены'));
+      await settle(t);
+      await t.tapAt(at(t, const Offset(300, 52)));
+      await settle(t);
+      await t.tap(find.text('Удалить стену'));
+      await settle(t);
+      expect(find.text('Вернуть').hitTestable(), findsOneWidget);
+      await shot(t, 'removed-$scale');
+      await t.tap(find.text('Готово').hitTestable());
+      await settle(t);
+      expect(find.text('Готово'), findsNothing);
+      expect(find.text('Вернуть'), findsNothing);
+      expect(find.text('Стены'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await closeScreen(t);
+    });
+  }
+
   testWidgets('стена удалена — «Вернуть» в панели и возвращает; сообщения — над панелью', (t) async {
     await open(t, scale: 1.3);
     await t.tap(find.text('Стены'));
@@ -336,6 +358,7 @@ void main() {
     await settle(t);
     expect(find.text('Стена удалена'), findsOneWidget);
     expect(painter(t).walls, isEmpty);
+    await shot(t, 'wall-removed');
     await t.tap(find.text('Вернуть'));
     await settle(t);
     expect(painter(t).walls, hasLength(1));

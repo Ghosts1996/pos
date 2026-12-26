@@ -1655,21 +1655,27 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     return _bar(Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(
-          child: Text(removed?.text ?? hint,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 14, height: 1.25, color: removed == null ? AppColors.textMuted : AppColors.textPrimary)),
+          // «Вернуть» — рядом с сообщением: «Готово» не пропадает никогда.
+          child: Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(removed?.text ?? hint,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, height: 1.25, color: removed == null ? AppColors.textMuted : AppColors.textPrimary)),
+            if (removed != null)
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: const EdgeInsets.symmetric(horizontal: 8)),
+                onPressed: removed.back,
+                child: const Text('Вернуть'),
+              ),
+          ]),
         ),
         const SizedBox(width: 8),
-        if (removed != null)
-          TextButton(onPressed: removed.back, child: const Text('Вернуть'))
-        else
-          FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 46), padding: const EdgeInsets.symmetric(horizontal: 18)),
-            onPressed: picked != null ? () => setState(() => _selectedFixtureId = null) : _exitWallMode,
-            icon: const Icon(Icons.check, size: 18),
-            label: const Text('Готово'),
-          ),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 46), padding: const EdgeInsets.symmetric(horizontal: 18)),
+          onPressed: picked != null ? () => setState(() => _selectedFixtureId = null) : _exitWallMode,
+          icon: const Icon(Icons.check, size: 18),
+          label: const Text('Готово'),
+        ),
       ]),
       gap,
       if (picked == null)
