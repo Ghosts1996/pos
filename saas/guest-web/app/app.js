@@ -2652,8 +2652,8 @@ function drawTable(s) {
         ${bonus >= 1 ? `<div class="small" style="color:var(--gold);margin-top:10px">
           Доступно бонусов: ${money(bonus)} — скажите ${staffWord('dat')}, чтобы списать при оплате</div>` : ''}
       ` : `<p class="muted small" style="margin:0">Пока пусто — нажмите «Сделать заказ»</p>`}
-      <button type="button" class="bill-mail" id="billMail">${ic('receipt')}<span class="grow"><b>Чек на почту</b>
-        <span class="small muted"${(state.profile || {}).email ? ' data-notr' : ''}>${esc((state.profile || {}).email || 'Укажите адрес, и чек придёт после оплаты')}</span></span></button>
+      ${!mailReceipts() ? '' : `<button type="button" class="bill-mail" id="billMail">${ic('receipt')}<span class="grow"><b>Чек на почту</b>
+        <span class="small muted"${(state.profile || {}).email ? ' data-notr' : ''}>${esc((state.profile || {}).email || 'Укажите адрес, и чек придёт после оплаты')}</span></span></button>`}
     </div>
 
     ${tipsOn ? `<h2>Чаевые</h2><div class="card"><div id="tipsPanel"></div></div>` : ''}
@@ -4615,10 +4615,10 @@ function screenProfile() {
         ${p.phone
           ? ic('lock', 'inline') + 'Сменить номер можно только через администратора'
           : 'Укажите номер в любом формате: +7, 8 или просто 9…'}</p>
-      <label class="field"><span>Почта для чеков</span>
+      ${!mailReceipts() && !p.email ? '' : `<label class="field"><span>Почта для чеков</span>
         <input id="pEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" maxlength="120"
           value="${esc(p.email || '')}" placeholder="anna@mail.ru"></label>
-      <p class="small muted" style="margin:-4px 0 12px">После оплаты счёта чек придёт на эту почту. Не нужен — оставьте поле пустым.</p>
+      <p class="small muted" style="margin:-4px 0 12px">После оплаты счёта чек придёт на эту почту. Не нужен — оставьте поле пустым.</p>`}
       <div>
         ${consentHtml()}
         <button class="btn-primary" id="pSave">Сохранить</button>
@@ -4863,7 +4863,7 @@ async function saveProfile() {
   const locked = !!((state.profile || {}).phone);
   const raw = $('pPhone').value.trim();
   const phone = raw ? normalizePhone(raw) : '';
-  const email = $('pEmail').value.trim();
+  const email = $('pEmail') ? $('pEmail').value.trim() : String((state.profile || {}).email || '');
   if (email && !emailOk(email)) { toast('Проверьте адрес почты'); return; }
 
   btn.disabled = true;
@@ -4928,6 +4928,8 @@ async function saveProfile() {
   }
 }
 
+/// Заведение подключило свою почту и чеки на почту не выключило.
+const mailReceipts = () => !!state.venue && state.venue.receiptMailReady === true && state.venue.receiptByEmail !== false;
 const emailOk = (v) => v.length <= 120 && /^[^\s@<>",;:\\]+@[^\s@<>",;:\\]+\.[a-zа-яё0-9-]{2,}$/i.test(v);
 
 /// Почта для чеков — в справочник в РФ; пустая строка убирает её.

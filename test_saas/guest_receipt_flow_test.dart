@@ -20,6 +20,7 @@ import 'package:hookah_pos/models/fiscal_receipt.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
+import 'package:hookah_pos/models/venue_models.dart';
 import 'package:hookah_pos/screens/employee/payment_screen.dart';
 import 'package:hookah_pos/screens/employee/receipts_history_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
@@ -27,6 +28,7 @@ import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/services/guest_receipt.dart';
 import 'package:hookah_pos/services/kassa_service.dart';
 import 'package:hookah_pos/services/people_directory.dart';
+import 'package:hookah_pos/services/venue_service.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -106,6 +108,8 @@ void main() {
     People.instance.setMode('rf');
     await People.instance.syncNow();
     expect(Pd.guestEmail('gr-guest'), 'anna@mail.ru');
+    // Владелец подключил в кабинете почту заведения — отметку ставит сервер.
+    VenueService.instance.notifier.value = const VenueProfile(receiptMailReady: true);
     one = await check('1', guest: 'gr-guest');
     two = await check('2');
     three = await check('3', guest: 'gr-guest3');
@@ -249,6 +253,33 @@ void main() {
     await wait(t, () => '${puts.last}'.contains('anna.new@mail.ru'), 'не сохранилось');
     await wait(t, () => find.text('anna.new@mail.ru').evaluate().isNotEmpty, 'на экране старый адрес');
     await closeScreen(t);
+  });
+
+  testWidgets('почта заведения не подключена: гостю адрес не предлагаем, из истории — подсказка, где подключить', (t) async {
+    VenueService.instance.notifier.value = const VenueProfile();
+    await show(t, Scaffold(body: GuestEmailTile(profile: ClientProfile(uid: 'gr-guest', createdAt: DateTime(2026), consentEdition: '2026-12-26'))));
+    await rest(t);
+    expect(find.byKey(const Key('guest-email')), findsNothing);
+    await t.pumpWidget(const SizedBox.shrink());
+    await show(t, Scaffold(body: ReceiptsHistoryScreen(employee: emp)));
+    await wait(t, () => find.textContaining('Стол 3').evaluate().isNotEmpty, 'нет чека в истории');
+    await t.tap(find.textContaining('Стол 3').first);
+    await wait(t, () => find.byKey(const Key('check-mail'), skipOffstage: false).evaluate().isNotEmpty, 'нет кнопки');
+    await t.ensureVisible(find.byKey(const Key('check-mail')));
+    await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.byKey(const Key('check-mail')));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('«Почта для чеков»'), findsOneWidget);
+    expect(find.byKey(const Key('check-mail-field')), findsNothing);
+    await closeScreen(t);
+    VenueService.instance.notifier.value = const VenueProfile(receiptMailReady: true);
+  });
+
+  test('отметку о почте касса только читает', () {
+    final p = VenueProfile.fromMap({'receiptMailReady': true});
+    expect([p.mailReceipts, p.copyWith(name: 'А').mailReceipts, p.toMap().containsKey('receiptMailReady')], [true, true, false]);
+    expect(VenueProfile.fromMap({'receiptMailReady': true, 'receiptByEmail': false}).mailReceipts, isFalse);
+    expect(VenueProfile.fromMap({'receiptByEmail': true}).mailReceipts, isFalse);
   });
 
   test('адрес почты и время чека', () {

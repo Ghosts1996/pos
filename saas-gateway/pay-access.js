@@ -27,7 +27,7 @@ const GROUPS = {
     /createBuildJob /rolloutApps /dataMigrate /inviteTenantMember
     /apiKeys /webhooks /guestReviews /guestWallet /foodcost /stock /productHint /hallImport /tobaccoShelf /barShelf /aiReport
     /mercury /edo /onec /accountingMail /finance /taxes /bankStatement /ledger /connectors /antifraud /vision
-    /advisor /chainOps /aggregatorLink /boardLink /kioskLink /telephonyLink /guestSegments /guestCampaign
+    /advisor /chainOps /aggregatorLink /boardLink /kioskLink /telephonyLink /venueMail /guestSegments /guestCampaign
     /aiProxy /guestMenuTranslate /menuImportAi /invoiceImportAi
     /uploadMenuImage /uploadBrandingLogo /uploadBrandingIcon`,
   new: "/onlinePayCheck /aiKeyProbe /chainPointJoin /publicMenu",

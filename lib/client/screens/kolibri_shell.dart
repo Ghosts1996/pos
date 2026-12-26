@@ -132,15 +132,16 @@ class _KolibriShellState extends State<KolibriShell> {
     unawaited(KolibriNotifications.instance.start(uid));
     // И при закрытом приложении: фоновая служба слушает то же самое в своём
     // изоляте (Android). Одинаковые уведомления от приложения и службы
-    // приходят под одним номером — гость видит одно.
+    // приходят под одним номером — гость видит одно. Ждать нечего —
+    // службы и её плашки в шторке нет.
     if (uid.isEmpty) {
-      unawaited(GuestWatchService.instance.stop());
+      unawaited(GuestWatchService.instance.unfollow());
     } else {
-      unawaited(GuestWatchService.instance.start(
+      GuestWatchService.instance.follow(
         tenantId: AppScope.tenantId ?? '',
         chainId: AppScope.chainId,
-        venueName: VenueService.instance.cached.name,
-      ));
+        venueName: () => VenueService.instance.cached.name,
+      );
     }
   }
 

@@ -7,6 +7,9 @@
  * заявке нет: адрес лежит в справочнике персональных данных. Сервер собирает
  * письмо по данным счёта и отправляет один раз.
  *
+ * Отправляет письмо почта самого заведения (venue-mail.js): её владелец
+ * подключает в кабинете. Не подключил — чеков на почту нет.
+ *
  * Кассовым чеком письмо называется, только когда онлайн-касса пробила чек и
  * вернула ФН, ФД и ФПД (ст. 4.7 54-ФЗ); QR — для проверки в приложении ФНС.
  * Чека на кассе не было — это «Счёт», и в письме так и написано.
@@ -28,13 +31,15 @@ const WAIT_FISCAL_MS = 10 * 60000; // касса ещё пробивает че�
 const MAX_AGE_MS = 3 * 86400000;
 const TRIES = 5;
 const REPEATS = 3; // один чек — не больше трёх писем в день
-// Почта просит притормозить или считает письма рассылкой: ящик бережём.
-const slowDown = (e) => {
+/** Почта просит притормозить, считает письма рассылкой или не пускает. */
+function slowDown(e) {
   const code = Number(e && e.responseCode) || 0, text = String((e && e.response) || "");
-  if (/5\.7\.|spam|спам|blocked|blacklist|policy/i.test(text)) return 6 * 3600000;
-  if ([421, 450, 451, 452, 454].includes(code) || /limit|too many|quota|rate|exceed/i.test(text)) return 3600000;
-  return 0;
-};
+  // Пароль сменили: владельцу об этом пишет venue-mail.js, чеки ждут.
+  if ((e && e.code === "EAUTH") || code === 534 || code === 535) return { ms: 3600000 };
+  if (/5\.7\.|spam|спам|blocked|blacklist|policy/i.test(text)) return { ms: 6 * 3600000, text: "📧 Чеки гостям: почтовая служба приняла письма с почты заведения за рассылку. Чеки подождут 6 часов и уйдут сами. Повторится — напишите в поддержку вашей почты." };
+  if ([421, 450, 451, 452, 454].includes(code) || /limit|too many|quota|rate|exceed/i.test(text)) return { ms: 3600000, text: "📧 Чеки гостям: почтовая служба просит притормозить. Чеки подождут час и уйдут сами." };
+  return null;
+}
 
 const msOf = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : typeof v === "number" ? v : 0);
 
@@ -154,25 +159,28 @@ ${r.fiscal ? "" : `<div style="color:#6B6358;font-size:12px;line-height:1.5;padd
   return { subject: `${word} на ${money(sum)} ₽, ${name}`, text, html, attachments };
 }
 
-function createGuestReceipts({ db, admin, pii, mailer, isOperational = async () => true, now = Date.now, dayLimit = Number(process.env.RECEIPT_MAILS_PER_DAY) || 1000, venueLimit = 300, gapMs = 0, alarm = () => {} }) {
+function createGuestReceipts({ db, admin, pii, mailerOf, isOperational = async () => true, now = Date.now, dayLimit = Number(process.env.RECEIPT_MAILS_PER_DAY) || 250, gapMs = 0, alarm = async () => {} }) {
   const ts = () => admin.firestore.FieldValue.serverTimestamp();
-  const counts = { day: "", all: 0, venues: new Map(), checks: new Map() };
-  let pausedUntil = 0, line1 = Promise.resolve(), told = "";
-  /** Письма по одному, с промежутком: пачка разом похожа на рассылку. */
-  const inLine = (fn) => {
-    const job = line1.then(fn);
-    line1 = job.catch(() => {}).then(() => gapMs && new Promise((r) => setTimeout(r, gapMs)));
-    return job;
-  };
-  const tell = (key, text) => { if (told !== key) { told = key; alarm(text); } };
+  // Ящики независимы: { day, sent, checks, pausedUntil, line, told }.
+  const boxes = new Map();
   const busy = new Set();
   let stop = null;
 
-  function room(tid) {
+  /** Счётчик ящика за сегодня: у почтовых служб свои пределы на день. */
+  function boxOf(key) {
     const day = new Date(now()).toISOString().slice(0, 10);
-    if (counts.day !== day) Object.assign(counts, { day, all: 0, venues: new Map(), checks: new Map() });
-    return counts.all < dayLimit && (counts.venues.get(tid) || 0) < venueLimit;
+    let b = boxes.get(key);
+    if (!b) boxes.set(key, b = { day, sent: 0, checks: new Map(), pausedUntil: 0, line: Promise.resolve(), told: "" });
+    if (b.day !== day) Object.assign(b, { day, sent: 0, checks: new Map() });
+    return b;
   }
+  /** Письма по одному, с промежутком: пачка разом похожа на рассылку. */
+  const inLine = (b, fn) => {
+    const job = b.line.then(fn);
+    b.line = job.catch(() => {}).then(() => gapMs && new Promise((ok) => setTimeout(ok, gapMs)));
+    return job;
+  };
+  const tell = (tid, b, key, text) => { if (b.told !== key) { b.told = key; Promise.resolve(alarm(tid, text)).catch(() => {}); } };
 
   /** Куда: почта, которую назвали кассиру, иначе — из профиля гостя. */
   async function addressOf(tid, sid, session) {
@@ -206,27 +214,29 @@ function createGuestReceipts({ db, admin, pii, mailer, isOperational = async () 
     const to = await addressOf(tid, sid, s);
     // Адрес, который назвали кассиру, касса пишет в справочник отдельно.
     if (!to) return age < 3 * 60000 ? "wait" : done("none", { reason: "Почта не указана" });
-    if (!mailer()) return done("failed", { reason: "Почта сервера не настроена" });
-    if (pausedUntil > now()) return "wait";
-    if (!room(tid)) {
-      if (counts.all >= dayLimit) tell(`limit:${counts.day}`, `📬 Чеки на почту: за сегодня ушло ${counts.all} — больше этот ящик не отправляет, остальные уйдут завтра. Нужен отдельный ящик или почтовый сервис для чеков.`);
+    const mailer = await mailerOf(tid);
+    if (!mailer) return done("none", { reason: "Почта заведения не подключена" });
+    const box = boxOf(mailer.key || tid);
+    if (box.pausedUntil > now()) return "wait";
+    if (box.sent >= dayLimit) {
+      tell(tid, box, `limit:${box.day}`, `📧 Чеки гостям: за сегодня с почты заведения ушло ${box.sent} писем — это предел на день, остальные уйдут завтра.`);
       await ref.set({ nextAt: now() + 3600000 }, { merge: true });
       return "wait";
     }
-    if ((counts.checks.get(sid) || 0) >= REPEATS) return done("none", { reason: "Этот чек сегодня уже отправляли" });
+    if ((box.checks.get(sid) || 0) >= REPEATS) return done("none", { reason: "Этот чек сегодня уже отправляли" });
     const b = brand.exists ? brand.data() : {};
     const venue = line(b.appName || p.name || (tenant.exists && tenant.data().name), 80);
     try {
-      await inLine(() => mailer().send({ to, fromName: venue, ...receiptLetter(venue, s.tableName, data) }));
+      await inLine(box, () => mailer.send({ to, fromName: venue, ...receiptLetter(venue, s.tableName, data) }));
     } catch (e) {
       const tries = (Number(job.tries) || 0) + 1;
       console.error(`чек на почту: ${tid}: ${e && e.responseCode ? e.responseCode : (e && e.code) || "сбой"} (попытка ${tries})`);
       const rest = slowDown(e);
       if (rest) {
-        // Не ошибка этого письма: отдыхаем и пробуем позже, попытку не считаем.
-        pausedUntil = now() + rest;
-        tell(`pause:${counts.day}:${rest}`, `📬 Чеки на почту: почтовый сервер просит притормозить — пауза ${rest / 3600000} ч. Письма входа и регистрации это не задерживает.`);
-        await ref.set({ nextAt: pausedUntil }, { merge: true });
+        // Не ошибка этого письма: ящик отдыхает, попытку не считаем.
+        box.pausedUntil = now() + rest.ms;
+        if (rest.text) tell(tid, box, `pause:${box.day}:${rest.ms}`, rest.text);
+        await ref.set({ nextAt: box.pausedUntil }, { merge: true });
         return "wait";
       }
       // 5xx — такого ящика нет: повторять незачем.
@@ -234,9 +244,8 @@ function createGuestReceipts({ db, admin, pii, mailer, isOperational = async () 
       await ref.set({ tries, nextAt: now() + Math.min(3600000, 60000 * 4 ** tries) }, { merge: true });
       return "wait";
     }
-    counts.all++;
-    counts.checks.set(sid, (counts.checks.get(sid) || 0) + 1);
-    counts.venues.set(tid, (counts.venues.get(tid) || 0) + 1);
+    box.sent++;
+    box.checks.set(sid, (box.checks.get(sid) || 0) + 1);
     return done("sent", { sentAt: ts(), fiscal: data.every((r) => r.fiscal) });
   }
 

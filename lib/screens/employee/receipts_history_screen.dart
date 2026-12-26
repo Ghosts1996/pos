@@ -11,6 +11,7 @@ import '../../services/firestore_service.dart';
 import '../../services/fiscal_refund.dart';
 import '../../services/guest_receipt.dart';
 import '../../services/people_directory.dart';
+import '../../services/venue_service.dart';
 import '../../models/shift_model.dart';
 import '../../utils/reopen_check.dart';
 import '../../utils/human_error.dart';
@@ -388,6 +389,21 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
   /// или гость просит ещё раз.
   Future<void> _mailReceipt(SessionModel s) async {
     final messenger = ScaffoldMessenger.of(context);
+    final venue = VenueService.instance.cached;
+    if (!venue.mailReceipts) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('Чеки на почту не отправляются'),
+          content: Text(venue.receiptMailReady
+              ? 'Отправка выключена. Включить: Админ → «Профиль заведения» → «Чек гостю на почту».'
+              : 'Заведение ещё не подключило свою почту. Это делает владелец на сайте zalpos.ru: кабинет → «Настройки» → «Почта для чеков».'),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
+        ),
+      );
+      return;
+    }
     final uid = s.loyaltyClientUid;
     final ctrl = TextEditingController(text: uid.isEmpty ? '' : Pd.guestEmail(uid));
     String? error;

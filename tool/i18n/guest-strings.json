@@ -8497,30 +8497,6 @@
 "Ilovaga kirib ko‘ring"
 ],
 [
-"Плашка «Уведомления включены» (можно выключить)",
-"“Notifications on” badge (can be turned off)",
-"“通知已开启”提示（可关闭）",
-"“Bildirimler açık” şeridi (kapatılabilir)",
-"Hinweis „Benachrichtigungen an“ (abschaltbar)",
-"شارة «الإشعارات مفعّلة» (يمكن إيقافها)",
-"«Хъусинæгтæ хæццæ сты» фыст (ахицæн кæнæн ис)",
-"Aviso «Notificaciones activadas» (se puede desactivar)",
-"«Хабарламалар қосулы» жолағы (өшіруге болады)",
-"«Bildirishnomalar yoqilgan» paneli (o‘chirish mumkin)"
-],
-[
-"Служебная запись. Пока она есть, приложение сообщает о брони, заказе, бонусах и подарках, даже когда оно закрыто.",
-"A service notice. While it's shown, the app tells you about bookings, orders, bonuses and gifts even when closed.",
-"系统提示。显示时，即使应用关闭也会通知预订、订单、积分和礼物。",
-"Hizmet bildirimi. Görünürken uygulama kapalıyken bile rezervasyon, sipariş, bonus ve hediyeleri bildirir.",
-"Ein Dienst-Hinweis. Solange er da ist, meldet die App Reservierungen, Bestellungen, Bonuspunkte und Geschenke, auch wenn sie geschlossen ist.",
-"إشعار خدمة. ما دام ظاهرًا يُعلمك التطبيق بالحجوزات والطلبات والنقاط والهدايا حتى وهو مغلق.",
-"Службæйы фыст. Цалынмæ ис, уæдмæ приложени фехъусын кæны бронь, заказ, бонустæ æмæ лæвæртты тыххæй, æхгæд куы уа, уæд дæр.",
-"Aviso de servicio. Mientras esté visible, la aplicación avisa de reservas, pedidos, puntos y regalos incluso cerrada.",
-"Қызметтік жазба. Ол тұрғанда қолданба жабық болса да бронь, тапсырыс, бонустар мен сыйлықтар туралы хабарлайды.",
-"Xizmat yozuvi. U turganda ilova yopiq bo‘lsa ham bron, buyurtma, bonuslar va sovg‘alar haqida xabar beradi."
-],
-[
 "Уведомления заведения",
 "Venue notifications",
 "门店通知",
@@ -8831,42 +8807,6 @@
 "De acuerdo",
 "Жақсы",
 "Yaxshi"
-],
-[
-"Скрыть плашку",
-"Hide the badge",
-"隐藏提示",
-"Şeridi gizle",
-"Hinweis ausblenden",
-"إخفاء الشارة",
-"Фыст бамбæхс",
-"Ocultar aviso",
-"Жолақты жасыру",
-"Panelni yashirish"
-],
-[
-"Плашку «Уведомления включены» требует Android: пока она есть, приложение сообщает о брони, заказе, бонусах и подарках, даже когда закрыто.",
-"Android requires the “Notifications on” badge: while it's shown, the app tells you about bookings, orders, bonuses and gifts even when closed.",
-"“通知已开启”提示由 Android 要求：显示时，即使应用关闭也会通知预订、订单、积分和礼物。",
-"“Bildirimler açık” şeridi Android'in gereğidir: görünürken uygulama kapalıyken bile rezervasyon, sipariş, bonus ve hediyeleri bildirir.",
-"Den Hinweis „Benachrichtigungen an“ verlangt Android: solange er da ist, meldet die App Reservierungen, Bestellungen, Bonuspunkte und Geschenke, auch geschlossen.",
-"يتطلب Android شارة «الإشعارات مفعّلة»: ما دامت ظاهرة يُعلمك التطبيق بالحجوزات والطلبات والنقاط والهدايا حتى وهو مغلق.",
-"«Хъусинæгтæ хæццæ сты» фыст Android домы: цалынмæ ис, уæдмæ приложени фехъусын кæны бронь, заказ, бонустæ æмæ лæвæртты тыххæй, æхгæд куы уа, уæд дæр.",
-"Android exige el aviso «Notificaciones activadas»: mientras esté visible, la aplicación avisa de reservas, pedidos, puntos y regalos incluso cerrada.",
-"«Хабарламалар қосулы» жолағын Android талап етеді: ол тұрғанда қолданба жабық болса да бронь, тапсырыс, бонустар мен сыйлықтар туралы хабарлайды.",
-"«Bildirishnomalar yoqilgan» panelini Android talab qiladi: u turganda ilova yopiq bo‘lsa ham bron, buyurtma, bonuslar va sovg‘alar haqida xabar beradi."
-],
-[
-"Её можно спрятать: на следующем экране выключите переключатель этой плашки. Остальные уведомления продолжат приходить (Android 13 и новее).",
-"You can hide it: on the next screen, turn off the switch for this badge. Other notifications will keep coming (Android 13 and newer).",
-"可以隐藏：在下一屏关闭此提示的开关。其他通知照常推送（Android 13 及以上）。",
-"Gizleyebilirsiniz: sonraki ekranda bu şeridin anahtarını kapatın. Diğer bildirimler gelmeye devam eder (Android 13 ve üstü).",
-"Sie können ihn ausblenden: Schalten Sie auf dem nächsten Bildschirm den Schalter dieses Hinweises aus. Andere Benachrichtigungen kommen weiter (ab Android 13).",
-"يمكنك إخفاؤها: أوقف مفتاح هذه الشارة في الشاشة التالية. ستستمر الإشعارات الأخرى (Android 13 وأحدث).",
-"Йæ бамбæхсæн ис: иннæ экраны ацы фысты хицæнгæнæн ахицæн кæн. Иннæ хъусинæгтæ цæудзысты (Android 13 æмæ ногдæр).",
-"Puede ocultarlo: en la siguiente pantalla, desactive el interruptor de este aviso. Las demás notificaciones seguirán llegando (Android 13 o posterior).",
-"Оны жасыруға болады: келесі экранда осы жолақтың ауыстырғышын өшіріңіз. Қалған хабарламалар келе береді (Android 13 және жаңасы).",
-"Uni yashirish mumkin: keyingi ekranda shu panelning kalitini o‘chiring. Boshqa bildirishnomalar kelaveradi (Android 13 va yangiroq)."
 ],
 [
 "Открыть настройку",
@@ -9239,18 +9179,6 @@
 "Comprobar notificaciones",
 "Хабарламаларды тексеру",
 "Bildirishnomalarni tekshirish"
-],
-[
-"Скрыть плашку «Уведомления включены»",
-"Hide the “Notifications on” badge",
-"隐藏“通知已开启”提示",
-"“Bildirimler açık” şeridini gizle",
-"Hinweis „Benachrichtigungen an“ ausblenden",
-"إخفاء شارة «الإشعارات مفعّلة»",
-"«Хъусинæгтæ хæццæ сты» фыст бамбæхс",
-"Ocultar el aviso «Notificaciones activadas»",
-"«Хабарламалар қосулы» жолағын жасыру",
-"«Bildirishnomalar yoqilgan» panelini yashirish"
 ],
 [
 "Другой код демо",
@@ -11397,6 +11325,8 @@
   ["мало мест", "too small", "座位不足", "yer az", "zu klein", "مقاعد قليلة", "бынæттæ къаддæр", "pocas plazas", "орын аз", "joy kam"],
   ["Приложение не открылось", "The app didn’t open", "应用未能打开", "Uygulama açılamadı", "Die App wurde nicht geöffnet", "لم يُفتح التطبيق", "Приложени нæ байгом", "La aplicación no se abrió", "Қолданба ашылмады", "Ilova ochilmadi"],
   ["Проверьте интернет. Попробуем ещё раз сами.", "Check your internet. We’ll try again automatically.", "请检查网络，我们会自动重试。", "İnternetinizi kontrol edin. Otomatik olarak tekrar deneyeceğiz.", "Prüfen Sie Ihr Internet. Wir versuchen es automatisch erneut.", "تحقّق من الإنترنت. سنعيد المحاولة تلقائيًا.", "Интернетмæ бакæс. Ногæй бафæлвардзыстæм нæхæдæг.", "Revise su conexión. Lo intentaremos de nuevo automáticamente.", "Интернетті тексеріңіз. Өзіміз қайта көреміз.", "Internetni tekshiring. O‘zimiz qayta urinib ko‘ramiz."],
-  ["Сбой на нашей стороне, ваши бонусы на месте. Попробуйте ещё раз через минуту.", "The problem is on our side, your bonuses are safe. Please try again in a minute.", "这是我们的问题，您的积分不受影响。请一分钟后重试。", "Sorun bizden kaynaklı, bonuslarınız güvende. Lütfen bir dakika sonra tekrar deneyin.", "Der Fehler liegt bei uns, Ihre Boni sind sicher. Bitte versuchen Sie es in einer Minute erneut.", "الخلل من جانبنا، ونقاطك محفوظة. حاول مجددًا بعد دقيقة.", "Рæдыд махмæ у, уæ бонустæ сæ бынаты сты. Минуты фæстæ ногæй бафæлварут.", "El fallo es nuestro, sus bonos están a salvo. Inténtelo de nuevo en un minuto.", "Ақау біздің тараптан, бонустарыңыз сақталған. Бір минуттан кейін қайталап көріңіз.", "Nosozlik bizning tomonda, bonuslaringiz joyida. Bir daqiqadan so‘ng qayta urinib ko‘ring."]
+  ["Сбой на нашей стороне, ваши бонусы на месте. Попробуйте ещё раз через минуту.", "The problem is on our side, your bonuses are safe. Please try again in a minute.", "这是我们的问题，您的积分不受影响。请一分钟后重试。", "Sorun bizden kaynaklı, bonuslarınız güvende. Lütfen bir dakika sonra tekrar deneyin.", "Der Fehler liegt bei uns, Ihre Boni sind sicher. Bitte versuchen Sie es in einer Minute erneut.", "الخلل من جانبنا، ونقاطك محفوظة. حاول مجددًا بعد دقيقة.", "Рæдыд махмæ у, уæ бонустæ сæ бынаты сты. Минуты фæстæ ногæй бафæлварут.", "El fallo es nuestro, sus bonos están a salvo. Inténtelo de nuevo en un minuto.", "Ақау біздің тараптан, бонустарыңыз сақталған. Бір минуттан кейін қайталап көріңіз.", "Nosozlik bizning tomonda, bonuslaringiz joyida. Bir daqiqadan so‘ng qayta urinib ko‘ring."],
+  ["Сообщать, когда приложение закрыто", "Notify me when the app is closed", "应用关闭时也通知我", "Uygulama kapalıyken de haber ver", "Auch bei geschlossener App benachrichtigen", "إشعاري حتى عند إغلاق التطبيق", "Приложени æхгæд куы уа, уæд дæр хъусын кæнын", "Avisarme con la aplicación cerrada", "Қолданба жабық кезде де хабарлау", "Ilova yopiq bo‘lsa ham xabar berish"],
+  ["Пока вы ждёте бронь или заказ либо сидите за столом, в шторке есть тихая запись. Потом она исчезает сама.", "While you wait for a booking or an order, or sit at a table, a silent entry stays in the notification shade. Then it goes away on its own.", "当您等待预订或订单，或正在用餐时，通知栏会有一条静音提示，之后会自动消失。", "Rezervasyon veya sipariş beklerken ya da masadayken bildirim panelinde sessiz bir kayıt durur. Sonra kendiliğinden kaybolur.", "Solange Sie auf eine Reservierung oder Bestellung warten oder am Tisch sitzen, steht ein stiller Eintrag in der Leiste. Danach verschwindet er von selbst.", "أثناء انتظارك حجزًا أو طلبًا أو جلوسك إلى الطاولة يبقى إشعار صامت في اللوحة، ثم يختفي من تلقاء نفسه.", "Цалынмæ бронь кæнæ заказмæ æнхъæлмæ кæсут кæнæ стъолы бадут, уæдмæ шторкæйы ис æнæзæл фыст. Стæй йæхæдæг фесæфы.", "Mientras espera una reserva o un pedido, o está en la mesa, hay un aviso silencioso en el panel. Después desaparece solo.", "Бронь не тапсырыс күтіп отырғанда немесе үстелде болғанда, хабарлама панелінде дыбыссыз жазба тұрады. Кейін өзі жоғалады.", "Bron yoki buyurtmani kutayotganda yoki stolda o‘tirganingizda panelda ovozsiz yozuv turadi. Keyin o‘zi yo‘qoladi."]
 ]
 }

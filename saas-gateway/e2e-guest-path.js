@@ -73,6 +73,8 @@ const RU = { a: "а", b: "в", e: "е", k: "к", m: "м", h: "н", o: "о", p: "
   const points = (await store.collection("tenants").get()).docs.filter((d) => String(d.data().slug).startsWith(slug));
   const center = points.find((d) => d.data().slug.endsWith("-center")) || points[0];
   const root = `tenants/${center.id}`, chain = center.data().chainId, loyal = chain ? `chains/${chain}` : root;
+  // Почта заведения подключена — у гостя есть поле «Почта для чеков».
+  await store.doc(`${root}/meta/venueProfile`).set({ receiptMailReady: true }, { merge: true });
   const ref = (p) => store.doc(p);
   const rows = async (p) => (await store.collection(p).get()).docs.map((d) => ({ id: d.id, ...d.data() }));
   const URL0 = `http://${center.data().slug}.localhost:${WEB}/app/`;

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/client_models.dart';
 import '../../models/delivery_status.dart';
 import '../../models/reservation_model.dart';
+import '../../models/session_model.dart';
 import '../../services/guest_link_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/reservation_service.dart';
@@ -13,6 +15,22 @@ import '../../services/venue_service.dart';
 import '../../utils/table_label.dart';
 import '../../utils/money.dart';
 import 'delivery_order_service.dart';
+
+/// Есть ли гостю чего ждать прямо сейчас: он за столом, бронь ещё не
+/// подтвердили или она в ближайшие сутки, заказ готовят или везут. Только
+/// тогда приложению нужна фоновая служба с её плашкой в шторке.
+bool guestIsWaiting({
+  required String activeSessionId,
+  required Iterable<ReservationModel> reservations,
+  required Iterable<SessionModel> orders,
+  required DateTime now,
+}) =>
+    activeSessionId.isNotEmpty ||
+    reservations.any((r) {
+      if (!r.status.blocksTable || r.startTime.isBefore(now.subtract(const Duration(hours: 1)))) return false;
+      return r.status == ReservationStatus.newRequest || r.startTime.isBefore(now.add(const Duration(hours: 24)));
+    }) ||
+    orders.any((o) => o.startTime.isAfter(now.subtract(const Duration(hours: 12))) && !DeliveryFlow.isFinal(o.orderType, o.deliveryStatus));
 
 /// Уведомления гостя без сервера — Cloud Functions у проектов нет.
 ///
@@ -39,6 +57,19 @@ class KolibriNotifications {
   /// отсчитываем изменения.
   Map<String, String>? _deliveryStatus;
   StreamSubscription? _profileSub;
+
+  /// null — ещё не знаем (данные не пришли).
+  final waiting = ValueNotifier<bool?>(null);
+  String? _table;
+  List<ReservationModel>? _books;
+  List<SessionModel>? _parcels;
+  Timer? _tick;
+
+  void _review() {
+    final table = _table, books = _books, parcels = _parcels;
+    if (table == null || books == null || parcels == null) return;
+    waiting.value = guestIsWaiting(activeSessionId: table, reservations: books, orders: parcels, now: DateTime.now());
+  }
 
   String _uid = '';
   bool _running = false;
@@ -83,6 +114,8 @@ class KolibriNotifications {
     _watchOrders();
     _watchDeliveries();
     _watchBonuses();
+    // Время тоже меняет ответ: бронь прошла — ждать больше нечего.
+    _tick = Timer.periodic(const Duration(minutes: 10), (_) => _review());
   }
 
   /// Поднимает из памяти телефона то, что видели в прошлый запуск.
@@ -139,6 +172,12 @@ class KolibriNotifications {
   }
 
   Future<void> stop() async {
+    _tick?.cancel();
+    _tick = null;
+    _table = null;
+    _books = null;
+    _parcels = null;
+    waiting.value = null;
     await _resSub?.cancel();
     await _ordersSub?.cancel();
     await _profileSub?.cancel();
@@ -158,6 +197,8 @@ class KolibriNotifications {
 
   void _watchReservations() {
     _resSub = _reservations.clientStream(_uid).listen((list) {
+      _books = list;
+      _review();
       for (final r in list) {
         final known = _resStatus[r.id];
         final start = _resStart[r.id];
@@ -350,6 +391,8 @@ class KolibriNotifications {
   void _watchDeliveries() {
     _deliveryStatus = null;
     _deliverySub = DeliveryOrderService.instance.myOrders(_uid).listen((list) {
+      _parcels = list;
+      _review();
       final known = _deliveryStatus;
       final now = {for (final o in list) o.id: DeliveryFlow.normalize(o.orderType, o.deliveryStatus)};
       _deliveryStatus = now;
@@ -383,6 +426,8 @@ class KolibriNotifications {
   /// составного индекса.
   void _watchBonuses() {
     _profileSub = _link.profileStream(_uid).listen((profile) {
+      _table = profile?.activeSessionId ?? '';
+      _review();
       if (profile == null) return;
       final promo = _showPromo(profile.promo);
       _showBurn(profile);

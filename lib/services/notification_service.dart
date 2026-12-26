@@ -35,19 +35,23 @@ class NotificationService {
 
   /// Каналы разнесены, чтобы кальянщик мог отключить, например, только
   /// напоминания об углях, не потеряв уведомления о бронях.
-  static const _channelInstant = AndroidNotificationChannel(
-    'kolibri_instant',
-    'Брони и вызовы гостей',
-    description: 'Новые брони из приложения и вызовы кальянщика',
-    importance: Importance.high,
-  );
+  static AndroidNotificationChannel get _channelInstant => AndroidNotificationChannel(
+        'kolibri_instant',
+        guestApp ? 'Бронь, заказ и бонусы' : 'Брони и вызовы гостей',
+        description: guestApp ? 'Ответ по брони, заказ готов, бонусы и подарки' : 'Новые брони из приложения и вызовы кальянщика',
+        importance: Importance.high,
+      );
 
-  static const _channelTimers = AndroidNotificationChannel(
-    'kolibri_timers',
-    'Таймеры столов',
-    description: 'Угли через 35 минут и окончание сеанса',
-    importance: Importance.high,
-  );
+  static AndroidNotificationChannel get _channelTimers => AndroidNotificationChannel(
+        'kolibri_timers',
+        guestApp ? 'Напоминания о брони' : 'Таймеры столов',
+        description: guestApp ? 'За час и за 20 минут до брони' : 'Угли через 35 минут и окончание сеанса',
+        importance: Importance.high,
+      );
+
+  /// Приложение гостя: в настройках телефона — только его уведомления, без
+  /// кухни и столов кассы. Ставит точка входа приложения и его фоновой службы.
+  static bool guestApp = false;
 
   /// Новый заказ на кухню: звучит громкостью будильника и повторяется,
   /// пока повар не нажмёт «Принял» (см. [showAlarm]).
@@ -138,10 +142,12 @@ class NotificationService {
     try {
       await android?.createNotificationChannel(_channelInstant);
       await android?.createNotificationChannel(_channelTimers);
-      await android?.createNotificationChannel(_channelKitchenAlarm);
-      await android?.createNotificationChannel(_channelUrgent);
+      if (!guestApp) {
+        await android?.createNotificationChannel(_channelKitchenAlarm);
+        await android?.createNotificationChannel(_channelUrgent);
+      }
       if (kSaasMode) {
-        for (final id in _oldUrgentChannels) {
+        for (final id in [..._oldUrgentChannels, if (guestApp) ...[_channelKitchenAlarm.id, urgentChannelId]]) {
           try {
             await android?.deleteNotificationChannel(id);
           } catch (_) {}

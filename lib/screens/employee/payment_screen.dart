@@ -1121,7 +1121,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       }
       // Чек гостю на почту: письмо соберёт и отправит сервер. Пока касса
       // пробивает чек, он ждёт сам (guest-receipt.js).
-      if (kSaasMode && !_training && !_closeWithoutPayment && GuestReceipt.emailOk(_contactCtrl.text)) {
+      if (kSaasMode && VenueService.instance.cached.mailReceipts && !_training && !_closeWithoutPayment && GuestReceipt.emailOk(_contactCtrl.text)) {
         unawaited(GuestReceipt.mail(widget.session.id).catchError((Object _) {}));
       }
       // Разливное пиво: налитое — в остаток кег на кране.
@@ -2716,6 +2716,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   Widget _contactField() {
     if (kSaasMode) {
+      // Письмо шлёт почта заведения; не подключена — адрес нужен только
+      // онлайн-кассе: электронный чек гостю отправит ОФД.
+      final own = VenueService.instance.cached.mailReceipts;
+      if (!own && !kassaService.isAvailable) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: TextField(
@@ -2724,10 +2728,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
           keyboardType: TextInputType.emailAddress,
           autocorrect: false,
           onChanged: (_) => _contactTyped = true,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Чек на почту гостю',
             hintText: 'anna@mail.ru, необязательно',
-            prefixIcon: Icon(Icons.forward_to_inbox_outlined),
+            helperText: own ? null : 'Отправит оператор фискальных данных вашей кассы',
+            helperMaxLines: 2,
+            prefixIcon: const Icon(Icons.forward_to_inbox_outlined),
           ),
         ),
       );

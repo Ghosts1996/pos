@@ -26,7 +26,7 @@ const KEY_COLS = ["aggregatorKeys", "apiKeys", "boardKeys", "kioskKeys", "teleph
 /** Переводы меню гостя: menuTranslations/{заведение}_{язык}. */
 const TRANSLATED = ["en", "zh", "tr", "de", "ar", "es", "os"];
 /** Настройки «одного корня»: t_<заведение> или c_<сеть>. */
-const ROOT_DOCS = ["guestCampaigns", "deliveryServices", "walletState", "courierSettings"];
+const ROOT_DOCS = ["guestCampaigns", "deliveryServices", "walletState", "courierSettings", "venueMail"];
 /** Поля «Приведи коллегу»: переезжают вместе с подпиской. */
 const REFERRAL_FIELDS = ["vrefCode", "referralMonths", "referredBy", "referralRewardedAt", "referralRewardSkipped"];
 
@@ -103,6 +103,8 @@ function createVenueData({ db, admin, pii, courier, bots = null, migrate = async
       // Ключ службы доставки, подключённый сетью. Свой ключ точки и в сети
       // работает по прежнему адресу — его не трогаем.
       async () => { if (settings && to === "tenant") await moveRootDoc("deliveryServices", from, dest); },
+      // Почта для чеков, подключённая на всю сеть, — так же.
+      async () => { if (settings && to === "tenant") await moveRootDoc("venueMail", from, dest); },
       async () => { if (settings && to === "tenant") await moveAi(tenantId, chainId); },
       () => moveConsents(from, dest),
       async () => { if (keep) await copyMissing(tenantRef(tenantId).collection("walletOps"), chainRef(chainId).collection("walletOps")); },

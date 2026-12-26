@@ -3,6 +3,7 @@ import 'package:flutter/material.dart' hide Text;
 import '../../models/client_models.dart';
 import '../../services/guest_receipt.dart';
 import '../../services/people_directory.dart';
+import '../../services/venue_service.dart';
 import '../i18n/guest_lang.dart';
 import '../i18n/tr_text.dart';
 import '../services/guest_consent.dart';
@@ -24,8 +25,9 @@ class GuestEmailTile extends StatelessWidget {
     final p = profile;
     if (p == null || p.uid.isEmpty) return const SizedBox.shrink();
     return ListenableBuilder(
-      listenable: People.instance,
+      listenable: Listenable.merge([People.instance, VenueService.instance.notifier]),
       builder: (context, _) {
+        if (!VenueService.instance.cached.mailReceipts) return const SizedBox.shrink();
         final email = Pd.guestEmail(p.uid);
         return InkWell(
           key: const Key('guest-email'),

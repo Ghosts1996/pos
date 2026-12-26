@@ -35,6 +35,7 @@ import '../services/menu_translate.dart';
 import '../widgets/menu_lang_bar.dart';
 import '../i18n/guest_lang.dart';
 import '../../services/birthday_service.dart';
+import '../../services/venue_service.dart';
 import '../../widgets/birthday_picker.dart';
 import '../../utils/parse.dart';
 
@@ -79,6 +80,7 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
   /// при этом уверен, что приложение сломано. Поэтому спрашиваем систему
   /// и, если выключено, говорим об этом прямым текстом с кнопкой.
   bool _notificationsOn = true;
+  bool _watchOn = true;
 
   /// Система может усыплять приложение в фоне — уведомления запаздывают.
   bool _bgRestricted = false;
@@ -102,17 +104,17 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
     // Телефон усыпляет приложение в фоне (экономия батареи) — уведомления
     // о брони, заказе и подарках приходят с опозданием или не приходят.
     final restricted = GuestWatchService.supported && await BackgroundReliability.isRestricted();
+    final watch = !GuestWatchService.supported || await GuestWatchService.allowed();
     if (mounted) {
       setState(() {
         _notificationsOn = on;
+        _watchOn = watch;
         _bgRestricted = restricted;
       });
     }
   }
 
   /// Системный экран «Без ограничений» для батареи; потом проверяем снова.
-  /// «Разрешить»: снять ограничения фона, а вернувшись — сразу открыть
-  /// настройку плашки «Уведомления включены», чтобы гость её спрятал.
   Future<void> _allowBackground() async {
     final left = Completer<void>();
     final back = Completer<void>();
@@ -131,30 +133,6 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
       listener.dispose();
     }
     await _checkNotifications();
-    if (!mounted || !kSaasMode) return;
-    await GuestWatchService.openHideSettings();
-  }
-
-  /// Объясняет, что это за плашка, и открывает настройку только её канала.
-  Future<void> _hideServiceBadge() async {
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: KolibriColors.surface,
-        title: const Text('Скрыть плашку'),
-        content: const Text(
-          'Плашку «Уведомления включены» требует Android: пока она есть, приложение '
-          'сообщает о брони, заказе, бонусах и подарках, даже когда закрыто.\n\n'
-          'Её можно спрятать: на следующем экране выключите переключатель этой плашки. '
-          'Остальные уведомления продолжат приходить (Android 13 и новее).',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Открыть настройку')),
-        ],
-      ),
-    );
-    if (go == true) await GuestWatchService.openHideSettings();
   }
 
   /// Проверка уведомлений: показывает тестовое и объясняет результат.
@@ -756,7 +734,9 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
               : null,
         ),
         const SizedBox(height: 12),
-        if (kSaasMode) ...[
+        // Заведение не отправляет чеки на почту — поля нет; вписанный раньше
+        // адрес остаётся на виду: его можно стереть.
+        if (kSaasMode && (VenueService.instance.cached.mailReceipts || _emailSaved.isNotEmpty)) ...[
           TextField(
             key: const Key('profile-email'),
             controller: _email,
@@ -944,15 +924,21 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
           ),
         ),
 
-        // Служебная плашка фоновой службы: Android требует её, пока приложение
-        // слушает бронь и заказы в фоне. Её канал можно выключить — служба
-        // работает дальше, остальные уведомления приходят как прежде.
+        // Пока гость ждёт бронь или заказ, Android требует плашку фоновой
+        // службы. Не хочет её видеть — выключает здесь.
         if (GuestWatchService.supported && _notificationsOn)
-          Center(
-            child: TextButton.icon(
-              onPressed: _hideServiceBadge,
-              icon: const Icon(Icons.visibility_off_outlined, size: 18),
-              label: const Text('Скрыть плашку «Уведомления включены»'),
+          SwitchListTile(
+            key: const Key('guest-watch'),
+            contentPadding: EdgeInsets.zero,
+            value: _watchOn,
+            onChanged: (v) {
+              setState(() => _watchOn = v);
+              unawaited(GuestWatchService.instance.setAllowed(v));
+            },
+            title: const Text('Сообщать, когда приложение закрыто'),
+            subtitle: Text(
+              'Пока вы ждёте бронь или заказ либо сидите за столом, в шторке есть тихая запись. Потом она исчезает сама.',
+              style: TextStyle(color: KolibriColors.textMuted, fontSize: 13),
             ),
           ),
 

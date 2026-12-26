@@ -90,6 +90,10 @@ class VenueProfile {
   /// Присылать гостю чек на почту после оплаты (SaaS). null — да.
   final bool? receiptByEmail;
 
+  /// Владелец подключил в кабинете почту заведения — чеки гостям уходят с неё
+  /// (saas-gateway/venue-mail.js). Пишет сервер, из кассы не меняется.
+  final bool receiptMailReady;
+
   /// Кроме конкретного сотрудника, гостю доступен вариант «Всей смене» —
   /// сумма делится поровну между теми, кто был на смене в этот момент.
   final bool tipsTeamEnabled;
@@ -189,6 +193,7 @@ class VenueProfile {
     this.barShelfEnabled,
     this.serveMarksEnabled,
     this.receiptByEmail,
+    this.receiptMailReady = false,
     this.guestSbpPay = false,
     this.onlinePay = '',
     this.deliveryEnabled = false,
@@ -244,6 +249,7 @@ class VenueProfile {
       sellerInn: asText(data['sellerInn']),
       sellerOgrn: asText(data['sellerOgrn']),
       sellerAddress: asText(data['sellerAddress']),
+      receiptMailReady: data['receiptMailReady'] == true,
       reviewYandexUrl: _reviewLink(data['reviewLinks'], 'yandex'),
       reviewGisUrl: _reviewLink(data['reviewLinks'], 'gis'),
     );
@@ -303,7 +309,7 @@ class VenueProfile {
   /// «Барная полка»: у всех, пока владелец не выключил.
   bool get showBarShelf => barShelfEnabled ?? true;
   bool get showServeMarks => serveMarksEnabled ?? true;
-  bool get mailReceipts => receiptByEmail ?? true;
+  bool get mailReceipts => receiptMailReady && (receiptByEmail ?? true);
 
   /// Бонус «Пригласить друга»: число 0…100000, иначе — по умолчанию.
   static double _bonusOr(Object? v, double fallback) {
@@ -374,6 +380,7 @@ class VenueProfile {
         barShelfEnabled: barShelfEnabled ?? this.barShelfEnabled,
         serveMarksEnabled: serveMarksEnabled ?? this.serveMarksEnabled,
         receiptByEmail: receiptByEmail ?? this.receiptByEmail,
+        receiptMailReady: receiptMailReady,
         guestSbpPay: guestSbpPay ?? this.guestSbpPay,
         onlinePay: onlinePay,
         piiMode: piiMode,

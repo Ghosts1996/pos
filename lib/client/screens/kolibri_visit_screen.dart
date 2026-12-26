@@ -395,7 +395,7 @@ class _KolibriVisitScreenState extends State<KolibriVisitScreen> {
                   ),
                 ],
                 if (kSaasMode && widget.profile != null) ...[
-                  const Divider(height: 24),
+                  if (VenueService.instance.cached.mailReceipts) const Divider(height: 24),
                   GuestEmailTile(profile: widget.profile),
                 ],
               ],

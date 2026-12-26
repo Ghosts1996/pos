@@ -9,7 +9,6 @@ import '../../build_info.dart';
 import '../../services/app_auth.dart';
 import '../../services/app_scope.dart';
 import '../../services/background_boot.dart';
-import '../../services/background_reliability.dart';
 import '../../services/notification_service.dart';
 import 'kolibri_notifications.dart';
 import '../../services/resume_hook.dart';
@@ -23,8 +22,10 @@ import '../../services/resume_hook.dart';
 /// держим foreground-службу: пока она работает, слушает её изолят, — в том
 /// числе с выключенным экраном, после смахивания и после перезагрузки.
 ///
-/// Уведомление самой службы — в беззвучном канале (важность NONE), в шторке
-/// его не видно. Только Android и только SaaS-сборка.
+/// Android требует от службы плашку в шторке, поэтому служба работает только
+/// пока гостю есть чего ждать ([guestIsWaiting]): сел за стол, ждёт бронь или
+/// заказ. Дождался — служба останавливается, и плашка исчезает сама. В профиле
+/// её можно не пускать вовсе. Только Android и только SaaS-сборка.
 class GuestWatchService {
   GuestWatchService._();
   static final GuestWatchService instance = GuestWatchService._();
@@ -32,6 +33,63 @@ class GuestWatchService {
   static const tenantKey = 'kolibri_watch_tenant_v1';
   static const chainKey = 'kolibri_watch_chain_v1';
   static const titleKey = 'kolibri_watch_title_v1';
+  static const offKey = 'kolibri_watch_off_v1';
+  static const _channelKey = 'kolibri_watch_channel_v1';
+
+  /// Гость ушёл из-за стола — бонусы за визит начислят в следующие минуты.
+  static const grace = Duration(minutes: 5);
+  Timer? _leave;
+  VoidCallback? _unfollow;
+
+  static Future<bool> allowed() async => !((await SharedPreferences.getInstance()).getBool(offKey) ?? false);
+
+  /// Переключатель в профиле гостя.
+  Future<void> setAllowed(bool on) async {
+    await (await SharedPreferences.getInstance()).setBool(offKey, !on);
+    on ? _decide?.call() : await stop();
+  }
+
+  VoidCallback? _decide;
+
+  /// Держит службу ровно столько, сколько гостю есть чего ждать.
+  void follow({required String tenantId, String? chainId, String Function()? venueName}) {
+    if (!supported) return;
+    _unfollow?.call();
+    final waiting = KolibriNotifications.instance.waiting;
+    bool? was;
+    void decide() {
+      final now = waiting.value;
+      if (now == null) return;
+      _leave?.cancel();
+      _leave = null;
+      if (now) {
+        unawaited(() async {
+          if (!await allowed()) return stop();
+          await start(tenantId: tenantId, chainId: chainId, venueName: venueName?.call() ?? '');
+        }());
+      } else if (was ?? false) {
+        _leave = Timer(grace, () => unawaited(stop()));
+      } else {
+        unawaited(stop());
+      }
+      was = now;
+    }
+
+    _decide = decide;
+    unawaited(_moveChannel());
+    waiting.addListener(decide);
+    _unfollow = () => waiting.removeListener(decide);
+    decide();
+  }
+
+  /// Гость вышел из профиля.
+  Future<void> unfollow() async {
+    _unfollow?.call();
+    _unfollow = _decide = null;
+    _leave?.cancel();
+    _leave = null;
+    await stop();
+  }
 
   bool _started = false;
   late final ResumeHook _resume = ResumeHook(revive);
@@ -62,22 +120,27 @@ class GuestWatchService {
       return true;
     }
     _started = true;
-    // Канал «минимальной» важности: значка в строке состояния нет, в шторке —
-    // одна свёрнутая строка внизу. Канал NONE для фоновой службы Android сам
-    // поднимает до «тихого» (полная плашка в разделе «Без звука»), поэтому
-    // прежний канал 'guest_watch_silent' удаляем.
-    await _dropOldChannels();
-    if (await _tryStart(NotificationChannelImportance.MIN, 'quiet', venueName)) return true;
-    if (await _tryStart(NotificationChannelImportance.LOW, 'low', venueName)) return true;
+    // Канал тихий: без звука и вибрации, внизу шторки. Громкость канала
+    // Android запоминает навсегда, и у части телефонов прежний канал остался
+    // громким — поэтому новый, а прежние удаляем. Служба, поднятая прошлой
+    // версией, держит старый канал: сначала останавливаем её.
+    await _moveChannel();
+    if (await _tryStart(venueName)) return true;
     _started = false;
     return false;
   }
 
-  Future<void> _dropOldChannels() async {
-    for (final id in const ['guest_watch_silent', 'guest_watch_min']) {
-      try {
+  Future<void> _moveChannel() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_channelKey) == channelId) return;
+      if (await FlutterForegroundTask.isRunningService) await FlutterForegroundTask.stopService();
+      for (final id in const ['guest_watch_silent', 'guest_watch_min', 'guest_watch_quiet', 'guest_watch_low']) {
         await NotificationService.instance.deleteChannel(id);
-      } catch (_) {}
+      }
+      await prefs.setString(_channelKey, channelId);
+    } catch (_) {
+      // Не вышло — попробуем при следующем запуске, служба важнее.
     }
   }
 
@@ -111,15 +174,14 @@ class GuestWatchService {
     } catch (_) {}
   }
 
-  Future<bool> _tryStart(NotificationChannelImportance importance, String suffix, String venueName) async {
+  Future<bool> _tryStart(String venueName) async {
     try {
       FlutterForegroundTask.init(
         androidNotificationOptions: AndroidNotificationOptions(
-          channelId: 'guest_watch_$suffix',
-          channelName: 'Плашка «Уведомления включены» (можно выключить)',
-          channelDescription: 'Служебная запись. Пока она есть, приложение сообщает о брони, '
-              'заказе, бонусах и подарках, даже когда оно закрыто.',
-          channelImportance: importance,
+          channelId: channelId,
+          channelName: 'Ждём ответ заведения',
+          channelDescription: 'Тихая запись, пока вы ждёте бронь или заказ либо сидите за столом. Потом исчезает сама.',
+          channelImportance: NotificationChannelImportance.LOW,
           priority: NotificationPriority.MIN,
           visibility: NotificationVisibility.VISIBILITY_SECRET,
           enableVibration: false,
@@ -165,16 +227,8 @@ class GuestWatchService {
     }
   }
 
-  static const _text = 'Уведомления включены';
-
-  /// Пакет приложения гостя (общий у всех заведений) и канал плашки службы.
-  static const package = 'com.kolibriloungesaas';
-  static const channelId = 'guest_watch_quiet';
-
-  /// Открывает настройку только служебной плашки: выключил — плашки нет,
-  /// служба и уведомления о брони, заказе и бонусах работают дальше.
-  static Future<bool> openHideSettings() =>
-      BackgroundReliability.openChannelSettings(package: package, channelId: channelId);
+  static const _text = 'Сообщим о брони и заказе';
+  static const channelId = 'guest_waiting';
 
   /// Белый силуэт (drawable/ic_notification, meta-data
   /// com.zalpos.notification_icon — добавляет сборка APK).
@@ -203,6 +257,10 @@ class _GuestWatchHandler extends TaskHandler {
       // копия, и после смены входа или заведения она устарела.
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
+      if (prefs.getBool(GuestWatchService.offKey) ?? false) {
+        await FlutterForegroundTask.stopService();
+        return;
+      }
       // Вход — только сохранённый: создавать гостю новый вход в фоне нельзя,
       // иначе бонусы остались бы на прежнем.
       if (!await bootBackgroundIsolate()) return;
@@ -212,11 +270,28 @@ class _GuestWatchHandler extends TaskHandler {
       AppScope.enterTenant(tenantId, chainId: (chainId ?? '').isEmpty ? null : chainId);
       final uid = AppAuth.instance.currentUser?.uid ?? '';
       if (uid.isEmpty) return;
+      NotificationService.guestApp = kSaasMode;
       await NotificationService.instance.init();
+      KolibriNotifications.instance.waiting.removeListener(_done);
+      KolibriNotifications.instance.waiting.addListener(_done);
       await KolibriNotifications.instance.start(uid);
     } catch (_) {
       // Не вышло — уведомлений в фоне не будет, но приложение цело.
     }
+  }
+
+  bool? _was;
+  Timer? _leave;
+
+  /// Приложение закрыто, а ждать больше нечего — служба уходит сама.
+  void _done() {
+    final now = KolibriNotifications.instance.waiting.value;
+    if (now == null) return;
+    _leave?.cancel();
+    _leave = now
+        ? null
+        : Timer(_was ?? false ? GuestWatchService.grace : const Duration(seconds: 20), () => unawaited(FlutterForegroundTask.stopService()));
+    _was = now;
   }
 
   @override
@@ -235,6 +310,8 @@ class _GuestWatchHandler extends TaskHandler {
   /// [GuestWatchService.revive].
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    _leave?.cancel();
+    KolibriNotifications.instance.waiting.removeListener(_done);
     await KolibriNotifications.instance.stop();
   }
 }

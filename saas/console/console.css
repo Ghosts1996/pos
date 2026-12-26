@@ -3600,6 +3600,10 @@ body.su-open { overflow: hidden; }
 .train-body h3 { margin: 0; }
 .train-body p { margin: 4px 0 12px; }
 .train-body .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+#f-mail-box .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+#f-mail-box .btn-row .btn { width: auto; flex: 0 1 auto; }
+#f-mail-box input[type=checkbox] { flex: none; width: 20px; height: 20px; margin: 1px 0 0; }
+@media (max-width: 640px) { #f-mail-box .btn-row .btn { flex: 1 1 100%; } }
 .train-body .btn-row .btn { width: auto; flex: 0 1 auto; }
 .train-more { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 4px; }
 .train-more summary { cursor: pointer; padding: 10px 0; font-weight: 600; font-size: 14px; }

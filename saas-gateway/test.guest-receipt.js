@@ -87,7 +87,7 @@ let clock = Date.now();
 const people = new Map();
 const outbox = [];
 let mail = async (m) => { outbox.push(m); };
-const api = createGuestReceipts({ db: () => store, admin, now: () => clock, mailer: () => ({ send: (m) => mail(m) }),
+const api = createGuestReceipts({ db: () => store, admin, now: () => clock, mailerOf: async (t) => (t === "nomail" ? null : { key: `t_${t}`, send: (m) => mail(m) }),
   isOperational: async (t) => t !== "debt", pii: { lookup: async (tid, refs) => new Map(refs.map((r) => [`${r.k}:${r.id}`, people.get(`${tid}/${r.k}/${r.id}`)]).filter(([, v]) => v)) } });
 const ask = async (tid, sid, session, more = {}) => {
   await doc(`tenants/${tid}`).set({ name: "Веранда", timezone: "Europe/Moscow" });
@@ -137,7 +137,10 @@ test("учебный, без оплаты, отменённый, выключе�
   people.set("off/guest/g1", { email: "anna@mail.ru" });
   await doc("tenants/off/meta/venueProfile").set({ receiptByEmail: false });
   await ask("off", "n5", { loyaltyClientUid: "g1" });
-  assert.deepEqual(await api.sweep(), ["none", "none", "none", "none", "none"]);
+  people.set("nomail/guest/g1", { email: "anna@mail.ru" });
+  await ask("nomail", "n6", { loyaltyClientUid: "g1" });
+  assert.deepEqual(await api.sweep(), ["none", "none", "none", "none", "none", "none"]);
+  assert.equal((await job("nomail", "n6")).reason, "Почта заведения не подключена");
   assert.equal(outbox.length, 0);
 });
 
@@ -159,10 +162,10 @@ test("почта молчит — повтор позже, не вечно; ящ
   assert.deepEqual(await api.sweep(), ["failed"]);
 });
 
-test("почта просит притормозить — пауза для всех, письмо не теряется; дневной предел и повторы одного чека", async () => {
+test("почта просит притормозить — пауза для чеков этого заведения, письмо не теряется; дневной предел и повторы одного чека", async () => {
   outbox.length = 0;
   const said = [];
-  const own = createGuestReceipts({ db: () => store, admin, now: () => clock, mailer: () => ({ send: (m) => mail(m) }), pii: { lookup: async () => new Map([["guest:g1", { email: "anna@mail.ru" }]]) }, dayLimit: 4, alarm: (t) => said.push(t) });
+  const own = createGuestReceipts({ db: () => store, admin, now: () => clock, mailerOf: async (t) => (t === "nomail" ? null : { key: `t_${t}`, send: (m) => mail(m) }), pii: { lookup: async () => new Map([["guest:g1", { email: "anna@mail.ru" }]]) }, dayLimit: 4, alarm: (tid, t) => said.push(`${tid}: ${t}`) });
   mail = async () => { throw Object.assign(new Error("x"), { responseCode: 550, response: "550 5.7.1 looks like spam" }); };
   await ask("a", "p1", { loyaltyClientUid: "g1" });
   assert.deepEqual(await own.sweep(), ["wait"]);
@@ -173,6 +176,7 @@ test("почта просит притормозить — пауза для в�
   clock += 6 * 3600000 + 1000;
   await own.sweep();
   assert.equal(outbox.length, 2);
+  assert.ok(said[0].startsWith("a: "), "владельцу этого заведения, а не администраторам платформы");
   for (let i = 0; i < 4; i++) { await doc("tenants/a/receiptMails/p1").set({ status: "new", at: T(clock) }); await own.sweep(); }
   assert.equal(outbox.length, 4, "один чек — три раза в день, а всего — не больше предела");
   await ask("a", "p3", { loyaltyClientUid: "g1" });

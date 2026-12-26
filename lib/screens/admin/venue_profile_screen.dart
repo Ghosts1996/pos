@@ -339,7 +339,9 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
                 onChanged: (v) => setState(() => _mailReceipts = v),
                 title: const Text('Чек гостю на почту'),
                 subtitle: Text(
-                  'Гость вписал почту в приложении или назвал кассиру, и после оплаты чек приходит письмом от вашего заведения.',
+                  _profile.receiptMailReady
+                      ? 'Гость вписал почту в приложении или назвал кассиру, и после оплаты чек приходит письмом с почты вашего заведения.'
+                      : 'Сначала подключите почту заведения: на сайте zalpos.ru → кабинет → «Настройки» → «Почта для чеков». Чеки уходят с неё.',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
               ),

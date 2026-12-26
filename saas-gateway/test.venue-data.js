@@ -129,6 +129,7 @@ test("«Приведи коллегу»: код и месяцы — у сети,
 
 test("сеть → заведение: всё возвращается", async () => {
   await set(`deliveryServices/c_${chainId}`, { yandex: { tokenEnc: "v1:x" } });
+  await set(`venueMail/c_${chainId}`, { email: "a@mail.ru", passwordEnc: "v1:m" });
   await set("tenants/t1/meta/aiSettings", { enabled: false, vendor: "старый" });
   await set(`chains/${chainId}/meta/aiSettings`, { enabled: true, vendor: "сетевой" });
   await set(`chains/${chainId}/meta/aiSecrets`, { vendors: { primary: { baseUrl: "https://ai.example.ru" } } });
@@ -142,6 +143,7 @@ test("сеть → заведение: всё возвращается", async (
   assert.ok(await get("adsConsents/t_t1__g1"));
   assert.equal((await get("deliveryServices/t_t1")).yandex.tokenEnc, "v1:x", "служба доставки сети — тоже");
   assert.equal(await get(`deliveryServices/c_${chainId}`), undefined);
+  assert.equal((await get("venueMail/t_t1")).passwordEnc, "v1:m", "почта для чеков сети — тоже");
   assert.equal((await get("tenants/t1/meta/aiSettings")).vendor, "сетевой", "ИИ работает на том же ключе");
   assert.ok((await get("tenants/t1/meta/aiSecrets")).vendors.primary);
   assert.equal(await get(`chains/${chainId}/meta/aiSecrets`), undefined, "ключ не лежит в двух местах");

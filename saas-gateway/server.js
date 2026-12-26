@@ -67,6 +67,7 @@ const { createOpenApi } = require("./open-api");
 const { createWebhooks } = require("./webhooks");
 const { createReviews } = require("./reviews");
 const { createGuestReceipts } = require("./guest-receipt");
+const { createVenueMail } = require("./venue-mail");
 const { DEMO_HALLS, tableFraction: demoTableFraction } = require("./demo-halls");
 const { createFoodcost } = require("./foodcost");
 const { createStock } = require("./stock");
@@ -12069,23 +12070,15 @@ const webhooks = createWebhooks({
 });
 
 // Отзывы гостей: сводка и ссылки на Яндекс Карты/2ГИС для кабинета (reviews.js).
-// Чеки — со своего ящика или сервиса (RECEIPT_SMTP_*), если он есть: тысячи
-// чеков не должны стоить нам ящика, с которого уходят письма входа. Пока его
-// нет — с общего, но понемногу.
-const RECEIPT_OWN_MAIL = !!process.env.RECEIPT_SMTP_USER;
-let receiptMailer;
-const getReceiptMailer = () => {
-  if (!RECEIPT_OWN_MAIL) return getAuthMailer();
-  if (receiptMailer === undefined) {
-    const e = process.env;
-    receiptMailer = createMailer({ SMTP_HOST: e.RECEIPT_SMTP_HOST || e.SMTP_HOST, SMTP_PORT: e.RECEIPT_SMTP_PORT || e.SMTP_PORT, SMTP_USER: e.RECEIPT_SMTP_USER, SMTP_PASS: e.RECEIPT_SMTP_PASS,
-      MAIL_FROM: e.RECEIPT_MAIL_FROM || (e.RECEIPT_SMTP_USER.includes("@") ? `ZalPOS <${e.RECEIPT_SMTP_USER}>` : e.MAIL_FROM) });
-  }
-  return receiptMailer;
-};
-const guestReceipts = createGuestReceipts({ db, admin, pii, mailer: getReceiptMailer, isOperational: (tid) => venueOperational("t", String(tid || "")),
-  dayLimit: Number(process.env.RECEIPT_MAILS_PER_DAY) || (RECEIPT_OWN_MAIL ? 5000 : 250), gapMs: RECEIPT_OWN_MAIL ? 500 : 3000,
-  alarm: (text) => { Promise.resolve(supportBot.notifyAdmins(text)).catch(() => {}); } });
+// Чеки гостям уходят с почты самого заведения: её владелец подключает в
+// кабинете. Ящик ZalPOS (письма входа) в этом не участвует.
+const venueMail = createVenueMail({
+  db, admin, HttpError, verifyAuth, parseJsonBody, requireTenantRole, requireChainRole, sendJson, clientIp,
+  encrypt: (v) => tgEncrypt(tgSecretKey(), v), decrypt: (v) => tgDecrypt(tgSecretKey(), v),
+  ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
+});
+const guestReceipts = createGuestReceipts({ db, admin, pii, mailerOf: (tid) => venueMail.mailerFor(tid), isOperational: (tid) => venueOperational("t", String(tid || "")),
+  gapMs: 2000, alarm: (tid, text) => telegram.ownerAlert(tid, text) });
 const reviews = createReviews({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 
 // Фудкост-сторож и заявка на закупку (foodcost.js): раз в час — сигнал
@@ -12772,6 +12765,7 @@ const ROUTES = {
   "/boardLink": (req, res) => board.handleLink(req, res),
   "/kioskLink": (req, res) => kiosk.handleLink(req, res),
   "/telephonyLink": (req, res) => telephony.handleLink(req, res),
+  "/venueMail": (req, res) => venueMail.handle(req, res),
   "/guestAdsConsent": (req, res) => guestMarketing.handleConsent(req, res),
   "/guestSegments": (req, res) => guestMarketing.handleSegments(req, res),
   "/guestCampaign": (req, res) => guestMarketing.handleCampaign(req, res),

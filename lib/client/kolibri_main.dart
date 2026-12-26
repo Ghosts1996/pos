@@ -7,6 +7,7 @@ import '../build_info.dart';
 import '../firebase_options.dart';
 import '../models/client_models.dart';
 import '../models/tenant_models.dart';
+import '../services/notification_service.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/ai/tooken_client.dart';
 import '../services/app_scope.dart';
@@ -44,6 +45,7 @@ import 'widgets/guest_startup_error.dart';
 /// это отдельный путь запуска, см. _KolibriChainBootstrap.
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  NotificationService.guestApp = kSaasMode;
   installReleaseErrorWidget();
   // Цвета заведения с прошлого запуска — экран загрузки сразу в них.
   await KolibriColors.restoreCachedBranding();
