@@ -176,8 +176,9 @@ service cloud.firestore {
     // «Последний визит» веб-версия гостя ставит при посадке за стол — только
     // «сейчас» (±сутки на сбитые часы телефона). Иначе гость ставил себе дату
     // «40 дней назад» и раз в месяц получал подарок «Вернуть гостя».
+    // Пусто — «ещё не был»: так создаёт профиль нового гостя приложение.
     function guestVisitTimeOk(d) {
-      return !('lastVisitAt' in d) ||
+      return d.get('lastVisitAt', null) == null ||
         (d.lastVisitAt is timestamp &&
          d.lastVisitAt >= request.time - duration.value(24, 'h') &&
          d.lastVisitAt <= request.time + duration.value(24, 'h'));

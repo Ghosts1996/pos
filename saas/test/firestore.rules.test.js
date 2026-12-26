@@ -1748,6 +1748,18 @@ describe("Аудит безопасности: гость не накрутит 
     await assertFails(setDoc(ref, { name: "X", discountCardId: "card1" }));
   });
 
+  // Приложение для Android создаёт профиль нового гостя с пустой датой: отказ
+  // здесь — «Не удалось подключиться» у каждого, кто поставил его впервые.
+  it("новый гость из приложения: профиль с пустой датой визита создаётся", async () => {
+    const db = testEnv.authenticatedContext("fresh").firestore();
+    const empty = { bonusBalance: 0, totalSpent: 0, visits: 0, discountCardId: "", discountPercent: 0, activeSessionId: "", lastVisitId: "", ratedVisitId: "", activeTableId: "", favoriteItemIds: [], pushToken: "", aiProfile: "", createdAt: Timestamp.now(), lastVisitAt: null };
+    for (const path of ["tenants/tenantA/clients/fresh", "chains/chainX/clients/fresh"]) {
+      await assertSucceeds(setDoc(doc(db, path), empty));
+      await assertSucceeds(updateDoc(doc(db, path), { shortDeviceId: "ABC123" }));
+      await assertFails(updateDoc(doc(db, path), { lastVisitAt: Timestamp.fromMillis(Date.now() - 40 * 86400000) }));
+    }
+  });
+
   it("«последний визит» гость ставит только «сейчас», не дату в прошлом (подарок «Вернуть гостя»)", async () => {
     const db = testEnv.authenticatedContext("visitor").firestore();
     const ref = doc(db, "tenants/tenantA/clients/visitor");
