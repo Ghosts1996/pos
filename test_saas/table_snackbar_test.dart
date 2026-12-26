@@ -92,8 +92,8 @@ void main() {
   });
   tearDownAll(() => engine.dispose());
 
-  Future<void> show(WidgetTester t, Widget screen, double scale) async {
-    t.view.physicalSize = const Size(390, 844);
+  Future<void> show(WidgetTester t, Widget screen, double scale, {Size size = const Size(390, 844)}) async {
+    t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     t.view.padding = const FakeViewPadding(bottom: 24);
     t.platformDispatcher.textScaleFactorTestValue = scale;
@@ -127,6 +127,19 @@ void main() {
       await close(t);
     });
   }
+
+  testWidgets('стол в две колонки: сообщение — под заказом, «Оплатить» не закрыта', (t) async {
+    await show(t, TableDetailScreen(table: table, employee: emp, sessionId: session.id), 1, size: const Size(1280, 720));
+    final pay = find.text('Оплатить');
+    expect(pay, findsOneWidget);
+    ScaffoldMessenger.of(t.element(pay)).showSnackBar(const SnackBar(content: Text('проверка')));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    final bar = t.getRect(find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first);
+    expect(bar.overlaps(t.getRect(pay)), isFalse);
+    expect(bar.right, lessThan(t.getRect(find.text('Итого')).left));
+    await close(t);
+  });
 
   testWidgets('зал: «назад» закрывает карточку стола и боковое меню, а не выходит', (t) async {
     await show(t, FloorPlanScreen(employee: emp), 1);

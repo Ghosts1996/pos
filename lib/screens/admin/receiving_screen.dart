@@ -65,6 +65,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   StreamSubscription<Object?>? _shiftSub;
   String? _shift, _asked;
   double _advance = 0;
+  int? _term;
   String? _error;
   ScanNote? _note;
   Timer? _noteTimer, _draftTimer;
@@ -850,6 +851,8 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     _touch();
     if (credit && doc.supplier.isEmpty) await _editHead();
     await _askSupplier();
+    // Поставщика узнали раньше, чем выбрали «В долг», — срок уже известен.
+    if (mounted && doc.credit && doc.payDays == null && _term != null) setState(() => doc.payDays = _term);
   }
 
   /// Что знаем о поставщике: предоплата у него и срок, который он давал.
@@ -857,11 +860,13 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     final doc = _doc, s = doc?.supplier ?? '';
     if (doc == null || s == _asked) return;
     _asked = s;
+    _term = null;
     final b = s.isEmpty ? null : await ReceiptsJournal.load(s).then<SupplierBook?>((b) => b).catchError((Object _) => null);
     if (!mounted || _asked != s) return;
     setState(() {
       _advance = b?.free ?? 0;
-      if (doc.credit && doc.payDays == null) doc.payDays = b?.term;
+      _term = b?.term;
+      if (doc.credit && doc.payDays == null) doc.payDays = _term;
     });
   }
 

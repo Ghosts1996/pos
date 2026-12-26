@@ -1179,16 +1179,22 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   final _barKey = GlobalKey();
   double _barHeight = 72;
+  double _sideWidth = 0;
 
   /// Высота нижней панели вместе с отступом системной полосы (её меняют
   /// шрифт, чаевые, скидка).
-  void _measureBar() {
+  void _measureBar(double side) {
     if (!mounted) return;
     final box = _barKey.currentContext?.findRenderObject();
     if (box != null && (box is! RenderBox || !box.hasSize)) return;
-    // Две колонки: панели на весь низ нет.
+    // Две колонки: панели на весь низ нет, «Оплатить» — в правой колонке.
     final h = box == null ? 0.0 : (box as RenderBox).size.height;
-    if ((h - _barHeight).abs() > 0.5) setState(() => _barHeight = h);
+    if ((h - _barHeight).abs() > 0.5 || (side - _sideWidth).abs() > 0.5) {
+      setState(() {
+        _barHeight = h;
+        _sideWidth = side;
+      });
+    }
   }
 
   Widget _scaffold(BuildContext context) {
@@ -1196,7 +1202,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     // Любое сообщение снизу — над панелью «Итого / Оплатить», а не на ней.
     return Theme(
       data: theme.copyWith(
-          snackBarTheme: theme.snackBarTheme.copyWith(insetPadding: EdgeInsets.fromLTRB(15, 5, 15, 8 + _barHeight))),
+          snackBarTheme: theme.snackBarTheme.copyWith(insetPadding: EdgeInsets.fromLTRB(15, 5, 15 + _sideWidth, 8 + _barHeight))),
       child: AppBackdrop(child: Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
@@ -1418,6 +1424,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     return LayoutBuilder(builder: (context, box) {
       // Моноблок и широкий планшет: слева заказ, справа стол и деньги.
       final wide = kSaasMode && box.maxWidth >= 960;
+      final sideWidth = math.min(440.0, box.maxWidth * 0.4);
       // На планшете содержимое не растягивается на всю ширину — так его
       // удобнее читать; на телефоне — стандартные поля 16.
       final side = box.maxWidth > 792 && !wide ? (box.maxWidth - 760) / 2 : 16.0;
@@ -1498,12 +1505,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       return SessionTipsWatch(
           sessionId: session.id,
           builder: (context, tips) {
-            WidgetsBinding.instance.addPostFrameCallback((_) => _measureBar());
+            WidgetsBinding.instance.addPostFrameCallback((_) => _measureBar(wide ? sideWidth : 0));
             if (wide) {
               return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(24, 6, 20, 24), children: order)),
                 SizedBox(
-                  width: math.min(440, box.maxWidth * 0.4),
+                  width: sideWidth,
                   child: RaisedPanel(
                     margin: const EdgeInsets.fromLTRB(0, 4, 14, 14),
                     padding: EdgeInsets.zero,
