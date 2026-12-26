@@ -122,16 +122,22 @@ void main() {
   });
 
   testWidgets('отменённый заказ: помечен, без «Возврата» и «Переоткрыть»', (t) async {
-    await t.binding.setSurfaceSize(const Size(360, 700));
+    await t.binding.setSurfaceSize(const Size(360, 1600));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: AppTheme.current,
       home: ReceiptsHistoryScreen(employee: Employee(id: 'e', name: 'Анна', pinCode: '', role: 'admin'), admin: true),
     ));
+    // На общем стенде сверху могут быть чеки соседних файлов.
     final row = find.textContaining('Доставка №7');
+    for (var i = 0; i < 40 && row.evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await t.pump(const Duration(milliseconds: 40));
+      if (find.byType(Scrollable).evaluate().isNotEmpty && i > 10) await t.drag(find.byType(Scrollable).last, const Offset(0, -500));
+    }
     await wait(t, () => row.evaluate().isNotEmpty, 'отменённый заказ в истории');
-    expect(find.textContaining('·  отменён'), findsOneWidget);
+    expect(find.textContaining('·  отменён'), findsWidgets);
     expect(find.textContaining('объединён с другим счётом'), findsWidgets);
     final dir = Platform.environment['SHOTS'] ?? '';
     if (dir.isNotEmpty) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$dir/history_cancel.png'));

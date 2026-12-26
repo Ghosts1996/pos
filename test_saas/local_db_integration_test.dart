@@ -51,9 +51,14 @@ void main() {
     return LocalFirestore(e);
   }
 
-  setUpAll(() {
+  setUpAll(() async {
     FieldValueRecorder.install();
     tmp = Directory.systemTemp.createTempSync('localdb');
+    // Соседние файлы на том же стенде чистят столы — свои заводим сами.
+    for (final (id, x) in [('t1', 0.1), ('t2', 0.3)]) {
+      await http.post(Uri.parse('$_url/__seed'),
+          body: jsonEncode({'path': 'tenants/tenantA/tables/$id', 'data': {'name': 'Стол ${id[1]}', 'x': x, 'y': 0.2}}));
+    }
   });
   tearDownAll(() async {
     for (final e in engines) {
