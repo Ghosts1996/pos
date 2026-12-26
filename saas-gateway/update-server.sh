@@ -359,15 +359,6 @@ if [[ -d /opt/pii-gateway ]]; then
   echo "ok"
 fi
 
-# Один раз, с разрешения владельца (27.12.2026): пределы nginx на адрес.
-# Отметка ставится до запуска — второй раз сам не пойдёт, чем бы ни кончилось.
-# Не вышло — скрипт сам возвращает настройки, обновление идёт дальше.
-nl=/var/lib/zalpos-shield/nginx-limits.once
-if [[ ! -e "$nl" ]]; then
-  say "Пределы nginx (один раз)"
-  mkdir -p "$(dirname "$nl")"; date > "$nl"
-  timeout 180 bash "$REPO/saas-gateway/nginx-limits.sh" || echo "!! пределы nginx не включились — настройки прежние"
-fi
 # Только показ: включены ли пределы и кого остановили за сегодня.
 if [[ -f /etc/nginx/conf.d/00-zalpos-limits.conf ]]; then
   say "nginx"
