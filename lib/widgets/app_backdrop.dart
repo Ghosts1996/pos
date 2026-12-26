@@ -9,17 +9,34 @@ class AppBackdrop extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppColors.background,
-          gradient: RadialGradient(
-            center: const Alignment(0, -0.62),
-            radius: 1.05,
-            colors: [AppColors.palette.glow, AppColors.background],
-          ),
-        ),
-        child: child,
-      );
+  Widget build(BuildContext context) => CustomPaint(painter: _Glow(AppColors.palette.glow, AppColors.background), child: child);
+}
+
+/// Свет рисуем в маленьких координатах и растягиваем: видеочипы, которые
+/// считают короткими числами, на 256-й точке от центра обрывали большой
+/// круглый градиент ровным краем.
+class _Glow extends CustomPainter {
+  const _Glow(this.glow, this.background);
+  final Color glow, background;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    canvas.drawRect(Offset.zero & size, Paint()..color = background);
+    final r = size.shortestSide * 1.05, k = r / 50;
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & size)
+      ..translate(size.width / 2, size.height * .19)
+      ..scale(k);
+    final circle = Rect.fromCircle(center: Offset.zero, radius: 50);
+    canvas
+      ..drawRect(circle, Paint()..shader = RadialGradient(colors: [glow, background]).createShader(circle))
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_Glow old) => old.glow != glow || old.background != background;
 }
 
 /// Приподнятая панель: лёгкий перелив сверху вниз, тонкий блик по краю и

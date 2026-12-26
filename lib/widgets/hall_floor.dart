@@ -106,13 +106,21 @@ void _floor(Canvas canvas, Path room, Color floor, Path? rim) {
   // Свет люстры отражается в камне.
   final c = Offset(box.left + box.width * 0.46, box.top + box.height * 0.36);
   final r = math.max(box.width, box.height) * 0.62;
-  canvas.drawPath(
-      room,
-      Paint()
-        ..shader = RadialGradient(colors: [
-          (light ? Colors.white : HallArt.now.glow).withValues(alpha: light ? 0.40 : 0.11),
-          (light ? Colors.white : HallArt.now.glow).withValues(alpha: 0),
-        ]).createShader(Rect.fromCircle(center: c, radius: r)));
+  // В маленьких координатах: на больших часть видеочипов обрывает свет кругом.
+  final spot = Rect.fromCircle(center: Offset.zero, radius: 50);
+  canvas
+    ..save()
+    ..clipPath(room)
+    ..translate(c.dx, c.dy)
+    ..scale(r / 50)
+    ..drawRect(
+        spot,
+        Paint()
+          ..shader = RadialGradient(colors: [
+            (light ? Colors.white : HallArt.now.glow).withValues(alpha: light ? 0.40 : 0.11),
+            (light ? Colors.white : HallArt.now.glow).withValues(alpha: 0),
+          ]).createShader(spot))
+    ..restore();
   canvas
     ..save()
     ..clipPath(room)
