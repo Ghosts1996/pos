@@ -4,7 +4,7 @@
 // Мебель и пол — hall-art.js (копия файла веб-версии гостя), места столов —
 // как в lib/utils/hall_layout.dart: доли x/y — от холста 1000 × 640 минус
 // плитка, плитка 104.
-import { FIX_TITLES, hallDefsSvg, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallShortName, hallTableSvg, hallTopRect } from './hall-art.js';
+import { FIX_TITLES, captionOf, hallDefsSvg, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallShortName, hallTableSvg, hallTopRect } from './hall-art.js';
 
 const GEO = { bw: 1000, bh: 640, cw: 2496, ch: 2080, tile: 104 };
 const STONE = '/hall/stone-light.webp';
@@ -33,7 +33,7 @@ const seatsWord = (n) => `${n} мест${n % 10 === 1 && n % 100 !== 11 ? 'о' :
 export function hallPlanSvg(z, stone = STONE) {
   const geoms = z.tables.map(hallTileGeom);
   const fixes = z.labels.map((l) => ({ ...l, fix: hallFixtureOf(l) })).filter((l) => l.fix).map((l) => ({ ...l, box: hallFixtureBox(l.fix) }));
-  const texts = [...z.labels.filter((l) => !hallFixtureOf(l)), ...fixes.filter((l) => l.text !== FIX_TITLES[l.fix.kind]).map((l) => ({ text: l.text, x: l.x, y: l.y + l.box.b + 14 }))];
+  const texts = [...z.labels.filter((l) => !hallFixtureOf(l)), ...fixes.filter((l) => l.text !== FIX_TITLES[l.fix.kind]).map((l) => { const c = captionOf(l.fix); return { text: l.text, x: l.x + c.dx, y: l.y + c.dy, anchor: c.anchor }; })];
   const fix = (kind) => fixes.filter((l) => l.fix.kind === kind).map((l) => hallFixtureSvg(l.fix, l.x, l.y)).join('');
   const walls = z.walls.map((w) => ({ pts: Array.from({ length: Math.floor(w.points.length / 2) }, (_, i) => [w.points[i * 2], w.points[i * 2 + 1]]), closed: !!w.closed })).filter((w) => w.pts.length > 1);
   const rooms = hallRoomContours(walls, geoms), patches = hallPatches(rooms, geoms);
@@ -61,7 +61,7 @@ export function hallPlanSvg(z, stone = STONE) {
   return `<svg class="hall-plan" viewBox="${x0} ${y0} ${w} ${h}" role="img" aria-label="Схема зоны «${esc(z.name)}»"><style>${CSS}</style>
     ${own(hallDefsSvg({ l: x0, t: y0, w, h }))}${floor ? own(hallFloorSvg(floor, hallRim(rooms, walls).map((x) => d(x.pts, x.closed)).join('') + pads)) : ''}
     ${fix('stairs')}${walls.length ? `<g class="hw">${line('e')}${line('b')}${line('n')}</g>` : ''}${fix('door')}${tables}
-    ${texts.map((l) => `<text class="l" x="${r1(l.x)}" y="${r1(l.y)}">${esc(l.text)}</text>`).join('')}</svg>`;
+    ${texts.map((l) => `<text class="l"${l.anchor && l.anchor !== 'middle' ? ` style="text-anchor:${l.anchor}"` : ''} x="${r1(l.x)}" y="${r1(l.y)}">${esc(l.text)}</text>`).join('')}</svg>`;
 }
 
 let stoneData = null;

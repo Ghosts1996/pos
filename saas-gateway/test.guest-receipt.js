@@ -159,6 +159,27 @@ test("почта молчит — повтор позже, не вечно; ящ
   assert.deepEqual(await api.sweep(), ["failed"]);
 });
 
+test("почта просит притормозить — пауза для всех, письмо не теряется; дневной предел и повторы одного чека", async () => {
+  outbox.length = 0;
+  const said = [];
+  const own = createGuestReceipts({ db: () => store, admin, now: () => clock, mailer: () => ({ send: (m) => mail(m) }), pii: { lookup: async () => new Map([["guest:g1", { email: "anna@mail.ru" }]]) }, dayLimit: 4, alarm: (t) => said.push(t) });
+  mail = async () => { throw Object.assign(new Error("x"), { responseCode: 550, response: "550 5.7.1 looks like spam" }); };
+  await ask("a", "p1", { loyaltyClientUid: "g1" });
+  assert.deepEqual(await own.sweep(), ["wait"]);
+  assert.equal((await job("a", "p1")).tries, undefined, "это не вина письма — попытка не сгорает");
+  mail = async (m) => { outbox.push(m); };
+  await ask("a", "p2", { loyaltyClientUid: "g1" });
+  assert.deepEqual([...new Set(await own.sweep())], ["wait"], "пауза — для всех чеков");
+  clock += 6 * 3600000 + 1000;
+  await own.sweep();
+  assert.equal(outbox.length, 2);
+  for (let i = 0; i < 4; i++) { await doc("tenants/a/receiptMails/p1").set({ status: "new", at: T(clock) }); await own.sweep(); }
+  assert.equal(outbox.length, 4, "один чек — три раза в день, а всего — не больше предела");
+  await ask("a", "p3", { loyaltyClientUid: "g1" });
+  assert.deepEqual((await own.sweep()).slice(-1), ["wait"], "сверх предела — завтра");
+  assert.equal(said.length, 2, said.join(" | "));
+});
+
 (async () => {
   for (const [n, f] of tests) { await f(); console.log("✓", n); }
   console.log(`guest-receipt: ${tests.length} из ${tests.length}`);

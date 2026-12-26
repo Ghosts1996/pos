@@ -429,7 +429,7 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
         await People.instance.put('session', s.id, extra: {'guestContact': email});
       }
       unawaited(GuestReceipt.mail(s.id).catchError((Object _) {}));
-      messenger.showSnackBar(const SnackBar(content: Text('Чек уйдёт на почту в течение минуты')));
+      messenger.showSnackBar(const SnackBar(content: Text('Чек уйдёт на почту в течение минуты. Нет письма — посмотрите в «Спаме»')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Не отправлено: ${humanError(e, lower: true)}')));
     }

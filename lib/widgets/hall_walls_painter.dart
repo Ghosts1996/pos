@@ -78,7 +78,9 @@ class HallWallsPainter extends CustomPainter {
   static Rect labelRect(HallLabel l) {
     if (l.fixture case final f?) {
       final box = f.bounds.shift(l.at);
-      return l.caption.isEmpty ? box : Rect.fromLTRB(box.left, box.top, box.right, box.bottom + 26);
+      if (l.caption.isEmpty) return box;
+      final tp = labelPainter(l.caption, const Color(0xFF000000));
+      return box.expandToInclude(Rect.fromCenter(center: l.at + f.captionAt(tp.width), width: tp.width, height: tp.height + 4));
     }
     final tp = labelPainter(l.text, const Color(0xFF000000));
     return Rect.fromCenter(center: l.at, width: tp.width, height: tp.height);
@@ -125,7 +127,7 @@ class HallWallsPainter extends CustomPainter {
       if (text.isEmpty) continue;
       final color = highlighted.contains(l.id) && highlightColor != null ? highlightColor! : labelColorFor(line);
       final tp = labelPainter(text, color);
-      final at = l.fixture == null ? l.at : l.at + Offset(0, l.fixture!.bounds.bottom + 14);
+      final at = l.fixture == null ? l.at : l.at + l.fixture!.captionAt(tp.width);
       tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
     }
   }

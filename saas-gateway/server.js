@@ -67,6 +67,7 @@ const { createOpenApi } = require("./open-api");
 const { createWebhooks } = require("./webhooks");
 const { createReviews } = require("./reviews");
 const { createGuestReceipts } = require("./guest-receipt");
+const { DEMO_HALLS, tableFraction: demoTableFraction } = require("./demo-halls");
 const { createFoodcost } = require("./foodcost");
 const { createStock } = require("./stock");
 const { createStaffSchedule } = require("./staff-schedule");
@@ -5312,88 +5313,7 @@ function clientIp(req) {
 // склад с позициями на исходе, гостей разных уровней, отзывы и акции.
 // Все данные вымышленные, заведение удаляется само (DEMO_TTL_MS).
 
-// Схема зала — логический холст 1000×640 с плиткой 104 (как в
-// lib/utils/hall_layout.dart). Столы задаются левым верхним углом плитки в
-// точках холста, доли x/y считает demoTableFraction. Все координаты кратны
-// шагу сетки редактора (26), поэтому при правке схемы столы не «прыгают».
-const DEMO_HALL = { width: 1000, height: 640, tile: 104 };
-
-const DEMO_TABLES = [
-  { name: "Бар", zone: "Основной зал", shape: "bar", seats: 6, left: 52, top: 52, maxOpenSessions: 4 },
-  { name: "Стол 1", zone: "Основной зал", shape: "circle", seats: 2, left: 442, top: 52 },
-  { name: "Стол 2", zone: "Основной зал", shape: "circle", seats: 2, left: 598, top: 52 },
-  { name: "Стол 3", zone: "Основной зал", shape: "rect", seats: 4, left: 754, top: 52 },
-  { name: "Стол 4", zone: "Основной зал", shape: "rect", seats: 4, left: 52, top: 234 },
-  { name: "Стол 5", zone: "Основной зал", shape: "rect", seats: 4, left: 208, top: 234 },
-  { name: "Стол 6", zone: "Основной зал", shape: "long", seats: 6, left: 390, top: 234 },
-  { name: "Стол 7", zone: "Основной зал", shape: "oval", seats: 6, left: 650, top: 234 },
-  { name: "Диван 8", zone: "Основной зал", shape: "corner", seats: 8, left: 52, top: 416 },
-  { name: "Стол 9", zone: "Основной зал", shape: "long", seats: 6, left: 390, top: 416 },
-  { name: "Стол 10", zone: "Основной зал", shape: "rect", seats: 4, left: 702, top: 416 },
-  // Второй этаж: VIP-кабинеты сверху, лаунж — колонками под ними.
-  { name: "Кабинет 1", zone: "2 этаж", shape: "corner", rotation: 1, seats: 10, left: 52, top: 52 },
-  { name: "Кабинет 2", zone: "2 этаж", shape: "oval", seats: 6, left: 338, top: 104 },
-  { name: "Кабинет 3", zone: "2 этаж", shape: "long", rotation: 1, seats: 8, left: 624, top: 52 },
-  { name: "Лаунж 1", zone: "2 этаж", shape: "circle", seats: 2, left: 806, top: 52 },
-  { name: "Лаунж 2", zone: "2 этаж", shape: "circle", seats: 2, left: 806, top: 208 },
-  { name: "Лаунж 3", zone: "2 этаж", shape: "long", seats: 6, left: 52, top: 364 },
-  { name: "Лаунж 4", zone: "2 этаж", shape: "long", seats: 6, left: 338, top: 364 },
-  { name: "Лаунж 5", zone: "2 этаж", shape: "rect", seats: 4, left: 624, top: 364 },
-  { name: "Лаунж 6", zone: "2 этаж", shape: "rect", seats: 4, left: 806, top: 364 },
-  // Терраса: двухместные вдоль перил, столы для компаний и угловой диван.
-  { name: "Стол 11", zone: "Терраса", shape: "circle", seats: 2, left: 52, top: 52 },
-  { name: "Стол 12", zone: "Терраса", shape: "circle", seats: 2, left: 208, top: 52 },
-  { name: "Стол 13", zone: "Терраса", shape: "circle", seats: 2, left: 364, top: 52 },
-  { name: "Стол 14", zone: "Терраса", shape: "circle", seats: 2, left: 520, top: 52 },
-  { name: "Стол 15", zone: "Терраса", shape: "long", seats: 6, left: 52, top: 234 },
-  { name: "Стол 16", zone: "Терраса", shape: "oval", seats: 4, left: 312, top: 234 },
-  { name: "Стол 17", zone: "Терраса", shape: "corner", rotation: 2, seats: 8, left: 676, top: 52 },
-];
-
-// Стены залов для презентации (как рисует редактор зала): углы в точках
-// холста, кратные шагу сетки 26; проёмы в стенах — двери и входы.
-// Основной зал: справа кухня и туалет за перегородкой с дверями, вход
-// снизу. 2 этаж: три закрытых VIP-кабинета с дверями и открытый лаунж.
-// Терраса: стена здания и перила с выходом на улицу.
-const DEMO_WALLS = [
-  { zone: "Основной зал", points: [[520, 650], [26, 650], [26, 26], [1092, 26], [1092, 650], [650, 650]] },
-  { zone: "Основной зал", points: [[884, 26], [884, 182]] },
-  { zone: "Основной зал", points: [[884, 260], [884, 442]] },
-  { zone: "Основной зал", points: [[884, 520], [884, 650]] },
-  { zone: "Основной зал", points: [[884, 338], [1092, 338]] },
-  { zone: "2 этаж", points: [[416, 520], [26, 520], [26, 26], [936, 26], [936, 520], [546, 520]] },
-  { zone: "2 этаж", points: [[26, 312], [130, 312]] },
-  { zone: "2 этаж", points: [[312, 26], [312, 312]] },
-  { zone: "2 этаж", points: [[208, 312], [416, 312]] },
-  { zone: "2 этаж", points: [[598, 26], [598, 312]] },
-  { zone: "2 этаж", points: [[494, 312], [650, 312]] },
-  { zone: "2 этаж", points: [[754, 26], [754, 312]] },
-  { zone: "2 этаж", points: [[728, 312], [754, 312]] },
-  { zone: "Терраса", points: [[390, 442], [26, 442], [26, 26], [910, 26], [910, 442], [520, 442]] },
-];
-
-// Подписи на схемах: входы, служебные помещения и заметка.
-const DEMO_LABELS = [
-  { zone: "Основной зал", text: "Вход", x: 585, y: 684 },
-  { zone: "Основной зал", text: "Хостес", x: 585, y: 598 },
-  { zone: "Основной зал", text: "Кухня", x: 988, y: 182 },
-  { zone: "Основной зал", text: "WC", x: 988, y: 494 },
-  { zone: "2 этаж", text: "Вход", x: 481, y: 554 },
-  { zone: "2 этаж", text: "Лаунж-зона", x: 845, y: 338 },
-  { zone: "Терраса", text: "Выход на улицу", x: 455, y: 476 },
-  { zone: "Терраса", text: "Курящая зона", x: 780, y: 338 },
-];
-
-/** Доли x/y стола: левый верхний угол / свободное место (холст минус плитка). */
-function demoTableFraction(t) {
-  const { width, height, tile } = DEMO_HALL;
-  const cells = t.shape === "bar" ? 3 : ["long", "oval", "corner"].includes(t.shape) ? 2 : 1;
-  let w = tile * cells;
-  let h = t.shape === "corner" ? w : tile;
-  if (t.shape !== "corner" && (t.rotation || 0) % 2 === 1) [w, h] = [h, w];
-  const round = (v) => Math.round(v * 10000) / 10000;
-  return { x: round(t.left / (width - w)), y: round(t.top / (height - h)) };
-}
+// Залы двух заведений — demo-halls.js.
 
 // Склад: [ключ, название, категория, единица, остаток, минимум]. Три позиции
 // ниже минимума — чтобы в демо было видно предупреждения о закупке.
@@ -5776,7 +5696,9 @@ const DEMO_CLIENTS = [
  * складывает в vault — их потом записывают в справочник в РФ, как у
  * настоящего заведения (handleCreateDemoTenant).
  */
-function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyaltyRef = null, seedClients = true, venueName = "Демо-заведение", address = "Санкт-Петербург, ул. Примерная, 1", vault = [], venuePos = null } = {}) {
+function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyaltyRef = null, seedClients = true, venueName = "Демо-заведение", address = "Санкт-Петербург, ул. Примерная, 1", vault = [], venuePos = null, hall = DEMO_HALLS.center } = {}) {
+  // Чеки, брони и вызовы ниже написаны для столов «Центра».
+  const named = (name) => hall.alias[name] || name;
   const col = (name) => tenantRef.collection(name);
   // Точка сети: гости и бонусы общие на сеть (chains/{chainId}/clients).
   const loyaltyCol = (name) => (loyaltyRef || tenantRef).collection(name);
@@ -5907,7 +5829,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
     name: venueName,
     address,
     phone: "+7 900 000-00-00",
-    about: "Лаундж-бар: основной зал, летняя терраса и второй этаж с VIP-кабинетами. Доставка и самовывоз из приложения, оплата онлайн. Тестовое заведение платформы — все данные вымышленные, деньги не списываются.",
+    about: hall.about,
     workingHours: demoHours,
     faq: [
       { q: "Можно ли прийти с детьми?", a: "Да, до 18:00." },
@@ -5953,16 +5875,17 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
     });
   });
 
-  DEMO_WALLS.forEach((w) => {
-    batch.set(col("hallWalls").doc(), { zone: w.zone, points: w.points.flat(), closed: false, createdAt: ts(60 * 24) });
+  hall.walls.forEach((w) => {
+    batch.set(col("hallWalls").doc(), { zone: w.zone, points: w.points.flat(), closed: w.closed, createdAt: ts(60 * 24) });
   });
-  DEMO_LABELS.forEach((l) => {
+  hall.labels.forEach((l) => {
     batch.set(col("hallLabels").doc(), { ...l, createdAt: ts(60 * 24) });
   });
 
   const tables = {};
-  DEMO_TABLES.forEach((t) => {
-    tables[t.name] = { ref: col("tables").doc(), config: t, checks: [] };
+  const alias = Object.fromEntries(Object.entries(hall.alias).map(([from, to]) => [to, from]));
+  hall.tables.forEach((t) => {
+    tables[alias[t.name] || t.name] = { ref: col("tables").doc(), config: t, checks: [] };
   });
 
   const sessionBase = {
@@ -5985,7 +5908,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
     batch.set(ref, {
       ...sessionBase,
       tableId: table.ref.id,
-      tableName: s.table,
+      tableName: named(s.table),
       employeeName: staff[s.staff].name,
       employeeId: staff[s.staff].id,
       guestTag: s.tag,
@@ -6008,7 +5931,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
   const closedIds = [];
   DEMO_CLOSED_RECEIPTS.forEach(([tableName, start, end, staffKey, pay, items, tips]) => {
     const ref = col("sessions").doc();
-    closedIds.push({ id: ref.id, tableName, end });
+    closedIds.push({ id: ref.id, tableName: named(tableName), end });
     const orderItems = orderItemsOf(items, staff[staffKey].id);
     const total = orderItems.reduce((acc, i) => acc + i.price * i.qty, 0);
     const cash = pay === "cash" ? total : pay === "mixed" ? Math.round(total / 200) * 100 : 0;
@@ -6016,7 +5939,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
     batch.set(ref, {
       ...sessionBase,
       tableId: tables[tableName].ref.id,
-      tableName,
+      tableName: named(tableName),
       employeeName: who.name,
       employeeId: who.id,
       guestTag: "",
@@ -6042,7 +5965,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
         position: team ? "" : who.position,
         teamMembers: team ? [staff.hookah, staff.waiter].map((m) => ({ id: m.id, name: m.name })) : [],
         sessionId: ref.id,
-        tableName,
+        tableName: named(tableName),
         clientUid: "",
         comment: team ? "Спасибо всей команде!" : "",
         method: "bill",
@@ -6184,17 +6107,17 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
 
   // Вызовы и заказ из приложения гостя — видны на плитках зала.
   batch.set(col("waiterCalls").doc(), {
-    tableId: tables["Диван 8"].ref.id, tableName: "Диван 8", sessionId: activeSessionIds["Диван 8"],
+    tableId: tables["Диван 8"].ref.id, tableName: named("Диван 8"), sessionId: activeSessionIds["Диван 8"],
     clientUid: "", guestName: "Гость", type: "bill", comment: "", status: "new",
     createdAt: ts(3), doneAt: null, doneBy: "",
   });
   batch.set(col("waiterCalls").doc(), {
-    tableId: tables["Стол 1"].ref.id, tableName: "Стол 1", sessionId: activeSessionIds["Стол 1"],
+    tableId: tables["Стол 1"].ref.id, tableName: named("Стол 1"), sessionId: activeSessionIds["Стол 1"],
     clientUid: "demo-guest-1", guestName: "Анна", type: "coal", comment: "", status: "new",
     createdAt: ts(1), doneAt: null, doneBy: "",
   });
   batch.set(col("guestOrders").doc(), {
-    sessionId: activeSessionIds["Стол 1"], tableId: tables["Стол 1"].ref.id, tableName: "Стол 1",
+    sessionId: activeSessionIds["Стол 1"], tableId: tables["Стол 1"].ref.id, tableName: named("Стол 1"),
     clientUid: "demo-guest-1", guestName: "Анна",
     items: orderItemsOf([["Чизкейк Нью-Йорк", 1], ["Латте", 1]]),
     comment: "Латте на овсяном, если можно", status: "new", rejectReason: "",
@@ -6231,7 +6154,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
       phone: "",
       guestsCount: r.guestsCount,
       tableId: r.table ? tables[r.table].ref.id : "",
-      tableName: r.table,
+      tableName: named(r.table),
       startTime: r.startTime,
       durationMinutes: r.durationMinutes || 120,
       status: r.status,
@@ -6314,7 +6237,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
 
   // Отмена позиции, которую уже готовили: причина и кто разрешил — в журнале.
   batch.set(col("auditLog").doc(), {
-    action: "order_item_voided", employeeName: staff.waiter.name, sessionId: activeSessionIds["Диван 8"], tableName: "Диван 8",
+    action: "order_item_voided", employeeName: staff.waiter.name, sessionId: activeSessionIds["Диван 8"], tableName: named("Диван 8"),
     amount: menuByName["Классический лимонад"].price,
     details: { item: "Классический лимонад", qty: 1, reason: "Гость передумал", approvedBy: staff.admin.name },
     createdAt: ts(35),
@@ -6362,7 +6285,7 @@ function seedDemoData(tenantRef, batch, nowMs, { staffList = DEMO_STAFF, loyalty
       cash += c;
       batch.set(col("sessions").doc(), {
         ...sessionBase,
-        tableId: tables[tableName].ref.id, tableName,
+        tableId: tables[tableName].ref.id, tableName: named(tableName),
         employeeName: staff[staffKey].name, employeeId: staff[staffKey].id, guestTag: "",
         startTime: ts(start), plannedEnd: ts(start - 90), orderItems,
         status: "closed", closedAt: ts(start - 55), paymentCash: c, paymentCard: total - c, receiptPrinted: true,
@@ -6504,6 +6427,7 @@ async function handleCreateDemoTenant(req, res) {
       venueName: point.name,
       address: point.address,
       venuePos: point.venuePos,
+      hall: DEMO_HALLS[point.key],
       vault,
     });
     await batch.commit();
@@ -12145,7 +12069,23 @@ const webhooks = createWebhooks({
 });
 
 // Отзывы гостей: сводка и ссылки на Яндекс Карты/2ГИС для кабинета (reviews.js).
-const guestReceipts = createGuestReceipts({ db, admin, pii, mailer: getAuthMailer, isOperational: (tid) => venueOperational("t", String(tid || "")) });
+// Чеки — со своего ящика или сервиса (RECEIPT_SMTP_*), если он есть: тысячи
+// чеков не должны стоить нам ящика, с которого уходят письма входа. Пока его
+// нет — с общего, но понемногу.
+const RECEIPT_OWN_MAIL = !!process.env.RECEIPT_SMTP_USER;
+let receiptMailer;
+const getReceiptMailer = () => {
+  if (!RECEIPT_OWN_MAIL) return getAuthMailer();
+  if (receiptMailer === undefined) {
+    const e = process.env;
+    receiptMailer = createMailer({ SMTP_HOST: e.RECEIPT_SMTP_HOST || e.SMTP_HOST, SMTP_PORT: e.RECEIPT_SMTP_PORT || e.SMTP_PORT, SMTP_USER: e.RECEIPT_SMTP_USER, SMTP_PASS: e.RECEIPT_SMTP_PASS,
+      MAIL_FROM: e.RECEIPT_MAIL_FROM || (e.RECEIPT_SMTP_USER.includes("@") ? `ZalPOS <${e.RECEIPT_SMTP_USER}>` : e.MAIL_FROM) });
+  }
+  return receiptMailer;
+};
+const guestReceipts = createGuestReceipts({ db, admin, pii, mailer: getReceiptMailer, isOperational: (tid) => venueOperational("t", String(tid || "")),
+  dayLimit: Number(process.env.RECEIPT_MAILS_PER_DAY) || (RECEIPT_OWN_MAIL ? 5000 : 250), gapMs: RECEIPT_OWN_MAIL ? 500 : 3000,
+  alarm: (text) => { Promise.resolve(supportBot.notifyAdmins(text)).catch(() => {}); } });
 const reviews = createReviews({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 
 // Фудкост-сторож и заявка на закупку (foodcost.js): раз в час — сигнал

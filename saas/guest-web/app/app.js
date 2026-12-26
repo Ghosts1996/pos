@@ -19,7 +19,7 @@ import {
   disableNetwork, enableNetwork, writeBatch,
 } from './zal-db.js';
 // Перевод интерфейса (8 языков) — словари i18n/<язык>.json.
-import { FIX_TITLES, hallDefsSvg, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
+import { FIX_TITLES, captionOf, hallDefsSvg, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
 import { mountHallView } from './hall-view.js';
 import { LANGS, setLang, savedLang, currentLang, langInfo, t as tr } from './i18n.js';
 
@@ -6010,8 +6010,10 @@ function parseHallLabel(doc) {
 /// Рамка подписи для hallContentRect: заглавные с разрядкой ~0.86 кегля на знак.
 function hallLabelGeom(l) {
   if (l.fix) {
-    const b = hallFixtureBox(l.fix), cap = hallFixtureCaption(l) ? 26 : 0;
-    return { left: l.x + b.l, top: l.y + b.t, w: b.r - b.l, h: b.b - b.t + cap };
+    const b = hallFixtureBox(l.fix), text = hallFixtureCaption(l), c = captionOf(l.fix), w = text.length * HALL_LABEL_SIZE * 0.6;
+    const x0 = text ? c.dx - (c.anchor === 'start' ? 0 : c.anchor === 'end' ? w : w / 2) : 0;
+    const left = Math.min(b.l, x0), right = text ? Math.max(b.r, x0 + w) : b.r, bottom = text ? Math.max(b.b, c.dy + 12) : b.b;
+    return { left: l.x + left, top: l.y + b.t, w: right - left, h: bottom - b.t };
   }
   const w = l.text.length * HALL_LABEL_SIZE * 0.86, h = HALL_LABEL_SIZE * 1.2;
   return { left: l.x - w / 2, top: l.y - h / 2, w, h };
@@ -6045,7 +6047,7 @@ function hallWallsSvg(walls, area, labels, spots) {
   return `<svg class="hall-walls" viewBox="${r(area.l)} ${r(area.t)} ${r(area.w)} ${r(area.h)}" aria-hidden="true">
     ${hallDefsSvg(box)}${hallFloorSvg(floor, rim)}
     ${fix('stairs')}${walls.length ? `<g class="hw">${line('hw-edge')}${line('hw-body')}${line('hw-brass')}</g>` : ''}${fix('door')}
-    ${labels.map((x) => (x.fix ? { ...x, text: hallFixtureCaption(x), y: x.y + hallFixtureBox(x.fix).b + 14 } : x)).filter((x) => x.text).map((x) => `<text class="hw-label" x="${r(x.x)}" y="${r(x.y)}" text-anchor="middle"
+    ${labels.map((x) => (x.fix ? ((c) => ({ text: hallFixtureCaption(x), x: x.x + c.dx, y: x.y + c.dy, anchor: c.anchor }))(captionOf(x.fix)) : x)).filter((x) => x.text).map((x) => `<text class="hw-label" x="${r(x.x)}" y="${r(x.y)}" text-anchor="${x.anchor || 'middle'}"
         dominant-baseline="central">${esc(x.text)}</text>`).join('')}
   </svg>`;
 }

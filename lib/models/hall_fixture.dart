@@ -339,6 +339,13 @@ class HallFixture {
     return out;
   }
 
+  /// Где подпись шириной [width]: под рисунком, а у двери в боковой стене —
+  /// сбоку, куда она открывается: под ней стена (captionOf в hall-art.js).
+  Offset captionAt(double width) {
+    final side = kind == HallFixtureKind.door ? math.sin(angle * math.pi / 180) : 0.0;
+    return side.abs() > 0.7 ? Offset(side.sign * (26 + width / 2), 0) : Offset(0, bounds.bottom + 14);
+  }
+
   /// Рамка рисунка вокруг середины.
   Rect get bounds {
     var l = 0.0, t = 0.0, r = 0.0, b = 0.0;

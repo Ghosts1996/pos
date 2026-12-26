@@ -567,6 +567,12 @@ export function hallFixtureBox(f) {
   return { l: Math.min(...xs), t: Math.min(...ys), r: Math.max(...xs), b: Math.max(...ys) };
 }
 
+/// Где подпись рисунка: под ним, у двери в боковой стене — сбоку (captionAt).
+export function captionOf(f) {
+  const side = f.kind === 'door' ? Math.sin(f.angle * Math.PI / 180) : 0;
+  return Math.abs(side) > 0.7 ? { dx: Math.sign(side) * 26, dy: 0, anchor: side > 0 ? 'start' : 'end' } : { dx: 0, dy: hallFixtureBox(f).b + 14, anchor: 'middle' };
+}
+
 /// Дверь или лестница картинкой, середина — в точке x, y (paintHallFixture).
 let fixSeq = 0;
 export function hallFixtureSvg(f, x, y) {
