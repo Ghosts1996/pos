@@ -10265,9 +10265,7 @@ function watchDashboardData(tenantId) {
       return `
         <h2>Инструкция</h2>
         <p class="small muted guide-intro">Как настроить заведение и работать в кассе каждый день. Найдите нужное через поиск или выберите раздел.</p>
-        ${trainingCardHtml('admin', { esc })}
-        ${trainingCardHtml('staff', { esc })}
-        ${trainingCardHtml('stock', { esc })}
+        ${(role === 'accountant' ? ['buh'] : ['admin', 'staff', 'stock', 'buh']).map((v) => trainingCardHtml(v, { esc })).join('')}
         ${guideBodyHtml(guideOpen, true)}
         <div class="card guide-share">
           <div class="small"><b>Ссылка для сотрудников</b> — инструкция открывается без входа в кабинет:</div>
@@ -10785,6 +10783,7 @@ function watchDashboardData(tenantId) {
     const accountingHtml = () => ['owner', 'admin', 'accountant'].includes(role) ? `
       <div class="acc-intro">
         <h1>Бухгалтерия</h1>
+        ${trainingLinkHtml('buh', 'Посмотрите видео: всё для бухгалтера')}
         <p class="small muted">Всё считается само из чеков кассы, накладных и банковской выписки: прибыль, налоги и сроки платежей, проводки по плану счетов, баланс, файлы для бухгалтера и обмен с 1С. Отчёты в налоговую сдаёт заведение — здесь готовы цифры и строки для них.</p>
       </div>
       <div id="f-fin-box">${financeBoxHtml(tenantId)}</div>
