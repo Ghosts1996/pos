@@ -109,7 +109,7 @@
       dim: light ? '.20' : '.50',
       lamp: light ? '#FFFFFF' : mix(brass, '#FFFFFF', 0.35),
       lampon: light ? '.40' : '.11',
-      glowon: light ? '.46' : '.36',
+      glowon: light ? '.54' : '.58',
     };
   }
 

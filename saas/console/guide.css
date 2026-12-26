@@ -265,7 +265,7 @@
 .gx-ha {
   --ha-ground: #0B0705; --ha-floor: #110B08; --ha-poolon: .3; --ha-wood: #A87536; --ha-woodlow: #6E4A21; --ha-busy: #EBC381; --ha-busylow: #C9964C; --ha-idle: #66594D; --ha-idlelow: #483D34;
   --ha-picked: #FDF6E9; --ha-pickedlow: #E6D7BF; --ha-chair: #C79A5C; --ha-chairoff: #8B8178; --ha-sofa: #99643A; --ha-sofaback: #643D20;
-  --ha-sofaoff: #7A7068; --ha-sofaoffback: #4C443E; --ha-ring: #F3CF90; --ha-glow: #FFCB84; --ha-glowon: .36; --ha-brass: #D9AF6C;
+  --ha-sofaoff: #7A7068; --ha-sofaoffback: #4C443E; --ha-ring: #F3CF90; --ha-glow: #FFCB84; --ha-glowon: .58; --ha-brass: #D9AF6C;
 }
 .gx-ha-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .gx-map { position: absolute; left: 0; right: 0; top: 136px; bottom: 0; overflow: hidden; }
@@ -278,10 +278,10 @@
 .gx-ht .ha { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .gx-ht .ha-low { filter: drop-shadow(2px 5px 5px rgba(0, 0, 0, .34)); }
 .gx-ht .ha-glow { fill: url(#haGlow); display: none; }
-.gx-ht .ha-pool { fill: url(#haPool); }
+.gx-ht .ha-pool { fill: url(#haPool); display: none; }
 .gx-ht .ha-edge { fill: var(--ha-idlelow); filter: brightness(.72); }
 .gx-ht .ha-top { fill: url(#haIdle); }
-.gx-ht .ha-rim { fill: none; stroke: var(--ha-brass); stroke-width: 2; opacity: .95; }
+.gx-ht .ha-rim { fill: none; stroke: var(--ha-brass); stroke-width: 2; opacity: .7; }
 .gx-ht .ha-ring { fill: none; stroke: none; }
 .gx-ht .ha-seat { fill: var(--ha-chairoff); }
 .gx-ht .ha-shade { fill: url(#haShade); }
@@ -297,7 +297,7 @@
 .gx-ht-l b.long { font-size: 17px; }
 .gx-ht-l:has(small + small) b { font-size: 22px; } .gx-ht-l:has(small + small) b.long { font-size: 15.5px; }
 .gx-ht-l small { font-size: 13.5px; font-weight: 600; line-height: 1.16; letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.gx-ht:is(.busy, .warn, .alert, .ready, .order, .res, .sel) .ha-glow { display: block; }
+.gx-ht:is(.busy, .warn, .alert, .ready, .order, .res, .sel) :is(.ha-glow, .ha-pool) { display: block; }
 .gx-ht:is(.busy, .warn, .alert, .ready, .order) .ha-edge { fill: var(--ha-busylow); }
 .gx-ht:is(.busy, .warn, .alert, .ready, .order) .ha-top { fill: url(#haWood); }
 .gx-ht:is(.busy, .warn, .alert, .ready, .order, .sel) .ha-seat { fill: var(--ha-chair); }

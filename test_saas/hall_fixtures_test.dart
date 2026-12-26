@@ -409,15 +409,15 @@ void main() {
         HallLabel(id: '6', zone: '', text: 'Выход', at: p(560, 748)),
         HallLabel(id: '7', zone: '', text: 'WC', at: p(780, 1224)),
       ];
-      TableModel table(String n, String shape, double x, double y, int seats, {int rot = 0, bool busy = false}) {
+      TableModel table(String n, String shape, double x, double y, int seats, {int rot = 0}) {
         final probe = TableModel(id: n, name: n, x: 0, y: 0, seats: seats, shape: shape, rotation: rot);
         final s = hallTileSize(probe), at = p(x, y) - s.center(Offset.zero);
-        return TableModel(id: n, name: n, seats: seats, shape: shape, rotation: rot, x: at.dx / (kHallBasis.width - s.width), y: at.dy / (kHallBasis.height - s.height), status: busy ? 'occupied' : 'free');
+        return TableModel(id: n, name: n, seats: seats, shape: shape, rotation: rot, x: at.dx / (kHallBasis.width - s.width), y: at.dy / (kHallBasis.height - s.height), status: 'free');
       }
 
       final tables = [
         table('4', 'long', 132, 884, 6), table('5', 'square', 84, 1055, 2), table('3', 'square', 328, 1080, 2), table('бар', 'bar', 548, 1030, 3),
-        table('6', 'long', 793, 760, 8, rot: 1, busy: true), table('VIP 2', 'corner', 96, 1262, 4, rot: 3), table('VIP 1', 'corner', 268, 1262, 4),
+        table('6', 'long', 793, 760, 8, rot: 1), table('VIP 2', 'corner', 96, 1262, 4, rot: 3), table('VIP 1', 'corner', 268, 1262, 4),
       ];
       final spots = [for (final x in tables) if (hallTileOffset(x) case final o) Offset(o.left, o.top) & hallTileSize(x)];
       final floor = hallFloorPath(hallRoomContours(walls, spots, hallDoorLines(labels)), const [])!;
@@ -439,15 +439,14 @@ void main() {
             walls: walls,
             labels: labels,
             tileBuilder: (x) {
-              // Занятые, свободные и те, кто просит внимания, — рядом.
-              final left = {'6': 5, '5': 80, 'VIP 2': 90, 'VIP 1': 40}[x.name];
+              // Как у владельца: за 4, 5 и VIP 2 сидят по одному, остальные пусты.
+              final left = {'4': 16, '5': 27, 'VIP 2': 32}[x.name];
               return TableTile(
                 table: left == null ? x : TableModel(id: x.id, name: x.name, x: x.x, y: x.y, seats: x.seats, shape: x.shape, rotation: x.rotation, status: 'occupied'),
                 startTime: left == null ? null : DateTime.now().subtract(const Duration(minutes: 20)),
                 plannedEnd: left == null ? null : DateTime.now().add(Duration(minutes: left, seconds: 27)),
                 billTotal: left == null ? null : 1350,
-                guests: 2,
-                hasCall: x.name == 'VIP 1',
+                guests: 1,
               );
             },
           ),

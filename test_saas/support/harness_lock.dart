@@ -15,9 +15,13 @@ void useHarnessExclusively(String url) {
   if (url.isEmpty) return;
   final owner = '${Platform.script.pathSegments.last}#$pid#${DateTime.now().microsecondsSinceEpoch}';
   setUpAll(() async {
-    await http
+    // В файле с testWidgets Flutter подменяет HTTP заглушкой (400): очередь
+    // молча не занималась, и два файла портили друг другу столы.
+    HttpOverrides.global = null;
+    final r = await http
         .post(Uri.parse('$url/__lock'), body: jsonEncode({'owner': owner}))
         .timeout(const Duration(minutes: 12));
+    if (r.statusCode != 200) fail('Тестовый сервер данных не дал очередь: ${r.statusCode} ${r.body}');
   });
   tearDownAll(() async {
     await http.post(Uri.parse('$url/__unlock'), body: jsonEncode({'owner': owner})).catchError((Object _) => http.Response('', 0));

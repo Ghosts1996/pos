@@ -475,7 +475,10 @@ class HallTablePainter extends CustomPainter {
             : (look.reserved && !look.busy ? art.reserved : null);
     final lit = tone ?? art.chair;
 
-    // Под каждым столом — пятно света: мебель не сливается с тёмным камнем.
+    // Свет горит только там, где сидят или ждут: у свободного стола темно
+    // (владелец, 26.12.2026: «за этим точно сидит человек, за тем нет»).
+    final on = look.busy || tone != null;
+    if (on || look.picked) {
     final pool = Size(top.width / 2 + 40, top.height / 2 + 40);
     canvas
       ..save()
@@ -488,9 +491,10 @@ class HallTablePainter extends CustomPainter {
             ..shader = RadialGradient(colors: [art.glow.withValues(alpha: 0.3), art.glow.withValues(alpha: 0)], stops: const [0.45, 1])
                 .createShader(Rect.fromCircle(center: Offset.zero, radius: 100)))
       ..restore();
+    }
 
     // Над занятым столом горит лампа — занятые видно с другого конца зала.
-    if (look.busy || tone != null) {
+    if (on) {
       final c = table.shape == 'corner' ? Offset.lerp(top.center, size.center(Offset.zero), 0.35)! : top.center;
       final r = table.shape == 'corner' ? 124.0 : math.max(top.shortestSide * 0.5 + 46, 84.0);
       // У длинного стола и стойки свет вытянут вдоль, а не огромным кругом.
@@ -505,8 +509,8 @@ class HallTablePainter extends CustomPainter {
           r,
           Paint()
             ..shader = RadialGradient(colors: [
-              glow.withValues(alpha: HallArt.isLight ? 0.46 : 0.36),
-              glow.withValues(alpha: HallArt.isLight ? 0.22 : 0.14),
+              glow.withValues(alpha: HallArt.isLight ? 0.54 : 0.58),
+              glow.withValues(alpha: HallArt.isLight ? 0.26 : 0.24),
               glow.withValues(alpha: 0),
             ], stops: const [0.25, 0.6, 1]).createShader(Rect.fromCircle(center: Offset.zero, radius: r)));
       canvas.restore();
@@ -515,8 +519,10 @@ class HallTablePainter extends CustomPainter {
     final seats = _seatsOf(table, size, top);
     for (var i = 0; i < seats.length; i++) {
       final s = seats[i];
-      final on = look.busy && i < math.max(1, look.guests) || !look.busy && tone != null;
-      s.stool ? _stool(canvas, s, on ? lit : art.chairOff, on) : _chair(canvas, s, on ? lit : art.chairOff);
+      final taken = look.busy ? i < math.max(1, look.guests) : tone != null;
+      // Пустые места занятого стола — вполсвета: видно и гостей, и что стол занят.
+      final c = taken ? lit : (look.busy ? Color.lerp(art.chairOff, lit, 0.4)! : art.chairOff);
+      s.stool ? _stool(canvas, s, c) : _chair(canvas, s, c);
     }
 
     final body = RRect.fromRectAndRadius(top, Radius.circular(radius));
@@ -534,7 +540,7 @@ class HallTablePainter extends CustomPainter {
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2
-            ..color = (look.picked ? art.onPicked : art.brass).withValues(alpha: look.picked ? 0.22 : 0.95));
+            ..color = (look.picked ? art.onPicked : art.brass).withValues(alpha: look.picked ? 0.22 : 0.7));
     }
 
     // Кольцо времени — по краю столешницы.
@@ -594,7 +600,7 @@ class HallTablePainter extends CustomPainter {
       ..restore();
   }
 
-  void _stool(Canvas canvas, _Seat s, Color color, bool on) {
+  void _stool(Canvas canvas, _Seat s, Color color) {
     final r = s.length / 2 + 1;
     final box = Rect.fromCircle(center: s.at, radius: r);
     _soft(canvas, RRect.fromRectAndRadius(box, Radius.circular(r)), blur: 3, by: const Offset(1, 2.5));

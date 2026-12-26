@@ -19,7 +19,7 @@
   --warning: #D9D9D9;
   --success: #E8E6E3;
   /* Мебель зала до загрузки брендинга (palette.js, hallColors). */
-  --ha-ground: #101010; --ha-floor: #1d1d1d; --ha-poolon: .3; --ha-wall: #575757; --ha-walledge: #303030; --ha-busy: #f4f4f4; --ha-busylow: #cfcfcf; --ha-ringon: #17110C; --ha-wood: #7a7a7a; --ha-woodlow: #4e4e4e; --ha-idle: #535353; --ha-idlelow: #383838; --ha-picked: #f2f2f2; --ha-pickedlow: #d3d3d3; --ha-onpicked: #17110C; --ha-chair: #F2F2F2; --ha-chairoff: #737373; --ha-sofa: #9e9e9e; --ha-sofaback: #686868; --ha-sofaoff: #6b6b6b; --ha-sofaoffback: #4d4d4d; --ha-textidle: #dfdfdf; --ha-sub: #17110C; --ha-ring: #f8f8f8; --ha-glow: #f7f7f7; --ha-brass: #f4f4f4; --ha-stone: dark; --ha-shade: #000000; --ha-dim: .50; --ha-lamp: #f7f7f7; --ha-lampon: .11; --ha-glowon: .36;
+  --ha-ground: #101010; --ha-floor: #1d1d1d; --ha-poolon: .3; --ha-wall: #575757; --ha-walledge: #303030; --ha-busy: #f4f4f4; --ha-busylow: #cfcfcf; --ha-ringon: #17110C; --ha-wood: #7a7a7a; --ha-woodlow: #4e4e4e; --ha-idle: #535353; --ha-idlelow: #383838; --ha-picked: #f2f2f2; --ha-pickedlow: #d3d3d3; --ha-onpicked: #17110C; --ha-chair: #F2F2F2; --ha-chairoff: #737373; --ha-sofa: #9e9e9e; --ha-sofaback: #686868; --ha-sofaoff: #6b6b6b; --ha-sofaoffback: #4d4d4d; --ha-textidle: #dfdfdf; --ha-sub: #17110C; --ha-ring: #f8f8f8; --ha-glow: #f7f7f7; --ha-brass: #f4f4f4; --ha-stone: dark; --ha-shade: #000000; --ha-dim: .50; --ha-lamp: #f7f7f7; --ha-lampon: .11; --ha-glowon: .58;
   --sans: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --serif: 'Cormorant Garamond', 'Cormorant', Georgia, 'Times New Roman', serif;
   --r: 16px;
@@ -378,10 +378,10 @@ button.chip.on { color: var(--on-primary, #fff); background: var(--primary); fon
 .ha { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .ha-low { filter: drop-shadow(2px 5px 5px rgba(0, 0, 0, .34)); }
 .ha-glow { fill: url(#haGlow); display: none; }
-.ha-pool { fill: url(#haPool); }
+.ha-pool { fill: url(#haPool); display: none; }
 .ha-edge { fill: var(--ha-idlelow); filter: brightness(.72); }
 .ha-top { fill: url(#haIdle); }
-.ha-rim { fill: none; stroke: var(--ha-brass); stroke-width: 2; opacity: .95; }
+.ha-rim { fill: none; stroke: var(--ha-brass); stroke-width: 2; opacity: .7; }
 .ha-ring { fill: none; stroke: none; }
 .ha-seat { fill: var(--ha-chairoff); }
 .ha-shade { fill: url(#haShade); }
@@ -399,7 +399,8 @@ button.chip.on { color: var(--on-primary, #fff); background: var(--primary); fon
 .ht-label b.long { font-size: 13.5px; letter-spacing: 0; line-height: 1.15; max-height: 2.3em; overflow: hidden; overflow-wrap: anywhere; }
 .ht-label small { font-size: 11.5px; font-weight: 500; line-height: 1.2; margin-top: 2px; white-space: nowrap; }
 /* За столом сидят: столешница светлее, места и кайма — цветом заведения. */
-.ht.busy:not(.picking) .ha-glow { display: block; }
+/* Свет — только у занятых и у выбранного: свободный стол в тени. */
+.ht.busy:not(.picking) :is(.ha-glow, .ha-pool) { display: block; }
 .ht.busy:not(.picking) .ha-edge { fill: var(--ha-busylow); }
 .ht.busy:not(.picking) .ha-top { fill: url(#haWood); }
 .ht.busy:not(.picking) .ha-seat { fill: var(--ha-chair); }
@@ -415,7 +416,7 @@ button.chip.on { color: var(--on-primary, #fff); background: var(--primary); fon
 .ht.pick:focus-visible .ha-ring { stroke: var(--text); stroke-width: 3; }
 .ht.pick:active .ha-top { fill: url(#haWood); }
 .ht.chosen .ha-top { fill: url(#haPicked); }
-.ht.chosen .ha-glow { display: block; }
+.ht.chosen :is(.ha-glow, .ha-pool) { display: block; }
 .ht.chosen .ha-seat { fill: var(--ha-chair); }
 .ht.chosen .ha-back { fill: var(--ha-sofaback); }
 .ht.chosen .ha-sofa { fill: var(--ha-sofa); }
