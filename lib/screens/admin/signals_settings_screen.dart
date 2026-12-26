@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import '../../build_info.dart';
+import '../../services/venue_service.dart';
 import '../../services/background_reliability.dart';
 
 import '../../services/app_scope.dart';
@@ -171,13 +172,15 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
 
   // ------------------------------------------------------------- официант
 
+  bool get _hookah => !kSaasMode || VenueService.instance.terms.isHookah;
+
   Widget _waiter() => _Section(
         icon: Icons.watch_outlined,
         title: 'Официанту: вибрация и часы',
         children: [
-          const _Hint('Каждое событие — отдельное уведомление с длинной вибрацией, и в заголовке сразу видно, '
-              'что случилось: «✅ Готово · Стол 5», «🔥 Зовут кальянщика», «🙋 Зовут официанта», «🧾 Просят счёт», '
-              '«📱 Заказ из приложения», «📅 Новая бронь», «🔥 Пора менять угли». Любые часы и браслеты, которые '
+          _Hint('Каждое событие — отдельное уведомление с длинной вибрацией, и в заголовке сразу видно, '
+              'что случилось: «✅ Готово · Стол 5», ${_hookah ? '«🔥 Зовут кальянщика», ' : ''}«🙋 Зовут официанта», «🧾 Просят счёт», '
+              '«📱 Заказ из приложения», «📅 Новая бронь»${_hookah ? ', «🔥 Пора менять угли»' : ''}. Любые часы и браслеты, которые '
               'показывают уведомления телефона, повторят их на руке: Huawei, Honor, Xiaomi, Amazfit, Samsung, '
               'Garmin и другие. Для этого в приложении часов на телефоне включите уведомления для ZalPOS.'),
           const SizedBox(height: 8),
@@ -257,8 +260,8 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
   /// на часах — увидеть, что каждое подписано по-своему.
   Future<void> _testWatch() async {
     _snack('Заблокируйте телефон — через 10 секунд придут три уведомления');
-    const tests = [
-      ('🔥 Зовут кальянщика · Стол 3', 'Гость ждёт за столом'),
+    final tests = [
+      (_hookah ? '🔥 Зовут кальянщика · Стол 3' : '🙋 Зовут официанта · Стол 3', 'Гость ждёт за столом'),
       ('🧾 Просят счёт · Диван 8', 'Гость ждёт счёт'),
       ('✅ Готово · Стол 5', 'Можно выносить: Цезарь ×2, Лимонад'),
     ];

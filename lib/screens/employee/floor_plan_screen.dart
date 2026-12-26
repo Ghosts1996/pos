@@ -186,9 +186,29 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
         child: _page(context),
       );
 
+  static double _panelWidth(double screen) => (screen * 0.32).clamp(340.0, 460.0);
+
+  final _panelKey = GlobalKey();
+  double _panelHeight = 0;
+
+  /// Высота карточки стола под схемой (телефон): сообщения встают над ней.
+  void _measurePanel() {
+    final box = mounted ? _panelKey.currentContext?.findRenderObject() : null;
+    final h = box is RenderBox && box.hasSize ? box.size.height : 0.0;
+    if (mounted && (h - _panelHeight).abs() > 0.5) setState(() => _panelHeight = h);
+  }
+
   Widget _page(BuildContext context) {
     final plan = _planMode ?? true;
-    return AppBackdrop(
+    final theme = Theme.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measurePanel());
+    return Theme(
+        // Сообщение снизу не закрывает «Меню» и «Оплатить» в карточке стола.
+        data: theme.copyWith(
+            snackBarTheme: theme.snackBarTheme.copyWith(
+                insetPadding: EdgeInsets.fromLTRB(20, 24, 20 + (plan && width >= 900 ? _panelWidth(width) : 0), 12 + _panelHeight))),
+        child: AppBackdrop(
         child: Scaffold(
       key: _scaffold,
       backgroundColor: Colors.transparent,
@@ -295,7 +315,7 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
           ),
         ],
       ),
-    ));
+    )));
   }
 
   Widget _hall(List<TableModel> all,
@@ -402,12 +422,12 @@ class _FloorPlanScreenState extends State<FloorPlanScreen> {
     if (wide) {
       return Row(children: [
         Expanded(child: map),
-        SizedBox(width: (MediaQuery.sizeOf(context).width * 0.32).clamp(340.0, 460.0), child: panel),
+        SizedBox(width: _panelWidth(MediaQuery.sizeOf(context).width), child: panel),
       ]);
     }
     return Column(children: [
       Expanded(child: map),
-      SafeArea(top: false, child: panel),
+      SafeArea(key: _panelKey, top: false, child: panel),
     ]);
   }
 

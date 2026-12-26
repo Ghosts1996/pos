@@ -141,6 +141,25 @@ void main() {
     await close(t);
   });
 
+  for (final size in const [Size(1280, 720), Size(390, 844)]) {
+    testWidgets('зал ${size.width.toInt()}: сообщение не закрывает кнопки карточки стола', (t) async {
+      await show(t, FloorPlanScreen(employee: emp), 1, size: size);
+      await t.tap(find.byType(TableTile).first);
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 200));
+      }
+      final pay = find.text('Оплатить');
+      expect(pay, findsOneWidget);
+      ScaffoldMessenger.of(t.element(pay)).showSnackBar(const SnackBar(content: Text('проверка')));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      final bar = t.getRect(find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first);
+      expect(bar.overlaps(t.getRect(pay)), isFalse);
+      expect(t.takeException(), isNull);
+      await close(t);
+    });
+  }
+
   testWidgets('зал: «назад» закрывает карточку стола и боковое меню, а не выходит', (t) async {
     await show(t, FloorPlanScreen(employee: emp), 1);
     expect(find.text('Сейчас в зале'), findsOneWidget);

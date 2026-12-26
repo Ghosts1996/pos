@@ -74,6 +74,10 @@ void main() {
     final all = await ask('Какие столы свободны?');
     expect(all, startsWith('Свободны 2 из 3:'));
     expect(all, contains('бронь в '));
+    for (final q in ['Какие столы сейчас свободны?', 'Какие у нас столы ещё свободны', 'есть свободные большие столы?']) {
+      expect(await ask(q), startsWith('Свободны 2 из 3:'), reason: q);
+    }
+    expect(await ask('Какой стол вечером свободен?'), isNull, reason: 'про вечер — по броням, не по залу сейчас');
     expect(all!.indexOf('VIP'), lessThan(all.indexOf('Стол 2')), reason: 'без брони — первым');
     final six = await ask('куда посадить 6 человек');
     expect(six, allOf(contains('На 6 подойдут'), contains('VIP'), isNot(contains('Стол 2'))));
