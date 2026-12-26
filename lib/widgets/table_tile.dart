@@ -155,6 +155,7 @@ class TableTile extends StatelessWidget {
     final end = guestView ? null : plannedEnd ?? table.busyUntil;
     final signal = guestView ? HallSignal.free : hallSignal(state, call: hasCall, order: newOrder, toServe: toServe);
     final alarm = signal == HallSignal.reserved ? null : art.tone(signal);
+    final tone = hasCall ? art.call : alarm ?? (state == TableState.reserved ? art.reserved : null);
     double? left;
     String? time;
     if (busy && end != null) {
@@ -170,14 +171,12 @@ class TableTile extends StatelessWidget {
     final size = hallTileSize(table);
     final top = hallTopRect(table, size);
     final name = editorMode && !guestView ? table.name.trim() : hallShortName(table.name);
-    final main = selected ? art.onPicked : (busy ? art.text : art.textIdle);
+    final main = selected ? art.onPicked : art.onTop(tone, busy: busy);
     final sub = selected
         ? (signal == HallSignal.ending ? art.ending : alarm ?? art.onPickedSub)
-        : busy
-            ? art.toneOn(signal)
-            : state == TableState.reserved
-                ? art.reservedOn
-                : art.textIdle;
+        : tone == null && busy
+            ? art.sub
+            : main;
     final flat = table.shape == 'bar' && table.rotation.isEven;
     final title = Text(
       name,

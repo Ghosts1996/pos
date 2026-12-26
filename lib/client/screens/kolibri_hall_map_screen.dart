@@ -143,7 +143,7 @@ class _KolibriHallMapScreenState extends State<KolibriHallMapScreen> {
             width: 20,
             height: 15,
             decoration: BoxDecoration(
-              color: busy ? HallArt.now.wood : HallArt.now.idle,
+              color: busy ? HallArt.now.busy : HallArt.now.idle,
               borderRadius: BorderRadius.circular(5),
               border: Border.all(color: busy ? HallArt.now.ring : KolibriColors.border, width: busy ? 2 : 1),
             ),

@@ -147,7 +147,7 @@ export function hallLabelRect(kind, rot, top) {
 export function hallDefsSvg(box) {
   const stone = (getComputedStyle(document.documentElement).getPropertyValue('--ha-stone') || '').trim() === 'light' ? 'light' : 'dark';
   const stops = (id, name) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--ha-${name})"/><stop offset="1" style="stop-color:var(--ha-${name}low)"/></linearGradient>`;
-  return `<defs>${stops('haWood', 'wood')}${stops('haIdle', 'idle')}${stops('haPicked', 'picked')}
+  return `<defs>${stops('haWood', 'busy')}${stops('haIdle', 'idle')}${stops('haPicked', 'picked')}
     <pattern id="haStone" x="${box.l}" y="${box.t}" width="1180" height="1180" patternUnits="userSpaceOnUse"><image href="hall/stone-${stone}.webp" width="1180" height="1180"/></pattern>
     <linearGradient id="haShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
     <radialGradient id="haShine" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#000" stop-opacity=".14"/></radialGradient>

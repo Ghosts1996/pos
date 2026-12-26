@@ -433,7 +433,25 @@ void main() {
       await t.pumpWidget(MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.current,
-        home: Scaffold(body: HallPlanView(tables: tables, walls: walls, labels: labels, tileBuilder: (x) => TableTile(table: x))),
+        home: Scaffold(
+          body: HallPlanView(
+            tables: tables,
+            walls: walls,
+            labels: labels,
+            tileBuilder: (x) {
+              // Занятые, свободные и те, кто просит внимания, — рядом.
+              final left = {'6': 5, '5': 80, 'VIP 2': 90, 'VIP 1': 40}[x.name];
+              return TableTile(
+                table: left == null ? x : TableModel(id: x.id, name: x.name, x: x.x, y: x.y, seats: x.seats, shape: x.shape, rotation: x.rotation, status: 'occupied'),
+                startTime: left == null ? null : DateTime.now().subtract(const Duration(minutes: 20)),
+                plannedEnd: left == null ? null : DateTime.now().add(Duration(minutes: left, seconds: 27)),
+                billTotal: left == null ? null : 1350,
+                guests: 2,
+                hasCall: x.name == 'VIP 1',
+              );
+            },
+          ),
+        ),
       ));
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
       await t.pump(const Duration(milliseconds: 300));

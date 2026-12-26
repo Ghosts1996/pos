@@ -457,7 +457,7 @@ class HallPanel extends StatelessWidget {
 
   static Widget _dot(HallSignal s, double size) {
     final art = HallArt.now;
-    final c = art.tone(s) ?? (s == HallSignal.busy ? art.glow : art.chairOff);
+    final c = art.tone(s) ?? (s == HallSignal.busy ? art.busy : art.chairOff);
     return Container(
       width: size,
       height: size,
@@ -475,6 +475,7 @@ class HallPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final s in const [
+            HallSignal.free,
             HallSignal.busy,
             HallSignal.reserved,
             HallSignal.ending,
@@ -577,14 +578,15 @@ class HallTableBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final art = HallArt.now;
-    final busy = info.state.isBusy;
+    final busy = info.state.isBusy, tone = art.tone(info.signal);
+    final (a, b) = art.top(tone, busy: busy);
     final name = hallShortName(info.table.name);
     return SizedBox.square(
       dimension: size,
       child: CustomPaint(
         painter: _BadgePainter(
-          fill: busy ? [art.wood, art.woodLow] : [art.idle, art.idleLow],
-          ring: info.state == TableState.reserved ? art.ring : art.tone(info.signal) ?? art.ring,
+          fill: [a, b],
+          ring: art.ringOn(tone),
           left: busy ? (info.left(now) ?? 1) : null,
           dashed: info.state == TableState.reserved,
         ),
@@ -602,7 +604,7 @@ class HallTableBadge extends StatelessWidget {
                       fontSize: name.length <= 3 ? 20 : 15,
                       height: 1.05,
                       fontWeight: FontWeight.w700,
-                      color: busy ? art.text : art.textIdle)),
+                      color: art.onTop(tone, busy: busy))),
             ),
           ),
         ),
@@ -908,7 +910,7 @@ class _TableFace extends StatelessWidget {
                 ]),
                 textAlign: TextAlign.center,
                 textScaler: TextScaler.noScaling,
-                style: TextStyle(height: 1.02, color: busy ? art.text : art.textIdle, fontFeatures: const [FontFeature.tabularFigures()]),
+                style: TextStyle(height: 1.02, color: art.onTop(info.call ? art.call : alarm ?? (info.state == TableState.reserved ? art.reserved : null), busy: busy), fontFeatures: const [FontFeature.tabularFigures()]),
               ),
             ),
           ),

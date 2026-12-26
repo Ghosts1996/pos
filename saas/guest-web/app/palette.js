@@ -75,9 +75,13 @@
     var down = function (dark, warm) { return mix(mix(bg, text, dark), brass, warm); };
     var wood = light ? mix(brass, text, 0.30) : mix(bg, brass, 0.56);
     var woodLow = light ? mix(brass, text, 0.52) : mix(bg, brass, 0.34);
-    var idle = light ? mix(brass, '#FFFFFF', 0.60) : up(0.33, 0.22);
-    var idleLow = light ? mix(brass, '#FFFFFF', 0.42) : up(0.22, 0.15);
-    var chairOff = light ? down(0.26, 0.38) : up(0.38, 0.24);
+    // Занятый — полированная латунь, свободный — тёмный камень с кантом.
+    var busy = light ? wood : mix(brass, '#FFFFFF', 0.22);
+    var busyLow = light ? woodLow : mix(brass, bg, 0.16);
+    var idle = light ? mix(brass, '#FFFFFF', 0.60) : up(0.26, 0.05);
+    var idleLow = light ? mix(brass, '#FFFFFF', 0.42) : up(0.16, 0.04);
+    var chairOff = light ? down(0.26, 0.38) : up(0.38, 0.06);
+    var onBusy = onColor(mix(busy, busyLow, 0.5));
     var picked = mix(text, brass, 0.06);
     return {
       ground: light ? down(0.05, 0.02) : mix(bg, '#000000', 0.22),
@@ -85,7 +89,7 @@
       wall: light ? mix(surface, '#FFFFFF', 0.9) : up(0.18, 0.14),
       // Грань стены: у белой — тёплая тень, у тёмной — почти чёрная.
       walledge: light ? mix(mix(surface, '#FFFFFF', 0.9), '#8A6A42', 0.42) : mix(up(0.18, 0.14), '#000000', 0.45),
-      wood: wood, woodlow: woodLow, idle: idle, idlelow: idleLow,
+      busy: busy, busylow: busyLow, wood: wood, woodlow: woodLow, idle: idle, idlelow: idleLow,
       picked: picked, pickedlow: mix(picked, bg, 0.14),
       onpicked: onColor(picked),
       chair: brass, chairoff: chairOff,
@@ -94,8 +98,9 @@
       sofaoff: light ? down(0.05, 0.14) : mix(chairOff, idle, 0.25),
       sofaoffback: light ? down(0.18, 0.30) : mix(chairOff, bg, 0.40),
       textidle: readable(mix(text, idle, 0.12), [idle, idleLow], text, 4.5),
-      sub: onColor(mix(wood, woodLow, 0.5)),
+      sub: onBusy,
       ring: mix(brass, '#FFFFFF', 0.45),
+      ringon: luminance(busy) > 0.3 ? onBusy : mix(brass, '#FFFFFF', 0.45),
       glow: mix(brass, '#FFFFFF', 0.35),
       brass: mix(brass, '#FFFFFF', light ? 0 : 0.15),
       // Камень пола и тень вдоль стен.

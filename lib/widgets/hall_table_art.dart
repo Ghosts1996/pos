@@ -54,34 +54,44 @@ class HallArt {
         _ => null,
       };
 
-  /// Надпись этого состояния на тёмной столешнице.
-  Color toneOn(HallSignal s) => switch (s) {
-        HallSignal.call || HallSignal.overdue => callOn,
-        HallSignal.order => const Color(0xFFBFE4FF),
-        HallSignal.ready => const Color(0xFFB4F2D3),
-        HallSignal.ending => endingOn,
-        HallSignal.reserved => reservedOn,
-        _ => sub,
-      };
+  /// Занятый стол — полированная латунь, свободный — тёмный камень с латунным
+  /// кантом: разницу видно с другого конца зала (владелец, 26.12.2026).
+  final Color busy, busyLow;
 
+  /// Столешница: у места, которое просит внимания, — цветом этого состояния.
+  (Color, Color) top(Color? tone, {required bool busy}) {
+    if (tone == null) return busy ? (this.busy, busyLow) : (idle, idleLow);
+    // Янтарь рядом с латунью не отличить — «скоро уходят» оранжевые.
+    final c = tone == amber ? const Color(0xFFE9702A) : tone;
+    return (Color.lerp(c, Colors.black, 0.2)!, Color.lerp(c, Colors.black, 0.46)!);
+  }
+
+  Color onTop(Color? tone, {required bool busy}) => tone != null ? const Color(0xFFFFF8EC) : (busy ? text : textIdle);
+
+  /// Кольцо времени на этой столешнице.
+  Color ringOn(Color? tone) => tone != null
+      ? Color.lerp(tone, Colors.white, 0.5)!
+      : busy.computeLuminance() > 0.3
+          ? text
+          : ring;
 
   final Color wood, woodLow, idle, idleLow, picked, pickedLow;
   final Color chair, chairOff, sofa, sofaBack, sofaOff, sofaOffBack;
   final Color text, textIdle, sub, onPicked, onPickedSub, ring, ending, call;
 
-  /// Свет лампы над занятым столом, латунь кантов, цвет «скоро уходят» на
-  /// столешнице (рядом, на светлой карточке, — [ending]).
-  final Color glow, brass, endingOn;
+  /// Свет лампы над занятым столом, латунь кантов.
+  final Color glow, brass;
 
-  /// Состояния на схеме — вся мебель места: скоро уходят, бронь; надписи
-  /// «время вышло» и часа брони на столешнице.
-  final Color amber, reserved, callOn, reservedOn;
+  /// Состояния на схеме — вся мебель места: скоро уходят, бронь.
+  final Color amber, reserved;
 
   /// Приложение гостя: фон вокруг комнаты, пол, стены и кнопки схемы — в
   /// цветах заведения. У кассы — null: берутся её собственные.
   final Color? ground, floor, wall, button;
   final bool? _light;
   const HallArt._({
+    required this.busy,
+    required this.busyLow,
     required this.wood,
     required this.woodLow,
     required this.idle,
@@ -104,11 +114,8 @@ class HallArt {
     required this.call,
     required this.glow,
     required this.brass,
-    required this.endingOn,
     required this.amber,
     required this.reserved,
-    required this.callOn,
-    required this.reservedOn,
     this.ground,
     this.floor,
     this.wall,
@@ -117,21 +124,23 @@ class HallArt {
   }) : _light = light;
 
   static const _dusk = HallArt._(
+    busy: Color(0xFFEBC381),
+    busyLow: Color(0xFFC9964C),
     wood: Color(0xFFA87536),
     woodLow: Color(0xFF6E4A21),
-    idle: Color(0xFF8E6F4E),
-    idleLow: Color(0xFF684D35),
+    idle: Color(0xFF66594D),
+    idleLow: Color(0xFF483D34),
     picked: Color(0xFFFDF6E9),
     pickedLow: Color(0xFFE6D7BF),
     chair: Color(0xFFC79A5C),
-    chairOff: Color(0xFFB89E80),
+    chairOff: Color(0xFF8B8178),
     sofa: Color(0xFF99643A),
     sofaBack: Color(0xFF643D20),
-    sofaOff: Color(0xFFA2876A),
-    sofaOffBack: Color(0xFF6A523E),
-    text: Color(0xFFFFF8EC),
+    sofaOff: Color(0xFF7A7068),
+    sofaOffBack: Color(0xFF4C443E),
+    text: Color(0xFF24170A),
     textIdle: Color(0xFFEBDDC8),
-    sub: Color(0xFFF0E0C6),
+    sub: Color(0xFF3A2611),
     onPicked: Color(0xFF20170F),
     onPickedSub: Color(0xFF6A5945),
     ring: Color(0xFFF3CF90),
@@ -139,14 +148,13 @@ class HallArt {
     call: Color(0xFFF0553A),
     glow: Color(0xFFFFCB84),
     brass: Color(0xFFD9AF6C),
-    endingOn: Color(0xFFFFC765),
     amber: Color(0xFFF2A32B),
     reserved: Color(0xFF9C87DC),
-    callOn: Color(0xFFFFB2A0),
-    reservedOn: Color(0xFFD9CDFF),
   );
 
   static const _day = HallArt._(
+    busy: Color(0xFF7A5230),
+    busyLow: Color(0xFF54351B),
     wood: Color(0xFF7A5230),
     woodLow: Color(0xFF54351B),
     idle: Color(0xFFE2C594),
@@ -169,11 +177,8 @@ class HallArt {
     call: Color(0xFFB93317),
     glow: Color(0xFFFFB95E),
     brass: Color(0xFFA87A38),
-    endingOn: Color(0xFFFFD182),
     amber: Color(0xFFE8941A),
     reserved: Color(0xFF7B62C8),
-    callOn: Color(0xFFFFB9A8),
-    reservedOn: Color(0xFF4E3A99),
   );
 
   /// Мебель в цветах заведения. Те же формулы — hallColors в
@@ -193,14 +198,18 @@ class HallArt {
     Color down(double dark, double warm) => mix(mix(bg, textColor, dark), brass, warm);
     final wood = light ? mix(brass, textColor, 0.30) : mix(bg, brass, 0.56);
     final woodLow = light ? mix(brass, textColor, 0.52) : mix(bg, brass, 0.34);
-    final idle = light ? mix(brass, Colors.white, 0.60) : up(0.33, 0.22);
-    final idleLow = light ? mix(brass, Colors.white, 0.42) : up(0.22, 0.15);
-    final chairOff = light ? down(0.26, 0.38) : up(0.38, 0.24);
+    final busy = light ? wood : mix(brass, Colors.white, 0.22);
+    final busyLow = light ? woodLow : mix(brass, bg, 0.16);
+    final idle = light ? mix(brass, Colors.white, 0.60) : up(0.26, 0.05);
+    final idleLow = light ? mix(brass, Colors.white, 0.42) : up(0.16, 0.04);
+    final chairOff = light ? down(0.26, 0.38) : up(0.38, 0.06);
     final picked = mix(textColor, brass, 0.06);
     final sofa = light ? mix(brass, textColor, 0.12) : mix(bg, brass, 0.62);
     // Самый светлый и самый тёмный край столешницы — надпись читается на обоих.
-    final onWood = onColor(mix(wood, woodLow, 0.5));
+    final onWood = onColor(mix(busy, busyLow, 0.5));
     return HallArt._(
+      busy: busy,
+      busyLow: busyLow,
       wood: wood,
       woodLow: woodLow,
       idle: idle,
@@ -223,11 +232,8 @@ class HallArt {
       call: _dusk.call,
       glow: mix(brass, Colors.white, 0.35),
       brass: mix(brass, Colors.white, light ? 0.0 : 0.15),
-      endingOn: onWood,
       amber: brass,
       reserved: _dusk.reserved,
-      callOn: onWood,
-      reservedOn: _dusk.reservedOn,
       ground: light ? down(0.05, 0.02) : mix(bg, Colors.black, 0.22),
       floor: light ? mix(surface, Colors.white, 0.6) : mix(mix(bg, Colors.black, 0.10), brass, 0.05),
       wall: light ? mix(surface, Colors.white, 0.9) : up(0.18, 0.14),
@@ -515,17 +521,13 @@ class HallTablePainter extends CustomPainter {
 
     final body = RRect.fromRectAndRadius(top, Radius.circular(radius));
     _soft(canvas, body, blur: 7, by: const Offset(2, 6));
-    final (a, b) = look.picked
-        ? (art.picked, art.pickedLow)
-        : look.busy
-            ? (art.wood, art.woodLow)
-            : (art.idle, art.idleLow);
+    final (a, b) = look.picked ? (art.picked, art.pickedLow) : art.top(tone, busy: look.busy);
     // Кромка столешницы темнее, сверху — полированная поверхность с бликом.
     canvas
       ..drawRRect(body, Paint()..color = _dark(b, HallArt.isLight && !look.busy && !look.picked ? 0.24 : 0.35))
       ..drawRRect(body.deflate(1.4).shift(const Offset(0, -0.8)), _down(a, b, top));
     if (table.shape == 'bar') _counter(canvas, top);
-    if (!look.busy) {
+    if (!look.busy && tone == null) {
       // Латунный кант.
       canvas.drawRRect(
           body.deflate(4.2),
@@ -536,9 +538,7 @@ class HallTablePainter extends CustomPainter {
     }
 
     // Кольцо времени — по краю столешницы.
-    final ring = look.call
-        ? art.call
-        : tone ?? (look.picked ? art.onPicked : art.ring);
+    final ring = look.picked ? tone ?? art.onPicked : art.ringOn(tone);
     final path = _clockPath(top.deflate(3.5), radius - 3.5);
     if (look.busy) {
       final stroke = Paint()

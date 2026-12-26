@@ -519,7 +519,7 @@ class _HallPlanViewState extends State<HallPlanView> {
             // Закреплённая схема — кнопка цвета основного действия: в
             // светлой теме графит (медно-красная читалась как тревога).
             color: on
-                ? skin?.text ?? AppColors.palette.chipSelected
+                ? skin?.picked ?? AppColors.palette.chipSelected
                 : skin != null
                 ? HallArt.isLight
                     ? skin.wood
@@ -534,7 +534,7 @@ class _HallPlanViewState extends State<HallPlanView> {
             child: InkWell(
               key: ValueKey(key),
               onTap: onTap,
-              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: skin != null ? (on ? skin.ground : skin.text) : on ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
+              child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: skin != null ? (on ? skin.onPicked : HallArt.isLight ? skin.text : skin.textIdle) : on ? AppColors.palette.onChipSelected : AppColors.textPrimary)),
             ),
           ),
         );

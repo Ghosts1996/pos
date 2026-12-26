@@ -72,8 +72,8 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
       case 'base':
         canvas.drawPath(path(p.points, true).shift(const Offset(4, 9)), shadow(0.6, 9));
       case 'step':
-        // Каменные ступени в тон столам: ниже — темнее, почти как пол.
-        final top = mix(mix(art.idleLow, floor, 0.45), mix(art.idle, art.idleLow, 0.35), p.t);
+        // Каменные ступени в тон стенам (светлая тема — столам): ниже — темнее, почти как пол.
+        final top = light ? mix(mix(art.idleLow, floor, 0.45), mix(art.idle, art.idleLow, 0.35), p.t) : mix(mix(wall, floor, 0.55), mix(wall, Colors.white, 0.08), p.t);
         final front = mix(top, Colors.white, 0.06), back = mix(top, Colors.black, light ? 0.14 : 0.32);
         // Пары «левый край — правый край» от передней кромки к задней.
         final pts = p.points, n = pts.length ~/ 2;

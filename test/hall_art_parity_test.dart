@@ -265,7 +265,7 @@ const w = {}; vm.runInNewContext(fs.readFileSync('saas/guest-web/app/palette.js'
 console.log(JSON.stringify(w.brandPalette({ backgroundColor: '$bg', textColor: '$text', primaryColor: '$main' }).vars));''') as Map).cast<String, dynamic>();
       KolibriColors.applyBranding(BrandingConfig.fromMap({'backgroundColor': bg, 'textColor': text, 'primaryColor': main}));
       final a = HallArt.brand!;
-      final mine = {'ground': a.ground, 'floor': a.floor, 'wall': a.wall, 'wood': a.wood, 'woodlow': a.woodLow, 'idle': a.idle, 'idlelow': a.idleLow, 'picked': a.picked,
+      final mine = {'ground': a.ground, 'floor': a.floor, 'wall': a.wall, 'busy': a.busy, 'busylow': a.busyLow, 'ringon': a.ringOn(null), 'wood': a.wood, 'woodlow': a.woodLow, 'idle': a.idle, 'idlelow': a.idleLow, 'picked': a.picked,
         'chair': a.chair, 'chairoff': a.chairOff, 'sofa': a.sofa, 'sofaoff': a.sofaOff, 'sofaback': a.sofaBack, 'sofaoffback': a.sofaOffBack, 'ring': a.ring, 'glow': a.glow, 'brass': a.brass, 'textidle': a.textIdle, 'sub': a.sub, 'onpicked': a.onPicked};
       mine.forEach((k, c) {
         final hex = int.parse((web['--ha-$k'] as String).substring(1), radix: 16);
