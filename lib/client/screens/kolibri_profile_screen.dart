@@ -431,7 +431,6 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
       ),
     );
     final code = ctrl.text;
-    ctrl.dispose();
     if (ok != true || !mounted) return;
     setState(() => _deleting = true);
     try {

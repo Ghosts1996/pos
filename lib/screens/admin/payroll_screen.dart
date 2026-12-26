@@ -20,6 +20,7 @@ import '../../utils/adaptive.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/parse.dart';
+import '../../utils/ask_date.dart';
 
 /// Расчёт зарплаты сотрудников за выбранный период: часы и смены (ставка
 /// за час или оклад за смену + переработка) — из «Смены сотрудников»,
@@ -245,7 +246,7 @@ class _PayrollScreenState extends State<PayrollScreen> {
   }
 
   Future<void> _pickCustomRange() async {
-    final picked = await showDateRangePicker(
+    final picked = await askDays(
       context: context,
       firstDate: DateTime.now().subtract(const Duration(days: 730)),
       lastDate: DateTime.now().add(const Duration(days: 1)),

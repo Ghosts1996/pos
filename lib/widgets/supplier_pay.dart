@@ -10,6 +10,7 @@ import '../utils/money.dart';
 import '../utils/parse.dart';
 import '../utils/stock_expiry.dart' show ymdOf;
 import '../utils/table_label.dart';
+import '../utils/ask_date.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String payDay(DateTime d) => '${_two(d.day)}.${_two(d.month)}.${d.year}';
@@ -269,7 +270,7 @@ class _SupplierPayBlockState extends State<SupplierPayBlock> {
 
   Future<void> _term() async {
     final now = DateTime.now(), at = widget.doc.due ?? now;
-    final d = await showDatePicker(
+    final d = await askDay(
         context: context, initialDate: at, firstDate: DateTime(now.year - 2), lastDate: DateTime(now.year + 2), helpText: 'Когда заплатить', confirmText: 'Готово', cancelText: 'Отмена');
     if (d != null) await _run(() => ReceiptsJournal.setPayUntil(widget.doc, ymdOf(d)), 'Срок оплаты: ${payDay(d)}');
   }

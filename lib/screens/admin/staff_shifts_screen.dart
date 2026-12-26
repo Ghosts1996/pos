@@ -7,6 +7,7 @@ import '../../utils/human_error.dart';
 import '../../utils/table_label.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/payroll_guard.dart';
+import '../../utils/ask_date.dart';
 
 /// Табель личных смен сотрудников — учёт отработанного времени для расчёта
 /// зарплаты (см. PayrollScreen и PayrollCalculator). Это НЕ кассовая смена
@@ -98,7 +99,7 @@ class _StaffShiftsScreenState extends State<StaffShiftsScreen> {
   }
 
   Future<void> _pickCustomRange() async {
-    final picked = await showDateRangePicker(
+    final picked = await askDays(
       context: context,
       firstDate: DateTime.now().subtract(const Duration(days: 730)),
       lastDate: DateTime.now().add(const Duration(days: 1)),
@@ -116,7 +117,7 @@ class _StaffShiftsScreenState extends State<StaffShiftsScreen> {
 
   Future<DateTime?> _pickDateTime(BuildContext ctx, DateTime initial) async {
     final now = DateTime.now();
-    final date = await showDatePicker(
+    final date = await askDay(
       context: ctx,
       initialDate: initial.isAfter(now) ? now : initial,
       firstDate: now.subtract(const Duration(days: 730)),
@@ -188,6 +189,7 @@ class _StaffShiftsScreenState extends State<StaffShiftsScreen> {
                 // У существующей смены сотрудника не сменить: иначе чужие часы
                 // можно было бы переписать на другого.
                 DropdownButtonFormField<Employee>(
+                  isExpanded: true,
                   initialValue: selected,
                   decoration: const InputDecoration(labelText: 'Сотрудник'),
                   items: _employees

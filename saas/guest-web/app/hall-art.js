@@ -126,6 +126,7 @@ export function hallTableSvg({ kind, rot, w, h }, seats) {
   const gx = corner ? cx + (w / 2 - cx) * 0.35 : cx, gy = corner ? cy + (h / 2 - cy) * 0.35 : cy;
   const gr = corner ? 124 : Math.max(short * 0.5 + 46, 84), far = corner ? gr : Math.max(gr, Math.max(top.w, top.h) * 0.5 + 58);
   return `<svg class="ha" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+    <ellipse class="ha-pool" cx="${r1(cx)}" cy="${r1(cy)}" rx="${r1(top.w / 2 + 40)}" ry="${r1(top.h / 2 + 40)}"/>
     <ellipse class="ha-glow" cx="${r1(gx)}" cy="${r1(gy)}" rx="${r1(top.w > top.h ? far : gr)}" ry="${r1(top.h > top.w ? far : gr)}"/>
     <g class="ha-low">${corner ? sofaSvg(rot, w, h) : ''}${hallSeats(kind, rot, seats, w, h).map((s) => (s.stool ? stoolSvg(s) : chairSvg(s))).join('')}</g>
     <g class="ha-low">${rect('ha-edge', top.x, top.y, top.w, top.h, rx)}${rect('ha-top', top.x + 1.4, top.y + 0.6, top.w - 2.8, top.h - 2.8, rx - 1.4)}</g>
@@ -151,6 +152,7 @@ export function hallDefsSvg(box) {
     <linearGradient id="haShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
     <radialGradient id="haShine" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#000" stop-opacity=".14"/></radialGradient>
     <radialGradient id="haGlow"><stop offset=".25" style="stop-color:var(--ha-glow);stop-opacity:var(--ha-glowon)"/><stop offset=".6" style="stop-color:var(--ha-glow);stop-opacity:.16"/><stop offset="1" style="stop-color:var(--ha-glow);stop-opacity:0"/></radialGradient>
+    <radialGradient id="haPool"><stop offset=".45" style="stop-color:var(--ha-glow);stop-opacity:var(--ha-poolon)"/><stop offset="1" style="stop-color:var(--ha-glow);stop-opacity:0"/></radialGradient>
     <radialGradient id="haLamp" gradientUnits="userSpaceOnUse" cx="${box.l + box.w * 0.46}" cy="${box.t + box.h * 0.36}" r="${Math.max(box.w, box.h) * 0.62}"><stop offset="0" style="stop-color:var(--ha-lamp);stop-opacity:var(--ha-lampon)"/><stop offset="1" style="stop-color:var(--ha-lamp);stop-opacity:0"/></radialGradient>
     <filter id="haSoft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="13"/></filter></defs>`;
 }
@@ -162,22 +164,27 @@ export const hallFloorSvg = (d, rim = '') => `${rim && `<path fill="none" stroke
 /// Где пол: контуры помещений внутри стен — см. lib/utils/hall_room.dart.
 /// walls — [{ pts: [[x, y]…], closed }], tables — [{ left, top, w, h }].
 let lastKey = '', lastRooms = [];
-export function hallRoomContours(walls, tables = []) {
-  const key = JSON.stringify([walls.map((w) => [w.pts, w.closed]), tables.map((t) => [t.left, t.top, t.w, t.h])]);
-  if (key !== lastKey) { lastRooms = findRooms(walls, tables); lastKey = key; }
+export function hallRoomContours(walls, tables = [], doors = []) {
+  const key = JSON.stringify([doors, walls.map((w) => [w.pts, w.closed]), tables.map((t) => [t.left, t.top, t.w, t.h])]);
+  if (key !== lastKey) { lastRooms = findRooms(walls, tables, doors); lastKey = key; }
   return lastRooms;
 }
-function findRooms(walls, tables) {
+/// Двери и проёмы схемы — отрезками от края до края: [[x, y], [x, y]].
+export const hallDoorLines = (fixes) => fixes.filter((l) => l.fix && l.fix.kind === 'door').map((l) => {
+  const a = l.fix.angle * Math.PI / 180, h = l.fix.len / 2 + 10;
+  return [[l.x - h * Math.cos(a), l.y - h * Math.sin(a)], [l.x + h * Math.cos(a), l.y + h * Math.sin(a)]];
+});
+function findRooms(walls, tables, doors) {
   const shown = walls.filter((w) => w.pts.length >= 2);
   if (!shown.length) return [];
   let best = [], most = -1;
   for (const toWalls of [false, true]) {
-    const c = trace(shown, gaps(shown, false).concat(toWalls ? gaps(shown, true) : []));
+    const c = trace(shown, doors.concat(gaps(shown, false), toWalls ? gaps(shown, true) : []));
     if (!c.length) continue;
     const n = tables.filter((t) => inside(c, t)).length;
-    if (n > most) { most = n; best = c; }
-    if (most === tables.length) return best;
+    if (n >= most) { most = n; best = c; } // поровну — где закрыто больше проёмов
   }
+  if (tables.length && most === tables.length) return best;
   if (!tables.length) {
     if (best.length) return best;
     const hug = outline(shown, []);
@@ -215,8 +222,8 @@ export function hallPatches(rooms, tables) {
 }
 /// Где у пола латунная кромка (hallFloorRim): открытые стороны шире проёма.
 /// Ломаные [{ pts, closed }]; площадки обводятся целиком.
-export function hallRim(rooms, walls) {
-  const all = walls.flatMap(segs), out = [];
+export function hallRim(rooms, walls, doors = []) {
+  const all = walls.flatMap(segs).concat(doors), out = [];
   for (const loop of rooms) {
     const pts = loop.flatMap((a, i) => {
       const b = loop[(i + 1) % loop.length], n = Math.max(1, Math.ceil(dist(a, b) / C));
@@ -263,7 +270,7 @@ function makeGrid(pts) {
   const w = Math.floor(Math.max(...xs) / C) + 3 - ox, h = Math.floor(Math.max(...ys) / C) + 3 - oy, g = new Uint8Array(w * h);
   const X = (v) => Math.floor(v / C) - ox, Y = (v) => Math.floor(v / C) - oy;
   return { ox, oy, w, h, g,
-    line([p, q], v) { const n = Math.max(1, Math.ceil(dist(p, q) / 2)); for (let i = 0; i <= n; i++) g[Y(p[1] + (q[1] - p[1]) * i / n) * w + X(p[0] + (q[0] - p[0]) * i / n)] = v; },
+    line([p, q], v) { const n = Math.max(1, Math.ceil(dist(p, q) / 2)); for (let i = 0; i <= n; i++) { const x = X(p[0] + (q[0] - p[0]) * i / n), y = Y(p[1] + (q[1] - p[1]) * i / n); if (x > 0 && y > 0 && x < w - 1 && y < h - 1) g[y * w + x] = v; } }, // дверь бывает и вдали от стен
     box([l, t, r, b], v) { for (let j = Y(t); j <= Y(b); j++) for (let i = X(l); i <= X(r); i++) g[j * w + i] = v; } };
 }
 
@@ -349,7 +356,8 @@ function fillCorners({ g, w, h, ox, oy }, all) {
 
 function trace(walls, extra) {
   const c = C, grid = makeGrid(walls.flatMap((w) => w.pts)), { g, w, h } = grid;
-  walls.flatMap(segs).concat(extra).forEach((s) => grid.line(s, 1));
+  extra.forEach((s) => grid.line(s, 5));
+  walls.flatMap(segs).forEach((s) => grid.line(s, 1));
   const stack = [0]; g[0] = 2;
   while (stack.length) {
     const i = stack.pop(), x = i % w, y = (i - x) / w;
@@ -358,13 +366,13 @@ function trace(walls, extra) {
       g[ny * w + nx] = 2; stack.push(ny * w + nx);
     }
   }
-  // Замкнутые места по одному: меньше клетки стола — колонна или щель.
+  // Замкнутые места по одному: меньше клетки стола — колонна или щель, с проёмом — ниша.
   let any = false;
   for (let i = 0; i < g.length; i++) {
     if (g[i]) continue;
-    const part = [i]; g[i] = 3;
-    for (let k = 0; k < part.length; k++) for (const n of [part[k] + 1, part[k] - 1, part[k] + w, part[k] - w]) if (!g[n]) { g[n] = 3; part.push(n); }
-    if (part.length * c * c < 104 * 104) part.forEach((n) => { g[n] = 4; }); else any = true;
+    const part = [i]; let way = false; g[i] = 3;
+    for (let k = 0; k < part.length; k++) for (const n of [part[k] + 1, part[k] - 1, part[k] + w, part[k] - w]) { if (g[n] === 5) way = true; if (!g[n]) { g[n] = 3; part.push(n); } }
+    if (part.length * c * c < 104 * 104) part.forEach((n) => { g[n] = way ? 3 : 4; }); else any = true;
   }
   return any ? contours(grid) : [];
 }
@@ -373,7 +381,7 @@ function contours({ g, w, h, ox, oy }) {
   const c = C;
   const floor = (x, y) => {
     if (x < 0 || y < 0 || x >= w || y >= h) return false;
-    if (g[y * w + x] !== 1) return g[y * w + x] === 3;
+    if (g[y * w + x] !== 1 && g[y * w + x] !== 5) return g[y * w + x] === 3;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const nx = x + dx, ny = y + dy;
       if (nx >= 0 && ny >= 0 && nx < w && ny < h && g[ny * w + nx] === 3) return true;
@@ -417,6 +425,17 @@ const FIX_PATH = [[0, 78], [0, -78]];
 const fin = (x) => typeof x === 'number' && Number.isFinite(x);
 
 /// Середина лестницы, нарисованной по линии: [x, y, x, y…] от её точки на схеме.
+// Длиннее лестница не бывает (HallFixture.maxRun): сотни ступеней вешали бы страницу.
+function fixLimited(path) {
+  let left = 1800;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const [a, b] = [path[i], path[i + 1]], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (d > left) return [...path.slice(0, i + 1), ...(left >= 4 ? [[a[0] + (b[0] - a[0]) * (left / d), a[1] + (b[1] - a[1]) * (left / d)]] : [])];
+    left -= d;
+  }
+  return path;
+}
+
 function fixPath(raw) {
   if (!Array.isArray(raw)) return FIX_PATH;
   const out = [], lim = (v) => Math.min(2500, Math.max(-2500, v));
@@ -425,7 +444,7 @@ function fixPath(raw) {
     const p = [lim(raw[i]), lim(raw[i + 1])], q = out[out.length - 1];
     if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= 4) out.push(p);
   }
-  return out.length < 2 ? FIX_PATH : out;
+  return out.length < 2 ? FIX_PATH : fixLimited(out);
 }
 
 /// Поля подписи → рисунок; null — обычная надпись.
@@ -470,33 +489,19 @@ export function hallFixtureParts(f) {
       add('handle', [[-12, -7], [0, -7]]);
       add('handle', [[0, 7], [12, 7]]);
     }
-    if (shape === 'arch') { add('column', [[-h - 4, 0]]); add('column', [[h + 4, 0]]); }
-    else for (const x of [-h - 2, h + 2]) add('jamb', [[x - 4, -10], [x + 4, -10], [x + 4, 10], [x - 4, 10]], { from: [x, -10], to: [x, 10] });
+    for (const x of [-h - 2, h + 2]) add('jamb', [[x - 4, -10], [x + 4, -10], [x + 4, 10], [x - 4, 10]], { from: [x, -10], to: [x, 10] });
     return out;
   }
-  const rail = (raw, posts) => {
+  const rail = (raw) => { // борт лестницы — как стена зала
     const line = [];
     for (const p of raw) { const q = line[line.length - 1]; if (!q || Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) > 0.01) line.push(p); }
-    const dots = [];
-    let left = 26;
-    for (let i = 0; i + 1 < line.length; i++) {
-      const [x0, y0] = line[i], [x1, y1] = line[i + 1], d = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
-      let at = left;
-      for (; at < d; at += 26) dots.push([x0 + (x1 - x0) * at / d, y0 + (y1 - y0) * at / d]);
-      left = at - d;
-    }
-    add('rail', line); add('dots', dots); add('posts', posts);
+    add('rail', line);
   };
   const flight = (n, total, at, knots) => {
-    const mid = (a1, b1, k) => [a1[0] + (b1[0] - a1[0]) * k, a1[1] + (b1[1] - a1[1]) * k];
     for (let i = 0; i < n; i++) {
       const s0 = total * i / n, s1 = total * (i + 1) / n, t = n === 1 ? 1 : i / (n - 1), p = at(s0), q = at(s1);
       const inner = knots.filter((k) => k > s0 + 0.01 && k < s1 - 0.01).map(at);
       add('step', [p[0], p[2], ...inner.map((k) => k[2]), q[2], q[0], ...inner.map((k) => k[0]).reverse()], { t, from: p[1], to: q[1] });
-      [0.32, 0.52, 0.7].forEach((k, j) => {
-        const c = at(s0 + (s1 - s0) * k), g = (i * 5 + j * 13) % 7 / 40;
-        add('grain', [mid(c[0], c[2], 0.06 + g), mid(c[0], c[2], 0.94 - g / 2)]);
-      });
       add('nose', [p[0], p[2]]);
     }
   };
@@ -505,14 +510,14 @@ export function hallFixtureParts(f) {
     for (let g = 5.5; g < sweep; g += 5.5) knots.push(g);
     add('base', [[0, 0], ...arc(r, from, from + sweep, 48)]);
     flight(15, sweep, (s) => [on(r0 * 0.7, from + s), on(r * 0.6, from + s), on(r, from + s)], knots);
-    rail(arc(r, from, from + sweep, 48), arc(r, from, from + sweep, 6));
+    rail(arc(r, from, from + sweep, 48));
     add('pole', arc(r0, 0, 360, 24));
     return out;
   }
   const p = f.path, hw = w / 2, last = p.length - 1;
   const dist = (x, y) => Math.sqrt((x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]));
   const dir = (i) => { const d = Math.max(dist(p[i], p[i + 1]), 0.001); return [(p[i + 1][0] - p[i][0]) / d, (p[i + 1][1] - p[i][1]) / d]; };
-  const pieces = [], knots = [], corners = [];
+  const pieces = [], knots = [];
   let cur = p[0], total = 0;
   for (let i = 0; i < last; i++) {
     const u = dir(i);
@@ -534,7 +539,6 @@ export function hallFixtureParts(f) {
       const r = cut / Math.tan(Math.abs(turn) / 2), arcLen = r * Math.abs(turn), n = Math.max(1, Math.ceil(Math.abs(turn) / 0.2));
       pieces.push({ at: total, size: arcLen, p: end, u, r, turn });
       for (let k = 0; k <= n; k++) knots.push(total + arcLen * k / n);
-      if (Math.abs(turn) > 0.5) { const side = turn > 0 ? 1 : -1; corners.push([end[0] - u[1] * side * r, end[1] + u[0] * side * r]); }
       total += arcLen;
       const v = dir(i + 1);
       cur = [p[i + 1][0] + v[0] * cut, p[i + 1][1] + v[1] * cut];
@@ -555,9 +559,9 @@ export function hallFixtureParts(f) {
   };
   const edge = [at(0), ...knots.map(at), at(total)], left = edge.map((e) => e[0]), right = edge.map((e) => e[2]);
   add('base', [...left, ...[...right].reverse()]);
-  flight(Math.max(2, Math.round(total / 17)), total, at, knots);
-  rail(left, [left[0], left[left.length - 1]]);
-  rail(right, [right[0], right[right.length - 1], ...corners]);
+  flight(Math.min(110, Math.max(2, Math.round(total / 17))), total, at, knots);
+  rail(left);
+  rail(right);
   return out;
 }
 
@@ -595,12 +599,9 @@ export function hallFixtureSvg(f, x, y) {
   const body = hallFixtureParts(f).map((p) => {
     switch (p.role) {
       case 'base': return under(p, 0.2, 3, 7) + under(p, 0.18, 2, 4);
-      case 'step': { const c = mix(mix(low, wood, 0.3), mix(wood, '#fff', 0.05), p.t); return area(p, grad(p, [[0, mix(c, '#fff', 0.1)], [0.5, c], [1, mix(c, '#000', 0.5)]])); }
-      case 'grain': return line(p, 0.8, '#000', 'stroke-opacity=".1"');
-      case 'nose': return `<g style="opacity:var(--ha-glowon)">${line(p, 4, 'var(--ha-glow)', 'stroke-opacity=".5"')}</g>` + line(p, 1.4, brass);
-      case 'rail': return dark(p, 5, 0.22, 2, 3.5) + line(p, 7.5, '#fff', 'stroke-opacity=".18" stroke-linecap="round"') + line(p, 4, mix(brass, '#000', 0.28), 'stroke-linecap="round"') + line(p, 2.8, brass, 'stroke-linecap="round"') + line(p, 0.9, shine, 'stroke-linecap="round" transform="translate(-.5 -.6)"');
-      case 'dots': return p.pts.map(([a, b]) => `<circle cx="${r(a)}" cy="${r(b)}" r="2.5" fill="${base(mix(brass, '#000', 0.4))}" style="fill:${mix(brass, '#000', 0.4)}"/><circle cx="${r(a - 0.4)}" cy="${r(b - 0.5)}" r="1.6" fill="${base(shine)}" style="fill:${shine}"/>`).join('');
-      case 'posts': return p.pts.map((o) => knob(o, 4.8)).join('');
+      case 'step': { const c = mix(mix('var(--ha-idlelow)', 'var(--ha-floor)', 0.45), mix('var(--ha-idle)', 'var(--ha-idlelow)', 0.35), p.t); return area(p, grad(p, [[0, mix(c, '#fff', 0.06)], [0.55, c], [1, mix(c, '#000', 0.32)]])); }
+      case 'nose': return line(p, 1.1, brass, 'stroke-opacity=".6"');
+      case 'rail': return dark(p, 8, 0.24, 2, 4) + line(p, 9, 'var(--ha-walledge)', 'stroke-linecap="round"') + line(p, 7, 'var(--ha-wall)', 'stroke-linecap="round"') + line(p, 1.4, brass, 'stroke-linecap="round"');
       case 'pole': { const q = f.shape === 'spiral' ? Math.max(7, f.len / 2 * 0.17) : 7; return knob([0, 0], q) + `<circle r="${r(q * 0.62)}" fill="${base(mix(low, '#000', 0.2))}" style="fill:${mix(low, '#000', 0.2)}"/>` + knob([0, 0], q * 0.4); }
       case 'glow': return area(p, grad(p, [[0, 'var(--ha-glow)', 0.24], [0.45, 'var(--ha-glow)', 0.09], [1, 'var(--ha-glow)', 0]]), 'filter="url(#haSoft)"');
       case 'sill': { const c = mix('var(--ha-floor)', brass, 0.32); return area(p, 'var(--ha-floor)') + area(p, grad(p, [[0, mix(c, '#fff', 0.12)], [0.5, c], [1, mix(c, '#000', 0.22)]])); }
@@ -611,7 +612,6 @@ export function hallFixtureSvg(f, x, y) {
       case 'hinge': return knob(p.pts[0], 2.2);
       case 'glass': return under(p, 0.2, 2, 4) + area(p, grad(p, [[0, '#EAF4F6', 0.8], [0.5, '#BCD3D8', 0.4], [1, '#E4F0F2', 0.7]])) + `<path d="${d(p.pts, true)}" fill="none" stroke="${base(brass)}" style="stroke:${brass}" stroke-width="1.3"/>`;
       case 'jamb': return under(p, 0.2, 2, 4) + area(p, grad(p, [[0, mix(wood, '#fff', 0.26)], [0.5, wood], [1, low]])) + `<path d="${d(p.pts, true)}" fill="none" stroke="${base(brass)}" style="stroke:${brass}" stroke-opacity=".85" stroke-width="1.1"/>`;
-      case 'column': { const [a, b] = p.pts[0].map(r); return `<circle cx="${a + 2}" cy="${b + 5}" r="12.5" fill="#000" fill-opacity=".28"/><circle cx="${a}" cy="${b}" r="12" fill="#BFAE95"/><circle cx="${r(a - 1.4)}" cy="${r(b - 1.8)}" r="9.6" fill="#DDD0BC"/><circle cx="${r(a - 2.6)}" cy="${r(b - 3.2)}" r="5.4" fill="#F4ECDF"/><circle cx="${a}" cy="${b}" r="11.2" fill="none" stroke="${base(brass)}" style="stroke:${brass}" stroke-width="1.6"/><circle cx="${a}" cy="${b}" r="8.6" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="2.2" stroke-dasharray=".9 3.6"/>`; }
       default: return '';
     }
   }).join('');

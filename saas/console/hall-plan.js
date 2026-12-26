@@ -4,7 +4,7 @@
 // Мебель и пол — hall-art.js (копия файла веб-версии гостя), места столов —
 // как в lib/utils/hall_layout.dart: доли x/y — от холста 1000 × 640 минус
 // плитка, плитка 104.
-import { FIX_TITLES, captionOf, hallDefsSvg, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallShortName, hallTableSvg, hallTopRect } from './hall-art.js';
+import { FIX_TITLES, captionOf, hallDefsSvg, hallDoorLines, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallShortName, hallTableSvg, hallTopRect } from './hall-art.js';
 
 const GEO = { bw: 1000, bh: 640, cw: 2496, ch: 2080, tile: 104 };
 const STONE = '/hall/stone-light.webp';
@@ -12,9 +12,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const r1 = (v) => Math.round(v * 10) / 10;
 
 /// Светлая тема кассы: схему чаще всего печатают на белом листе.
-const CSS = `.hall-plan{--ha-floor:#FAF7F2;--ha-wall:#FFFDF8;--ha-textidle:#3A2A1A;--ha-idle:#EBD8B8;--ha-idlelow:#D9BF96;--ha-wood:#7A5230;--ha-woodlow:#54351B;--ha-picked:#3B2D21;--ha-pickedlow:#231910;--ha-brass:#A87A38;--ha-glow:#FFB95E;--ha-glowon:0;--ha-lamp:#fff;--ha-lampon:.4;--ha-shade:#735230;--ha-dim:.2}
-.hall-plan .ha-glow,.hall-plan .ha-ring{display:none}.hall-plan .ha-edge{fill:#AD9873}.hall-plan .ha-top{fill:url(#hpIdle)}.hall-plan .ha-rim{fill:none;stroke:#A87A38;stroke-width:1.1;opacity:.7}
-.hall-plan .ha-seat{fill:#C2A683}.hall-plan .ha-shade{fill:url(#hpShade)}.hall-plan .ha-shine{fill:url(#hpShine)}.hall-plan .ha-dim{fill:#000;fill-opacity:.22}.hall-plan .ha-sofa{fill:#EFE2CC}.hall-plan .ha-back{fill:#CBB591}
+const CSS = `.hall-plan{--ha-floor:#FAF7F2;--ha-wall:#FFFDF8;--ha-walledge:#A68C6A;--ha-poolon:0;--ha-textidle:#3A2A1A;--ha-idle:#E2C594;--ha-idlelow:#CBA76F;--ha-wood:#7A5230;--ha-woodlow:#54351B;--ha-picked:#3B2D21;--ha-pickedlow:#231910;--ha-brass:#A87A38;--ha-glow:#FFB95E;--ha-glowon:0;--ha-lamp:#fff;--ha-lampon:.4;--ha-shade:#735230;--ha-dim:.2}
+.hall-plan .ha-glow,.hall-plan .ha-pool,.hall-plan .ha-ring{display:none}.hall-plan .ha-edge{fill:#AD9873}.hall-plan .ha-top{fill:url(#hpIdle)}.hall-plan .ha-rim{fill:none;stroke:#A87A38;stroke-width:1.1;opacity:.7}
+.hall-plan .ha-seat{fill:#B08D62}.hall-plan .ha-shade{fill:url(#hpShade)}.hall-plan .ha-shine{fill:url(#hpShine)}.hall-plan .ha-dim{fill:#000;fill-opacity:.22}.hall-plan .ha-sofa{fill:#E6D0AC}.hall-plan .ha-back{fill:#B99A6C}
 .hall-plan .ha-seam{fill:none;stroke:rgba(0,0,0,.16);stroke-width:.7}.hall-plan .ha-shelf{fill:#000;fill-opacity:.12}.hall-plan .ha-line{fill:none;stroke:#A87A38;stroke-width:1.6}
 .hall-plan .hw path{fill:none;stroke-linejoin:round;stroke-linecap:round}.hall-plan .e{stroke:#A68C6A;stroke-width:13}.hall-plan .b{stroke:#FFFDF8;stroke-width:10.6}.hall-plan .n{stroke:#A87A38;stroke-width:1.7}
 .hall-plan text{font-family:Onest,Arial,sans-serif;text-anchor:middle;dominant-baseline:middle;fill:#3A2A1A}.hall-plan .t{font-weight:700;letter-spacing:-.02em}.hall-plan .s{font-size:12.5px;font-weight:600;fill:#6D5A43}.hall-plan .l{font-size:17px;font-weight:600;fill:#6D5A43}`;
@@ -36,7 +36,7 @@ export function hallPlanSvg(z, stone = STONE) {
   const texts = [...z.labels.filter((l) => !hallFixtureOf(l)), ...fixes.filter((l) => l.text !== FIX_TITLES[l.fix.kind]).map((l) => { const c = captionOf(l.fix); return { text: l.text, x: l.x + c.dx, y: l.y + c.dy, anchor: c.anchor }; })];
   const fix = (kind) => fixes.filter((l) => l.fix.kind === kind).map((l) => hallFixtureSvg(l.fix, l.x, l.y)).join('');
   const walls = z.walls.map((w) => ({ pts: Array.from({ length: Math.floor(w.points.length / 2) }, (_, i) => [w.points[i * 2], w.points[i * 2 + 1]]), closed: !!w.closed })).filter((w) => w.pts.length > 1);
-  const rooms = hallRoomContours(walls, geoms), patches = hallPatches(rooms, geoms);
+  const rooms = hallRoomContours(walls, geoms, hallDoorLines(fixes)), patches = hallPatches(rooms, geoms);
   const xy = [...geoms.flatMap((g) => [[g.left, g.top], [g.left + g.w, g.top + g.h]]), ...walls.flatMap((w) => w.pts), ...rooms.flat(), ...patches.flatMap((p) => [[p.l, p.t], [p.r, p.b]]),
     ...fixes.flatMap((l) => [[l.x + l.box.l, l.y + l.box.t], [l.x + l.box.r, l.y + l.box.b]]), ...texts.flatMap((l) => [[l.x - 60, l.y - 20], [l.x + 60, l.y + 20]])];
   if (!xy.length) return '';
@@ -59,7 +59,7 @@ export function hallPlanSvg(z, stone = STONE) {
   // Краски — под своими именами: на той же странице может стоять и тёмная схема.
   const own = (s) => s.replace(/(url\(#|id=")ha(?=[A-Z])/g, '$1hp').replace(/href="hall\/stone-[a-z]+\.webp"/, `href="${stone}"`);
   return `<svg class="hall-plan" viewBox="${x0} ${y0} ${w} ${h}" role="img" aria-label="Схема зоны «${esc(z.name)}»"><style>${CSS}</style>
-    ${own(hallDefsSvg({ l: x0, t: y0, w, h }))}${floor ? own(hallFloorSvg(floor, hallRim(rooms, walls).map((x) => d(x.pts, x.closed)).join('') + pads)) : ''}
+    ${own(hallDefsSvg({ l: x0, t: y0, w, h }))}${floor ? own(hallFloorSvg(floor, hallRim(rooms, walls, hallDoorLines(fixes)).map((x) => d(x.pts, x.closed)).join('') + pads)) : ''}
     ${fix('stairs')}${walls.length ? `<g class="hw">${line('e')}${line('b')}${line('n')}</g>` : ''}${fix('door')}${tables}
     ${texts.map((l) => `<text class="l"${l.anchor && l.anchor !== 'middle' ? ` style="text-anchor:${l.anchor}"` : ''} x="${r1(l.x)}" y="${r1(l.y)}">${esc(l.text)}</text>`).join('')}</svg>`;
 }

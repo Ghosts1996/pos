@@ -13,6 +13,7 @@ import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
 import '../../widgets/data_wait.dart';
+import '../../utils/ask_date.dart';
 
 /// Выбор стола: (начало, длительность) → стол или null.
 typedef BanquetTablePicker = Future<TableModel?> Function(DateTime start, int durationMinutes);
@@ -230,7 +231,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
                 icon: const Icon(Icons.event),
                 label: Text(dd),
                 onPressed: () async {
-                  final d = await showDatePicker(
+                  final d = await askDay(
                     context: context,
                     initialDate: _date,
                     firstDate: DateTime.now().subtract(const Duration(days: 1)),

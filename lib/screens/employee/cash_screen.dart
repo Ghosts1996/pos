@@ -82,7 +82,9 @@ class _CashScreenState extends State<CashScreen> {
 
   Future<void> _pullToRefresh() async {
     _reloadSessions();
-    setState(() => _history = _loadHistory());
+    setState(() {
+      _history = _loadHistory();
+    });
     try {
       await Future.wait<Object>([if (_sessions != null) _sessions!, _history!]);
     } catch (_) {

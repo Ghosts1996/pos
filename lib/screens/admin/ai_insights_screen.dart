@@ -18,6 +18,7 @@ import '../../utils/human_error.dart';
 import '../../widgets/ai_assistant_sheet.dart';
 import '../../widgets/ai_rich_text.dart';
 import 'purchase_screen.dart';
+import '../../utils/ask_date.dart';
 
 /// Вид разбора: что считает ИИ, подпись, значок.
 class _Kind {
@@ -242,7 +243,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
       };
 
   Future<void> _pickRange() async {
-    final picked = await showDateRangePicker(
+    final picked = await askDays(
       context: context,
       firstDate: DateTime(2023),
       lastDate: DateTime.now().add(const Duration(days: 1)),

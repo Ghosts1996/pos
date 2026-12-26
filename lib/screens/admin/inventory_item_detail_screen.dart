@@ -486,6 +486,7 @@ class InventoryItemDetailScreen extends StatelessWidget {
                 TextField(controller: categoryCtrl, decoration: const InputDecoration(labelText: 'Категория')),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<InventoryUnit>(
+                  isExpanded: true,
                   initialValue: unit,
                   decoration: const InputDecoration(labelText: 'Единица измерения'),
                   items: InventoryUnit.values

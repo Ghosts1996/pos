@@ -263,9 +263,9 @@
 
 /* Зал: схема на мраморе, столы и стулья — как в кассе (gx-hall.js) */
 .gx-ha {
-  --ha-ground: #0B0705; --ha-floor: #110B08; --ha-wood: #7B5936; --ha-woodlow: #4C331D; --ha-idle: #54402E; --ha-idlelow: #33241A;
-  --ha-picked: #FDF6E9; --ha-pickedlow: #E6D7BF; --ha-chair: #C79A5C; --ha-chairoff: #937C64; --ha-sofa: #99643A; --ha-sofaback: #643D20;
-  --ha-sofaoff: #7C6552; --ha-sofaoffback: #4E3C2E; --ha-ring: #F3CF90; --ha-glow: #FFCB84; --ha-glowon: .36; --ha-brass: #D9AF6C;
+  --ha-ground: #0B0705; --ha-floor: #110B08; --ha-poolon: .3; --ha-wood: #A87536; --ha-woodlow: #6E4A21; --ha-idle: #8E6F4E; --ha-idlelow: #684D35;
+  --ha-picked: #FDF6E9; --ha-pickedlow: #E6D7BF; --ha-chair: #C79A5C; --ha-chairoff: #B89E80; --ha-sofa: #99643A; --ha-sofaback: #643D20;
+  --ha-sofaoff: #A2876A; --ha-sofaoffback: #6A523E; --ha-ring: #F3CF90; --ha-glow: #FFCB84; --ha-glowon: .36; --ha-brass: #D9AF6C;
 }
 .gx-ha-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .gx-map { position: absolute; left: 0; right: 0; top: 136px; bottom: 0; overflow: hidden; }
@@ -278,9 +278,10 @@
 .gx-ht .ha { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .gx-ht .ha-low { filter: drop-shadow(2px 5px 5px rgba(0, 0, 0, .34)); }
 .gx-ht .ha-glow { fill: url(#haGlow); display: none; }
+.gx-ht .ha-pool { fill: url(#haPool); }
 .gx-ht .ha-edge { fill: var(--ha-idlelow); filter: brightness(.72); }
 .gx-ht .ha-top { fill: url(#haIdle); }
-.gx-ht .ha-rim { fill: none; stroke: var(--ha-brass); stroke-width: 1.1; opacity: .7; }
+.gx-ht .ha-rim { fill: none; stroke: var(--ha-brass); stroke-width: 2; opacity: .95; }
 .gx-ht .ha-ring { fill: none; stroke: none; }
 .gx-ht .ha-seat { fill: var(--ha-chairoff); }
 .gx-ht .ha-shade { fill: url(#haShade); }

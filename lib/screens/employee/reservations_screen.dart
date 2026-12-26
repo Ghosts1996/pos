@@ -27,6 +27,7 @@ import '../../widgets/shift_flow.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/parse.dart';
 import '../../widgets/data_wait.dart';
+import '../../utils/ask_date.dart';
 
 /// Экран хостес: брони на выбранный день в реальном времени.
 /// Сюда мгновенно прилетают брони из клиентского приложения
@@ -616,7 +617,6 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
       ),
     );
     final amount = parseNumber(ctrl.text.trim().replaceAll(',', '.').replaceAll(' ', '')) ?? 0;
-    ctrl.dispose();
     if (ok != true) return;
     await _guard(() async {
       final note = await BanquetService.instance.acceptDeposit(
@@ -971,7 +971,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
   }
 
   Future<void> _pickDay() async {
-    final picked = await showDatePicker(
+    final picked = await askDay(
       context: context,
       initialDate: _day,
       firstDate: DateTime.now().subtract(const Duration(days: 30)),

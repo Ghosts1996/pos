@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../utils/stock_expiry.dart';
+import '../utils/ask_date.dart';
 
 /// Поле «Годен до» для прихода (только SaaS): необязательно. Нажатие —
 /// календарь, крестик — убрать срок. Высота нажатия ≥ 48.
@@ -17,7 +18,7 @@ class ExpiryField extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       onTap: () async {
         final now = DateTime.now();
-        final picked = await showDatePicker(
+        final picked = await askDay(
           context: context,
           initialDate: v ?? now.add(const Duration(days: 3)),
           firstDate: DateTime(now.year, now.month, now.day).subtract(const Duration(days: 30)),

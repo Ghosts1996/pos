@@ -241,7 +241,7 @@ class _TableDeposits extends StatelessWidget {
                     border: Border.all(color: AppColors.border, width: 0.8),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Column(children: [
+                  child: _InkColumn(children: [
                     for (var i = 0; i < tables.length; i++) ...[
                       if (i > 0) Divider(height: 1, thickness: 0.6, color: AppColors.border),
                       ListTile(
@@ -384,7 +384,7 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
               border: Border.all(color: AppColors.border, width: 0.8),
             ),
             clipBehavior: Clip.antiAlias,
-            child: Column(children: [
+            child: _InkColumn(children: [
               for (var i = 0; i < children.length; i++) ...[
                 if (i > 0) Divider(height: 1, thickness: 0.6, color: AppColors.border),
                 children[i],
@@ -492,4 +492,13 @@ class _WalletSettingsTabState extends State<_WalletSettingsTab> {
       ),
     );
   }
+}
+
+/// Столбец строк на цветной карточке: отклик нажатия виден поверх неё.
+class _InkColumn extends StatelessWidget {
+  final List<Widget> children;
+  const _InkColumn({required this.children});
+
+  @override
+  Widget build(BuildContext context) => Material(type: MaterialType.transparency, child: Column(children: children));
 }

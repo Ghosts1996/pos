@@ -269,6 +269,7 @@ class _VenueProfileScreenState extends State<VenueProfileScreen> {
             TextField(controller: _name, decoration: const InputDecoration(labelText: 'Название')),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _venueType,
               decoration: InputDecoration(
                 labelText: 'Тип заведения',

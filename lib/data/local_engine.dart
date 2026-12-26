@@ -1655,6 +1655,7 @@ class LocalEngine {
   }
 
   Future<void> _connect() async {
+    if (_stopped) return;
     _connecting = true;
     try {
       await _openSession();
@@ -1837,7 +1838,13 @@ class LocalEngine {
     _notifySub(s);
   }
 
-  bool _disposed = false;
+  bool _disposed = false, _stopped = false;
+
+  /// Для проверок: и заново не подключаться.
+  void debugStop() {
+    _stopped = true;
+    dispose();
+  }
 
   void dispose() {
     _disposed = true;

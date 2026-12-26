@@ -62,6 +62,44 @@ class HallFixture {
 
   static const maxPathPoints = 40;
 
+  /// Длиннее лестница не бывает (примерно 17 столов): нарисованная кругами в
+  /// сотни ступеней роняла кассу (видео 26.12.2026).
+  static const maxRun = 1800.0;
+
+  /// Лестница не длиннее [maxRun].
+  static List<Offset> limited(List<Offset> path) {
+    var left = maxRun;
+    for (var i = 0; i + 1 < path.length; i++) {
+      final d = (path[i + 1] - path[i]).distance;
+      if (d > left) return [...path.take(i + 1), if (left >= 4) path[i] + (path[i + 1] - path[i]) * (left / d)];
+      left -= d;
+    }
+    return path;
+  }
+
+  /// Что из нарисованного — лестница шириной [w]: до места, где она упёрлась
+  /// бы сама в себя. Рядом, стенка к стенке, — можно.
+  static List<Offset> untangled(List<Offset> path, double w) {
+    final out = <Offset>[];
+    for (final p in path) {
+      if (out.length > 2) {
+        final a = out.last, d = (p - a).distance, n = (d / 13).ceil();
+        for (var k = 1; k <= n; k++) {
+          final q = Offset.lerp(a, p, k / n)!;
+          for (var i = 0; i + 2 < out.length; i++) {
+            final s = out[i], v = out[i + 1] - s, l = v.distanceSquared;
+            final t = l == 0 ? 0.0 : (((q - s).dx * v.dx + (q - s).dy * v.dy) / l).clamp(0.0, 1.0);
+            // Соседний через угол кусок у поворота и так близко.
+            if (i + 3 == out.length && (q - out[i + 1]).distance <= w) continue;
+            if ((q - s - v * t).distance < w * 0.9) return limited(k > 2 ? [...out, Offset.lerp(a, p, (k - 1) / n)!] : out);
+          }
+        }
+      }
+      out.add(p);
+    }
+    return limited(out);
+  }
+
   static HallFixture? fromMap(Map<String, dynamic> d) {
     final kind = HallFixtureKind.of(d['kind']);
     if (kind == null) return null;
@@ -92,7 +130,7 @@ class HallFixture {
       final p = Offset(x.clamp(-2500, 2500).toDouble(), y.clamp(-2500, 2500).toDouble());
       if (out.isEmpty || (p - out.last).distance >= 4) out.add(p);
     }
-    return out.length < 2 ? or : out;
+    return out.length < 2 ? or : limited(out);
   }
 
   Map<String, dynamic> toMap() => {
@@ -120,12 +158,26 @@ class HallFixture {
 
   HallFixture fitted() => copyWith(len: len.clamp(minLen, maxLen).toDouble());
 
-  /// «Повернуть»: дверь — петли с другой стороны, потом в другую сторону;
-  /// лестница — на четверть, винтовая после полного круга — зеркально.
+  /// Дверь: распахивается в другую сторону (петли остаются на месте).
+  HallFixture get flipped => copyWith(angle: angle + 180, mirror: !mirror);
+
+  /// Дверь: петли у другого косяка.
+  HallFixture get rehung => copyWith(mirror: !mirror);
+
+  /// У раздвижной и у проёма распахиваться нечему, у двойной петли с обеих
+  /// сторон.
+  bool get canFlip => kind == HallFixtureKind.door && (shape == 'single' || shape == 'double');
+  bool get canRehang => kind == HallFixtureKind.door && shape == 'single';
+
+  /// Края двери на схеме, с заходом в стену: [at] — её середина.
+  (Offset, Offset) doorLine(Offset at) {
+    final a = angle * math.pi / 180, v = Offset(math.cos(a), math.sin(a)) * (len / 2 + 10);
+    return (at - v, at + v);
+  }
+
+  /// «Повернуть» лестницу: на четверть, винтовая после полного круга —
+  /// зеркально.
   HallFixture turned() {
-    if (kind == HallFixtureKind.door) {
-      return mirror ? copyWith(mirror: false, angle: angle + 180) : copyWith(mirror: true);
-    }
     if (isPath) return copyWith(path: [for (final p in path) Offset(-p.dy, p.dx)]);
     final next = (angle + 90) % 360;
     return copyWith(angle: next, mirror: next < 1 ? !mirror : mirror);
@@ -159,7 +211,20 @@ class HallFixture {
   /// Рисунок по частям вокруг середины. Та же геометрия — hallFixtureParts
   /// в saas/guest-web/app/hall-art.js: правите одно — правьте другое
   /// (сверяет test/hall_art_parity_test.dart).
-  List<HallFixturePart> get parts {
+  List<HallFixturePart> get parts => _drawn.parts;
+
+  // Рисунок и рамку спрашивают по много раз за кадр — считаем один раз. Мест
+  // больше, чем рисунков на схеме (HallLabel.maxCount).
+  static final _cache = <HallFixture, ({List<HallFixturePart> parts, Rect bounds})>{};
+  ({List<HallFixturePart> parts, Rect bounds}) get _drawn {
+    final had = _cache.remove(this);
+    if (had != null) return _cache[this] = had;
+    if (_cache.length >= 360) _cache.remove(_cache.keys.first);
+    final parts = _build();
+    return _cache[this] = (parts: List.unmodifiable(parts), bounds: _boundsOf(parts));
+  }
+
+  List<HallFixturePart> _build() {
     final out = <HallFixturePart>[];
     final a = angle * math.pi / 180, cos = math.cos(a), sin = math.sin(a);
     Offset put((double, double) p) {
@@ -203,53 +268,29 @@ class HallFixture {
         add('handle', [(-12, -7), (0, -7)]);
         add('handle', [(0, 7), (12, 7)]);
       }
-      if (shape == 'arch') {
-        add('column', [(-h - 4, 0)]);
-        add('column', [(h + 4, 0)]);
-      } else {
-        for (final x in [-h - 2, h + 2]) {
-          add('jamb', [(x - 4, -10), (x + 4, -10), (x + 4, 10), (x - 4, 10)], from: (x, -10), to: (x, 10));
-        }
+      for (final x in [-h - 2, h + 2]) {
+        add('jamb', [(x - 4, -10), (x + 4, -10), (x + 4, 10), (x - 4, 10)], from: (x, -10), to: (x, 10));
       }
       return out;
     }
-    // Ограждение: стекло, поручень, стойки, крепления — вдоль.
-    void rail(List<(double, double)> raw, List<(double, double)> posts) {
+    // Борт лестницы — как стена зала.
+    void rail(List<(double, double)> raw) {
       final line = <(double, double)>[];
       for (final p in raw) {
         if (line.isEmpty || (p.$1 - line.last.$1).abs() + (p.$2 - line.last.$2).abs() > 0.01) line.add(p);
       }
-      final dots = <(double, double)>[];
-      var left = 26.0;
-      for (var i = 0; i + 1 < line.length; i++) {
-        final (x0, y0) = line[i];
-        final (x1, y1) = line[i + 1];
-        final d = math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
-        var at = left;
-        for (; at < d; at += 26) {
-          dots.add((x0 + (x1 - x0) * at / d, y0 + (y1 - y0) * at / d));
-        }
-        left = at - d;
-      }
       add('rail', line);
-      add('dots', dots);
-      add('posts', posts);
     }
 
     // Ступени: поперечники лестницы от низа к верху. at(s) — левый край,
     // середина и правый край на расстоянии s от начала; knots — где край
     // изгибается (между ними он прямой).
     void flight(int n, double total, ((double, double), (double, double), (double, double)) Function(double s) at, List<double> knots) {
-      (double, double) mid((double, double) a, (double, double) b, double k) => (a.$1 + (b.$1 - a.$1) * k, a.$2 + (b.$2 - a.$2) * k);
       for (var i = 0; i < n; i++) {
         final s0 = total * i / n, s1 = total * (i + 1) / n, t = n == 1 ? 1.0 : i / (n - 1);
         final a = at(s0), b = at(s1);
         final inner = [for (final k in knots) if (k > s0 + 0.01 && k < s1 - 0.01) at(k)];
         add('step', [a.$1, a.$3, for (final k in inner) k.$3, b.$3, b.$1, for (final k in inner.reversed) k.$1], t: t, from: a.$2, to: b.$2);
-        for (final (j, k) in const [0.32, 0.52, 0.7].indexed) {
-          final c = at(s0 + (s1 - s0) * k), q = (i * 5 + j * 13) % 7 / 40;
-          add('grain', [mid(c.$1, c.$3, 0.06 + q), mid(c.$1, c.$3, 0.94 - q / 2)]);
-        }
         add('nose', [a.$1, a.$3]);
       }
     }
@@ -260,7 +301,7 @@ class HallFixture {
       (double, double) on(double q, double deg) => (q * math.cos(deg * math.pi / 180), q * math.sin(deg * math.pi / 180));
       add('base', [(0, 0), ...arc(r, from, from + sweep, 48)]);
       flight(15, sweep, (s) => (on(r0 * 0.7, from + s), on(r * 0.6, from + s), on(r, from + s)), [for (var g = 5.5; g < sweep; g += 5.5) g]);
-      rail(arc(r, from, from + sweep, 48), arc(r, from, from + sweep, 6));
+      rail(arc(r, from, from + sweep, 48));
       add('pole', arc(r0, 0, 360, 24));
       return out;
     }
@@ -275,7 +316,7 @@ class HallFixture {
     }
 
     final pieces = <({double at, double size, (double, double) p, (double, double) u, double r, double turn})>[];
-    final knots = <double>[], corners = <(double, double)>[];
+    final knots = <double>[];
     var cur = p.first, total = 0.0;
     for (var i = 0; i < last; i++) {
       final u = dir(i);
@@ -299,10 +340,6 @@ class HallFixture {
         pieces.add((at: total, size: arcLen, p: end, u: u, r: r, turn: turn));
         for (var k = 0; k <= n; k++) {
           knots.add(total + arcLen * k / n);
-        }
-        if (turn.abs() > 0.5) {
-          final side = turn > 0 ? 1.0 : -1.0;
-          corners.add((end.$1 - u.$2 * side * r, end.$2 + u.$1 * side * r));
         }
         total += arcLen;
         final v = dir(i + 1);
@@ -333,9 +370,9 @@ class HallFixture {
     final edge = [at(0), for (final k in knots) at(k), at(total)];
     final left = [for (final e in edge) e.$1], right = [for (final e in edge) e.$3];
     add('base', [...left, ...right.reversed]);
-    flight(math.max(2, (total / 17).round()), total, at, knots);
-    rail(left, [left.first, left.last]);
-    rail(right, [right.first, right.last, ...corners]);
+    flight((total / 17).round().clamp(2, 110), total, at, knots);
+    rail(left);
+    rail(right);
     return out;
   }
 
@@ -347,7 +384,9 @@ class HallFixture {
   }
 
   /// Рамка рисунка вокруг середины.
-  Rect get bounds {
+  Rect get bounds => _drawn.bounds;
+
+  static Rect _boundsOf(List<HallFixturePart> parts) {
     var l = 0.0, t = 0.0, r = 0.0, b = 0.0;
     for (final p in parts) {
       if (p.role == 'glow') continue;
@@ -363,10 +402,10 @@ class HallFixture {
 }
 
 /// Часть рисунка. Лестница: base — тень на полу, step — ступень (t — высота
-/// 0…1), grain — волокна дерева, nose — её передний край, rail — поручень, dots — крепления,
-/// posts — стойки, pole — столб. Дверь: glow — свет на полу, sill — порог,
+/// 0…1), nose — её передний край, rail — борт,
+/// pole — столб. Дверь: glow — свет на полу, sill — порог,
 /// inlay — латунь в пороге, leaf — полотно, panel — филёнка, handle — ручка,
-/// hinge — петля, glass — стекло, jamb — наличник, column — колонна.
+/// hinge — петля, glass — стекло, jamb — наличник.
 /// [from] и [to] — вдоль чего идёт свет и тень на этой части.
 class HallFixturePart {
   final String role;

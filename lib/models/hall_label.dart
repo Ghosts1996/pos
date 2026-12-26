@@ -25,6 +25,9 @@ class HallLabel {
 
   static const int maxLength = 40;
 
+  /// Подписей, дверей и лестниц на все зоны.
+  static const int maxCount = 300;
+
   const HallLabel({required this.id, required this.zone, required this.text, required this.at, this.fixture});
 
   factory HallLabel.fromMap(String id, Map<String, dynamic> d) {

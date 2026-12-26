@@ -13,6 +13,12 @@ import 'hall_fixture_art.dart';
 import 'hall_floor.dart';
 import 'hall_table_art.dart';
 
+/// Двери и проёмы схемы отрезками — ими закрыты помещения (hallRoomContours).
+List<HallDoorLine> hallDoorLines(List<HallLabel> labels) => [
+      for (final l in labels)
+        if (l.fixture?.kind == HallFixtureKind.door) l.fixture!.doorLine(l.at),
+    ];
+
 /// Стены зала «как на чертеже»: мягкая тень под стеной, светлый контур и
 /// тело стены между двумя линиями контура, помещение внутри замкнутого
 /// контура чуть подсвечено.
@@ -222,14 +228,18 @@ class HallWallsPainter extends CustomPainter {
     void shadows(Canvas c) {
       final soft = stroke(Colors.black.withValues(alpha: HallArt.isLight ? 0.2 : 0.5), _thick + 3)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
+      // Одной тенью: размытие на весь зал у каждой стены своё — долго и
+      // много памяти видеочипа.
+      final all = Path();
       for (final p in paths.values) {
-        c.drawPath(p.shift(const Offset(2, 6)), soft);
+        all.addPath(p, const Offset(2, 6));
       }
+      c.drawPath(all, soft);
     }
 
     if (room != null) {
       paintHallFloor(canvas, room, floor,
-          key: [for (final w in shown) '${w.closed}${w.points}'].join() + '${identityHashCode(rooms)}$patches', rim: () => hallFloorRim(rooms, patches, shown), shadows: shadow ? shadows : null);
+          key: [for (final w in shown) '${w.closed}${w.points}'].join() + '${identityHashCode(rooms)}$patches', rim: () => hallFloorRim(rooms, patches, shown, hallDoorLines(labels)), shadows: shadow ? shadows : null);
     } else if (shadow) {
       shadows(canvas);
     }

@@ -730,7 +730,8 @@ class _CompactCameraScannerDialogState extends State<_CompactCameraScannerDialog
                         state.torchState == TorchState.on ? Icons.flash_on : Icons.flash_off,
                       ),
                     ),
-                    onPressed: () => _controller.toggleTorch(),
+                    // Камера ещё не открылась или без вспышки — просто ничего.
+              onPressed: () => _controller.toggleTorch().catchError((_) {}),
                   ),
                 IconButton(
                   icon: const Icon(Icons.close),
@@ -1183,7 +1184,8 @@ void initState() {
                   state.torchState == TorchState.on ? Icons.flash_on : Icons.flash_off,
                 ),
               ),
-              onPressed: () => _controller.toggleTorch(),
+              // Камера ещё не открылась или без вспышки — просто ничего.
+              onPressed: () => _controller.toggleTorch().catchError((_) {}),
             ),
         ],
       ),

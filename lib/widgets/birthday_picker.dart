@@ -52,6 +52,7 @@ class _BirthdayDialogState extends State<_BirthdayDialog> {
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (note.isNotEmpty) ...[Text(note), const SizedBox(height: 14)],
         DropdownButtonFormField<int>(
+          isExpanded: true,
           key: const ValueKey('birthday-month'),
           initialValue: _month,
           decoration: InputDecoration(labelText: monthLabel),
@@ -63,6 +64,7 @@ class _BirthdayDialogState extends State<_BirthdayDialog> {
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<int>(
+          isExpanded: true,
           key: ValueKey('birthday-day-$_month'),
           initialValue: _day,
           decoration: InputDecoration(labelText: dayLabel),

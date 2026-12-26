@@ -19,7 +19,7 @@ import {
   disableNetwork, enableNetwork, writeBatch,
 } from './zal-db.js';
 // Перевод интерфейса (8 языков) — словари i18n/<язык>.json.
-import { FIX_TITLES, captionOf, hallDefsSvg, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
+import { FIX_TITLES, captionOf, hallDefsSvg, hallDoorLines, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallTableSvg, hallTopRect, hallShortName } from './hall-art.js';
 import { mountHallView } from './hall-view.js';
 import { LANGS, setLang, savedLang, currentLang, langInfo, t as tr } from './i18n.js';
 
@@ -6035,13 +6035,14 @@ function hallWallGeom(w) {
 function hallWallsSvg(walls, area, labels, spots) {
   const r = (v) => Math.round(v * 10) / 10;
   const d = (pts, closed) => 'M' + pts.map(([x, y]) => `${r(x)} ${r(y)}`).join(' L') + (closed ? ' Z' : '');
-  const rooms = hallRoomContours(walls, spots);
+  const ways = hallDoorLines(labels);
+  const rooms = hallRoomContours(walls, spots, ways);
   const patches = hallPatches(rooms, spots);
   // Скруглённая площадка — по часовой стрелке, как и контуры: слитые места не «вырезаются».
   const pad = (x, y, dx, dy, q) => `M${r(x + q)} ${r(y)}h${r(dx - q * 2)}a${q} ${q} 0 0 1 ${q} ${q}v${r(dy - q * 2)}a${q} ${q} 0 0 1 ${-q} ${q}h${r(q * 2 - dx)}a${q} ${q} 0 0 1 ${-q} ${-q}v${r(q * 2 - dy)}a${q} ${q} 0 0 1 ${q} ${-q}z`;
   const pads = patches.map((p) => pad(p.l, p.t, p.r - p.l, p.b - p.t, 30)).join('');
   const floor = rooms.map((p) => d(p, true)).join('') + pads;
-  const rim = hallRim(rooms, walls).map((x) => d(x.pts, x.closed)).join('') + pads;
+  const rim = hallRim(rooms, walls, ways).map((x) => d(x.pts, x.closed)).join('') + pads;
   const xy = rooms.flat().concat(patches.flatMap((p) => [[p.l, p.t], [p.r, p.b]])), xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
   const box = xy.length ? { l: Math.min(...xs), t: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) } : { l: area.l, t: area.t, w: area.w, h: area.h };
   const fix = (kind) => labels.filter((x) => x.fix && x.fix.kind === kind).map((x) => hallFixtureSvg(x.fix, x.x, x.y)).join('');
@@ -6235,11 +6236,11 @@ function screenHall(pickMode) {
   // Стены зала — как нарисовал администратор. Нет доступа (старые правила)
   // — схема просто без стен.
   sub(onSnapshot(collection(state.root, 'hallWalls'), (snap) => {
-    walls = snap.docs.map(parseHallWall).filter((w) => w.pts.length >= 2);
+    walls = snap.docs.map(parseHallWall).filter((w) => w.pts.length >= 2).slice(0, 400);
     draw(tables);
   }, () => {}));
   sub(onSnapshot(collection(state.root, 'hallLabels'), (snap) => {
-    labels = snap.docs.map(parseHallLabel).filter((l) => l.text);
+    labels = snap.docs.map(parseHallLabel).filter((l) => l.text).slice(0, 300);
     draw(tables);
   }, () => {}));
 

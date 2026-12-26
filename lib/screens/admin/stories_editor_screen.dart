@@ -394,6 +394,7 @@ class _StoriesEditorScreenState extends State<StoriesEditorScreen> {
                   ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: action,
                   decoration: const InputDecoration(labelText: 'Кнопка ведёт'),
                   items: const [

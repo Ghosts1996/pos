@@ -24,6 +24,9 @@ class HallWall {
   /// Углов в одной стене не больше — длинный контур режется на несколько.
   static const int maxPoints = 200;
 
+  /// Стен на все зоны: больше схема не показывает и не даёт добавить.
+  static const int maxCount = 400;
+
   const HallWall({required this.id, required this.zone, required this.points, this.closed = false});
 
   factory HallWall.fromMap(String id, Map<String, dynamic> d) {

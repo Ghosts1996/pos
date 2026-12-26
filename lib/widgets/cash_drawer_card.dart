@@ -296,7 +296,6 @@ class CashDrawerCard extends StatelessWidget {
         ],
       ),
     );
-    ctrl.dispose();
     if (value == null || value < 0) return;
     try {
       await FirestoreService().setOpeningCash(shift.id, value);

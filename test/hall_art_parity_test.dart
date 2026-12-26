@@ -113,6 +113,25 @@ console.log(JSON.stringify(hallRoomContours(${jsonEncode(walls)}.map((pts) => ({
     expect(hallRoomContours([HallWall(id: 'x', zone: '', points: const [Offset(0, 0), Offset(900, 0), Offset(900, 900)])]), isEmpty);
   });
 
+  test('дверь закрывает помещение: тамбур с широким проёмом — с полом, у гостя так же', () {
+    // Проём шире трёх клеток: без двери это улица.
+    final walls = [
+      [[0, 400], [900, 400], [900, 900], [0, 900], [0, 400]],
+      [[100, 0], [700, 0], [700, 400]],
+    ];
+    final list = [for (final (i, w) in walls.indexed) HallWall(id: '$i', zone: '', points: [for (final p in w) Offset(p[0].toDouble(), p[1].toDouble())])];
+    final tables = [const Rect.fromLTWH(300, 600, 104, 104)];
+    final doors = [(const Offset(100, 0), const Offset(100, 400))];
+    bool floor(List<List<Offset>> r) => hallFloorPath(r, const [])!.contains(const Offset(400, 200));
+    expect(floor(hallRoomContours(list, tables)), isFalse);
+    final mine = hallRoomContours(list, tables, doors);
+    expect(floor(mine), isTrue);
+    final web = node('''
+import { hallRoomContours } from './saas/guest-web/app/hall-art.js';
+console.log(JSON.stringify(hallRoomContours(${jsonEncode(walls)}.map((pts) => ({ pts, closed: false })), [{ left: 300, top: 600, w: 104, h: 104 }], [[[100, 0], [100, 400]]])));''') as List;
+    expect(web, [for (final l in mine) [for (final p in l) [p.dx, p.dy]]]);
+  });
+
   test('пол понимает, где зал: широкий вход, колонна, веранда, две комнаты, внутренняя комната', () {
     Rect at(double x, double y) => Rect.fromCenter(center: Offset(x, y), width: 104, height: 104);
     // (что проверяем, стены [точки, замкнута], столы, где пол, где пола нет, сколько площадок снаружи)

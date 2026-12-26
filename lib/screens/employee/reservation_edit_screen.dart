@@ -7,6 +7,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
 import '../../widgets/editor_parts.dart';
 import '../../widgets/save_bar.dart';
+import '../../utils/ask_date.dart';
 
 /// Перенос и правка брони: гость позвонил — «давайте на час позже и нас уже
 /// шестеро». Раньше бронь приходилось отменять и заводить заново.
@@ -41,7 +42,7 @@ class _ReservationEditScreenState extends State<ReservationEditScreen> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final d = await showDatePicker(
+    final d = await askDay(
       context: context,
       initialDate: _start.isBefore(now) ? now : _start,
       firstDate: DateTime(now.year, now.month, now.day),

@@ -16,6 +16,7 @@ import '../../services/venue_service.dart';
 import 'cash_screen.dart';
 import '../../widgets/shift_flow.dart';
 import '../../utils/adaptive.dart';
+import '../../utils/ask_date.dart';
 
 enum _Period { shift, pastShift, custom }
 
@@ -111,7 +112,7 @@ class _XReportScreenState extends State<XReportScreen> {
 
   Future<void> _pickCustomRange() async {
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
+    final picked = await askDays(
       context: context,
       firstDate: DateTime(now.year - 2),
       lastDate: now,

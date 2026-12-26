@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show VertexMode, Vertices;
 
 import 'package:flutter/material.dart';
 
@@ -6,8 +7,8 @@ import '../models/hall_fixture.dart';
 import 'hall_table_art.dart';
 
 /// Рисует дверь или лестницу на схеме, середина — в точке [at]: вид сверху,
-/// как настоящие — ореховые ступени с подсветкой под краем, стекло и
-/// латунный поручень, приоткрытое полотно с ручкой, свет из проёма. Краски —
+/// как настоящие — каменные ступени с латунной кромкой и бортами в тон стен,
+/// приоткрытое полотно с ручкой, свет из проёма. Краски —
 /// мебельные (HallArt), поэтому у гостя — в цветах заведения. На сайте то
 /// же рисует hallFixtureSvg (saas/guest-web/app/hall-art.js).
 void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color floor, required Color wall, Color? selected}) {
@@ -54,41 +55,54 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
       canvas.drawRRect(box, line(selected, 2.2));
     }
   }
+  // Ступени — одной заливкой: у каждой свой градиент перегружал видеочип.
+  final steps = <Offset>[], shades = <Color>[], noses = Path();
+  void flushSteps() {
+    if (steps.isEmpty) return;
+    canvas.drawVertices(Vertices(VertexMode.triangles, steps, colors: shades), BlendMode.dst, Paint());
+    canvas.drawPath(noses, line(brass.withValues(alpha: 0.6), 1.1)..strokeCap = StrokeCap.butt);
+    steps.clear();
+    shades.clear();
+    noses.reset();
+  }
+
   for (final p in f.parts) {
+    if (p.role != 'step' && p.role != 'nose') flushSteps();
     switch (p.role) {
       case 'base':
         canvas.drawPath(path(p.points, true).shift(const Offset(4, 9)), shadow(0.6, 9));
       case 'step':
-        // Выше — светлее; к следующей ступени уходит в тень.
-        final top = mix(mix(woodLow, wood, 0.30), light ? mix(wood, Colors.white, 0.12) : wood, p.t);
-        canvas.drawPath(path(p.points, true), grad(p, [mix(top, Colors.white, 0.10), top, mix(top, Colors.black, 0.50)], const [0, 0.5, 1]));
-      case 'grain':
-        canvas.drawPath(path(p.points, false), line(Colors.black.withValues(alpha: 0.10), 0.8));
+        // Каменные ступени в тон столам: ниже — темнее, почти как пол.
+        final top = mix(mix(art.idleLow, floor, 0.45), mix(art.idle, art.idleLow, 0.35), p.t);
+        final front = mix(top, Colors.white, 0.06), back = mix(top, Colors.black, light ? 0.14 : 0.32);
+        // Пары «левый край — правый край» от передней кромки к задней.
+        final pts = p.points, n = pts.length ~/ 2;
+        var rows = [for (var i = 0; i < n; i++) (i == 0 ? pts[0] : pts[pts.length - i], pts[i + 1])];
+        if (rows.length == 2) {
+          rows = [rows[0], (Offset.lerp(rows[0].$1, rows[1].$1, 0.55)!, Offset.lerp(rows[0].$2, rows[1].$2, 0.55)!), rows[1]];
+        }
+        Color shade(int i) {
+          final k = i / (rows.length - 1);
+          return k <= 0.5 ? mix(front, top, k * 2) : mix(top, back, k * 2 - 1);
+        }
+        for (var i = 0; i + 1 < rows.length; i++) {
+          final (a, b) = rows[i];
+          final (c, d) = rows[i + 1];
+          final s = shade(i), q = shade(i + 1);
+          steps.addAll([a, b, d, a, d, c]);
+          shades.addAll([s, s, q, s, q, q]);
+        }
       case 'nose':
-        // Подсветка под краем и латунная кромка.
-        final edge = path(p.points, false);
-        if (!light) {
-          canvas.drawPath(edge, line(art.glow.withValues(alpha: 0.30), 5)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.6));
-        }
-        canvas.drawPath(edge, line(light ? brass : mix(brass, art.glow, 0.5), 1.4)..strokeCap = StrokeCap.butt);
+        noses.addPolygon(p.points, false);
       case 'rail':
+        // Борт — та же стена с латунной нитью, только тоньше.
         final r = path(p.points, false);
-        canvas.drawPath(r.shift(const Offset(2, 4)), shadow(0.5, 2.4)
+        canvas.drawPath(r.shift(const Offset(2, 4)), shadow(0.5, 3)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 5);
-        canvas.drawPath(r, line(Colors.white.withValues(alpha: light ? 0.55 : 0.16), 7.5));
-        canvas.drawPath(r, line(mix(brass, Colors.black, 0.28), 4));
-        canvas.drawPath(r, line(brass, 2.8));
-        canvas.drawPath(r.shift(const Offset(-0.5, -0.6)), line(shine.withValues(alpha: 0.85), 0.9));
-      case 'dots':
-        for (final o in p.points) {
-          canvas.drawCircle(o, 2.5, fill(mix(brass, Colors.black, 0.4)));
-          canvas.drawCircle(o + const Offset(-0.4, -0.5), 1.6, fill(shine));
-        }
-      case 'posts':
-        for (final o in p.points) {
-          knob(o, 4.8);
-        }
+          ..strokeWidth = 9);
+        canvas.drawPath(r, line(light ? mix(wall, const Color(0xFF8A6A42), 0.42) : mix(wall, Colors.black, 0.45), 9));
+        canvas.drawPath(r, line(wall, 7));
+        canvas.drawPath(r, line(brass.withValues(alpha: light ? 0.75 : 0.9), 1.4));
       case 'pole':
         final c = p.points.fold(Offset.zero, (a, b) => a + b) / p.points.length.toDouble();
         final r = (p.points.first - c).distance;
@@ -130,20 +144,6 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
         canvas.drawPath(s.shift(const Offset(2, 4)), shadow(0.45, 3));
         canvas.drawPath(s, grad(p, [mix(wood, Colors.white, 0.26), wood, mix(woodLow, Colors.black, 0.05)]));
         canvas.drawPath(s, line(brass.withValues(alpha: 0.85), 1.1));
-      case 'column':
-        final c = p.points.first;
-        canvas.drawCircle(c + const Offset(3, 6), 12, shadow(0.6, 5));
-        final marble = light ? const Color(0xFFF4ECDF) : const Color(0xFFCDBCA3);
-        canvas.drawCircle(c, 12, Paint()
-          ..shader = RadialGradient(center: const Alignment(-0.4, -0.5), radius: 1.1, colors: [mix(marble, Colors.white, 0.5), marble, mix(marble, Colors.black, 0.45)], stops: const [0, 0.5, 1])
-              .createShader(Rect.fromCircle(center: c, radius: 12)));
-        canvas.drawCircle(c, 11.2, line(brass, 1.6));
-        canvas.drawCircle(c, 7, line(mix(marble, Colors.black, 0.3).withValues(alpha: 0.6), 0.9));
-        // Каннелюры колонны — тонкими лучами.
-        for (var i = 0; i < 12; i++) {
-          final v = Offset(math.cos(i * math.pi / 6), math.sin(i * math.pi / 6));
-          canvas.drawLine(c + v * 7.6, c + v * 9.8, line(Colors.black.withValues(alpha: 0.16), 0.9));
-        }
     }
   }
   canvas.restore();

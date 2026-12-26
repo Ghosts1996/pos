@@ -285,6 +285,7 @@ class _StockTabState extends State<_StockTab> {
                   ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<InventoryUnit>(
+                  isExpanded: true,
                   initialValue: unit,
                   decoration: const InputDecoration(labelText: 'Единица измерения'),
                   items: InventoryUnit.values

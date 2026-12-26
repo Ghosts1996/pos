@@ -206,7 +206,6 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         ),
       ),
     );
-    ctrl.dispose();
     return result;
   }
 
@@ -377,7 +376,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           ],
         );
       }),
-    ).whenComplete(sumCtrl.dispose);
+    );
   }
 
   /// «Время в счёт»: строка со временем за столом, повторно — пересчёт.

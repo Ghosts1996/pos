@@ -24,8 +24,11 @@ import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/theme/app_colors.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
+import 'package:hookah_pos/utils/hall_layout.dart';
+import 'package:hookah_pos/utils/hall_room.dart';
 import 'package:hookah_pos/widgets/hall_plan_view.dart';
 import 'package:hookah_pos/widgets/hall_walls_painter.dart';
+import 'package:hookah_pos/widgets/table_tile.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/close_screen.dart';
@@ -60,6 +63,8 @@ void main() {
     }
   }
 
+  // Столы стенда нужны и соседним проверкам — вернём.
+  final before = <String, Map<String, dynamic>>{};
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     final l = FontLoader('Onest');
@@ -76,6 +81,9 @@ void main() {
     engine.start();
     AppDb.debugUse(LocalFirestore(engine), engine: engine);
     AppScope.enterTenant('tenantA');
+    for (final d in (await AppScope.col('tables').get()).docs) {
+      before[d.id] = d.data();
+    }
   });
   setUp(() async {
     await wipe(['tables', 'hallWalls', 'hallLabels']);
@@ -85,6 +93,9 @@ void main() {
   });
   tearDownAll(() async {
     await wipe(['tables', 'hallWalls', 'hallLabels']);
+    for (final e in before.entries) {
+      await AppScope.col('tables').doc(e.key).set(e.value);
+    }
     engine.dispose();
   });
 
@@ -144,12 +155,20 @@ void main() {
     expect(d.fixture!.angle, 180, reason: 'открывается внутрь — туда, где палец');
     await shot(t, 'door');
     final before = d.fixture!;
-    await t.tap(find.text('Повернуть'));
+    await t.tap(find.text('Петли'));
     await settle(t);
     d = (await saved(t)).single;
-    expect(d.fixture!.mirror, isNot(before.mirror));
+    expect((d.fixture!.mirror, d.fixture!.angle), (!before.mirror, 180));
+    await t.tap(find.text('В другую сторону'));
+    await settle(t);
+    d = (await saved(t)).single;
+    expect((d.fixture!.mirror, d.fixture!.angle), (before.mirror, 0), reason: 'наружу, петли у того же косяка');
     await t.tap(find.text('Двойная'));
     await settle(t);
+    expect(find.text('Петли'), findsNothing);
+    await t.tap(find.text('В другую сторону'));
+    await settle(t);
+    expect((await saved(t)).single.fixture!.angle, 180, reason: 'двойная тоже распахивается в другую сторону');
     await t.tap(find.byTooltip('Размер: больше'));
     await settle(t);
     d = (await saved(t)).single;
@@ -263,6 +282,49 @@ void main() {
     await closeScreen(t);
   });
 
+  // Видео 26.12.2026: лестницу рисовали кругами одним движением — касса закрылась.
+  testWidgets('лестница кругами и на весь зал: ступеней в меру, кадры быстрые, касса жива', (t) async {
+    await open(t);
+    await t.tap(find.text('Стены'));
+    await settle(t);
+    await t.tap(find.text('Лестница'));
+    await settle(t);
+    for (final straight in [true, false]) {
+      if (!straight) await t.tap(find.text('Ровно'));
+      await settle(t, 2);
+      final g = await t.startGesture(at(t, const Offset(560, 340)));
+      final clock = Stopwatch()..start();
+      var worst = 0;
+      for (var i = 0; i < 1500; i++) {
+        final a = i / 24;
+        await g.moveTo(at(t, Offset(420 + 140 * math.cos(a) + i % 7, 340 + 110 * math.sin(a * 1.02))));
+        if (i % 4 == 0) {
+          final from = clock.elapsedMilliseconds;
+          await t.pump(const Duration(milliseconds: 16));
+          worst = math.max(worst, clock.elapsedMilliseconds - from);
+        }
+      }
+      if (straight) await shot(t, 'circles');
+      await g.up();
+      await settle(t);
+      final f = (await saved(t)).single.fixture!;
+      expect(f.parts.where((p) => p.role == 'step').length, lessThan(111));
+      var run = 0.0;
+      for (var i = 0; i + 1 < f.path.length; i++) {
+        run += (f.path[i + 1] - f.path[i]).distance;
+      }
+      expect(run, lessThan(900), reason: 'круг один: сама сквозь себя лестница не идёт');
+      expect(worst, lessThan(250), reason: 'кадр $worst мс');
+      expect(t.takeException(), isNull);
+      await t.tap(find.text('Удалить'));
+      await settle(t);
+      expect(await saved(t), isEmpty);
+    }
+    await closeScreen(t);
+    // Рисовали долго: последний ответ сервера приходит позже обычного.
+    await closeScreen(t);
+  });
+
   testWidgets('стена удалена — «Вернуть» в панели и возвращает; сообщения — над панелью', (t) async {
     await open(t, scale: 1.3);
     await t.tap(find.text('Стены'));
@@ -321,6 +383,62 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       expect(t.takeException(), isNull);
       await shot(t, light ? 'all-light' : 'all-dark');
+      await closeScreen(t);
+    });
+
+    // Зал владельца: тамбур и лестница за проёмом пристроены отдельной стеной.
+    testWidgets('тамбур с лестницей: пол есть и там, ${light ? 'светлая' : 'тёмная'} тема', (t) async {
+      AppColors.palette = light ? AppPalette.light : AppPalette.dark;
+      addTearDown(() => AppColors.palette = AppPalette.dark);
+      Offset p(double x, double y) => Offset((x - 10) / 0.88 + 26, (y - 638) / 0.88 + 26);
+      const door = HallFixtureKind.door;
+      HallLabel fx(String id, HallFixture f, Offset at) => HallLabel(id: id, zone: '', text: f.kind.title, at: at, fixture: f);
+      final walls = [
+        HallWall(id: 'a', zone: '', closed: true, points: [p(10, 785), p(697, 785), p(697, 638), p(892, 638), p(892, 1128), p(352, 1128), p(352, 1348), p(10, 1348)]),
+        HallWall(id: 'b', zone: '', points: [p(328, 711), p(623, 711), p(623, 785)]),
+        HallWall(id: 'c', zone: '', points: [p(671, 1128), p(671, 1324), p(892, 1324), p(892, 1128)]),
+        HallWall(id: 'd', zone: '', points: [p(10, 982), p(230, 982)]),
+        HallWall(id: 'e', zone: '', points: [p(181, 1348), p(181, 1175)]),
+      ];
+      final labels = [
+        fx('1', HallFixture.fresh(door, 'arch').copyWith(angle: 90), p(328, 748)),
+        fx('2', HallFixture.fresh(door, 'single').copyWith(angle: 270, len: 64), p(500, 748)),
+        fx('3', HallFixture.fresh(door, 'double').copyWith(angle: 180), p(560, 785)),
+        fx('4', HallFixture.fresh(door, 'single'), p(780, 1128)),
+        fx('5', HallFixture.fresh(HallFixtureKind.stairs, 'path').copyWith(w: 58, path: const [Offset(-70, 0), Offset(70, 0)]), p(404, 748)),
+        HallLabel(id: '6', zone: '', text: 'Выход', at: p(560, 748)),
+        HallLabel(id: '7', zone: '', text: 'WC', at: p(780, 1224)),
+      ];
+      TableModel table(String n, String shape, double x, double y, int seats, {int rot = 0, bool busy = false}) {
+        final probe = TableModel(id: n, name: n, x: 0, y: 0, seats: seats, shape: shape, rotation: rot);
+        final s = hallTileSize(probe), at = p(x, y) - s.center(Offset.zero);
+        return TableModel(id: n, name: n, seats: seats, shape: shape, rotation: rot, x: at.dx / (kHallBasis.width - s.width), y: at.dy / (kHallBasis.height - s.height), status: busy ? 'occupied' : 'free');
+      }
+
+      final tables = [
+        table('4', 'long', 132, 884, 6), table('5', 'square', 84, 1055, 2), table('3', 'square', 328, 1080, 2), table('бар', 'bar', 548, 1030, 3),
+        table('6', 'long', 793, 760, 8, rot: 1, busy: true), table('VIP 2', 'corner', 96, 1262, 4, rot: 3), table('VIP 1', 'corner', 268, 1262, 4),
+      ];
+      final spots = [for (final x in tables) if (hallTileOffset(x) case final o) Offset(o.left, o.top) & hallTileSize(x)];
+      final floor = hallFloorPath(hallRoomContours(walls, spots, hallDoorLines(labels)), const [])!;
+      for (final (x, y, what) in [(560.0, 735.0, 'тамбур'), (404.0, 735.0, 'лестница'), (780.0, 1230.0, 'WC'), (560.0, 900.0, 'зал')]) {
+        expect(floor.contains(p(x, y)), isTrue, reason: what);
+      }
+      expect(floor.contains(p(500, 1250)), isFalse, reason: 'двор между VIP и WC — не помещение');
+      // Без самой двери проём тоже закрывается мысленно.
+      expect(hallFloorPath(hallRoomContours(walls, spots), const [])!.contains(p(560, 735)), isTrue);
+      t.view.physicalSize = const Size(1080, 1000);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.current,
+        home: Scaffold(body: HallPlanView(tables: tables, walls: walls, labels: labels, tileBuilder: (x) => TableTile(table: x))),
+      ));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(t.takeException(), isNull);
+      await shot(t, light ? 'lobby-light' : 'lobby-dark');
       await closeScreen(t);
     });
   }

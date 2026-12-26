@@ -356,7 +356,7 @@ class FirestoreService {
       _k(),
       () => AppScope.col('hallWalls')
           .snapshots()
-          .map((snap) => snap.docs.map(HallWall.fromDoc).where((w) => w.isValid).toList())
+          .map((snap) => snap.docs.map(HallWall.fromDoc).where((w) => w.isValid).take(HallWall.maxCount).toList())
           .transform(StreamTransformer.fromHandlers(handleError: (e, st, sink) => sink.add(const <HallWall>[]))));
 
   /// Id новой стены — известен сразу, до ответа базы: «Отменить» может
@@ -373,7 +373,7 @@ class FirestoreService {
       _k(),
       () => AppScope.col('hallLabels')
           .snapshots()
-          .map((snap) => snap.docs.map(HallLabel.fromDoc).where((l) => l.isValid).toList())
+          .map((snap) => snap.docs.map(HallLabel.fromDoc).where((l) => l.isValid).take(HallLabel.maxCount).toList())
           .transform(StreamTransformer.fromHandlers(handleError: (e, st, sink) => sink.add(const <HallLabel>[]))));
 
   String newHallLabelId() => AppScope.col('hallLabels').doc().id;

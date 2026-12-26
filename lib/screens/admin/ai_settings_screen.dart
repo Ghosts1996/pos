@@ -333,6 +333,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             if (vendor.id == AiVendors.custom.id) ...[
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: ['auto', 'openai', 'anthropic'].contains(_settings.configFor(_editing).format)
                     ? _settings.configFor(_editing).format
                     : 'auto',
@@ -438,6 +439,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             const Divider(height: 32),
             _section('Какой провайдер использовать'),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _settings.vendor,
               decoration: const InputDecoration(labelText: 'Основной провайдер'),
               items: AiVendors.all
@@ -452,6 +454,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _settings.fallbackVendor,
               decoration: const InputDecoration(
                 labelText: 'Резервный провайдер',

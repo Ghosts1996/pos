@@ -215,8 +215,11 @@ class _HallPlanViewState extends State<HallPlanView> {
   Timer? _roomsLater;
   bool _roomsDue = false;
 
+  List<HallDoorLine> _roomsDoors = const [];
+
   List<List<Offset>> _roomsOf(List<Rect> spots) {
-    if (listEquals(spots, _roomsFor) && listEquals(widget.walls, _roomsWalls)) return _rooms;
+    final doors = hallDoorLines(widget.labels);
+    if (listEquals(spots, _roomsFor) && listEquals(widget.walls, _roomsWalls) && listEquals(doors, _roomsDoors)) return _rooms;
     if (!_roomsDue && !widget.fitToTables && _roomsFor.length == spots.length && widget.walls.length == _roomsWalls.length) {
       _roomsLater?.cancel();
       _roomsLater = Timer(const Duration(milliseconds: 250), () {
@@ -227,7 +230,8 @@ class _HallPlanViewState extends State<HallPlanView> {
     _roomsDue = false;
     _roomsFor = spots;
     _roomsWalls = widget.walls;
-    return _rooms = hallRoomContours(widget.walls, spots);
+    _roomsDoors = doors;
+    return _rooms = hallRoomContours(widget.walls, spots, doors);
   }
 
   Widget _canvas() {

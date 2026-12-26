@@ -34,6 +34,17 @@ void main() {
     expect(stockShortages([OrderItem(menuItemId: 'cola', name: 'Кола', price: 150, qty: 5)], menu, stock), isEmpty);
   });
 
+  test('добавили много длинных блюд — сообщение короткое, сумма в нём есть', () {
+    final text = describeBillChange(
+      seen: const [], seenTotal: 100,
+      actual: [for (var i = 0; i < 30; i++) OrderItem(menuItemId: '$i', name: 'Стейк рибай мраморной говядины сухой выдержки №$i', price: 10, qty: 1)],
+      actualTotal: 400, seenDiscount: 0, actualDiscount: 0,
+    );
+    expect(text, contains('и ещё 28'));
+    expect(text, contains('400'));
+    expect(text.length, lessThan(230));
+  });
+
   test('что поменялось в чеке', () {
     final msg = describeBillChange(
       seen: [OrderItem(menuItemId: 'a', name: 'Чай', price: 500, qty: 1)],

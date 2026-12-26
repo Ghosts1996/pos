@@ -247,7 +247,7 @@ void main() {
     expect(searchMatches('мук пшен', ['Мука пшеничная', 'Бакалея']), isTrue);
     expect(searchMatches('ёж', ['Ежевика']), isTrue);
     expect(searchMatches('мука соль', ['Мука пшеничная']), isFalse);
-    t.view.physicalSize = const Size(720, 1280);
+    t.view.physicalSize = const Size(720, 1900);
     t.view.devicePixelRatio = 2;
     addTearDown(t.view.reset);
     await t.pumpWidget(MaterialApp(theme: AppTheme.current, home: InventoryScreen(employee: emp)));
@@ -259,10 +259,6 @@ void main() {
     await t.enterText(find.byType(TextField).first, 'ничегоподобного');
     await settle(t);
     expect(find.textContaining('ничего не нашлось'), findsOneWidget);
-    await t.pumpWidget(const SizedBox());
-    for (var i = 0; i < 3; i++) {
-      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-      await t.pump(const Duration(hours: 2));
-    }
+    await closeScreen(t);
   });
 }

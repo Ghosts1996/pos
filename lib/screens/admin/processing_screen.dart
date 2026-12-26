@@ -347,6 +347,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
                     SizedBox(
                       width: 90,
                       child: DropdownButtonFormField<InventoryUnit>(
+                        isExpanded: true,
                         initialValue: r.unit,
                         decoration: const InputDecoration(labelText: 'Ед.'),
                         items: [for (final u in units) DropdownMenuItem(value: u, child: Text(u.label))],

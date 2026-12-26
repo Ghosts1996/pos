@@ -117,18 +117,18 @@ class HallArt {
   }) : _light = light;
 
   static const _dusk = HallArt._(
-    wood: Color(0xFF7B5936),
-    woodLow: Color(0xFF4C331D),
-    idle: Color(0xFF54402E),
-    idleLow: Color(0xFF33241A),
+    wood: Color(0xFFA87536),
+    woodLow: Color(0xFF6E4A21),
+    idle: Color(0xFF8E6F4E),
+    idleLow: Color(0xFF684D35),
     picked: Color(0xFFFDF6E9),
     pickedLow: Color(0xFFE6D7BF),
     chair: Color(0xFFC79A5C),
-    chairOff: Color(0xFF937C64),
+    chairOff: Color(0xFFB89E80),
     sofa: Color(0xFF99643A),
     sofaBack: Color(0xFF643D20),
-    sofaOff: Color(0xFF7C6552),
-    sofaOffBack: Color(0xFF4E3C2E),
+    sofaOff: Color(0xFFA2876A),
+    sofaOffBack: Color(0xFF6A523E),
     text: Color(0xFFFFF8EC),
     textIdle: Color(0xFFEBDDC8),
     sub: Color(0xFFF0E0C6),
@@ -149,16 +149,16 @@ class HallArt {
   static const _day = HallArt._(
     wood: Color(0xFF7A5230),
     woodLow: Color(0xFF54351B),
-    idle: Color(0xFFEBD8B8),
-    idleLow: Color(0xFFD9BF96),
+    idle: Color(0xFFE2C594),
+    idleLow: Color(0xFFCBA76F),
     picked: Color(0xFF3B2D21),
     pickedLow: Color(0xFF231910),
     chair: Color(0xFFB07A3C),
-    chairOff: Color(0xFFC2A683),
+    chairOff: Color(0xFFB08D62),
     sofa: Color(0xFF9C6637),
     sofaBack: Color(0xFF6B4220),
-    sofaOff: Color(0xFFEFE2CC),
-    sofaOffBack: Color(0xFFCBB591),
+    sofaOff: Color(0xFFE6D0AC),
+    sofaOffBack: Color(0xFFB99A6C),
     text: Color(0xFFFFF8EC),
     textIdle: Color(0xFF3A2A1A),
     sub: Color(0xFFF7E8D0),
@@ -191,11 +191,11 @@ class HallArt {
     Color mix(Color a, Color b, double t) => Color.lerp(a, b, t)!;
     Color up(double white, double warm) => mix(mix(bg, Colors.white, white), brass, warm);
     Color down(double dark, double warm) => mix(mix(bg, textColor, dark), brass, warm);
-    final wood = light ? mix(brass, textColor, 0.30) : mix(bg, brass, 0.46);
-    final woodLow = light ? mix(brass, textColor, 0.52) : mix(bg, brass, 0.26);
-    final idle = light ? mix(brass, Colors.white, 0.72) : up(0.19, 0.10);
-    final idleLow = light ? mix(brass, Colors.white, 0.54) : up(0.10, 0.06);
-    final chairOff = light ? down(0.22, 0.30) : up(0.30, 0.16);
+    final wood = light ? mix(brass, textColor, 0.30) : mix(bg, brass, 0.56);
+    final woodLow = light ? mix(brass, textColor, 0.52) : mix(bg, brass, 0.34);
+    final idle = light ? mix(brass, Colors.white, 0.60) : up(0.33, 0.22);
+    final idleLow = light ? mix(brass, Colors.white, 0.42) : up(0.22, 0.15);
+    final chairOff = light ? down(0.26, 0.38) : up(0.38, 0.24);
     final picked = mix(textColor, brass, 0.06);
     final sofa = light ? mix(brass, textColor, 0.12) : mix(bg, brass, 0.62);
     // Самый светлый и самый тёмный край столешницы — надпись читается на обоих.
@@ -469,6 +469,20 @@ class HallTablePainter extends CustomPainter {
             : (look.reserved && !look.busy ? art.reserved : null);
     final lit = tone ?? art.chair;
 
+    // Под каждым столом — пятно света: мебель не сливается с тёмным камнем.
+    final pool = Size(top.width / 2 + 40, top.height / 2 + 40);
+    canvas
+      ..save()
+      ..translate(top.center.dx, top.center.dy)
+      ..scale(pool.width / 100, pool.height / 100)
+      ..drawCircle(
+          Offset.zero,
+          100,
+          Paint()
+            ..shader = RadialGradient(colors: [art.glow.withValues(alpha: 0.3), art.glow.withValues(alpha: 0)], stops: const [0.45, 1])
+                .createShader(Rect.fromCircle(center: Offset.zero, radius: 100)))
+      ..restore();
+
     // Над занятым столом горит лампа — занятые видно с другого конца зала.
     if (look.busy || tone != null) {
       final c = table.shape == 'corner' ? Offset.lerp(top.center, size.center(Offset.zero), 0.35)! : top.center;
@@ -517,8 +531,8 @@ class HallTablePainter extends CustomPainter {
           body.deflate(4.2),
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.1
-            ..color = (look.picked ? art.onPicked : art.brass).withValues(alpha: look.picked ? 0.22 : 0.7));
+            ..strokeWidth = 2
+            ..color = (look.picked ? art.onPicked : art.brass).withValues(alpha: look.picked ? 0.22 : 0.95));
     }
 
     // Кольцо времени — по краю столешницы.
@@ -559,7 +573,7 @@ class HallTablePainter extends CustomPainter {
           path,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.5
+            ..strokeWidth = 2
             ..color = ring.withValues(alpha: 0.18));
     }
   }

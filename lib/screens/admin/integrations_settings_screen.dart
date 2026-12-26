@@ -172,6 +172,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       if (mounted) setState(() => _loadError = e);
       return;
     }
+    if (!mounted) return;
     final data = snap.data() ?? {};
     _printerType = data['printerType'] ?? 'none';
     _splitHookah = data['printSplitHookah'] as bool? ?? true;

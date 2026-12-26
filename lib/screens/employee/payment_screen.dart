@@ -1753,7 +1753,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
           top: false,
           child: Padding(
             padding: centeredListPadding(context, maxWidth: 680, horizontal: 14, top: 8, bottom: 14),
-            child: _payPanel(),
+            // Не выше двух третей экрана: счёт и сообщения остаются видны,
+            // «Оплатить» — всегда внизу.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.68),
+              child: SingleChildScrollView(reverse: true, child: _payPanel()),
+            ),
           ),
         ),
         body: SafeArea(bottom: false, child: _form(context)),
@@ -2842,6 +2847,7 @@ class _AddTipDialogState extends State<_AddTipDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _to,
               decoration: const InputDecoration(labelText: 'Кому'),
               items: [

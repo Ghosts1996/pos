@@ -195,7 +195,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   /// Подписи зоны; перетаскиваемая — там, где сейчас палец. Лестница, которую
   /// рисуют, видна сразу — уже со ступенями.
   List<HallLabel> get _zoneLabels => [
-        if (_stairsLabel('draft') case final l?) l,
+        if (_drawing case final l?) l,
         for (final l in _labels)
           if (l.zone == _zone) l.id == _dragLabelId && _dragLabelAt != null ? l.copyWith(at: _dragLabelAt, fixture: _dragFixture) : l,
       ];
@@ -467,7 +467,6 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         );
       }),
     );
-    ctrl.dispose();
     if (result == null || !mounted) return;
     if (result == _deleteZone) {
       if (wallCount > 0) {
@@ -735,9 +734,6 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         );
       }),
     );
-    nameCtrl.dispose();
-    zoneCtrl.dispose();
-    hourCtrl.dispose();
     return result;
   }
 
@@ -894,8 +890,16 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
           ),
         );
     final dragging = _dragging, drop = _drop;
-    return IgnorePointer(
-      child: Stack(clipBehavior: Clip.none, children: [
+    return Stack(clipBehavior: Clip.none, children: [
+      // Коснулись двери или лестницы — её настройки.
+      for (final l in _zoneLabels)
+        if (l.fixture case final f?)
+          Positioned.fromRect(
+            rect: f.bounds.shift(l.at).inflate(8),
+            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _pickFixtureAt(l.at + (f.isPath ? f.path.first : Offset.zero))),
+          ),
+      IgnorePointer(
+        child: Stack(clipBehavior: Clip.none, children: [
         if (dragging != null && drop != null) ...[
           frame(dragging, drop.rect.inflate(5), drop.blocked ? AppColors.danger : AppColors.success),
           Positioned(
@@ -908,7 +912,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
           ),
         ],
       ]),
-    );
+      ),
+    ]);
   }
 
   // ---------- Стены ----------
@@ -964,7 +969,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       _preview = null;
       _stroking = false;
     });
-    if (!save || points.length < 2) return;
+    if (!save || points.length < 2 || _full(_walls.length, HallWall.maxCount)) return;
     final id = _fs.newHallWallId();
     final wall = HallWall(id: id, zone: _zone, points: points, closed: closed && points.length >= 3);
     _drawnIds.add(id);
@@ -995,9 +1000,20 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     }
   }
 
+  /// Коснулись двери или лестницы, когда рисуют стены или двигают столы, —
+  /// сразу её настройки.
+  bool _pickFixtureAt(Offset local) {
+    final l = _labelAt(local);
+    if (l?.fixture == null) return false;
+    if (!_wallMode) _enterWallMode();
+    setState(() => _selectFixture(l!));
+    return true;
+  }
+
   /// Касание без движения: угол стены, а если стена ещё не начата — выбор
   /// существующей стены (чтобы удалить) или начало новой.
   void _wallTap(Offset local) {
+    if (_draft.isEmpty && _pickFixtureAt(local)) return;
     if (_draft.isNotEmpty) {
       _addCorner(_snapNext(_draft.last, local));
       return;
@@ -1079,7 +1095,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         setState(() {
           _selectedFixtureId = null;
           if (_stairs.isEmpty) _stairs = [downLocal];
-          if ((e.localPosition - _stairs.last).distance >= 4) _stairs = [..._stairs, e.localPosition];
+          if (_stairs.length < 1200 && (e.localPosition - _stairs.last).distance >= 4) _stairs = [..._stairs, e.localPosition];
         });
         return;
       }
@@ -1132,7 +1148,9 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       if (_stairs.isNotEmpty) {
         final l = _stairsLabel(_fs.newHallLabelId());
         setState(() => _stairs = []);
-        if (l == null) {
+        if (_full(_labels.length, HallLabel.maxCount)) {
+          // Сказали почему.
+        } else if (l == null) {
           _snack('Проведите пальцем подлиннее — от нижней ступени к верхней');
         } else {
           _putLabel(l);
@@ -1282,6 +1300,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   }
 
   void _addFixture(HallFixtureKind kind, Offset at) {
+    if (_full(_labels.length, HallLabel.maxCount)) return;
     var place = _placeFixture(_fresh[kind]!, at);
     if (kind == HallFixtureKind.door && _zoneWalls.isNotEmpty) {
       // Открывается туда, где коснулись; прямо по стене — внутрь помещения.
@@ -1302,6 +1321,24 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     });
   }
 
+  // Рисуемая лестница: за кадр её спрашивают не раз, а след пальца длинный.
+  List<Offset> _drawingFor = const [];
+  HallLabel? _drawingNow;
+  HallLabel? get _drawing {
+    if (!identical(_drawingFor, _stairs)) {
+      _drawingFor = _stairs;
+      _drawingNow = _stairsLabel('draft');
+    }
+    return _drawingNow;
+  }
+
+  /// Место на схеме кончилось — сказать, а не копить без предела.
+  bool _full(int count, int max) {
+    if (count < max) return false;
+    _snack('На схеме уже слишком много. Уберите лишнее и попробуйте ещё раз');
+    return true;
+  }
+
   /// След пальца → лестница: лишние точки убраны, повороты остались. «Ровно»
   /// — по сетке и под 45°, без него — как провели, плавно.
   HallLabel? _stairsLabel(String id) {
@@ -1319,13 +1356,13 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       }
       out.add(q);
     }
-    if (out.length > HallFixture.maxPathPoints) out.removeRange(HallFixture.maxPathPoints, out.length);
+    final path = HallFixture.untangled(out.take(HallFixture.maxPathPoints).toList(), f.w);
     var length = 0.0;
-    for (var i = 0; i + 1 < out.length; i++) {
-      length += (out[i + 1] - out[i]).distance;
+    for (var i = 0; i + 1 < path.length; i++) {
+      length += (path[i + 1] - path[i]).distance;
     }
     if (length < 50) return null;
-    return _onPath(HallLabel(id: id, zone: _zone, text: HallFixtureKind.stairs.title, at: Offset.zero, fixture: f), out);
+    return _onPath(HallLabel(id: id, zone: _zone, text: HallFixtureKind.stairs.title, at: Offset.zero, fixture: f), path);
   }
 
   /// Лестница по точкам холста: место — середина, точки — от неё.
@@ -1375,6 +1412,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   HallFixture _moveVertex(HallLabel l, int i, Offset to) {
     final path = [...l.fixture!.path];
     path[i] = (_straight ? _labelSnap(to) : to) - l.at;
+    // Дальше не тянется: длиннее лестница не бывает.
+    if (!identical(HallFixture.limited(path), path)) return _dragFixture ?? l.fixture!;
     return l.fixture!.copyWith(path: path);
   }
 
@@ -1409,11 +1448,12 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     return (at: best, fixture: f.copyWith(angle: angle));
   }
 
-  void _changeFixture(HallLabel l, HallFixture f) {
+  /// [turn] — поменяли сторону: дверь остаётся там же, где стоит.
+  void _changeFixture(HallLabel l, HallFixture f, {bool turn = false}) {
     // Следующая — такой же ширины и вида, но нарисуют её заново.
     _fresh[f.kind] = f.isPath ? HallFixture.fresh(f.kind, f.shape).copyWith(w: f.w) : f.copyWith(angle: 0, mirror: false);
     // Проём стал шире — в стене он снова встаёт целиком.
-    final place = f.kind == HallFixtureKind.door ? _placeFixture(f, l.at) : (at: l.at, fixture: f);
+    final place = f.kind == HallFixtureKind.door && !turn ? _placeFixture(f, l.at) : (at: l.at, fixture: f);
     final near = (place.at - l.at).distance <= f.len;
     _putLabel(near ? l.copyWith(at: place.at, fixture: place.fixture) : l.copyWith(fixture: f));
   }
@@ -1436,6 +1476,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
 
   /// Новая подпись в точке [at] или правка [existing] (там же — удалить).
   Future<void> _editLabel({HallLabel? existing, Offset? at}) async {
+    if (existing == null && _full(_labels.length, HallLabel.maxCount)) return;
     final kind = existing?.fixture?.kind;
     final ctrl = TextEditingController(text: existing?.caption ?? '');
     String? error;
@@ -1653,9 +1694,18 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
             _act('Ровно', Icons.straighten, () => setState(() => _straight = !_straight), on: _straight, tip: 'Точки встают по сетке'),
           picked.fixture!.hasWidth ? _size(picked, 'Ширина', wide: true) : _size(picked, 'Размер', wide: false),
         ]),
+        if (picked.fixture!.canFlip) ...[
+          gap,
+          _row([
+            _act('В другую сторону', Icons.swap_vert, () => _changeFixture(picked, picked.fixture!.flipped, turn: true), tip: 'Куда распахивается дверь'),
+            if (picked.fixture!.canRehang)
+              _act('Петли', Icons.swap_horiz, () => _changeFixture(picked, picked.fixture!.rehung), tip: 'Петли у другого косяка'),
+          ]),
+        ],
         gap,
         _row([
-          _act('Повернуть', Icons.rotate_90_degrees_cw_outlined, () => _changeFixture(picked, picked.fixture!.turned())),
+          if (picked.fixture!.kind == HallFixtureKind.stairs)
+            _act('Повернуть', Icons.rotate_90_degrees_cw_outlined, () => _changeFixture(picked, picked.fixture!.turned())),
           _act('Подпись', Icons.title, () => _editLabel(existing: picked)),
           _act('Удалить', Icons.delete_outline, () => _deleteFixture(picked), danger: true),
         ]),
@@ -2063,7 +2113,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                       tileBuilder: (t) {
                         // Рисуют стены — столы приглушены и не мешают пальцу.
                         if (_wallMode) {
-                          return Opacity(opacity: 0.4, child: TableTile(table: t, editorMode: true));
+                          return Opacity(opacity: 0.62, child: TableTile(table: t, editorMode: true));
                         }
                         final tile = TableTile(
                           table: t,

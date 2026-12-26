@@ -31,6 +31,7 @@ import '../../widgets/stock_picker.dart';
 import '../../widgets/supplier_pay.dart';
 import 'egais_waybills_screen.dart';
 import 'receipts_journal_screen.dart';
+import '../../utils/ask_date.dart';
 
 /// Приход товара (касса, только SaaS): Админ → Склад → «Приход товара».
 ///
@@ -1038,7 +1039,7 @@ class _HeadSheetState extends State<_HeadSheet> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final d = await showDatePicker(
+    final d = await askDay(
       context: context,
       initialDate: now,
       firstDate: now.subtract(const Duration(days: 365)),

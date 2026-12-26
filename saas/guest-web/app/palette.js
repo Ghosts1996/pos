@@ -73,11 +73,11 @@
   function hallColors(bg, text, surface, brass, light, onColor) {
     var up = function (white, warm) { return mix(mix(bg, '#FFFFFF', white), brass, warm); };
     var down = function (dark, warm) { return mix(mix(bg, text, dark), brass, warm); };
-    var wood = light ? mix(brass, text, 0.30) : mix(bg, brass, 0.46);
-    var woodLow = light ? mix(brass, text, 0.52) : mix(bg, brass, 0.26);
-    var idle = light ? mix(brass, '#FFFFFF', 0.72) : up(0.19, 0.10);
-    var idleLow = light ? mix(brass, '#FFFFFF', 0.54) : up(0.10, 0.06);
-    var chairOff = light ? down(0.22, 0.30) : up(0.30, 0.16);
+    var wood = light ? mix(brass, text, 0.30) : mix(bg, brass, 0.56);
+    var woodLow = light ? mix(brass, text, 0.52) : mix(bg, brass, 0.34);
+    var idle = light ? mix(brass, '#FFFFFF', 0.60) : up(0.33, 0.22);
+    var idleLow = light ? mix(brass, '#FFFFFF', 0.42) : up(0.22, 0.15);
+    var chairOff = light ? down(0.26, 0.38) : up(0.38, 0.24);
     var picked = mix(text, brass, 0.06);
     return {
       ground: light ? down(0.05, 0.02) : mix(bg, '#000000', 0.22),

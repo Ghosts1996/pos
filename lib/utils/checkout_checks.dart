@@ -82,12 +82,24 @@ String describeBillChange({
     if (b > a) removed.add('$name ×${b - a}');
   }
   final parts = <String>[];
-  if (added.isNotEmpty) parts.add('добавили ${added.join(', ')}');
-  if (removed.isNotEmpty) parts.add('убрали ${removed.join(', ')}');
+  if (added.isNotEmpty) parts.add('добавили ${_fewNames(added)}');
+  if (removed.isNotEmpty) parts.add('убрали ${_fewNames(removed)}');
   if ((seenDiscount - actualDiscount).abs() > 0.001) {
     parts.add('скидка теперь ${percentText(actualDiscount)}%');
   }
   final what = parts.isEmpty ? 'изменились позиции' : parts.join('; ');
   return 'Чек изменился, пока была открыта оплата: $what. '
       'Сумма теперь ${_rub(actualTotal)} вместо ${_rub(seenTotal)} — откройте оплату заново';
+}
+
+/// Первые два названия, остальные — числом: сообщение не должно закрыть экран
+/// оплаты, а новая сумма в нём — потеряться.
+String _fewNames(List<String> names) {
+  String short(String n) {
+    final at = n.lastIndexOf(' ×'), name = n.substring(0, at);
+    return name.length <= 34 ? n : '${name.substring(0, 32).trimRight()}…${n.substring(at)}';
+  }
+
+  final shown = names.take(2).map(short).join(', ');
+  return names.length <= 2 ? shown : '$shown и ещё ${names.length - 2}';
 }

@@ -17,6 +17,7 @@ import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../theme/app_colors.dart';
 import '../../build_info.dart';
+import '../../utils/ask_date.dart';
 
 enum _Period { today, week, month, custom }
 
@@ -87,7 +88,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Future<void> _pickCustomRange() async {
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
+    final picked = await askDays(
       context: context,
       firstDate: DateTime(now.year - 2),
       lastDate: now,

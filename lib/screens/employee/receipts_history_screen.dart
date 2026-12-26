@@ -22,6 +22,7 @@ import '../../build_info.dart';
 import '../../widgets/camera_record_button.dart';
 import '../../widgets/empty_state_card.dart';
 import '../../widgets/closed_check_details.dart';
+import '../../utils/ask_date.dart';
 
 enum _Period { today, week, month, custom }
 
@@ -85,7 +86,7 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
 
   Future<void> _pickCustomRange() async {
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
+    final picked = await askDays(
       context: context,
       firstDate: DateTime(now.year - 2),
       lastDate: now,
