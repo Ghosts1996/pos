@@ -3765,7 +3765,6 @@ function scheduleDailyJob(name, intervalMs, run, firstDelayMs = 5 * 60 * 1000) {
       }
       const last = (await ref().get()).data()?.[name]?.toMillis?.() ?? 0;
       known = last;
-      if (st.lastOkAt && st.lastOkAt.toMillis) backupOkAt = st.lastOkAt.toMillis();
       if (Date.now() - last < intervalMs - 60 * 60 * 1000) return;
       known = Date.now();
       await ref().set({ [name]: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
@@ -8198,6 +8197,7 @@ function scheduleFirestoreBackup() {
       const mark = DATA_LOCAL ? st.lastOkAt : st.lastRunAt;
       const last = mark && mark.toMillis ? mark.toMillis() : 0;
       known = last;
+      if (DATA_LOCAL) backupOkAt = last;
       if (Date.now() - last < BACKUP_INTERVAL_MS - 60 * 60 * 1000) return;
       await runFirestoreBackup({ reason: "schedule" });
       known = Date.now();
