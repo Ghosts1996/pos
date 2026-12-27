@@ -223,7 +223,7 @@ test("срок хранения вышел: стёрто всё, что было
   await set("subscriptions/t2", { tenantId: "t2", status: "active", planId: "start", currentPeriodEnd: T(Date.now() + 5 * DAY) });
   await set("tenants/t2/clients/g9", { bonusBalance: 1 });
   asked.length = 0;
-  await server.runEnforceGracePeriod();
+  await server.runEnforceGracePeriod({ guard: { clock: async () => "ok", hold: async () => false } });
   assert.equal((await get("tenants/t1")).status, "deleted");
   assert.deepEqual((await store.doc("tenants/t1").listCollections()).map((c) => c.id), [], "вложенных коллекций не осталось");
   assert.ok(asked.some((x) => x.kind === "pii_purge" && x.tenantId === "t1"), "имена и телефоны стёрты в справочнике");
@@ -234,7 +234,7 @@ test("срок хранения вышел: стёрто всё, что было
   assert.equal((await get("tenants/t2")).status, "active");
   const papers = () => fs.readdirSync(path.join(dir, "papers"));
   assert.equal(papers().length, 1, `один акт на прогон: ${papers()}`);
-  await server.runEnforceGracePeriod();
+  await server.runEnforceGracePeriod({ guard: { clock: async () => "ok", hold: async () => false } });
   assert.equal(papers().length, 1, "второй раз удалять нечего");
 });
 

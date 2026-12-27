@@ -307,6 +307,10 @@ async function main() {
     const health = (await call("GET", "/health")).json.schema.pay;
     ok(health.strict === false && health.robokassa === true, JSON.stringify(health));
     ok((await server.startStrictPay({ check: async () => ({ checks: [{ level: "bad", title: "а", text: "б" }] }), send }), (await call("GET", "/health")).json.schema.pay.robokassa) === false, "Робокасса настроена неверно — видно");
+    const pays = (level) => async () => ({ checks: [{ level, title: "Пароль <1>", text: "б" }] });
+    sent.length = 0;
+    ok(await server.watchRobokassa({ check: pays("ok"), send }) && await server.watchRobokassa({ check: pays("warn"), send }) && !sent.length, "принимает или просто не ответила — молчим");
+    ok(!(await server.watchRobokassa({ check: pays("bad"), send })) && sent.length === 1 && sent[0].includes("Пароль &lt;1&gt;"), "перестала принимать — тревога");
     // Проверка после включения не прошла — режим выключается обратно.
     let writes = 0;
     const broken = new Proxy(store, { get(o, k) {

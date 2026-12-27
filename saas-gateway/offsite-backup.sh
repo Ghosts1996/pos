@@ -53,7 +53,8 @@ status() { # status ok|error|off "текст" [ключ] [байт]
   [[ "$1" == "ok" ]] && prev_ok="$now"
   [[ "$1" == "verified" ]] && verified="$now"
   local state="$1"; [[ "$state" == "verified" ]] && state="ok"
-  local msg="${2//\"/\'}"
+  # Одной строкой, без кавычек и «\»: иначе файл — не JSON, и сервер не увидит сбоя.
+  local msg; msg="$(printf '%s' "$2" | tr '\n\r\t"\\' "   ''" | tr -d '\000-\037')"
   printf '{"state":"%s","at":"%s","lastOkAt":"%s","verifiedAt":"%s","key":"%s","bytes":%s,"message":"%s"}\n' \
     "$state" "$now" "$prev_ok" "$verified" "${3:-}" "${4:-0}" "$msg" > "$STATUS.tmp"
   chmod 644 "$STATUS.tmp"
@@ -129,6 +130,14 @@ case "$MODE" in
     [[ -n "$key" ]] || { status error "проверка: в хранилище нет копий"; echo "копий нет" >&2; exit 1; }
     tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
     if s3 GET "$key" -o "$tmp/c.enc" && decrypt < "$tmp/c.enc" | tar -tz > "$tmp/list" && grep -q 'state/' "$tmp/list"; then
+      # Не только читается, но и база внутри открывается.
+      if grep -q 'state/data.sqlite$' "$tmp/list"; then
+        decrypt < "$tmp/c.enc" | tar -xz -C "$tmp" ./state/data.sqlite 2>/dev/null
+        if ! seen="$("$NODE" "$SCRIPT_DIR/backup-check.js" "$tmp/state/data.sqlite" 2>/dev/null)"; then
+          status error "проверка не прошла: $key — $seen" "$key"
+          echo "ОШИБКА: $key — $seen" >&2; exit 1
+        fi
+      fi
       status verified "проверена: $key ($(wc -l < "$tmp/list") файлов)" "$key" "$(stat -c %s "$tmp/c.enc")"
       echo "ok: $key читается ($(wc -l < "$tmp/list") файлов)"
       exit 0
@@ -205,6 +214,22 @@ if [[ -f "$db" ]]; then
     [[ -f "$snap" ]] || { status error "снимок базы не сделан: $(head -c 200 "$work/err")"; exit 1; }
   fi
 fi
+# Снимок открывается, цел и не пустой? Битая копия хуже никакой: на неё надеются.
+DOCS="$STATUS_DIR/docs"
+shrunk=""
+if [[ -f "$db" && -n "$NODE" ]]; then
+  # Прошлое число берём из файла: только цифры.
+  prev="$(tr -cd '0-9' < "$DOCS" 2>/dev/null | head -c 12)"
+  seen="$("$NODE" "$SCRIPT_DIR/backup-check.js" "$snap" "${prev:-0}" 2>/dev/null)"; rc=$?
+  if (( rc == 1 )); then
+    status error "копия не отправлена: $seen"
+    echo "$(date '+%F %T') ОШИБКА: $seen" >&2
+    exit 1
+  fi
+  (( rc == 2 )) && shrunk="$seen"
+  [[ "$rc" == 0 ]] && echo "${seen%% *}" > "$DOCS"
+  if [[ -n "$shrunk" ]]; then echo "$shrunk" | sed -E 's/^[^0-9]*([0-9]+).*/\1/' > "$DOCS"; fi
+fi
 # Остальное хранилище сервера — JSON (пишется атомарно: tmp → rename).
 find "$APP/state" -maxdepth 1 -type f \( -name '*.json' -o -name '*.active' -o -name '*.own' -o -name '*.done' \) -exec cp -p {} "$work/c/state/" \; 2>/dev/null
 [[ -d /var/lib/zalpos ]] && cp -a /var/lib/zalpos "$work/c/lib-zalpos"
@@ -238,6 +263,21 @@ if (( daily )) && [[ "$(date +%u)" == "1" ]]; then
   s3 PUT "weekly/$day.tar.gz.enc" -T "$work/copy.enc" -o /dev/null || echo "недельная копия не загрузилась" >&2
 fi
 
+# Чистить старое — только при верных часах и нормальной копии: убежали вперёд —
+# «старыми» стали бы все копии разом.
+clock_ok() {
+  local h d now ok=0; now="$(date +%s)"
+  for h in ${OFFSITE_CLOCK_HOSTS:-https://ya.ru/ https://mail.ru/ "$OFFSITE_S3_ENDPOINT"}; do
+    d="$(curl -sI -m 10 "$h" 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate: //p' | head -1)"
+    [[ -n "$d" ]] && d="$(date -d "$d" +%s 2>/dev/null)" && (( d > now - 3600 && d < now + 3600 )) && ok=$((ok + 1))
+  done
+  (( ok >= 2 ))
+}
+if [[ -n "$shrunk" ]]; then
+  echo "старые копии не трогаю: $shrunk"
+elif ! clock_ok; then
+  echo "старые копии не трогаю: время сервера не сверено"
+else
 # Старые копии — прочь (по дате в имени).
 cut_h="$(date -d "-$KEEP_HOURLY_DAYS days" +%Y-%m-%d)"
 cut_d="$(date -d "-$KEEP_DAILY_DAYS days" +%Y-%m-%d)"
@@ -270,6 +310,7 @@ for pfx in hourly/ daily/ weekly/; do s3 GET "?list-type=2&prefix=$pfx" >> "$lis
   const removable = items.slice(0, Math.max(0, items.length - 3));
   for (const x of removable) { if (total <= max) break; console.log(x.key); total -= x.size; }
 ' "$listing" "$MAX_MB" | while read -r k; do s3 DELETE "$k" -o /dev/null && echo "объём выше ${MAX_MB} МБ — удалена старая копия $k"; done
+fi
 
 # Хранилище не должно отдавать ничего без ключа: одна галочка «публичный
 # бакет» в панели хостинга — и копии (хоть и зашифрованные) видны всем.
@@ -285,6 +326,10 @@ if [[ -n "$open_to_all" ]]; then
   exit 1
 fi
 
+if [[ -n "$shrunk" ]]; then
+  status error "копия загружена, но в базе стало вдвое меньше: $shrunk — проверьте, не удалено ли лишнее" "$key" "$bytes"
+  exit 1
+fi
 status ok "загружено: $key" "$key" "$bytes"
 echo "$(date '+%F %T') ok: $key ($bytes байт)"
 # Раз в сутки — проверка, что копию можно скачать и расшифровать.

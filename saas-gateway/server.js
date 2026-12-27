@@ -102,6 +102,7 @@ const menuOcr = require("./menu-ocr");
 const { createAggregators } = require("./aggregators");
 const { createKassaLease } = require("./kassa-lease");
 const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, GRACE_DAYS, cleanVenueId, statusProblem, venueProblem, paidNow } = require("./pay-access");
+const { createMassGuard } = require("./mass-guard");
 const { createGuestBonuses } = require("./guest-bonuses");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -3265,6 +3266,7 @@ async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId
       testPayment: test === true,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
+    operationalCache.clear(); // оплатили — открыто сразу, а не через полминуты
     await syncCapabilities(chainId ? { chainId } : { tenantId })
       .catch((e) => console.error(`saas-gateway: возможности тарифа ${billingId}:`, e.message || e));
     await writeAuditLog({ tenantId, actorId: null, action: "subscriptionPaid", metadata: { paymentId, planId, chainId, ...(test ? { test: true } : {}), ...(share < 1 ? { paidPoints, points } : {}) } });
@@ -3345,8 +3347,14 @@ async function markPastDue(id, subRef, isChain = false, now = 0) {
     }, { merge: true });
     return true;
   });
+  if (closed) operationalCache.clear(); // касса и кабинет закрываются вместе
   return closed;
 }
+
+// Часы сбились или «закончились» сразу многие — не закрываем и не стираем.
+const massGuard = createMassGuard({
+  db, admin, alarm: (html) => platformAlarm(html), ...(require.main === module ? {} : { hosts: [] }),
+});
 
 /** Оплачено, а заведение или сеть помечены неоплаченными — открыть. Только
  *  «past_due»: заблокированное платформой и удалённое не трогаем. */
@@ -3367,7 +3375,7 @@ async function reopenPaid(now = Date.now()) {
       });
       if (!status) continue;
       n++;
-      operationalCache.delete(`${col === "tenants" ? "t" : "c"}:${doc.id}`);
+      operationalCache.clear();
       await writeAuditLog({ tenantId: col === "tenants" ? doc.id : null, actorId: null, action: "reopenedPaid", metadata: { status } });
     }
   }
@@ -3521,6 +3529,8 @@ async function runRenewalReminders(now = Date.now(), deps = {}) {
  *  Списывает только после напоминания, отправленного не меньше суток назад. */
 async function runChargeRecurringSubscriptions(now = Date.now(), deps = {}) {
   const firestore = db();
+  // Часы спешат — списали бы раньше срока.
+  if (await (deps.guard || massGuard).clock() === "bad") return;
   await runRenewalReminders(now, deps);
   const charge = deps.charge || robokassaCharge;
   const withinADay = admin.firestore.Timestamp.fromMillis(now + 86400000);
@@ -3579,8 +3589,9 @@ async function runChargeRecurringSubscriptions(now = Date.now(), deps = {}) {
  *  а не раз в сутки: иначе после окончания срока касса работала бы ещё до
  *  суток. Подписке с автопродлением, которую ещё не пытались продлить,
  *  даём дождаться суточной попытки списания. */
-async function runExpireSubscriptions(now = Date.now()) {
+async function runExpireSubscriptions(now = Date.now(), { guard = massGuard } = {}) {
   const firestore = db();
+  if (await guard.clock() === "bad") return 0;
   const nowTs = admin.firestore.Timestamp.fromMillis(now);
   let n = 0;
 
@@ -3602,34 +3613,45 @@ async function runExpireSubscriptions(now = Date.now()) {
     .where("status", "==", "active")
     .where("currentPeriodEnd", "<=", nowTs)
     .get();
-  for (const subDoc of staleActive.docs) {
+  const ended = staleActive.docs.filter((subDoc) => {
     const sub = subDoc.data();
     // Если списание запустили сегодня, даём уведомлению об оплате сутки.
     const lastAttemptMs = sub.renewalAttemptedAt?.toMillis?.() ?? 0;
-    if (now - lastAttemptMs < 24 * 3600000) continue;
+    if (now - lastAttemptMs < 24 * 3600000) return false;
     // Автопродление ещё не пробовали (суточная задача не дошла) — ждём её,
     // но не дольше суток после конца срока.
     const endMs = sub.currentPeriodEnd?.toMillis?.() ?? 0;
     const autoRenew = sub.provider === "robokassa" && !!sub.robokassaParentInvId && !sub.cancelAtPeriodEnd;
-    if (autoRenew && lastAttemptMs < endMs - 86400000 && now - endMs < 24 * 3600000) continue;
-    if (!await markPastDue(subDoc.id, subDoc.ref, !!sub.chainId, now)) continue;
-    n++;
+    return !(autoRenew && lastAttemptMs < endMs - 86400000 && now - endMs < 24 * 3600000);
+  });
+  const paying = ended.length > 3 ? (await firestore.collection("subscriptions").where("status", "==", "active").get()).docs.length : 0;
+  if (!await guard.hold("close", ended.length, paying)) {
+    for (const subDoc of ended) if (await markPastDue(subDoc.id, subDoc.ref, !!subDoc.data().chainId, now)) n++;
   }
   await reopenPaid(now);
   return n;
 }
 
 /** Раз в сутки: через GRACE_PERIOD_DAYS после past_due данные удаляются. */
-async function runEnforceGracePeriod() {
+async function runEnforceGracePeriod({ guard = massGuard } = {}) {
   const firestore = db();
   const now = Date.now();
-  await runExpireSubscriptions(now);
+  await runExpireSubscriptions(now, { guard });
+  // Удаление не вернуть: время обязательно сверено, иначе — завтра.
+  const clock = await guard.clock();
+  if (clock !== "ok") { console.warn(`saas-gateway: срок хранения не проверяю — время сервера ${clock === "bad" ? "неверное" : "не удалось сверить"}`); return; }
 
   const deadline = admin.firestore.Timestamp.fromMillis(now - GRACE_PERIOD_DAYS * 86400000);
   const overdue = await firestore.collection("subscriptions")
     .where("status", "==", "past_due")
     .where("pastDueSince", "<=", deadline)
     .get();
+  if (overdue.docs.length > 3) {
+    const all = [...(await firestore.collection("tenants").get()).docs, ...(await firestore.collection("chains").get()).docs]
+      .filter((d) => d.data().status !== "deleted" && d.data().demo !== true && d.data().isDemo !== true);
+    const real = new Set(all.map((d) => d.id));
+    if (await guard.hold("purge", overdue.docs.filter((d) => real.has(d.id)).length, all.length)) return;
+  }
   const recentInvoices = admin.firestore.Timestamp.fromMillis(now - 30 * 86400000);
   const destroyed = [];
   for (const subDoc of overdue.docs) {
@@ -3725,7 +3747,29 @@ function scheduleDailyJob(name, intervalMs, run, firstDelayMs = 5 * 60 * 1000) {
 
 /** Оплата, с которой система не справилась сама, — сразу администраторам. */
 function billingAlarm(text) {
-  try { supportBot.notifyAdmins(`❗ <b>Оплата требует внимания</b>\n${String(text).replace(/[&<>]/g, "")}`); } catch (_) { /* бот ещё не запущен */ }
+  platformAlarm(`❗ <b>Оплата требует внимания</b>\n${String(text).replace(/[&<>]/g, "")}`);
+}
+
+/** Тревога владельцу платформы: в бот и на почту. Мессенджер могут
+ *  заблокировать или бот удалить — о деньгах и данных надо узнать всё равно.
+ *  Одно и то же на почту — не чаще раза в шесть часов. */
+const alarmMailAt = new Map();
+function platformAlarm(html) {
+  let told = 0;
+  try { told = supportBot.notifyAdmins(html); } catch (_) { /* бот ещё не запущен */ }
+  const key = String(html).slice(0, 60);
+  if (Date.now() - (alarmMailAt.get(key) || 0) > 6 * 3600 * 1000) {
+    alarmMailAt.set(key, Date.now());
+    if (alarmMailAt.size > 200) alarmMailAt.delete(alarmMailAt.keys().next().value);
+    (async () => {
+      const to = String(process.env.LEGAL_PAPERS_TO || ((await db().collection("platformConfig").doc("legal").get().catch(() => null))?.data?.() || {}).email || "").trim();
+      if (authMailer === undefined) authMailer = createMailer();
+      if (!to || !authMailer) return;
+      const text = String(html).replace(/<[^<>]{1,40}>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+      await authMailer.send({ to, subject: `ZalPOS: ${text.split("\n")[0].slice(0, 90)}`, text: `${text}\n\nПисьмо отправил сервер ZalPOS.` });
+    })().catch((e) => console.warn(`тревога на почту не ушла: ${e.message}`));
+  }
+  return told;
 }
 
 let billingWatchOne;
@@ -11155,7 +11199,10 @@ function securityDigestLines() {
 // поддержки (не чаще раза в 6 часов).
 const OFFSITE_STATUS_FILE = process.env.OFFSITE_STATUS_FILE || "/var/lib/zalpos-offsite/status.json";
 function offsiteStatus() {
-  try { return JSON.parse(fs.readFileSync(OFFSITE_STATUS_FILE, "utf8")); } catch (_) { return null; }
+  let text;
+  try { text = fs.readFileSync(OFFSITE_STATUS_FILE, "utf8"); } catch (_) { return null; }
+  // Файл есть, а не читается — это сбой, а не «не настроено».
+  try { return JSON.parse(text); } catch (_) { return { state: "error", message: "файл состояния копии не читается" }; }
 }
 let offsiteAlertAt = 0;
 function checkOffsiteBackup() {
@@ -11175,7 +11222,7 @@ function checkOffsiteBackup() {
   const why = notRunning
     ? `\nСкрипт копии по расписанию не запускался${ranAt ? ` с ${supportFmt(ranAt)}` : ""}. На сервере:\n<code>systemctl status zalpos-offsite.timer</code>\n<code>journalctl -u zalpos-offsite -n 30</code>\nЗапустить сейчас: <code>${cmd}</code>`
     : `${st.state === "error" && st.message ? `\nОшибка: ${String(st.message).replace(/[&<>]/g, "").slice(0, 200)}` : `\nСкрипт запускался ${supportFmt(ranAt)}, но копия не загружена.`}\nНа сервере: <code>tail -30 /var/log/zalpos-offsite.log</code>`;
-  supportBot.notifyAdmins(`⚠️ <b>Копия данных в другом городе не уходит</b>\nПоследняя удачная: ${when}.${why}`);
+  platformAlarm(`⚠️ <b>Копия данных в другом городе не уходит</b>\nПоследняя удачная: ${when}.${why}`);
 }
 setInterval(() => { try { checkOffsiteBackup(); } catch (_) {} }, 30 * 60 * 1000).unref();
 
@@ -12666,6 +12713,15 @@ async function startStrictPay({ check = robokassaSelfCheck, send = (html) => sup
   }
   return done;
 }
+/** Раз в сутки: принимает ли Робокасса оплату. Сменили пароль в её кабинете
+ *  или закрыли магазин — платежи пропадают молча. */
+async function watchRobokassa({ check = robokassaSelfCheck, send = (html) => platformAlarm(html) } = {}) {
+  const pay = await check();
+  const bad = pay.checks.filter((c) => c.level === "bad");
+  payHealth.robokassa = bad.length ? false : pay.checks.some((c) => c.level === "warn") ? null : true;
+  if (bad.length) await send(`🚨 <b>Оплата подписок не работает</b>\n${bad.map((c) => `• ${tgText(c.title)}: ${tgText(c.text)}`).join("\n")}\nПока это так, заведения не могут заплатить. Проверить: Панель → «Проверить Робокассу».`);
+  return bad.length === 0;
+}
 const tgText = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Панель: сколько заведений работает без понятной оплаты; строгий режим. */
@@ -13233,7 +13289,9 @@ server.listen(port, "127.0.0.1", () => {
       .catch((e) => console.warn(`тарифы: сетка не применена — ${e.message}`));
   }
   // Строгий режим оплаты — один раз, с проверкой, что никто из работающих не закрылся (pay-access.js).
+  if (require.main === module) payAccess.isStrict().then((x) => { payHealth.strict = x; }).catch(() => {});
   if (require.main === module) setTimeout(() => startStrictPay().catch((e) => console.warn(`строгий режим оплаты: ${e.message}`)), 90000);
+  if (require.main === module) scheduleDailyJob("robokassaWatch", 24 * 3600 * 1000, () => watchRobokassa(), 30 * 60 * 1000);
   if (require.main === module) scheduleDailyJob("payGraceReminder", 24 * 3600 * 1000, () => payAccess.graceReminder((html) => supportBot.notifyAdmins(html)), 20 * 60 * 1000);
   // Точки демо-заведений — на своих адресах (раньше уезжали к курьеру домой).
   if (require.main === module) setTimeout(() => courier.fixDemoVenues().then((n) => { if (n) console.log(`демо: точки заведений возвращены на место — ${n}`); })
@@ -13304,4 +13362,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay });
+Object.assign(module.exports, { encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay, watchRobokassa, platformAlarm, massGuard });
