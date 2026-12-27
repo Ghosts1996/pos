@@ -55,6 +55,7 @@ async function phone({ model = "iPhone 13", installed = true, state, scale = 1, 
   const page = await ctx.newPage();
   page.setDefaultTimeout(30000);
   page.on("request", (r) => { const u = new URL(r.url()); if (/^http/.test(u.protocol) && u.host !== "pii.zalpos.ru") outside.add(u.host); });
+  page.on("response", (r) => { if (r.status() === 404) errors.push(`404 ${r.url().split("/kassa/").pop()}`); });
   page.on("pageerror", (e) => errors.push(`${e} ${e.stack || ""}`.slice(0, 900)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text().slice(0, 400)); });
   return { ctx, page };

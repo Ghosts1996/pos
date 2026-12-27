@@ -112,7 +112,7 @@ void main() {
     final stock = {for (final i in await fs.inventoryItemsStream().first) i.id: i};
     doc.matchTo(stock.values);
     expect(doc.lines[0].itemId, milkId);
-    doc.lines[1].itemId = null; // «＋ Новая позиция склада»
+    doc.lines[1].itemId = null; // «+ Новая позиция склада»
     doc.lines[1].expires = DateTime.now().add(const Duration(days: 1));
     doc.lines[2].skip = true;
     expect(await InvoicePhotoService.alreadyPosted(doc), isFalse);

@@ -355,7 +355,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
       if (!mounted) return;
       if (added.isNotEmpty) {
         if (!_legal) {
-          // Первая камера — только с отметкой о законе: добавить через «＋ Камера».
+          // Первая камера — только с отметкой о законе: добавить через «+ Камера».
           left.addAll(fresh.where((f) => !left.contains(f)));
         } else {
           await _save([...cams, ...added], 'Добавлено камер: ${added.length}');
@@ -788,7 +788,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
                           child: Padding(
                             padding: const EdgeInsets.all(16),
                             child: Text(
-                                'Камер пока нет. Нажмите «＋ Камера»: найдите камеры в Ivideon или TRASSIR по токену или '
+                                'Камер пока нет. Нажмите «+ Камера»: найдите камеры в Ivideon или TRASSIR по токену или '
                                 'добавьте регистратор по адресу. Ссылка онлайн-просмотра покажет видео прямо здесь.',
                                 style: muted),
                           ),

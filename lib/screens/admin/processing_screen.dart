@@ -294,7 +294,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
                     isExpanded: true,
                     decoration: InputDecoration(labelText: 'Выход ${i + 1}'),
                     items: [
-                      const DropdownMenuItem<String?>(value: null, child: Text('＋ новая позиция склада')),
+                      const DropdownMenuItem<String?>(value: null, child: Text('+ новая позиция склада')),
                       for (final x in choices)
                         DropdownMenuItem<String?>(value: x.id, child: Text('${x.name} (${x.unit.label})', overflow: TextOverflow.ellipsis)),
                     ],

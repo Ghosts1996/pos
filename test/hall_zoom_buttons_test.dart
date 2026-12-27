@@ -6,7 +6,7 @@ import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/widgets/hall_plan_view.dart';
 
 // Моноблок с Windows: щипок по экрану может не доходить до схемы —
-// масштаб меняется кнопками «＋ / − / как было» (видео 19.12.2026).
+// масштаб меняется кнопками «+ / − / как было» (видео 19.12.2026).
 void main() {
   final tables = [
     for (var i = 0; i < 9; i++)

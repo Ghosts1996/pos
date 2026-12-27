@@ -285,18 +285,37 @@ const parts = {
     await page.waitForTimeout(2500);
     for (let i = 0; i < 4 && (await k.texts(page)).some((x) => /^(Позже|Анна)$/.test(x)); i++) { await k.tap(page, /^Позже/).catch(() => {}); await page.waitForTimeout(700); }
     await shot(page, "admin");
-    const tiles = ["Склад", "Меню", "Сотрудники", "Гости", "Отчёты", "Интеграции", "Камеры", "Профиль заведения", "Депозиты", "Звонки и сигналы"];
-    for (const name of tiles) {
-      const before = k.kassaErrors.length;
-      await k.tap(page, new RegExp(`^${name}`));
-      await page.waitForTimeout(1500);
-      await shot(page, `admin-${tiles.indexOf(name)}`);
-      const seen = (await k.texts(page)).join(" | ");
-      assert.ok(!/не загрузил|Ошибка|Exception|Unsupported/i.test(seen), `${name}: ${seen.slice(0, 300)}`);
-      assert.equal(k.kassaErrors.length, before, `${name}: ${k.kassaErrors.slice(before).join("; ").slice(0, 600)}`);
-      await k.tap(page, /^Назад/);
-      await page.waitForTimeout(500);
+    // Плитки берём с экрана: появится новый раздел — проверится сам.
+    const { width, height } = page.viewportSize();
+    const found = new Set();
+    const wheel = async (dy) => { await page.mouse.move(width / 2, height / 2); await page.mouse.wheel(0, dy); await page.waitForTimeout(250); };
+    for (let i = 0; i < 12; i++) {
+      for (const x of await k.texts(page)) if (/\S\s*(\n| \/ )\s*\S/.test(x) && !/^Управление/.test(x)) found.add(x.split(/\n| \/ /)[0].trim());
+      await wheel(500);
     }
+    for (let i = 0; i < 12; i++) await wheel(-600);
+    const all = [...found].filter((x) => x && !/^Выйти|^Обновления/.test(x));
+    const [part, of] = (process.env.PART || "1/1").split("/").map(Number);
+    const bad = [];
+    for (const name of all.filter((x, i) => (process.env.ONLY ? process.env.ONLY.split(",").includes(x) : i % of === part - 1))) {
+      const before = k.kassaErrors.length;
+      try {
+        await k.tap(page, new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+        await page.waitForTimeout(1300);
+        await shot(page, `adm-${all.indexOf(name)}`);
+        const seen = (await k.texts(page)).join(" | ");
+        if (/не загрузил|Ошибка|Exception|Unsupported/i.test(seen)) bad.push(`${name}: ${seen.slice(0, 200)}`);
+        if (/КАЖДЫЙ ДЕНЬ/.test(seen)) bad.push(`${name}: не открылся`);
+        else if ((await k.texts(page)).some((x) => /^Назад/.test(x))) await k.tap(page, /^Назад/);
+        else await page.keyboard.press("Escape");
+        await page.waitForTimeout(500);
+        await k.wait(page, /^Управление|КАЖДЫЙ ДЕНЬ/, 5000);
+      } catch (e) { bad.push(`${name}: ${e.message.slice(0, 160)}`); break; }
+      const errs = k.kassaErrors.slice(before);
+      if (errs.length) bad.push(`${name}: ${errs.join("; ").slice(0, 300)}`);
+    }
+    k.say(`  разделов ${all.length}: ${all.map((x, i) => `${i} ${x}`).join(", ")}`);
+    assert.deepEqual(bad, []);
     assert.ok(!(await k.texts(page)).some((x) => /Раздача с этого/.test(x)));
   },
 };

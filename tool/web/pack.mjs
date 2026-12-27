@@ -65,5 +65,9 @@ const target = resolve(out);
 if (existsSync(target)) rmSync(target);
 execFileSync("tar", ["-czf", target, "--owner=0", "--group=0", "--sort=name", "--mtime=2026-01-01", "-C", tmp, "."]);
 rmSync(tmp, { recursive: true, force: true });
+// Значок без шрифта — пустой квадрат на экране, а чужие серверы касса не зовёт.
+const program = readFileSync(join(src, "main.dart.js"), "utf8");
+const missing = [...new Set(program.match(/(?:notocoloremoji|notosanssymbols2?|notosansmath|notosans|roboto)\/v\d+\/[\w.-]+\.(?:woff2|ttf)/g) || [])].filter((n) => !info.files[`fallback/${n}`]);
+if (missing.length) { console.error(`нет запасных шрифтов (web/fallback):\n${missing.join("\n")}`); process.exit(1); }
 const wire = Object.values(info.files).reduce((n, f) => n + (f.gz || f.size), 0);
 console.log(`касса ${version}: файлов ${files.length}, качать ${(wire / 1048576).toFixed(1)} МБ`);

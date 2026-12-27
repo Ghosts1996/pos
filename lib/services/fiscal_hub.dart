@@ -91,7 +91,7 @@ class FiscalHub {
       unawaited(ref.update({'late': true}).catchError((Object _) {}));
       return const FiscalReceiptResult.queued();
     }
-    unawaited(_forget(id, d));
+    unawaited(d['status'] == 'done' ? _noContact(id, d) : _forget(id, d));
     return _result(d);
   }
 
@@ -115,6 +115,13 @@ class FiscalHub {
       fiscalTime: r['t'] as String?,
       pending: r['pending'] == true,
     );
+  }
+
+  /// Пробитый чек остаётся на [keepDone]: айфон закрыли раньше, чем он
+  /// запомнил ответ, — повтор вернёт тот же документ, а не второй чек.
+  /// Почта и телефон покупателя стираются сразу.
+  static Future<void> _noContact(String id, Map<String, dynamic> d) async {
+    if (d['hasContact'] == true) await People.instance.erase('session', 'fiscal_$id').catchError((Object _) {});
   }
 
   static Future<void> _forget(String id, Map<String, dynamic> d) async {
@@ -254,7 +261,7 @@ class FiscalHub {
     // Айфон ответа уже не ждёт: отказ покажет эта касса, запись убирает она.
     if ((await ref.get()).data()?['late'] == true) {
       if (!res.success) await FiscalFailed.fromQueue(receipt, res.errorMessage ?? 'касса отклонила чек');
-      await _forget(id, d);
+      await (res.success ? _noContact(id, d) : _forget(id, d));
     }
   }
 
