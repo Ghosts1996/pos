@@ -141,6 +141,30 @@ const NET = "Deploy APK to own server (pii.zalpos.ru)";
     assert.equal(await s.watch.keepForRetry(await s.db.collection("buildJobs").doc("z").get(), {}), false, "повторы кончились");
   });
 
+  await test("GitHub не достучался с новой версией — сервер узнаёт сам; свежее и известное не трогает", async () => {
+    let t = Date.parse("2026-12-27T02:30:00Z"), runs = [], commits = [];
+    const w = createBuildWatch({ db: () => null, admin, now: () => t, github: async (m, p) => (p.includes("/commits?") ? { status: 200, json: commits } : { status: 200, json: { workflow_runs: runs } }) });
+    const prev = { sha: "old", at: Date.parse("2026-12-27T01:54:00Z") };
+    const run = (x) => ({ head_sha: "new", status: "completed", conclusion: "failure", created_at: "2026-12-27T02:15:55Z", event: "push", head_commit: { message: "Правка" }, ...x });
+    const ask = () => w.missedRelease(prev, "r.yml");
+    runs = [run()];
+    assert.deepEqual(await ask(), { sha: "new", urgent: false });
+    commits = [{ sha: "new", commit: { message: "Правка", committer: { date: "2026-12-27T02:15:00Z" } } }, { sha: "mid", commit: { message: "Камеры [rollout now]", committer: { date: "2026-12-27T02:14:00Z" } } },
+      { sha: "old", commit: { message: "x", committer: { date: "2026-12-27T01:50:00Z" } } }, { sha: "older", commit: { message: "[rollout now]", committer: { date: "2026-12-27T01:40:00Z" } } }];
+    assert.deepEqual(await ask(), { sha: "new", urgent: true }, "срочный коммит был в той же отправке");
+    commits.splice(1, 1);
+    assert.equal((await ask()).urgent, false, "срочность прошлых версий не считается");
+    for (const x of [{ conclusion: "success" }, { head_sha: "old" }, { created_at: "2026-12-27T01:00:00Z" }, { conclusion: "skipped" }, { conclusion: "cancelled" }]) {
+      runs = [run(x)];
+      assert.equal(await ask(), null, JSON.stringify(x));
+    }
+    runs = [run({ status: "in_progress", conclusion: null })];
+    t = Date.parse("2026-12-27T02:18:00Z");
+    assert.equal(await ask(), null, "ещё пробует");
+    t = Date.parse("2026-12-27T02:23:00Z");
+    assert.equal((await ask()).sha, "new");
+  });
+
   console.log(failed ? `\nсборки: упало ${failed}` : "\nсборки: сторож — ок");
   process.exit(failed ? 1 : 0);
 })();

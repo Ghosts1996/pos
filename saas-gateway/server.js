@@ -4523,6 +4523,24 @@ async function handleRolloutApps(req, res) {
     sha = `manual-${Date.now()}`;
     by = decoded.uid;
   }
+  await requestRollout(sha, by);
+  sendJson(res, 200, { ok: true, sha });
+}
+
+/** GitHub не достучался с новой версией — спрашиваем сами, раз в 5 минут. */
+let askedReleaseAt = 0;
+async function catchMissedRelease() {
+  if (!process.env.GITHUB_PAT || Date.now() - askedReleaseAt < 5 * 60 * 1000) return;
+  askedReleaseAt = Date.now();
+  const prev = (await appRolloutRef().get()).data();
+  if (!prev || !prev.requestedAt) return;
+  const r = await buildWatch.missedRelease({ sha: prev.sha, at: prev.requestedAt.toMillis() }, "saas-rollout.yml");
+  if (!r) return;
+  console.log(`saas-gateway: GitHub не сообщил о версии ${r.sha.slice(0, 8)} — узнали сами${r.urgent ? ", срочная" : ""}`);
+  await requestRollout(r.sha, r.urgent ? "github-now" : "github");
+}
+
+async function requestRollout(sha, by) {
   await backfillAppBuildMarks();
   const now = Date.now();
   let prev = null;
@@ -4541,7 +4559,6 @@ async function handleRolloutApps(req, res) {
     finishedAt: null,
   });
   appRolloutIdleUntil = 0;
-  sendJson(res, 200, { ok: true, sha });
 }
 
 /** Заведения, собиравшие приложения до появления tenants.appBuild, —
@@ -4723,6 +4740,7 @@ async function runAppRolloutTick() {
 function scheduleAppRollout() {
   setInterval(() => recoverLostBuilds().catch((e) => console.error("saas-gateway: сборки без отчёта:", e.message || e))
     .then(() => (process.env.GITHUB_PAT ? buildWatch.tick() : null)).catch((e) => console.error("saas-gateway: сторож сборок:", e.message || e))
+    .then(catchMissedRelease).catch((e) => console.error("saas-gateway: новая версия приложений:", e.message || e))
     .then(runAppRolloutTick), 60 * 1000);
 }
 

@@ -151,7 +151,28 @@ function createBuildWatch({ db, admin, github, finish, fileReady, workflow, now 
     return true;
   }
 
-  return { tick, keepForRetry };
+  /**
+   * «Вышла новая версия» GitHub сообщает серверу сам — и так же может не
+   * достучаться (27.12.2026: 136 секунд без соединения, кассы остались без
+   * срочного обновления). prev — о чём сервер уже знает: { sha, at }.
+   * → { sha, urgent } — пропущенная версия, иначе null.
+   */
+  async function missedRelease(prev, notifyWorkflow) {
+    const r = await github("GET", `/actions/workflows/${notifyWorkflow}/runs?branch=production&per_page=5`);
+    const run = r.status === 200 && ((r.json && r.json.workflow_runs) || []).find((x) => x.conclusion !== "skipped" && x.conclusion !== "cancelled");
+    if (!run || run.head_sha === prev.sha || run.conclusion === "success" || !(Date.parse(run.created_at) > prev.at)) return null;
+    // Ещё пробует — даём ей время.
+    if (run.status !== "completed" && now() - Date.parse(run.created_at) < 6 * MIN) return null;
+    let text = String((run.head_commit && run.head_commit.message) || "");
+    const c = await github("GET", `/commits?sha=${run.head_sha}&per_page=15`);
+    for (const x of c.status === 200 && Array.isArray(c.json) ? c.json : []) {
+      if (x.sha === prev.sha || Date.parse(x.commit.committer.date) <= prev.at) break;
+      text += `\n${x.commit.message}`;
+    }
+    return { sha: run.head_sha, urgent: run.event === "workflow_dispatch" || text.includes("[rollout now]") };
+  }
+
+  return { tick, keepForRetry, missedRelease };
 }
 
 module.exports = { createBuildWatch, buildSince, retriesFor };
