@@ -17772,6 +17772,7 @@ function screenSuperAdmin() {
             <div class="small muted">Зависших сборок</div>
           </div>
         </div>
+        <div class="card" id="admin-watch"><div class="small muted">Сторож: спрашиваю…</div></div>
         <button class="btn btn-ghost" id="f-recalculate-usage" style="width:auto;margin:6px 0 14px">Пересчитать лимиты сейчас</button>
 
         <h2>Аналитика</h2>
@@ -18849,6 +18850,28 @@ function watchAdminInfra() {
   }, () => {
     if (stuckEl) stuckEl.textContent = '—';
   }));
+
+  // Сторож (saas-gateway/watchman.js): что не так сейчас и что было за сутки.
+  const watchBox = $('admin-watch');
+  const drawWatch = async () => {
+    if (!watchBox || !watchBox.isConnected) return clearInterval(watchTimer);
+    let w;
+    try { w = (await callSaasGateway('adminInbox', {})).data?.watch; } catch (_) { return; /* прежнее остаётся */ }
+    if (!w) return;
+    const time = (at) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const KIND = { fixed: 'починил сам', bad: 'позвал вас', ok: 'прошло само' };
+    watchBox.innerHTML = `
+      <div style="display:flex;gap:10px;align-items:baseline;justify-content:space-between">
+        <b>Сторож</b>
+        <span class="small" style="color:var(${w.problems.length ? '--danger' : '--success'})">${w.problems.length ? `не в порядке: ${w.problems.length}` : 'всё в порядке'}</span>
+      </div>
+      ${w.problems.map((p) => `<div class="small" style="margin-top:8px"><b>${esc(p.title)}</b>, с ${time(p.since)}<br>${esc(p.text)}</div>`).join('')
+        || `<div class="small muted" style="margin-top:4px">Следит за ${w.watching} вещами: база, место, связь касс, почта, сборки, копии. Что может, чинит сам, остальное пишет вам в бот.</div>`}
+      ${w.journal.length ? `<details class="small" style="margin-top:10px"><summary>За сутки: ${w.journal.length}</summary>${w.journal.slice(-12).reverse()
+        .map((x) => `<div style="margin-top:6px"><span class="muted">${time(x.at)}, ${KIND[x.kind] || ''}</span><br>${esc(x.title)}: ${esc(x.text)}</div>`).join('')}</details>` : ''}`;
+  };
+  const watchTimer = setInterval(drawWatch, 60000);
+  drawWatch();
 
   if ($('f-recalculate-usage')) {
     $('f-recalculate-usage').onclick = async (e) => {

@@ -427,6 +427,8 @@ function createMailer(env = process.env) {
   });
   const from = env.MAIL_FROM || `ZalPOS <${env.SMTP_USER}>`;
   return {
+    /** Пускает ли почтовый сервер с этим паролем (письмо не отправляется). */
+    verify: () => transport.verify(),
     // attachments — файлы (бумаги владельцу, legal-papers.js): [{ filename, content, contentType }].
     // fromName — чек от имени заведения: «Веранда» <адрес платформы>.
     send: ({ to, subject, text, html, attachments, fromName }) => transport.sendMail({ from: fromName ? { name: String(fromName), address: (/<([^<>]+)>/.exec(from) || [])[1] || from } : from, to, subject, text, html, headers: { "Auto-Submitted": "auto-generated" }, ...(attachments ? { attachments } : {}) }),

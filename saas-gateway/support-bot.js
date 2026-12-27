@@ -5143,7 +5143,7 @@ function createSupportBot(deps) {
   return {
     start, reload, rewatch, handleHook, handleUpdate, handleSetup, handleStatus, handleGroupCode, handleClientLink, handleCabinetSend, handleCabinetMessages, handleSiteSend,
     handleTicketList, handleTicketMessages, handleTicketStatus, handleAdminTickets, handleAdminSend, handleKnowledgeList, handleSiteMessages, handlePurgeForeign, sweepSite, sweepSiteTopics, checkHook, ensureProfile, handleAiCheck, handleDocDownload, router,
-    notifyAdmins, onTicketDoc, syncTicket, partnerSend, partnerHasTicket, handlePartnerSend, handlePartnerMessages, loadGuide, loadKnowledge, loadNoise, learnedJunk, loadNews, idle, statusOf, autoLearn, sweepLearn, sweepSla, HOOK_ID, _state: state,
+    ask: ai, notifyAdmins, onTicketDoc, syncTicket, partnerSend, partnerHasTicket, handlePartnerSend, handlePartnerMessages, loadGuide, loadKnowledge, loadNoise, learnedJunk, loadNews, idle, statusOf, autoLearn, sweepLearn, sweepSla, HOOK_ID, _state: state,
     // Тесты: подменить файлы знаний (карта кода с шаблонами, «что нового»).
     __setKbPaths: (p) => Object.assign(deps, p),
     isQuotaError,
