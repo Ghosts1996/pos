@@ -14,6 +14,7 @@
  */
 const crypto = require("crypto");
 const { xmlCode, robokassaMismatch } = require("./guest-pay");
+const { onExtraDay } = require("./extra-day");
 
 const STATE_URL = "https://auth.robokassa.ru/Merchant/WebService/Service.asmx/OpStateExt";
 const MIN = 60000;
@@ -86,6 +87,7 @@ function createBillingWatch({
   function stageOf(sub, now) {
     if (!sub) return null;
     const auto = sub.status === "active" && sub.provider === "robokassa" && !!sub.robokassaParentInvId && !sub.cancelAtPeriodEnd;
+    if (onExtraDay(sub, now)) return null; // сутки «доработать смену»: на кассе своя строка
     if (sub.status === "trial" || sub.status === "active") {
       const end = ms(sub.status === "trial" ? sub.trialEndsAt : sub.currentPeriodEnd);
       if (auto || !end || end <= now || end - now > 3 * DAY) return null;

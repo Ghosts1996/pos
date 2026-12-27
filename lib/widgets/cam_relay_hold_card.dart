@@ -6,13 +6,13 @@ import '../services/cam_relay.dart';
 import '../services/hall_watch_service.dart';
 import '../theme/app_colors.dart';
 
-/// «Это устройство передаёт камеры» (Android и Windows, SaaS): устройство с кассой,
-/// который лежит в Wi-Fi заведения, отдаёт камеры другим кассам и при
+/// «Раздавать камеры» (Android и Windows, SaaS; Админ → «Раздача с этого
+/// устройства» — одно место для переключателя): устройство с кассой, которое лежит в
+/// Wi-Fi заведения, отдаёт камеры другим кассам и при
 /// заблокированном экране. Включает две вещи: процессор и Wi-Fi не засыпают
 /// (служба кассы) и касса без ограничений батареи (системный экран).
 class CamRelayHoldCard extends StatefulWidget {
-  final String title;
-  const CamRelayHoldCard({super.key, this.title = 'Это устройство передаёт камеры'});
+  const CamRelayHoldCard({super.key});
 
   static bool Function() supported = () =>
       !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows);
@@ -78,12 +78,10 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
           SwitchListTile(
             value: _on!,
             onChanged: _set,
-            title: Text(widget.title),
+            title: const Text('Раздавать камеры'),
             subtitle: Text(
-                'Включите на устройствах, которые остаются в Wi-Fi заведения (телефон, планшет, компьютер с кассой). '
-                'Тогда камеры можно смотреть с любой кассы из дома и с мобильной связи. Можно включить на нескольких: '
-                'если одно уснёт или пропадёт, камеру передаст другое. '
-                '${CamRelayHoldCard._android ? 'Телефон лучше держать на зарядке.' : 'Касса на компьютере должна быть открыта.'}',
+                'Камеры видно на любой кассе, даже из дома. Лучше включить на двух устройствах: '
+                'одно уснёт — передаст другое.${CamRelayHoldCard._android ? '' : ' Касса на компьютере должна быть открыта.'}',
                 style: muted),
           ),
           if (_relays.isNotEmpty)
@@ -103,7 +101,7 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
                               : AppColors.textMuted),
                       const SizedBox(width: 8),
                       Expanded(
-                          child: Text('${r.device}${r.hold ? ' · передаёт' : ' · запасное'}',
+                          child: Text('${r.device.replaceAll(' · ', ', ')}\n${r.hold ? 'раздаёт камеры' : 'запасное'}',
                               style: muted, maxLines: 2, overflow: TextOverflow.ellipsis)),
                       Text(_ago(r.at), style: muted),
                     ]),

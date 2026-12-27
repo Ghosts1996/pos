@@ -113,14 +113,14 @@ class _ShareDeviceScreenState extends State<ShareDeviceScreen> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
                     child: Text(
-                      hub.live ? 'Сейчас печать раздаёт: ${hub.label}' : '${hub.label} раздавал печать, но сейчас не на связи',
+                      hub.live ? 'Сейчас печать раздаёт: ${hub.label}' : 'Печать раздавало устройство «${hub.label}», но сейчас оно не на связи',
                       style: TextStyle(fontSize: 13, color: hub.live ? AppColors.success : AppColors.warning),
                     ),
                   ),
               ]),
             ),
           ),
-          const CamRelayHoldCard(title: 'Раздавать камеры'),
+          const CamRelayHoldCard(),
           const SizedBox(height: 6),
           Text(
             isWindowsApp

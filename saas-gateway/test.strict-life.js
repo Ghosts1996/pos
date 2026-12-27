@@ -56,7 +56,7 @@ async function main() {
   /** Прошло days дней: сдвигаем сроки назад и запускаем задачи сервера. */
   const pass = async (id, days) => {
     const ref = store.doc(`subscriptions/${id}`), s = await get(`subscriptions/${id}`), up = {};
-    for (const k of ["trialEndsAt", "currentPeriodEnd", "pastDueSince", "currentPeriodStart", "freeUntil"]) if (s[k] && s[k].toMillis) up[k] = T(s[k].toMillis() - days * DAY);
+    for (const k of ["trialEndsAt", "currentPeriodEnd", "pastDueSince", "currentPeriodStart", "freeUntil", "startedAt", "extraDayUntil"]) if (s[k] && s[k].toMillis) up[k] = T(s[k].toMillis() - days * DAY);
     await ref.update(up);
     await server.runExpireSubscriptions();
     await new Promise((r) => setTimeout(r, 5));
@@ -90,6 +90,23 @@ async function main() {
   ok(await works(a, anna), "последний пробный день — работает");
   await pass(a, 1.01);
   ok(!(await works(a, anna)) && (await get(`tenants/${a}`)).status === "past_due", "пробный кончился — просит оплату");
+  const more = (tid, who) => call("POST", "/extraDay", { tenantId: tid }, who.token);
+  const sinceA = (await get(`subscriptions/${a}`)).pastDueSince.toMillis();
+  // «Продлить на 24 часа»: две кассы нажали разом — сутки одни.
+  const two = await Promise.all([more(a, anna), more(a, anna)]);
+  ok(two.every((r) => r.status === 200 && r.json.until === two[0].json.until), `сутки: ${two.map((r) => r.raw)}`);
+  ok(near(await left(a), 1) && await works(a, anna), "сутки идут — касса работает");
+  ok((await call("POST", "/changePlan", { tenantId: a, planId: "pro" }, anna.token)).status >= 400, "за бесплатные сутки тариф не поднять");
+  const again = await call("POST", "/createTenant", { name: "Кафе Анна ноль", slug: "anna-nol", planId: single.id }, anna.token);
+  await server.runExpireSubscriptions();
+  ok(again.status === 200 && !(await works(again.json.tenantId, anna)) && (await more(again.json.tenantId, anna)).status === 409, "второго пробного срока за счёт суток нет");
+  await pass(a, 0.9);
+  ok(await works(a, anna), "к утру — ещё работает");
+  await pass(a, 0.2);
+  ok(!(await works(a, anna)), "сутки прошли — закрыто");
+  const no = await more(a, anna);
+  ok(no.status === 409 && /оплатите/i.test(no.json.error) && !(await works(a, anna)), `второй раз до оплаты — нельзя: ${no.raw}`);
+  ok(Math.abs((await get(`subscriptions/${a}`)).pastDueSince.toMillis() - (sinceA - 1.1 * DAY)) < 1000, "срок до удаления данных сутки не сдвигают");
   const DAYS = { monthly: 30, semiannual: 182, yearly: 365 };
   const price = await pay(anna, { tenantId: a, planId: single.id, billingPeriod: "monthly" });
   ok(price === Number(single.priceRub) && near(await left(a), 30) && await works(a, anna), `оплатил ${price} ₽ — открылось на 30 дней (три уведомления — один срок): ${await left(a)}`);
@@ -107,8 +124,13 @@ async function main() {
   await pass(a, 0.6);
   ok(!(await works(a, anna)), "срок вышел — закрыто");
   await pass(a, 5);
+  ok((await more(a, anna)).status === 200 && await works(a, anna) && near(await left(a), 1), "после оплаты сутки снова доступны");
+  await pass(a, 0.5);
   await pay(anna, { tenantId: a, planId: single.id, billingPeriod: "monthly" });
-  ok(near(await left(a), 30) && await works(a, anna), "заплатил через пять дней просрочки — полные 30 дней, просрочка не съела");
+  ok(near(await left(a), 30.5) && await works(a, anna), `заплатил утром — 30 дней и остаток суток: ${await left(a)}`);
+  ok(!(await get(`subscriptions/${a}`)).extraDayUntil, "после оплаты строки «сутки» нет");
+  await pass(a, 0.5);
+  ok((await more(a, anna)).status === 409, "оплаченному продлевать нечего");
 
   // 3. Другой тариф: доплаченное не теряется и не дарится.
   const other = plans.find((p) => !p.isChainPlan && Number(p.priceRub) > Number(single.priceRub));
@@ -125,6 +147,10 @@ async function main() {
   const b = (await call("POST", "/createTenant", { name: "Бар Борис", slug: "boris-life", planId: single.id }, boris.token)).json.tenantId;
   ok(await works(b, boris) && near(await left(b), trial), "у нового человека пробный срок полный");
   ok(!(await works(b, anna).catch(() => false)), "чужой в заведение не пишет");
+  ok((await more(b, anna)).status === 403, "чужой заведение не продлит");
+  await store.doc(`tenants/${b}`).update({ status: "suspended" });
+  ok((await more(b, boris)).status === 409, "остановленное платформой само себя не продлит");
+  await store.doc(`tenants/${b}`).update({ status: "trial" });
 
   // 5. Сеть из двух точек.
   const vera = await person("vera@life.ru");
@@ -141,6 +167,10 @@ async function main() {
   ok(await both(), "пробная сеть: обе точки работают");
   await pass(cid, 60);
   ok(!(await works(points[0], vera)) && !(await works(points[1], vera)), "сеть не оплачена — закрыты обе");
+  ok((await more(points[1], vera)).status === 200 && await both(), "сутки с одной точки — работает вся сеть");
+  ok((await call("POST", "/createTenant", { name: "Точка три", slug: "vera-tri", chainId: cid }, vera.token)).status === 402, "новую точку в эти сутки даром не добавить");
+  await pass(cid, 1.1);
+  ok(!(await both()), "сутки прошли — сеть закрыта");
   const sum = await pay(vera, { chainId: cid, planId: net.id, billingPeriod: "monthly" });
   ok(sum === Number(net.priceRub) + Number(net.priceRubAdditional) && near(await left(cid), 30) && await both(), `сеть: ${sum} ₽ за две точки, 30 дней, работают обе`);
 

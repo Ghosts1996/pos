@@ -40,6 +40,7 @@ import 'theme/theme_controller.dart';
 import 'utils/adaptive.dart';
 import 'utils/release_error_widget.dart';
 import 'utils/startup_log.dart';
+import 'widgets/extra_day_frame.dart';
 import 'widgets/system_bars_frame.dart';
 import 'widgets/app_update_banner.dart';
 import 'widgets/missing_data_frame.dart';
@@ -277,7 +278,7 @@ class HookahPosApp extends StatelessWidget {
     );
   }
 
-  static Widget _screens(Widget child) => kSaasMode ? MissingDataFrame(child: child) : child;
+  static Widget _screens(Widget child) => kSaasMode ? ExtraDayFrame(child: MissingDataFrame(child: child)) : child;
 
   Widget _app() {
     return MaterialApp(

@@ -3965,6 +3965,13 @@ function daysUntilDataPurge(subscription) {
   return Math.max(0, remainingDays);
 }
 
+/// Дополнительные сутки («Продлить на 24 часа»): до какого момента, null — не идут.
+function extraDayUntil(subscription) {
+  const until = subscription?.extraDayUntil?.toDate?.();
+  const end = (subscription?.status === 'trial' ? subscription.trialEndsAt : subscription?.status === 'active' ? subscription.currentPeriodEnd : null)?.toDate?.();
+  return until && end && until.getTime() === end.getTime() && until > new Date() ? until : null;
+}
+
 // Дней до конца пробного периода, null — не триал или дата не задана.
 function daysUntilTrialEnd(subscription) {
   if (subscription?.status !== 'trial') return null;
@@ -9093,6 +9100,11 @@ function watchDashboardData(tenantId) {
             : 'Срок продления истёк — данные заведения будут удалены при ближайшей проверке.'}
           После удаления заведение придётся настраивать заново — меню, столы, сотрудников и всё остальное.
         </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
+          <button class="btn btn-primary f-dash-tab" data-tab="plans">Оплатить подписку</button>
+          ${subscription.extraDayAt ? '' : '<button class="btn btn-ghost f-extra-day">Продлить на 24 часа</button>'}
+        </div>
+        ${subscription.extraDayAt ? '' : '<div class="small" style="margin-top:8px">Чтобы доработать смену и закрыться. Один раз — следующее продление после оплаты.</div>'}
       </div>
     `;
 
@@ -9106,7 +9118,9 @@ function watchDashboardData(tenantId) {
     // В отличие от чек-листа, эти пункты появляются и исчезают по ситуации
     // всё время жизни заведения.
     const attentionItems = [];
-    const trialDaysLeft = daysUntilTrialEnd(subscription);
+    const extraDay = extraDayUntil(subscription);
+    if (extraDay) attentionItems.push({ tab: 'plans', text: `Подписка просрочена. Касса продлена на сутки — работает до ${extraDay.toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}. Оплатите подписку` });
+    const trialDaysLeft = extraDay ? null : daysUntilTrialEnd(subscription);
     if (trialDaysLeft !== null && trialDaysLeft <= 3) {
       attentionItems.push({
         tab: 'plans',
@@ -9155,6 +9169,7 @@ function watchDashboardData(tenantId) {
       const plan = planName(plans, subscription?.planId);
       const title = plan ? `Тариф «${plan}»` : 'Тариф не выбран';
       if (!subscription?.status) return { title, detail: 'Выберите тариф в разделе «Тарифы»', tone: 'warn' };
+      if (extraDayUntil(subscription)) return { title, detail: 'Просрочена, касса продлена на 24 часа', tone: 'bad' };
       if (subscription.status === 'trial') {
         return {
           title,
@@ -9571,7 +9586,8 @@ function watchDashboardData(tenantId) {
         <div class="small muted">Тариф: ${esc(planName(plans, subscription?.planId) || subscription?.planId || '—')}</div>
         <div class="small muted">Статус: ${esc(SUB_STATUS_LABELS[subscription?.status] || subscription?.status || '—')}</div>
         ${subscription?.trialEndsAt ? `<div class="small muted">Пробный период до: ${fmtDate(subscription.trialEndsAt)}</div>` : ''}
-        ${subscription?.currentPeriodEnd && subscription?.status === 'active' ? `<div class="small muted">Оплачено до: ${fmtDate(subscription.currentPeriodEnd)}</div>` : ''}
+        ${extraDayUntil(subscription) ? '<div class="small" style="color:var(--warning)">Подписка просрочена: касса продлена на 24 часа</div>' : ''}
+        ${subscription?.currentPeriodEnd && subscription?.status === 'active' && !extraDayUntil(subscription) ? `<div class="small muted">Оплачено до: ${fmtDate(subscription.currentPeriodEnd)}</div>` : ''}
         ${subscription?.cancelAtPeriodEnd ? `
           <div class="small" style="color:var(--warning);margin-top:6px">Автопродление отключено — доступ работает до конца оплаченного периода, новых списаний не будет.</div>
         ` : ''}
@@ -10918,6 +10934,19 @@ function watchDashboardData(tenantId) {
     // В кабинете кнопки чата нет: у него есть раздел «Поддержка».
     setSupportChat({ mode: 'hidden' });
 
+    document.querySelectorAll('.f-extra-day').forEach((el) => {
+      el.onclick = async () => {
+        el.disabled = true;
+        try {
+          await callSaasGateway('extraDay', { tenantId });
+          toast('Готово: касса работает ещё 24 часа');
+        } catch (e) {
+          toast(e?.message || 'Не получилось — попробуйте ещё раз');
+        } finally {
+          el.disabled = false;
+        }
+      };
+    });
     document.querySelectorAll('.f-dash-tab').forEach((el) => {
       el.onclick = (e) => {
         e.preventDefault();

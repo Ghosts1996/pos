@@ -95,7 +95,7 @@ void main() {
 
   test('подсказка, когда никто не передаёт камеру', () {
     final now = DateTime(2026, 12, 11, 7, 36);
-    expect(CamRelay.relaysHint(const [], now), contains('Это устройство передаёт камеры'));
+    expect(CamRelay.relaysHint(const [], now), contains('Раздавать камеры'));
     final asleep = CamRelay.relaysHint([(device: 'Телефон Android · 192.168.0.163', hold: true, at: now.subtract(const Duration(hours: 9)), last: '')], now);
     expect(asleep, allOf(contains('уснул'), contains('9 ч назад'), contains('передатчик')));
     final alive = CamRelay.relaysHint([(device: 'Компьютер Windows', hold: false, at: now, last: '')], now);
@@ -127,12 +127,12 @@ void main() {
     expect(CamRelay.iceServers.first['urls'], contains('zalpos.ru'));
   });
 
-  testWidgets('«Это устройство передаёт камеры»: переключатель запоминается', (t) async {
+  testWidgets('«Раздавать камеры»: переключатель запоминается', (t) async {
     SharedPreferences.setMockInitialValues({});
     CamRelayHoldCard.supported = () => true;
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: CamRelayHoldCard())));
     await t.pumpAndSettle();
-    expect(find.text('Это устройство передаёт камеры'), findsOneWidget);
+    expect(find.text('Раздавать камеры'), findsOneWidget);
     expect(await CamRelay.holdOn(), isFalse);
     await CamRelay.setHold(true);
     expect(await CamRelay.holdOn(), isTrue);

@@ -51,7 +51,7 @@ const GROUPS = {
     /courierAdminForget /recordImportConsent /guestAdsConsent /registerGuestRecovery /restoreGuestSession /guestLoginCode`,
   // Касса и приложения: узнать заведение, подключиться, обновиться, показать «оплатите».
   device: `/resolveTenantBySlug /findTableVenue /resolveChainBySlug /getDownloadUrl /appUpdate /deviceIdentify /removeDevice /restoreDevice
-    /purgeDevice /disableDevice /enableDevice /disableTenant /enableTenant /pinPepper /kassaLease /invalidateTenantCache /createDemoTenant /deleteDemoTenant`,
+    /purgeDevice /disableDevice /enableDevice /disableTenant /enableTenant /pinPepper /kassaLease /extraDay /invalidateTenantCache /createDemoTenant /deleteDemoTenant`,
   // Запись в базу закрывает dataWriteGate; читать свои данные можно всегда.
   // GET-страницы и файлы: подписанные ссылки, ключи (их проверяет модуль), публичное.
   get: `/health /kassaLeaseKey /publicPlans /publicShowcase /clientError /downloadBuild /publicGuestApk /guestDemoApk /courierApk /zcApk /windowsDemo

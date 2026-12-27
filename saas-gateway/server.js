@@ -101,6 +101,7 @@ const invoiceOcr = require("./invoice-ocr");
 const menuOcr = require("./menu-ocr");
 const { createAggregators } = require("./aggregators");
 const { createKassaLease } = require("./kassa-lease");
+const { createExtraDay, onExtraDay } = require("./extra-day");
 const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, GRACE_DAYS, cleanVenueId, statusProblem, venueProblem, paidNow } = require("./pay-access");
 const { createMassGuard } = require("./mass-guard");
 const { createGuestBonuses } = require("./guest-bonuses");
@@ -1170,7 +1171,7 @@ async function trialUsedBy(uid) {
       const sv = sub && sub.exists ? sub.data() || {} : {};
       const paid = sv.currentPeriodEnd || sv.lastPaymentId || sv.provider || v.testPayment !== undefined;
       const ended = sv.trialEndsAt && typeof sv.trialEndsAt.toMillis === "function" && sv.trialEndsAt.toMillis() < nowMs;
-      if (!paid && ended) return true;
+      if (!paid && (ended || sv.extraDayAt)) return true;
     }
   }
   return false;
@@ -1859,11 +1860,11 @@ async function chainLocationQuote(chainId) {
   const base = { locationCount, monthlyAdditional, billingPeriod, planName: plan.name || null };
   if (chainSnap.data().demo === true) return { ...base, free: true, reason: "demo", amount: 0 };
   if (locationCount === 0) return { ...base, free: true, reason: "firstLocation", amount: 0 };
-  if (sub.status === "trial") {
+  if (sub.status === "trial" && !onExtraDay(sub)) {
     if (locationCount >= TRIAL_CHAIN_POINTS_MAX) throw new HttpError(402, `На пробном периоде — до ${TRIAL_CHAIN_POINTS_MAX} точек. Оплатите подписку сети — и добавляйте дальше`);
     return { ...base, free: true, reason: "trial", amount: 0 };
   }
-  if (sub.status !== "active") {
+  if (sub.status !== "active" || onExtraDay(sub)) {
     throw new HttpError(402, "Подписка сети не оплачена — сначала продлите её во вкладке «Оплата»");
   }
   const endMs = sub.currentPeriodEnd?.toMillis ? sub.currentPeriodEnd.toMillis() : 0;
@@ -3249,6 +3250,7 @@ async function applySubscriptionPaymentNow({ eventId, provider, status, tenantId
         // (markPastDue его не перезаписывает) — и данные заведения стёрлись
         // бы в ту же ночь, без льготных дней (GRACE_PERIOD_DAYS).
         pastDueSince: null,
+        extraDayAt: null, extraDayUntil: null, extraDayBy: null, // «сутки» снова доступны
         renewalAttemptedAt: admin.firestore.FieldValue.delete(),
         ...(creditMs > 0 ? { referralCreditDays: 0 } : {}),
         ...extra,
@@ -3500,7 +3502,7 @@ async function runRenewalReminders(now = Date.now(), deps = {}) {
   let sent = 0;
   for (const subDoc of docs) {
     const sub = subDoc.data();
-    if (sub.cancelAtPeriodEnd || !sub.robokassaParentInvId) continue;
+    if (sub.cancelAtPeriodEnd || !sub.robokassaParentInvId || onExtraDay(sub, now)) continue;
     const periodEndMs = sub.currentPeriodEnd?.toMillis?.() ?? 0;
     if (!periodEndMs || sub.renewalReminderFor === periodEndMs) continue;
     try {
@@ -3547,7 +3549,7 @@ async function runChargeRecurringSubscriptions(now = Date.now(), deps = {}) {
     const sub = subDoc.data();
     const targetId = subDoc.id;
     const isChain = !!sub.chainId;
-    if (sub.cancelAtPeriodEnd) continue;
+    if (sub.cancelAtPeriodEnd || onExtraDay(sub, now)) continue;
     // Нечем списать — подписка уйдёт в past_due сама, владелец оплатит из кабинета.
     if (!sub.robokassaParentInvId) continue;
 
@@ -7044,7 +7046,7 @@ async function handleOverrideSubscription(req, res) {
   if (periodEnd) payload.currentPeriodEnd = periodEnd;
   if (trialEnd) payload.trialEndsAt = trialEnd;
   // Разобрались вручную — останавливаем отсчёт до удаления данных.
-  if (status !== "past_due") payload.pastDueSince = null;
+  if (status !== "past_due") Object.assign(payload, { pastDueSince: null, extraDayAt: null, extraDayUntil: null });
   await subRef.set(payload, { merge: true });
   await syncBillingOwnerStatus(chainId, chainId || tenantId, status);
 
@@ -7538,7 +7540,7 @@ async function handleChangeTrialPlan(req, res) {
  * нечего, нужен новый платёж.
  */
 const SWITCH_MIN_LEFT_MS = 86400000;
-const SWITCH_CARRY_FIELDS = ["billingPeriod", "robokassaParentInvId", "freeUntil", "referralCreditDays", "pastDueSince", "renewalReminderFor", "renewalReminderAt"];
+const SWITCH_CARRY_FIELDS = ["extraDayAt", "extraDayUntil", "billingPeriod", "robokassaParentInvId", "freeUntil", "referralCreditDays", "pastDueSince", "renewalReminderFor", "renewalReminderAt"];
 
 /** Поля подписки, которые переезжают вместе с ней (сеть ↔ заведение):
  *  период оплаты, автопродление, бесплатные дни, просрочка. */
@@ -7583,7 +7585,9 @@ async function planSwitchQuote(firestore, { tenantId, chainId, planId, now = Dat
   const plan = planSnap.exists ? planSnap.data() : null;
   if (!plan || plan.archived === true) throw new HttpError(404, "Тариф не найден");
   const toIsChain = !!plan.isChainPlan;
-  const sub = (await firestore.collection("subscriptions").doc(billingId).get()).data() || null;
+  let sub = (await firestore.collection("subscriptions").doc(billingId).get()).data() || null;
+  // Дополнительные сутки — не оплаченный срок: менять тариф — вместе с оплатой.
+  if (onExtraDay(sub, now)) sub = { ...sub, status: "past_due" };
   const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : Number(t) || 0);
   const out = { billingId, isChain, toIsChain, sub, plan, fromPlanId: sub?.planId || null, status: sub?.status || null,
     endMs: 0, newEndMs: 0, freeMs: 0, wasMonthly: 0, nextMonthly: 0 };
@@ -12414,6 +12418,12 @@ const kassaLease = createKassaLease({
   isOperational: (tid) => venueOperational("t", tid, "/kassaLease"),
 });
 
+// «Продлить на 24 часа» на закрытой кассе (extra-day.js).
+const extraDay = createExtraDay({
+  db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, writeAuditLog,
+  onOpen: () => operationalCache.clear(), ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
+});
+
 const guestMarketing = createGuestMarketing({
   db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, requireChainRole, writeAuditLog, clientIp,
 });
@@ -12903,6 +12913,7 @@ const ROUTES = {
   "/advisor": (req, res) => advisor.handle(req, res),
   "/chainOps": (req, res) => chainOps.handle(req, res),
   "/kassaLease": (req, res) => kassaLease.handle(req, res),
+  "/extraDay": (req, res) => extraDay.handle(req, res),
   "/pinPepper": (req, res) => pinPepper.handle(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),

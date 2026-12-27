@@ -15,6 +15,7 @@ import '../models/tenant_models.dart';
 import '../data/app_db.dart';
 import '../data/local_engine.dart' as engine show onServerContact;
 import '../data/offline_lease.dart';
+import '../data/server_clock.dart';
 import 'app_auth.dart';
 import 'gateway_api.dart';
 
@@ -35,6 +36,18 @@ class SubscriptionGate {
   /// Предупреждение заранее: «без связи касса остановится через N дн.».
   static final ValueNotifier<String?> leaseWarning = ValueNotifier<String?>(null);
   static Timer? _leaseTimer;
+
+  /// До какого момента касса работает на дополнительных сутках («Продлить на
+  /// 24 часа»); null — обычная работа. По нему — строка сверху (ExtraDayFrame).
+  static final ValueNotifier<DateTime?> extraDayUntil = ValueNotifier<DateTime?>(null);
+  static Timer? _extraDayTimer;
+
+  /// Показывать ли «Продлить на 24 часа» на закрытой кассе.
+  static bool get canTakeExtraDay => kSaasMode && leaseReason.value == null && (_subscription?.canTakeExtraDay ?? false);
+
+  /// Взять сутки. Ошибка — GatewayException с понятным текстом; касса
+  /// откроется сама, когда придёт обновлённая подписка.
+  static Future<void> takeExtraDay() => GatewayApi.post('extraDay');
 
   /// До какого момента оплачено: пробный — до конца пробного, иначе — до
   /// конца оплаченного периода.
@@ -84,7 +97,12 @@ class SubscriptionGate {
   static DateTime? get dataPurgeAt => _subscription?.dataPurgeAt;
 
   @visibleForTesting
-  static void debugSetSubscription(SubscriptionInfo? s) => _subscription = s;
+  static void debugSetSubscription(SubscriptionInfo? s, {TenantStatus? tenant}) {
+    _subscription = s;
+    if (tenant == null) return;
+    _tenantStatus = tenant;
+    _recompute();
+  }
 
   /// Начинает следить за tenants/{tenantId} и subscriptions/{tenantId} —
   /// вызывается один раз сразу после AppScope.enterTenant (main.dart,
@@ -136,6 +154,11 @@ class SubscriptionGate {
     final lease = kSaasMode ? OfflineLease.expiredReason() : null;
     leaseReason.value = lease;
     leaseWarning.value = kSaasMode && lease == null ? OfflineLease.warning() : null;
+    final now = ServerClock.now() ?? DateTime.now();
+    final extra = _subscription?.onExtraDay(now) ?? false ? _subscription!.extraDayUntil : null;
+    _extraDayTimer?.cancel();
+    _extraDayTimer = extra == null ? null : Timer(extra.difference(now) + const Duration(seconds: 1), _recompute);
+    extraDayUntil.value = extra;
     blocked.value = computeBlocked(_tenantStatus, _subscription?.status, chainStatus: _chainStatus) || lease != null;
   }
 
@@ -153,6 +176,9 @@ class SubscriptionGate {
   /// при смене заведения (переприсоединении устройства) и в тестах.
   static void stop() {
     _leaseTimer?.cancel();
+    _extraDayTimer?.cancel();
+    _extraDayTimer = null;
+    extraDayUntil.value = null;
     _leaseTriedAt = null;
     _leaseTimer = null;
     leaseReason.value = null;

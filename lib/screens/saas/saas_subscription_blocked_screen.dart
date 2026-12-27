@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/tenant_models.dart';
 import '../../services/app_scope.dart';
+import '../../services/gateway_api.dart';
 import '../../services/subscription_gate.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
@@ -17,6 +18,17 @@ class SaasSubscriptionBlockedScreen extends StatefulWidget {
 
   /// Кабинет на вкладке «Оплата»: без входа сначала откроется вход.
   static const billingUrl = 'https://zalpos.ru/#/billing';
+
+  /// Открыть оплату в браузере; не вышло — подсказка, где оплатить.
+  static Future<void> openBilling(BuildContext context) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final ok = await launchUrl(Uri.parse(billingUrl), mode: LaunchMode.externalApplication).catchError((_) => false);
+    if (!ok) {
+      messenger?.showSnackBar(const SnackBar(
+        content: Text('Не удалось открыть браузер. Оплатить можно на zalpos.ru → «Оплата».'),
+      ));
+    }
+  }
 
   @override
   State<SaasSubscriptionBlockedScreen> createState() => _SaasSubscriptionBlockedScreenState();
@@ -39,14 +51,22 @@ class _SaasSubscriptionBlockedScreenState extends State<SaasSubscriptionBlockedS
     super.dispose();
   }
 
-  Future<void> _pay() async {
-    final ok = await launchUrl(Uri.parse(SaasSubscriptionBlockedScreen.billingUrl), mode: LaunchMode.externalApplication)
-        .catchError((_) => false);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Не удалось открыть браузер. Оплатить можно на zalpos.ru → «Оплата».'),
-      ));
+  bool _extending = false;
+  String? _extendError;
+
+  Future<void> _extend() async {
+    setState(() {
+      _extending = true;
+      _extendError = null;
+    });
+    try {
+      await SubscriptionGate.takeExtraDay();
+      // Касса откроется сама, как только придёт обновлённая подписка.
+      await Future<void>.delayed(const Duration(seconds: 10));
+    } catch (e) {
+      _extendError = e is GatewayException ? e.message : 'Не получилось — проверьте интернет и нажмите ещё раз';
     }
+    if (mounted) setState(() => _extending = false);
   }
 
   @override
@@ -112,14 +132,9 @@ class _SaasSubscriptionBlockedScreenState extends State<SaasSubscriptionBlockedS
                   SizedBox(
                     height: 56,
                     child: FilledButton.icon(
-                      onPressed: _pay,
+                      onPressed: () => SaasSubscriptionBlockedScreen.openBilling(context),
                       icon: const Icon(Icons.open_in_new, size: 20),
                       label: const Text('Оплатить подписку', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: const Color(0xFFFFF7F0),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -128,6 +143,33 @@ class _SaasSubscriptionBlockedScreenState extends State<SaasSubscriptionBlockedS
                     textAlign: TextAlign.center,
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12.5, height: 1.4),
                   ),
+                  if (SubscriptionGate.canTakeExtraDay || _extending) ...[
+                    const SizedBox(height: 18),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 56),
+                      child: OutlinedButton.icon(
+                        key: const Key('extra-day'),
+                        onPressed: _extending ? null : _extend,
+                        icon: _extending
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.more_time_rounded, size: 20),
+                        label: Text(_extending ? 'Открываем кассу…' : 'Продлить на 24 часа',
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Чтобы доработать смену и закрыться. Один раз — следующее продление после оплаты.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 12.5, height: 1.4),
+                    ),
+                  ],
+                  if (_extendError != null) ...[
+                    const SizedBox(height: 10),
+                    Text(_extendError!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.danger, fontSize: 14, height: 1.35)),
+                  ],
                   const SizedBox(height: 6),
                   TextButton(
                     // Экран и так исчезнет сам после оплаты; кнопка — отклик
@@ -177,8 +219,11 @@ class _PurgeCountdown extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           if (!over)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            // Крупный шрифт телефона: строка уменьшается, а не режется.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
               children: [
@@ -188,7 +233,6 @@ class _PurgeCountdown extends StatelessWidget {
                       fontSize: 64,
                       fontWeight: FontWeight.w700,
                       height: 1,
-                      fontFeatures: const [FontFeature.tabularFigures()],
                     )),
                 const SizedBox(width: 8),
                 Text(_pluralDays(c.days),
@@ -202,7 +246,7 @@ class _PurgeCountdown extends StatelessWidget {
                       fontFeatures: const [FontFeature.tabularFigures()],
                     )),
               ],
-            )
+            ))
           else
             Text(
               'Данные удалятся при ближайшей проверке. Если оплатить сейчас, они сохранятся.',

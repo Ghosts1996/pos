@@ -485,6 +485,11 @@ class SubscriptionInfo {
   final DateTime? pastDueSince;
   final bool cancelAtPeriodEnd;
 
+  /// «Продлить на 24 часа»: когда нажали (второй раз — только после оплаты)
+  /// и до какого момента касса работает.
+  final DateTime? extraDayAt;
+  final DateTime? extraDayUntil;
+
   const SubscriptionInfo({
     required this.tenantId,
     required this.planId,
@@ -493,7 +498,21 @@ class SubscriptionInfo {
     this.currentPeriodEnd,
     this.pastDueSince,
     this.cancelAtPeriodEnd = false,
+    this.extraDayAt,
+    this.extraDayUntil,
   });
+
+  /// Идут дополнительные сутки: срок подписки — это они и есть. Оплатили или
+  /// продлили иначе — срок другой, и строки на кассе нет.
+  bool onExtraDay(DateTime now) {
+    final until = extraDayUntil;
+    if (until == null || !until.isAfter(now)) return false;
+    final end = status == 'trial' ? trialEndsAt : status == 'active' ? currentPeriodEnd : null;
+    return end != null && end.isAtSameMomentAs(until);
+  }
+
+  /// Закрыто из-за срока, и сутки ещё не брали.
+  bool get canTakeExtraDay => status == 'past_due' && extraDayAt == null;
 
   factory SubscriptionInfo.fromMap(Map<String, dynamic>? d, String tenantId) {
     if (d == null) {
@@ -502,6 +521,7 @@ class SubscriptionInfo {
     final trialEnds = d['trialEndsAt'];
     final periodEnd = d['currentPeriodEnd'];
     final pastDue = d['pastDueSince'];
+    final extraAt = d['extraDayAt'], extraUntil = d['extraDayUntil'];
     return SubscriptionInfo(
       tenantId: tenantId,
       planId: d['planId'] as String? ?? 'start',
@@ -510,6 +530,8 @@ class SubscriptionInfo {
       currentPeriodEnd: periodEnd is Timestamp ? periodEnd.toDate() : null,
       pastDueSince: pastDue is Timestamp ? pastDue.toDate() : null,
       cancelAtPeriodEnd: d['cancelAtPeriodEnd'] as bool? ?? false,
+      extraDayAt: extraAt is Timestamp ? extraAt.toDate() : null,
+      extraDayUntil: extraUntil is Timestamp ? extraUntil.toDate() : null,
     );
   }
 
