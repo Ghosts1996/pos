@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:ffi/ffi.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,6 +11,7 @@ import '../app_scope.dart';
 import '../cam_relay.dart';
 import '../camera_onvif.dart';
 import '../device_name.dart';
+import '../win/disk_free.dart';
 import 'cam_store.dart';
 import 'rtsp_pull.dart';
 
@@ -268,18 +267,7 @@ class CamArchive {
   /// Свободное место на диске с папкой [path]; null — узнать не вышло.
   static Future<int?> Function(String path) freeBytes = (path) async {
     try {
-      if (Platform.isWindows) {
-        final f = DynamicLibrary.open('kernel32.dll').lookupFunction<
-            Int32 Function(Pointer<Utf16>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>),
-            int Function(Pointer<Utf16>, Pointer<Uint64>, Pointer<Uint64>, Pointer<Uint64>)>('GetDiskFreeSpaceExW');
-        final p = path.toNativeUtf16(), out = calloc<Uint64>();
-        try {
-          return f(p, out, nullptr, nullptr) == 0 ? null : out.value;
-        } finally {
-          calloc.free(p);
-          calloc.free(out);
-        }
-      }
+      if (Platform.isWindows) return winFreeBytes(path);
       final r = await Process.run('df', ['-k', path]).timeout(const Duration(seconds: 5));
       return parseDf('${r.stdout}');
     } catch (_) {

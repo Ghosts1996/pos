@@ -688,9 +688,17 @@ service cloud.firestore {
     // PIN сотрудника (pinHash, pinHash2, pinCode) задают владелец или
     // администратор (кабинет) и подключённые кассы заведения. Управляющий
     // со входом в кабинет не поставит себе чужой PIN администратора.
+    // Касса на айфоне (браузер) PIN, прав и должностей не меняет: память
+    // страницы читается с компьютера, и с чужим входом сотрудник сделал бы
+    // себя администратором. Это — в кабинете или на Android и Windows.
     function pinWriterOk(tenantId) {
       return hasRole(tenantId, ['owner', 'admin']) ||
-        exists(/databases/$(database)/documents/tenants/$(tenantId)/devices/$(request.auth.uid));
+        (exists(/databases/$(database)/documents/tenants/$(tenantId)/devices/$(request.auth.uid)) &&
+         !isWebKassa(tenantId));
+    }
+    function isWebKassa(tenantId) {
+      return exists(/databases/$(database)/documents/tenants/$(tenantId)/devices/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/devices/$(request.auth.uid)).data.get('platform', '') == 'web';
     }
     function pinTouched(d) {
       return 'pinHash' in d || 'pinHash2' in d || 'pinCode' in d || 'perms' in d || 'aiLimit' in d;
@@ -698,19 +706,22 @@ service cloud.firestore {
     match /tenants/{tenantId}/employees/{employeeId} {
       allow read: if isStaff(tenantId);
       // Условия нового сотрудника действуют с момента создания.
-      allow create: if isStaff(tenantId) &&
+      allow create: if isStaff(tenantId) && !isWebKassa(tenantId) &&
         (!pinTouched(request.resource.data) || pinWriterOk(tenantId)) &&
         request.resource.data.get('payHistory', []) is list &&
         (request.resource.data.get('payHistory', []).size() == 0 ||
          (request.resource.data.payHistory.size() == 1 && nowish(request.resource.data.payHistory[0].at)));
       allow update: if isStaff(tenantId) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinHash', 'pinHash2', 'pinCode', 'perms', 'aiLimit']) ||
-         pinWriterOk(tenantId)) && (
+         pinWriterOk(tenantId)) &&
+        // Должность и зарплата — тоже не с айфона.
+        ((!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'position']) &&
+          !payChanged(request.resource.data, resource.data)) || !isWebKassa(tenantId)) && (
         (!payChanged(request.resource.data, resource.data) &&
           request.resource.data.get('payHistory', []) == resource.data.get('payHistory', [])) ||
         (payChanged(request.resource.data, resource.data) &&
           payHistoryAppendOk(request.resource.data, resource.data)));
-      allow delete: if isStaff(tenantId);
+      allow delete: if isStaff(tenantId) && !isWebKassa(tenantId);
     }
 
     // ---- Столы и чеки ----
@@ -812,6 +823,19 @@ service cloud.firestore {
       allow read, delete: if isStaff(tenantId);
       allow create, update: if isStaff(tenantId) &&
         request.resource.data.get('data', '').size() <= 400000;
+    }
+
+    // Кассовые чеки с айфона: у него нет связи с онлайн-кассой в зале, поэтому
+    // он кладёт чек сюда, а пробивает и отмечает касса на Android или Windows.
+    match /tenants/{tenantId}/fiscalJobs/{doc} {
+      allow read, delete: if isStaff(tenantId);
+      allow create: if isStaff(tenantId) && request.resource.data.status == 'new' &&
+        request.resource.data.keys().size() <= 20;
+      // Сам себе айфон чек «пробитым» не отметит: только «новый» после отказа.
+      allow update: if isStaff(tenantId) && request.resource.data.keys().size() <= 20 &&
+        (!isWebKassa(tenantId) ||
+          request.resource.data.status == resource.data.status ||
+          (request.resource.data.status == 'new' && resource.data.status == 'error'));
     }
 
     match /tenants/{tenantId}/sessions/{doc} {

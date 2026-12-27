@@ -1,10 +1,10 @@
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../../services/printers/lan_scan.dart' show scanLanPrinters;
 import '../../services/scales/scale.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/adaptive.dart' show isWindowsApp;
 import '../../utils/weighed.dart';
 
 /// Весы этого устройства (SaaS): «Масса-К» по сети (протокол 100) или весы
@@ -153,7 +153,7 @@ class _ScaleSettingsScreenState extends State<ScaleSettingsScreen> {
                         if (_type != 'tcp') _port.text = '4001';
                         _type = 'tcp';
                       })),
-                  if (Platform.isWindows)
+                  if (isWindowsApp)
                     ChoiceChip(label: const Text('COM-порт (Windows)'), selected: _type == 'com', onSelected: (_) => setState(() => _type = 'com')),
                 ]),
                 if (_type == 'massak' || _type == 'tcp') ...[

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../models/employee.dart';
@@ -183,7 +184,21 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   /// устройств с кассой (см. DeviceLimitGate).
   Future<void> _add() => _edit(null);
 
+  /// Сотрудники, их PIN, права и ставки с айфона не меняются — того же не
+  /// пускает и сервер (firestore.rules, isWebKassa): память браузера легко
+  /// прочитать с компьютера, и чужой телефон сделал бы себя администратором.
+  Future<void> _elsewhere() => showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('На айфоне только просмотр'),
+          content: const Text('Сотрудников, PIN и права меняют в кабинете на zalpos.ru (раздел «Команда») или на кассе с Android или Windows. '
+              'Так никто не поменяет их с чужого телефона.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
+        ),
+      );
+
   Future<void> _edit(Employee? emp) async {
+    if (kIsWeb) return _elsewhere();
     // Свою оплату администратор не меняет, если есть другой администратор.
     final payLock = emp == null
         ? null
@@ -232,6 +247,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   }
 
   Future<void> _delete(Employee e) async {
+    if (kIsWeb) return _elsewhere();
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(

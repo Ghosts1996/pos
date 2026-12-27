@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'app_scope.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../models/terminal_bank.dart';
 import '../theme/app_colors.dart';
+import '../utils/adaptive.dart' show isWindowsApp;
 import '../utils/bank_http.dart';
 import '../utils/money.dart';
 import 'gateway_api.dart';
@@ -406,7 +408,7 @@ class SberUposTerminalService implements PaymentTerminalService {
       : folder = folder.trim().isEmpty ? r'C:\sc552' : folder.trim();
 
   @override
-  bool get isAvailable => Platform.isWindows;
+  bool get isAvailable => isWindowsApp;
 
   /// Разбор файла `e`. Кодировка — cp1251, но нам нужны только код и
   /// маска карты (ASCII), поэтому читаем как latin1.
@@ -428,7 +430,7 @@ class SberUposTerminalService implements PaymentTerminalService {
 
   @override
   Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) async {
-    if (!Platform.isWindows) {
+    if (!isWindowsApp) {
       return const TerminalPaymentResult.failure('Терминал Сбера через UPOS работает только на Windows-кассе');
     }
     final exe = File('$folder\\sb_pilot.exe');
@@ -503,7 +505,7 @@ class CliTerminalService implements PaymentTerminalService {
   static const arcusResult = r'C:\Arcus2\rc.out';
 
   @override
-  bool get isAvailable => Platform.isWindows && exe.isNotEmpty;
+  bool get isAvailable => isWindowsApp && exe.isNotEmpty;
 
   /// Аргументы с подставленной суммой. Кавычки "…" держат пробелы внутри.
   static List<String> buildArgs(String template, double amount) {
@@ -566,7 +568,7 @@ class CliTerminalService implements PaymentTerminalService {
 
   @override
   Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) async {
-    if (!Platform.isWindows) {
+    if (!isWindowsApp) {
       return const TerminalPaymentResult.failure('Терминал по кабелю работает только на Windows-кассе');
     }
     final program = File(exe);
@@ -874,6 +876,8 @@ PaymentTerminalService buildTerminalService(Map<String, dynamic> data) {
   final provider = TerminalProvider.fromId(data['terminalProvider'] as String? ?? 'manual');
   String s(String key) => (data[key] as String?) ?? '';
   final banks = TerminalBank.parseIds(data['terminalBanks']);
+  // Браузер к терминалу и банку не подключается — сумму набирают на самом терминале.
+  if (kIsWeb) return ManualTerminalService(banks: banks, otherName: s('terminalBankOther'));
   switch (provider) {
     case TerminalProvider.manual:
       return ManualTerminalService(banks: banks, otherName: s('terminalBankOther'));

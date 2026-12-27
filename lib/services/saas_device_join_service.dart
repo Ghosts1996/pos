@@ -11,6 +11,7 @@ import '../models/tenant_models.dart';
 import '../data/app_db.dart';
 import 'app_auth.dart';
 import 'device_fingerprint.dart';
+import 'web/web_host.dart';
 
 /// Присоединение планшета кассы к заведению по коду приглашения (вместо
 /// общего staffSecret сборки одного заведения).
@@ -209,6 +210,7 @@ class SaasDeviceJoinService {
       'deviceType': 'pos',
       // Касса собирается и под Windows — владелец видит платформу в кабинете.
       'platform': kIsWeb ? 'web' : defaultTargetPlatform.name,
+      if (WebHost.device.isNotEmpty) 'model': WebHost.device,
       'userId': uid,
       'createdAt': FieldValue.serverTimestamp(),
       'lastSeenAt': FieldValue.serverTimestamp(),

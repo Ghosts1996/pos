@@ -1,0 +1,38 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import 'web_host_stub.dart' if (dart.library.js_interop) 'web_host_web.dart' as host;
+
+/// Веб-касса на айфоне и айпаде: то, что умеет только страница вокруг
+/// приложения (web/boot.js). На Android и Windows ничего не делает.
+class WebHost {
+  WebHost._();
+
+  /// «iPhone», «iPad», «Mac» или пусто.
+  static String get device => kIsWeb ? host.device() : '';
+
+  /// Память одна на все вкладки: вторая открытая касса отправляла бы те же
+  /// записи ещё раз. false — касса уже открыта в другом окне.
+  static Future<bool> takeOver() async => !kIsWeb || await host.takeOver();
+
+  /// Вышла новая версия, и она уже скачана.
+  static final ValueNotifier<bool> updateReady = ValueNotifier(false);
+
+  static void start() {
+    if (!kIsWeb) return;
+    host.onUpdate(() => updateReady.value = true);
+    // Касса открыта сутками — о новой версии спрашиваем сами, раз в полчаса.
+    Timer.periodic(const Duration(minutes: 30), (_) => unawaited(host.checkUpdate()));
+  }
+
+  /// Спросить сервер о новой версии сейчас.
+  static Future<void> checkUpdate() async {
+    if (kIsWeb) await host.checkUpdate();
+  }
+
+  /// Открыть новую версию (страница перезагрузится).
+  static void applyUpdate() {
+    if (kIsWeb) host.applyUpdate();
+  }
+}

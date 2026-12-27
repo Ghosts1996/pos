@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -241,6 +242,8 @@ class _PhotoScanNoCodeException implements Exception {
 /// Фото без сжатия: модули DataMatrix мелкие, а у разового снимка нет
 /// второго шанса, как у живого сканера. Файл никуда не загружается.
 Future<String?> _scanBarcodeFromCameraPhoto() async {
+  // В браузере нет распознавания по снимку — остаются живая камера и ввод вручную.
+  if (kIsWeb) throw const _PhotoScanNoCodeException();
   final photo = await AppLock.instance.whileAway(() => ImagePicker().pickImage(
         source: ImageSource.camera,
         maxWidth: 4032,

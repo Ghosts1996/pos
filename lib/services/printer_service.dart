@@ -1032,6 +1032,8 @@ class NetworkReceiptPrinter extends ReceiptPrinter {
 
   @override
   Future<void> printBytes(List<int> bytes) async {
+    // Браузер к принтеру в сети не подключается — печатает касса, которая раздаёт печать.
+    if (kIsWeb) return HubReceiptPrinter(ip: ip).printBytes(bytes);
     final far = _far[ip];
     if (_hub && far != null && DateTime.now().difference(far) < const Duration(minutes: 2)) {
       return HubReceiptPrinter(ip: ip).printBytes(bytes);
@@ -1273,5 +1275,9 @@ void pickDevicePrinter() {
     return;
   }
   PrintHub.stop();
+  if (kIsWeb) {
+    activeReceiptPrinter = printHubOn || sharedReceiptPrinter != null ? HubReceiptPrinter() : null;
+    return;
+  }
   activeReceiptPrinter = own ?? (printHubOn ? HubReceiptPrinter() : null);
 }

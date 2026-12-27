@@ -4,6 +4,7 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'cam_relay.dart';
 import 'cam_archive/cam_archive.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/painting.dart' show Color;
 
 import '../build_info.dart';
@@ -39,6 +40,7 @@ class HallWatchService {
   /// кто ведёт кальяны). Если служба не запущена и за залом следит само
   /// приложение — обновляем его напрямую.
   Future<void> identityChanged() async {
+    if (kIsWeb) return;
     try {
       FlutterForegroundTask.sendDataToTask('identity');
     } catch (_) {}
@@ -49,6 +51,7 @@ class HallWatchService {
   /// вести ли слежение самому: если служба не запустилась, за залом
   /// придётся следить основному приложению — хуже, но лучше, чем ничего.
   Future<bool> start() async {
+    if (kIsWeb) return false; // фоновой службы у браузера нет — следит сама касса
     if (_started) return true;
     _started = true;
     if (kSaasMode) _resume.attach();
@@ -171,6 +174,7 @@ class HallWatchService {
   );
 
   Future<void> stop() async {
+    if (kIsWeb) return;
     _started = false;
     try {
       await FlutterForegroundTask.stopService();
@@ -182,6 +186,7 @@ class HallWatchService {
   /// сутки) у кассы нет: тип службы — «подключённые устройства», его ставит
   /// сборка APK (у кассы с сайта — ещё прежний, с лимитом).
   Future<void> revive() async {
+    if (kIsWeb) return;
     if (!kSaasMode || !_started) return;
     try {
       if (await FlutterForegroundTask.isRunningService) return;

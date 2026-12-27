@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 
 import 'app_bootstrap.dart';
 import 'app_scope.dart';
@@ -10,6 +12,7 @@ import 'staff_session_store.dart';
 import 'plan_capabilities.dart';
 import 'subscription_gate.dart';
 import 'tenant_config_service.dart';
+import 'web/web_twins.dart';
 import '../utils/startup_log.dart';
 import '../data/app_db.dart';
 import 'app_auth.dart';
@@ -23,12 +26,28 @@ Future<void> joinAndEnterTenant({
   required String inviteCode,
   required String uid,
   required String deviceName,
+  Future<String?> Function(List<WebTwin> others)? askReplace,
 }) async {
   final service = SaasDeviceJoinService();
   StartupLog.step('присоединение: запись устройства');
   await service.joinAsDevice(tenantId: tenantId, inviteCode: inviteCode, uid: uid, deviceName: deviceName);
   await _identifyDevice(service, tenantId);
+  if (kIsWeb && askReplace != null) await _askReplaced(tenantId, askReplace);
   await enterJoinedTenant(tenantId: tenantId, uid: uid);
+}
+
+/// Значок кассы на айфоне удалили или поменяли телефон — браузер этого не
+/// скажет, и айфон занял бы второе место в тарифе. Спрашиваем сотрудника.
+Future<void> _askReplaced(String tenantId, Future<String?> Function(List<WebTwin> others) ask) async {
+  final List<WebTwin> others;
+  try {
+    others = await WebTwin.load(tenantId);
+  } catch (_) {
+    return; // не узнали — касса подключена как новая, прежнюю удалят в кабинете
+  }
+  if (others.isEmpty) return;
+  final id = await ask(others);
+  if (id != null) await WebTwin.replace(tenantId, id);
 }
 
 /// Касса переустановлена на том же устройстве — сервер сливает прежнюю

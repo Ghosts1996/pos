@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../build_info.dart';
 import 'app_auth.dart';
 import 'app_scope.dart';
+import 'web/web_host.dart';
 import 'win/win_kind.dart';
 
 /// Что это за устройство. Те же четыре слова — на кассе, в кабинете и у
@@ -27,15 +29,18 @@ class DeviceName {
   DeviceName._();
   static const _auto = 'zal_device_kind', _own = 'zal_device_kind_own';
 
-  static String get os => Platform.isWindows ? 'Windows' : Platform.isAndroid ? 'Android' : '';
+  static String get os => kIsWeb ? WebHost.device : Platform.isWindows ? 'Windows' : Platform.isAndroid ? 'Android' : '';
 
   /// Тесты подменяют.
   static DeviceKind? debugKind;
 
   /// Какие виды бывают у этой системы: выбирать вручную — только из них.
-  static List<DeviceKind> get choices => Platform.isWindows
+  static List<DeviceKind> get choices => !kIsWeb && Platform.isWindows
       ? const [DeviceKind.mono, DeviceKind.pc, DeviceKind.tablet]
       : const [DeviceKind.phone, DeviceKind.tablet, DeviceKind.mono];
+
+  static DeviceKind? webKind(String model) =>
+      switch (model) { 'iPhone' => DeviceKind.phone, 'iPad' => DeviceKind.tablet, 'Mac' => DeviceKind.pc, _ => null };
 
   /// Телефон или планшет — по короткой стороне экрана; большой экран
   /// (от 14 дюймов) у Android — кассовый моноблок.
@@ -47,7 +52,9 @@ class DeviceName {
   static Future<void> remember() async {
     try {
       DeviceKind? k;
-      if (Platform.isAndroid) {
+      if (kIsWeb) {
+        k = webKind(WebHost.device);
+      } else if (Platform.isAndroid) {
         final v = PlatformDispatcher.instance.views.firstOrNull;
         if (v != null && !v.display.size.isEmpty) k = byScreen(v.display.size.shortestSide / v.display.devicePixelRatio);
       } else if (Platform.isWindows) {
@@ -62,9 +69,9 @@ class DeviceName {
     if (debugKind != null) return debugKind;
     try {
       final p = await SharedPreferences.getInstance();
-      return DeviceKind.of(p.getString(_own)) ?? DeviceKind.of(p.getString(_auto)) ?? (Platform.isWindows ? DeviceKind.pc : null);
+      return DeviceKind.of(p.getString(_own)) ?? DeviceKind.of(p.getString(_auto)) ?? (kIsWeb ? webKind(WebHost.device) : Platform.isWindows ? DeviceKind.pc : null);
     } catch (_) {
-      return Platform.isWindows ? DeviceKind.pc : null;
+      return !kIsWeb && Platform.isWindows ? DeviceKind.pc : null;
     }
   }
 
@@ -85,7 +92,7 @@ class DeviceName {
   }
 
   /// «Моноблок Windows», «Телефон Android».
-  static String title(DeviceKind? k, String os) => '${k?.word ?? 'Устройство'}${os.isEmpty ? '' : ' $os'}';
+  static String title(DeviceKind? k, String os) => os == 'iPhone' ? 'Айфон' : os == 'iPad' ? 'Айпад' : '${k?.word ?? 'Устройство'}${os.isEmpty ? '' : ' $os'}';
 
   static String? _given;
   static String _givenFor = '';

@@ -1,0 +1,22 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #0b0705; color: #f3ece1; overscroll-behavior: none; }
+body { font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; -webkit-touch-callout: none; }
+#boot { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center;
+  padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); }
+#boot img { border-radius: 20px; }
+#boot h1 { font-size: 26px; font-weight: 650; margin: 4px 0 0; }
+#boot-body { width: 100%; max-width: 400px; }
+#boot p { margin: 0 0 14px; color: #c9bdac; }
+#boot ol { list-style: none; counter-reset: s; margin: 18px 0; padding: 0; text-align: left; }
+#boot li { counter-increment: s; position: relative; padding: 13px 0 13px 46px; border-top: 1px solid #2c231c; }
+#boot li::before { content: counter(s); position: absolute; left: 0; top: 11px; width: 30px; height: 30px; border-radius: 50%;
+  background: #cfa463; color: #1b120a; font-weight: 700; display: grid; place-items: center; }
+#boot li svg { width: 22px; height: 22px; vertical-align: -5px; stroke: #e0b877; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#boot small { display: block; color: #a4978a; font-size: 15px; }
+#boot a.btn, #boot button { display: block; width: 100%; min-height: 52px; padding: 14px 20px; border: 0; border-radius: 26px; background: #cfa463; color: #1b120a;
+  font: inherit; font-weight: 650; text-decoration: none; margin-top: 12px; }
+.bar { width: 190px; height: 4px; border-radius: 2px; background: #2c231c; overflow: hidden; margin: 14px auto 12px; }
+.bar i { display: block; height: 100%; width: 40%; border-radius: 2px; background: #cfa463; animation: run 1.3s ease-in-out infinite; }
+@keyframes run { from { transform: translateX(-110%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .bar i { animation-duration: 4s; } }

@@ -51,6 +51,8 @@ const { createCourier, DEMO_VENUE_POS } = require("./courier");
 const { createVenueData } = require("./venue-data");
 const { privateIp } = require("./net-guard");
 const { createCourierWeb } = require("./courier-web");
+const { createKassaWeb } = require("./kassa-web");
+const { createWebDevices, isWeb: isWebDevice } = require("./web-devices");
 const { createApkInfo, apkVersionAt } = require("./apk-info");
 const { createMap } = require("./map");
 const deliveryPricing = require("./delivery-pricing");
@@ -91,7 +93,7 @@ const { createTaxes } = require("./taxes");
 const { createBank } = require("./bank");
 const { createLedger } = require("./ledger");
 const { createChainOps } = require("./chain-ops");
-const { createPinPepper } = require("./pin-pepper");
+const { createPinPepper, pinHash2: pinPepperHash } = require("./pin-pepper");
 const { createConnectors } = require("./connectors");
 const { createAntifraud } = require("./antifraud");
 const { createVision, cleanVisionCameras, VISION_SCHEMA, signSvg, signHtml } = require("./vision");
@@ -1007,6 +1009,7 @@ async function handleChainPointJoin(req, res) {
     deviceName: sourceDevice.deviceName || "",
     deviceType: "pos",
     platform: sourceDevice.platform || null,
+    ...(sourceDevice.model ? { model: sourceDevice.model } : {}),
     userId: decoded.uid,
     joinedVia: "chain",
     joinedFromTenantId: own.tenantId,
@@ -8502,7 +8505,7 @@ async function handleSecurityDevices(req, res) {
     return {
       uid, tenantId,
       tenantName: t.name || null, tenantSlug: t.slug || null, tenantStatus: t.status || null, demo: t.demo === true,
-      deviceName: data.deviceName || null, platform: data.platform || null, deviceKind: data.deviceKind || null, deviceType: data.deviceType || null,
+      deviceName: data.deviceName || null, platform: data.platform || null, model: data.model || null, deviceKind: data.deviceKind || null, deviceType: data.deviceType || null,
       status: data.status || "active",
       authDisabled: !!(u && u.disabled),
       authMissing: !u,
@@ -8671,30 +8674,30 @@ async function handleDeviceIdentify(req, res) {
   if (!own) throw new HttpError(404, "Устройство не подключено к заведению");
   const all = await tenantRef.collection("devices").get();
   const twins = all.docs.filter((d) => d.id !== decoded.uid && d.data().hardwareId === hardwareId);
-  const update = { hardwareId, ...deviceMergeUpdate(own, twins.map((d) => d.data())) };
+  const update = await absorbDevices({ tenantRef, tenantId, uid: decoded.uid, own, twins, extra: { hardwareId } });
+  sendJson(res, 200, { ok: true, merged: twins.length, status: update.status || own.status || "active" });
+}
+
+/** Прежние записи того же устройства (twins) сливаются с нынешней: место по
+ *  тарифу и название переходят к ней, прежние убираются. */
+async function absorbDevices({ tenantRef, tenantId, uid, own, twins, extra = {} }) {
+  const firestore = db();
+  const update = { ...extra, ...deviceMergeUpdate(own, twins.map((d) => d.data())) };
   update.updatedAt = admin.firestore.FieldValue.serverTimestamp();
-  await ownRef.set(update, { merge: true });
+  await tenantRef.collection("devices").doc(uid).set(update, { merge: true });
   if (update.status) {
-    const memberRef = firestore.collection("tenantMembers").doc(`${tenantId}_${decoded.uid}`);
+    const memberRef = firestore.collection("tenantMembers").doc(`${tenantId}_${uid}`);
     if ((await memberRef.get()).exists) await memberRef.set({ status: "disabled" }, { merge: true });
   }
   const tenantDoc = twins.length ? await tenantRef.get() : null;
   const chainId = tenantDoc && tenantDoc.exists ? tenantDoc.data().chainId : null;
-  for (const twin of twins) {
-    await twin.ref.delete();
-    await firestore.collection("tenantMembers").doc(`${tenantId}_${twin.id}`).delete().catch(() => {});
-    if (chainId) {
-      const others = await firestore.collection("tenantMembers").where("userId", "==", twin.id).where("status", "==", "active").limit(1).get();
-      if (others.empty) await syncChainMembership(chainId, twin.id, "employee", "disabled");
-    }
-    tenantCache.forgetMember(tenantId, twin.id);
-  }
+  for (const twin of twins) await purgeDevice(tenantRef, tenantId, twin.id, chainId);
   if (twins.length) {
-    await writeAuditLog({ tenantId, actorId: decoded.uid, action: "deviceMerged", metadata: { replaced: twins.map((d) => d.id), deviceName: update.deviceName || own.deviceName || null } });
+    await writeAuditLog({ tenantId, actorId: uid, action: "deviceMerged", metadata: { replaced: twins.map((d) => d.id), deviceName: update.deviceName || own.deviceName || null } });
   }
-  if (update.status) tenantCache.forgetMember(tenantId, decoded.uid);
+  if (update.status) tenantCache.forgetMember(tenantId, uid);
   await refreshDeviceUsage(tenantRef);
-  sendJson(res, 200, { ok: true, merged: twins.length, status: update.status || own.status || "active" });
+  return update;
 }
 
 /** Сколько дней удалённое устройство можно восстановить; потом оно
@@ -10934,6 +10937,12 @@ telegram.setCourierApi(courier);
 // Версия APK курьера на сервере — для «Проверить обновления» в приложении.
 const courierApkInfo = createApkInfo(path.join(TENANT_BUILDS_DIR, PUBLIC_DEMO_DIR, "courier.apk"));
 const courierWeb = createCourierWeb({ apkInfo: courierApkInfo });
+// Касса для айфона: сборка из репозитория или свежая от сборщика.
+const kassaWeb = createKassaWeb({
+  bundles: process.env.KASSA_WEB_BUNDLE ? [process.env.KASSA_WEB_BUNDLE]
+    : [path.join(TENANT_BUILDS_DIR, PUBLIC_DEMO_DIR, "kassaweb.apk"), path.join(__dirname, "kassa-web.tgz")],
+  dir: process.env.KASSA_WEB_DIR || path.join(__dirname, "kassa-web-live"),
+});
 // Своя карта: тайлы, шрифты, движок карты и маршруты (map.js). Файлы карты
 // собирает map-build.js на сервере; в тестах папки карт нет — карта «выключена».
 const zalMap = createMap({
@@ -11716,6 +11725,39 @@ let dataSecure = null;
 // (shield.js). Активные баны — в state/shield.json; в тестах (сервер
 // подключён через require) на диск ничего не пишется.
 /** Кто состоит в заведениях и сетях (кассы, сотрудники, владельцы) — список на минуту. */
+// Чей это вход — веб-кассы? Такой вход работает на одном телефоне.
+const webUids = { known: new Map(), watching: false };
+function isWebUid(uid) {
+  if (!uid || !DATA_LOCAL) return false;
+  const store = localDataStore();
+  if (!webUids.watching) {
+    webUids.watching = true;
+    store.onChange((paths) => {
+      for (const p of paths) {
+        const m = /^tenants\/([^/]+)\/devices\/([^/]+)$/.exec(p);
+        if (!m) continue;
+        webUids.known.delete(m[2]);
+        const d = store.raw(p);
+        // Только что подключили айфон — сказать владельцу (один раз: дальше у записи есть отметка).
+        const at = d && d.createdAt && d.createdAt.toMillis ? d.createdAt.toMillis() : 0;
+        if (isWebDevice(d) && d.status === "active" && !d.toldOwner && Math.abs(Date.now() - at) < 10 * 60 * 1000) {
+          setTimeout(() => {
+            const now = store.raw(p);
+            if (!now || now.toldOwner) return;
+            db().doc(p).set({ toldOwner: true }, { merge: true }).then(() => webDevices.joined(m[1], now)).catch(() => {});
+          }, 90 * 1000).unref(); // успеет ответить «вместо прежнего» — одно сообщение, а не два
+        }
+      }
+    });
+  }
+  const hit = webUids.known.get(uid);
+  if (hit !== undefined) return hit;
+  const web = store.runSpec({ col: "devices", group: true, filters: [["userId", "==", uid]] }).some((p) => isWebDevice(store.raw(p)));
+  if (webUids.known.size > 5000) webUids.known.clear();
+  webUids.known.set(uid, web);
+  return web;
+}
+
 const staffUidsCache = { at: 0, set: new Set(), watching: false };
 function staffUids() {
   if (DATA_LOCAL && Date.now() - staffUidsCache.at > 60 * 1000) {
@@ -11951,7 +11993,9 @@ async function dataWriteGate(store, auth, writes, req = null) {
     if (inactive(mine)) return { status: 403, code: "device-disabled", error: "Устройство отключено владельцем заведения — записи сохранены на кассе и уйдут, если его вернут в кабинете («Устройства»)" };
     if (!max) continue;
     let cached = writeGateDevices.get(tid);
-    if (!cached || Date.now() - cached.at > WRITE_GATE_TTL_MS) {
+    // Нет в списке — подключили только что: пересчитываем сразу, иначе лишняя
+    // касса полминуты работала бы мимо лимита.
+    if (!cached || Date.now() - cached.at > WRITE_GATE_TTL_MS || !cached.order.includes(auth.uid)) {
       const snap = await store.collection(`tenants/${tid}/devices`).get();
       const ms = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : Number.POSITIVE_INFINITY);
       const order = snap.docs.filter((d) => !inactive(d.data()))
@@ -11990,6 +12034,7 @@ function dataApiOrNull() {
         onCost: (req, uid, ms) => { if (!isStaffUid(localDataStore(), uid)) usageLimits.cost(uid, shield.keyOf(req), ms); },
         costly: (req, uid) => !isStaffUid(localDataStore(), uid) && usageLimits.costly(uid, shield.keyOf(req)),
         maxSubs: (auth) => (auth && isStaffUid(localDataStore(), auth.uid) ? 0 : usageLimits.maxSubs(auth && auth.uid)),
+        oneSeat: (auth) => isWebUid(auth.uid),
         maxSessions: (auth) => (isStaffUid(localDataStore(), auth.uid) ? 0 : usageLimits.maxSessions(auth.uid)),
         onRejected: (auth, writes, err, key) => quarantineRejected(localDataStore(), auth, writes, err, key),
       },
@@ -12625,6 +12670,11 @@ const products = createProducts({ db, verifyAuth, parseJsonBody, sendJson, HttpE
 const chainOps = createChainOps({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireChainRole, requireTenantRole });
 // Секрет заведения для хеша PIN — кассам и владельцу/администратору (pin-pepper.js).
 const pinPepper = createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError });
+// Касса на айфоне: PIN проверяет сервер, замена телефона, сообщение владельцу (web-devices.js).
+const webDevices = createWebDevices({
+  db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, pinHash2: pinPepperHash, pepperOf: pinPepper.pepperOf,
+  absorb: absorbDevices, ownerAlert: async (tid, text) => { try { await telegram.ownerAlert(tid, text); } catch (e) { console.warn(`web-devices: ${e.message}`); } },
+});
 // Коннекторы: отели (PMS), СКУД, бюджетирование, бухгалтерия, CRM, Albato/ApiX-Drive (connectors.js).
 // eslint-disable-next-line no-var
 var connectors = createConnectors({ isOperational: (tid) => venueOperational("t", String(tid || "")),
@@ -13176,6 +13226,9 @@ const ROUTES = {
   "/kassaLease": (req, res) => kassaLease.handle(req, res),
   "/extraDay": (req, res) => extraDay.handle(req, res),
   "/pinPepper": (req, res) => pinPepper.handle(req, res),
+  "/pinCheck": (req, res) => webDevices.handlePinCheck(req, res),
+  "/webDevices": (req, res) => webDevices.handleList(req, res),
+  "/webDeviceReplace": (req, res) => webDevices.handleReplace(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
   "/kioskLink": (req, res) => kiosk.handleLink(req, res),
@@ -13449,6 +13502,14 @@ function routeRequest(req, res) {
   }
   if ((req.method === "GET" || req.method === "HEAD") && urlPath.startsWith("/courier/")) {
     return courierWeb.serve(req, res, urlPath.slice("/courier/".length));
+  }
+  // Касса для айфона и айпада (kassa-web.js).
+  if (urlPath === "/kassa" && (req.method === "GET" || req.method === "HEAD")) {
+    res.writeHead(301, { Location: `${(process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, "")}/kassa/` });
+    return res.end();
+  }
+  if ((req.method === "GET" || req.method === "HEAD") && urlPath.startsWith("/kassa/")) {
+    return kassaWeb.serve(req, res, urlPath.slice("/kassa/".length));
   }
   // Табло заказов: страница и номера по ключу (board.js).
   if (urlPath === "/board" && (req.method === "GET" || req.method === "HEAD")) {

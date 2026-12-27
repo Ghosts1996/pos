@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../build_info.dart';
 import '../models/fiscal_receipt.dart';
 import 'fiscal_failed.dart';
+import 'fiscal_hub.dart';
 import 'guest_receipt.dart';
 import 'kassa_service.dart';
 import 'net_status.dart';
@@ -28,6 +29,8 @@ class FiscalQueue {
 
   static void start() {
     if (_timer != null) return;
+    if (FiscalHub.remote) return FiscalHub.watchPending(); // чеки айфона пробивает касса заведения
+    FiscalHub.start();
     unawaited(_load().then((q) => pending.value = q.length));
     unawaited(FiscalFailed.start());
     NetStatus.online.addListener(() {
@@ -38,6 +41,7 @@ class FiscalQueue {
 
   /// Отправить чек сейчас, а если касса недоступна — поставить в очередь.
   static Future<FiscalReceiptResult> send(FiscalReceipt receipt) async {
+    if (FiscalHub.remote) return FiscalHub.send(receipt);
     // Регистратор в зале доступен и без интернета — его пробуем всегда.
     final kassa = kassaFor(receipt);
     final cloud = kassa is! LocalKkt;

@@ -131,6 +131,14 @@ class PinGuard {
     return lock;
   }
 
+  /// Паузу назначил сервер (веб-касса, WebPin).
+  Future<void> adopt(Duration wait, int fails) async {
+    await _load();
+    _fails = math.max(fails, freeTries);
+    _until = _now().add(wait);
+    await _save();
+  }
+
   /// Верный PIN — всё сначала.
   Future<void> succeeded() async {
     if (!kSaasMode) return;

@@ -21,6 +21,7 @@ dependencies:
   firebase_auth: ^5.3.1
   shared_preferences: ^2.3.2
   ffi: ^2.1.0                 # печать на принтер Windows (winspool), см. lib/services/printers
+  web: ^1.1.1                 # касса в браузере айфона: база данных и страница (lib/data/web_disk_web.dart)
   image_picker: ^1.1.2
   # Осветление тёмного фото полки табака перед ИИ (lib/services/hookah/photo_prep.dart).
   image: ^4.9.2

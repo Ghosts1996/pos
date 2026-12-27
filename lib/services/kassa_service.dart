@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:pointycastle/export.dart';
 import '../models/fiscal_receipt.dart';
 import 'atol_local_kassa.dart';
+import 'fiscal_hub.dart';
 import 'kassa_more.dart';
 import '../utils/z_report.dart';
 import '../build_info.dart';
@@ -802,6 +803,7 @@ Future<ZFiscal?> closeLocalKkts(String uuid, {ZFiscal? was}) async {
   }
 
   if (main == null && second == null) return null;
+  if (FiscalHub.remote) return FiscalHub.closeShift(uuid, was: was);
   if (second == null) return run(main!, uuid, null);
   if (main == null) return run(second, uuid, null);
   final parts = was != null && was.parts.length == 2 ? was.parts : null;

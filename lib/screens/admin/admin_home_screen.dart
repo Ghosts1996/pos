@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../widgets/about_app_dialog.dart';
 import '../../widgets/plan_upsell.dart';
@@ -95,7 +96,7 @@ class AdminHomeScreen extends StatelessWidget {
         if (kSaasMode)
           _AdminTile('Камеры', hint: 'Онлайн-просмотр и видеоконтроль касс', Icons.videocam_outlined,
               (ctx) => CamerasScreen(employee: employee)),
-        if (kSaasMode)
+        if (kSaasMode && !kIsWeb) // браузер ничего раздать не может
           _AdminTile('Раздача с этого устройства', hint: 'Печать и камеры для других касс', Icons.share_outlined,
               (ctx) => const ShareDeviceScreen()),
       ],

@@ -1,0 +1,125 @@
+/* Запуск веб-кассы (айфон, айпад).
+ *
+ * Работает только со значка на экране «Домой»: открытая в Safari ссылка
+ * теряет данные через неделю без работы и заняла бы лишнее место в тарифе.
+ * В браузере эта страница показывает, как поставить кассу.
+ */
+"use strict";
+(function () {
+  const ua = navigator.userAgent;
+  const touch = navigator.maxTouchPoints > 1;
+  const device = /iPhone|iPod/.test(ua) ? "iPhone" : /iPad/.test(ua) || (/Macintosh/.test(ua) && touch) ? "iPad" : /Macintosh/.test(ua) ? "Mac" : "";
+  const android = /Android/.test(ua);
+  const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches;
+  const box = document.getElementById("boot-body");
+
+  const SHARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M8 7l4-4 4 4M7 10.5H5.5v10h13v-10H17"/></svg>';
+  const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg>';
+
+  function show(html) { box.innerHTML = html; }
+  function loading(text) { show('<div class="bar"><i></i></div><p>' + text + "</p>"); }
+
+  let stuck = 0; // сторож: касса не открылась за минуту
+  // ------------------------------------------------ обновления и работа без связи
+  let reg = null, fresh = null, onFresh = null, reloading = false;
+  function ready(worker) {
+    fresh = worker;
+    if (onFresh) onFresh();
+  }
+  /** Программа лежит в телефоне (sw.js). Первый раз — дождаться, пока
+   *  скачается: иначе всё качалось бы дважды. true — страница сейчас
+   *  откроется заново уже с новой версией. */
+  async function worker() {
+    if (!("serviceWorker" in navigator)) return false;
+    let had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloading) return;
+      if (!had) { had = true; return; } // первый запуск: страница уже новая
+      reloading = true;
+      location.reload();
+    });
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      const p = e.data && e.data.part;
+      if (!had && p >= 0 && document.getElementById("boot")) loading("Первый запуск: скачиваем кассу, " + Math.min(99, Math.round(p * 100)) + " %");
+    });
+    reg = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
+    if (reg.waiting && had) {
+      reg.waiting.postMessage("take"); // скачалась в прошлый раз
+      return true;
+    }
+    reg.addEventListener("updatefound", () => {
+      const w = reg.installing;
+      if (w) w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) ready(w); });
+    });
+    if (!had) {
+      const w = reg.installing || reg.waiting || reg.active;
+      await new Promise((done) => {
+        const check = () => { if (w.state === "activated" || w.state === "redundant") done(); };
+        w.addEventListener("statechange", check);
+        check();
+      });
+    }
+    return false;
+  }
+
+  window.zalHost = {
+    device,
+    takeOver() {
+      if (!navigator.locks) return Promise.resolve(true);
+      return new Promise((done) => {
+        navigator.locks.request("zal-kassa", { ifAvailable: true }, (lock) => {
+          done(!!lock);
+          return lock ? new Promise(() => {}) : null; // держим, пока касса открыта
+        }).catch(() => done(true));
+      });
+    },
+    onUpdate(f) { onFresh = f; if (fresh) f(); },
+    async checkUpdate() { try { if (reg) await reg.update(); } catch (_) { /* нет связи */ } },
+    applyUpdate() {
+      if (fresh) fresh.postMessage("take"); else location.reload();
+    },
+    started() { clearTimeout(stuck); const b = document.getElementById("boot"); if (b) b.remove(); },
+  };
+
+  // ------------------------------------------------ не со значка — как поставить
+  if (!installed) {
+    if (device === "iPhone" || device === "iPad") {
+      // Поделиться → «На экран Домой» есть в Safari; во встроенных окнах других программ — нет.
+      const other = /CriOS|FxiOS|YaBrowser|OPT\/|EdgiOS|GSA\//.test(ua) || !/Safari\//.test(ua);
+      show((other ? "<p>Откройте эту страницу в Safari — оттуда касса ставится на экран.</p>" : "<p>Поставьте кассу на экран — дальше она открывается со значка, как обычное приложение.</p>") +
+        "<ol><li>Нажмите " + SHARE + " «Поделиться»<small>" + (device === "iPad" ? "Вверху экрана" : "Внизу экрана; в новых версиях — за кнопкой с тремя точками") + "</small></li>" +
+        "<li>Выберите " + PLUS + " «На экран „Домой“»<small>Если пункта не видно, пролистайте список вниз</small></li>" +
+        "<li>Нажмите «Добавить» и откройте значок ZalPOS<small>Понадобятся код заведения и код приглашения: кабинет, раздел «Устройства»</small></li></ol>" +
+        "<p><small>Каждый айфон с кассой занимает одно место в тарифе.</small></p>");
+    } else if (device === "Mac") {
+      show("<p>Поставьте кассу на компьютер: в Safari — «Файл», затем «Добавить в Dock». Дальше открывайте её значком.</p>");
+    } else {
+      show("<p>Это касса для айфона и айпада. Откройте адрес этой страницы на них.</p>" +
+        '<a class="btn" href="https://zalpos.ru/?to=demo">' + (android ? "Касса для Android" : "Касса для Windows и Android") + "</a>");
+    }
+    return;
+  }
+
+  // ------------------------------------------------ касса
+  loading("Открываем кассу…");
+  // Попросить не стирать данные кассы, когда на телефоне мало места.
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) { /* не умеет */ }
+
+  function failed(e) {
+    clearTimeout(stuck);
+    if (e) console.error("касса не открылась: " + e);
+    if (document.getElementById("boot")) show("<p>Касса не открылась. Проверьте интернет и попробуйте ещё раз.</p><button type=\"button\">Повторить</button>");
+    const again = box.querySelector("button");
+    if (again) again.onclick = () => location.reload();
+  }
+  window.zalHost.failed = failed;
+  function run() {
+    loading("Открываем кассу…");
+    stuck = setTimeout(() => failed(), 60000);
+    const s = document.createElement("script");
+    s.src = "flutter_bootstrap.js";
+    s.onerror = () => failed();
+    document.body.appendChild(s);
+  }
+  worker().catch(() => false).then((swapping) => { if (!swapping) run(); });
+})();

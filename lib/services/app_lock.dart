@@ -46,8 +46,9 @@ class AppLock with WidgetsBindingObserver {
   /// Windows сворачивают, чтобы открыть рядом другую программу, — там PIN
   /// спрашивается при запуске.
   void start() {
-    if (_started || kIsWeb) return;
-    if (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS) return;
+    if (_started) return;
+    // Веб-касса живёт на айфоне и айпаде — там правило то же, что на Android.
+    if (!kIsWeb && defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS) return;
     _started = true;
     WidgetsBinding.instance.addObserver(this);
   }
@@ -105,7 +106,8 @@ class AppLock with WidgetsBindingObserver {
     // список недавних). Шторка уведомлений и системные окна разрешений
     // дают только inactive — из-за них не блокируем. Блокируем сразу, ещё
     // в фоне: первый же кадр после возвращения — ввод PIN, а не касса.
-    if (state == AppLifecycleState.paused) {
+    // Браузер paused не сообщает — на айфоне «ушла с экрана» это hidden.
+    if (state == AppLifecycleState.paused || (kIsWeb && state == AppLifecycleState.hidden)) {
       if (_away > 0) {
         _outside = true;
       } else if (_employee != null) {

@@ -14,6 +14,11 @@ class GatewayException implements Exception {
   String toString() => message;
 }
 
+/// До сервера не достучались — в отличие от отказа самого сервера.
+class GatewayOffline extends GatewayException {
+  GatewayOffline(super.message);
+}
+
 /// Запросы к saas-gateway от имени вошедшего пользователя (касса или гость):
 /// токен Firebase в заголовке, номер заведения — в теле.
 class GatewayApi {
@@ -22,7 +27,7 @@ class GatewayApi {
   static Future<Map<String, dynamic>> get(String path, [Map<String, String> query = const {}]) async {
     final token = await AppAuth.instance.currentUser?.getIdToken();
     if (kSaasGatewayUrl.isEmpty || token == null) {
-      throw GatewayException('Сервер сейчас недоступен — проверьте интернет');
+      throw GatewayOffline('Сервер сейчас недоступен — проверьте интернет');
     }
     final uri = Uri.parse('$kSaasGatewayUrl/$path').replace(queryParameters: query);
     http.Response resp;
@@ -31,7 +36,7 @@ class GatewayApi {
           .get(uri, headers: {'Authorization': 'Bearer $token'})
           .timeout(const Duration(seconds: 25));
     } catch (_) {
-      throw GatewayException('Нет связи с сервером — проверьте интернет и попробуйте ещё раз');
+      throw GatewayOffline('Нет связи с сервером — проверьте интернет и попробуйте ещё раз');
     }
     Map<String, dynamic> json;
     try {
@@ -49,7 +54,7 @@ class GatewayApi {
       [Map<String, dynamic> body = const {}, Duration timeout = const Duration(seconds: 25)]) async {
     final token = await AppAuth.instance.currentUser?.getIdToken();
     if (kSaasGatewayUrl.isEmpty || token == null) {
-      throw GatewayException('Сервер сейчас недоступен — проверьте интернет');
+      throw GatewayOffline('Сервер сейчас недоступен — проверьте интернет');
     }
     http.Response resp;
     try {
@@ -61,7 +66,7 @@ class GatewayApi {
           )
           .timeout(timeout);
     } catch (_) {
-      throw GatewayException('Нет связи с сервером — проверьте интернет и попробуйте ещё раз');
+      throw GatewayOffline('Нет связи с сервером — проверьте интернет и попробуйте ещё раз');
     }
     Map<String, dynamic> json;
     try {

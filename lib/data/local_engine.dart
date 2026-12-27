@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import '../services/app_auth.dart';
 import '../utils/parse.dart' show tidyNum;
 import 'cache_store.dart';
+import 'engine_disk.dart';
 import 'missing_data.dart';
 import 'server_clock.dart';
 
@@ -567,13 +568,13 @@ class FirebaseEngineAuth implements EngineAuth {
 void Function()? onServerContact;
 
 class LocalEngine {
-  LocalEngine({required this.baseUrl, required this.storageDir, http.Client? client, this.auth = const FirebaseEngineAuth()})
+  LocalEngine({required this.baseUrl, this.storageDir, EngineDisk? disk, http.Client? client, this.auth = const FirebaseEngineAuth()})
       : _http = client ?? http.Client(),
-        _store = storageDir == null ? null : CacheStore(storageDir);
+        _store = disk ?? (storageDir == null ? null : CacheStore(storageDir));
 
   final String baseUrl;
   final Directory? storageDir;
-  final CacheStore? _store;
+  final EngineDisk? _store;
   final http.Client _http;
   final EngineAuth auth;
 
@@ -640,6 +641,10 @@ class LocalEngine {
   /// Связь с сервером данных (поток подписок открыт).
   final ValueNotifier<bool> online = ValueNotifier(false);
 
+  /// Этот же вход открыли на другом телефоне (веб-касса): здесь касса
+  /// остановлена, пока не нажмут «Работать здесь» ([resumeHere]).
+  final ValueNotifier<bool> replaced = ValueNotifier(false);
+
   /// Сколько пачек изменений ещё не дошло до сервера (для плашки «без связи»).
   final ValueNotifier<int> unsent = ValueNotifier(0);
 
@@ -654,8 +659,6 @@ class LocalEngine {
   int get _now => DateTime.now().millisecondsSinceEpoch;
 
   // ---------------------------------------------------------- диск
-
-  File? _file(String name) => storageDir == null ? null : File('${storageDir!.path}/$name');
 
   Future<void> load() async {
     var settled = const <Object?>[];
@@ -673,9 +676,9 @@ class LocalEngine {
       debugPrint('local-db: кэш не прочитан: $e');
     }
     try {
-      final f = _file('pending.json');
-      if (f != null && await f.exists()) {
-        final j = jsonDecode(await f.readAsString()) as List;
+      final text = await _store?.readText('pending.json');
+      if (text != null) {
+        final j = jsonDecode(text) as List;
         for (final b in j) {
           final writes = [for (final w in (b as Map)['writes'] as List) PendingWrite.fromJson(w as Map)];
           final key = b['key'];
@@ -690,7 +693,7 @@ class LocalEngine {
       // Файл не разобрать, но в нём могут быть чеки: не затираем его новой
       // очередью, а откладываем рядом — поддержка восстановит.
       try {
-        await _file('pending.json')?.rename('${storageDir!.path}/pending-broken-$_now.json');
+        await _store?.setAside('pending.json', 'pending-broken-$_now.json');
       } catch (_) {}
     }
   }
@@ -721,28 +724,14 @@ class LocalEngine {
     });
   }
 
-  final Map<String, Future<void>> _writeChains = {};
+  Future<void> _pendingWrites = Future.value();
 
-  /// Запись файла целиком через временный; записи одного файла — по очереди.
-  Future<void> _writeAtomic(String name, String Function() content) {
-    final f = _file(name);
-    if (f == null) return Future.value();
-    final next = (_writeChains[name] ?? Future<void>.value()).then((_) async {
-      await f.parent.create(recursive: true);
-      final tmp = File('${f.path}.tmp');
-      await tmp.writeAsString(content(), flush: true);
-      // Windows: антивирус или поиск на миг держат прежний файл — повторяем.
-      for (var i = 1;; i++) {
-        try {
-          await tmp.rename(f.path);
-          break;
-        } on FileSystemException {
-          if (i >= 6 || !tmp.existsSync()) rethrow;
-          await Future<void>.delayed(Duration(milliseconds: 25 * i));
-        }
-      }
-    });
-    _writeChains[name] = next.catchError((_) {});
+  /// Файл очереди переписывается целиком; записи — по одной.
+  Future<void> _writeQueue(String Function() content) {
+    final store = _store;
+    if (store == null) return Future.value();
+    final next = _pendingWrites.then((_) => store.writeText('pending.json', content()));
+    _pendingWrites = next.catchError((_) {});
     return next;
   }
 
@@ -799,7 +788,7 @@ class LocalEngine {
   /// подряд — это одна запись со всеми, а не десять, и файл не отстаёт.
   void _savePending() {
     unsent.value = pending.length + (_redoing == null ? 0 : 1);
-    if (storageDir == null) return;
+    if (_store == null) return;
     _pendingDirty = true;
     _pendingSaving ??= Future.microtask(_writePending);
   }
@@ -825,7 +814,7 @@ class LocalEngine {
       _settledNew = false;
       try {
         if (_ackedDocs.isNotEmpty || settled.isNotEmpty) await _saveDocs(_ackedDocs, settled: settled);
-        await _writeAtomic('pending.json', () => jsonEncode(queue));
+        await _writeQueue(() => jsonEncode(queue));
         // В файле очереди их больше нет — помним ещё два десятка последних:
         // после выключения питания диск может вернуть прежний файл.
         if (settled.length > 20) _settledKeys.removeAll(settled.take(settled.length - 20));
@@ -1655,7 +1644,7 @@ class LocalEngine {
   }
 
   void _ensureStream() {
-    if (_streamSub != null || _connecting || _subs.isEmpty) return;
+    if (_streamSub != null || _connecting || _subs.isEmpty || replaced.value) return;
     unawaited(_connect());
   }
 
@@ -1775,9 +1764,14 @@ class LocalEngine {
     _streamRetry = min(_streamRetry * 2, 15);
   }
 
+  void resumeHere() {
+    replaced.value = false;
+    reconnectNow();
+  }
+
   /// Приложение снова на экране / появилась сеть — подключиться сразу.
   void reconnectNow() {
-    if (_streamSub != null) return;
+    if (_streamSub != null || replaced.value) return;
     _streamRetry = 1;
     _reconnectTimer?.cancel();
     _ensureStream();
@@ -1854,6 +1848,12 @@ class LocalEngine {
     try {
       j = jsonDecode(raw) as Map;
     } catch (_) {
+      return;
+    }
+    if (j['replaced'] == true) {
+      replaced.value = true;
+      _sid = null;
+      _onStreamDown();
       return;
     }
     final s = _subsById[j['sub']];

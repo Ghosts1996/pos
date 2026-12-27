@@ -31,7 +31,7 @@ class AppAuth {
 
   /// SaaS-сборка со своим сервером: Firebase не используется с первой же
   /// строки — движок данных подписывается на [uidChanges] ещё до [init].
-  static bool get _saasOwn => kSaasMode && kSaasGatewayUrl.isNotEmpty && !kIsWeb;
+  static bool get _saasOwn => kSaasMode && kSaasGatewayUrl.isNotEmpty;
   _OwnSession? _session;
   AppUser? _user;
   SharedPreferences? _prefs;

@@ -22,7 +22,7 @@ function make() {
   const call = async (who, tenantId = "t1") => {
     uid = who;
     const res = {};
-    try { await pp.handle({ body: { tenantId } }, res); } catch (e) { return { status: e.status, error: e.message }; }
+    try { await pp.handle({ headers: {}, body: { tenantId } }, res); } catch (e) { return { status: e.status, error: e.message }; }
     return res;
   };
   const now = Date.now();

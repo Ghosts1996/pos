@@ -9,6 +9,7 @@ import '../data/app_db.dart';
 import '../models/fiscal_receipt.dart';
 import '../models/reservation_model.dart';
 import 'app_scope.dart';
+import 'fiscal_hub.dart';
 import 'fiscal_queue.dart';
 import 'kassa_service.dart';
 import 'net_status.dart';
@@ -31,7 +32,7 @@ class BookingFiscalService {
   Set<String> _waiting = {};
 
   void start() {
-    if (!kSaasMode || _sub != null) return;
+    if (!kSaasMode || _sub != null || FiscalHub.remote) return;
     _sub = AppScope.col('reservations').where('fiscalNeed', isEqualTo: true).snapshots().listen((q) {
       _waiting = {for (final d in q.docs) d.id};
       for (final id in _waiting) {

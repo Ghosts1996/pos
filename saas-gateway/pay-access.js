@@ -51,13 +51,13 @@ const GROUPS = {
     /courierAdminForget /recordImportConsent /guestAdsConsent /registerGuestRecovery /restoreGuestSession /guestLoginCode`,
   // Касса и приложения: узнать заведение, подключиться, обновиться, показать «оплатите».
   device: `/resolveTenantBySlug /findTableVenue /resolveChainBySlug /getDownloadUrl /appUpdate /deviceIdentify /removeDevice /restoreDevice
-    /purgeDevice /disableDevice /enableDevice /disableTenant /enableTenant /pinPepper /kassaLease /extraDay /invalidateTenantCache /createDemoTenant /deleteDemoTenant`,
+    /purgeDevice /disableDevice /enableDevice /disableTenant /enableTenant /pinPepper /pinCheck /webDevices /webDeviceReplace /kassaLease /extraDay /invalidateTenantCache /createDemoTenant /deleteDemoTenant`,
   // Запись в базу закрывает dataWriteGate; читать свои данные можно всегда.
   // GET-страницы и файлы: подписанные ссылки, ключи (их проверяет модуль), публичное.
   get: `/health /kassaLeaseKey /publicPlans /publicShowcase /clientError /downloadBuild /publicGuestApk /guestDemoApk /courierApk /zcApk /windowsDemo
     /brandingLogoFile /guestManifest /deliveryAddress /bookingGuest /courierTrack /courierPing /staffWho /staffMoment /vcPost /vcPost/font/
     /supportDoc /supportFile /tenantStaticData /partnerOptOut /db/status /auth/status /guestPayDone /guestPayDemo /vision/sign /vision/sign.svg
-    /courier /courier/ /board /kiosk /map/`,
+    /courier /courier/ /kassa /kassa/ /board /kiosk /map/`,
   // Ключ заведения вместо входа: оплату проверяет сам модуль (isOperational).
   key: `/tgHook/ /maxHook/ /api/v1/vision/inbound/ /api/v1/connect/ /api/v1 /api/v1/ /courier/api/ /board/ /kiosk/ /agg/ /tel/`,
   db: "/db/get /db/query /db/commit /db/session /db/listen",

@@ -18,6 +18,7 @@ function countReach(venues) {
   for (const v of venues) {
     let left = 0;
     for (const d of v.devices || []) {
+      if (d.platform === "web") continue; // касса на айфоне обновляется сама, без сборок
       const b = (v.builds || {})[d.platform === "windows" ? "windows" : "android"];
       if (!b || !(b.n > 0) || !(d.seen > b.at)) continue;
       out.version = Math.max(out.version, b.n);

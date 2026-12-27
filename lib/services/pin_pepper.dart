@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../build_info.dart';
@@ -25,7 +26,7 @@ class PinPepper {
   /// Секрет из памяти устройства (сразу) + обновление с сервера (в фоне).
   /// [wait] — дождаться ответа сервера (не дольше 6 с), если в памяти пусто.
   static Future<void> ensure({bool wait = false}) async {
-    if (!kSaasMode) return;
+    if (!kSaasMode || kIsWeb) return; // веб-касса: PIN проверяет сервер (WebPin)
     final t = AppScope.tenantId;
     if (t == null || t.isEmpty) return;
     if (_loadedFor != t) {

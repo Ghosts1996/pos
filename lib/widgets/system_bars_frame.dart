@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 /// режиме не закрывают экран: приложение рисуется рядом с ними. Одно место на
 /// всё приложение — экраны, окна и шторки снизу об этом думать не должны.
 ///
-/// Узкая полоска жестов (до [_gestures]) прозрачная и нажатий не забирает —
+/// Узкая полоска жестов (до [_gestures]: Android — 24–30, айфон — 34) прозрачная и нажатий не забирает —
 /// под неё экран продолжается, как у всех приложений. Верх с часами обходят
 /// сами экраны: их шапка красиво уходит под часы.
 class SystemBarsFrame extends StatelessWidget {
@@ -14,7 +14,7 @@ class SystemBarsFrame extends StatelessWidget {
   final Color color;
   const SystemBarsFrame({super.key, required this.child, required this.color});
 
-  static const double _gestures = 30;
+  static const double _gestures = 34;
 
   @override
   Widget build(BuildContext context) {

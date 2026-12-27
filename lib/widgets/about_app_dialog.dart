@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../services/web/web_host.dart';
 
 import '../build_info.dart';
 import '../services/app_update_service.dart';
@@ -31,7 +33,23 @@ class _AboutAppDialogState extends State<_AboutAppDialog> {
   bool _checking = false;
   String? _result;
 
+  /// Веб-касса обновляется страницей: новая версия скачивается сама, а
+  /// строка «Обновить» появляется сверху.
+  Future<void> _checkWeb() async {
+    setState(() => _checking = true);
+    await WebHost.checkUpdate();
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _result = WebHost.updateReady.value
+          ? 'Новая версия скачана. Нажмите «Обновить» вверху экрана'
+          : 'У вас последняя версия. Если новая уже вышла, она докачается в фоне';
+    });
+  }
+
   Future<void> _check() async {
+    if (kIsWeb) return _checkWeb();
     final service = AppUpdateService.instance;
     if (service == null) return;
     setState(() {
@@ -62,7 +80,9 @@ class _AboutAppDialogState extends State<_AboutAppDialog> {
             Text(appBuildLabel, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Text(
-              service == null
+              kIsWeb
+                  ? 'Касса на айфоне обновляется сама: новая версия скачивается в фоне, и вверху экрана появляется кнопка «Обновить». Данные сохраняются.'
+                  : service == null
                   ? 'В этой версии приложения обновления изнутри недоступны. Установите свежую сборку '
                       'из кабинета владельца (раздел «Устройства») — дальше обновления будут приходить сами.'
                   : kSaasMode
@@ -96,7 +116,7 @@ class _AboutAppDialogState extends State<_AboutAppDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Закрыть')),
-        if (service != null)
+        if (service != null || kIsWeb)
           FilledButton(onPressed: _checking ? null : _check, child: const Text('Проверить')),
       ],
     );

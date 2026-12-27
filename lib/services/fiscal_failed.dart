@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../build_info.dart';
 import '../models/fiscal_receipt.dart';
 import 'app_scope.dart';
+import 'fiscal_hub.dart';
 import 'guest_receipt.dart';
 import 'kassa_service.dart';
 
@@ -190,7 +191,7 @@ class FiscalFailed {
   static Future<FiscalReceiptResult> retry(FailedReceipt f) async {
     final r = f.receipt!;
     final next = f.rejected ? r.copyWith(receiptId: '${f.key}-r${f.tries + 1}') : r;
-    final res = await kassaFor(next).sendReceipt(next);
+    final res = FiscalHub.remote ? await FiscalHub.send(next) : await kassaFor(next).sendReceipt(next);
     if (res.success) {
       if (kSaasMode && f.sessionId.isNotEmpty) await GuestReceipt.saveFiscal(next, res, sessionId: f.sessionId);
       await _solved(f, next);

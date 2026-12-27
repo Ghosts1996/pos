@@ -57,6 +57,8 @@ function createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpE
     }
     if (["owner", "admin"].includes(m.role)) return { kind: "admin" };
     const d = device.data();
+    // Веб-касса секрета не получает: PIN с неё проверяет сервер (web-devices.js).
+    if (d && d.platform === "web") return { kind: "web" };
     if (d && !["removed", "disabled"].includes(d.status)) return { kind: "device", ref: device.ref };
     return null;
   }
@@ -65,7 +67,7 @@ function createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpE
   async function maybeDropV1(tenantId, state) {
     const devs = await tenantRef(tenantId).collection("devices").get();
     const t = now();
-    const live = devs.docs.map((d) => d.data() || {}).filter((d) => !["removed", "disabled"].includes(d.status))
+    const live = devs.docs.map((d) => d.data() || {}).filter((d) => !["removed", "disabled"].includes(d.status) && d.platform !== "web")
       .filter((d) => Math.max(ms(d.lastSeenAt), ms(d.createdAt), ms(d.pinV2At)) > t - STALE_DEVICE_MS);
     const waiting = live.filter((d) => !d.pinV2At);
     // Старые хеши убираем, только когда хоть одна касса уже получила секрет
@@ -102,6 +104,9 @@ function createPinPepper({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpE
     const tenantId = typeof body.tenantId === "string" ? body.tenantId : "";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(tenantId)) throw new HttpError(400, "Не указано заведение");
     const who = await allowed(tenantId, decoded.uid);
+    // Заголовок Sec-Fetch-Mode ставит сам браузер — касса на Android и Windows
+    // его не шлёт. Назвалась Android-кассой, а работает в браузере — то же «нет».
+    if (who && (who.kind === "web" || (who.kind === "device" && req.headers["sec-fetch-mode"]))) throw new HttpError(403, "Касса в браузере проверяет PIN на сервере");
     if (!who) throw new HttpError(403, "Секрет PIN выдаётся только кассам заведения, владельцу и администратору");
     const st = await pepperOf(tenantId);
     if (who.kind === "device") {

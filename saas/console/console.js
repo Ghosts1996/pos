@@ -4146,8 +4146,10 @@ function buildVersionOf(n) {
 // Что за устройство — теми же словами, что пишет касса (lib/services/device_name.dart).
 const DEVICE_KINDS = { phone: 'Телефон', tablet: 'Планшет', mono: 'Моноблок', pc: 'Компьютер' };
 function deviceKindOf(d) {
+  // Касса со значка на экране «Домой»: айфон, айпад.
+  if (d.platform === 'web') return { iPhone: 'Айфон', iPad: 'Айпад' }[d.model] || (d.model ? String(d.model) : 'Браузер');
   const os = { android: 'Android', windows: 'Windows' }[d.platform] || '';
-  const kind = DEVICE_KINDS[d.deviceKind] || (d.platform === 'windows' ? 'Компьютер' : d.platform === 'web' ? 'Браузер' : 'Устройство');
+  const kind = DEVICE_KINDS[d.deviceKind] || (d.platform === 'windows' ? 'Компьютер' : 'Устройство');
   return os ? `${kind} ${os}` : kind;
 }
 function buildJobLabel(j) {

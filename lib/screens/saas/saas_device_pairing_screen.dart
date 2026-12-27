@@ -16,6 +16,7 @@ import '../../utils/human_error.dart';
 import '../../utils/startup_log.dart';
 import '../../services/app_auth.dart';
 import '../../utils/typed_code.dart';
+import '../../widgets/web_replace_sheet.dart';
 
 /// Присоединение планшета к заведению SaaS-платформы — SaaS-аналог
 /// [StaffDeviceSetupScreen] из одно-арендной версии. Отличие: вместо
@@ -142,7 +143,8 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
       StartupLog.step('присоединение: поиск заведения по коду');
       final resolved = await _service.resolveTenantIdBySlug(slug);
       if (resolved.blocked) throw const VenueBlocked();
-      await joinAndEnterTenant(tenantId: resolved.tenantId, inviteCode: code, uid: uid, deviceName: _label.text.trim());
+      await joinAndEnterTenant(tenantId: resolved.tenantId, inviteCode: code, uid: uid, deviceName: _label.text.trim(),
+          askReplace: (others) => mounted ? askWebReplace(context, others) : Future.value());
       if (slug == kSaasPresetSlug) await PresetJoinMarker.markJoined();
       StartupLog.step('присоединение завершено — экран входа');
       _openApp();

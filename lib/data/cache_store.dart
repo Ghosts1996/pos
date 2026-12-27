@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import 'engine_disk.dart';
+
 /// Документ из памяти на диске: путь, данные (null — документа нет, и это
 /// известно), версия, когда видели (секунды).
 typedef CacheEntry = (String path, Map<String, Object?>? data, int ver, int seenAt);
@@ -21,7 +23,7 @@ typedef CacheEntry = (String path, Map<String, Object?>? data, int ver, int seen
 /// документ забыт; последняя строка о документе главная. Читаем по порядку:
 /// основа → cache.log.1 (журнал, который сливают) → cache.log. Прерванное
 /// слияние можно повторить: те же строки дают тот же итог.
-class CacheStore {
+class CacheStore implements EngineDisk {
   CacheStore(this.dir, {this.minLogBytes = 1 << 20});
 
   final Directory dir;
@@ -38,6 +40,7 @@ class CacheStore {
   String get _path => dir.path;
 
   /// Всё, что запомнили. Разбор — в отдельном потоке.
+  @override
   Future<List<CacheEntry>> load() async {
     if (!const [_base, _oldLog, _log, _legacy].any((n) => File('$_path/$n').existsSync())) return const [];
     final entries = await compute(_loadAll, _path);
@@ -66,6 +69,7 @@ class CacheStore {
   }
 
   /// Дописать строки в журнал. Записи идут по очереди; вернулись — на диске.
+  @override
   Future<void> append(Iterable<String> lines) {
     // Перевод строки и в начале: если прошлую запись оборвало выключение
     // питания, её обрывок не склеится с новой строкой.
@@ -87,6 +91,7 @@ class CacheStore {
 
   /// Журнал вырос — слить с основой. Пока идёт слияние, новые изменения
   /// пишутся в новый журнал.
+  @override
   Future<void> mergeIfDue() async {
     if (!mergeDue) return;
     _merging = true;
@@ -105,6 +110,33 @@ class CacheStore {
       _merging = false;
     }
   }
+
+  @override
+  Future<String?> readText(String name) async {
+    final f = File('$_path/$name');
+    return await f.exists() ? await f.readAsString() : null;
+  }
+
+  /// Через временный файл.
+  @override
+  Future<void> writeText(String name, String content) async {
+    await dir.create(recursive: true);
+    final tmp = File('$_path/$name.tmp');
+    await tmp.writeAsString(content, flush: true);
+    // Windows: антивирус или поиск на миг держат прежний файл — повторяем.
+    for (var i = 1;; i++) {
+      try {
+        await tmp.rename('$_path/$name');
+        break;
+      } on FileSystemException {
+        if (i >= 6 || !tmp.existsSync()) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 25 * i));
+      }
+    }
+  }
+
+  @override
+  Future<void> setAside(String name, String to) => File('$_path/$name').rename('$_path/$to');
 }
 
 const _base = 'cache.base';

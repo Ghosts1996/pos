@@ -371,7 +371,7 @@ function resolveServerTs(v, t, admin) {
 const NO_GUARD = {
   onRead: () => false, readThrottled: () => false, newSession: () => false,
   costly: () => false, onCost: () => {}, // процессор: учёт и потолок (usage-limits.js)
-  maxDoc: () => undefined, maxSubs: () => MAX_SUBS_PER_SESSION, maxSessions: () => 0, // 0 — без предела на человека
+  maxDoc: () => undefined, maxSubs: () => MAX_SUBS_PER_SESSION, maxSessions: () => 0, oneSeat: () => false, // 0 — без предела на человека
 };
 // Клиент открыл поток и не читает его — изменения копятся в памяти сервера.
 // Больше этого — поток закрываем: живой клиент подключится заново.
@@ -480,6 +480,16 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     }
   }
 
+  /** Веб-касса: один вход — один телефон. Открыли на втором — прежний
+   *  узнаёт об этом и больше сам не подключается. */
+  function takeSeat(auth) {
+    if (!auth || !g.oneSeat(auth)) return;
+    for (const old of [...sessions.values()].filter((x) => uidOf(x.auth) === auth.uid)) {
+      sessions.delete(old.sid);
+      if (old.res) { send(old, { replaced: true }); try { old.res.end(); } catch (_) { /* уже закрыт */ } }
+    }
+  }
+
   async function handleSession(req, res) {
     const auth = await authOf(req);
     const body = await parseJsonBody(req);
@@ -489,6 +499,7 @@ function createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, Htt
     if (!s) {
       if (sessions.size >= MAX_SESSIONS) return sendJson(res, 503, { error: "Сервер перегружен — попробуйте через минуту", code: "resource-exhausted" });
       if (g.newSession(req)) return sendJson(res, 429, { error: "Слишком много подключений с этого адреса — подождите несколько минут", code: "resource-exhausted" });
+      takeSeat(auth);
       makeRoom(auth);
       sid = crypto.randomBytes(18).toString("hex");
       s = { sid, auth, subs: new Map(), res: null, lastSeen: now() };

@@ -1,11 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
+import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'services/win/touch_keyboard.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:mobile_scanner/mobile_scanner.dart' show MobileScannerPlatform;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'build_info.dart';
 import 'firebase_options.dart';
@@ -46,6 +47,8 @@ import 'widgets/app_update_banner.dart';
 import 'widgets/missing_data_frame.dart';
 import 'widgets/people_refresh.dart';
 import 'widgets/win_alerts.dart';
+import 'widgets/web_kassa_frame.dart';
+import 'services/web/web_host.dart';
 import 'data/app_db.dart';
 import 'data/missing_data.dart';
 import 'services/app_auth.dart';
@@ -73,6 +76,13 @@ void main() async {
   // Тема этого устройства (тёмная, светлая или как в системе) — до первого
   // кадра, чтобы экран не мигал другой палитрой.
   await ThemeController.instance.load();
+  if (kIsWeb && !await WebHost.takeOver()) {
+    runApp(const WebSecondTabApp());
+    return;
+  }
+  WebHost.start();
+  // Распознавание кодов камерой — своя копия библиотеки, а не с чужого сайта.
+  if (kIsWeb) MobileScannerPlatform.instance.setBarcodeLibraryScriptUrl('zxing.js');
 
   String? startupError;
   var ready = false;
@@ -148,6 +158,7 @@ void main() async {
     } catch (e) {
       startupError = e.toString();
       StartupLog.step('ошибка запуска: $e');
+      if (kIsWeb) debugPrint('касса, ошибка запуска: $e');
     }
   }
 
@@ -166,6 +177,7 @@ void main() async {
   if (kSaasMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     unawaited(MomentLinks.instance.start());
   }
+  if (kIsWeb) unawaited(DeviceName.remember());
   // Камера через кассу заведения: эта касса передаёт поток другим кассам.
   if (kSaasMode && !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows)) {
@@ -342,7 +354,7 @@ class HookahPosApp extends StatelessWidget {
         color: AppColors.background,
         child: PeopleRefresh(
         child: AdaptiveAppFrame(
-        child: WinKeyboardFrame(child: UiScaleFrame(child: _windowsAlerts(AppUpdateBanner(
+        child: WebKassaFrame(child: WinKeyboardFrame(child: UiScaleFrame(child: _windowsAlerts(AppUpdateBanner(
           child: ValueListenableBuilder<bool>(
             valueListenable: DemoGate.expired,
             builder: (context, demoExpired, _) => ValueListenableBuilder<Employee?>(
@@ -384,7 +396,7 @@ class HookahPosApp extends StatelessWidget {
             ),
           ),
         ),
-      )))),
+      ))))),
       ),
       ),
     );

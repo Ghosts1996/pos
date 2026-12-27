@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../build_info.dart';
 import 'local_engine.dart';
 import 'local_firestore.dart';
+import 'web_disk.dart';
 
 /// База данных приложения: Cloud Firestore или собственный сервер данных
 /// платформы (saas-gateway, /db/*). Где сейчас данные, решает сервер
@@ -47,20 +48,22 @@ class AppDb {
   static Future<void> init({bool background = false}) async {
     if (_inited) return;
     _inited = true;
-    if (!kSaasMode || kSaasGatewayUrl.isEmpty || kIsWeb) return;
+    if (!kSaasMode || kSaasGatewayUrl.isEmpty) return;
     FieldValueRecorder.install();
     // SaaS: данные — только свой сервер платформы в РФ, всегда. Firestore
     // (Google, США) не запускается даже при первом запуске без связи:
     // трансграничной передачи нет (уведомление РКН от 14.11.2026).
     Directory? dir;
-    if (!background) {
+    // Веб-касса: папки нет, память — в базе данных браузера.
+    final web = kIsWeb && !background ? openWebDisk() : null;
+    if (!background && !kIsWeb) {
       try {
         dir = Directory('${(await getApplicationSupportDirectory()).path}/zal_data');
       } catch (e) {
         debugPrint('local-db: нет папки для данных, работаем без памяти устройства: $e');
       }
     }
-    final engine = LocalEngine(baseUrl: kSaasGatewayUrl, storageDir: dir);
+    final engine = LocalEngine(baseUrl: kSaasGatewayUrl, storageDir: dir, disk: web);
     await engine.load();
     engine.start();
     _engine = engine;

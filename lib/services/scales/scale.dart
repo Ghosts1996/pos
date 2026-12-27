@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../utils/adaptive.dart' show isWindowsApp;
 
 import 'win_serial.dart';
 
@@ -51,7 +52,7 @@ class ScalePrefs {
   }
 
   static bool get configured =>
-      ((type == 'massak' || type == 'tcp') && host.isNotEmpty) || (type == 'com' && Platform.isWindows && com.isNotEmpty);
+      ((type == 'massak' || type == 'tcp') && host.isNotEmpty) || (type == 'com' && isWindowsApp && com.isNotEmpty);
 }
 
 /// Прочитать вес с настроенных весов. Ошибка — исключение с понятным текстом.
@@ -62,7 +63,7 @@ Future<ScaleReading> readScale() async {
     case 'tcp':
       return readTcpScale(ScalePrefs.host, ScalePrefs.port, request: _requestBytes(ScalePrefs.request));
     case 'com':
-      if (!Platform.isWindows) throw StateError('Весы через COM-порт — только на кассе с Windows');
+      if (!isWindowsApp) throw StateError('Весы через COM-порт — только на кассе с Windows');
       final bytes = await readComPort(ScalePrefs.com, ScalePrefs.baud, request: _requestBytes(ScalePrefs.request));
       final r = parseScaleText(String.fromCharCodes(bytes));
       if (r == null) throw StateError('Весы ничего понятного не прислали — проверьте порт, скорость и режим передачи');

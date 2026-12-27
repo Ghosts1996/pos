@@ -7,7 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_firestore_platform_interface/cloud_firestore_platform_interface.dart'
     show FieldValueFactoryPlatform, FieldValuePlatform;
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 
 import 'local_engine.dart';
 import 'missing_data.dart';
@@ -27,6 +27,10 @@ class FieldValueRecorder extends FieldValueFactoryPlatform {
   static final _ops = Expando<Map<String, Object?>>('fieldValueOp');
   static bool _installed = false;
 
+  /// В браузере заготовку значения делает библиотека Google, а её на странице
+  /// нет; своему движку нужна только сама операция.
+  static const _web = kIsWeb;
+
   /// До первого FieldValue.* в приложении (вызывается из AppDb.init).
   static void install() {
     if (_installed) return;
@@ -45,15 +49,15 @@ class FieldValueRecorder extends FieldValueFactoryPlatform {
   }
 
   @override
-  dynamic arrayRemove(List<dynamic> elements) => _rec(_orig.arrayRemove(elements), {'__op': 'arrayRemove', 'value': elements});
+  dynamic arrayRemove(List<dynamic> elements) => _rec(_web ? Object() : _orig.arrayRemove(elements), {'__op': 'arrayRemove', 'value': elements});
   @override
-  dynamic arrayUnion(List<dynamic> elements) => _rec(_orig.arrayUnion(elements), {'__op': 'arrayUnion', 'value': elements});
+  dynamic arrayUnion(List<dynamic> elements) => _rec(_web ? Object() : _orig.arrayUnion(elements), {'__op': 'arrayUnion', 'value': elements});
   @override
-  dynamic delete() => _rec(_orig.delete(), {'__op': 'delete'});
+  dynamic delete() => _rec(_web ? Object() : _orig.delete(), {'__op': 'delete'});
   @override
-  dynamic increment(num value) => _rec(_orig.increment(value), {'__op': 'increment', 'value': value});
+  dynamic increment(num value) => _rec(_web ? Object() : _orig.increment(value), {'__op': 'increment', 'value': value});
   @override
-  dynamic serverTimestamp() => _rec(_orig.serverTimestamp(), {'__op': 'serverTimestamp'});
+  dynamic serverTimestamp() => _rec(_web ? Object() : _orig.serverTimestamp(), {'__op': 'serverTimestamp'});
 }
 
 /// Значение приложения → сетевой вид.

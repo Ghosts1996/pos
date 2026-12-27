@@ -70,6 +70,7 @@ import '../data/server_clock.dart';
 import '../utils/stock_expiry.dart';
 import '../utils/stock_processing.dart';
 import '../utils/typed_code.dart';
+import 'web/web_pin.dart';
 
 /// На сколько частей можно разделить счёт одного стола (SaaS).
 const kMaxSplitChecks = 12;
@@ -3854,6 +3855,7 @@ class FirestoreService {
   /// Вход по PIN: ищем по хэшу. Старую запись с PIN открытым текстом
   /// находим по нему и сразу переводим на хэш.
   Future<Employee?> findByPin(String pin, {bool retried = false}) async {
+    if (WebPin.enabled) return WebPin.find(pin);
     // SaaS: сначала хеш с секретом заведения (pinHash2), потом старый.
     await PinPepper.ensure(wait: true);
     final found = await _findByPinOnce(pin);

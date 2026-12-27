@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import '../theme/app_colors.dart';
@@ -116,6 +117,8 @@ class _AiVoiceInputState extends State<AiVoiceInput> {
 
   @override
   Widget build(BuildContext context) {
+    // Браузер отправил бы речь на серверы Apple — на айфоне диктует клавиатура.
+    if (kIsWeb) return const SizedBox.shrink();
     return IconButton(
       tooltip: _listening ? 'Идёт запись — нажмите, чтобы остановить' : (widget.tooltip ?? 'Сказать голосом'),
       onPressed: _available ? _toggle : null,

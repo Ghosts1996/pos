@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../build_info.dart';
+import '../data/engine_disk.dart';
+import '../data/web_disk.dart';
 import 'app_scope.dart';
 import 'app_auth.dart';
 
@@ -33,7 +35,7 @@ import 'app_auth.dart';
 class People extends ChangeNotifier {
   People({PiiTransport? transport, PeopleStore? store, Duration? syncEvery})
       : _transport = transport,
-        _store = store ?? (kIsWeb ? MemoryPeopleStore() : FilePeopleStore()),
+        _store = store ?? (kIsWeb ? DiskPeopleStore(openWebDisk()) : FilePeopleStore()),
         _syncEvery = syncEvery ?? const Duration(seconds: 30);
 
   static People instance = People();
@@ -707,6 +709,22 @@ class FilePeopleStore implements PeopleStore {
     await tmp.writeAsString(jsonEncode(data), flush: true);
     await tmp.rename(f.path);
   }
+}
+
+/// Веб-касса: справочник — в той же базе браузера, что и остальные данные.
+class DiskPeopleStore implements PeopleStore {
+  DiskPeopleStore(this._disk);
+  final EngineDisk? _disk;
+
+  @override
+  Future<Map<String, dynamic>?> load(String tenant) async {
+    final s = await _disk?.readText('people_$tenant.json');
+    return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<void> save(String tenant, Map<String, dynamic> data) async =>
+      _disk?.writeText('people_$tenant.json', jsonEncode(data));
 }
 
 /// Короткие обращения к справочнику для моделей и экранов. legacy — что

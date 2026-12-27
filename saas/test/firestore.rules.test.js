@@ -2326,6 +2326,51 @@ describe("Секрет стола в QR: чужой чек удалённо не
   });
 });
 
+describe("Касса на айфоне: чеки через кассу заведения (fiscalJobs)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      for (const [uid, t] of [["empA", "tenantA"], ["empB", "tenantB"]]) await setDoc(doc(ctx.firestore(), `tenantMembers/${t}_${uid}`), { tenantId: t, userId: uid, role: "employee", status: "active" });
+    });
+  });
+  it("айфон кладёт чек, пробитым его отмечает только касса заведения", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/devices/webUid"), { platform: "web", status: "active", userId: "webUid" });
+      await setDoc(doc(ctx.firestore(), "tenantMembers/tenantA_webUid"), { tenantId: "tenantA", userId: "webUid", role: "employee", status: "active" });
+    });
+    const web = testEnv.authenticatedContext("webUid").firestore();
+    const till = testEnv.authenticatedContext("empA").firestore();
+    const ref = (db) => doc(db, "tenants/tenantA/fiscalJobs/r1");
+    await assertFails(setDoc(doc(web, "tenants/tenantA/fiscalJobs/r0"), { status: "done" }));
+    await assertSucceeds(setDoc(ref(web), { status: "new", receipt: { a: 1 }, createdAt: 1 }));
+    await assertFails(updateDoc(ref(web), { status: "done" }));
+    await assertSucceeds(updateDoc(ref(web), { late: true }));
+    await assertSucceeds(updateDoc(ref(till), { status: "sending", claimBy: "x" }));
+    await assertFails(setDoc(ref(web), { status: "new", receipt: { a: 1 }, createdAt: 2 }));
+    await assertSucceeds(updateDoc(ref(till), { status: "error", error: "нет бумаги" }));
+    await assertSucceeds(setDoc(ref(web), { status: "new", receipt: { a: 1 }, createdAt: 3 }));
+    await assertSucceeds(updateDoc(ref(till), { status: "done" }));
+    await assertFails(setDoc(ref(web), { status: "new", receipt: { a: 1 }, createdAt: 4 }));
+    await assertFails(getDoc(ref(testEnv.authenticatedContext("empB").firestore())));
+    await assertFails(getDoc(ref(testEnv.unauthenticatedContext().firestore())));
+  });
+  it("сотрудников, PIN, права и ставки с айфона не меняют; секреты закрыты", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/devices/webUid"), { platform: "web", status: "active", userId: "webUid" });
+      await setDoc(doc(ctx.firestore(), "tenantMembers/tenantA_webUid"), { tenantId: "tenantA", userId: "webUid", role: "employee", status: "active" });
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/employees/zed"), { name: "З", role: "employee", position: "waiter" });
+      await setDoc(doc(ctx.firestore(), "pinTries/tenantA_webUid"), { fails: 5 });
+    });
+    const web = testEnv.authenticatedContext("webUid").firestore();
+    const zed = doc(web, "tenants/tenantA/employees/zed");
+    for (const x of [{ role: "admin" }, { position: "admin" }, { pinHash2: "x" }, { perms: {} }, { hourlyRate: 9 }]) await assertFails(updateDoc(zed, x));
+    await assertFails(deleteDoc(zed));
+    await assertFails(setDoc(doc(web, "tenants/tenantA/employees/neo"), { name: "Н", role: "admin" }));
+    await assertFails(getDoc(doc(web, "pinTries/tenantA_webUid")));
+    await assertFails(setDoc(doc(web, "pinTries/tenantA_webUid"), { fails: 0 }));
+  });
+});
+
 describe("Облачная печать (printJobs)", () => {
   beforeEach(async () => {
     await seedTwoTenants();

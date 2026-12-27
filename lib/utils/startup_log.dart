@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MissingPluginException;
 
 import '../build_info.dart';
 
@@ -58,6 +59,15 @@ class StartupLog {
   /// Ошибки Dart (и необработанные асинхронные) — в журнал, не теряя
   /// прежних обработчиков.
   static void installErrorHooks() {
+    if (kIsWeb) {
+      // Веб-касса: у части плагинов в браузере нет реализации — вызов без
+      // неё не ошибка кассы. Остальное — в консоль страницы.
+      PlatformDispatcher.instance.onError = (error, stack) {
+        debugPrint('касса: $error');
+        return error is MissingPluginException;
+      };
+      return;
+    }
     if (!_enabled) return;
     step('--- запуск, сборка $kBuildNumber, ${Platform.operatingSystemVersion}');
     final prevFlutter = FlutterError.onError;
