@@ -191,6 +191,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       _printHub = data['printHub'] as bool? ?? false;
       await DevicePrinterPrefs.load();
       await ScalePrefs.load();
+      if (!mounted) return; // ушли с экрана, пока грузилось
       _devType = DevicePrinterPrefs.type;
       _devNameCtrl.text = DevicePrinterPrefs.name;
       _devHub = DevicePrinterPrefs.hub;
@@ -270,6 +271,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       final profile = await AppScope.col('meta').doc('venueProfile').get();
       _onlineVerified = _onlineProvider.isNotEmpty && profile.data()?['onlinePay'] == _onlineProvider;
     } catch (_) {}
+    if (!mounted) return;
     _applyActivePrinter();
     setState(() => _loading = false);
   }

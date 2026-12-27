@@ -2,9 +2,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../build_info.dart';
+import '../services/printers/lan_scan.dart' show isPrivateLan;
 import '../services/camera_app_launcher.dart';
 import '../theme/app_colors.dart';
 import '../utils/camera_links.dart';
+import 'archive_moment_view.dart';
 import 'camera_live_view.dart';
 import 'tapo_moment_view.dart';
 
@@ -228,9 +231,7 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
           active: _appActive,
           compact: compact,
         );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(compact ? 4 : 0, 0, compact ? 4 : 0, compact ? 4 : 0),
-      child: _tapoMoment
+    Widget usual() => _tapoMoment
           ? TapoMomentView(
               // Один и тот же виджет в окне и на весь экран — запись не качается заново.
               key: _tapoKey,
@@ -243,11 +244,29 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
                 if (mounted && s != _tapoNote) setState(() => _tapoNote = s);
               },
             )
-          : live(),
+          : live();
+    // Устройство заведения пишет камеры в свою память — момент берём оттуда:
+    // быстрее, чем с карты, и без пароля аккаунта камеры.
+    final host = cam.videoUrls.map((u) => Uri.tryParse(u)?.host ?? '').where(isPrivateLan).firstOrNull;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(compact ? 4 : 0, 0, compact ? 4 : 0, compact ? 4 : 0),
+      child: widget.at != null && host != null && kSaasMode
+          ? ArchiveMomentView(
+              key: _arcKey,
+              host: host,
+              at: widget.at!,
+              active: _appActive,
+              orElse: usual,
+              onNote: (s) {
+                if (mounted) setState(() => _tapoNote = s.isEmpty ? null : s);
+              },
+            )
+          : usual(),
     );
   }
 
   final _tapoKey = GlobalKey();
+  final _arcKey = GlobalKey();
   // Одно и то же видео в окне и на весь экран: без второго подключения к камере.
   final _liveKey = GlobalKey();
 
@@ -293,7 +312,7 @@ class _FloatWindowState extends State<_FloatWindow> with WidgetsBindingObserver 
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            _tapoMoment && _tapoNote != null
+            _tapoNote != null
                 ? _tapoNote!
                 : recording
                 ? 'Запись с $_atText (за ${CameraPreroll.current.inSeconds} с до события)'

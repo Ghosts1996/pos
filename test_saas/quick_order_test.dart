@@ -178,6 +178,29 @@ void main() {
     expect(engine.lastRejected.value, isNull);
   });
 
+  test('запись проводят заново после столкновения — «всё ушло» не говорим раньше времени', () async {
+    final (id, sub) = await open();
+    slow.lag = const Duration(milliseconds: 150);
+    final added = fromOther(id, 'Чужое');
+    await fs.addOrderItem(id, menu[0], employeeId: 'e1');
+    await added;
+    // Столкнувшуюся запись вынули из очереди и считают заново.
+    while (engine.pending.any((b) => b.writes.any((w) => w.path.endsWith(id)))) {
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+    }
+    // И на диске она ещё есть: выключат питание — блюдо не пропадёт.
+    final disk = File('${engine.storageDir!.path}/pending.json');
+    for (var i = 0; i < 40 && !disk.readAsStringSync().contains('Блюдо 0'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(disk.readAsStringSync(), contains('Блюдо 0'));
+    expect(engine.unsent.value, greaterThan(0));
+    await engine.waitForPendingWrites().timeout(const Duration(seconds: 20));
+    expect(await onServer(id), {'Чужое': 1, 'Блюдо 0': 1});
+    expect(engine.unsent.value, 0);
+    await sub.cancel();
+  });
+
   test('счёт закрыли на другой кассе — кассир видит, что блюдо не добавилось', () async {
     final (id, sub) = await open();
     slow.lag = const Duration(milliseconds: 300);

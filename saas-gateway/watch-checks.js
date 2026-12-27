@@ -164,6 +164,16 @@ function watchChecks(d) {
       },
     },
     {
+      id: "reach", title: "Обновление не доходит до касс", every: HOUR, needs: 2, causes: ["builds", "rollout", "site"],
+      advice: "на одной из этих касс откройте меню ☰ → «Обновления» и посмотрите, что она пишет; перешлите скриншот разработчику.",
+      async run() {
+        const r = await d.reach();
+        // Обновить может только человек, поэтому одна-две кассы на прежней версии — не беда.
+        return r && r.total >= 3 && r.updated === 0 && now() - r.doneAt > 24 * HOUR
+          ? `Сборки готовы уже ${Math.round((now() - r.doneAt) / HOUR)} ч, но ни одна касса из ${r.total}, что были на связи, новую версию не поставила.` : null;
+      },
+    },
+    {
       id: "jobs", title: "Задачи по расписанию", every: 15 * MIN, needs: 1, causes: ["db"],
       advice: "перешлите это сообщение разработчику.",
       async run() {

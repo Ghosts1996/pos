@@ -604,7 +604,8 @@ service cloud.firestore {
       // — больше ничего в своём документе.
       allow update: if hasRole(tenantId, ['owner', 'admin']) ||
         (isSelf(deviceId) &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['appBuild', 'piiReady', 'seenAt', 'usage']) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['appBuild', 'piiReady', 'seenAt', 'usage', 'deviceKind']) &&
+         request.resource.data.get('deviceKind', 'pc') in ['phone', 'tablet', 'mono', 'pc'] &&
          request.resource.data.get('usage', '') is string && request.resource.data.get('usage', '').size() <= 40) ||
         // Касса, подключённая раньше без названия, называет себя сама —
         // один раз: дальше переименовывает только кабинет.

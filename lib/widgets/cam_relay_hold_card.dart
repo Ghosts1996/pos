@@ -110,7 +110,7 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
                   if (r.last.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 2, left: 17),
-                      child: Text('${r.device.split(' · ').last}: ${r.last}', style: muted.copyWith(fontSize: 12)),
+                      child: Text('${r.device.split(' · ').first}: ${r.last}', style: muted.copyWith(fontSize: 12)),
                     ),
               ]),
             ),
@@ -121,7 +121,7 @@ class _CamRelayHoldCardState extends State<CamRelayHoldCard> {
                 Icon(Icons.battery_alert, color: AppColors.warning, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                    child: Text('Телефон усыпит кассу при блокировке. Разрешите работу без ограничений батареи.',
+                    child: Text('Устройство усыпит кассу, когда погаснет экран. Разрешите работу без ограничений батареи.',
                         style: TextStyle(color: AppColors.warning, fontSize: 13))),
                 TextButton(
                     onPressed: () async {

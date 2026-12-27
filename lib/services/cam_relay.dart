@@ -13,6 +13,8 @@ import 'app_scope.dart';
 import 'printers/lan_scan.dart' show isPrivateLan;
 import '../data/server_clock.dart';
 import 'camera_onvif.dart';
+import 'device_name.dart';
+import 'hole_punch.dart';
 import 'router_upnp.dart';
 
 /// Камера через кассу заведения (только SaaS).
@@ -112,21 +114,27 @@ class CamRelay {
 
   /// Тесты подменяют: как назвать устройство в списке передатчиков.
   static Future<String> Function() deviceLabel = () async {
-    final os = Platform.isWindows
-        ? 'Компьютер Windows'
-        : (Platform.isAndroid ? 'Телефон/планшет Android' : Platform.operatingSystem);
-    try {
-      for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
-        for (final a in i.addresses) {
-          if (!a.isLoopback &&
-              (a.address.startsWith('192.168.') || a.address.startsWith('10.') || a.address.startsWith('172.'))) {
-            return '$os · ${a.address}';
-          }
-        }
-      }
-    } catch (_) {}
-    return os;
+    final ip = await ownLanIp();
+    return '${await DeviceName.label()}${ip.isEmpty ? '' : ' · $ip'}';
   };
+
+  /// Адрес этого устройства в сети заведения или ''. На мобильной связи
+  /// бывает свой частный адрес — сеть Wi-Fi важнее.
+  static Future<String> ownLanIp() async {
+    try {
+      final all = [
+        for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4))
+          for (final a in i.addresses)
+            if (!a.isLoopback && isPrivateLan(a.address)) (net: i.name.toLowerCase(), ip: a.address)
+      ];
+      int rank(({String net, String ip}) x) =>
+          RegExp(r'^(wlan|wl|eth|en|wi-?fi|ethernet|беспровод)').hasMatch(x.net) ? 0 : RegExp(r'rmnet|ccmni|tun|ppp|vpn|wg').hasMatch(x.net) ? 2 : 1;
+      all.sort((a, b) => rank(a) - rank(b));
+      return all.isEmpty || rank(all.first) == 2 ? '' : all.first.ip;
+    } catch (_) {
+      return '';
+    }
+  }
 
   /// «Сейчас» по часам сервера (если касса с ним уже сверилась), иначе по
   /// часам устройства: часы телефонов заведения часто расходятся на минуты.
@@ -203,15 +211,23 @@ class CamRelay {
       {Set<String> forOffers = const {}}) async {
     try {
       final q = await AppScope.col('camLinks').where('status', isEqualTo: 'relay').get();
+      final mine = 'relay_${await myId()}';
+      // Окно кассы и её служба — одно устройство: оставляем живую отметку.
+      final best = <String, Map<String, dynamic>>{};
+      for (final d in q.docs) {
+        final id = d.id.endsWith('_s') ? d.id.substring(0, d.id.length - 2) : d.id;
+        final was = best[id];
+        if (was == null || ((d.data()['at'] as num?) ?? 0) > ((was['at'] as num?) ?? 0)) best[id] = d.data();
+      }
       final out = [
-        for (final d in q.docs)
+        for (final MapEntry(key: id, value: d) in best.entries)
           (
-            device: '${d.data()['device'] ?? 'Устройство'}',
-            hold: d.data()['hold'] == true,
-            at: DateTime.fromMillisecondsSinceEpoch((d.data()['at'] as num?)?.toInt() ?? 0),
+            device: '${d['device'] ?? 'Устройство'}${id == mine ? ' (это устройство)' : ''}',
+            hold: d['hold'] == true,
+            at: DateTime.fromMillisecondsSinceEpoch((d['at'] as num?)?.toInt() ?? 0),
             last: forOffers.isEmpty
-                ? _lastNote(d.data())
-                : (forOffers.contains('${d.data()['lastFor'] ?? ''}') ? '${d.data()['last'] ?? ''}' : ''),
+                ? _lastNote(d)
+                : (forOffers.contains('${d['lastFor'] ?? ''}') ? '${d['last'] ?? ''}' : ''),
           )
       ]..sort((a, b) => b.at.compareTo(a.at));
       return out;
@@ -259,7 +275,7 @@ class CamRelay {
     if (alive && camNet.isNotEmpty && aliveNets.isNotEmpty && !aliveNets.contains(camNet)) {
       return [
         'Устройство заведения на связи, но оно в другой сети (${aliveNets.map((n) => '$n.x').join(', ')}), а камера — в $camNet.x ($camHost). '
-            'Подключите телефон или кассу-передатчик к тому Wi-Fi, где камера (обычно основной роутер, не гостевая сеть), '
+            'Подключите устройство, которое раздаёт камеры, к тому Wi-Fi, где камера (обычно основной роутер, не гостевая сеть), '
             'или включите «Раздавать камеры» (Админ → «Раздача с этого устройства») на устройстве, которое видит камеру.',
         ...lines,
       ].join('\n');
@@ -267,8 +283,8 @@ class CamRelay {
     return [
       alive
           ? 'Устройство в заведении на связи, но камеру не видит — проверьте, что камера включена и в том же Wi-Fi.'
-          : 'Устройства заведения сейчас не на связи — вероятно, телефон уснул или закрыл кассу. Откройте на нём кассу '
-              'и разрешите работу без ограничений батареи (Админ → «Камеры»).',
+          : 'Устройства заведения сейчас не на связи: устройство уснуло или касса на нём закрыта. Откройте на нём кассу, '
+              'поставьте на зарядку и разрешите работу без ограничений батареи.',
       ...lines,
     ].join('\n');
   }
@@ -362,14 +378,23 @@ class CamRelay {
       await pc.setRemoteDescription(RTCSessionDescription('${d['offer']}', 'offer'));
       final answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      // Обычной дороги в прошлый раз не нашлось — ищем её вдвоём.
+      final peer = NatInfo.from(d['punch']);
+      final punchF = peer == null ? Future<HolePunch?>.value() : HolePunch.prepare();
       final way = await _OpenWay.of(await _gathered(pc), const Duration(seconds: 6));
-      await ref.update({'status': 'answered', 'answer': way.sdp});
+      final punch = await punchF;
+      await ref.update({'status': 'answered', 'answer': way.sdp, if (punch != null) 'punch': punch.me.toMap()});
+      if (punch != null) {
+        _punches[pc] = punch;
+        unawaited(_viaPunch(pc, punch, peer!, id, '${d['offer']}'));
+      }
       unawaited(_note('ответило на просьбу — камера $host:$port', id));
       // Никто не подключился за минуту — закрываем.
       Timer(const Duration(seconds: 60), () {
         if (sockets.isEmpty && pc.connectionState != RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
           pc.close();
           way.close();
+          _punches.remove(pc)?.close();
         }
       });
       _ways[pc] = way;
@@ -421,6 +446,7 @@ class CamRelay {
         sockets.clear();
         pc.close();
         _ways.remove(pc)?.close();
+        _punches.remove(pc)?.close();
       }
     };
     ch.onMessage = (m) async {
@@ -488,6 +514,26 @@ class CamRelay {
   final _mine = <String>{};
   final _tunnels = <String, _Tunnel>{};
   final _ways = <RTCPeerConnection, _OpenWay>{};
+  final _punches = <RTCPeerConnection, HolePunch>{};
+
+  /// Найти прямую дорогу через строгую сеть и отдать её соединению [pc].
+  /// [remote] — описание другой стороны: из него нужна только её метка.
+  static Future<bool> _viaPunch(RTCPeerConnection pc, HolePunch punch, NatInfo peer, String token, String remote) async {
+    try {
+      final port = await punch.find(peer, token);
+      if (port == null) return false;
+      final d = await pc.getLocalDescription();
+      final own = lanCandidate(d?.sdp ?? '', '');
+      if (own == null) return false;
+      final mid = RegExp(r'^a=mid:(\S+)', multiLine: true).firstMatch(remote)?.group(1) ?? '0';
+      final ufrag = RegExp(r'^a=ice-ufrag:(\S+)', multiLine: true).firstMatch(remote)?.group(1) ?? '';
+      await pc.addCandidate(RTCIceCandidate(
+          'candidate:77 1 udp 2122260223 ${own.host} $port typ host generation 0${ufrag.isEmpty ? '' : ' ufrag $ufrag'}', mid, 0));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Что сейчас происходит с соединением — под крутилкой: видно, на каком
   /// шаге застряло.
@@ -499,6 +545,20 @@ class CamRelay {
     if (u == null) return null;
     final port = u.hasPort ? u.port : (u.scheme == 'rtsp' ? 554 : 80);
     return _tunnels['${u.host}:$port']?.lastNote;
+  }
+
+  /// Сети, откуда прямая дорога не нашлась, а через открытый вход — вышло.
+  final Set<String> _byDoor = {};
+
+  /// Своя сеть: телефон ушёл с мобильной связи в Wi-Fi — дорога уже другая.
+  static Future<String> _whereAmI() async {
+    try {
+      return ([for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) for (final a in i.addresses) subnetOf(a.address)]
+            ..sort())
+          .join(',');
+    } catch (_) {
+      return '';
+    }
   }
 
   /// Ссылка `rtsp://логин:пароль@127.0.0.1:<порт>/…` на камеру [url] через
@@ -518,12 +578,15 @@ class CamRelay {
     Object? direct;
     // Прямая дорога не нашлась — то же устройство ещё раз, но теперь и этот
     // телефон просит свой роутер открыть вход.
-    var openWay = false;
+    // Помогло в прошлый раз из этой же сети — с этого и начинаем.
+    final from = await _whereAmI();
+    var openWay = _byDoor.contains(from);
     for (var attempt = 0; attempt < 4; attempt++) {
       final t = _Tunnel();
       try {
         await t.open(u.host, port, _mine, exclude, asked, openWay);
         _tunnels[key] = t;
+        openWay ? _byDoor.add(from) : _byDoor.remove(from);
         return t.local(u);
       } catch (e) {
         t.close();
@@ -543,6 +606,9 @@ class CamRelay {
           continue;
         }
         exclude.add(t.relayId!);
+        // Других устройств на связи нет — не заставляем ждать зря.
+        final now = DateTime.fromMillisecondsSinceEpoch(nowMs());
+        if ((await relays()).where((r) => now.difference(r.at).inMinutes < 3).length <= exclude.length) break;
       }
     }
     if (direct != null) throw '$direct';
@@ -607,6 +673,7 @@ class _Tunnel {
   /// Устройство ответило, но напрямую до него не достучаться.
   bool noWay = false;
   _OpenWay? _way;
+  HolePunch? _punch;
   String? relayId;
   String? lastNote;
 
@@ -670,7 +737,11 @@ class _Tunnel {
     });
     await pc.setLocalDescription(offer);
     var sdp = await CamRelay._gathered(pc);
-    if (openWay) sdp = (_way = await _OpenWay.of(sdp, const Duration(seconds: 5))).sdp;
+    if (openWay) {
+      final both = await Future.wait([_OpenWay.of(sdp, const Duration(seconds: 5)), HolePunch.prepare()]);
+      sdp = (_way = both[0] as _OpenWay).sdp;
+      _punch = both[1] as HolePunch?;
+    }
     final ref = AppScope.col('camLinks').doc();
     mine.add(ref.id);
     asked?.add(ref.id);
@@ -681,9 +752,11 @@ class _Tunnel {
       'offer': sdp,
       'createdAt': CamRelay.nowMs(),
       if (exclude.isNotEmpty) 'exclude': exclude,
+      if (_punch != null) 'punch': _punch!.me.toMap(),
     });
     try {
       String? answer;
+      NatInfo? peer;
       // Спящий телефон-передатчик видит просьбу при опросе (раз в 10 с),
       // потом проверяет камеру и собирает ответ — это бывает дольше 30 с.
       // Раз устройство просьбу взяло — ждём его ответа ещё до 45 с.
@@ -710,24 +783,38 @@ class _Tunnel {
             if (later.isAfter(until)) until = later;
           }
         }
-        if (d?['status'] == 'answered') answer = '${d?['answer'] ?? ''}';
+        if (d?['status'] == 'answered') {
+          answer = '${d?['answer'] ?? ''}';
+          peer = NatInfo.from(d?['punch']);
+        }
       }
       if (answer == null) {
         noAnswer = relayId == null;
         throw 'Устройство в заведении взяло просьбу, но не ответило — пробуем другое.';
       }
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
+      final punch = _punch;
+      final search = punch == null || peer == null ? null : CamRelay._viaPunch(pc, punch, peer, ref.id, answer);
       final failed = Completer<bool>();
       pc.onIceConnectionState = (s) {
-        if (s == RTCIceConnectionState.RTCIceConnectionStateFailed && !failed.isCompleted) failed.complete(false);
+        // Ищем дорогу сами — «не нашёл» от WebRTC ещё не конец.
+        if (search == null && s == RTCIceConnectionState.RTCIceConnectionStateFailed && !failed.isCompleted) {
+          failed.complete(false);
+        }
       };
+      // Обе сети от одного роутера: либо он пускает сразу, либо не пустит.
+      final sameRouter = punch != null && peer != null && punch.me.ip == peer.ip;
       final ok = await Future.any([opened.future.then((_) => true), failed.future])
-          .timeout(const Duration(seconds: 20), onTimeout: () => false);
+          .timeout(Duration(seconds: sameRouter ? 10 : search != null ? 26 : openWay ? 20 : 9), onTimeout: () => false);
       if (!ok) {
         noWay = true;
+        if (sameRouter) {
+          throw 'Обе сети от одного роутера, но он закрыл их друг от друга.';
+        }
         throw 'Не удалось соединиться с устройством в заведении напрямую — сеть (часто мобильный оператор) не пропускает прямое соединение. Попробуйте другой Wi-Fi.';
       }
-      await creds.future.timeout(const Duration(seconds: 3), onTimeout: () {});
+      // Пароль шлют только старые версии кассы и сразу — долго не ждём.
+      await creds.future.timeout(const Duration(milliseconds: 600), onTimeout: () {});
       // У передатчика может не быть пароля камеры (его вводили на этой
       // кассе) — отдаём его по зашифрованному каналу напрямую передатчику,
       // только в память; наш сервер его не видит.
@@ -779,6 +866,8 @@ class _Tunnel {
     _server = null;
     _way?.close();
     _way = null;
+    _punch?.close();
+    _punch = null;
     _ch?.close();
     _pc?.close();
     _ch = null;

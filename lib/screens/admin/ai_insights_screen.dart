@@ -186,7 +186,7 @@ class _AiInsightsScreenState extends State<AiInsightsScreen> {
           const Duration(seconds: 60),
           onTimeout: () => throw StateError('Данные за период собираются слишком долго — проверьте связь и попробуйте ещё раз'));
       if (!p.agentEnabled) {
-        setState(() => _offAgent = p.agentId);
+        if (mounted) setState(() => _offAgent = p.agentId);
         throw StateError('Помощник «${p.agentTitle}» выключен');
       }
       if (_server) {

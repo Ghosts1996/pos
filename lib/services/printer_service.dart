@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'device_name.dart';
 import 'app_scope.dart';
 import '../utils/kitchen_mode.dart';
 export '../utils/kitchen_mode.dart';
@@ -1268,7 +1269,7 @@ void pickDevicePrinter() {
   final own = DevicePrinterPrefs.printer() ?? sharedReceiptPrinter;
   if (DevicePrinterPrefs.hub) {
     activeReceiptPrinter = own;
-    unawaited(PrintHub.start(own, label: isWindowsApp ? 'Компьютер Windows' : 'Планшет Android').catchError((Object _) {}));
+    unawaited(DeviceName.label().then((l) => DevicePrinterPrefs.hub ? PrintHub.start(own, label: l) : null).catchError((Object _) => null));
     return;
   }
   PrintHub.stop();

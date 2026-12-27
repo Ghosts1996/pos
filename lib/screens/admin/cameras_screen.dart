@@ -16,6 +16,7 @@ import '../../services/gateway_api.dart';
 import '../../services/printers/lan_scan.dart';
 import '../../services/router_upnp.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/ask_date.dart';
 import '../../utils/camera_links.dart';
 import '../../utils/money.dart';
 import '../../widgets/camera_float.dart';
@@ -725,6 +726,23 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
     );
   }
 
+  /// Запись за выбранный день и время: из памяти устройства заведения, с
+  /// карты камеры или с регистратора — откуда получится.
+  Future<void> _past(VenueCamera cam) async {
+    final now = DateTime.now();
+    final day = await askDay(
+        context: context, initialDate: now, firstDate: now.subtract(const Duration(days: 30)), lastDate: now, helpText: 'За какой день');
+    if (day == null || !mounted) return;
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(now), helpText: 'Во сколько');
+    if (t == null || !mounted) return;
+    final at = DateTime(day.year, day.month, day.day, t.hour, t.minute);
+    if (at.isAfter(now)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Это время ещё не наступило')));
+      return;
+    }
+    CameraFloat.show(context, cam, at: at);
+  }
+
   @override
   Widget build(BuildContext context) {
     final muted = TextStyle(color: AppColors.textMuted, fontSize: 13.5, height: 1.4);
@@ -808,6 +826,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
                                 enabled: !_saving,
                                 onSelected: (v) {
                                   if (v == 'watch') CameraFloat.show(context, cams[i].view);
+                                  if (v == 'past') _past(cams[i].view);
                                   if (v == 'edit') _edit(i);
                                   if (v == 'bind') _bind(i);
                                   if (v == 'test') _test();
@@ -819,6 +838,7 @@ class _CamerasScreenState extends State<CamerasScreen> with WidgetsBindingObserv
                                 },
                                 itemBuilder: (_) => [
                                   if (cams[i].view.hasLive) const PopupMenuItem(value: 'watch', child: Text('Смотреть в окне')),
+                                  if (cams[i].view.hasLive) const PopupMenuItem(value: 'past', child: Text('Посмотреть запись')),
                                   if (cameraOfficialApp(cams[i].vendor) != null)
                                     PopupMenuItem(value: 'app', child: Text('Открыть в приложении ${cameraOfficialApp(cams[i].vendor)!.name}')),
                                   const PopupMenuItem(value: 'edit', child: Text('Изменить')),

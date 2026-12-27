@@ -333,6 +333,7 @@ class _TapoMomentViewState extends State<TapoMomentView> {
   /// Скачать тем способом, которым ещё не пробовали.
   Future<void> _otherWay() async {
     final pwd = await CameraSecrets.cloudOf(_host) ?? TapoMomentView._sessionPasswords[_host];
+    if (!mounted) return;
     if (pwd == null) {
       setState(() => _st = _St.password);
       return;

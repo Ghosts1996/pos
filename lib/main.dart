@@ -51,6 +51,8 @@ import 'data/missing_data.dart';
 import 'services/app_auth.dart';
 import 'screens/saas_no_connection_screen.dart';
 import 'services/cam_relay.dart';
+import 'services/cam_archive/cam_archive.dart';
+import 'services/device_name.dart';
 import 'services/moment_links.dart';
 
 // Данные проекта Supabase (Project Settings → API в Supabase Dashboard).
@@ -168,6 +170,9 @@ void main() async {
   if (kSaasMode && !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows)) {
     CamRelay.instance.start();
+    unawaited(DeviceName.remember());
+    // На Android запись ведёт служба кассы, на Windows — сама касса.
+    if (defaultTargetPlatform == TargetPlatform.windows) unawaited(CamArchive.instance.start());
   }
   // Сенсорный моноблок без клавиатуры: поле ввода открывает экранную клавиатуру Windows.
   unawaited(WinTouchKeyboard.start());
@@ -337,7 +342,7 @@ class HookahPosApp extends StatelessWidget {
         color: AppColors.background,
         child: PeopleRefresh(
         child: AdaptiveAppFrame(
-        child: UiScaleFrame(child: _windowsAlerts(AppUpdateBanner(
+        child: WinKeyboardFrame(child: UiScaleFrame(child: _windowsAlerts(AppUpdateBanner(
           child: ValueListenableBuilder<bool>(
             valueListenable: DemoGate.expired,
             builder: (context, demoExpired, _) => ValueListenableBuilder<Employee?>(
@@ -379,7 +384,7 @@ class HookahPosApp extends StatelessWidget {
             ),
           ),
         ),
-      ))),
+      )))),
       ),
       ),
     );

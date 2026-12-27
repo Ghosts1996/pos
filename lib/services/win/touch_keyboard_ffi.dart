@@ -120,35 +120,107 @@ int _toggle() {
   }
 }
 
-/// Показать клавиатуру. Служба клавиатуры не запущена — запускаем TabTip.exe
-/// и пробуем ещё раз.
-Future<bool> showTouchKeyboard() async {
+typedef _LocC = Int32 Function(Pointer<IntPtr>, Pointer<Int32>);
+typedef _LocD = int Function(Pointer<IntPtr>, Pointer<Int32>);
+
+Pointer<IntPtr>? _pane;
+bool _paneTried = false;
+
+/// Где клавиатура на экране: [слева, сверху, справа, снизу] в точках экрана;
+/// пустой список — спрятана, null — эта Windows не говорит.
+List<int>? _paneRect() {
   try {
-    if (_visible()) return true;
-    if (_toggle() == 0) return true;
+    if (_pane == null) {
+      if (_paneTried) return null;
+      _paneTried = true;
+      final ole = DynamicLibrary.open('ole32.dll');
+      if (!_comReady) {
+        ole.lookupFunction<_CoInitC, _CoInitD>('CoInitializeEx')(nullptr, 2);
+        _comReady = true;
+      }
+      final clsid = calloc<_Guid>(), iid = calloc<_Guid>();
+      final out = calloc<Pointer<IntPtr>>();
+      try {
+        _setGuid(clsid, 'd5120aa3-46ba-44c5-822d-ca8092c1fc72'); // FrameworkInputPane
+        _setGuid(iid, '5752238b-24f0-495a-82f1-2fd593056796'); // IFrameworkInputPane
+        final hr = ole.lookupFunction<_CoCreateC, _CoCreateD>('CoCreateInstance')(clsid, nullptr, 0x1, iid, out);
+        if (hr != 0 || out.value == nullptr) return null;
+        _pane = out.value;
+      } finally {
+        calloc.free(clsid);
+        calloc.free(iid);
+        calloc.free(out);
+      }
+    }
+    final rect = calloc<Int32>(4);
+    try {
+      // IUnknown (3) + Advise, AdviseWithHWND, Unadvise, Location.
+      final loc = Pointer<NativeFunction<_LocC>>.fromAddress(Pointer<IntPtr>.fromAddress(_pane!.value)[6]).asFunction<_LocD>();
+      if (loc(_pane!, rect) != 0) return null;
+      final r = [rect[0], rect[1], rect[2], rect[3]];
+      return r[2] > r[0] && r[3] > r[1] ? r : const [];
+    } finally {
+      calloc.free(rect);
+    }
+  } catch (_) {
+    return null;
+  }
+}
+
+typedef _RectC = Int32 Function(IntPtr, Pointer<Int32>);
+typedef _RectD = int Function(int, Pointer<Int32>);
+
+/// Клавиатура и окно кассы на экране — чтобы поднять поле ввода над ней.
+({List<int> keyboard, List<int> window})? keyboardOverWindow() {
+  final k = _paneRect();
+  if (k == null || k.isEmpty) return null;
+  try {
+    final user = DynamicLibrary.open('user32.dll');
+    final cls = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
+    final r = calloc<Int32>(4), at = calloc<Int32>(2);
+    try {
+      final w = user.lookupFunction<_FindC, _FindD>('FindWindowW')(cls, nullptr);
+      if (w == 0) return null;
+      if (user.lookupFunction<_RectC, _RectD>('GetClientRect')(w, r) == 0) return null;
+      if (user.lookupFunction<_RectC, _RectD>('ClientToScreen')(w, at) == 0) return null;
+      return (keyboard: k, window: [at[0], at[1], at[0] + r[2], at[1] + r[3]]);
+    } finally {
+      calloc.free(cls);
+      calloc.free(r);
+      calloc.free(at);
+    }
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Видна ли клавиатура сейчас.
+bool touchKeyboardVisible() {
+  final r = _paneRect();
+  return r == null ? _visible() : r.isNotEmpty;
+}
+
+/// Переключить: спрятана — выедет, видна — уедет. false — служба не отвечает.
+bool toggleTouchKeyboard() {
+  try {
+    return _toggle() == 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Служба клавиатуры не запущена — запускаем TabTip.exe; нет и его (совсем
+/// старая система) — обычную экранную клавиатуру.
+Future<void> startTouchKeyboard() async {
+  try {
     final common = Platform.environment['CommonProgramW6432'] ??
         Platform.environment['CommonProgramFiles'] ??
         r'C:\Program Files\Common Files';
     final tabTip = '$common\\microsoft shared\\ink\\TabTip.exe';
     if (File(tabTip).existsSync()) {
       await Process.start(tabTip, const [], mode: ProcessStartMode.detached);
-      for (var i = 0; i < 6; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-        if (_visible()) return true;
-        if (_toggle() == 0) return true;
-      }
+    } else {
+      await Process.start('osk.exe', const [], mode: ProcessStartMode.detached, runInShell: true);
     }
-    // Совсем старая система — обычная экранная клавиатура.
-    await Process.start('osk.exe', const [], mode: ProcessStartMode.detached, runInShell: true);
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-/// Спрятать, если видна.
-Future<void> hideTouchKeyboard() async {
-  try {
-    if (_visible()) _toggle();
   } catch (_) {}
 }

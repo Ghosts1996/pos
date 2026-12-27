@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'cam_relay.dart';
+import 'cam_archive/cam_archive.dart';
 import 'package:flutter/painting.dart' show Color;
 
 import '../build_info.dart';
@@ -91,7 +94,8 @@ class HallWatchService {
     // Телефон передаёт камеры другим кассам (камера через кассу заведения):
     // процессор и Wi-Fi не засыпают при заблокированном экране — иначе
     // смотреть из дома не получится. Включает владелец в «Камерах».
-    final hold = await CamRelay.holdOn();
+    // Запись камер в память — то же самое.
+    final hold = await CamRelay.holdOn() || (await CamArchiveConfig.load()).on;
     try {
       FlutterForegroundTask.init(
         androidNotificationOptions: AndroidNotificationOptions(
@@ -234,6 +238,7 @@ class _HallWatchHandler extends TaskHandler {
         await People.instance.ensureReady();
         // Раздача камер — и когда окно кассы закрыто или его выгрузил Android.
         if (await CamRelay.holdOn()) CamRelay.instance.start(service: true);
+        unawaited(CamArchive.instance.start());
       }
       await NotificationService.instance.init();
       await SessionAlertsService.instance.start();
@@ -256,5 +261,6 @@ class _HallWatchHandler extends TaskHandler {
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     await SessionAlertsService.instance.stop();
+    await CamArchive.instance.stop();
   }
 }

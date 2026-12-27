@@ -320,6 +320,8 @@ describe("Полный путь joinAsDevice() как реальный клие�
     // Для чего используют устройство — коротким словом.
     await assertSucceeds(updateDoc(doc(db, "tenants/tenantA/devices/device1"), { usage: "Экран кухни", seenAt: serverTimestamp() }));
     await assertFails(updateDoc(doc(db, "tenants/tenantA/devices/device1"), { usage: "x".repeat(41) }));
+    for (const deviceKind of ["phone", "tablet", "mono", "pc"]) await assertSucceeds(updateDoc(doc(db, "tenants/tenantA/devices/device1"), { deviceKind }));
+    for (const deviceKind of ["", "<b>", 1, null]) await assertFails(updateDoc(doc(db, "tenants/tenantA/devices/device1"), { deviceKind }));
     await assertFails(updateDoc(doc(db, "tenants/tenantA/devices/device1"), { status: "disabled" }));
     await assertFails(updateDoc(doc(db, "tenants/tenantA/devices/device1"), { piiReady: 1, deviceName: "Чужое" }));
     await assertFails(updateDoc(doc(ctxFor("device2"), "tenants/tenantA/devices/device1"), { piiReady: 1 }));

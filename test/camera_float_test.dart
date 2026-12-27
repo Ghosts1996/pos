@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/services/camera_onvif.dart';
 import 'package:hookah_pos/services/tapo/tapo_client.dart';
 import 'package:hookah_pos/services/tapo/tapo_recording.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/utils/camera_links.dart';
+import 'package:hookah_pos/widgets/archive_moment_view.dart';
 import 'package:hookah_pos/widgets/camera_float.dart';
 import 'package:hookah_pos/widgets/camera_video.dart';
 import 'package:hookah_pos/widgets/tapo_moment_view.dart';
@@ -130,12 +132,17 @@ void main() {
 
   group('Tapo: запись момента прямо из камеры', () {
     final calls = <Map<String, Object>>[];
-    var wrong = false;
+    var wrong = false, archived = false;
+    String? broken;
     setUp(() {
       SharedPreferences.setMockInitialValues({});
       CameraSecrets.debugReset();
       calls.clear();
       wrong = false;
+      ArchiveMomentView.debugFetch = (_, __, ___) async => archived ? File('a.mp4') : (broken != null ? throw broken! : null);
+      ArchiveMomentView.debugPlayer = (f) => Text('архив: ${f.path}', key: const ValueKey('fake-archive'));
+      archived = false;
+      broken = null;
       CameraVideo.supported = () => true;
       CameraVideo.ownIps = () async => <String>['192.168.0.119'];
       CameraVideo.debugPlayer = (url) => Text('эфир: $url', key: const ValueKey('fake-video'));
@@ -149,6 +156,8 @@ void main() {
     });
     tearDown(() {
       CameraVideo.debugPlayer = null;
+      ArchiveMomentView.debugFetch = null;
+      ArchiveMomentView.debugPlayer = null;
       TapoMomentView.debugOpenFile = null;
       TapoMomentView.debugFetch = null;
       TapoMomentView.debugClipPlayer = null;
@@ -175,6 +184,32 @@ void main() {
       ));
       CameraFloat.show(ctx, tapo, at: at);
       await t.pumpAndSettle();
+    }
+
+    for (final scale in [1.0, 1.6]) {
+      testWidgets('устройство заведения пишет камеры — момент из его памяти, без пароля, шрифт ×$scale', (t) async {
+        archived = true;
+        await open(t, scale);
+        expect(find.byKey(const ValueKey('fake-archive')), findsOneWidget);
+        expect(find.textContaining('Запись из памяти устройства'), findsOneWidget);
+        expect(calls, isEmpty);
+        // Эфир — по кнопке; у Tapo — её запись с карты и эфир.
+        await t.tap(find.byKey(const ValueKey('arc-to-live')));
+        await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('tapo-pwd')), findsOneWidget);
+        expect(find.textContaining('Запись из памяти устройства'), findsNothing);
+      }, skip: !kSaasMode);
+
+      testWidgets('запись есть, а устройство не отвечает — причина, «Повторить», эфир, шрифт ×$scale', (t) async {
+        broken = 'Связь оборвалась — нажмите «Повторить»';
+        await open(t, scale);
+        expect(find.textContaining('Связь оборвалась'), findsOneWidget);
+        broken = null;
+        archived = true;
+        await t.tap(find.text('Повторить'));
+        await t.pumpAndSettle();
+        expect(find.byKey(const ValueKey('fake-archive')), findsOneWidget);
+      }, skip: !kSaasMode);
     }
 
     test('Tapo узнаётся по марке и по ссылке ONVIF', () {

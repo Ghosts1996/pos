@@ -696,7 +696,6 @@ class LocalEngine {
   }
 
   Timer? _cacheSaveTimer;
-  bool _pendingSaveQueued = false;
 
   /// Документы, изменившиеся после последней записи в журнал памяти; из них
   /// подтверждённые сервером свои записи — их пишем до того, как убрать из
@@ -796,34 +795,45 @@ class LocalEngine {
     _savePending();
   }
 
+  /// Очередь — на диск. Пишем по одной: на медленном диске десяток нажатий
+  /// подряд — это одна запись со всеми, а не десять, и файл не отстаёт.
   void _savePending() {
-    unsent.value = pending.length;
-    if (storageDir == null || _pendingSaveQueued) return;
-    _pendingSaveQueued = true;
-    scheduleMicrotask(() async {
-      _pendingSaveQueued = false;
+    unsent.value = pending.length + (_redoing == null ? 0 : 1);
+    if (storageDir == null) return;
+    _pendingDirty = true;
+    _pendingSaving ??= Future.microtask(_writePending);
+  }
+
+  bool _pendingDirty = false;
+  Future<void>? _pendingSaving;
+
+  Future<void> _writePending() async {
+    while (_pendingDirty) {
+      _pendingDirty = false;
+      final queue = [
+        for (final b in [if (_redoing case final r?) r, ...pending])
+          {
+            'key': b.key,
+            if (b.guard != null) 'guard': b.guard!.toJson(),
+            'writes': [for (final w in b.writes) w.toWire()],
+          }
+      ];
       // Сервер принял запись: сначала запоминаем итог, потом убираем её из
       // очереди. Иначе выключение питания между ними «открыло» бы без связи
       // уже закрытый чек.
       final settled = _settledNew ? _settledKeys.toList() : const <String>[];
       _settledNew = false;
-      if (_ackedDocs.isNotEmpty || settled.isNotEmpty) await _saveDocs(_ackedDocs, settled: settled);
       try {
-        await _writeAtomic('pending.json', () => jsonEncode([
-              for (final b in pending)
-                {
-                  'key': b.key,
-                  if (b.guard != null) 'guard': b.guard!.toJson(),
-                  'writes': [for (final w in b.writes) w.toWire()],
-                }
-            ]));
+        if (_ackedDocs.isNotEmpty || settled.isNotEmpty) await _saveDocs(_ackedDocs, settled: settled);
+        await _writeAtomic('pending.json', () => jsonEncode(queue));
         // В файле очереди их больше нет — помним ещё два десятка последних:
         // после выключения питания диск может вернуть прежний файл.
         if (settled.length > 20) _settledKeys.removeAll(settled.take(settled.length - 20));
       } catch (e) {
         debugPrint('local-db: очередь записей не сохранена: $e');
       }
-    });
+    }
+    _pendingSaving = null; // сразу за проверкой: новая запись не проскочит мимо
   }
 
   @visibleForTesting
@@ -838,6 +848,7 @@ class LocalEngine {
     _cacheSaveTimer = null;
     await _saving;
     await _saveCache();
+    await _pendingSaving;
   }
 
   void _evict() {
@@ -1223,6 +1234,9 @@ class LocalEngine {
     }
   }
 
+  /// Столкнулась с другой кассой и сейчас считается заново.
+  PendingBatch? _redoing;
+
   bool _flushing = false;
   Timer? _retryTimer;
   int _retryDelay = 1;
@@ -1288,15 +1302,22 @@ class LocalEngine {
             // устройстве. Выполняем её заново по свежим данным сервера (она
             // первая в очереди — порядок записей сохраняется).
             pending.remove(b);
+            final retry = b.retry;
+            // Пока считаем заново, запись ещё не ушла: и на диске, и для тех,
+            // кто ждёт отправки (оплата, установка обновления).
+            if (retry != null) _redoing = b;
             _savePending();
             for (final w in b.writes) {
               _changed(w.path);
             }
             _rebaseNext(b);
-            final retry = b.retry;
             if (retry != null) {
               try {
-                await retry();
+                try {
+                  await retry();
+                } finally {
+                  _redoing = null;
+                }
                 _settle(b);
                 if (!b.done.isCompleted) b.done.complete();
               } on TxOfflineSignal {
@@ -1468,14 +1489,15 @@ class LocalEngine {
   final List<(int, Completer<void>)> _waiters = [];
 
   Future<void> waitForPendingWrites() {
-    if (pending.isEmpty) return Future.value();
+    final last = pending.lastOrNull ?? _redoing;
+    if (last == null) return Future.value();
     final c = Completer<void>();
-    _waiters.add((pending.last.id, c));
+    _waiters.add((last.id, c));
     return c.future;
   }
 
   void _drainWaiters() {
-    final minPending = pending.isEmpty ? 1 << 62 : pending.first.id;
+    final minPending = _redoing?.id ?? pending.firstOrNull?.id ?? 1 << 62;
     _waiters.removeWhere((w) {
       if (w.$1 < minPending) {
         if (!w.$2.isCompleted) w.$2.complete();
@@ -1526,7 +1548,7 @@ class LocalEngine {
   /// Перед транзакцией — отправить свои записи из очереди (иначе транзакция
   /// прочитает данные без них).
   Future<void> drainBeforeTransaction() async {
-    if (pending.isEmpty) {
+    if (pending.isEmpty && _redoing == null) {
       if (knownOffline) throw const TxOfflineSignal();
       return;
     }

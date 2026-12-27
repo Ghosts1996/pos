@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import 'device_name.dart';
 import '../build_info.dart';
 import '../data/app_db.dart';
 
@@ -207,6 +208,7 @@ class DeviceSlot {
 
   /// android, windows, …
   final String platform;
+  final DeviceKind? kind;
 
   /// Для чего используют: «Экран кухни и бара», «Официант».
   final String usage;
@@ -218,6 +220,7 @@ class DeviceSlot {
     this.joinedAt,
     this.name = '',
     this.platform = '',
+    this.kind,
     this.usage = '',
     this.seenAt,
   });
@@ -232,19 +235,19 @@ class DeviceSlot {
       joinedAt: t(d['createdAt']),
       name: '${d['deviceName'] ?? ''}'.trim(),
       platform: '${d['platform'] ?? ''}',
+      kind: DeviceKind.of(d['deviceKind']),
       usage: '${d['usage'] ?? ''}'.trim(),
       seenAt: seen.isEmpty ? null : seen.last,
     );
   }
 
-  /// «Планшет на баре», а без имени — по платформе.
-  String get title => name.isNotEmpty
-      ? name
-      : switch (platform) {
-          'windows' => 'Компьютер с Windows',
-          'android' => 'Android-устройство',
-          _ => 'Устройство',
-        };
+  String get _os => switch (platform) { 'windows' => 'Windows', 'android' => 'Android', _ => '' };
+
+  /// «Планшет на баре», а без имени — что это: «Моноблок Windows».
+  String get title => name.isNotEmpty ? name : what;
+
+  /// «Телефон Android», «Компьютер Windows».
+  String get what => DeviceName.title(kind ?? (platform == 'windows' ? DeviceKind.pc : null), _os);
 }
 
 class DeviceLimitState {

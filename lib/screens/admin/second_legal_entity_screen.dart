@@ -68,6 +68,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
       final d = (await AppScope.col('settings').doc('integrations').get()).data() ?? const {};
       final m = d['kassa2'] is Map ? Map<String, dynamic>.from(d['kassa2'] as Map) : const <String, dynamic>{};
       String s(String k) => m[k] as String? ?? '';
+      if (!mounted) return;
       setState(() {
         _enabled = m['enabled'] == true;
         _type = const ['atol_local', 'atol_cloud', 'kkmserver'].contains(m['kassaType']) ? m['kassaType'] as String : 'atol_local';

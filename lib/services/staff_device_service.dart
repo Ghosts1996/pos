@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'app_scope.dart';
+import 'device_name.dart';
 import '../build_info.dart';
 import 'app_auth.dart';
 import 'saas_device_join_service.dart';
@@ -77,6 +78,7 @@ class StaffDeviceService {
     // Номер устройства — и у касс, подключённых до этой версии: следующая
     // переустановка на этом устройстве не добавит новое.
     unawaited(SaasDeviceJoinService().identifyDevice(AppScope.tenantId!));
+    unawaited(DeviceName.remember().then((_) => DeviceName.report()));
   }
 
   /// Для чего используют это устройство: «Экран кухни», «Официант»,

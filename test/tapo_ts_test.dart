@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hookah_pos/services/cam_archive/mp4_mux.dart';
 import 'package:hookah_pos/services/tapo/tapo_ts.dart';
 
 // Запись Tapo: чиним поток, который плеер Android открывал «без картинки».
@@ -100,7 +101,7 @@ void main() {
     for (final b in ['moov', 'avc1', 'avcC', 'stss', 'ctts', 'stco', 'mdat']) {
       expect(s.contains(b), isTrue, reason: b);
     }
-    expect(TsToMp4.spsSize(Uint8List.fromList([0x67, 0x42, 0xc0, 0x1e, 0xda, 0x02, 0x80, 0xbf, 0xe5, 0x84, 0x00])), isNotNull);
+    expect(Mp4Mux.spsSize(Uint8List.fromList([0x67, 0x42, 0xc0, 0x1e, 0xda, 0x02, 0x80, 0xbf, 0xe5, 0x84, 0x00])), isNotNull);
     // Число кадров в stsz = 75 (3 с × 25 к/с).
     final z = s.indexOf('stsz');
     final n = ByteData.sublistView(m, z + 12, z + 16).getUint32(0);

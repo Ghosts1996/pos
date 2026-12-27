@@ -4143,6 +4143,13 @@ function buildVersionOf(n) {
   if (!Number.isInteger(b) || b <= 0) return '';
   return `1.${Math.floor(b / 1000)}.${String(b % 1000).padStart(3, '0')}`;
 }
+// Что за устройство — теми же словами, что пишет касса (lib/services/device_name.dart).
+const DEVICE_KINDS = { phone: 'Телефон', tablet: 'Планшет', mono: 'Моноблок', pc: 'Компьютер' };
+function deviceKindOf(d) {
+  const os = { android: 'Android', windows: 'Windows' }[d.platform] || '';
+  const kind = DEVICE_KINDS[d.deviceKind] || (d.platform === 'windows' ? 'Компьютер' : d.platform === 'web' ? 'Браузер' : 'Устройство');
+  return os ? `${kind} ${os}` : kind;
+}
 function buildJobLabel(j) {
   const base = BUILD_TYPE_LABELS[j.type] || j.type || 'Сборка';
   return j.platform === 'windows' ? `${base} (Windows)` : j.type === 'pos' ? `${base} (Android)` : base;
@@ -9405,15 +9412,14 @@ function watchDashboardData(tenantId) {
       const { max, active, removed, working } = deviceStats();
       // Удалять и восстанавливать устройства может только владелец заведения.
       const isOwner = role === 'owner';
-      const PLATFORM = { android: 'Android', windows: 'Windows', ios: 'iOS', web: 'браузер' };
-      const title = (d) => d.deviceName || (d.platform === 'windows' ? 'Компьютер с Windows' : d.platform === 'android' ? 'Android-устройство' : 'Устройство');
+      const title = (d) => d.deviceName || deviceKindOf(d);
       const row = (d) => {
         const off = d.status === 'disabled' || d.status === 'removed';
         const over = !off && !working.has(d.id);
         const seen = d.seenAt || d.lastSeenAt;
         return `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;padding:10px 0;border-top:1px solid var(--border)">
           <div style="min-width:200px;flex:1 1 220px">
-            <div style="font-weight:600">${esc(title(d))}${d.platform ? ` <span class="muted small">· ${esc(PLATFORM[d.platform] || d.platform)}</span>` : ''}</div>
+            <div style="font-weight:600">${esc(title(d))}${d.deviceName ? `<span class="muted small">, ${esc(deviceKindOf(d).replace(/^./, (c) => c.toLowerCase()))}</span>` : ''}</div>
             ${d.usage ? `<div class="small">${esc(d.usage)}</div>` : ''}
             ${!d.deviceName && !off ? '<div class="small" style="color:var(--warning)">Без названия — касса спросит его при следующем входе, или нажмите «Переименовать»</div>' : ''}
             <div class="small muted">Подключено ${fmtDate(d.createdAt)}${seen ? ` · на связи ${fmtDateTime(seen)}` : ''}</div>
@@ -20574,7 +20580,7 @@ async function loadSecurityDevices() {
       <div class="card sec-row${d.disabled ? '' : d.stale ? ' sec-warn' : ''}">
         <div class="grow" style="min-width:0">
           <div style="font-weight:600" class="ellipsis">${esc(d.tenantName || d.tenantId)}${d.tenantSlug ? ` <span class="muted small">(${esc(d.tenantSlug)})</span>` : ''}</div>
-          <div class="small muted">${esc(d.deviceName || 'Касса')} · ${esc(d.platform || '—')} · подключено ${fmtMs(d.createdAt)}</div>
+          <div class="small muted">${esc(d.deviceName || 'Касса')}, ${esc(deviceKindOf(d).replace(/^./, (c) => c.toLowerCase()))} · подключено ${fmtMs(d.createdAt)}</div>
           <div class="small ${d.stale && !d.disabled ? '' : 'muted'}">Последняя активность: ${d.lastActiveAt ? fmtMs(d.lastActiveAt) : 'нет данных'}${d.disabled ? ' · <span style="color:var(--danger)">отключено</span>' : ''}</div>
         </div>
         <button type="button" class="btn btn-ghost f-sec-device" data-tenant="${esc(d.tenantId)}" data-uid="${esc(d.uid)}" data-enable="${d.disabled ? '1' : '0'}" style="width:auto;flex:none">

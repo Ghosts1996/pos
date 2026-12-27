@@ -48,9 +48,9 @@ class _KolibriDemoEntryScreenState extends State<KolibriDemoEntryScreen> {
       await SaasDeviceJoinService().resolveChainBySlug(code);
       widget.onOpen(code);
     } on GatewayNotFound {
-      setState(() => _error = 'Демо с таким кодом нет — возможно, оно уже сбросилось (демо живёт 3 дня)');
+      if (mounted) setState(() => _error = 'Демо с таким кодом нет — возможно, оно уже сбросилось (демо живёт 3 дня)');
     } catch (e) {
-      setState(() => _error = 'Не удалось открыть демо: ${humanError(e, lower: true)}');
+      if (mounted) setState(() => _error = 'Не удалось открыть демо: ${humanError(e, lower: true)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -66,7 +66,7 @@ class _KolibriDemoEntryScreenState extends State<KolibriDemoEntryScreen> {
       if (demo.chainSlug.isEmpty) throw StateError('сервис не вернул код демо');
       widget.onOpen(demo.chainSlug);
     } catch (e) {
-      setState(() => _error = 'Не удалось открыть демо: ${humanError(e, lower: true)}');
+      if (mounted) setState(() => _error = 'Не удалось открыть демо: ${humanError(e, lower: true)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -104,6 +104,7 @@ const { createKassaLease } = require("./kassa-lease");
 const { createExtraDay, onExtraDay } = require("./extra-day");
 const { createBuildWatch, buildSince } = require("./build-watch");
 const { createWatchman, createBurst, lasted } = require("./watchman");
+const { createUpdateReach, reachText } = require("./update-reach");
 const { watchChecks } = require("./watch-checks");
 const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, GRACE_DAYS, cleanVenueId, statusProblem, venueProblem, paidNow } = require("./pay-access");
 const { createMassGuard } = require("./mass-guard");
@@ -8440,7 +8441,7 @@ async function handleSecurityDevices(req, res) {
     return {
       uid, tenantId,
       tenantName: t.name || null, tenantSlug: t.slug || null, tenantStatus: t.status || null, demo: t.demo === true,
-      deviceName: data.deviceName || null, platform: data.platform || null, deviceType: data.deviceType || null,
+      deviceName: data.deviceName || null, platform: data.platform || null, deviceKind: data.deviceKind || null, deviceType: data.deviceType || null,
       status: data.status || "active",
       authDisabled: !!(u && u.disabled),
       authMissing: !u,
@@ -11132,7 +11133,7 @@ async function supportAdminDigest(kind) {
       lines.push(`${off.state === "ok" && age !== null && age < 120 ? "" : "⚠️ "}Копия в другом городе: ${age === null ? "ещё не было" : `${age < 60 ? `${age} мин` : `${Math.round(age / 60)} ч`} назад`}${off.verifiedAt ? ` · проверена ${esc(supportFmt(Date.parse(off.verifiedAt)))}` : ""}${off.state === "error" ? ` · ошибка: ${esc(String(off.message || "").slice(0, 120))}` : ""}`);
     }
     lines.push(`Данные: ${DATA_LOCAL ? "свой сервер в РФ" : "Firestore (Google)"} · вход: ${authOwn() ? "свой" : "Firebase"}`);
-    lines.push("", ...watchDigestLines());
+    lines.push("", ...(await watchDigestLines()));
     lines.push("", ...securityDigestLines());
     lines.push("", ...mapDigestLines());
     return lines.join("\n");
@@ -11278,6 +11279,29 @@ async function venuesWithFailedBuild() {
   }
   return [...out.values()];
 }
+const updateReach = createUpdateReach({
+  db,
+  /** Когда касса последний раз продлевала вход: программа могла не перезапускаться. */
+  async users(uids) {
+    const out = new Map();
+    for (let i = 0; i < uids.length; i += 100) {
+      for (const u of (await authApi().getUsers(uids.slice(i, i + 100).map((uid) => ({ uid })))).users) {
+        out.set(u.uid, Math.max(0, ...["lastRefreshTime", "lastSignInTime"].map((k) => Date.parse((u.metadata || {})[k]) || 0)));
+      }
+    }
+    return out;
+  },
+});
+/** Срочное обновление: через 3 часа после сборок — один раз, скольких касс оно достигло. */
+async function tellReach() {
+  const x = (await appRolloutRef().get()).data() || {};
+  const hour = new Date(Date.now() + 3 * 3600 * 1000).getUTCHours();
+  if (x.state !== "done" || x.requestedBy === "github" || x.reachTold === x.sha || hour < 9 || hour > 21) return;
+  const r = await updateReach.reach(x);
+  if (!r || !r.total || Date.now() - r.doneAt < 3 * 3600 * 1000) return;
+  await appRolloutRef().set({ reachTold: x.sha }, { merge: true });
+  supportBot.notifyAdmins(`📦 <b>Обновление касс, версия 1.${Math.floor(r.version / 1000)}.${String(r.version % 1000).padStart(3, "0")}</b>\n${reachText(r).replace(/[&<>]/g, "")}`);
+}
 const watchman = createWatchman({
   ref: () => db().collection("platformStatus").doc("watchman"),
   alarm: (html) => platformAlarm(html),
@@ -11313,6 +11337,7 @@ const watchman = createWatchman({
       const r = (await appRolloutRef().get()).data() || {};
       return { state: r.state || "", reason: r.pausedReason || "", startedAt: r.startAfter && r.startAfter.toMillis ? r.startAfter.toMillis() : Date.now() };
     },
+    reach: async () => updateReach.reach((await appRolloutRef().get()).data()),
     jobs: () => [...jobHealth.values()],
     async lastBackupAt() {
       const st = (await db().collection("platformStatus").doc("backup").get()).data() || {};
@@ -11330,15 +11355,18 @@ const watchman = createWatchman({
 if (require.main === module && process.env.WATCHMAN !== "off") {
   loopDelay.enable();
   setTimeout(() => { watchman.tick(); setInterval(() => watchman.tick(), 60 * 1000).unref(); }, 2 * 60 * 1000).unref();
+  setInterval(() => tellReach().catch((e) => console.error("сторож: дошло ли обновление:", e.message || e)), 15 * 60 * 1000).unref();
 }
 
 /** Строки «🧠 Сторож» для сводки «🖥 Сервер» в боте поддержки. */
-function watchDigestLines() {
+async function watchDigestLines() {
   const esc = (v) => String(v).replace(/[&<>]/g, "");
   const st = watchman.status();
   const lines = ["🧠 <b>Сторож</b>"];
   if (st.problems.length) for (const p of st.problems) lines.push(`⚠️ ${esc(p.title)} — уже ${lasted(Date.now() - p.since)}: ${esc(p.text).slice(0, 160)}`);
   else lines.push(`Всё в порядке, проверок — ${st.watching}`);
+  const reached = reachText(await updateReach.reach((await appRolloutRef().get()).data()).catch(() => null));
+  if (reached) lines.push(`📦 ${esc(reached)}`);
   const fixed = st.journal.filter((x) => x.kind === "fixed");
   if (fixed.length) lines.push(`За сутки починил сам: ${fixed.slice(-4).map((x) => esc(x.title.toLowerCase())).join(", ")}`);
   return lines;

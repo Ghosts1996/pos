@@ -74,7 +74,7 @@ void main() {
     expect(DeviceLimitGate.works(list, 'phone', 2), isTrue);
     expect(DeviceLimitGate.works(list, 'kitchen', 2), isFalse, reason: 'подключилось последним');
     expect(DeviceLimitGate.works(list, 'kitchen', 0), isTrue);
-    expect(list[0].title, 'Android-устройство');
+    expect(list[0].title, 'Устройство Android');
     expect(list[1].title, 'Планшет на баре');
   });
 

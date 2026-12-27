@@ -34,7 +34,7 @@ function stand(over = {}) {
     loopLag: () => s.lag, memFree: () => s.mem, memUsed: () => 400 * MB, uptime: () => s.up,
     errors500: s.e500, clientErrors: s.client, kassasOnline: () => s.kassas, mailProblem: async () => s.mail,
     failedBuilds: async () => s.failed, rebuild: async (id) => { s.did.push(`build ${id}`); return true; },
-    rollout: async () => s.rollout, jobs: () => s.jobs,
+    rollout: async () => s.rollout, reach: async () => s.reach || null, jobs: () => s.jobs,
     lastBackupAt: async () => (s.backup === null ? s.t - HOUR : s.backup),
     makeBackup: async () => { s.did.push("backup"); s.backup = s.t; return true; },
     logErrors: () => s.log,
@@ -147,6 +147,47 @@ async function main() {
     s.rollout = { state: "paused", reason: "Сборка не удалась" };
     has((await s.pass(4 * 60)).join("\n"), "«Берег» (шаг «Unit tests»)", "Пробовал сам: запустил сборку", "Из-за этого ещё: обновление касс остановилось");
     assert.ok(s.did.length <= 4, `не бесконечно: ${s.did}`);
+  });
+
+  await test("обновление собрано, а кассы его не ставят: сутки — тишина, потом одно сообщение; обновилась хоть одна — тишина", async () => {
+    const s = stand();
+    s.reach = { total: 6, updated: 0, doneAt: s.t, behind: [] };
+    assert.deepEqual(await s.pass(22 * 60), [], "до суток — рано");
+    has((await s.pass(5 * 60)).join("\n"), "Обновление не доходит до касс", "ни одна касса из 6");
+    const b = stand();
+    b.reach = { total: 6, updated: 1, doneAt: b.t - 3 * 24 * HOUR, behind: [] };
+    assert.deepEqual(await b.pass(3 * 60), []);
+  });
+
+  await test("считаем только кассы, что были на связи после сборки; Windows и Android — по своим сборкам", async () => {
+    const { createUpdateReach, countReach, reachText } = require("./update-reach");
+    const at = 1000, dev = (platform, appBuild, seen) => ({ platform, appBuild, seen });
+    const r = countReach([
+      { id: "a", name: "Берег", builds: { android: { n: 900, at }, windows: { n: 899, at } }, devices: [
+        dev("android", 900, 2000), dev("android", 850, 2000), dev("android", undefined, 2000), dev("windows", 899, 2000), dev("android", 850, 500)] },
+      { id: "b", name: "Маяк", builds: { android: { n: 901, at } }, devices: [dev("android", 905, 2000), dev("windows", 1, 2000)] },
+      { id: "c", name: "Пусто", builds: {}, devices: [dev("android", 1, 2000)] },
+    ]);
+    assert.deepEqual([r.total, r.updated, r.behind, r.version], [5, 3, [{ id: "a", name: "Берег", left: 2 }], 901]);
+    assert.equal(reachText(r), "Обновление дошло до 3 из 5 касс. На прежней версии: «Берег» — 2.");
+    assert.equal(reachText({ total: 4, updated: 4, behind: [] }), "Обновление стоит на всех кассах, что были на связи: 4.");
+    assert.equal(reachText(null), "");
+
+    const db = createLocalDb({ admin }), T = admin.firestore.Timestamp.fromMillis;
+    const put = (p, d) => db.doc(p).set(d);
+    await put("tenants/a", { name: "Берег", status: "active", appBuild: { sha: "s1" } });
+    await put("tenants/demo", { name: "Демо", demo: true, appBuild: { sha: "s1" } });
+    await put("tenants/idle", { name: "Спит", appBuild: { sha: "s1", skipped: "idle" } });
+    for (const t of ["demo", "idle"]) await put(`tenants/${t}/devices/x`, { platform: "android", seenAt: T(9e6) });
+    await put("buildJobs/1", { tenantId: "a", rolloutSha: "s1", type: "pos", platform: "android", status: "success", buildNumber: 900, completedAt: T(5e6) });
+    await put("buildJobs/2", { tenantId: "a", rolloutSha: "s1", type: "guest", platform: "android", status: "success", buildNumber: 990, completedAt: T(5e6) });
+    await put("tenants/a/devices/new", { platform: "android", appBuild: 900, seenAt: T(6e6) });
+    await put("tenants/a/devices/works", { platform: "android", appBuild: 850, seenAt: T(1e6) });
+    await put("tenants/a/devices/gone", { platform: "android", appBuild: 1, seenAt: T(6e6), status: "removed" });
+    const u = createUpdateReach({ db: () => db, users: async () => new Map([["works", 7e6]]) });
+    assert.equal(await u.reach({ sha: "s1", state: "running" }), null, "ещё собирается");
+    const x = await u.reach({ sha: "s1", state: "done" });
+    assert.deepEqual([x.total, x.updated, x.behind.length, x.doneAt], [2, 1, 1, 5e6]);
   });
 
   await test("кассы пропали разом — срочно; закрылись по одной или сервер перезапускался — нет", async () => {
