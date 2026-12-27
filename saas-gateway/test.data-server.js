@@ -85,7 +85,7 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
 
   // Два гостя бронируют один стол в одну секунду — стол достаётся одному.
   {
-    const at = (h) => ({ __ts: Date.UTC(2027, 0, 5, h) });
+    const at = (h) => ({ __ts: Date.UTC(2027, 0, 5) + h * 3600000 });
     const time = admin.firestore.Timestamp;
     const booking = (uid, table, hour, more = {}) => ({
       clientUid: uid, status: "new", tableId: table, tableName: table, guestName: "", phone: "", guestsCount: 2, durationMinutes: 90,
@@ -101,7 +101,7 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
     assert.strictEqual(both[1].json.code, "table-busy");
     assert.strictEqual((await ask("g1", "r1", booking("g1", "a", 15), "booking-key-000001")).status, 200, "ответ потерялся — повтор своей брони не «занят»");
     assert.strictEqual((await ask("g2", "r3", booking("g2", "b", 16))).status, 200, "соседний стол свободен");
-    assert.strictEqual((await ask("g3", "r4", booking("g3", "a", 17))).status, 200, "следом за первой бронью — можно");
+    assert.strictEqual((await ask("g3", "r4", booking("g3", "a", 16.5))).status, 200, "встык, минута в минуту за первой бронью — можно");
     assert.strictEqual((await ask("g2", "r5", booking("g2", "", 15))).status, 200, "без стола — подберёт хостес");
     // Персонал решает сам: вторую бронь на тот же стол кассе не запрещаем.
     r = await s.call("till", "/db/commit", { writes: [{ op: "set", path: `${T}/reservations/r6`, data: booking("", "a", 15) }] });

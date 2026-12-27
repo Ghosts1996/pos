@@ -30,6 +30,11 @@ void main() {
     expect(p.lines.every((l) => l.dishes.contains('Карбонара')), isTrue);
   });
 
+  test('осталось ровно столько, сколько вписали в «мало», — уже пора заказывать', () {
+    final p = _plan([_i('milk', 'Сливки', InventoryUnit.l, 2, min: 2), _i('tea', 'Чай', InventoryUnit.kg, 2.1, min: 2)], const []);
+    expect([for (final l in p.lines) l.item.name], ['Сливки']);
+  });
+
   test('сняли с продажи сами — под это блюдо не докупаем', () {
     final p = _plan([_i('a', 'Устрицы', InventoryUnit.pcs, 0)], [_m('Устрицы на льду', [_c('a', 6, InventoryUnit.pcs)], on: false)]);
     expect([p.lines, p.stopped], [isEmpty, isEmpty]);

@@ -4629,7 +4629,8 @@ function screenProfile() {
       ${!mailReceipts() && !p.email ? '' : `<label class="field"><span>Почта для чеков</span>
         <input id="pEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" maxlength="120"
           value="${esc(p.email || '')}" placeholder="anna@mail.ru"></label>
-      <p class="small muted" style="margin:-4px 0 12px">После оплаты счёта чек придёт на эту почту. Не нужен — оставьте поле пустым.</p>`}
+      <p class="small muted" style="margin:-4px 0 12px">${mailReceipts() ? 'Чек придёт сюда после оплаты. Не пришёл — спросите официанта.'
+        : 'Заведение не шлёт чеки на почту. Спросите официанта.'}</p>`}
       <div>
         ${consentHtml()}
         <button class="btn-primary" id="pSave">Сохранить</button>
@@ -4958,7 +4959,7 @@ async function askEmail() {
   el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Чек на почту">
     <div class="sheet-grip"></div>
     <h2 style="margin:0 0 10px">Чек на почту</h2>
-    <p class="muted" style="margin:0 0 14px;line-height:1.5">После оплаты счёта чек придёт на эту почту.</p>
+    <p class="muted" style="margin:0 0 14px;line-height:1.5">Чек придёт сюда после оплаты. Не пришёл — спросите официанта.</p>
     <label class="field"><span>Почта для чеков</span>
       <input type="email" inputmode="email" autocomplete="email" autocapitalize="off" maxlength="120" value="${esc(now)}" placeholder="anna@mail.ru"></label>
     <button class="btn-primary" data-ok>Сохранить</button>

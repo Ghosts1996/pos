@@ -124,7 +124,7 @@ class _GuestEmailSheetState extends State<GuestEmailSheet> {
           builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Text('Чек на почту', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
-            Text('После оплаты счёта чек придёт на эту почту.', style: TextStyle(color: KolibriColors.textMuted, height: 1.45)),
+            Text('Чек придёт сюда после оплаты. Не пришёл — спросите официанта.', style: TextStyle(color: KolibriColors.textMuted, height: 1.45)),
             const SizedBox(height: 16),
             TextField(
               key: const Key('guest-email-field'),

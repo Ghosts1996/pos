@@ -137,6 +137,7 @@ async function main() {
   ok((await store.doc("tenants/nostatus").get()).data().status === "active", "статус взят из подписки");
   ok(!blocked(await call("POST", "/taxes", { tenantId: "nostatus", action: "get" }, owner.idToken)), "оплативший работает");
   ok(!(await write("nostatus")), "и пишет в базу");
+  ok(!((await store.doc("platformStatus/payGate").get()).data().grace || {}).nostatus, "оплатившему отсрочка не нужна — и напоминаний об оплате ему не будет");
   // Без понятной оплаты: неделю работают, и только потом закрываются.
   const taxes = async (t) => blocked(await call("POST", "/taxes", { tenantId: t, action: "get" }, owner.idToken));
   const gate = () => store.doc("platformStatus/payGate");

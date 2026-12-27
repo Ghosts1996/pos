@@ -47,7 +47,7 @@ void main() {
   });
 
   test('раздел с подкатегориями, самая выгодная, без табака и почасовых', () {
-    HappyPrices.apply([_h('all', p: 10), _h('bar', p: 30, cats: ['bar'])], categories: [
+    HappyPrices.apply([_h('all', p: 10), _h('bar', p: 30, cats: ['bar']), _h('last', p: 20, cats: ['bar'])], categories: [
       MenuCategory(id: 'bar', name: 'Бар', order: 0),
       MenuCategory(id: 'beer', name: 'Светлое', order: 1, parentId: 'bar'),
       MenuCategory(id: 'mix', name: 'Миксы', order: 2, kind: 'hookah'),

@@ -139,6 +139,15 @@ const RU = { a: "а", b: "в", e: "е", k: "к", m: "м", h: "н", o: "о", p: "
     await until(async () => (await ref(`${loyal}/clients/${uid}`).get()).data().phoneOnFile, "номер записан в РФ");
     await go("#/"); await go("#/profile");
     await until(async () => /Дарья/.test(await page.inputValue("#pName")), "имя осталось");
+    // Под адресом — честно: придёт ли чек, решает почта заведения.
+    const hint = (t) => until(async () => (await page.locator("body").innerText()).replace(/\s+/g, " ").includes(t), t);
+    const mail = (on) => ref(`${root}/meta/venueProfile`).set({ receiptMailReady: on }, { merge: true });
+    await hint("Чек придёт сюда после оплаты. Не пришёл");
+    await mail(false); await go("#/"); await go("#/profile");
+    await hint("Заведение не шлёт чеки на почту");
+    if (shots) { await page.locator("#pSave").scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(shots, "mail-off-page.png") }); }
+    await mail(true); await go("#/"); await go("#/profile");
+    await hint("Чек придёт сюда после оплаты");
   });
   await it("код друга — русскими буквами", async () => {
     const other = await phone();

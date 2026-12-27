@@ -36,8 +36,9 @@ void main() {
   });
 
   test('перевод часов назад не помогает: «сейчас» не раньше уже виденного', () {
-    final paid = d0;
-    OfflineLease.debugSet(lastContact: d0.subtract(const Duration(days: 1)), paidUntil: paid,
+    // Виденное — позже настоящего «сейчас»: иначе проверка со временем протухает.
+    final paid = DateTime.now().toUtc().add(const Duration(days: 40));
+    OfflineLease.debugSet(lastContact: paid.subtract(const Duration(days: 1)), paidUntil: paid,
         maxSeen: paid.add(const Duration(days: 10)));
     // Часы устройства показывают «давно» — касса всё равно считает от виденного.
     expect(OfflineLease.now().isBefore(paid.add(const Duration(days: 10))), isFalse);

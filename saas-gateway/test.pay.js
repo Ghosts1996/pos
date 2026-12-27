@@ -562,6 +562,13 @@ test("поддельное «оплачено» с верной подписью
   store.set("tenants/t1/guestPayments/556", { provider: "tinkoff", providerId: "556", sessionId: "s1", amount: 100, status: "pending" });
   await pay.handleNotify({ url: "/guestPayNotify?t=t1", raw: JSON.stringify(note) }, res);
   assert.equal(store.get("tenants/t1/guestPayments/556").status, "pending");
+  // Робокасса ответила ошибкой (Result не 0) — состоянию в таком ответе не верим.
+  ({ pay, store } = makePay(() => ({ status: 200, text: "<r><Result><Code>3</Code></Result><State><Code>100</Code></State></r>" })));
+  store.set("tenants/t1/settings/integrations", { onlinePayProvider: "robokassa", onlinePayLogin: "shop", onlinePayPassword: "p1", onlinePayPassword2: "p2" });
+  store.set("tenants/t1/guestPayments/p_e", { provider: "robokassa", providerId: "700000016", sessionId: "s1", amount: 500, status: "pending" });
+  const sigE = crypto.createHash("md5").update("500.00:700000016:p2:Shp_t=t1").digest("hex");
+  await pay.handleRobokassaResult({ method: "GET", url: `/guestPayRobokassa?OutSum=500.00&InvId=700000016&SignatureValue=${sigE}&Shp_t=t1` }, res);
+  assert.equal(store.get("tenants/t1/guestPayments/p_e").status, "pending", "ошибка банка — не «оплачено»");
   // Робокасса: подпись паролем №2 верна, а State — 5 (не оплачен).
   ({ pay, store } = makePay(() => ({ status: 200, text: "<r><Result><Code>0</Code></Result><State><Code>5</Code></State></r>" })));
   store.set("tenants/t1/settings/integrations", { onlinePayProvider: "robokassa", onlinePayLogin: "shop", onlinePayPassword: "p1", onlinePayPassword2: "p2" });

@@ -745,8 +745,12 @@ class _KolibriProfileScreenState extends State<KolibriProfileScreen> {
             decoration: InputDecoration(
               labelText: tr(context, 'Почта для чеков'),
               hintText: 'anna@mail.ru',
-              helperText: tr(context, 'После оплаты счёта чек придёт на эту почту. Не нужен — оставьте поле пустым.'),
-              helperMaxLines: 3,
+              helperText: tr(
+                  context,
+                  VenueService.instance.cached.mailReceipts
+                      ? 'Чек придёт сюда после оплаты. Не пришёл — спросите официанта.'
+                      : 'Заведение не шлёт чеки на почту. Спросите официанта.'),
+              helperMaxLines: 4,
             ),
           ),
           const SizedBox(height: 12),

@@ -104,6 +104,15 @@ test("срок подарка: сгорает только непотрачен�
   assert.deepEqual((await s.ops("part")).filter((o) => o.reason === "expired").map((o) => o.amount), [200]);
 });
 
+test("гость пришёл в ту же минуту, когда сгорали бонусы, — не сгорят", async () => {
+  const s = await stand({ loyalty: { bonusDays: 30, bonusDaysAt: ts(NOON - 90 * DAY) } });
+  await s.g("back").set({ bonusBalance: 300, lastVisitAt: ts(NOON - 80 * DAY), bonusBurnAt: ts(NOON - 1) });
+  const run = s.store.runTransaction.bind(s.store);
+  s.store.runTransaction = async (fn) => { s.store.runTransaction = run; await s.g("back").update({ lastVisitAt: ts(NOON) }); return run(fn); };
+  assert.equal(await s.mod.runExpiry(), 0);
+  assert.equal((await s.get("back")).bonusBalance, 300);
+});
+
 test("все бонусы: не сгорают без настройки, со дня включения, с предупреждением за неделю", async () => {
   const s = await stand();
   await s.g("old").set({ bonusBalance: 700, lastVisitAt: ts(NOON - 400 * DAY) });
