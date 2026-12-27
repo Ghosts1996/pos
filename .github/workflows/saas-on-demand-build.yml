@@ -202,7 +202,20 @@ jobs:
           add_permission "android.permission.RECEIVE_BOOT_COMPLETED"
           add_permission "android.permission.VIBRATE"
           add_permission "android.permission.FOREGROUND_SERVICE"
-          add_permission "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+          # Касса ночью и днём на связи с камерами и принтерами заведения —
+          # служба «подключённые устройства»: у «синхронизации данных» на
+          # Android 15 лимит 6 часов в сутки, и после перезагрузки телефона
+          # она сама не запускается. Разрешение владельца — 27.12.2026.
+          # Приложению гостя хватает «синхронизации»: служба живёт, пока он ждёт.
+          if [ "${{ matrix.app }}" = "pos" ]; then
+            export FGS_TYPE=connectedDevice
+            add_permission "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"
+            add_permission "android.permission.CHANGE_NETWORK_STATE"
+            add_permission "android.permission.CHANGE_WIFI_STATE"
+          else
+            export FGS_TYPE=dataSync
+            add_permission "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+          fi
           add_permission "android.permission.WAKE_LOCK"
           # Обновление изнутри приложения (AppUpdateService): скачанный APK
           # новой версии открывается системным установщиком — без этого
@@ -271,7 +284,7 @@ jobs:
               service = (
                   '        <service\n'
                   '            android:name="com.pravera.flutter_foreground_task.service.ForegroundService"\n'
-                  '            android:foregroundServiceType="dataSync"\n'
+                  '            android:foregroundServiceType="' + os.environ['FGS_TYPE'] + '"\n'
                   '            android:stopWithTask="false"\n'
                   '            android:exported="false" />\n'
               )
