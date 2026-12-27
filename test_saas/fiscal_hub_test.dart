@@ -17,6 +17,7 @@ import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/models/fiscal_receipt.dart';
 import 'package:hookah_pos/services/chestny_znak_api_service.dart';
+import 'package:hookah_pos/services/evotor/evotor.dart';
 import 'package:hookah_pos/services/fiscal_hub.dart';
 import 'package:hookah_pos/services/kassa_service.dart';
 import 'package:hookah_pos/services/print_hub.dart';
@@ -143,6 +144,17 @@ void main() {
     await FiscalHub.idle();
     final d = await job(r);
     expect([d?['status'], d?['claimBy']], ['new', null]);
+  });
+
+  test('заведение с Эвотором: обычная касса чек айфона не забирает, пробивает Эвотор', () async {
+    FiscalHub.waitFor = const Duration(seconds: 2);
+    kassaService = EvotorKassaService();
+    Evotor.debugReset(isEvotor: false);
+    addTearDown(Evotor.debugReset);
+    FiscalHub.start();
+    final r = receipt();
+    expect((await FiscalHub.send(r)).errorMessage, isNot(contains('не Эвотор')));
+    expect((await job(r))?['status'], 'new');
   });
 
   test('чек, взятый другой кассой, второй раз не берётся; через три минуты — берётся', () async {

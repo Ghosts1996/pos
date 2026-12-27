@@ -12,6 +12,7 @@ import '../utils/z_report.dart';
 import 'app_scope.dart';
 import 'chestny_znak_api_service.dart';
 import 'device_name.dart';
+import 'evotor/evotor.dart';
 import 'fiscal_failed.dart';
 import 'fiscal_queue.dart';
 import 'guest_receipt.dart';
@@ -280,6 +281,8 @@ class FiscalHub {
   }
 
   static Future<void> _handle(String id) async {
+    // Эвотор — касса внутри терминала: планшет рядом чек не пробьёт.
+    if (!_codes.contains(id) && kassaService is EvotorKassaService && !await Evotor.isEvotor()) return;
     final ref = _col.doc(id);
     final d = await _claim(ref);
     if (d == null) return;

@@ -10,6 +10,7 @@ import 'lan_signal_codec.dart';
 import 'lan_signals.dart';
 import 'relay_client.dart';
 import 'signal_settings.dart';
+import '../device_hub.dart';
 import '../../data/app_db.dart';
 import '../app_auth.dart';
 
@@ -86,7 +87,8 @@ class SignalHub {
   /// кассы сразу. Реле включает та, что первой поставит отметку
   /// `signaledBy` в документе [doc] — остальные молчат.
   Future<void> remote(String event, DocumentReference<Map<String, dynamic>> doc, {required String table, String text = ''}) async {
-    if (signalSettings.relaysFor(event).isEmpty) return;
+    // Айфон до реле не достаёт: пусть отметку поставит касса, которая включит.
+    if (DeviceHub.remote || signalSettings.relaysFor(event).isEmpty) return;
     final me = AppAuth.instance.currentUser?.uid ?? '';
     if (me.isEmpty) return;
     try {
@@ -107,6 +109,15 @@ class SignalHub {
   Future<void> ring(String event, {required String table, String text = ''}) => _relays(event, table: table, text: text);
 
   Future<void> _relays(String event, {required String table, required String text}) async {
+    if (DeviceHub.remote) {
+      if (signalSettings.relaysFor(event).isNotEmpty) await DeviceHub.ring(event, table: table, text: text);
+      return;
+    }
+    await pulseHere(event, table: table, text: text);
+  }
+
+  /// Включить реле с этого устройства.
+  Future<void> pulseHere(String event, {required String table, required String text}) async {
     final vars = {'event': event, 'table': table, 'text': text};
     await Future.wait([
       for (final r in signalSettings.relaysFor(event))

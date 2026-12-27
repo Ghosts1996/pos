@@ -32,6 +32,7 @@ import 'background_jobs_service.dart';
 import 'signals/signal_bootstrap.dart';
 import '../utils/startup_log.dart';
 import 'app_auth.dart';
+import 'device_hub.dart';
 import 'ai/ai_agents.dart';
 
 /// Всё, что не блокирует старт приложения — принтер/касса/ИИ подтянутся
@@ -46,6 +47,7 @@ void startBackgroundServices() {
   StartupLog.step('фон: настройки оборудования, ИИ, push');
   NetStatus.start();
   FiscalQueue.start();
+  DeviceHub.start(); // ЕГАИС, весы и терминал для айфона
   unawaited(loadSavedPrinterSettings());
   // Звонки и сигналы: реле, зуммер, сигналы между планшетами по Wi‑Fi.
   SignalBootstrap.start();

@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'app_scope.dart';
+import 'device_hub.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../models/terminal_bank.dart';
@@ -212,14 +213,14 @@ class TinkoffSbpQrTerminalService implements PaymentTerminalService {
 
   Future<Map<String, dynamic>> _post(String method, Map<String, String> params) async {
     final body = {'TerminalKey': terminalKey, ...params};
-    final client = bankHttpClient();
+    final client = DeviceHub.remote ? HubHttpClient('sbp') : bankHttpClient();
     final resp = await client
         .post(
           Uri.parse('$_baseUrl/$method'),
           headers: {'Content-Type': 'application/json; charset=utf-8'},
           body: jsonEncode({...body, 'Token': _token(body)}),
         )
-        .timeout(const Duration(seconds: 15))
+        .timeout(Duration(seconds: DeviceHub.remote ? 60 : 15))
         .whenComplete(client.close);
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     if (data['Success'] != true) {
@@ -298,7 +299,7 @@ class TinkoffSbpQrTerminalService implements PaymentTerminalService {
 
     // Таймер один на весь диалог (а не в builder — тот вызывается при
     // каждой перестройке, и опросов становилось несколько).
-    final poller = Timer.periodic(const Duration(seconds: 2), (_) async {
+    final poller = Timer.periodic(Duration(seconds: DeviceHub.remote ? 4 : 2), (_) async {
       // Медленная сеть: не запускаем новый опрос, пока не ответил прошлый.
       if (polling || resultCompleter.isCompleted) return;
       polling = true;
@@ -429,7 +430,9 @@ class SberUposTerminalService implements PaymentTerminalService {
   }
 
   @override
-  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) async {
+  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) => _oneAtATime(() => _pay(amount));
+
+  Future<TerminalPaymentResult> _pay(double amount) async {
     if (!isWindowsApp) {
       return const TerminalPaymentResult.failure('Терминал Сбера через UPOS работает только на Windows-кассе');
     }
@@ -567,7 +570,10 @@ class CliTerminalService implements PaymentTerminalService {
   }
 
   @override
-  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) async {
+  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) =>
+      _oneAtATime(() => _pay(amount, context));
+
+  Future<TerminalPaymentResult> _pay(double amount, BuildContext? context) async {
     if (!isWindowsApp) {
       return const TerminalPaymentResult.failure('Терминал по кабелю работает только на Windows-кассе');
     }
@@ -614,6 +620,123 @@ class CliTerminalService implements PaymentTerminalService {
           : const TerminalPaymentResult.failure('Терминал не подтвердил оплату');
     }
     return const TerminalPaymentResult.failure('Не удалось понять ответ терминала — проверьте его экран');
+  }
+}
+
+bool _terminalBusy = false;
+
+/// Терминал один на кассу, а платить могут сразу двое: на ней самой и с
+/// айфона. Второй получает понятный отказ — деньги не тронуты.
+Future<TerminalPaymentResult> _oneAtATime(Future<TerminalPaymentResult> Function() pay) async {
+  if (_terminalBusy) return const TerminalPaymentResult.failure('Терминал занят другой оплатой — повторите через минуту');
+  _terminalBusy = true;
+  try {
+    return await pay();
+  } finally {
+    _terminalBusy = false;
+  }
+}
+
+/// Айфон: терминал подключён кабелем к кассе с Windows — сумму на него
+/// отправляет она ([DeviceHub]), гость платит у этой кассы.
+class HubTerminalService implements PaymentTerminalService {
+  static const _pref = 'zal_hub_pay';
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) async {
+    final kop = (amount * 100).round();
+    final before = await _unfinished(kop, context);
+    if (before != null) return before;
+    if (context != null && !context.mounted) return const TerminalPaymentResult.failure('экран оплаты закрыт');
+    final nav = context == null ? null : Navigator.of(context, rootNavigator: true);
+    if (context != null) {
+      unawaited(showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: Text('На терминал: ${rub(amount)}'),
+            content: const Row(children: [
+              SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+              SizedBox(width: 16),
+              Expanded(child: Text('Гость платит на терминале у кассы с Windows. Не закрывайте кассу на айфоне.')),
+            ]),
+          ),
+        ),
+      ));
+    }
+    final p = await SharedPreferences.getInstance();
+    try {
+      String? job;
+      final r = await DeviceHub.ask({'kind': 'pay', 'kop': kop},
+          nobody: 'касса с Windows, к которой подключён терминал, не ответила. Деньги не списаны',
+          work: const Duration(minutes: 4),
+          keep: true,
+          onSent: (id) => p.setString(_pref, jsonEncode({'id': job = id, 'kop': kop})));
+      await _done(p, job);
+      return _read(r);
+    } on DeviceHubException catch (e) {
+      // Чем кончилось — неизвестно: номер задания помним, спросим в следующий раз.
+      if (!e.unsure) await p.remove(_pref);
+      return TerminalPaymentResult.failure(e.message);
+    } finally {
+      if (nav != null && nav.mounted) nav.pop();
+    }
+  }
+
+  static Future<void> _done(SharedPreferences p, String? id) async {
+    await p.remove(_pref);
+    if (id != null) unawaited(DeviceHub.forget(id));
+  }
+
+  static TerminalPaymentResult _read(Map<String, dynamic> r) => r['ok'] == true
+      ? TerminalPaymentResult.success(
+          operationId: r['op'] as String?, maskedCardNumber: r['card'] as String?, bank: r['bank'] as String?)
+      : TerminalPaymentResult.failure('${r['error'] ?? 'терминал не подтвердил оплату'}');
+
+  /// Айфон закрыли, пока гость платил: деньги могли уйти, а счёт об этом не
+  /// знает. Прежде чем брать второй раз — узнаём, чем кончилось.
+  static Future<TerminalPaymentResult?> _unfinished(int kop, BuildContext? context) async {
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getString(_pref);
+    if (raw == null) return null;
+    final m = jsonDecode(raw) as Map<String, dynamic>;
+    final id = '${m['id']}', was = (m['kop'] as num).toInt();
+    final d = await DeviceHub.look(id);
+    if (d?['status'] == 'sending' && DeviceHub.ageOf(d!['claimAt']) < const Duration(minutes: 4)) {
+      return const TerminalPaymentResult.failure('на терминале ещё идёт прошлая оплата — дождитесь её');
+    }
+    final r = d?['status'] == 'done' ? _read(Map<String, dynamic>.from(d!['result'] as Map)) : null;
+    if (r == null || !r.success) {
+      await _done(p, id);
+      return null;
+    }
+    if (context == null || !context.mounted) return null;
+    final same = was == kop;
+    final mine = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text('Терминал уже взял ${rub(was / 100)}'),
+        content: Text(same
+            ? 'Прошлая оплата прошла, но айфон закрыли раньше ответа. Это оплата этого счёта?'
+            : 'Прошлая оплата прошла, но айфон закрыли раньше ответа. Проверьте, какой счёт на эту сумму ещё не закрыт.'),
+        actions: same
+            ? [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Нет, другого')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Да, засчитать')),
+              ]
+            : [FilledButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Понятно'))],
+      ),
+    );
+    if (mine == null) return const TerminalPaymentResult.failure('отменено сотрудником');
+    await _done(p, id);
+    return mine ? r : null;
   }
 }
 
@@ -876,8 +999,10 @@ PaymentTerminalService buildTerminalService(Map<String, dynamic> data) {
   final provider = TerminalProvider.fromId(data['terminalProvider'] as String? ?? 'manual');
   String s(String key) => (data[key] as String?) ?? '';
   final banks = TerminalBank.parseIds(data['terminalBanks']);
-  // Браузер к терминалу и банку не подключается — сумму набирают на самом терминале.
-  if (kIsWeb) return ManualTerminalService(banks: banks, otherName: s('terminalBankOther'));
+  // Терминал по кабелю стоит у кассы с Windows: айфон отправляет сумму через неё.
+  if (DeviceHub.remote && (provider == TerminalProvider.sberUpos || provider == TerminalProvider.cli)) {
+    return HubTerminalService();
+  }
   switch (provider) {
     case TerminalProvider.manual:
       return ManualTerminalService(banks: banks, otherName: s('terminalBankOther'));

@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io' show Socket;
 
 import 'app_scope.dart';
+import 'device_hub.dart';
 import 'printers/lan_scan.dart';
 import 'package:http/http.dart' as http;
 
@@ -27,9 +29,28 @@ class EgaisUtmService {
 
   Uri get _outUri => Uri.parse('http://$utmHost:$utmPort/opt/out');
 
+  /// Айфон до УТМ не достучится — за него спрашивает касса заведения.
+  static http.Client _client() => DeviceHub.remote ? HubHttpClient('utm') : http.Client();
+  static Duration _wait(int sec) => Duration(seconds: DeviceHub.remote ? sec + 60 : sec);
+
+  static Future<http.Response> _get(Uri uri, int sec) {
+    final c = _client();
+    return c.get(uri).timeout(_wait(sec)).whenComplete(c.close);
+  }
+
+  /// Видит ли это устройство компьютер с УТМ.
+  Future<bool> reachable() async {
+    try {
+      (await Socket.connect(utmHost, utmPort, timeout: const Duration(seconds: 3))).destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<EgaisConnectionStatus> checkConnection() async {
     try {
-      final resp = await http.get(_outUri).timeout(const Duration(seconds: 5));
+      final resp = await _get(_outUri, 5);
       if (resp.statusCode != 200 || !resp.body.contains('<A')) {
         return EgaisConnectionStatus(ok: false, message: 'Адрес отвечает, но это не УТМ (код ${resp.statusCode})');
       }
@@ -62,7 +83,7 @@ class EgaisUtmService {
   Future<EgaisKeyInfo?> keyInfo() async {
     for (final path in const ['/api/info/list', '/diagnosis']) {
       try {
-        final r = await http.get(Uri.parse('http://$utmHost:$utmPort$path')).timeout(const Duration(seconds: 4));
+        final r = await _get(Uri.parse('http://$utmHost:$utmPort$path'), 4);
         if (r.statusCode != 200) continue;
         final k = EgaisKeyInfo.parse(utf8.decode(r.bodyBytes, allowMalformed: true));
         if (k != null) return k;
@@ -95,7 +116,7 @@ class EgaisUtmService {
 
   /// Входящие документы из УТМ (новые сверху).
   Future<List<EgaisIncomingDoc>> incomingDocuments() async {
-    final resp = await http.get(_outUri).timeout(const Duration(seconds: 10));
+    final resp = await _get(_outUri, 10);
     if (resp.statusCode != 200) {
       throw EgaisException('УТМ ответил кодом ${resp.statusCode}');
     }
@@ -104,9 +125,25 @@ class EgaisUtmService {
 
   /// Документ из УТМ по его адресу из списка.
   Future<String> fetch(String url) async {
-    final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
+    final resp = await _get(Uri.parse(url), 15);
     if (resp.statusCode != 200) throw EgaisException('УТМ не отдал документ (код ${resp.statusCode})');
     return utf8.decode(resp.bodyBytes);
+  }
+
+  static bool _isReg(EgaisIncomingDoc d) => d.type.toLowerCase().startsWith('form2reginfo');
+  static bool _isBill(EgaisIncomingDoc d) => d.isWaybill && !d.type.toLowerCase().startsWith('waybillact');
+
+  /// Документы по одному; айфону, через кассу заведения, — по шесть сразу.
+  Future<Map<String, String>> _fetchAll(List<String> urls) async {
+    final out = <String, String>{}, step = DeviceHub.remote ? 6 : 1;
+    for (var i = 0; i < urls.length; i += step) {
+      final part = urls.skip(i).take(step).toList();
+      final docs = await Future.wait(part.map(fetch));
+      for (final (n, u) in part.indexed) {
+        out[u] = docs[n];
+      }
+    }
+    return out;
   }
 
   /// Накладные поставщиков с номером в ЕГАИС: накладная (WayBill) и её
@@ -115,13 +152,14 @@ class EgaisUtmService {
   Future<List<EgaisWaybill>> waybills([List<EgaisIncomingDoc>? docs]) async {
     final list = docs ?? await incomingDocuments();
     final regs = <EgaisRegInfo>[];
-    for (final d in list.where((d) => d.type.toLowerCase().startsWith('form2reginfo'))) {
-      final r = EgaisRegInfo.parse(await fetch(d.url));
+    final got = await _fetchAll([for (final d in list) if (_isReg(d) || _isBill(d)) d.url]);
+    for (final d in list.where(_isReg)) {
+      final r = EgaisRegInfo.parse(got[d.url]!);
       if (r != null) regs.add(r);
     }
     final out = <EgaisWaybill>[];
-    for (final d in list.where((d) => d.isWaybill && !d.type.toLowerCase().startsWith('waybillact'))) {
-      final w = EgaisWaybill.parse(await fetch(d.url), url: d.url);
+    for (final d in list.where(_isBill)) {
+      final w = EgaisWaybill.parse(got[d.url]!, url: d.url);
       if (w == null) continue;
       final reg = regs.where((r) => r.identity.isNotEmpty && r.identity == w.identity).firstOrNull ??
           regs.where((r) => r.number.isNotEmpty && r.number == w.number).firstOrNull;
@@ -161,7 +199,7 @@ class EgaisUtmService {
         fsrarId: fsrarId, wb: wb, accept: accept, real: real, missing: missing, note: note, date: date ?? DateTime.now());
     final req = http.MultipartRequest('POST', Uri.parse('http://$utmHost:$utmPort/opt/in/WayBillAct_v4'))
       ..files.add(http.MultipartFile.fromBytes('xml_file', utf8.encode(xml), filename: 'act.xml'));
-    final resp = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 30)));
+    final resp = await http.Response.fromStream(await _client().send(req).timeout(_wait(30)));
     final body = utf8.decode(resp.bodyBytes);
     final err = RegExp(r'<error>([\s\S]*?)</error>').firstMatch(body)?.group(1)?.trim();
     if (resp.statusCode != 200 || err != null) {
@@ -192,7 +230,9 @@ class EgaisUtmService {
       ..files.add(http.MultipartFile.fromBytes('xml_file', utf8.encode(xml), filename: '$docType.xml'));
     final http.Response resp;
     try {
-      resp = await http.Response.fromStream(await req.send().timeout(const Duration(seconds: 30)));
+      resp = await http.Response.fromStream(await _client().send(req).timeout(_wait(30)));
+    } on DeviceHubException catch (e) {
+      throw EgaisException(e.message);
     } catch (_) {
       throw EgaisException('УТМ не отвечает ($utmHost:$utmPort) — проверьте, что компьютер с УТМ включён');
     }

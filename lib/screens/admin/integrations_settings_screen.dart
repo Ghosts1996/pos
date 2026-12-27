@@ -1311,7 +1311,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
                 child: _Hint('Принтеры, онлайн-кассу, терминал, весы, ящик, ЕГАИС и «Честный ЗНАК» подключают на кассе с Android или '
-                    'Windows: айфон к ним не подключается. Он печатает и пробивает чеки через неё, пока она включена.'),
+                    'Windows. Айфон работает с ними через неё, поэтому она должна быть включена.'),
               ),
             if (kSaasMode && !kIsWeb) _hardwareTile(),
             // Пришли из «Подключения оборудования» за одним разделом — он

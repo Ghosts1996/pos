@@ -12,6 +12,7 @@ const assert = require("assert/strict");
 const fs = require("fs");
 const path = require("path");
 const k = require("./e2e-kassa-stand");
+const zlib = require("zlib");
 const { pinHash2 } = require("./pin-pepper");
 
 const only = (process.argv[2] || "").startsWith("--") ? [] : (process.argv[2] || "").split(",").filter(Boolean);
@@ -28,7 +29,7 @@ async function venue(id, { max = 0 } = {}) {
   const staff = (name, role, position, pin) => ({ name, role, position, pinHash2: pinHash2(pin, id, PEPPER) });
   await k.ref(`${t}/employees/e1`).set(staff("Анна", "employee", "universal", "1111"));
   await k.ref(`${t}/employees/e2`).set(staff("Борис", "admin", "admin", "2222"));
-  for (let i = 1; i <= 3; i++) await k.ref(`${t}/tables/t${i}`).set({ name: `Стол ${i}`, zone: "Зал", seats: 4, status: "free", x: 120 + i * 160, y: 240, maxOpenSessions: 2 });
+  for (let i = 1; i <= 3; i++) await k.ref(`${t}/tables/t${i}`).set({ name: `Стол ${i}`, zone: "Зал", seats: 4, status: "free", x: 0.1 + i * 0.12, y: 0.2, maxOpenSessions: 2 });
   await k.ref(`${t}/inventoryItems/coffee`).set({ name: "Кофе", unit: "г", quantity: 1000, costPrice: 1500, active: true, category: "Бар" });
   await k.ref(`${t}/menuCategories/c1`).set({ name: "Напитки", order: 1, kind: "bar" });
   await k.ref(`${t}/menuItems/m1`).set({ name: "Капучино", categoryId: "c1", price: 240, available: true, order: 1, components: [{ inventoryItemId: "coffee", weight: 10, weightUnit: "g" }], recipePortions: 1 });
@@ -341,6 +342,72 @@ const parts = {
     off();
     k.say(`  открыто: ${open.join(", ")}`);
     assert.deepEqual(bad, []);
+  },
+
+  // Оборудование подключено к кассе заведения: терминал, весы, ЕГАИС и печать
+  // работают и с айфона. Кассу изображает стенд.
+  async gear() {
+    const t = await venue("cafe9");
+    await k.ref(`${t}/settings/integrations`).set({ kassaPrints: true, terminalProvider: "sber_upos", egaisEnabled: true, utmHost: "192.168.0.5", egaisFsrarId: "030000000001" });
+    await k.ref(`${t}/menuItems/m2`).set({ name: "Стейк", categoryId: "c1", price: 3000, byWeight: true, available: true, order: 2 });
+    await k.ref(`${t}/egaisBottles/b1`).set({ name: "Водка", status: "writtenOff", writtenOffAt: Date.now(), writeOffReq: "req-9" });
+    const { page } = await k.phone();
+    await connect(page, "cafe9", "Телефон");
+    await enter(page);
+    const asked = [], printed = [];
+    const gz = (x) => zlib.gzipSync(Buffer.from(x)).toString("base64");
+    const utm = {
+      "/opt/out": '<?xml version="1.0"?><A><url replyId="req-9">http://localhost:8080/opt/out/Ticket/5</url><ver>2</ver></A>',
+      "/opt/out/Ticket/5": "<tc:Ticket><tc:Result><tc:Conclusion>Accepted</tc:Conclusion></tc:Result><tc:OperationResult><tc:OperationName>Confirm</tc:OperationName><tc:OperationResult>Rejected</tc:OperationResult><tc:OperationComment>Марка уже списана</tc:OperationComment></tc:OperationResult></tc:Ticket>",
+    };
+    const col = (name) => k.ref(`${t}/${name}/_`).parent;
+    const off = [col("deviceJobs").onSnapshot((q) => q.docChanges().forEach(async ({ type, doc }) => {
+      const d = doc.data();
+      if (type !== "added" || d.status !== "new") return;
+      asked.push(d.kind === "utm" ? `${d.method} ${d.path}` : `${d.kind} ${d.kop || ""}`.trim());
+      await doc.ref.update({ status: "sending", claimAt: Date.now() });
+      const result = d.kind === "pay" ? { ok: true, op: "77", bank: "Сбер" } : d.kind === "scale" ? { g: 350, stable: true } : { code: 200, body: gz(utm[d.path] || "<A></A>") };
+      await doc.ref.update({ status: "done", result, doneAt: Date.now() });
+    })), col("printJobs").onSnapshot((q) => q.docs.forEach((d) => { if (d.data().data) { printed.push(d.data()); d.ref.delete(); } }))];
+
+    await openTable(page, 1);
+    await k.tap(page, /^Добавить/);
+    await k.tap(page, /^Напитки/);
+    await k.tap(page, /^Стейк/);
+    await k.tap(page, /^Взять вес/);
+    await k.tap(page, /^Добавить 0,350/);
+    await k.tap(page, /^К счёту/);
+    await k.wait(page, /^Оплатить/);
+    await shot(page, "gear-bill");
+    await k.tap(page, /^Предчек/);
+    await until("предчек без включённой раздачи", async () => printed.length > 0);
+    assert.equal(printed[0].web, true);
+    await page.waitForTimeout(1500);
+    await k.tap(page, /^Оплатить/);
+    await k.tap(page, /^Терминал/);
+    await k.tap(page, /^Провести/);
+    await until("сумма ушла на терминал", async () => asked.some((x) => x.startsWith("pay")));
+    await page.waitForTimeout(1500);
+    await shot(page, "gear-paid");
+    await k.tap(page, /^Оплатить/);
+    await page.waitForTimeout(1500);
+    if ((await k.texts(page)).some((x) => /Без смены/.test(x))) await k.tap(page, /^Открыть/);
+    const s = await until("счёт закрыт", async () => (await k.rows(`${t}/sessions`)).find((x) => x.status === "closed"));
+    assert.deepEqual([s.paymentTerminal, asked.filter((x) => x.startsWith("pay"))], [1050, ["pay 105000"]]);
+
+    // Меню → «Вскрытие бутылок»: квитанция ЕГАИС пришла через кассу.
+    await k.wait(page, /^Открыть меню/);
+    await page.waitForTimeout(3500);
+    await k.tap(page, /^Открыть меню/);
+    await page.waitForTimeout(500);
+    for (let i = 0; i < 8 && !(await k.texts(page)).some((x) => /^Вскрытие бутылок/.test(x)); i++) { await page.mouse.move(120, 420); await page.mouse.wheel(0, 260); await page.waitForTimeout(200); }
+    await k.tap(page, /^Вскрытие бутылок/);
+    const b = await until("отказ ЕГАИС виден", async () => (await k.rows(`${t}/egaisBottles`)).find((x) => x.rejected));
+    assert.equal(b.rejected, "Марка уже списана");
+    assert.deepEqual(asked.filter((x) => /opt/.test(x)), ["GET /opt/out", "GET /opt/out/Ticket/5"]);
+    await shot(page, "gear-egais");
+    await until("задания убраны", async () => (await k.rows(`${t}/deviceJobs`)).length === 0);
+    off.forEach((f) => f());
   },
 
   // Все экраны меню администратора открываются.

@@ -2354,6 +2354,30 @@ describe("Касса на айфоне: чеки через кассу заве�
     await assertFails(getDoc(ref(testEnv.authenticatedContext("empB").firestore())));
     await assertFails(getDoc(ref(testEnv.unauthenticatedContext().firestore())));
   });
+  it("просьбу к оборудованию (deviceJobs) айфон кладёт, а отвечает на неё только касса заведения", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tenants/tenantA/devices/webUid"), { platform: "web", status: "active", userId: "webUid" });
+      await setDoc(doc(ctx.firestore(), "tenantMembers/tenantA_webUid"), { tenantId: "tenantA", userId: "webUid", role: "employee", status: "active" });
+    });
+    const web = testEnv.authenticatedContext("webUid").firestore();
+    const till = testEnv.authenticatedContext("empA").firestore();
+    const ref = (db, id = "p1") => doc(db, `tenants/tenantA/deviceJobs/${id}`);
+    const job = { status: "new", kind: "pay", kop: 50000, createdAt: 1 };
+    await assertFails(setDoc(ref(web), { ...job, status: "done", result: { ok: true } }));
+    await assertFails(setDoc(ref(web), { ...job, result: { ok: true } }));
+    await assertFails(setDoc(ref(web), { ...job, body: "x".repeat(900001) }));
+    await assertSucceeds(setDoc(ref(web), job));
+    await assertFails(updateDoc(ref(web), { status: "done", result: { ok: true } }));
+    await assertFails(updateDoc(ref(web), { kop: 1 }));
+    await assertSucceeds(updateDoc(ref(till), { status: "sending", claimBy: "x", claimAt: 2 }));
+    await assertSucceeds(updateDoc(ref(till), { status: "done", result: { ok: true } }));
+    await assertSucceeds(getDoc(ref(web)));
+    const other = testEnv.authenticatedContext("empB").firestore();
+    await assertFails(getDoc(ref(other)));
+    await assertFails(setDoc(ref(other, "p2"), job));
+    await assertFails(getDoc(ref(testEnv.unauthenticatedContext().firestore())));
+    await assertSucceeds(deleteDoc(ref(web)));
+  });
   it("сотрудников, PIN, права и ставки с айфона не меняют; секреты закрыты", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "tenants/tenantA/devices/webUid"), { platform: "web", status: "active", userId: "webUid" });

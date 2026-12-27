@@ -8,6 +8,7 @@ import '../utils/kitchen_mode.dart';
 export '../utils/kitchen_mode.dart';
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
+import 'package:cloud_firestore/cloud_firestore.dart' show SetOptions;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import '../utils/adaptive.dart';
 import '../utils/kitchen_slips.dart';
@@ -1184,6 +1185,7 @@ void _applyPrintFlags(Map<String, dynamic> data) {
     drawerOnRefund = data['drawerOnRefund'] as bool? ?? true;
     drawerOnCashOps = data['drawerOnCashOps'] as bool? ?? true;
     printHubOn = data['printHub'] as bool? ?? false;
+    kassaPrints = data['kassaPrints'] as bool? ?? false;
   }
   // Сигналы (реле, зуммер, локальная сеть) — в том же документе.
   applySignalSettings(data);
@@ -1258,6 +1260,9 @@ ReceiptPrinter? sharedReceiptPrinter;
 /// (settings/integrations.printHub).
 bool printHubOn = false;
 
+/// У какой-то кассы есть свой принтер (USB, Windows): айфон печатает через неё.
+bool kassaPrints = false;
+
 /// SaaS: принтер этого устройства (USB через RawBT, принтер Windows)
 /// главнее общего; без принтера и с облачной печатью — печать через кассу;
 /// касса «Печатать за всех» с принтером начинает принимать задания.
@@ -1276,8 +1281,15 @@ void pickDevicePrinter() {
   }
   PrintHub.stop();
   if (kIsWeb) {
-    activeReceiptPrinter = printHubOn || sharedReceiptPrinter != null ? HubReceiptPrinter() : null;
+    activeReceiptPrinter = printHubOn || kassaPrints || sharedReceiptPrinter != null ? HubReceiptPrinter() : null;
     return;
+  }
+  if (kSaasMode && AppScope.tenantId != null) {
+    unawaited(PrintHub.start(own, webOnly: true).catchError((Object _) {}));
+    if (DevicePrinterPrefs.printer() != null && !kassaPrints) {
+      kassaPrints = true;
+      unawaited(AppScope.col('settings').doc('integrations').set({'kassaPrints': true}, SetOptions(merge: true)).catchError((Object _) {}));
+    }
   }
   activeReceiptPrinter = own ?? (printHubOn ? HubReceiptPrinter() : null);
 }

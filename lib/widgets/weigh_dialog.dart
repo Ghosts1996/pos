@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../services/device_hub.dart';
 import '../services/scales/scale.dart';
 import '../theme/app_colors.dart';
 import '../utils/money.dart';
@@ -35,6 +36,30 @@ class _WeighDialogState extends State<WeighDialog> {
   bool _manual = false;
 
   bool get _hasScale => widget.reader != null || ScalePrefs.configured;
+
+  /// Айфон: весы стоят у кассы заведения — вес спрашиваем у неё.
+  Future<void> _askKassa() async {
+    setState(() {
+      _busy = true;
+      _scaleError = null;
+    });
+    try {
+      final r = await DeviceHub.weigh();
+      if (!mounted) return;
+      if (r.kg < 0.001) {
+        _scaleError = 'На весах пусто — положите товар';
+      } else if (!r.stable) {
+        _scaleError = 'Груз качается — попробуйте ещё раз';
+      } else {
+        _ctrl.text = '${(r.kg * 1000).round()} г';
+      }
+    } on DeviceHubException catch (e) {
+      _scaleError = e.message;
+    } finally {
+      _busy = false;
+      if (mounted) setState(() {});
+    }
+  }
 
   @override
   void initState() {
@@ -110,9 +135,23 @@ class _WeighDialogState extends State<WeighDialog> {
             ),
             const SizedBox(height: 14),
           ],
+          if (DeviceHub.remote) ...[
+            OutlinedButton.icon(
+              key: const Key('weigh-kassa'),
+              onPressed: _busy ? null : _askKassa,
+              icon: const Icon(Icons.scale_outlined),
+              label: Text(_busy ? 'Спрашиваю весы…' : 'Взять вес с весов кассы'),
+            ),
+            if (_scaleError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(_scaleError!, style: TextStyle(color: AppColors.danger, fontSize: 13)),
+              ),
+            const SizedBox(height: 14),
+          ],
           TextField(
             controller: _ctrl,
-            autofocus: !_hasScale,
+            autofocus: !_hasScale && !DeviceHub.remote,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
               labelText: _hasScale ? 'Или вес вручную' : 'Вес',

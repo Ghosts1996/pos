@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Socket;
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/app_db.dart';
 import '../data/server_clock.dart';
 import 'app_scope.dart';
+import 'device_hub.dart' show DeviceHub;
 import 'printer_service.dart';
 import 'printers/lan_scan.dart' show isPrivateLan;
 
@@ -64,21 +66,28 @@ class PrintHub {
 
   static bool get running => _sub != null;
 
+  /// Раздачу на этой кассе не включали: печатает только айфонам (у них своего
+  /// принтера быть не может) и только то, до чего достаёт сама.
+  static bool _webOnly = false;
+
   /// Запустить приём заданий: чеки — принтером [printer] (null — своего нет),
   /// бегунки — на принтеры цехов в сети заведения.
-  static Future<void> start(ReceiptPrinter? printer, {String label = 'Касса'}) async {
+  static Future<void> start(ReceiptPrinter? printer, {String label = 'Касса', bool webOnly = false}) async {
     stop();
+    _webOnly = webOnly;
     _printer = printer;
     _label = label;
     _hubId = await _id();
     final col = AppScope.col(collection);
-    await _heartbeat();
-    _beat = Timer.periodic(beatEvery, (_) => unawaited(_heartbeat()));
+    if (!webOnly) {
+      await _heartbeat();
+      _beat = Timer.periodic(beatEvery, (_) => unawaited(_heartbeat()));
+    }
     _sub = col.where('status', isEqualTo: 'new').snapshots().listen((snap) {
       for (final d in snap.docs) {
-        if (d.id == beatDoc || _busy.contains(d.id)) continue;
+        if (d.id == beatDoc || _busy.contains(d.id) || (_webOnly && d.data()['web'] != true)) continue;
         _busy.add(d.id);
-        _chain = _chain.then((_) => _handle(d.id)).whenComplete(() => _busy.remove(d.id));
+        _chain = _chain.then((_) => _handle(d.id, d.data())).whenComplete(() => _busy.remove(d.id));
       }
     }, onError: (_) {});
   }
@@ -115,8 +124,24 @@ class PrintHub {
     } catch (_) {}
   }
 
-  static Future<void> _handle(String id) async {
-    if (!running) return;
+  /// Включённой раздаче — фора; затем проверяем, достаём ли до принтера.
+  static Future<bool> _reach(Map<String, dynamic> d) async {
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    final ip = '${d['ip'] ?? ''}'.trim(), own = _printer;
+    final host = ip.isNotEmpty ? ip : own is NetworkReceiptPrinter ? own.ip : '';
+    if (host.isEmpty) return own != null;
+    if (!isPrivateLan(host)) return false;
+    try {
+      (await Socket.connect(host, own is NetworkReceiptPrinter && ip.isEmpty ? own.port : 9100, timeout: const Duration(seconds: 2)))
+          .destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _handle(String id, Map<String, dynamic> seen) async {
+    if (!running || (_webOnly && !await _reach(seen))) return;
     final ref = AppScope.col(collection).doc(id);
     String? data;
     var ip = '';
@@ -182,7 +207,8 @@ class HubReceiptPrinter extends ReceiptPrinter {
       beat = (await col.doc(PrintHub.beatDoc).get()).data();
     } catch (_) {}
     final seen = (beat?['seenAt'] as num?)?.toInt();
-    if (seen == null || PrintHub.nowMs() - seen > PrintHub.staleAfter.inMilliseconds) {
+    // Айфону поможет любая касса с принтером, раздачу включать не нужно.
+    if (!DeviceHub.remote && (seen == null || PrintHub.nowMs() - seen > PrintHub.staleAfter.inMilliseconds)) {
       throw PrinterException('Касса, которая раздаёт печать, не на связи. Откройте на ней ZalPOS '
           '(там включено: Админ → «Раздача с этого устройства»).');
     }
@@ -191,6 +217,7 @@ class HubReceiptPrinter extends ReceiptPrinter {
       'status': 'new',
       'data': base64Encode(bytes),
       'createdAt': PrintHub.nowMs(),
+      if (DeviceHub.remote) 'web': true,
       if (from.isNotEmpty) 'from': from,
       if (ip.isNotEmpty) 'ip': ip,
     });

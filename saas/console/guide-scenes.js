@@ -1593,6 +1593,19 @@ Z.devices = () => web('Устройства', `<h3>Устройства</h3>${N.
   <div class="gx-fold" data-mark="del" style="--max:60px">${Z.row('Телефон Ани', 'Официант · не был в сети 20 дней', wBtn('Удалить', { ghost: true, tap: 'del', style: 'color:var(--bad)' }))}</div>
   <div class="gx-hide" data-mark="del" style="font-size:13px;margin-top:8px">${N.ok('Место освободилось: 2 из 3')} · «Удалённые устройства» → «Восстановить», если ошиблись</div>`)}`, {});
 
+// Кабинет: ссылка на кассу для айфона; айфон: «Поделиться» → «На экран „Домой“».
+Z.iosLink = () => web('Устройства', `<h3>Устройства</h3>${N.card('Приложения', `
+  ${Z.row('Касса', 'Android · готова', wBtn('Скачать', { ghost: true }))}
+  ${Z.row('Касса (Windows)', 'готова', wBtn('Скачать', { ghost: true }))}
+  ${Z.row('Касса (айфон и айпад)', 'открывается по ссылке, скачивать не нужно', wBtn('Ссылка', { ghost: true, tap: 'link' }))}`)}`, {});
+Z.iosShare = () => X.scr('Касса «Лето»', `<div style="text-align:center;padding:18px 6px 6px"><b style="font-size:18px">Поставьте кассу на экран «Домой»</b>
+  <div class="gx-mu" style="font-size:13px;margin-top:8px">Нажмите «Поделиться» внизу Safari, затем «На экран „Домой“».</div></div>
+  <div class="gx-hide" data-mark="share"><div class="gx-card" style="padding:4px 14px;margin-top:14px">
+    ${[['Скопировать', ''], ['Добавить закладку', ''], ['На экран «Домой»', 'home']].map(([t, k]) => `<div${tp(k)} style="padding:12px 2px;border-bottom:1px solid var(--bd);font-size:14px">${t}</div>`).join('')}</div></div>`,
+  { bottom: btn('Поделиться', { tap: 'share', style: 'width:100%' }) });
+Z.iosJoin = () => X.scr('Подключить кассу', `<div class="gx-mu" style="font-size:13px;margin-bottom:12px">Код — в кабинете, раздел «Устройства».</div>
+  ${field('Код приглашения устройства', { type: 'code', style: 'height:46px' })}`, { bottom: btn('Подключить', { tap: 'ok', style: 'width:100%' }) });
+
 // Касса: миксы на полке и подбор микса.
 Z.shelf = () => X.scr('Полка миксов', `${btn('Сфотографировать полку', { icon: 'image', tap: 'photo', style: 'width:100%;margin-bottom:10px' })}
   <div class="gx-hide" data-mark="photo" style="font-size:12.5px;margin-bottom:8px">${N.ok('Найдено банок: 4 · проверьте и «Сохранить»')}</div>
@@ -2956,6 +2969,15 @@ export const SCENES = {
     frames: [
       { screen: Z.devices(), cap: 'Кабинет → «Устройства»: все кассы, планшеты и телефоны заведения. «Переименовать» — чтобы сразу было понятно, где какое.', acts: [{ wait: 500 }, { tap: 'ren', mark: 'ren' }, { wait: 900 }] },
       { screen: Z.devices(), cap: 'Лишнее или потерянное — «Удалить», место в тарифе освободится. Удалили по ошибке — «Удалённые устройства» → «Восстановить».', acts: [{ mark: 'ren' }, { wait: 400 }, { tap: 'del', mark: 'del' }, { wait: 1600 }] },
+    ],
+  },
+  'kassa-ios': {
+    label: 'Касса на айфоне и айпаде',
+    frames: [
+      { screen: Z.iosLink(), cap: 'Кабинет → «Устройства» → «Касса (айфон и айпад)» → «Ссылка». Откройте её на айфоне в Safari или наведите камеру на QR-код.', acts: [{ wait: 500 }, { tap: 'link' }, { wait: 700 }] },
+      { screen: Z.iosShare(), cap: 'На айфоне: «Поделиться» → «На экран „Домой“». Касса открывается только с этого значка.', acts: [{ wait: 500 }, { tap: 'share', mark: 'share' }, { wait: 500 }, { tap: 'home' }] },
+      { screen: Z.iosJoin(), enter: 'fade', cap: 'Откройте значок и введите код приглашения устройства из кабинета.', acts: [{ type: 'code', text: 'K7QM4XTR' }, { tap: 'ok' }] },
+      { screen: hall(), enter: 'fade', cap: 'Готово: тот же зал, что на планшете. Чеки, печать и терминал работают через кассу на Android или Windows — она должна быть включена.', acts: [{ wait: 2400 }] },
     ],
   },
   'tobacco-shelf': {
