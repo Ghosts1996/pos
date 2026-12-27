@@ -61,7 +61,7 @@ void main() {
       }
 
       double average(InventoryItem it, double qty, double price) =>
-          toKop(averagedCost(have: it.quantity, oldCost: it.costPrice, output: qty, batchCost: price));
+          costKop(averagedCost(have: it.quantity, oldCost: it.costPrice, output: qty, batchCost: price));
       for (final o in (c['ops'] as List).cast<Map<String, dynamic>>()) {
         final qty = (o['qty'] as num?)?.toDouble() ?? 0;
         switch (o['op']) {
@@ -91,7 +91,7 @@ void main() {
         final (q, cost) = ((v as List)[0] as num, v[1] as num);
         // Остаток хранится до девятого знака: тысяча сложений — та же точность.
         if ((stock[id]!.quantity - q).abs() > 2e-7 * math.max(1.0, q.abs())) bad.add('${c['seed']} остаток $id: касса ${stock[id]!.quantity}, сервер $q');
-        if ((stock[id]!.costPrice - cost).abs() > 0.0051) bad.add('${c['seed']} цена $id: касса ${stock[id]!.costPrice}, сервер $cost');
+        if ((stock[id]!.costPrice - cost).abs() > 1e-9) bad.add('${c['seed']} цена $id: касса ${stock[id]!.costPrice}, сервер $cost');
         expect(stock[id]!.costPrice.isFinite && stock[id]!.costPrice >= 0, isTrue);
       });
 

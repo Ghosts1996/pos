@@ -13,7 +13,8 @@
 
 const BASE = { g: ['mass', 1], kg: ['mass', 1000], ml: ['vol', 1], l: ['vol', 1000], pcs: ['pcs', 1] };
 const PRICE_DIV = { g: 1000, kg: 1, ml: 1000, l: 1, pcs: 1 };
-const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
+// Ровно полкопейки округляем вверх всегда — как costKop в кассе.
+const r2 = (x) => Math.round((Number(x) || 0) * (100 + 1e-10)) / 100;
 const r3 = (x) => Math.round((Number(x) || 0) * 1000) / 1000;
 const unitOk = (u) => (BASE[u] ? u : 'pcs'); // нет единицы — «шт», как в кассе
 

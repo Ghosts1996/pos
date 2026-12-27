@@ -4,7 +4,7 @@
 // Обновить: node saas-gateway/tools/stock-parity.js
 const assert = require("assert/strict");
 const fs = require("fs");
-const { build, FIXTURE, SIZE, SEED } = require("./tools/stock-parity");
+const { build, FIXTURE, SIZE, SEED, CAUGHT } = require("./tools/stock-parity");
 const foodcost = require("./foodcost");
 const stock = require("./stock");
 const recipes = require("./stock-recipes");
@@ -19,7 +19,7 @@ const recipes = require("./stock-recipes");
     assert.deepEqual(bad.slice(0, 3), []);
   });
   await test("образец для кассы свежий", async () => {
-    const { lines, bad } = await build(SIZE, SEED);
+    const { lines, bad } = await build(SIZE, SEED, CAUGHT);
     assert.deepEqual(bad, []);
     assert.equal(fs.readFileSync(FIXTURE, "utf8"), `${lines.join("\n")}\n`, "пересоберите: node saas-gateway/tools/stock-parity.js");
   });

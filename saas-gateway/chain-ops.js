@@ -28,7 +28,8 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const r3 = (n) => Math.round(n * 1000) / 1000;
 // Количество: 0,4 г — это 0,0004 кг, до третьего знака оно пропало бы.
 const r6 = (n) => Math.round(n * 1e6) / 1e6;
-const r2 = (n) => Math.round(n * 100) / 100;
+// Ровно полкопейки округляем вверх всегда — как costKop в кассе.
+const r2 = (n) => Math.round(n * (100 + 1e-10)) / 100;
 const key = (s) => String(s || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
 
 // Единицы склада: количество — в своей единице, цена (costPrice) — за кг/л/шт.

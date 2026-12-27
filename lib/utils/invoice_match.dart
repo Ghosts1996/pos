@@ -4,6 +4,7 @@
 // подбор позиции, скачок цены к прошлой закупке.
 
 import '../models/inventory_models.dart';
+import 'parse.dart' show costKop;
 
 /// «кг», «Г.», «литр», «шт», «уп» → единица склада или null.
 InventoryUnit? unitFromLabel(String label) {
@@ -35,14 +36,14 @@ double? convertQty(double qty, InventoryUnit from, InventoryUnit to) {
 double costPerPriceUnit(double price, InventoryUnit lineUnit, InventoryUnit itemUnit) {
   final perOne = convertQty(1, lineUnit, itemUnit.priceUnit);
   if (perOne == null || perOne == 0) return 0;
-  return (price / perOne * 100).roundToDouble() / 100;
+  return costKop(price / perOne);
 }
 
 /// Средняя цена закупки после прихода (в единицах цены склада).
 double averageCost(double oldQty, double oldCost, double addQty, double addCost) {
   if (!(addCost > 0)) return oldCost;
-  if (!(oldQty > 0) || !(oldCost > 0)) return (addCost * 100).roundToDouble() / 100;
-  return ((oldQty * oldCost + addQty * addCost) / (oldQty + addQty) * 100).roundToDouble() / 100;
+  if (!(oldQty > 0) || !(oldCost > 0)) return costKop(addCost);
+  return costKop((oldQty * oldCost + addQty * addCost) / (oldQty + addQty));
 }
 
 const _stop = {'и', 'в', 'с', 'для', 'по', 'на', 'гост', 'ту', 'шт', 'кг', 'г', 'л', 'мл', 'упак', 'уп', 'бут'};

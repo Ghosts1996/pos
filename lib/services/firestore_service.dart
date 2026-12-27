@@ -2327,7 +2327,7 @@ class FirestoreService {
           'quantity': FieldValue.increment(output),
           'updatedAt': ts,
           if (newCost > 0 && (newCost - prepared.costPrice).abs() > 0.005)
-            'costPrice': toKop(newCost),
+            'costPrice': costKop(newCost),
         })
         ..set(
             outRef,
@@ -2382,7 +2382,7 @@ class FirestoreService {
     if (cost != null && (cost - prepared.costPrice).abs() > 0.005) {
       await AppScope.col('inventoryItems')
           .doc(prepared.id)
-          .update({'costPrice': toKop(cost)});
+          .update({'costPrice': costKop(cost)});
     }
   }
 
@@ -4318,7 +4318,7 @@ class FirestoreService {
           oldCost: (data?['costPrice'] as num?)?.toDouble() ?? 0,
           output: delta,
           batchCost: unitCost);
-      return {'costPrice': toKop(avg)};
+      return {'costPrice': costKop(avg)};
     }
 
     // Цена до прихода — чтобы вернуть её, если приход отменят.
@@ -4484,7 +4484,7 @@ class FirestoreService {
         resulting = it.quantity + qty;
         batch.update(AppScope.col('inventoryItems').doc(it.id), {
           'quantity': FieldValue.increment(qty),
-          'costPrice': toKop(cost),
+          'costPrice': costKop(cost),
           'updatedAt': ts
         });
         levels[it.id] = (resulting, it.unit);

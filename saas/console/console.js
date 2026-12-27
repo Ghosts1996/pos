@@ -18840,8 +18840,8 @@ function watchAdminInfra() {
     if (!stuckEl) return;
     const threshold = Date.now() - STUCK_BUILD_MINUTES * 60 * 1000;
     const stuck = snap.docs.filter((d) => {
-      const createdAt = d.data().createdAt;
-      const ms = createdAt && typeof createdAt.toDate === 'function' ? createdAt.toDate().getTime() : 0;
+      // Повтор и «ещё идёт» от GitHub — не зависание (build-watch.js).
+      const ms = Math.max(...['createdAt', 'restartedAt', 'aliveAt'].map((k) => d.data()[k]?.toDate?.().getTime() || 0));
       return ms && ms < threshold;
     }).length;
     stuckEl.textContent = String(stuck);

@@ -139,6 +139,9 @@ export const itemCodes = (it) => [...new Set([it?.gtin, ...(Array.isArray(it?.co
 
 // ------------------------------------------------------------ единицы
 
+/// Цена закупки до копейки: ровно полкопейки — всегда вверх, как costKop в
+/// кассе и r2 на сервере (stock.js).
+export const costKop = (v) => Math.round(v * (100 + 1e-10)) / 100;
 const BASE = { g: ['mass', 1], kg: ['mass', 1000], ml: ['vol', 1], l: ['vol', 1000], pcs: ['pcs', 1] };
 /** Количество из единиц накладной в единицы склада; null — несовместимы (кг и штуки). */
 export function convertQty(qty, from, to) {
@@ -155,7 +158,7 @@ export function costPerPriceUnit(line, itemUnit) {
   const pu = priceUnit(itemUnit);
   const perOne = convertQty(1, line.unit || itemUnit, pu);
   if (!perOne) return 0;
-  return Math.round((eachOf(line) / perOne) * 100) / 100;
+  return costKop(eachOf(line) / perOne);
 }
 
 /** Сумма строки с бумаги; количество или цену в предпросмотре поправили — по ним. */
@@ -201,14 +204,14 @@ export function lineQtyFor(line, item) {
 export function lineCostFor(line, item) {
   const per = perLineUnit(line, item);
   const inPrice = per ? convertQty(per, item.unit, priceUnit(item.unit)) : 0;
-  return inPrice > 0 ? Math.round((eachOf(line) / inPrice) * 100) / 100 : 0;
+  return inPrice > 0 ? costKop(eachOf(line) / inPrice) : 0;
 }
 
 /** Средняя цена закупки после прихода (средневзвешенная, как в учёте). */
 export function averageCost(oldQty, oldCost, addQty, addCost) {
   if (!(addCost > 0)) return oldCost || 0;
-  if (!(oldQty > 0) || !(oldCost > 0)) return Math.round(addCost * 100) / 100;
-  return Math.round(((oldQty * oldCost + addQty * addCost) / (oldQty + addQty)) * 100) / 100;
+  if (!(oldQty > 0) || !(oldCost > 0)) return costKop(addCost);
+  return costKop((oldQty * oldCost + addQty * addCost) / (oldQty + addQty));
 }
 
 // ------------------------------------------------------------ сопоставление

@@ -23,6 +23,9 @@ const fifo = require("../stock-fifo");
 const FIXTURE = path.join(__dirname, "../../test/fixtures/stock_parity.jsonl");
 const SIZE = 150;
 const SEED = 20261226;
+// Случаи, на которых расчёты когда-то расходились: 718913 — цена ровно в
+// полкопейки (31,455 ₽), касса и сервер округляли её в разные стороны.
+const CAUGHT = [718913];
 const consoleFile = (f) => import(pathToFileURL(path.join(__dirname, "../../saas/console", f)).href);
 
 function rng(seed) {
@@ -240,12 +243,12 @@ async function solver() {
   };
 }
 
-async function build(n, seed) {
+async function build(n, seed, more = []) {
   const solve = await solver();
   const lines = [];
   const bad = [];
-  for (let i = 0; i < n; i++) {
-    const c = makeCase(seed + i);
+  for (const s of [...Array.from({ length: n }, (_, i) => seed + i), ...more]) {
+    const c = makeCase(s);
     const r = solve(c);
     if (r.bad.length) bad.push({ seed: c.seed, bad: r.bad });
     lines.push(JSON.stringify({ ...c, want: r.want }));
@@ -253,12 +256,12 @@ async function build(n, seed) {
   return { lines, bad };
 }
 
-module.exports = { build, makeCase, solver, FIXTURE, SIZE, SEED };
+module.exports = { build, makeCase, solver, FIXTURE, SIZE, SEED, CAUGHT };
 
 if (require.main === module) {
   const n = Number(process.argv[2]) || SIZE;
   const seed = Number(process.argv[3]) || SEED;
-  build(n, seed).then(({ lines, bad }) => {
+  build(n, seed, process.argv[2] ? [] : CAUGHT).then(({ lines, bad }) => {
     fs.writeFileSync(process.argv[4] || FIXTURE, `${lines.join("\n")}\n`);
     const kinds = {};
     for (const b of bad) for (const x of b.bad) { const k = x.replace(/[rpd]\d+|[\d.,\-]+(e-?\d+)?/g, "#").slice(0, 60); (kinds[k] = kinds[k] || []).push(`${b.seed} ${x}`); }

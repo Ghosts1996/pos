@@ -6,6 +6,7 @@
 // что сырьё: вес к весу, объём к объёму, штуки к штукам.
 
 import '../models/inventory_models.dart';
+import 'parse.dart' show costKop;
 
 enum UnitFamily { mass, volume, pieces }
 
@@ -27,7 +28,7 @@ double inPriceUnit(double qty, InventoryUnit u) => switch (u) {
       _ => qty,
     };
 
-double _r2(double x) => (x * 100).roundToDouble() / 100;
+double _r2(double x) => costKop(x);
 double _r3(double x) => (x * 1000).roundToDouble() / 1000;
 
 class ProcessingOutput {

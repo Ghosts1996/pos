@@ -102,6 +102,7 @@ const menuOcr = require("./menu-ocr");
 const { createAggregators } = require("./aggregators");
 const { createKassaLease } = require("./kassa-lease");
 const { createExtraDay, onExtraDay } = require("./extra-day");
+const { createBuildWatch, buildSince } = require("./build-watch");
 const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, GRACE_DAYS, cleanVenueId, statusProblem, venueProblem, paidNow } = require("./pay-access");
 const { createMassGuard } = require("./mass-guard");
 const { createGuestBonuses } = require("./guest-bonuses");
@@ -2065,7 +2066,24 @@ async function githubDispatchBuild({ tenantId, jobIdPos, jobIdKolibri, jobIdPosW
     text = res.ok ? "" : await res.text().catch(() => "");
   }
   if (!res.ok) throw new Error(`GitHub API ${res.status}: ${text}`);
+  // Номер запуска — чтобы потом спросить у GitHub, чем сборка кончилась.
+  const run = await res.json().catch(() => null);
+  return { runId: Number(run && run.workflow_run_id) || null, at: Date.parse(res.headers.get("date") || "") || Date.now() };
 }
+
+/** Запрос к GitHub для сторожа сборок (build-watch.js). */
+async function githubBuilds(method, p) {
+  const token = process.env.GITHUB_PAT;
+  if (!token) return { status: 0, json: null };
+  const res = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}${p}`, {
+    method, headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(20000),
+  });
+  return { status: res.status, json: await res.json().catch(() => null) };
+}
+const buildWatch = createBuildWatch({
+  db, admin, github: githubBuilds, workflow: GITHUB_SAAS_WORKFLOW, finish: (doc, x) => finishBuildJob(doc, x),
+  fileReady: (job, id) => fs.promises.stat(path.join(TENANT_BUILDS_DIR, String(job.tenantId), `${id}.apk`)).then((st) => st.size > 1e6, () => false),
+});
 
 async function handleCreateBuildJob(req, res) {
   const decoded = await verifyAuth(req);
@@ -2118,8 +2136,8 @@ async function startTenantBuildLocked(tenantId, { requestedBy, rolloutSha = null
   // Сборку, которая не отчиталась за APP_ROLLOUT_STALE_MS (отменили в
   // GitHub, пропал раннер), закрываем — иначе заведение больше не соберётся.
   const isStale = (d) => {
-    const at = d.data().createdAt;
-    return at && typeof at.toMillis === "function" && Date.now() - at.toMillis() > APP_ROLLOUT_STALE_MS;
+    const at = buildSince(d.data());
+    return at > 0 && Date.now() - at > APP_ROLLOUT_STALE_MS;
   };
   if (pending.docs.some((d) => !isStale(d))) {
     throw new HttpError(409, "Сборка уже запущена — дождитесь её завершения, прежде чем запускать новую");
@@ -2214,7 +2232,9 @@ async function startTenantBuildLocked(tenantId, { requestedBy, rolloutSha = null
   if (jobRefKolibri && chainSlug) await jobRefKolibri.update({ chainSlug }).catch(() => {});
 
   try {
-    await githubDispatchBuild({ tenantId, jobIdPos, jobIdKolibri, jobIdPosWindows, appLabel, logoUrl, tenantSlug, inviteCode, chainSlug });
+    const run = await githubDispatchBuild({ tenantId, jobIdPos, jobIdKolibri, jobIdPosWindows, appLabel, logoUrl, tenantSlug, inviteCode, chainSlug });
+    const mark = { runId: run.runId, dispatchedAt: admin.firestore.Timestamp.fromMillis(run.at) };
+    await Promise.all([jobRefPos, jobRefKolibri, jobRefPosWindows].filter(Boolean).map((r) => r.update(mark).catch(() => {})));
   } catch (e) {
     const failUpdate = {
       status: "failed",
@@ -3962,6 +3982,11 @@ async function handleCompleteBuildJob(req, res) {
 
   const jobDoc = await db().collection("buildJobs").doc(jobId).get();
   if (!jobDoc.exists) throw new HttpError(404, "job not found");
+  // Упала — сначала повторим сами (build-watch.js), заведение ждёт обновления.
+  if (status === "failed" && process.env.GITHUB_PAT && await buildWatch.keepForRetry(jobDoc, { errorMessage, runUrl })) {
+    sendJson(res, 200, { ok: true, retry: true });
+    return;
+  }
   await finishBuildJob(jobDoc, { status, downloadPath, runUrl, errorMessage, buildNumber: body.buildNumber });
   sendJson(res, 200, { ok: true });
 }
@@ -4623,8 +4648,8 @@ async function runAppRolloutTick() {
     const queued = await firestore.collection("buildJobs").where("status", "==", "queued").get();
     const busy = new Set(queued.docs
       .filter((d) => {
-        const at = d.data().createdAt;
-        return at && typeof at.toMillis === "function" && Date.now() - at.toMillis() < APP_ROLLOUT_STALE_MS;
+        const at = buildSince(d.data());
+        return at > 0 && Date.now() - at < APP_ROLLOUT_STALE_MS;
       })
       .map((d) => d.data().tenantId));
     let slots = APP_ROLLOUT_CONCURRENCY - busy.size;
@@ -4688,7 +4713,9 @@ async function runAppRolloutTick() {
 }
 
 function scheduleAppRollout() {
-  setInterval(() => recoverLostBuilds().catch((e) => console.error("saas-gateway: сборки без отчёта:", e.message || e)).then(runAppRolloutTick), 60 * 1000);
+  setInterval(() => recoverLostBuilds().catch((e) => console.error("saas-gateway: сборки без отчёта:", e.message || e))
+    .then(() => (process.env.GITHUB_PAT ? buildWatch.tick() : null)).catch((e) => console.error("saas-gateway: сторож сборок:", e.message || e))
+    .then(runAppRolloutTick), 60 * 1000);
 }
 
 // ----------------------------------------------------- downloadBuild

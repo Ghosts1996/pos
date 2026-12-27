@@ -25,7 +25,8 @@ const EPS = 1e-6;
 const UNIT_LABEL = { g: "г", kg: "кг", ml: "мл", l: "л", pcs: "шт" };
 const familyOf = (u) => (u === "g" || u === "kg" ? "w" : u === "ml" || u === "l" ? "v" : "p");
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-const r2 = (n) => Math.round(n * 100) / 100;
+// Ровно полкопейки округляем вверх всегда — как costKop в кассе.
+const r2 = (n) => Math.round(n * (100 + 1e-10)) / 100;
 const r4 = (n) => Math.round(n * 1e4) / 1e4;
 const r6 = (n) => Math.round(n * 1e6) / 1e6;
 const lossOf = (v) => Math.max(0, Math.min(95, num(v)));

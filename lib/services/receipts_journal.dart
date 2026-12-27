@@ -8,7 +8,7 @@ import '../models/cash_op.dart';
 import '../models/inventory_models.dart';
 import '../models/invoice_doc.dart';
 import '../utils/money.dart';
-import '../utils/parse.dart' show lineMoney, tidy;
+import '../utils/parse.dart' show costKop, lineMoney, tidy;
 import '../utils/recipe_math.dart' show averagedCost;
 import '../utils/stock_expiry.dart' show ymdOf;
 import 'app_scope.dart';
@@ -102,8 +102,8 @@ class ReceiptsJournal {
 
   static double _avg(double have, double old, double add, double cost) {
     if (cost <= 0) return old;
-    if (have <= 0 || old <= 0) return _r2(cost);
-    return _r2(averagedCost(have: have, oldCost: old, output: add, batchCost: cost));
+    if (have <= 0 || old <= 0) return costKop(cost);
+    return costKop(averagedCost(have: have, oldCost: old, output: add, batchCost: cost));
   }
 
   /// Что станет с остатком и средней ценой, если приход [m] был на [qty] по

@@ -30,9 +30,13 @@ const slow = [];
 for (const [name, f] of Object.entries(run)) {
   assert.equal(typeof f, "function");
   for (const [mark, t] of TEXTS) {
-    const at = process.hrtime.bigint();
-    f(t); // и не падает
-    const ms = Number(process.hrtime.bigint() - at) / 1e6;
+    // Машина занята другими тестами — меряем ещё раз: медленное медленно всегда.
+    let ms = Infinity;
+    for (let k = 0; k < 3 && ms > 700; k++) {
+      const at = process.hrtime.bigint();
+      f(t); // и не падает
+      ms = Math.min(ms, Number(process.hrtime.bigint() - at) / 1e6);
+    }
     if (ms > 700) slow.push(`${name} ${JSON.stringify(mark.slice(0, 8))} — ${Math.round(ms)} мс`);
     n++;
   }

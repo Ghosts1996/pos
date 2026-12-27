@@ -97,6 +97,12 @@ double lineMoney(double qty, double price, double total) {
   return total > 0 && (total - own).abs() <= qty.abs() * 0.005 + 0.011 ? toKop(total) : toKop(own + 1e-9);
 }
 
+/// Цена закупки до копейки. Ровно полкопейки (56,619 ₽ на 1,8 л = 31,455)
+/// двоичные числа округляют то вверх, то вниз — смотря в каком порядке
+/// умножали; крошечная добавка ведёт их всегда вверх. Так же на сервере и в
+/// кабинете: одна цена у кассы, сервера и кабинета (test/stock_parity_test.dart).
+double costKop(num v) => v.isFinite ? (v * (100 + 1e-10)).roundToDouble() / 100 : 0;
+
 double toKop(num v) => v.isFinite ? (v * 100).roundToDouble() / 100 : 0;
 
 /// Счёт со скидкой, до копейки — одно правило у кассы, кабинета, сервера,

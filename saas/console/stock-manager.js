@@ -11,6 +11,7 @@ import {
   UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, shortNum, convert, plural, newOp, searchWords, searchHay,
   ICON, field, stopText, keepLock, mountSheet,
 } from './stock-ui.js';
+import { costKop } from './upd-import.js';
 
 export { UNIT, PRICE_UNIT, parseNum, fmt, rub };
 const PER = { g: 'за килограмм', kg: 'за килограмм', ml: 'за литр', l: 'за литр', pcs: 'за штуку' };
@@ -27,8 +28,8 @@ export function averagePrice(item, addQty, price) {
   const have = Math.max(0, inPrice(num(item.quantity), item.unit));
   const add = inPrice(addQty, item.unit);
   if (!(price > 0)) return old;
-  if (!(have > 0) || !(old > 0)) return Math.round(price * 100) / 100;
-  return Math.round(((have * old + add * price) / (have + add)) * 100) / 100;
+  if (!(have > 0) || !(old > 0)) return costKop(price);
+  return costKop((have * old + add * price) / (have + add));
 }
 
 const isPrepared = (x) => Array.isArray(x.recipe) && x.recipe.length > 0 && num(x.recipeOutput) > 0;
