@@ -20,12 +20,17 @@ async function main() {
   const t = (await box.innerText()).replace(/\s+/g, " ");
   assert.match(t, /Живых заведений: 5, работают: 4/);
   assert.match(t, /2 — без отметки об оплате \(у 1 её возьмём из подписки\)/);
-  assert.match(t, /Закроется, если включить: 2/);
+  assert.match(t, /Без оплаты останутся: 2 \(7 дней отсрочки\)/);
   if (st.shots) await box.screenshot({ path: path.join(st.shots, "paygate.png") });
   await page.click("#f-paygate-btn");
   await page.click(".zd-overlay .zd-ok");
   await box.getByText("строгий режим включён").waitFor();
   assert.equal((await st.ref("tenants/nost").get()).data().status, "active");
+  const on = (await box.innerText()).replace(/\s+/g, " ");
+  assert.match(on, /Скоро попросит оплату: 2/);
+  await box.locator("summary").click();
+  assert.match(await box.innerText(), /закроется \d\d\.\d\d\.\d{4}/);
+  if (st.shots) await box.screenshot({ path: path.join(st.shots, "paygate-on.png") });
   await page.click("#f-paygate-btn");
   await box.getByText("только записываем").waitFor();
   assert.deepEqual(st.errors, []);

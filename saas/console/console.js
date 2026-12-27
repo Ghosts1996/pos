@@ -17574,12 +17574,14 @@ async function loadAdminPayGate(action = 'get') {
       <b>Работа без оплаты</b><span class="badge">${d.strict ? 'строгий режим включён' : 'только записываем'}</span></div>
     <p class="small muted" style="margin:6px 0">Живых заведений: ${d.venues}, работают: ${d.working}. Кто не оплатил, закрыт и сейчас. Строгий режим закрывает и тех, у кого сервер не нашёл отметки об оплате.</p>
     ${found ? `<ul class="small" style="margin:0 0 8px;padding-left:18px;line-height:1.6">${found}</ul>` : '<p class="small" style="margin:0 0 8px">Заведений с непонятной оплатой нет.</p>'}
-    ${d.strict ? '' : `<p class="small" style="margin:0 0 8px"><b>Закроется, если включить: ${d.willClose}</b></p>`}
+    ${d.strict
+      ? (d.grace ? `<p class="small" style="margin:0 0 8px"><b>Скоро попросит оплату: ${d.grace}</b> — платят вам, продлите подписку в строке заведения</p>` : '')
+      : `<p class="small" style="margin:0 0 8px"><b>Без оплаты останутся: ${d.willClose}</b> (${d.graceDays || 7} дней отсрочки)</p>`}
     ${(d.list || []).length ? `<details class="small" style="margin-bottom:8px"><summary>Показать какие (${d.list.length})</summary>${d.list.map((v) => `<div style="padding:6px 0;border-top:1px solid var(--border)">${esc(v.name || v.id)} — ${esc(v.why)}</div>`).join('')}</details>` : ''}
     <button class="btn-ghost" id="f-paygate-btn">${d.strict ? 'Вернуть «только записывать»' : 'Включить строгий режим'}</button>`;
   $('f-paygate-btn').onclick = async () => {
     if (!d.strict && !(await uiConfirm(d.willClose
-      ? `Закроется заведений: ${d.willClose}. Их касса и кабинет попросят оплату. Включить?`
+      ? `Без понятной оплаты заведений: ${d.willClose}. Они проработают ещё ${d.graceDays || 7} дней, потом касса и кабинет попросят оплату. С действующей подпиской не закроется никто. Включить?`
       : 'Сейчас никто не закроется: правило сработает только на новые случаи. Включить?'))) return;
     await loadAdminPayGate(d.strict ? 'disable' : 'enable');
     toast(d.strict ? 'Режим «только записывать»' : 'Строгий режим включён');

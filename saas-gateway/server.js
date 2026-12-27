@@ -101,7 +101,7 @@ const invoiceOcr = require("./invoice-ocr");
 const menuOcr = require("./menu-ocr");
 const { createAggregators } = require("./aggregators");
 const { createKassaLease } = require("./kassa-lease");
-const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, cleanVenueId, statusProblem, venueProblem } = require("./pay-access");
+const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, GRACE_DAYS, cleanVenueId, statusProblem, venueProblem, paidNow } = require("./pay-access");
 const { createGuestBonuses } = require("./guest-bonuses");
 const { createGuestMarketing, rootKeyOf: guestRootKey } = require("./guest-marketing");
 const { createRushHour } = require("./rush-hour");
@@ -622,9 +622,10 @@ async function adminInboxItems() {
   // Отчёт читает все заведения — для колокольчика хватает раза в 10 минут.
   if (Date.now() - payReport.at > 600000) payReport = { at: Date.now(), rows: await safe(async () => [await payAccess.report()]) };
   const gate = payReport.rows;
-  const odd = gate[0] && !gate[0].strict ? gate[0].list.length : 0;
+  const odd = gate[0] ? (gate[0].strict ? gate[0].grace : gate[0].list.length) : 0;
   if (odd) items.push({ kind: "payGate", tab: "tenants", anchor: "f-adm-paygate", count: odd,
-    title: `Работают без понятной оплаты: ${odd}`, hint: `Строгий режим закроет ${gate[0].willClose} — посмотрите и включите` });
+    title: `Работают без понятной оплаты: ${odd}`,
+    hint: gate[0].strict ? "Платят вам — продлите подписку, иначе после отсрочки касса попросит оплату" : `Строгий режим закроет ${gate[0].willClose} — посмотрите и включите` });
   return items;
 }
 
@@ -3337,14 +3338,40 @@ async function markPastDue(id, subRef, isChain = false, now = 0) {
     const update = { status: "past_due" };
     if (!sub?.pastDueSince) update.pastDueSince = admin.firestore.FieldValue.serverTimestamp();
     tx.set(subRef, update, { merge: true });
+    // Одной записью: оплата между двумя осталась бы с закрытой кассой.
+    tx.set(db().collection(isChain ? "chains" : "tenants").doc(id), {
+      status: "past_due",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
     return true;
   });
-  if (!closed) return false;
-  await db().collection(isChain ? "chains" : "tenants").doc(id).set({
-    status: "past_due",
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
-  return true;
+  return closed;
+}
+
+/** Оплачено, а заведение или сеть помечены неоплаченными — открыть. Только
+ *  «past_due»: заблокированное платформой и удалённое не трогаем. */
+async function reopenPaid(now = Date.now()) {
+  let n = 0;
+  for (const col of ["tenants", "chains"]) {
+    const shut = await db().collection(col).where("status", "==", "past_due").get();
+    for (const doc of shut.docs) {
+      const subRef = db().collection("subscriptions").doc(String((col === "tenants" && doc.data().chainId) || doc.id));
+      const status = await db().runTransaction(async (tx) => {
+        const sub = (await tx.get(subRef)).data();
+        const fresh = (await tx.get(doc.ref)).data();
+        if (!fresh || fresh.status !== "past_due" || !paidNow(sub, now)) return "";
+        // Без даты окончания — не оплата: ждём, пока её поставят.
+        if (!(sub.status === "trial" ? sub.trialEndsAt : sub.currentPeriodEnd)) return "";
+        tx.update(doc.ref, { status: sub.status, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+        return sub.status;
+      });
+      if (!status) continue;
+      n++;
+      operationalCache.delete(`${col === "tenants" ? "t" : "c"}:${doc.id}`);
+      await writeAuditLog({ tenantId: col === "tenants" ? doc.id : null, actorId: null, action: "reopenedPaid", metadata: { status } });
+    }
+  }
+  return n;
 }
 
 /** Удаляет данные заведения после льготного периода. Сам документ
@@ -3588,6 +3615,7 @@ async function runExpireSubscriptions(now = Date.now()) {
     if (!await markPastDue(subDoc.id, subDoc.ref, !!sub.chainId, now)) continue;
     n++;
   }
+  await reopenPaid(now);
   return n;
 }
 
@@ -11522,6 +11550,34 @@ function isStaffUid(store, uid, paths = []) {
   return [...places].every((p) => (store.raw(p) || {}).status === "active");
 }
 
+/** Вписать работающую кассу в «Устройства». Мест по тарифу нет — первые
+ *  дни после включения строгого режима она всё равно пишет, а владелец
+ *  получает сообщение; потом действует обычный лимит. */
+const overDevicesAlertAt = new Map();
+async function enrollDevice(store, tid, uid) {
+  const max = Math.max(0, Math.floor(Number((store.raw(`tenants/${tid}/public/features`) || {}).maxDevices) || 0));
+  const live = (await store.collection(`tenants/${tid}/devices`).get()).docs.filter((d) => !["disabled", "removed"].includes(d.data().status)).length;
+  if (!max || live < max) {
+    const now = admin.firestore.Timestamp.now();
+    await store.doc(`tenants/${tid}/devices/${uid}`).set({ deviceName: "Касса", deviceType: "pos", userId: uid, status: "active", joinedVia: "auto", createdAt: now, lastSeenAt: now });
+    writeGateDevices.delete(tid);
+    payAccess.note("device-added", "db", tid);
+    refreshDeviceUsage(db().collection("tenants").doc(tid)).catch(() => {});
+    return null;
+  }
+  payAccess.note("device-over", "db", tid);
+  const at = (store.raw("platformStatus/payGate") || {}).strictAt;
+  const till = (at && at.toMillis ? at.toMillis() : 0) + GRACE_DAYS * 86400000;
+  if (Date.now() < till) {
+    if (Date.now() - (overDevicesAlertAt.get(tid) || 0) > 86400000) {
+      overDevicesAlertAt.set(tid, Date.now());
+      telegram.ownerAlert(tid, `📱 Касса работает сверх числа устройств по тарифу (${max}). До ${new Date(till + 3 * 3600000).toISOString().slice(8, 10)}.${new Date(till + 3 * 3600000).toISOString().slice(5, 7)} она продолжит работать. Удалите в кабинете старые устройства («Устройства») или смените тариф.`).catch(() => {});
+    }
+    return null;
+  }
+  return { status: 402, code: "device-limit", error: `По тарифу касса работает на ${max} устройствах — это устройство сверх лимита. Удалите старое устройство в кабинете («Устройства») или смените тариф` };
+}
+
 const KASSA_ONLY = /^tenants\/[^/]+\/(sessions|shifts|cashOps|staffShifts)\//;
 async function dataWriteGate(store, auth, writes, req = null) {
   if (!auth || !auth.uid || !Array.isArray(writes)) return null;
@@ -11556,7 +11612,9 @@ async function dataWriteGate(store, auth, writes, req = null) {
     const trouble = venueProblem(t, t.chainId ? store.raw(`chains/${t.chainId}`) : null);
     const strict = (store.raw("platformStatus/payGate") || {}).strict === true;
     if (trouble && !strict && trouble[0] === "!") payAccess.note(trouble.slice(1), "db", tid);
-    if (trouble && (strict || trouble[0] !== "!")) {
+    const spare = trouble && strict && trouble[0] === "!" ? await payAccess.sparedNow((x) => store.raw(x), tid) : "";
+    if (spare) payAccess.note(`${spare}-${trouble.slice(1)}`, "db", tid);
+    if (trouble && !spare && (strict || trouble[0] !== "!")) {
       return { status: 402, code: "subscription-blocked", error: "Касса заблокирована: подписка заведения не оплачена. Владелец оплачивает её в кабинете — после оплаты всё, что сохранено на кассе, отправится само" };
     }
     const mine = store.raw(`tenants/${tid}/devices/${auth.uid}`);
@@ -11565,7 +11623,14 @@ async function dataWriteGate(store, auth, writes, req = null) {
       // «Устройствах» она не попала бы в лимит тарифа.
       if (!writes.some((w) => KASSA_ONLY.test(String((w && w.path) || ""))) || !(store.raw(`tenantMembers/${tid}_${auth.uid}`) || {}).role) continue;
       if (!strict) { payAccess.note("no-device", "db", tid); continue; }
-      return { status: 403, code: "device-disabled", error: "Касса не подключена к заведению: подключите её кодом из кабинета («Устройства»). Записи сохранены на кассе и уйдут после подключения" };
+      // Касса заведения работает, а записи о ней нет (подключали давно):
+      // платящего не останавливаем — вписываем её сами, и она в общем счёте.
+      if ((store.raw(`tenantMembers/${tid}_${auth.uid}`) || {}).status !== "active") {
+        return { status: 403, code: "device-disabled", error: "Касса не подключена к заведению: подключите её кодом из кабинета («Устройства»). Записи сохранены на кассе и уйдут после подключения" };
+      }
+      const over = await enrollDevice(store, tid, auth.uid);
+      if (over) return over;
+      continue;
     }
     const max = Math.max(0, Math.floor(Number((store.raw(`tenants/${tid}/public/features`) || {}).maxDevices) || 0));
     const inactive = (d) => d.status === "disabled" || d.status === "removed";
@@ -12583,6 +12648,26 @@ function paidRouteGate(urlPath, handler) {
   };
 }
 
+/** Включить строгий режим один раз и проверить приём оплаты; итог — в бот. */
+const payHealth = { strict: null, robokassa: null };
+async function startStrictPay({ check = robokassaSelfCheck, send = (html) => supportBot.notifyAdmins(html) } = {}) {
+  const done = await payAccess.enableOnce("server");
+  if (done) {
+    operationalCache.clear();
+    payReport = { at: 0, rows: [] };
+    await writeAuditLog({ tenantId: null, actorId: null, action: "payGateMode", metadata: { strict: done.on, filled: done.filled, auto: true } });
+  }
+  payHealth.strict = await payAccess.isStrict();
+  const pay = await check().catch((e) => ({ ok: false, checks: [{ level: "warn", title: "Робокасса не проверена", text: String(e.message || e) }] }));
+  payHealth.robokassa = pay.checks.some((c) => c.level === "bad") ? false : pay.checks.some((c) => c.level === "warn") ? null : true;
+  if (done) {
+    const bad = pay.checks.filter((c) => c.level !== "ok");
+    await send(`${await payAccess.enableReport(done)}\n\n💳 <b>Приём оплаты</b>\n${bad.length ? bad.map((c) => `• ${tgText(c.title)}: ${tgText(c.text)}`).join("\n") : "Робокасса отвечает, логин и оба пароля верные."}${process.env.ROBOKASSA_TEST === "1" ? "\n⚠️ Включён тестовый режим Робокассы: настоящие деньги не приходят." : ""}`);
+  }
+  return done;
+}
+const tgText = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 /** Панель: сколько заведений работает без понятной оплаты; строгий режим. */
 async function handleAdminPayGate(req, res) {
   const decoded = await verifyAuth(req);
@@ -12590,6 +12675,7 @@ async function handleAdminPayGate(req, res) {
   const { action } = await parseJsonBody(req);
   if (action === "enable" || action === "disable") {
     const filled = await payAccess.setStrict(action === "enable", decoded.uid);
+    payHealth.strict = action === "enable";
     operationalCache.clear();
     payReport = { at: 0, rows: [] };
     await writeAuditLog({ tenantId: null, actorId: decoded.uid, action: "payGateMode", metadata: { strict: action === "enable", filled } });
@@ -12932,7 +13018,7 @@ function routeRequest(req, res) {
     return sendJson(res, blocked.status, { error: blocked.error, code: blocked.code, gateway: true });
   }
 
-  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { vision: visionSchemaReady } });
+  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { vision: visionSchemaReady, pay: payHealth } });
   // Тарифы для сайта и файлов для ИИ (llms.txt): только то, что и так видно на zalpos.ru.
   if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
   // «Нам доверяют»: название и логотип заведений, которые сами это разрешили.
@@ -13146,8 +13232,9 @@ server.listen(port, "127.0.0.1", () => {
       .then(() => applyPlanCatalogOnce())
       .catch((e) => console.warn(`тарифы: сетка не применена — ${e.message}`));
   }
-  if (require.main === module) setTimeout(() => payAccess.digestOnce((html) => supportBot.notifyAdmins(html))
-    .catch((e) => console.warn(`работа без оплаты: сводка не отправлена — ${e.message}`)), 90000);
+  // Строгий режим оплаты — один раз, с проверкой, что никто из работающих не закрылся (pay-access.js).
+  if (require.main === module) setTimeout(() => startStrictPay().catch((e) => console.warn(`строгий режим оплаты: ${e.message}`)), 90000);
+  if (require.main === module) scheduleDailyJob("payGraceReminder", 24 * 3600 * 1000, () => payAccess.graceReminder((html) => supportBot.notifyAdmins(html)), 20 * 60 * 1000);
   // Точки демо-заведений — на своих адресах (раньше уезжали к курьеру домой).
   if (require.main === module) setTimeout(() => courier.fixDemoVenues().then((n) => { if (n) console.log(`демо: точки заведений возвращены на место — ${n}`); })
     .catch((e) => console.warn(`демо: точки заведений не проверены — ${e.message}`)), 20000);
@@ -13217,4 +13304,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds });
+Object.assign(module.exports, { encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay });

@@ -137,10 +137,39 @@ async function main() {
   ok((await store.doc("tenants/nostatus").get()).data().status === "active", "статус взят из подписки");
   ok(!blocked(await call("POST", "/taxes", { tenantId: "nostatus", action: "get" }, owner.idToken)), "оплативший работает");
   ok(!(await write("nostatus")), "и пишет в базу");
+  // Без понятной оплаты: неделю работают, и только потом закрываются.
+  const taxes = async (t) => blocked(await call("POST", "/taxes", { tenantId: t, action: "get" }, owner.idToken));
+  const gate = () => store.doc("platformStatus/payGate");
+  const relook = async () => { for (const a of ["disable", "enable"]) await call("POST", "/adminPayGate", { action: a }, boss.idToken); };
   for (const s of ["lost", "orphan"]) {
-    ok(blocked(await call("POST", "/taxes", { tenantId: s, action: "get" }, owner.idToken)), `${s}: закрыт в строгом режиме`);
+    ok(!(await taxes(s)) && !(await write(s)), `${s}: отсрочка — работает`);
+    const till = (await gate().get()).data().grace[s];
+    ok(Math.abs(till - Date.now() - 7 * DAY) < 60000, `${s}: отсрочка неделя`);
+    await gate().set({ grace: { [s]: Date.now() - 1000 } }, { merge: true });
+  }
+  await relook();
+  ok((await gate().get()).data().grace.lost < Date.now(), "выключить и включить снова — отсрочка не продлевается");
+  for (const s of ["lost", "orphan"]) {
+    ok(await taxes(s), `${s}: отсрочка кончилась — закрыт`);
     ok(await write(s), `${s}: запись закрыта`);
   }
+  // Кто платит, не закрывается, что бы ни случилось с отметками.
+  const live = (more = {}) => ({ status: "active", currentPeriodEnd: T(Date.now() + 5 * DAY), ...more });
+  await store.doc("subscriptions/orphan").set(live());
+  await store.doc("subscriptions/lost").set({ status: "trial", trialEndsAt: T(Date.now() + DAY) });
+  await relook();
+  ok(!(await taxes("orphan")) && !(await write("orphan")), "сеть потеряна, а подписка действует — работает");
+  ok(!(await taxes("lost")) && !(await write("lost")), "пробный период идёт — работает");
+  await store.doc("tenants/lost").update({ status: require("firebase-admin").firestore.FieldValue.delete() });
+  await relook();
+  ok((await store.doc("tenants/lost").get()).data().status === "trial", "отметка снова взята из подписки");
+  for (const [sub, text] of [[live({ currentPeriodEnd: T(Date.now() - 1000) }), "срок вышел"], [{ status: "past_due" }, "не оплачена"]]) {
+    await store.doc("subscriptions/orphan").set(sub);
+    await relook();
+    ok(await taxes("orphan"), `подписка: ${text} — закрыт`);
+  }
+  await store.doc("subscriptions/lost").delete();
+  await store.doc("tenants/lost").set({ name: "lost" });
   for (const p of fresh) ok(blocked(await call("POST", p, { tenantId: "past_due" }, owner.idToken)), `${p}: теперь платный`);
   await call("POST", "/adminPayGate", { action: "disable" }, boss.idToken);
   ok(!blocked(await call("POST", "/taxes", { tenantId: "lost", action: "get" }, owner.idToken)), "режим выключается обратно");
@@ -200,27 +229,102 @@ async function main() {
   ok((await server.trialAlreadyUsed("u-new", "ivan@gmail.com")) === false, "другой ящик");
 
   // 9. Касса без записи в «Устройствах» и аренда без связи.
-  const sale = async (t, token) => (await call("POST", "/db/commit", { writes: [{ op: "set", path: `tenants/${t}/cashOps/x1`, data: { type: "in", amount: 1 } }] }, token)).json;
+  const sale = async (t, token) => (await call("POST", "/db/commit", { writes: [{ op: "set", path: `tenants/${t}/cashOps/${crypto.randomBytes(6).toString("hex")}`, data: { type: "deposit", amount: 1, cancelled: false, shiftId: "s" } }] }, token)).json;
   const code = async (t) => ((await sale(t, owner.idToken)) || {}).code;
   ok((await code("active")) !== "device-disabled", "до строгого режима — как раньше");
   await call("POST", "/adminPayGate", { action: "enable" }, boss.idToken);
-  ok((await code("active")) === "device-disabled", "в строгом режиме чеки пишет только подключённая касса");
-  await store.doc(`tenants/active/devices/${owner.uid}`).set({ status: "active", createdAt: T(Date.now()) });
-  ok((await code("active")) !== "device-disabled", "подключили — пишет");
+  // Касса работает, а записи о ней нет: платящего не останавливаем.
+  const mine = store.doc(`tenants/active/devices/${owner.uid}`);
+  const features = (n) => store.doc("tenants/active/public/features").set({ maxDevices: n });
+  await features(2);
+  await store.doc("tenants/active/devices/d1").set({ status: "active", createdAt: T(1) });
+  ok(!(await code("active")) && (await mine.get()).data().status === "active", "вписана в «Устройства» сама");
+  ok(!(await code("active")), "и пишет дальше");
+  await mine.delete();
+  await features(1);
+  ok(!(await code("active")) && !(await mine.get()).exists, "мест по тарифу нет — первую неделю всё равно пишет");
+  await gate().set({ strictAt: T(Date.now() - 8 * DAY) }, { merge: true });
+  ok((await code("active")) === "device-limit", "потом — обычный лимит тарифа");
+  await features(2);
+  await store.doc(`tenantMembers/active_${owner.uid}`).update({ status: "disabled" });
+  ok(await code("active"), "удалённая касса сама не возвращается");
+  ok(!(await mine.get()).exists, "и в «Устройства» не попадает");
+  await store.doc(`tenantMembers/active_${owner.uid}`).update({ status: "active" });
+  await mine.set({ status: "disabled", createdAt: T(Date.now()) });
+  ok((await code("active")) === "device-disabled", "отключённая владельцем — закрыта");
+  await mine.set({ status: "active", createdAt: T(Date.now()) });
   ok((await server.trialAlreadyUsed("u-new", "ivanpetrov+2@googlemail.com")) === true, "второй пробный — без бесплатных дней");
   await call("POST", "/adminPayGate", { action: "disable" }, boss.idToken);
 
-  // Сводка владельцу платформы: один раз, только числа; бота нет — позже.
+  // Оплачено, а отметка «не оплачено» осталась — сервер открывает сам.
+  {
+    const st = async (x) => (await data(x)).status;
+    await store.doc("tenants/r1").set({ name: "r1", status: "past_due" });
+    await store.doc("subscriptions/r1").set(live());
+    await store.doc("chains/rc").set({ name: "rc", status: "past_due" });
+    await store.doc("subscriptions/rc").set(live({ chainId: "rc" }));
+    await store.doc("tenants/r2").set({ name: "r2", status: "past_due", chainId: "rc" });
+    await store.doc("tenants/r3").set({ name: "r3", status: "suspended" });
+    await store.doc("subscriptions/r3").set(live());
+    await store.doc("tenants/r4").set({ name: "r4", status: "past_due" });
+    await store.doc("subscriptions/r4").set(live({ currentPeriodEnd: T(Date.now() - 1000) }));
+    await store.doc("tenants/r5").set({ name: "r5", status: "past_due" });
+    await store.doc("subscriptions/r5").set({ status: "active" });
+    await server.runExpireSubscriptions();
+    ok(await st("tenants/r1") === "active" && await st("chains/rc") === "active" && await st("tenants/r2") === "active", "оплаченные открыты: заведение, сеть, точка");
+    ok(await st("tenants/r3") === "suspended", "заблокированное платформой не открываем");
+    ok(await st("tenants/r4") === "past_due" && await st("subscriptions/r4") === "past_due" && await st("tenants/r5") === "past_due", "срок вышел или неизвестен — закрыто");
+    // Оплата в ту же секунду, что и закрытие: кто бы ни успел, касса у оплатившего работает.
+    for (let i = 0; i < 25; i++) {
+      await store.doc("tenants/race").set({ name: "race", status: "active" });
+      await store.doc("subscriptions/race").set({ status: "active", planId: "pro", currentPeriodEnd: T(Date.now() - 1000) });
+      await store.doc(`billingInvoices/${900 + i}`).set({ provider: "robokassa", tenantId: "race", chainId: null, planId: "pro", billingPeriod: "monthly", purpose: "subscription", amount: 3990, status: "pending", createdAt: T(Date.now()) });
+      await Promise.all([server.runExpireSubscriptions(), new Promise((r) => setTimeout(r, i % 5)).then(() => pay(900 + i))]);
+      if (await st("tenants/race") !== "active" || await st("subscriptions/race") !== "active") ok(false, `гонка ${i}: ${await st("tenants/race")} / ${await st("subscriptions/race")}`);
+    }
+    for (const x of ["r1", "r2", "r3", "r4", "r5", "race"]) await store.doc(`tenants/${x}`).delete();
+    await store.doc("subscriptions/past_due").set({ status: "past_due" });
+    for (const s of Object.keys(STATES)) await put(s);
+  }
+
+  // Включение само, один раз: никто из работающих не закрылся, итог — в бот.
   {
     const { createPayAccess } = require("./pay-access");
-    const pa = createPayAccess({ db: () => store, admin: require("firebase-admin") });
+    const admin = require("firebase-admin");
     const sent = [];
-    ok((await pa.digestOnce(() => 0)) === "" , "бот не подключён — сводка ждёт");
-    const text = await pa.digestOnce((h) => sent.push(h));
-    const r = await pa.report();
-    ok(sent.length === 1 && text.includes(`Живых заведений: ${r.venues}`) && text.includes(`закроется: <b>${r.willClose}</b>`), "числа — как в панели");
-    ok(r.list.every((v) => !text.includes(v.id) && (!v.name || !text.includes(v.name))), "ни названий, ни номеров");
-    ok((await pa.digestOnce((h) => sent.push(h))) === "" && sent.length === 1, "второй раз не шлём");
+    const good = async () => ({ ok: true, checks: [{ level: "ok", title: "а", text: "б" }] });
+    const send = (h) => sent.push(h);
+    await gate().delete();
+    await store.doc("tenants/lost").set({ name: "Потеряшка" });
+    const works = async () => { const o = []; for (const t of Object.keys(STATES)) if (!(await taxes(t))) o.push(t); return o.join(); };
+    const was = await works();
+    const done = await server.startStrictPay({ check: good, send });
+    ok(done.on === true && done.bad === 0 && (await gate().get()).data().strict === true, JSON.stringify(done));
+    ok((await works()) === was, "кто работал до включения, работает и после");
+    ok(sent.length === 1 && sent[0].includes("никто не закрылся") && sent[0].includes("Робокасса отвечает") && !sent[0].includes("Потеряшка"), sent[0]);
+    await call("POST", "/adminPayGate", { action: "disable" }, boss.idToken);
+    ok((await server.startStrictPay({ check: good, send })) === null && (await gate().get()).data().strict === false && sent.length === 1, "владелец выключил — сам не включится");
+    const health = (await call("GET", "/health")).json.schema.pay;
+    ok(health.strict === false && health.robokassa === true, JSON.stringify(health));
+    ok((await server.startStrictPay({ check: async () => ({ checks: [{ level: "bad", title: "а", text: "б" }] }), send }), (await call("GET", "/health")).json.schema.pay.robokassa) === false, "Робокасса настроена неверно — видно");
+    // Проверка после включения не прошла — режим выключается обратно.
+    let writes = 0;
+    const broken = new Proxy(store, { get(o, k) {
+      if (k !== "collection") return typeof o[k] === "function" ? o[k].bind(o) : o[k];
+      return (c) => { const col = o.collection(c); if (c !== "platformStatus") return col; return { doc: (id) => { const ref = col.doc(id); return { get: () => ref.get(), set: (d, m) => { writes++; if (d.grace) d.grace = {}; return ref.set(d, m); } }; } }; };
+    } });
+    await gate().delete();
+    const bad = await createPayAccess({ db: () => broken, admin }).enableOnce("t");
+    ok(writes && bad.on === false && bad.bad > 0 && (await gate().get()).data().strict === false, `откат: ${JSON.stringify(bad)}`);
+    // Напоминание — только когда отсрочка скоро кончится.
+    const pa = (at) => createPayAccess({ db: () => store, admin, now: () => at });
+    await gate().delete();
+    await pa(Date.now()).setStrict(true, "t");
+    ok((await pa(Date.now()).graceReminder(send)) === "", "рано напоминать");
+    const text = await pa(Date.now() + 5 * DAY).graceReminder(send);
+    ok(text.includes("без понятной оплаты") && !text.includes("Потеряшка"), text);
+    await gate().delete();
+    await call("POST", "/adminPayGate", { action: "disable" }, boss.idToken);
   }
 
   const { keysFrom, leaseUntil } = require("./kassa-lease");
