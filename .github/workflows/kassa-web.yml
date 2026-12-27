@@ -97,7 +97,8 @@ jobs:
             --dart-define=SAAS_GATEWAY_URL=https://pii.zalpos.ru/saas \
             --dart-define=PII_GATEWAY_URL=https://pii.zalpos.ru
           node tool/web/pack.mjs build/web $BUILD "$RUNNER_TEMP/kassa-web.tgz"
-          ls -la "$RUNNER_TEMP/kassa-web.tgz"
+          VERSION=$(tar -xzOf "$RUNNER_TEMP/kassa-web.tgz" ./kassa.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Проверить в браузере
         run: |
@@ -136,4 +137,15 @@ jobs:
             echo "сервер не ответил, попытка $i"
             sleep 30
           done
+          exit 1
+
+      # Отчёт ssh — ещё не доказательство: спрашиваем сам сайт (HTTPS, сертификат
+      # проверяется), та ли версия открывается на айфонах.
+      - name: Убедиться, что версия на сервере новая
+        run: |
+          for i in $(seq 1 10); do
+            if curl -sS -m 30 --compressed https://pii.zalpos.ru/saas/kassa/sw.js | grep -qF "$VERSION"; then echo "на сервере $VERSION"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::Сборка $VERSION отправлена, но сервер её не отдаёт"
           exit 1
