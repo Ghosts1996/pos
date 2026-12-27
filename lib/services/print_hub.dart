@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show Socket;
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/app_db.dart';
@@ -70,9 +71,18 @@ class PrintHub {
   /// принтера быть не может) и только то, до чего достаёт сама.
   static bool _webOnly = false;
 
+  /// Тест экрана настроек: без фоновой подписки.
+  @visibleForTesting
+  static bool debugNoWebHelp = false;
+
   /// Запустить приём заданий: чеки — принтером [printer] (null — своего нет),
   /// бегунки — на принтеры цехов в сети заведения.
   static Future<void> start(ReceiptPrinter? printer, {String label = 'Касса', bool webOnly = false}) async {
+    if (webOnly && debugNoWebHelp) return;
+    if (webOnly && _webOnly && running) {
+      _printer = printer; // уже слушаем — переподключаться незачем
+      return;
+    }
     stop();
     _webOnly = webOnly;
     _printer = printer;

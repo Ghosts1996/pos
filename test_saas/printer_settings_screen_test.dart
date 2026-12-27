@@ -16,6 +16,7 @@ import 'package:hookah_pos/models/venue_models.dart';
 import 'package:hookah_pos/screens/admin/cash_drawer_settings_screen.dart';
 import 'package:hookah_pos/screens/admin/integrations_settings_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
+import 'package:hookah_pos/services/print_hub.dart';
 import 'package:hookah_pos/services/printer_service.dart';
 import 'package:hookah_pos/services/venue_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -45,6 +46,7 @@ void main() {
   late LocalEngine engine;
 
   setUpAll(() {
+    PrintHub.debugNoWebHelp = true;
     SharedPreferences.setMockInitialValues({});
     FieldValueRecorder.install();
     engine = LocalEngine(baseUrl: _url, storageDir: Directory.systemTemp.createTempSync('prnscr'), auth: _TestAuth('ownerA'));
