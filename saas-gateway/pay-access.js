@@ -57,7 +57,7 @@ const GROUPS = {
   get: `/health /kassaLeaseKey /publicPlans /publicShowcase /clientError /downloadBuild /publicGuestApk /guestDemoApk /courierApk /zcApk /windowsDemo
     /brandingLogoFile /guestManifest /deliveryAddress /bookingGuest /courierTrack /courierPing /staffWho /staffMoment /vcPost /vcPost/font/
     /supportDoc /supportFile /tenantStaticData /partnerOptOut /db/status /auth/status /guestPayDone /guestPayDemo /vision/sign /vision/sign.svg
-    /courier /courier/ /kassa /kassa/ /board /kiosk /map/`,
+    /courier /courier/ /kassa /kassa/ /kassa/manifest.json /board /kiosk /map/`,
   // Ключ заведения вместо входа: оплату проверяет сам модуль (isOperational).
   key: `/tgHook/ /maxHook/ /api/v1/vision/inbound/ /api/v1/connect/ /api/v1 /api/v1/ /courier/api/ /board/ /kiosk/ /agg/ /tel/`,
   db: "/db/get /db/query /db/commit /db/session /db/listen",

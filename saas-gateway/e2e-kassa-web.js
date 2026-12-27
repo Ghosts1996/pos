@@ -39,10 +39,11 @@ async function type(page, re, text) {
   await page.waitForTimeout(150);
   await page.keyboard.type(text, { delay: 8 });
 }
-async function connect(page, slug, name) {
-  await page.goto(k.URL);
+async function connect(page, slug, name, { link = false } = {}) {
+  await page.goto(k.URL + (link ? `?v=${slug}` : ""));
   await k.ready(page);
-  await type(page, /^Код заведения/, slug);
+  if (link) assert.ok(!(await k.texts(page)).some((x) => /^Код заведения/.test(x)), "код заведения — из ссылки");
+  else await type(page, /^Код заведения/, slug);
   await type(page, /^Код приглашения/, "ABCD2345");
   await type(page, /^Название устройства/, name);
   await k.tap(page, /^Присоединить/);
@@ -86,8 +87,10 @@ const parts = {
   async path() {
     const t = await venue("cafe1");
     const safari = await k.phone({ installed: false });
-    await safari.page.goto(k.URL);
+    await safari.page.goto(`${k.URL}?v=cafe1`);
     await safari.page.waitForSelector("#boot ol");
+    await until("название заведения", () => safari.page.evaluate(() => /Кафе Лето/.test(document.body.innerText)));
+    assert.equal(await safari.page.evaluate(() => document.querySelector('link[rel="manifest"]').getAttribute("href")), "manifest.json?v=cafe1");
     await shot(safari.page, "safari");
     await safari.page.waitForTimeout(1500);
     assert.equal(await safari.page.evaluate(() => !!document.querySelector("flutter-view") || !!document.querySelector("script[src*=main]")), false, "в Safari касса не запускается");
@@ -96,7 +99,7 @@ const parts = {
     await safari.ctx.close();
 
     const { page, ctx } = await k.phone();
-    await connect(page, "cafe1", "Телефон Анны");
+    await connect(page, "cafe1", "Телефон Анны", { link: true });
     await k.wait(page, /^1$/);
     await shot(page, "pin");
     let d = await devices(t);

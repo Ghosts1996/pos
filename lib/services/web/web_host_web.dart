@@ -12,6 +12,7 @@ class _Host {}
 
 extension on _Host {
   external String get device;
+  external String? get venue;
   external JSPromise<JSBoolean> takeOver();
   external void onUpdate(JSFunction done);
   external JSPromise<JSAny?> checkUpdate();
@@ -21,6 +22,8 @@ extension on _Host {
 }
 
 String device() => _zalHost?.device ?? '';
+
+String venue() => _zalHost?.venue ?? '';
 
 Future<bool> takeOver() async => (await _zalHost?.takeOver().toDart)?.toDart ?? true;
 

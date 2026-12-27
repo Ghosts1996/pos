@@ -1,4 +1,6 @@
 String device() => '';
+
+String venue() => '';
 Future<bool> takeOver() async => true;
 void onUpdate(void Function() done) {}
 Future<void> checkUpdate() async {}

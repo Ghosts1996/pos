@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import '../../services/web/web_host.dart';
 import '../../services/auth_service.dart';
 import 'package:flutter/material.dart';
 
@@ -75,6 +76,7 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
   @override
   void initState() {
     super.initState();
+    _slug.text = WebHost.venue; // ссылка заведения для айфона
     if (_presetBuild) {
       // Сборка заведения — к нему, даже если до неё на телефоне было демо.
       // Коды уже в сборке, спрашиваем только название устройства.
@@ -202,8 +204,10 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
   }
 
   String get _intro {
-    const where = 'Код заведения и код приглашения устройства — в личном кабинете '
-        'владельца, раздел «Устройства».';
+    final where = WebHost.venue.isNotEmpty
+        ? 'Код приглашения — в личном кабинете владельца, раздел «Устройства».'
+        : 'Код заведения и код приглашения устройства — в личном кабинете '
+            'владельца, раздел «Устройства».';
     if (_resettingDemo) {
       return 'Демо-заведение прожило 3 дня и сбросилось вместе со всеми данными. '
           'Откройте новое демо в исходном виде или присоедините устройство '
@@ -393,6 +397,7 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
                     style: TextStyle(color: AppColors.textMuted, fontSize: 14),
                   ),
                   const SizedBox(height: 24),
+                  if (WebHost.venue.isEmpty) ...[
                   TextField(
                     controller: _slug,
                     autofocus: true,
@@ -404,6 +409,7 @@ class _SaasDevicePairingScreenState extends State<SaasDevicePairingScreen> {
                     onSubmitted: (_) => _busy ? null : _join(),
                   ),
                   const SizedBox(height: 12),
+                  ],
                   TextField(
                     controller: _code,
                     style: TextStyle(color: AppColors.textPrimary),

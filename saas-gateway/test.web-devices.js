@@ -156,6 +156,32 @@ async function listen(token) {
     assert.ok(!JSON.stringify(r.json).includes(PEPPER) && !JSON.stringify(r.json).includes('"fails"'), `${p}: ${JSON.stringify(r.json)}`);
   }
 
+  // ---- чужое заведение: ни прочитать, ни записать, ни войти, ни подключиться его ссылкой
+  await venue("cafe-z", { max: 5 });
+  await store.doc("tenants/cafe-z/sessions/zs").set({ status: "active", total: 777, secretMark: "ЧУЖОЕ" });
+  await store.doc("tenants/cafe-z/clients/zc").set({ name: "ЧУЖОЕ", bonusBalance: 5 });
+  for (const p of ["tenants/cafe-z/sessions/zs", "tenants/cafe-z/clients/zc", "tenants/cafe-z/employees/a", "tenants/cafe-z/settings/deviceInvite", "tenants/cafe-z/menuItems/x"]) {
+    r = await post("/db/get", { paths: [p] }, phone.token);
+    assert.ok(!/ЧУЖОЕ|777|pinHash|CODE2345/.test(JSON.stringify(r.json)), p);
+  }
+  for (const col of ["sessions", "clients", "employees", "shifts", "fiscalJobs", "printJobs"]) {
+    r = await post("/db/query", { query: { col: `tenants/cafe-z/${col}` } }, phone.token);
+    assert.ok(r.status === 403 || !(r.json.docs || []).length, `${col}: ${r.status}`);
+    r = await post("/db/query", { query: { col, group: true } }, phone.token);
+    assert.ok(!/ЧУЖОЕ|777/.test(JSON.stringify(r.json)), `группа ${col}`);
+  }
+  assert.equal((await sale(phone, "cafe-z", "hack")).status, 403);
+  assert.equal((await post("/pinCheck", { tenantId: "cafe-z", pin: "9753" }, phone.token)).status, 403);
+  assert.equal((await post("/webDevices", { tenantId: "cafe-z" }, phone.token)).status, 403);
+  // Ссылка заведения: название и адрес — его, больше ничего.
+  r = await call("GET", "/kassa/manifest.json?v=cafe-z");
+  assert.deepEqual([r.status, r.json.venue, r.json.start_url], [200, "Кафе cafe-z", "./?v=cafe-z"]);
+  assert.ok(!/CODE2345|ownerUserId|o_cafe-z/.test(JSON.stringify(r.json)));
+  for (const v of ["net-takogo", "..%2f..", "%3Cscript%3E", ""]) {
+    r = await call("GET", `/kassa/manifest.json?v=${v}`);
+    assert.deepEqual([r.status, r.json.venue, r.json.start_url], [200, "", "./"], v);
+  }
+
   // ---- замена телефона: место переходит, второго не занимает
   await venue("b", { max: 2 });
   await join("b", "windows", "Моноблок");

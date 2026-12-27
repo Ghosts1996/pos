@@ -4143,6 +4143,30 @@ function buildVersionOf(n) {
   if (!Number.isInteger(b) || b <= 0) return '';
   return `1.${Math.floor(b / 1000)}.${String(b % 1000).padStart(3, '0')}`;
 }
+/** Касса для айфона: своя ссылка у каждого заведения. Сама ссылка доступа не
+ *  даёт — подключение только с кодом приглашения, вход — по PIN. */
+function kassaIosUrl(slug) { return `${SAAS_GATEWAY_URL}/kassa/?v=${encodeURIComponent(slug)}`; }
+async function showKassaIos(slug) {
+  const url = kassaIosUrl(slug);
+  const box = uiDialog({
+    title: 'Касса на айфоне',
+    html: `<ol class="kios-steps"><li>Откройте ссылку на айфоне в Safari или наведите его камеру на код.</li>
+      <li>Нажмите «Поделиться», затем «На экран „Домой“».</li>
+      <li>Откройте значок и введите код приглашения устройства — он на этой же странице кабинета.</li></ol>
+      <div id="kios-qr" class="kios-qr"></div>
+      <div class="af-link"><input readonly value="${esc(url)}" onfocus="this.select()"><button type="button" class="btn btn-secondary small" data-copy="${esc(url)}" style="width:auto">Скопировать</button></div>
+      <p class="small muted">По этой ссылке подключается только ваше заведение, и только с кодом приглашения. Каждый айфон занимает одно место в тарифе. Чеки и печать идут через кассу на Android или Windows, она должна быть включена.</p>`,
+    ok: 'Понятно', cancel: '',
+  });
+  document.querySelectorAll('.zd-card [data-copy]').forEach((x) => { x.onclick = () => copyToClipboard(x.dataset.copy); });
+  try {
+    await import('./vendor/qr.js');
+    const el = document.getElementById('kios-qr');
+    if (el) el.innerHTML = window.ZQR.svg(url).replace('QR-код для оплаты', 'Ссылка на кассу');
+  } catch (_) { /* без кода останется ссылка */ }
+  return box;
+}
+
 // Что за устройство — теми же словами, что пишет касса (lib/services/device_name.dart).
 const DEVICE_KINDS = { phone: 'Телефон', tablet: 'Планшет', mono: 'Моноблок', pc: 'Компьютер' };
 function deviceKindOf(d) {
@@ -9537,6 +9561,12 @@ function watchDashboardData(tenantId) {
             ` : ''}
           </div>
         `).join('')}
+        ${tenant.slug ? `
+          <div class="row build-row" style="justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border)">
+            <div class="grow small muted"><span style="color:var(--text)">Касса (айфон и айпад) · <b>пробная</b></span>
+              <div>открывается по ссылке, скачивать не нужно</div></div>
+            <button class="btn-link" id="f-kassa-ios" style="width:auto">Ссылка</button>
+          </div>` : ''}
       </div>
 
       <h2>Код приглашения устройства</h2>
@@ -12738,6 +12768,7 @@ function watchDashboardData(tenantId) {
     if ($('f-request-build')) {
       $('f-request-build').onclick = () => requestBuild(tenantId);
     }
+    if ($('f-kassa-ios')) $('f-kassa-ios').onclick = () => showKassaIos(tenant.slug);
     document.querySelectorAll('.f-build-download').forEach((el) => {
       el.onclick = () => downloadBuild(el.dataset.jobId);
     });

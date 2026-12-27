@@ -5305,6 +5305,23 @@ async function handleGuestManifest(req, res) {
   res.end(body);
 }
 
+/** Значок кассы на айфоне по ссылке заведения: название и адрес — его. Кроме
+ *  названия, которое и так видят гости, ничего не отдаёт. */
+async function handleKassaManifest(req, res) {
+  let slug = "";
+  try { slug = normalizeSlug(new URL(req.url, "http://localhost").searchParams.get("v") || ""); } catch (_) { /* не код — общий значок */ }
+  const t = slug ? await pickTenantBySlug(db(), slug) : null;
+  const venue = t ? String(t.data().name || "").trim().slice(0, 80) : "";
+  const at = `./${t ? `?v=${slug}` : ""}`;
+  const icon = (n, size, purpose) => ({ src: `icons/${n}.png`, sizes: `${size}x${size}`, type: "image/png", ...(purpose ? { purpose } : {}) });
+  res.setHeader("Cache-Control", "no-cache");
+  sendJson(res, 200, {
+    name: venue ? `Касса «${venue}»` : "ZalPOS Касса", short_name: venue ? homeShortName(venue) : "ZalPOS", venue, lang: "ru",
+    id: at, start_url: at, scope: "./", display: "standalone", background_color: "#0b0705", theme_color: "#0b0705",
+    icons: [icon("icon-192", 192), icon("icon-512", 512), icon("icon-maskable-512", 512, "maskable")],
+  });
+}
+
 // ------------------------------------------------------- вложения поддержки
 
 const supportFiles = require("./support-files");
@@ -13507,6 +13524,9 @@ function routeRequest(req, res) {
   if (urlPath === "/kassa" && (req.method === "GET" || req.method === "HEAD")) {
     res.writeHead(301, { Location: `${(process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, "")}/kassa/` });
     return res.end();
+  }
+  if (req.method === "GET" && urlPath === "/kassa/manifest.json" && /[?&]v=/.test(req.url)) {
+    return runHandler(handleKassaManifest, req, res);
   }
   if ((req.method === "GET" || req.method === "HEAD") && urlPath.startsWith("/kassa/")) {
     return kassaWeb.serve(req, res, urlPath.slice("/kassa/".length));

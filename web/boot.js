@@ -12,6 +12,10 @@
   const android = /Android/.test(ua);
   const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches;
   const box = document.getElementById("boot-body");
+  // Ссылка заведения (…/kassa/?v=<код>): её же запоминает значок. Доступа она
+  // не даёт — нужны код приглашения и PIN.
+  const venue = (/[?&]v=([a-z0-9-]{2,60})(?:&|$)/.exec(location.search) || [])[1] || "";
+  if (venue) document.querySelector('link[rel="manifest"]').href = "manifest.json?v=" + venue;
 
   const SHARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M8 7l4-4 4 4M7 10.5H5.5v10h13v-10H17"/></svg>';
   const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg>';
@@ -64,6 +68,7 @@
 
   window.zalHost = {
     device,
+    venue,
     takeOver() {
       if (!navigator.locks) return Promise.resolve(true);
       return new Promise((done) => {
@@ -83,6 +88,16 @@
 
   // ------------------------------------------------ не со значка — как поставить
   if (!installed) {
+    if (venue) {
+      fetch("manifest.json?v=" + venue).then((r) => r.json()).then((m) => {
+        if (!m.venue) return;
+        document.querySelector('meta[name="apple-mobile-web-app-title"]').content = m.short_name;
+        const p = document.createElement("p"), b = document.createElement("b");
+        b.textContent = m.venue;
+        p.append("Заведение: ", b);
+        box.prepend(p);
+      }).catch(() => { /* имя — не главное */ });
+    }
     if (device === "iPhone" || device === "iPad") {
       // Поделиться → «На экран Домой» есть в Safari; во встроенных окнах других программ — нет.
       const other = /CriOS|FxiOS|YaBrowser|OPT\/|EdgiOS|GSA\//.test(ua) || !/Safari\//.test(ua);

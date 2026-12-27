@@ -61,6 +61,7 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || !url.href.startsWith(ROOT)) return;
   let name = url.href.slice(ROOT.length).split(/[?#]/)[0];
   if (e.request.mode === "navigate") name = "index.html";
+  if (name === "manifest.json" && url.search) return; // у заведения свой
   if (!Object.prototype.hasOwnProperty.call(FILES, name)) return;
   e.respondWith(caches.open(NAME).then((c) => c.match(ROOT + name)).then((hit) => hit || fetch(e.request)));
 });

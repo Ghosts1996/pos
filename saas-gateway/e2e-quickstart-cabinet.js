@@ -30,6 +30,17 @@ const st = require("./e2e-cabinet-stand");
   await p.waitForFunction(() => !document.querySelector(".quick-start").innerText.includes("Добавьте себя"));
   await st.ref("tenants/Q1/devices/d1").set({ status: "active", deviceName: "Планшет", platform: "android", createdAt: st.T(Date.now()) });
   await p.waitForFunction(() => !document.querySelector(".quick-start"));
+  // Ссылка на кассу для айфона — своя у каждого заведения.
+  for (const width of [1280, 375]) {
+    const d = await st.open(v, { width, height: 800, tab: "devices" });
+    await d.click("#f-kassa-ios");
+    await d.waitForSelector("#kios-qr svg");
+    assert.ok((await d.inputValue(".zd-card .af-link input")).endsWith("/kassa/?v=kafe-leto"));
+    assert.ok(await d.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `прокрутка вбок на ${width}`);
+    if (process.env.SHOTS) await d.screenshot({ path: `${process.env.SHOTS}/kios-${width}.png` });
+    await d.click(".zd-ok");
+    if (process.env.SHOTS) { await d.locator("#f-kassa-ios").scrollIntoViewIfNeeded(); await d.screenshot({ path: `${process.env.SHOTS}/kios-row-${width}.png` }); }
+  }
   assert.deepStrictEqual(st.errors, []);
   st.say("quickstart: ok");
   await st.close();

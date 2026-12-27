@@ -12,6 +12,9 @@ class WebHost {
   /// «iPhone», «iPad», «Mac» или пусто.
   static String get device => kIsWeb ? host.device() : '';
 
+  /// Код заведения из его ссылки (…/kassa/?v=<код>).
+  static String get venue => kIsWeb ? host.venue() : '';
+
   /// Память одна на все вкладки: вторая открытая касса отправляла бы те же
   /// записи ещё раз. false — касса уже открыта в другом окне.
   static Future<bool> takeOver() async => !kIsWeb || await host.takeOver();
