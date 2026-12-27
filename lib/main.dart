@@ -404,4 +404,4 @@ class HookahPosApp extends StatelessWidget {
 }
 
 /// Уведомления Windows-кассы — поверх любого её экрана.
-Widget _windowsAlerts(Widget child) => isWindowsApp ? WinAlertsHost(child: child) : child;
+Widget _windowsAlerts(Widget child) => isWindowsApp || (kSaasMode && kIsWeb) ? WinAlertsHost(child: child) : child;

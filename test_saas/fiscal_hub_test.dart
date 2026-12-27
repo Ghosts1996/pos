@@ -16,6 +16,7 @@ import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/models/fiscal_receipt.dart';
+import 'package:hookah_pos/services/chestny_znak_api_service.dart';
 import 'package:hookah_pos/services/fiscal_hub.dart';
 import 'package:hookah_pos/services/kassa_service.dart';
 import 'package:hookah_pos/services/print_hub.dart';
@@ -31,6 +32,17 @@ class _TestAuth implements EngineAuth {
   Future<String?> token({bool force = false}) async => 'test:$uid';
   @override
   Stream<String> get uidChanges => const Stream.empty();
+}
+
+class _Znak implements ChestnyZnakApiService {
+  @override
+  Future<List<ChestnyZnakCodeCheck>> checkCodes(List<String> codes) async => switch (codes.single) {
+        'good' => const [ChestnyZnakCodeCheck(code: 'good', valid: true, alreadyRetired: false, reqId: 'r-1', reqTimestamp: '5')],
+        'fake' => const [ChestnyZnakCodeCheck(code: 'fake', valid: false, alreadyRetired: false, errorMessage: 'не найден')],
+        _ => throw ChestnyZnakApiException('сервис занят'),
+      };
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 class _Kassa extends NoKassaService {
@@ -150,5 +162,20 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 1));
     await FiscalHub.idle();
     expect(k.ids.where((id) => id == r.receiptId), hasLength(1));
+  });
+
+  test('код «Честного ЗНАКа» с айфона проверяет касса заведения', () async {
+    activeChestnyZnakApi = _Znak();
+    addTearDown(() => activeChestnyZnakApi = null);
+    FiscalHub.debugRemote = false;
+    FiscalHub.start();
+    final ok = await FiscalHub.checkCode('good');
+    expect([ok?.valid, ok?.reqId], [true, 'r-1']);
+    final bad = await FiscalHub.checkCode('fake');
+    expect([bad?.valid, bad?.errorMessage], [false, 'не найден']);
+    await expectLater(FiscalHub.checkCode('down'), throwsA(isA<ChestnyZnakApiException>()));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect((await AppScope.col(FiscalHub.collection).get(const GetOptions(source: Source.server))).docs.where((d) => d.id.startsWith('cz_')), isEmpty,
+        reason: 'за собой убрали');
   });
 }

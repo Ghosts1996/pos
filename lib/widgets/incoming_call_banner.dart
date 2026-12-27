@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/employee.dart';
+import '../services/web/web_host.dart';
 import '../services/app_scope.dart';
 import '../services/people_directory.dart';
 import '../theme/app_colors.dart';
@@ -130,6 +131,7 @@ class _IncomingCallBannerState extends State<IncomingCallBanner> {
           if (mounted) setState(() {});
         }));
         SystemSound.play(SystemSoundType.alert);
+        WebHost.beep(urgent: true);
         HapticFeedback.heavyImpact();
       }
       if (mounted) setState(() => _all = list);

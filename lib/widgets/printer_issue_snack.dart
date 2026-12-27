@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../screens/admin/integrations_settings_screen.dart';
@@ -7,6 +8,12 @@ import '../services/app_lock.dart';
 import '../theme/app_colors.dart';
 import '../utils/constants.dart';
 import '../utils/human_error.dart';
+
+/// Айфон сам к принтеру не подключается.
+const kWebPrintHelp = 'Айфон печатает через кассу заведения. На ней: Админ → «Раздача с этого устройства» → печать';
+
+/// Принтера нет — что сказать.
+String noPrinterText([String rest = '']) => kIsWeb ? '$kWebPrintHelp$rest' : 'Чековый принтер не подключён: Админ → «Интеграции»$rest';
 
 /// Короткое сообщение о проблеме с принтером (SaaS): что случилось — в две
 /// строки, подробности и «Напечатать ещё раз» — в окне «Что делать».
@@ -27,6 +34,7 @@ void showPrinterIssue(
   final messenger = ScaffoldMessenger.maybeOf(context);
   final nav = Navigator.maybeOf(context, rootNavigator: true);
   if (messenger == null || nav == null) return;
+  if (kIsWeb && setup) detail = kWebPrintHelp;
   void open() {
     messenger.hideCurrentSnackBar();
     if (nav.mounted) unawaited(showPrinterHelp(nav.context, title: title, detail: detail, setup: setup, retry: retry));
@@ -99,7 +107,13 @@ class _PrinterHelpState extends State<_PrinterHelp> {
 
   bool get _admin => AppLock.instance.employee?.role == AppConstants.roleAdmin;
 
-  List<String> get _steps => widget.setup
+  List<String> get _steps => kIsWeb
+      ? const [
+          'Айфон печатает через кассу заведения на Android или Windows. Проверьте, что она включена и на ней открыт ZalPOS.',
+          'На ней: Админ → «Раздача с этого устройства» → включите печать.',
+          'Проверьте на ней бумагу и «Тестовую печать»: Админ → «Интеграции» → «Чековый принтер».',
+        ]
+      : widget.setup
       ? const [
           'Включите принтер и подключите его к той же сети Wi-Fi, что и касса (или по Bluetooth, USB).',
           'Администратор: Админ → «Интеграции» → «Чековый принтер». Принтер кухни или бара — там же, «Принтеры цехов».',

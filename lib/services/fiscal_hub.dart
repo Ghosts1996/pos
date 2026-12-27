@@ -7,14 +7,17 @@ import 'package:flutter/foundation.dart';
 import '../build_info.dart';
 import '../data/app_db.dart';
 import '../models/fiscal_receipt.dart';
+import '../utils/human_error.dart';
 import '../utils/z_report.dart';
 import 'app_scope.dart';
+import 'chestny_znak_api_service.dart';
 import 'device_name.dart';
 import 'fiscal_failed.dart';
 import 'fiscal_queue.dart';
 import 'guest_receipt.dart';
 import 'kassa_service.dart';
 import 'people_directory.dart';
+import 'piot_service.dart';
 import 'print_hub.dart' show PrintHub;
 
 /// Кассовые чеки с айфона (54-ФЗ). Браузер не может обратиться ни к
@@ -131,6 +134,58 @@ class FiscalHub {
     } catch (_) {}
   }
 
+  /// Проверить код маркировки в «Честном ЗНАКе»: ТС ПИоТ стоит в сети
+  /// заведения, со страницы к нему не достучаться — спрашивает касса.
+  static Future<ChestnyZnakCodeCheck?> checkCode(String code) async {
+    final ref = _col.doc('cz_${PrintHub.nowMs()}_$_me');
+    try {
+      await ref.set({'status': 'new', 'cz': code, 'createdAt': PrintHub.nowMs()}).timeout(const Duration(seconds: 6));
+      final d = await _wait(ref, const Duration(seconds: 12));
+      if (d == null || d['status'] != 'done') {
+        throw ChestnyZnakApiException('${d?['error'] ?? 'касса заведения с Android или Windows не ответила'}');
+      }
+      final r = d['czResult'];
+      if (r is! Map) return null; // проверка в заведении не подключена
+      return ChestnyZnakCodeCheck(
+        code: code,
+        valid: r['valid'] == true,
+        alreadyRetired: r['retired'] == true,
+        errorMessage: r['error'] as String?,
+        raw: const {},
+        reqId: '${r['reqId'] ?? ''}',
+        reqTimestamp: '${r['reqAt'] ?? ''}',
+        offline: r['offline'] == true,
+      );
+    } on TimeoutException {
+      throw ChestnyZnakApiException('нет связи');
+    } finally {
+      unawaited(ref.delete().catchError((Object _) {}));
+    }
+  }
+
+  static Future<void> _checkCode(DocumentReference<Map<String, dynamic>> ref, String raw) async {
+    try {
+      final piot = activePiot, api = activeChestnyZnakApi;
+      final list = piot != null ? await piot.checkCodes([raw]) : api != null ? await api.checkCodes([raw]) : const <ChestnyZnakCodeCheck>[];
+      final r = list.isEmpty ? null : list.first;
+      await ref.update({
+        'status': 'done',
+        'doneAt': PrintHub.nowMs(),
+        if (r != null)
+          'czResult': {
+            'valid': r.valid,
+            'retired': r.alreadyRetired,
+            if (r.errorMessage != null) 'error': r.errorMessage,
+            'reqId': r.reqId,
+            'reqAt': r.reqTimestamp,
+            'offline': r.offline,
+          },
+      });
+    } catch (e) {
+      await ref.update({'status': 'error', 'error': humanError(e, lower: true), 'doneAt': PrintHub.nowMs()}).catchError((Object _) {});
+    }
+  }
+
   /// Закрыть смену ККТ в зале (Z-отчёт) руками кассы заведения.
   static Future<ZFiscal> closeShift(String uuid, {ZFiscal? was}) async {
     final ref = _col.doc(_doc(uuid));
@@ -157,7 +212,7 @@ class FiscalHub {
   static void watchPending() {
     if (_waiting != null) return;
     _waiting = _col.where('status', whereIn: const ['new', 'sending']).snapshots().listen(
-        (s) => FiscalQueue.pending.value = s.docs.where((d) => d.data()['z'] == null).length,
+        (s) => FiscalQueue.pending.value = s.docs.where((d) => d.data()['receipt'] != null).length,
         onError: (_) {});
   }
 
@@ -167,7 +222,7 @@ class FiscalHub {
   static StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
   static Timer? _timer;
   static final Map<String, DateTime> _far = {}; // до ККТ отсюда не достучались
-  static Set<String> _open = {};
+  static Set<String> _open = {}, _codes = {};
   static Future<void> _chain = Future.value();
   static final Set<String> _busy = {};
 
@@ -175,6 +230,7 @@ class FiscalHub {
     if (!kSaasMode || remote || _sub != null) return;
     _sub = _col.where('status', whereIn: const ['new', 'sending']).snapshots().listen((s) {
       _open = {for (final d in s.docs) d.id};
+      _codes = {for (final d in s.docs) if (d.data()['cz'] is String) d.id};
       _pump();
     }, onError: (_) {});
     var ticks = 0;
@@ -197,8 +253,9 @@ class FiscalHub {
   static Future<void> idle() => _chain;
 
   static void _pump() {
-    if (!kassaService.isAvailable) return;
     for (final id in _open) {
+      // Коды проверяет любая касса, где подключена проверка; чеки — где ККТ.
+      if (!(_codes.contains(id) ? activePiot != null || activeChestnyZnakApi != null : kassaService.isAvailable)) continue;
       final far = _far[id];
       if (far != null && DateTime.now().difference(far) < const Duration(minutes: 1)) continue;
       if (!_busy.add(id)) continue;
@@ -226,6 +283,7 @@ class FiscalHub {
     final ref = _col.doc(id);
     final d = await _claim(ref);
     if (d == null) return;
+    if (d['cz'] is String) return _checkCode(ref, d['cz'] as String);
     if (d['z'] is String) {
       final z = await closeLocalKkts(d['z'] as String, was: d['was'] is Map ? ZFiscal.fromMap(Map<String, dynamic>.from(d['was'] as Map)) : null);
       await ref.update(z == null

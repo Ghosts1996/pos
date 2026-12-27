@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import '../../build_info.dart';
@@ -135,10 +136,18 @@ class _SignalsSettingsScreenState extends State<SignalsSettingsScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                 children: [
                   _kitchen(),
-                  _waiter(),
-                  _relays(),
-                  _printer(),
-                  _lan(),
+                  if (kIsWeb)
+                    const _Section(icon: Icons.phone_iphone, title: 'На айфоне', children: [
+                      _Hint('Вызовы гостей, готовые блюда, заказы и брони касса показывает карточкой со звуком, пока она открыта на экране. '
+                          'Экран погас или открыта другая программа — сигнала не будет: так устроен айфон. '
+                          'Для официанта с телефоном в кармане подойдёт касса на Android.'),
+                    ])
+                  else ...[
+                    _waiter(),
+                    _relays(),
+                    _printer(),
+                    _lan(),
+                  ],
                 ],
               ),
       ),

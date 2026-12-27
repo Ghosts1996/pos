@@ -31,6 +31,16 @@ class WebHost {
     if (kIsWeb) await host.checkUpdate();
   }
 
+  /// Звук события: у страницы нет уведомлений айфона, пока она не на экране.
+  static void beep({required bool urgent}) {
+    if (kIsWeb) host.beep(urgent);
+  }
+
+  /// Отдать файл через «Поделиться».
+  static Future<void> saveFile(String name, String text, String type) async {
+    if (kIsWeb) await host.saveFile(name, text, type);
+  }
+
   /// Открыть новую версию (страница перезагрузится).
   static void applyUpdate() {
     if (kIsWeb) host.applyUpdate();

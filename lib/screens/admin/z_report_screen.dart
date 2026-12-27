@@ -12,6 +12,7 @@ import '../../utils/adaptive.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/z_report.dart';
+import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/shift_flow.dart';
 
 /// Админ → «Z-отчёт»: снять Z-отчёт (он же закрывает смену заведения и,
@@ -187,8 +188,8 @@ class _ZReportDetailScreenState extends State<ZReportDetailScreen> {
   Future<void> _print(ZReport z) async {
     final printer = activeReceiptPrinter;
     if (printer == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Чековый принтер не подключён (Админ → Интеграции). Отчёт можно скопировать')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(noPrinterText('. Отчёт можно скопировать'))));
       return;
     }
     final venue = VenueService.instance.cached.name;

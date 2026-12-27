@@ -112,6 +112,50 @@
     const again = box.querySelector("button");
     if (again) again.onclick = () => location.reload();
   }
+  // Звук вызовов и новых заказов. Айфон разрешает звук после первого касания;
+  // «playback» — чтобы он был слышен и в тихом режиме, как у плееров.
+  let audio = null;
+  function sound() {
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (!A) return null;
+    if (!audio) {
+      try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) { /* старый Safari */ }
+      audio = new A();
+    }
+    if (audio.state !== "running") audio.resume().catch(() => {});
+    return audio;
+  }
+  for (const e of ["touchend", "click", "keydown"]) window.addEventListener(e, sound, { capture: true, passive: true });
+  window.zalHost.beep = (urgent) => {
+    const a = sound();
+    if (!a) return;
+    const notes = urgent ? [880, 1175, 880, 1175] : [988, 1319];
+    notes.forEach((f, i) => {
+      const t = a.currentTime + 0.02 + i * 0.19, o = a.createOscillator(), g = a.createGain();
+      o.type = "triangle";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(urgent ? 0.9 : 0.5, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      o.connect(g).connect(a.destination);
+      o.start(t);
+      o.stop(t + 0.2);
+    });
+    window.zalHost.beeps = (window.zalHost.beeps || 0) + 1;
+  };
+  /** Отдать файл: «Поделиться» айфона — в «Файлы», почту, таблицы. */
+  window.zalHost.saveFile = async (name, text, type) => {
+    const file = new File([text], name, { type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === "AbortError") return true; }
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    return true;
+  };
   window.zalHost.failed = failed;
   function run() {
     loading("Открываем кассу…");

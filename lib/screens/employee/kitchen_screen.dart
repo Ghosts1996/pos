@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../build_info.dart';
+import '../../services/web/web_host.dart';
 import '../../services/staff_device_service.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -187,6 +189,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
     // На Windows это системный сигнал; на Android звук даёт уведомление с
     // громкостью будильника — оно само повторяется, пока его не снимут.
     SystemSound.play(SystemSoundType.alert);
+    if (kIsWeb && !first) WebHost.beep(urgent: true); // первый раз звучит карточка
     if (!first) return;
     unawaited(NotificationService.instance
         .showAlarm(id: _alarmId, title: _stationOrderTitle, body: '${call.tableName}: ${call.summary}')

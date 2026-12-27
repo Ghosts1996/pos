@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../services/win/attention_stub.dart' if (dart.library.ffi) '../services/win/attention_ffi.dart';
+import '../services/web/web_host.dart';
 import '../theme/app_colors.dart';
 
 /// Одно сообщение поверх кассы.
@@ -14,7 +17,7 @@ class WinAlert {
   const WinAlert(this.id, this.title, this.body, this.urgent, this.at);
 }
 
-/// Уведомления кассы на Windows: система для них плагина не даёт, поэтому
+/// Уведомления кассы на Windows и на айфоне (веб-касса): система для них плагина не даёт, поэтому
 /// касса показывает их сама — карточкой справа сверху на любом экране, со
 /// звуком. Те же события, что приходят на Android: вызов гостя, заказ из
 /// приложения, бронь, «готово» и напоминания по времени.
@@ -27,7 +30,7 @@ class WinAlerts {
   static final _seen = <int, DateTime>{};
 
   /// Тесты слушают вместо звука.
-  static void Function({required bool urgent}) attention = winAttention;
+  static void Function({required bool urgent}) attention = kIsWeb ? WebHost.beep : winAttention;
 
   static void show(int id, String title, String body, {bool urgent = false}) {
     // То же событие второй раз (обновился список) — без второго звука.
@@ -40,7 +43,7 @@ class WinAlerts {
     now.value = list.length > 4 ? list.sublist(list.length - 4) : list;
     attention(urgent: urgent);
     _hide.remove(id)?.cancel();
-    _hide[id] = Timer(Duration(seconds: urgent ? 40 : 15), () => close(id));
+    _hide[id] = Timer(Duration(seconds: kIsWeb ? 10 : urgent ? 40 : 15), () => close(id)); // на айфоне карточка закрывает верх экрана
   }
 
   static void schedule(int id, DateTime when, String title, String body, {bool urgent = false}) {
@@ -83,7 +86,7 @@ class WinAlertsHost extends StatelessWidget {
         Positioned(
           top: 12,
           right: 12,
-          width: 340,
+          width: math.min(340, MediaQuery.sizeOf(context).width - 24),
           child: ValueListenableBuilder<List<WinAlert>>(
             valueListenable: WinAlerts.now,
             builder: (_, list, __) => Column(

@@ -18,6 +18,7 @@ import '../../utils/money.dart';
 import '../../utils/parse.dart';
 import '../../utils/purchase_plan.dart';
 import '../../utils/table_label.dart' show pluralRu;
+import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/editor_parts.dart';
 import '../../widgets/empty_state_card.dart';
 import 'receiving_screen.dart';
@@ -158,7 +159,7 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
 
   Future<void> _print() async {
     final printer = activeReceiptPrinter;
-    if (printer == null) return _say('Чековый принтер не подключён: Админ → «Интеграции»');
+    if (printer == null) return _say(noPrinterText());
     final now = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
     try {

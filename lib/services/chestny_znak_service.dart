@@ -7,6 +7,7 @@ import 'app_scope.dart';
 import '../models/fiscal_receipt.dart';
 import '../models/marking_code.dart';
 import 'chestny_znak_api_service.dart';
+import 'fiscal_hub.dart';
 import 'piot_service.dart';
 
 /// Маркировка «Честный знак».
@@ -124,6 +125,9 @@ class ChestnyZnakService {
   /// продолжает работать только на локальной проверке [isAlreadySold], без
   /// онлайн-части.
   Future<ChestnyZnakCodeCheck?> checkOnlineStatus(MarkingCode code) async {
+    if (FiscalHub.remote) {
+      return activePiot == null && activeChestnyZnakApi == null ? null : FiscalHub.checkCode(code.forKkt);
+    }
     // ТС ПИоТ (с 2026 — обязательный способ проверки) — если подключён.
     final piot = activePiot;
     if (piot != null) {

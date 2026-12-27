@@ -276,6 +276,70 @@ const parts = {
     return undefined;
   },
 
+  // Меню сотрудника, кухня, вызов гостя со звуком, предчек через кассу заведения.
+  async staff() {
+    const t = await venue("cafe8");
+    await k.ref(`${t}/settings/integrations`).set({ printHub: true });
+    const { page } = await k.phone();
+    await connect(page, "cafe8", "Телефон");
+    await enter(page);
+    // Стенд — касса заведения: отметилась и забирает задания печати.
+    const jobs = [];
+    const beat = () => k.ref(`${t}/printJobs/_hub`).set({ seenAt: Date.now(), hubId: "stand", label: "Касса у бара" });
+    await beat();
+    const off = k.ref(`${t}/printJobs/_hub`).parent.onSnapshot((q) => q.docs.forEach((d) => {
+      if (d.id === "_hub" || !d.data().data) return;
+      jobs.push({ bytes: Buffer.from(d.data().data, "base64").length, ...d.data(), data: undefined });
+      d.ref.delete();
+    }));
+    const [part, of] = (process.env.PART || "1/1").split("/").map(Number);
+    if (part === 1 && !process.env.FROM8) {
+    await openTable(page, 1);
+    await addCoffee(page);
+    await k.tap(page, /^Предчек/);
+    await until("предчек ушёл на кассу заведения", async () => jobs.length > 0).catch(async (e) => { await shot(page, "precheck"); throw new Error(`${e.message}; ${(await k.texts(page)).join(" | ").slice(0, 400)}`); });
+    assert.ok(jobs[0].bytes > 500, `пустой предчек: ${JSON.stringify(jobs[0])}`);
+    await page.waitForTimeout(1200);
+    await shot(page, "precheck");
+    // Гость зовёт официанта: карточка и звук.
+    const beeps = () => page.evaluate(() => window.zalHost.beeps || 0);
+    const was = await beeps();
+    await k.ref(`${t}/waiterCalls/w1`).set({ tableId: "t2", tableName: "Стол 2", type: "waiter", status: "new", createdAt: new Date() });
+    await until("звук вызова", async () => (await beeps()) > was);
+    await shot(page, "call");
+    if ((await k.texts(page)).some((x) => /^Назад/.test(x))) await k.tap(page, /^Назад/);
+    await k.wait(page, /Стол 2/);
+    }
+    const names = (process.env.FROM8 ? [] : ["Кухня и бар", "Очередь заказов", "Брони", "Лист ожидания", "X-отчёт", "Касса", "История чеков", "Остатки склада"]).concat(["Ревизия", "Бой посуды", "Журналы и чек-листы", "Полка миксов", "Барная полка", "Кеги на кране", "Вскрытие бутылок", "Обновления"]);
+    const bad = [], open = [];
+    for (const name of names.filter((_, i) => i % of === part - 1)) {
+      const before = k.kassaErrors.length;
+      try {
+        await k.tap(page, /^Открыть меню/);
+        await page.waitForTimeout(500);
+        const there = async () => (await k.texts(page)).some((x) => x.startsWith(name));
+        for (let i = 0; i < 6 && !(await there()); i++) { await page.mouse.move(120, 420); await page.mouse.wheel(0, 260); await page.waitForTimeout(200); }
+        if (!(await there())) { await page.touchscreen.tap(380, 400); await page.waitForTimeout(400); continue; } // у этого заведения выключено
+        await k.tap(page, new RegExp(`^${name}`));
+        await page.waitForTimeout(1200);
+        open.push(name);
+        await shot(page, `st-${names.indexOf(name)}`);
+        const seen = (await k.texts(page)).join(" | ");
+        if (/не загрузил|Ошибка|Exception|Unsupported/i.test(seen)) bad.push(`${name}: ${seen.slice(0, 250)}`);
+        for (let i = 0; i < 3 && !(await k.texts(page)).some((x) => /^Открыть меню/.test(x)); i++) {
+          const back = (await k.texts(page)).find((x) => /^(Назад|Закрыть|Понятно|Отмена|Позже)/.test(x));
+          if (back) await k.tap(page, new RegExp(`^${back.split(/\n/)[0]}`)); else await page.keyboard.press("Escape");
+          await page.waitForTimeout(500);
+        }
+      } catch (e) { bad.push(`${name}: ${e.message.slice(0, 250)}`); break; }
+      const errs = k.kassaErrors.slice(before);
+      if (errs.length) bad.push(`${name}: ${errs.join("; ").slice(0, 300)}`);
+    }
+    off();
+    k.say(`  открыто: ${open.join(", ")}`);
+    assert.deepEqual(bad, []);
+  },
+
   // Все экраны меню администратора открываются.
   async screens() {
     await venue("cafe7");

@@ -429,6 +429,10 @@ class _CameraVideoState extends State<CameraVideo> {
   @override
   Widget build(BuildContext context) {
     if (!CameraVideo.supported()) {
+      if (kIsWeb) {
+        return _note(Icons.ondemand_video_outlined,
+            'Видео с камеры открывается на кассе с Android или Windows. С айфона смотрите в приложении самой камеры.');
+      }
       final app = cameraOfficialApp(widget.vendor);
       return _note(Icons.ondemand_video_outlined, 'На этом устройстве видео камеры открывается в VLC',
           action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [

@@ -8,6 +8,7 @@ import '../../models/inventory_models.dart';
 import '../../models/menu_models.dart';
 import '../../models/session_model.dart';
 import '../employee/x_report_screen.dart' show terminalByBank;
+import '../../services/web/web_host.dart';
 import '../../services/firestore_service.dart';
 import '../../services/printer_service.dart';
 import '../../services/venue_service.dart';
@@ -470,7 +471,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _exportTable(List<SessionModel> sessions, DateTimeRange range) async {
     final rows = _salesRows(sessions);
     final messenger = ScaffoldMessenger.of(context);
-    if (!kIsWeb) {
+    {
       try {
         String cell(String v) {
           final t = v.replaceAll('"', '""');
@@ -478,8 +479,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
         }
         // BOM — чтобы Excel сразу открыл кириллицу, а не «крякозябры».
         final csv = '﻿${rows.map((r) => r.map(cell).join(';')).join('\r\n')}\r\n';
+        final name = 'Продажи ${_formatRange(range).replaceAll(' — ', '–')}.csv';
+        if (kIsWeb) return await WebHost.saveFile(name, csv, 'text/csv');
         final dir = await getTemporaryDirectory();
-        final file = File('${dir.path}/Продажи ${_formatRange(range).replaceAll(' — ', '–')}.csv');
+        final file = File('${dir.path}/$name');
         await file.writeAsString(csv);
         final res = await OpenFilex.open(file.path, type: 'text/csv');
         if (res.type == ResultType.done) return;
