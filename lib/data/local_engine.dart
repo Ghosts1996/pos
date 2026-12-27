@@ -732,7 +732,16 @@ class LocalEngine {
       await f.parent.create(recursive: true);
       final tmp = File('${f.path}.tmp');
       await tmp.writeAsString(content(), flush: true);
-      await tmp.rename(f.path);
+      // Windows: антивирус или поиск на миг держат прежний файл — повторяем.
+      for (var i = 1;; i++) {
+        try {
+          await tmp.rename(f.path);
+          break;
+        } on FileSystemException {
+          if (i >= 6 || !tmp.existsSync()) rethrow;
+          await Future<void>.delayed(Duration(milliseconds: 25 * i));
+        }
+      }
     });
     _writeChains[name] = next.catchError((_) {});
     return next;

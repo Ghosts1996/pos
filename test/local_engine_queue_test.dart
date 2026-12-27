@@ -85,10 +85,21 @@ void main() {
   }
 
   Future<void> until(bool Function() ok) async {
-    for (var i = 0; i < 400 && !ok(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+    // Windows: файл, который касса сейчас пишет, прочитать нельзя — ещё раз.
+    bool now() {
+      try {
+        return ok();
+      } on FileSystemException {
+        return false;
+      }
     }
-    expect(ok(), isTrue);
+
+    var done = now();
+    for (var i = 0; i < 400 && !done; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      done = now();
+    }
+    expect(done, isTrue);
   }
 
   test('«слишком часто» и чужие страницы вместо сервера — чек ждёт в очереди и уходит', () async {
