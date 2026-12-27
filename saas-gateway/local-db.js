@@ -768,6 +768,8 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     /** Версия «на сейчас»: не меньше всех прежних и не больше будущих. */
     clock: () => Math.max(clock, now() * 1000),
     exists: (p) => docs.has(p),
+    /** Адреса всех документов — для копии базы. */
+    paths: () => [...docs.keys()],
     raw: (p) => docs.get(p),
     runSpec: (spec) => run(spec),
     /** Документ есть и подходит под коллекцию и условия запроса (без сортировки и лимита). */

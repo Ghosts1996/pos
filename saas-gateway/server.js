@@ -3762,6 +3762,7 @@ function scheduleDailyJob(name, intervalMs, run, firstDelayMs = 5 * 60 * 1000) {
       }
       const last = (await ref().get()).data()?.[name]?.toMillis?.() ?? 0;
       known = last;
+      if (st.lastOkAt && st.lastOkAt.toMillis) backupOkAt = st.lastOkAt.toMillis();
       if (Date.now() - last < intervalMs - 60 * 60 * 1000) return;
       known = Date.now();
       await ref().set({ [name]: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
@@ -8014,7 +8015,10 @@ const BACKUP_KEEP = Math.max(1, Number(process.env.BACKUP_KEEP) || 14);
 const BACKUP_MAX_DOCS = Math.max(100, Number(process.env.BACKUP_MAX_DOCS) || 20000);
 // Копия читает базу целиком (каждый документ — чтение из суточного лимита
 // Firebase), поэтому по умолчанию раз в 3 дня; чаще — BACKUP_INTERVAL_HOURS.
-const BACKUP_INTERVAL_MS = Math.max(1, Number(process.env.BACKUP_INTERVAL_HOURS) || 72) * 60 * 60 * 1000;
+// Своя база (DATA_LOCAL) квоты не тратит: копия каждые сутки и без предела на
+// число документов — предел остался от Firebase, и выросшая база молча
+// переставала копироваться.
+const BACKUP_INTERVAL_MS = Math.max(1, Number(process.env.BACKUP_INTERVAL_HOURS) || (DATA_LOCAL ? 24 : 72)) * 60 * 60 * 1000;
 // Вложенные коллекции, которые не всегда удаётся найти выборкой (пустые
 // у первых документов): известные заранее + найденные по ходу обхода.
 const KNOWN_SUBCOLLECTIONS = [...TENANT_SUBCOLLECTIONS, "visits", "messages", "logins"];
@@ -8055,7 +8059,38 @@ async function discoverCollectionIds(firestore) {
   return [...groups].sort();
 }
 
+/** Копия своей базы: по документу в строке, всё на один момент. Сжатие и
+ *  запись — вне основного потока, кассы не ждут. */
+async function dumpLocalBase(file) {
+  const store = localDataStore();
+  const cols = new Set();
+  const lines = [];
+  for (const p of store.paths()) {
+    const parts = p.split("/");
+    if (supportUseLocal && SUPPORT_LOCAL_COLLECTIONS.has(parts[0])) continue;
+    cols.add(parts[parts.length - 2]);
+    lines.push(`${JSON.stringify(p)}:${JSON.stringify(serializeFirestoreValue(store.raw(p)))}`);
+  }
+  if (!lines.length) throw new Error("база пуста — копию не пишу, прежние на месте");
+  const head = JSON.stringify({ format: 1, createdAt: new Date().toISOString(), collections: [...cols].sort() }).slice(0, -1);
+  const body = Buffer.from(`${head},"docs":{\n${lines.join(",\n")}\n}}`, "utf8");
+  const packed = await new Promise((ok, no) => zlib.gzip(body, (e, x) => (e ? no(e) : ok(x))));
+  // Сначала рядом, проверили — на место: оборванная запись не станет «копией».
+  const tmp = `${file}.part`;
+  try {
+    await fs.promises.writeFile(tmp, packed, { mode: 0o600 });
+    const back = await new Promise((ok, no) => fs.readFile(tmp, (e, x) => (e ? no(e) : zlib.gunzip(x, (z, y) => (z ? no(z) : ok(y))))));
+    if (!back.equals(body)) throw new Error("копия записалась с ошибкой");
+    await fs.promises.rename(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+  return { docs: lines.length, bytes: packed.length };
+}
+
 let backupRunning = null;
+let backupOkAt = 0; // удачная копия — видно в /health
 async function runFirestoreBackup({ reason = "schedule" } = {}) {
   if (backupRunning) return backupRunning;
   backupRunning = (async () => {
@@ -8063,6 +8098,13 @@ async function runFirestoreBackup({ reason = "schedule" } = {}) {
     const statusRef = firestore.collection("platformStatus").doc("backup");
     const startedAt = Date.now();
     try {
+      let made = null;
+      const stamp = new Date().toISOString().replace(/:/g, "-").slice(0, 16);
+      const file = `firestore-${stamp}.json.gz`;
+      if (DATA_LOCAL) {
+        fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
+        made = await dumpLocalBase(path.join(BACKUP_DIR, file));
+      } else {
       // Данные бота поддержки живут на сервере (свои ежедневные копии) — их
       // старые копии в Firestore не перечитываем.
       const ids = (await discoverCollectionIds(firestore))
@@ -8083,14 +8125,15 @@ async function runFirestoreBackup({ reason = "schedule" } = {}) {
         snap.docs.forEach((d) => { docs[d.ref.path] = serializeFirestoreValue(d.data()); });
       }
       fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
-      const stamp = new Date().toISOString().replace(/:/g, "-").slice(0, 16);
-      const file = `firestore-${stamp}.json.gz`;
       const payload = zlib.gzipSync(JSON.stringify({ format: 1, createdAt: new Date().toISOString(), collections: ids, docs }));
       fs.writeFileSync(path.join(BACKUP_DIR, file), payload, { mode: 0o600 });
+      made = { docs: Object.keys(docs).length, bytes: payload.length };
+      }
       // Храним только последние BACKUP_KEEP копий.
       const all = fs.readdirSync(BACKUP_DIR).filter((f) => /^firestore-.*\.json\.gz$/.test(f)).sort();
       all.slice(0, Math.max(0, all.length - BACKUP_KEEP)).forEach((f) => fs.unlinkSync(path.join(BACKUP_DIR, f)));
-      const result = { status: "ok", file, docs: Object.keys(docs).length, bytes: payload.length, ms: Date.now() - startedAt };
+      backupOkAt = Date.now();
+      const result = { status: "ok", file, ...made, ms: Date.now() - startedAt };
       await statusRef.set({
         lastRunAt: admin.firestore.FieldValue.serverTimestamp(),
         lastOkAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -8131,12 +8174,15 @@ function scheduleFirestoreBackup() {
       if (known !== null && Date.now() - known < BACKUP_INTERVAL_MS - 60 * 60 * 1000) return;
       if (rushHour.shouldDefer("backup")) return; // копия читает всю базу — после часа пик
       const st = (await db().collection("platformStatus").doc("backup").get()).data() || {};
-      const last = st.lastRunAt && st.lastRunAt.toMillis ? st.lastRunAt.toMillis() : 0;
+      // Своя база: считаем от удачной копии — не вышло, повторим через час.
+      const mark = DATA_LOCAL ? st.lastOkAt : st.lastRunAt;
+      const last = mark && mark.toMillis ? mark.toMillis() : 0;
       known = last;
       if (Date.now() - last < BACKUP_INTERVAL_MS - 60 * 60 * 1000) return;
-      known = Date.now();
       await runFirestoreBackup({ reason: "schedule" });
+      known = Date.now();
     } catch (e) {
+      known = DATA_LOCAL ? null : Date.now();
       console.error("резервная копия базы:", e.message || e);
     }
   };
@@ -13301,7 +13347,7 @@ function routeRequest(req, res) {
     return sendJson(res, blocked.status, { error: blocked.error, code: blocked.code, gateway: true });
   }
 
-  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { vision: visionSchemaReady, pay: payHealth } });
+  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { backupHours: backupOkAt ? Math.round((Date.now() - backupOkAt) / 3600000) : null, vision: visionSchemaReady, pay: payHealth } });
   // Тарифы для сайта и файлов для ИИ (llms.txt): только то, что и так видно на zalpos.ru.
   if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
   // «Нам доверяют»: название и логотип заведений, которые сами это разрешили.
@@ -13588,5 +13634,6 @@ function scheduleAutoDataMigration() {
 }
 
 module.exports = server;
+server.runFirestoreBackup = runFirestoreBackup;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
 Object.assign(module.exports, { watchman, encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, rolloutFailures, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay, watchRobokassa, platformAlarm, massGuard });
