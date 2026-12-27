@@ -199,7 +199,17 @@ class _CameraVideoState extends State<CameraVideo> {
           if (mounted) setState(() => _status = 'Соединяемся с камерой через кассу заведения…');
           // Через кассу заведения поток идёт по интернету — берём лёгкий
           // (у Tapo stream2 вместо stream1): без рывков и подвисаний.
-          var local = await CamRelay.instance.tunnel(relayStream(lan.first));
+          void tell() {
+            if (mounted && run == _run) setState(() => _status = CamRelay.instance.step.value);
+          }
+
+          CamRelay.instance.step.addListener(tell);
+          String local;
+          try {
+            local = await CamRelay.instance.tunnel(relayStream(lan.first));
+          } finally {
+            CamRelay.instance.step.removeListener(tell);
+          }
           linked = true;
           if (mounted) setState(() => _status = 'Касса заведения на связи, запускаем видео…');
           if (Uri.parse(local).userInfo.isEmpty) {

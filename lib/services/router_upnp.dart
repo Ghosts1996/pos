@@ -109,6 +109,27 @@ class RouterUpnp {
   }
 
   // -------------------------------------------------------------- UPnP
+  static UpnpGateway? _known;
+  static DateTime? _knownAt;
+  static Future<UpnpGateway?>? _asking;
+
+  /// Роутер этой сети: ищем не чаще раза в 10 минут, в том числе когда его нет.
+  static Future<UpnpGateway?> gateway() {
+    final at = _knownAt;
+    if (at != null && DateTime.now().difference(at) < const Duration(minutes: 10)) return Future.value(_known);
+    return _asking ??= () async {
+      try {
+        _known = await discover();
+      } catch (_) {
+        _known = null;
+      } finally {
+        _knownAt = DateTime.now();
+        _asking = null;
+      }
+      return _known;
+    }();
+  }
+
   static Future<UpnpGateway?> _discover() async {
     final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     final locations = <String>{};
@@ -171,25 +192,31 @@ class UpnpGateway {
   }
 
   /// Открыть внешний порт на камеру; вернуть номер порта.
-  Future<int> map(String host, int port) async {
+  Future<int> map(String host, int port, {String protocol = 'TCP', String name = 'ZalPOS camera', int lease = 0}) async {
     final rnd = Random();
     String? last;
     for (var i = 0; i < 4; i++) {
       final ext = i == 0 ? 20000 + (port % 1000) * 10 + int.parse(host.split('.').last) % 10 : 20000 + rnd.nextInt(20000);
       try {
         await _soap('AddPortMapping',
-            '<NewRemoteHost></NewRemoteHost><NewExternalPort>$ext</NewExternalPort><NewProtocol>TCP</NewProtocol>'
+            '<NewRemoteHost></NewRemoteHost><NewExternalPort>$ext</NewExternalPort><NewProtocol>$protocol</NewProtocol>'
             '<NewInternalPort>$port</NewInternalPort><NewInternalClient>$host</NewInternalClient>'
-            '<NewEnabled>1</NewEnabled><NewPortMappingDescription>ZalPOS camera</NewPortMappingDescription>'
-            '<NewLeaseDuration>0</NewLeaseDuration>');
+            '<NewEnabled>1</NewEnabled><NewPortMappingDescription>$name</NewPortMappingDescription>'
+            '<NewLeaseDuration>$lease</NewLeaseDuration>');
         return ext;
       } catch (e) {
         last = '$e';
+        // Часть роутеров умеет только «насовсем» — тогда закрываем сами.
+        lease = 0;
       }
     }
     throw 'Роутер не разрешил открыть порт камеры${last == null ? '' : ' ($last)'}. '
         'Откройте порт вручную в настройках роутера или смотрите через кассу заведения.';
   }
+
+  /// Закрыть порт, открытый [map].
+  Future<void> unmap(int ext, String protocol) => _soap('DeletePortMapping',
+      '<NewRemoteHost></NewRemoteHost><NewExternalPort>$ext</NewExternalPort><NewProtocol>$protocol</NewProtocol>');
 
   Future<String> _soap(String action, String args) async {
     final body = '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '

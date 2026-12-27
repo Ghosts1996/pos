@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/widgets/cam_relay_hold_card.dart';
 import 'package:hookah_pos/services/cam_relay.dart';
+import 'package:hookah_pos/services/router_upnp.dart';
 import 'package:hookah_pos/widgets/camera_video.dart';
 import 'package:hookah_pos/services/camera_app_launcher.dart';
 
@@ -123,6 +126,44 @@ void main() {
     expect(cameraOfficialApp('template'), isNull);
   });
 
+  test('первый запрос плеера не теряется, пока касса подключается к камере', () async {
+    // 27.12.2026, видео владельца не шло ни байта: канал есть, а DESCRIBE пропал.
+    SharedPreferences.setMockInitialValues({});
+    final got = BytesBuilder();
+    final cam = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    cam.listen((s) => s.listen((b) {
+          got.add(b);
+          s.add(latin1.encode('RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n'));
+        }));
+    final ch = _Channel();
+    CamRelay.instance.debugRelay(ch, '127.0.0.1', cam.port, _Pc());
+    final ask = latin1.encode('OPTIONS rtsp://127.0.0.1:1/x RTSP/1.0\r\nCSeq: 1\r\n\r\n');
+    void push(int type, [List<int> body = const []]) =>
+        ch.onMessage!(RTCDataChannelMessage.fromBinary(CamRelay.frame(type, 1, body)));
+    push(1);
+    push(2, ask); // в тот же миг, соединения с камерой ещё нет
+    for (var i = 0; i < 50 && ch.sent.where((f) => f.type == 2).isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(latin1.decode(got.takeBytes()), startsWith('OPTIONS rtsp://127.0.0.1:${cam.port}/x'));
+    expect(latin1.decode(ch.sent.firstWhere((f) => f.type == 2).body), startsWith('RTSP/1.0 200'));
+    await cam.close();
+  });
+
+  test('вход, открытый роутером, дописывается рядом со своим адресом', () {
+    const sdp = 'v=0\r\nm=audio 9 X 1\r\na=candidate:1 1 udp 2122260223 172.17.0.1 4000 typ host generation 0\r\n'
+        'a=candidate:2 1 udp 2122260223 192.168.5.7 5000 typ host generation 0\r\na=mid:0\r\n'
+        'm=application 9 X 1\r\na=candidate:3 1 udp 2122260223 192.168.5.7 6000 typ host generation 0\r\na=mid:1\r\n';
+    final own = CamRelay.lanCandidate(sdp, '192.168.5.1')!;
+    expect((own.host, own.port), ('192.168.5.7', 5000));
+    final l = CamRelay.withCandidate(sdp, '203.0.113.20', 21000, own.host, own.port).split('\r\n');
+    final at = l.indexWhere((x) => x.contains(' 203.0.113.20 21000 typ srflx raddr 192.168.5.7 rport 5000'));
+    expect(l[at - 1], contains('192.168.5.7 5000 typ host'));
+    expect(l.length, sdp.split('\r\n').length + 1);
+    expect(CamRelay.lanCandidate('v=0', '192.168.5.1'), isNull);
+    expect(CamRelay.withCandidate('v=0', '1.2.3.4', 1, '192.168.5.7', 5000), 'v=0');
+  });
+
   test('STUN — свой сервер в РФ первым', () {
     expect(CamRelay.iceServers.first['urls'], contains('zalpos.ru'));
   });
@@ -130,6 +171,7 @@ void main() {
   testWidgets('«Раздавать камеры»: переключатель запоминается', (t) async {
     SharedPreferences.setMockInitialValues({});
     CamRelayHoldCard.supported = () => true;
+    RouterUpnp.discover = () async => null;
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: CamRelayHoldCard())));
     await t.pumpAndSettle();
     expect(find.text('Раздавать камеры'), findsOneWidget);
@@ -137,4 +179,17 @@ void main() {
     await CamRelay.setHold(true);
     expect(await CamRelay.holdOn(), isTrue);
   });
+}
+
+class _Channel extends RTCDataChannel {
+  final sent = <({int type, int id, Uint8List body})>[];
+  @override
+  Future<void> send(RTCDataChannelMessage m) async => sent.add(CamRelay.unframe(m.binary)!);
+  @override
+  dynamic noSuchMethod(Invocation i) => null;
+}
+
+class _Pc implements RTCPeerConnection {
+  @override
+  dynamic noSuchMethod(Invocation i) => null;
 }

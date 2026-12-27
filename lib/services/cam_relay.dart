@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,7 @@ import 'app_scope.dart';
 import 'printers/lan_scan.dart' show isPrivateLan;
 import '../data/server_clock.dart';
 import 'camera_onvif.dart';
+import 'router_upnp.dart';
 
 /// Камера через кассу заведения (только SaaS).
 ///
@@ -55,6 +57,9 @@ class CamRelay {
   /// Сколько ждёт запасное устройство (без «передаёт камеры»).
   static Duration holdDelay = const Duration(milliseconds: 2500);
 
+  /// Сколько служба ждёт ответа от окна кассы на том же устройстве.
+  static Duration serviceDelay = const Duration(milliseconds: 4000);
+
   static const _open = 1, _data = 2, _close = 3, _creds = 4;
 
   // ---------------------------------------------------------------- кадры
@@ -78,6 +83,14 @@ class CamRelay {
   Timer? _tick;
   final _busy = <String>{};
   int _ticks = 0;
+
+  /// Раздаёт не окно кассы, а её фоновая служба (свой изолят). Окно система
+  /// выгружает, его смахивают — раздача тогда молча пропадала, а плашка
+  /// «Касса на связи» оставалась. Служба — запасная: пока окно живо, просьбы
+  /// берёт оно, она отвечает чуть позже и под своим номером.
+  bool _service = false;
+  bool _windowAlive = true;
+  Future<String> _claimId() async => _service ? '${await myId()}_s' : await myId();
 
   /// Постоянный номер этого устройства как передатчика камер.
   static String? _myId;
@@ -120,7 +133,8 @@ class CamRelay {
   static int nowMs() => (ServerClock.now() ?? DateTime.now()).millisecondsSinceEpoch;
 
   /// Включить ответы на просьбы других касс (вызывается после входа).
-  void start() {
+  void start({bool service = false}) {
+    _service = service;
     _tick ??= Timer.periodic(const Duration(seconds: 10), (_) => _ensure());
     _ensure();
   }
@@ -160,8 +174,18 @@ class CamRelay {
   Future<void> _heartbeat() async {
     try {
       final id = await myId();
+      if (_service) {
+        // Окно кассы само на связи — не мешаем его отметке.
+        final cur = (await AppScope.col('camLinks').doc('relay_$id').get()).data();
+        final at = (cur?['at'] as num?)?.toInt() ?? 0;
+        _windowAlive = cur != null && cur['by'] != 'service' && nowMs() - at < 100000;
+      }
+      // Адрес — заранее: к первой просьбе роутер уже найден.
+      if (await holdOn()) unawaited(RouterUpnp.gateway());
+      if (_service && _windowAlive) return;
       await AppScope.col('camLinks').doc('relay_$id').set({
         'status': 'relay',
+        if (_service) 'by': 'service',
         'device': await deviceLabel(),
         'hold': await holdOn(),
         'at': nowMs(),
@@ -300,10 +324,15 @@ class CamRelay {
       if (age > 15 * 60000) unawaited(AppScope.col('camLinks').doc(id).delete().catchError((Object _) {}));
       return;
     }
-    final me = await myId();
+    final me = await _claimId();
     if ((d['exclude'] is List) && (d['exclude'] as List).contains(me)) return;
     _busy.add(id);
     try {
+      if (_service) {
+        // Окно кассы на этом же телефоне живо — ответит оно.
+        if (_windowAlive) await Future.delayed(serviceDelay);
+        if ((await AppScope.col('camLinks').doc(id).get()).data()?['status'] != 'offer') return;
+      }
       if (!await canReach(host, port)) {
         unawaited(_note('просьбу видело, но камеру $host:$port не достаёт из своей сети', id));
         return;
@@ -333,15 +362,17 @@ class CamRelay {
       await pc.setRemoteDescription(RTCSessionDescription('${d['offer']}', 'offer'));
       final answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      final sdp = await _gathered(pc);
-      await ref.update({'status': 'answered', 'answer': sdp});
+      final way = await _OpenWay.of(await _gathered(pc), const Duration(seconds: 6));
+      await ref.update({'status': 'answered', 'answer': way.sdp});
       unawaited(_note('ответило на просьбу — камера $host:$port', id));
       // Никто не подключился за минуту — закрываем.
       Timer(const Duration(seconds: 60), () {
         if (sockets.isEmpty && pc.connectionState != RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
           pc.close();
+          way.close();
         }
       });
+      _ways[pc] = way;
     } catch (e) {
       // Просьба другой кассы не должна мешать работе этой.
       unawaited(_note('ошибка при ответе: ${'$e'.split('\n').first}', id));
@@ -349,6 +380,9 @@ class CamRelay {
       Timer(const Duration(minutes: 2), () => _busy.remove(id));
     }
   }
+
+  @visibleForTesting
+  void debugRelay(RTCDataChannel ch, String host, int port, RTCPeerConnection pc) => _relayChannel(ch, host, port, {}, pc);
 
   void _relayChannel(RTCDataChannel ch, String host, int port, Map<int, Socket> sockets, RTCPeerConnection pc) {
     void send(Uint8List b) {
@@ -362,6 +396,20 @@ class CamRelay {
     Map<String, String>? creds;
     Map<String, String>? viewerCreds;
     final proxies = <int, RtspCamProxy>{};
+    // Плеер шлёт первый запрос сразу, а с камерой ещё соединяемся: раньше он
+    // терялся, и плеер ждал ответа вечно («на связи, но видео не пошло»).
+    final early = <int, BytesBuilder>{};
+    void toCamera(int id, Uint8List body) {
+      final s = sockets[id];
+      if (s == null) {
+        final b = early[id];
+        if (b != null && b.length < 1 << 20) b.add(body);
+        return;
+      }
+      final out = proxies[id]?.fromClient(body) ?? body;
+      if (out.isNotEmpty) s.add(out);
+    }
+
     ch.onDataChannelState = (s) async {
       if (s == RTCDataChannelState.RTCDataChannelOpen) {
         creds = await CameraSecrets.of(host);
@@ -372,6 +420,7 @@ class CamRelay {
         }
         sockets.clear();
         pc.close();
+        _ways.remove(pc)?.close();
       }
     };
     ch.onMessage = (m) async {
@@ -386,10 +435,12 @@ class CamRelay {
           if (u.isNotEmpty) viewerCreds = {'user': u, 'password': '${j['pass'] ?? ''}'};
         } catch (_) {}
       } else if (f.type == _open) {
+        early[f.id] = BytesBuilder();
         try {
           creds ??= await CameraSecrets.of(host);
           if ((creds?['user'] ?? '').isEmpty && viewerCreds != null) creds = viewerCreds;
           final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
+          if (!early.containsKey(f.id)) return s.destroy(); // плеер уже ушёл
           sockets[f.id] = s;
           final px = proxies[f.id] = RtspCamProxy(host, port, creds?['user'] ?? '', creds?['password'] ?? '');
           late StreamSubscription sub;
@@ -417,15 +468,16 @@ class CamRelay {
             proxies.remove(f.id);
             send(frame(_close, f.id));
           });
+          final waited = early.remove(f.id)!.takeBytes();
+          if (waited.isNotEmpty) toCamera(f.id, waited);
         } catch (_) {
+          early.remove(f.id);
           send(frame(_close, f.id, utf8.encode('connect')));
         }
       } else if (f.type == _data) {
-        final s = sockets[f.id];
-        if (s == null) return;
-        final out = proxies[f.id]?.fromClient(f.body) ?? f.body;
-        if (out.isNotEmpty) s.add(out);
+        toCamera(f.id, f.body);
       } else if (f.type == _close) {
+        early.remove(f.id);
         proxies.remove(f.id);
         sockets.remove(f.id)?.destroy();
       }
@@ -435,6 +487,11 @@ class CamRelay {
   // ------------------------------------------------- смотрящая касса
   final _mine = <String>{};
   final _tunnels = <String, _Tunnel>{};
+  final _ways = <RTCPeerConnection, _OpenWay>{};
+
+  /// Что сейчас происходит с соединением — под крутилкой: видно, на каком
+  /// шаге застряло.
+  final ValueNotifier<String> step = ValueNotifier('');
 
   /// Что последнее случилось в канале (для текста ошибки).
   String? noteFor(String url) {
@@ -458,15 +515,20 @@ class CamRelay {
     final exclude = <String>[];
     final asked = <String>{};
     Object? last;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    Object? direct;
+    // Прямая дорога не нашлась — то же устройство ещё раз, но теперь и этот
+    // телефон просит свой роутер открыть вход.
+    var openWay = false;
+    for (var attempt = 0; attempt < 4; attempt++) {
       final t = _Tunnel();
       try {
-        await t.open(u.host, port, _mine, exclude, asked);
+        await t.open(u.host, port, _mine, exclude, asked, openWay);
         _tunnels[key] = t;
         return t.local(u);
       } catch (e) {
         t.close();
-        last = e;
+        last = direct ?? e;
+        if (t.noWay) last = direct = e;
         if (t.noAnswer) {
           if (attempt == 0) {
             final hint = relaysHint(await relays(forOffers: asked), DateTime.fromMillisecondsSinceEpoch(nowMs()),
@@ -476,9 +538,14 @@ class CamRelay {
           break;
         }
         if (t.relayId == null) break;
+        if (t.noWay && !openWay) {
+          openWay = true;
+          continue;
+        }
         exclude.add(t.relayId!);
       }
     }
+    if (direct != null) throw '$direct';
     // Что сделали устройства заведения с просьбой — по скриншоту видна причина.
     final hint =
         relaysHint(await relays(forOffers: asked), DateTime.fromMillisecondsSinceEpoch(nowMs()), camHost: u.host);
@@ -490,6 +557,30 @@ class CamRelay {
   /// отличие от эфира, два порта: управление и скачивание.
   Future<List<int>> ports(String host, List<int> list) async =>
       [for (final u in await Future.wait([for (final p in list) tunnel('tcp://$host:$p')])) Uri.parse(u).port];
+
+  /// Свой адрес и порт в сети роутера [router] из описания соединения.
+  static ({String host, int port})? lanCandidate(String sdp, String router) {
+    ({String host, int port})? any;
+    for (final m in RegExp(r'a=candidate:\S+ 1 udp \d+ ([\d.]+) (\d+) typ host', caseSensitive: false).allMatches(sdp)) {
+      final c = (host: m.group(1)!, port: int.parse(m.group(2)!));
+      if (!isPrivateLan(c.host)) continue;
+      if (subnetOf(c.host) == subnetOf(router)) return c;
+      any ??= c;
+    }
+    return any;
+  }
+
+  /// Дописать в описание ещё один вход — [ip]:[port], открытый роутером.
+  static String withCandidate(String sdp, String ip, int port, String lanIp, int lanPort) {
+    final nl = sdp.contains('\r\n') ? '\r\n' : '\n';
+    final lines = sdp.split(nl);
+    // Рядом со своим адресом: в описании бывает несколько частей, и вход,
+    // дописанный не в ту, другая сторона не попробует.
+    final at = lines.indexWhere((l) => l.startsWith('a=candidate:') && l.contains(' $lanIp $lanPort typ host'));
+    if (at < 0) return sdp;
+    lines.insert(at + 1, 'a=candidate:9${ip.hashCode & 0xffffff} 1 udp 1677729535 $ip $port typ srflx raddr $lanIp rport $lanPort generation 0');
+    return lines.join(nl);
+  }
 
   static Future<String> _gathered(RTCPeerConnection pc) async {
     final done = Completer<void>();
@@ -512,6 +603,10 @@ class _Tunnel {
   String _user = '', _pass = '';
   bool alive = false;
   bool noAnswer = false;
+
+  /// Устройство ответило, но напрямую до него не достучаться.
+  bool noWay = false;
+  _OpenWay? _way;
   String? relayId;
   String? lastNote;
 
@@ -522,7 +617,9 @@ class _Tunnel {
   }
 
   Future<void> open(String host, int port, Set<String> mine,
-      [List<String> exclude = const [], Set<String>? asked]) async {
+      [List<String> exclude = const [], Set<String>? asked, bool openWay = false]) async {
+    final step = CamRelay.instance.step;
+    step.value = openWay ? 'Ищем другую дорогу до заведения…' : 'Зовём устройство в заведении…';
     final pc = _pc = await createPeerConnection({'iceServers': CamRelay.iceServers});
     final ch = _ch = await pc.createDataChannel('cam', RTCDataChannelInit()..binaryType = 'binary');
     final opened = Completer<void>();
@@ -566,9 +663,14 @@ class _Tunnel {
         _socks.remove(f.id)?.destroy();
       }
     };
-    final offer = await pc.createOffer();
+    // Только данные: звук и видео звонка не нужны, лишние порты — тоже.
+    final offer = await pc.createOffer({
+      'mandatory': {'OfferToReceiveAudio': false, 'OfferToReceiveVideo': false},
+      'optional': [],
+    });
     await pc.setLocalDescription(offer);
-    final sdp = await CamRelay._gathered(pc);
+    var sdp = await CamRelay._gathered(pc);
+    if (openWay) sdp = (_way = await _OpenWay.of(sdp, const Duration(seconds: 5))).sdp;
     final ref = AppScope.col('camLinks').doc();
     mine.add(ref.id);
     asked?.add(ref.id);
@@ -585,12 +687,22 @@ class _Tunnel {
       // Спящий телефон-передатчик видит просьбу при опросе (раз в 10 с),
       // потом проверяет камеру и собирает ответ — это бывает дольше 30 с.
       // Раз устройство просьбу взяло — ждём его ответа ещё до 45 с.
-      var until = DateTime.now().add(const Duration(seconds: 30));
+      // Одно устройство уже пробовали — второе, если оно есть, ответит быстрее.
+      var until = DateTime.now().add(Duration(seconds: exclude.isEmpty ? 30 : 14));
       var extended = false;
+      final asks = DateTime.now();
       while (answer == null && DateTime.now().isBefore(until)) {
         await Future.delayed(const Duration(milliseconds: 800));
         final d = (await ref.get()).data();
+        if (d?['relay'] == null && DateTime.now().difference(asks) > const Duration(seconds: 8)) {
+          // Все, кто на связи, уже сказали «камеру не вижу» — ждать нечего.
+          final list = await CamRelay.relays(forOffers: {ref.id});
+          final now = DateTime.fromMillisecondsSinceEpoch(CamRelay.nowMs());
+          final awake = list.where((r) => now.difference(r.at).inSeconds < 100);
+          if (awake.isNotEmpty && awake.every((r) => r.last.contains('не достаёт'))) break;
+        }
         if (d?['relay'] != null) {
+          step.value = 'Устройство в заведении ответило, соединяемся…';
           relayId = '${d?['relay']}';
           if (!extended) {
             extended = true;
@@ -605,9 +717,16 @@ class _Tunnel {
         throw 'Устройство в заведении взяло просьбу, но не ответило — пробуем другое.';
       }
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
-      await opened.future.timeout(const Duration(seconds: 15), onTimeout: () {
+      final failed = Completer<bool>();
+      pc.onIceConnectionState = (s) {
+        if (s == RTCIceConnectionState.RTCIceConnectionStateFailed && !failed.isCompleted) failed.complete(false);
+      };
+      final ok = await Future.any([opened.future.then((_) => true), failed.future])
+          .timeout(const Duration(seconds: 20), onTimeout: () => false);
+      if (!ok) {
+        noWay = true;
         throw 'Не удалось соединиться с устройством в заведении напрямую — сеть (часто мобильный оператор) не пропускает прямое соединение. Попробуйте другой Wi-Fi.';
-      });
+      }
       await creds.future.timeout(const Duration(seconds: 3), onTimeout: () {});
       // У передатчика может не быть пароля камеры (его вводили на этой
       // кассе) — отдаём его по зашифрованному каналу напрямую передатчику,
@@ -658,10 +777,47 @@ class _Tunnel {
     _socks.clear();
     _server?.close();
     _server = null;
+    _way?.close();
+    _way = null;
     _ch?.close();
     _pc?.close();
     _ch = null;
     _pc = null;
+  }
+}
+
+/// Вход с улицы для прямого соединения: просим роутер (UPnP, как звонки и
+/// приставки) на время просмотра открыть порт к этому соединению и дописываем
+/// его в описание. Без этого два строгих роутера друг друга не находят, а
+/// видео через сервер ZalPOS мы не пускаем. Роутер не умеет — всё как было.
+class _OpenWay {
+  final String sdp;
+  final UpnpGateway? _gw;
+  final int _port;
+  _OpenWay(this.sdp, [this._gw, this._port = 0]);
+
+  static Future<_OpenWay> of(String sdp, Duration limit) async {
+    try {
+      return await _ask(sdp).timeout(limit);
+    } catch (_) {
+      return _OpenWay(sdp);
+    }
+  }
+
+  static Future<_OpenWay> _ask(String sdp) async {
+    final gw = await RouterUpnp.gateway();
+    if (gw == null) return _OpenWay(sdp);
+    final own = CamRelay.lanCandidate(sdp, gw.control.host);
+    if (own == null) return _OpenWay(sdp);
+    final ip = await gw.externalIp();
+    if (ip == null || RouterUpnp.isPrivateIp(ip)) return _OpenWay(sdp);
+    final port = await gw.map(own.host, own.port, protocol: 'UDP', name: 'ZalPOS video', lease: 3600);
+    return _OpenWay(CamRelay.withCandidate(sdp, ip, port, own.host, own.port), gw, port);
+  }
+
+  void close() {
+    final gw = _gw;
+    if (gw != null) unawaited(gw.unmap(_port, 'UDP').catchError((Object _) {}));
   }
 }
 

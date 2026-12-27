@@ -232,6 +232,8 @@ class _HallWatchHandler extends TaskHandler {
             branding: c.branding, slug: c.tenant.slug, chainId: c.tenant.chainId, demo: c.tenant.demo, demoPins: c.tenant.demoPins, demoCode: c.tenant.demoCode);
         // Имена для уведомлений — из копии справочника, которую ведёт касса.
         await People.instance.ensureReady();
+        // Раздача камер — и когда окно кассы закрыто или его выгрузил Android.
+        if (await CamRelay.holdOn()) CamRelay.instance.start(service: true);
       }
       await NotificationService.instance.init();
       await SessionAlertsService.instance.start();
