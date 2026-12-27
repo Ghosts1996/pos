@@ -177,6 +177,13 @@ async function main() {
     check("после законченной раскатки обычный push — ночью", c.at === server.nextRolloutNight(now));
     const d = server.rolloutStartAt("github-now", now, null);
     check("срочная — через 5 минут", d.at === now + 5 * 60000);
+    const job = (tenantId, platform) => ({ tenantId, platform });
+    const w = server.rolloutFailures([job("a", "windows"), job("b", "windows")]);
+    check("упала только касса для Windows у двоих -> Android обновляем дальше", !w.broken && w.noWindows && w.failedTenants.size === 2);
+    const x = server.rolloutFailures([job("a", "android"), job("b", "windows")]);
+    check("по одной упавшей сборке -> раскатка идёт", !x.broken && !x.noWindows);
+    const y = server.rolloutFailures([job("a", "android"), job("a", "android"), job("b", "android")]);
+    check("Android упал у двоих -> стоп", !!y.broken && !y.noWindows);
   }
   {
     // Робокасса: Result URL без параметров — 400 до обращения к базе,

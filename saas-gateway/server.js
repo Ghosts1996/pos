@@ -4557,6 +4557,7 @@ async function requestRollout(sha, by) {
     startAfter: admin.firestore.Timestamp.fromMillis(startAt),
     state: "waiting",
     pausedReason: null,
+    noWindows: false,
     finishedAt: null,
   });
   appRolloutIdleUntil = 0;
@@ -4638,6 +4639,18 @@ function nextRolloutNight(now = Date.now()) {
   return at;
 }
 
+/** Какие сборки этой версии упали: Android у двух заведений — останавливаем
+ *  всё (broken), Windows у двух — перестаём собирать только Windows. */
+function rolloutFailures(jobs) {
+  const of = (win) => new Set(jobs.filter((j) => (j.platform === "windows") === win).map((j) => j.tenantId));
+  const android = jobs.filter((j) => j.platform !== "windows");
+  return {
+    failedTenants: new Set(jobs.map((j) => j.tenantId)),
+    broken: of(false).size >= 2 ? android[0] : null,
+    noWindows: of(true).size >= 2,
+  };
+}
+
 let appRolloutRunning = false;
 
 async function runAppRolloutTick() {
@@ -4661,9 +4674,11 @@ async function runAppRolloutTick() {
     // теперь её заведение просто пропускается, остальные получают обновление.
     const failed = await firestore.collection("buildJobs")
       .where("rolloutSha", "==", r.sha).where("status", "==", "failed").limit(20).get();
-    const failedTenants = new Set(failed.docs.map((d) => d.data().tenantId));
-    if (failedTenants.size >= 2) {
-      const f = failed.docs[0].data();
+    const { failedTenants, broken, noWindows } = rolloutFailures(failed.docs.map((d) => d.data()));
+    // Не собирается только касса для Windows — телефоны и планшеты всё равно обновляем.
+    if (noWindows && !r.noWindows) await appRolloutRef().set({ noWindows: true }, { merge: true });
+    if (broken) {
+      const f = broken;
       await appRolloutRef().set({
         state: "paused",
         pausedReason: `Сборка не удалась (заведение ${f.tenantId}): ${String(f.errorMessage || "").slice(0, 200)}`,
@@ -4713,7 +4728,7 @@ async function runAppRolloutTick() {
         continue;
       }
       try {
-        await startTenantBuild(doc.id, { requestedBy: "platform", rolloutSha: r.sha, windows: use.windows });
+        await startTenantBuild(doc.id, { requestedBy: "platform", rolloutSha: r.sha, windows: use.windows && !noWindows });
         slots--;
       } catch (e) {
         if (e.status === 412) {
@@ -13574,4 +13589,4 @@ function scheduleAutoDataMigration() {
 
 module.exports = server;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { watchman, encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay, watchRobokassa, platformAlarm, massGuard });
+Object.assign(module.exports, { watchman, encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, rolloutFailures, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay, watchRobokassa, platformAlarm, massGuard });

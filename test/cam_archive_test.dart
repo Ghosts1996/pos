@@ -106,7 +106,8 @@ Future<ServerSocket> camera(List<Uint8List> packets, {required bool hevc, String
             s.add([0x24, 1, 0, 4, 1, 2, 3, 4]); // служебный канал — мимо
             if (msPerPacket > 0) await Future<void>.delayed(Duration(milliseconds: msPerPacket));
           }
-          if (drop) s.destroy();
+          // Сначала всё отдать: на Windows destroy() бросает недосланное.
+          if (drop) await s.close();
         } else {
           say(200, '');
         }
@@ -214,7 +215,10 @@ void main() {
       store = CamStore(dir);
       await store.open();
     });
-    tearDown(() => dir.deleteSync(recursive: true));
+    tearDown(() async {
+      await store.close(); // Windows не стирает открытый файл
+      dir.deleteSync(recursive: true);
+    });
     int files() => dir.listSync(recursive: true).whereType<File>().length;
 
     test('старше срока — стирается, новое цело; у каждой камеры', () async {

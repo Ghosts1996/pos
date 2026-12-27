@@ -144,6 +144,6 @@ await test("отозванный вход — выход, как у Firebase", a
   assert.strictEqual(auth.currentUser, null);
 });
 
-srv.kill();
+await new Promise((ok) => { srv.once("exit", ok); srv.kill(); });
 fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 console.log(`zal-auth: ${passed} проверок`);
