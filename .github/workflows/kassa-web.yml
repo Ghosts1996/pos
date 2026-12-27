@@ -1,0 +1,139 @@
+name: Касса для айфона (веб)
+
+# Веб-касса — та же касса, собранная страницей для браузера: на айфон ничего не
+# ставится, он открывает её с сервера (saas-gateway/kassa-web.js). Собираем
+# ночью вместе с приложениями заведений и только если код изменился; срочно —
+# «[rollout now]» в описании коммита или кнопка «Run workflow».
+#
+# На сервер уходит только сборка, которая прошла проверку в браузере: вход,
+# заказ, оплата, работа без интернета и оборудование через кассу заведения.
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '7 0 * * *' # 03:07 МСК
+  push:
+    branches: [production]
+    paths:
+      - 'lib/**'
+      - 'web/**'
+      - 'tool/web/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: kassa-web
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: production
+          fetch-depth: 300
+      - id: g
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          MSG: ${{ join(github.event.commits.*.message, ' ') }}
+          REPO: ${{ github.repository }}
+        run: |
+          say() { echo "run=$1" >> "$GITHUB_OUTPUT"; echo "$2"; }
+          if [ "$EVENT" = "workflow_dispatch" ]; then say true "запущено вручную"; exit 0; fi
+          if [ "$EVENT" = "push" ]; then
+            if printf '%s' "$MSG" | grep -q '\[rollout now\]'; then say true "срочное обновление"; else say false "соберём ночью"; fi
+            exit 0
+          fi
+          # Прошлая доставка — последний запуск, где отработала сборка, а не только эта проверка.
+          last=""
+          for id in $(gh api "repos/$REPO/actions/workflows/kassa-web.yml/runs?status=success&per_page=50" --jq '.workflow_runs[].id'); do
+            n=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name=="build" and .conclusion=="success")] | length')
+            if [ "$n" = "1" ]; then last=$(gh api "repos/$REPO/actions/runs/$id" --jq .head_sha); break; fi
+          done
+          if [ -n "$last" ] && git cat-file -e "$last^{commit}" 2>/dev/null \
+            && git diff --quiet "$last" HEAD -- lib web tool/web assets pubspec.yaml pubspec.lock; then
+            say false "код кассы не менялся с прошлой сборки"
+          else
+            say true "есть изменения"
+          fi
+
+  build:
+    name: build
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: production
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      # Номер — всегда больше сборок, которые выкладывали вручную (последняя 1094).
+      - name: Собрать
+        run: |
+          flutter pub get --enforce-lockfile
+          BUILD=$((1100 + GITHUB_RUN_NUMBER))
+          flutter build web --release --no-web-resources-cdn --base-href /saas/kassa/ \
+            --dart-define=SAAS_MODE=true \
+            --dart-define=BUILD_NUMBER=$BUILD \
+            --dart-define=SAAS_GATEWAY_URL=https://pii.zalpos.ru/saas \
+            --dart-define=PII_GATEWAY_URL=https://pii.zalpos.ru
+          node tool/web/pack.mjs build/web $BUILD "$RUNNER_TEMP/kassa-web.tgz"
+          ls -la "$RUNNER_TEMP/kassa-web.tgz"
+
+      - name: Проверить в браузере
+        run: |
+          (cd saas-gateway && npm install --omit=dev --no-audit --no-fund --silent)
+          mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/shots"
+          cd "$RUNNER_TEMP/pw"
+          npm init -y > npm.log
+          npm install --no-audit --no-fund --silent playwright
+          npx playwright install --with-deps chromium > pw.log
+          cd "$GITHUB_WORKSPACE/saas-gateway"
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" KASSA_WEB_BUNDLE="$RUNNER_TEMP/kassa-web.tgz" \
+            node e2e-kassa-web.js path,offline,gear --shots "$RUNNER_TEMP/shots"
+
+      - name: Снимки, если проверка не прошла
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kassa-web-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
+          if-no-files-found: ignore
+
+      # Тем же скриптом, что и демо гостя: папка publicdemo, файл kassaweb.
+      # Шлюз возьмёт сборку сам, если её номер больше.
+      - name: Отправить на сервер
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY_TENANT }}
+          SSH_HOST: pii.zalpos.ru
+        run: |
+          if [ -z "$SSH_KEY" ]; then echo "::error::DEPLOY_SSH_KEY_TENANT не задан"; exit 1; fi
+          KEY="$RUNNER_TEMP/deploy_tenant_key"
+          (umask 077; printf '%s\n' "$SSH_KEY" > "$KEY")
+          for i in 1 2 3; do
+            if ssh -i "$KEY" -o StrictHostKeyChecking=no -o ConnectTimeout=30 root@"$SSH_HOST" "publicdemo kassaweb" \
+              < "$RUNNER_TEMP/kassa-web.tgz"; then exit 0; fi
+            echo "сервер не ответил, попытка $i"
+            sleep 30
+          done
+          exit 1
