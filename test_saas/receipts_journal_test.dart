@@ -212,6 +212,19 @@ void main() {
     expect([now.quantity, now.costPrice], [was.quantity, was.costPrice]);
   });
 
+  test('три кассы возвращают одну отменённую строку разом — на складе она одна', () async {
+    final id = await add('Сыр', qty: 1, cost: 500);
+    await receipt(await item(id), 4, 600);
+    final doc = ReceiptsJournal.group(await moves(id)).single;
+    await ReceiptsJournal.cancel(doc, employeeName: emp.name);
+    final done = await Future.wait([
+      for (var n = 0; n < 3; n++)
+        ReceiptsJournal.addLine(doc, lineId: ReceiptsJournal.newLineId(), itemId: id, qty: 4, price: 600, restores: doc.lines.single.id, employeeName: emp.name)
+            .then((_) => true, onError: (Object e) => !'$e'.contains('уже вернули')),
+    ]);
+    expect([done.where((x) => x).length, (await item(id)).quantity], [1, 5]);
+  });
+
   test('две кассы исправляют один приход разом — остаток верный', () async {
     final id = await add('Масло', qty: 1, cost: 700);
     await receipt(await item(id), 20, 700);

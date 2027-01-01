@@ -190,6 +190,10 @@ class EgaisBottles {
       });
       return '${bottle['name']} — акт списания отправлен в УТМ. Квитанция ЕГАИС придёт во входящие.';
     } catch (e) {
+      // Мог и принять: бутылка ещё пять минут занята, чтобы акт не ушёл дважды.
+      if (e is EgaisException && e.unsure) {
+        throw EgaisException('${e.message}. Подождите пять минут: если ЕГАИС акт принял, второй он отклонит.', unsure: true);
+      }
       await ref.update({'status': FieldValue.delete(), 'openedAt': FieldValue.delete(), 'openedBy': FieldValue.delete()})
           .catchError((Object _) {});
       if (e is EgaisException) rethrow;
@@ -225,6 +229,9 @@ class EgaisBottles {
       }, SetOptions(merge: true));
       return 'Перевод в торговый зал отправлен в УТМ. Теперь бутылки можно списывать при вскрытии.';
     } catch (e) {
+      if (e is EgaisException && e.unsure) {
+        throw EgaisException('${e.message}. Прежде чем повторять, запросите «Остатки ЕГАИС»: перевод уже может быть там.', unsure: true);
+      }
       await _actsRef.set({'acts': {wb.regId: {'shopBusy': FieldValue.delete()}}}, SetOptions(merge: true))
           .catchError((Object _) {});
       rethrow;

@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../data/app_db.dart';
@@ -5,8 +7,10 @@ import '../data/server_clock.dart';
 import '../models/inventory_models.dart';
 import '../utils/stock_codes.dart';
 import 'app_scope.dart';
+import 'audit_log_service.dart';
 import 'egais_bottles.dart';
 import 'egais_service.dart';
+import 'people_directory.dart';
 
 /// Остатки ЕГАИС (`tenants/{t}/egaisStock`): склад (регистр 1, по справкам А
 /// и Б) и торговый зал (регистр 2). Запрос уходит в УТМ документом, ответ
@@ -90,6 +94,7 @@ class EgaisStock {
         final was = '${(await _col.doc(k).get()).data()?['date'] ?? ''}';
         if (rests.date.compareTo(was) < 0) break; // ответ старее того, что уже записан
         await _save(k, rests);
+        if (!shop) await _settle(rests, state, put);
         put('asks', k, {'done': true});
         break;
       }
@@ -185,10 +190,12 @@ class EgaisStock {
       throw EgaisException('Марка от другой продукции: её алкокод $code, а у «${rest.name}» — ${rest.product.alcCode}');
     }
     final ref = _bottles.doc(EgaisBottles.idOf(mark));
-    await AppDb.instance.runTransaction<void>((tx) async {
-      if ((await tx.get(ref)).exists) return;
+    final added = await AppDb.instance.runTransaction<bool>((tx) async {
+      if ((await tx.get(ref)).exists) return false;
       tx.set(ref, _bottleOf(mark, rest, inShop: true));
+      return true;
     });
+    if (added) unawaited(AuditLogService.instance.log(action: 'egais_mark_added', employeeName: Pd.actorName, details: {'item': rest.name}));
   }
 
   /// Алкокод, зашитый в старую марку (68 знаков): 16 знаков с четвёртого —
@@ -205,6 +212,7 @@ class EgaisStock {
   static Future<String> moveToShop(EgaisUtmService utm, EgaisRest rest, num quantity) async {
     final f2 = rest.f2RegId;
     if (f2.isEmpty) throw EgaisException('У этой строки нет справки Б — перевести её нельзя');
+    if (rest.product.packed && quantity != quantity.roundToDouble()) throw EgaisException('Бутылки переводят целыми');
     if (!quantity.isFinite || quantity <= 0 || quantity > rest.quantity) throw EgaisException('Можно перевести от 1 до ${qtyOf(rest.quantity)}');
     final now = _now().millisecondsSinceEpoch;
     await AppDb.instance.runTransaction<void>((tx) async {
@@ -214,17 +222,37 @@ class EgaisStock {
       if (was is Map && was['failed'] == null && was['restAt'] == restAtOf(rest)) {
         throw EgaisException('Эту продукцию уже перевели. Запросите остатки заново — и можно переводить дальше.');
       }
-      tx.set(_state, {'moves': {f2: {'at': now, 'qty': quantity, 'restAt': restAtOf(rest), 'failed': FieldValue.delete(), 'done': FieldValue.delete(), 'reply': FieldValue.delete()}}}, SetOptions(merge: true));
+      tx.set(_state, {'moves': {f2: {'at': now, 'qty': quantity, 'restAt': restAtOf(rest), 'failed': FieldValue.delete(), 'done': FieldValue.delete(), 'reply': FieldValue.delete(), 'unsure': FieldValue.delete()}}}, SetOptions(merge: true));
     });
     try {
       final reply = await utm.transferToShop([EgaisShopLine(alcCode: rest.product.alcCode, quantity: quantity, f2RegId: f2)]);
       await _state.set({'moves': {f2: {'reply': reply}}}, SetOptions(merge: true));
-    } catch (_) {
+    } catch (e) {
+      if (e is EgaisException && e.unsure) {
+        // Второй раз не отправляем: ответят свежие остатки — см. [_settle].
+        await _state.set({'moves': {f2: {'unsure': true}}}, SetOptions(merge: true)).catchError((Object _) {});
+        throw EgaisException('${e.message}. Запросите остатки: по ним будет видно, прошёл ли перевод.', unsure: true);
+      }
       await _state.set({'moves': {f2: FieldValue.delete()}}, SetOptions(merge: true)).catchError((Object _) {});
       rethrow;
     }
     await _markShop(f2, true);
+    unawaited(AuditLogService.instance.log(action: 'egais_to_shop', employeeName: Pd.actorName, details: {'item': rest.name, 'qty': qtyOf(quantity), 'f2': f2}));
     return 'Перевод в торговый зал отправлен в УТМ. Квитанция ЕГАИС придёт через несколько минут.';
+  }
+
+  /// Переводы, на которые УТМ не ответил, по свежему остатку: стало меньше —
+  /// перевод прошёл, столько же — не дошёл, и его можно повторить.
+  static Future<void> _settle(EgaisRests rests, Map<String, dynamic> state, void Function(String, String, Object?) put) async {
+    final asked = (state['asks'] as Map?)?['wh'];
+    for (final e in ((state['moves'] as Map?) ?? const {}).entries) {
+      final m = e.value, f2 = '${e.key}';
+      if (m is! Map || m['unsure'] != true || asked is! Map || (asked['at'] as num? ?? 0) <= (m['at'] as num? ?? 0)) continue;
+      final left = rests.rows.where((r) => r.f2RegId == f2).firstOrNull;
+      final passed = left == null || restAtOf(left) != m['restAt'];
+      put('moves', f2, {'unsure': FieldValue.delete(), if (passed) 'done': true else 'failed': 'УТМ не получил документ'});
+      if (passed) await _markShop(f2, true);
+    }
   }
 
   /// Остаток, по которому переводили: справка и количество.
@@ -298,7 +326,7 @@ class EgaisStockView {
   Map? formAsk(String regId) => _of('formAsks', regId);
 
   /// Продукцию по справке перевели в зал (и ЕГАИС не отказал).
-  bool moved(String f2) => moveOf(f2) != null && moveOf(f2)!['failed'] == null;
+  bool moved(String f2) => moveOf(f2) != null && moveOf(f2)!['failed'] == null && moveOf(f2)!['unsure'] != true;
 
   bool isWaiting(DateTime now) => ['wh', 'shop'].any((k) => EgaisStock.waiting(_of('asks', k), now));
   bool anyWaiting(DateTime now) =>

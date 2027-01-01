@@ -701,11 +701,13 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
   async function docSupplier(tid, uid, body) {
     const ids = lineIds(body);
     const supplier = clip(body.supplier, 120);
-    await db().runTransaction(async (tx) => {
+    const from = await db().runTransaction(async (tx) => {
       const rows = [];
       for (const id of ids) rows.push(await receiptOf(tx, tid, id));
       for (const { ref, m } of rows) tx.update(ref, { supplier, reason: reasonFor(m.reason, String(m.supplier || ""), supplier) });
+      return String(rows[0].m.supplier || "");
     });
+    if (from !== supplier) await audit(tid, uid, "stock_supplier_changed", { from, to: supplier, lines: ids.length });
     return { supplier };
   }
 
@@ -721,10 +723,18 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     const head = movesCol(tid).doc(idOf(body.moveId, "Приход"));
     // Оплаты лежат у строки с наименьшим номером — дописанная идёт последней.
     const move = movesCol(tid).doc(`zzz${opRef(tid, body).id}`.slice(0, 128));
+    const back = body.restores ? movesCol(tid).doc(idOf(body.restores, "Строка")) : null;
     const res = await db().runTransaction(async (tx) => {
-      if ((await tx.get(move)).exists) return { already: true };
+      const was = (await tx.get(move)).data();
+      if (was) return { already: true, credit: was.onCredit === true };
       const h = (await tx.get(head)).data();
       if (!h || h.type !== "receipt") throw new HttpError(404, "Накладная не найдена");
+      // «Вернуть» — один раз: два экрана не поставят ту же строку на склад дважды.
+      if (back) {
+        const old = (await tx.get(back)).data();
+        if (!old || old.type !== "receipt" || old.itemId !== itemId) throw new HttpError(404, "Строка накладной не найдена");
+        if (old.cancelled !== true || old.restoredBy) throw new HttpError(409, "Эту строку уже вернули в накладную — обновите журнал");
+      }
       const { ref, item } = await getItem(tx, tid, itemId);
       const qty = inStockUnit(body, item);
       const price = body.price === undefined || body.price === null || body.price === "" ? 0 : money(body.price);
@@ -736,14 +746,15 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       const same = {};
       for (const k of ["supplier", "supplierCode", "onCredit", "creditOpen", "payUntil"]) if (h[k] !== undefined) same[k] = h[k];
       tx.update(ref, { quantity: after, ...(cost !== old ? { costPrice: cost } : {}), updatedAt: ts() });
+      if (back) tx.update(back, { restoredBy: move.id });
       tx.set(move, {
         ...moveDoc(uid, itemId, item, { type: "receipt", delta: qty, resultingQty: after, reason: String(h.reason || "") }),
-        ...same, createdAt: h.createdAt, addedAt: ts(), invoiceKey: key, unitCost: price, prevCost: old, ...(exp ? { expiresAt: exp } : {}), ...(body.restores ? { restores: idOf(body.restores, "Строка") } : {}),
+        ...same, createdAt: h.createdAt, addedAt: ts(), invoiceKey: key, unitCost: price, prevCost: old, ...(exp ? { expiresAt: exp } : {}), ...(back ? { restores: back.id } : {}),
       });
       return { quantity: after, costPrice: cost, name: String(item.name || ""), unit: unitOf(item.unit), qty, credit: h.onCredit === true };
     });
-    if (res.already) return res;
-    // Накладная подорожала — если её брали в долг, долг снова открыт.
+    // Накладная подорожала — если её брали в долг, долг снова открыт. И при
+    // повторе: первый раз сервер мог не успеть.
     if (res.credit) {
       const batch = db().batch();
       const key = (await move.get()).data();
@@ -751,6 +762,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       for (const d of rows.docs) if (ms(d.data().createdAt) === ms(key.createdAt)) batch.update(d.ref, { creditOpen: true });
       await batch.commit();
     }
+    if (res.already) return { already: true };
     await audit(tid, uid, "stock_receipt_added", { itemId, item: res.name, unit: res.unit, from: 0, to: res.qty });
     return { ...res, itemId, stop: await stopAfter(tid, [itemId]) };
   }

@@ -82,7 +82,7 @@ class DeviceHub {
       throw DeviceHubException('Касса заведения взяла задание, но ответа нет. Проверьте на ней, выполнено ли оно', unsure: true);
     }
     if (!keep) unawaited(ref.delete().catchError((Object _) {}));
-    if (d['status'] == 'error') throw DeviceHubException('${d['error'] ?? 'касса заведения не справилась'}');
+    if (d['status'] == 'error') throw DeviceHubException('${d['error'] ?? 'касса заведения не справилась'}', unsure: d['unsure'] == true);
     return Map<String, dynamic>.from(d['result'] as Map? ?? const {});
   }
 
@@ -229,7 +229,9 @@ class DeviceHub {
       };
       out = {'status': 'done', 'result': result};
     } catch (e) {
-      out = {'status': 'error', 'error': e is DeviceHubException ? e.message : humanError(e, lower: true)};
+      // Документ уже ушёл в УТМ, а ответа нет — принят ли он, неизвестно.
+      final lost = d['kind'] == 'utm' && d['method'] == 'POST' && e is! DeviceHubException;
+      out = {'status': 'error', 'error': e is DeviceHubException ? e.message : humanError(e, lower: true), if (lost) 'unsure': true};
     }
     await ref.update({...out, 'by': await DeviceName.label(), 'doneAt': PrintHub.nowMs()});
   }

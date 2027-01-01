@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:cloud_firestore/cloud_firestore.dart' show SetOptions;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -74,7 +75,7 @@ void main() {
   late EgaisUtmService utm;
   final sent = <(String, String)>[];
   final inbox = <({String type, String body, String reply})>[]; // входящие УТМ по порядку
-  var fail = false;
+  var fail = false, lost = false; // lost — УТМ принял документ, но связь оборвалась
 
   setUpAll(() async {
     FieldValueRecorder.install();
@@ -95,6 +96,10 @@ void main() {
             : '<A>${[for (var i = 0; i < inbox.length; i++) '<url fileId="$i" ${inbox[i].reply.isEmpty ? '' : 'replyId="${inbox[i].reply}" '}timestamp="t">$base/${inbox[i].type}/${i + 1}</url>'].join()}</A>');
       } else if (fail) {
         req.response.write('<A><error>Ключ не найден</error></A>');
+      } else if (lost) {
+        sent.add((req.uri.pathSegments.last, body));
+        (await req.response.detachSocket(writeHeaders: false)).destroy();
+        return;
       } else {
         sent.add((req.uri.pathSegments.last, body));
         req.response.write('<A><url>req-${sent.length}</url></A>');
@@ -298,5 +303,56 @@ void main() {
       expect(t.takeException(), isNull);
       await closeScreen(t);
     }
+  });
+
+  testWidgets('УТМ не ответил — второй раз перевод и акт сами не уходят', (t) async {
+    await t.runAsync(() async {
+      var day = 10;
+      // Свежий остаток: прошлый запрос — раньше перевода, новый — позже.
+      Future<void> rests(int n) async {
+        await AppScope.col('egaisStock').doc('state').set({'asks': {'wh': {'at': DateTime.now().millisecondsSinceEpoch}}}, SetOptions(merge: true));
+        inbox.add((type: 'ReplyRests_v2', body: _wh('2027-01-${day++}T10:00:00', n).replaceAll('FB-1', 'FB-9'), reply: ''));
+        await EgaisStock.collect(utm);
+      }
+
+      await rests(5);
+      final gin = (await view()).warehouse.single;
+      final m = _mark(_gin, 'L${DateTime.now().microsecondsSinceEpoch}');
+      await AppScope.col('egaisBottles').doc(EgaisBottles.idOf(m)).set({'amc': m, 'source': 'rests', 'f2RegId': 'FB-9', 'name': 'Джин', 'product': gin.product.toMap()});
+      await expectLater(EgaisStock.moveToShop(utm, gin, 1.5), throwsA(isA<EgaisException>()), reason: 'полбутылки не переводят');
+      final unsure = throwsA(isA<EgaisException>().having((e) => e.unsure, 'unsure', isTrue));
+      lost = true;
+      await expectLater(EgaisStock.moveToShop(utm, gin, 2), unsure);
+      lost = false;
+      var n = sent.length;
+      await expectLater(EgaisStock.moveToShop(utm, gin, 2), throwsA(isA<EgaisException>()));
+      expect(sent.length, n, reason: 'повтор задвоил бы перевод');
+      expect((await EgaisBottles.lookup(m)).problem, contains('на складе ЕГАИС'));
+      // Остаток прежний — документ не дошёл, переводим снова.
+      await rests(5);
+      expect((await view()).moveOf('FB-9')!['failed'], contains('не получил'));
+      lost = true;
+      await expectLater(EgaisStock.moveToShop(utm, gin, 2), unsure);
+      lost = false;
+      // Остаток уменьшился — перевод прошёл, бутылка в зале.
+      await rests(3);
+      expect([(await view()).moveOf('FB-9')!['done'], (await EgaisBottles.lookup(m)).problem], [true, null]);
+
+      lost = true;
+      await expectLater(EgaisBottles.open(utm, m, employeeName: 'Анна'), unsure);
+      lost = false;
+      n = sent.length;
+      await expectLater(EgaisBottles.open(utm, m, employeeName: 'Анна'), throwsA(isA<EgaisException>()));
+      expect(sent.length, n, reason: 'акт по той же бутылке сразу не повторяем');
+
+      // УТМ выключен — точно не отправили, повторить можно сразу.
+      final off = EgaisUtmService(utmHost: '127.0.0.1', utmPort: 1, fsrarId: '030000000001');
+      await expectLater(EgaisStock.moveToShop(off, (await view()).warehouse.single, 1), throwsA(isA<EgaisException>().having((e) => e.unsure, 'unsure', isFalse)));
+      await EgaisStock.moveToShop(utm, (await view()).warehouse.single, 1);
+
+      // Документы — только со своего УТМ, чужой адрес не открываем.
+      await expectLater(utm.fetch('http://192.0.2.1/secret'), throwsA(isA<EgaisException>()));
+      expect(await utm.fetch('http://192.0.2.1:9/opt/out/ReplyRests_v2/1'), inbox.first.body);
+    });
   });
 }

@@ -292,6 +292,9 @@ class _AuditTabState extends State<_AuditTab> {
     'stock_receipt_fixed': 'Исправлен приход',
     'stock_receipt_added': 'Добавлено в накладную',
     'stock_returned': 'Возврат поставщику',
+    'stock_supplier_changed': 'Сменили поставщика в накладной',
+    'egais_to_shop': 'ЕГАИС: перевод в торговый зал',
+    'egais_mark_added': 'ЕГАИС: марка привязана к остаткам зала',
     'supplier_refund': 'Поставщик вернул деньги',
     'stock_item_deleted': 'Удалён продукт склада',
     'recipe_changed': 'Изменена техкарта',
@@ -340,6 +343,13 @@ class _AuditTabState extends State<_AuditTab> {
         String rubles(Object? v) => v is num && v > 0 ? '${numText(v)} ₽' : 'не было';
         return '\n${details['item'] ?? ''}: ${rubles(details['from'])} → ${rubles(details['to'])} за $per'
             '${details['receipt'] == true ? ', и в приходе' : ''}';
+      case 'stock_supplier_changed':
+        String name(Object? v) => '${v ?? ''}'.isEmpty ? 'не указан' : '$v';
+        return '\n${name(details['from'])} → ${name(details['to'])}';
+      case 'egais_to_shop':
+        return '\n${details['item'] ?? ''}: ${details['qty'] ?? ''}';
+      case 'egais_mark_added':
+        return '\n${details['item'] ?? ''}';
       case 'stock_receipt_fixed':
       case 'stock_receipt_added':
       case 'stock_returned':

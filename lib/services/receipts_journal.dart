@@ -233,15 +233,24 @@ class ReceiptsJournal {
     if (!(qty > 0)) throw ArgumentError('Количество должно быть больше нуля');
     final headRef = _ref(doc.lines.first), moveRef = AppScope.col('inventoryMovements').doc(lineId);
     final itemRef = AppScope.col('inventoryItems').doc(itemId);
+    final backRef = restores.isEmpty ? null : AppScope.col('inventoryMovements').doc(restores);
     InventoryItem? item;
     var after = 0.0;
     await _db.runTransaction((tx) async {
       final itemSnap = await tx.get(itemRef);
       final headSnap = await tx.get(headRef);
+      final old = backRef == null ? null : (await tx.get(backRef)).data();
       if ((await tx.get(moveRef)).exists) return;
       if (!itemSnap.exists) throw StateError('Этого продукта уже нет на складе');
       final h = headSnap.data();
       if (h == null) throw StateError('Этого прихода уже нет');
+      // «Вернуть» — один раз: вторая касса и кабинет ту же строку не поставят.
+      if (backRef != null) {
+        if (old == null || old['cancelled'] != true || old['restoredBy'] != null) {
+          throw StateError('Эту строку уже вернули в накладную — откройте её заново');
+        }
+        tx.update(backRef, {'restoredBy': moveRef.id});
+      }
       final it = item = InventoryItem.fromDoc(itemSnap);
       final now = Timestamp.fromDate(DateTime.now());
       final wasFrom = '${h['supplier'] ?? ''}', from = supplier?.trim() ?? wasFrom;
@@ -262,8 +271,8 @@ class ReceiptsJournal {
       tx.update(itemRef, {'quantity': after, if (cost != it.costPrice) 'costPrice': cost, 'updatedAt': now});
     });
     final it = item;
-    if (it == null) return; // уже дописали
     if (doc.onCredit) await _reopen(InventoryMovement.fromDoc(await moveRef.get(const GetOptions(source: Source.server))));
+    if (it == null) return; // уже дописали
     unawaited(AuditLogService.instance.log(action: 'stock_receipt_added', employeeName: employeeName, details: {
       'itemId': itemId, 'item': it.name, 'unit': it.unit.name, 'from': 0, 'to': tidy(qty),
     }));
@@ -637,6 +646,10 @@ class ReceiptsJournal {
       batch.update(AppScope.col('inventoryMovements').doc(l.id), {'supplier': name, 'reason': reasonFor(l.reason, l.supplier, name)});
     }
     await batch.commit().timeout(const Duration(seconds: 15));
+    if (name != doc.supplier) {
+      unawaited(AuditLogService.instance.log(
+          action: 'stock_supplier_changed', employeeName: Pd.actorName, details: {'from': doc.supplier, 'to': name, 'lines': doc.live.length}));
+    }
   }
 
   /// Отменить поступление целиком: строки по одной, уже отменённые

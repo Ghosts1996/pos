@@ -4,6 +4,7 @@ import 'dart:io' show Socket;
 import 'app_scope.dart';
 import 'device_hub.dart';
 import 'printers/lan_scan.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 /// ЕГАИС в заведении общепита — только если продаётся алкоголь.
@@ -124,8 +125,11 @@ class EgaisUtmService {
   }
 
   /// Документ из УТМ по его адресу из списка.
+  /// Идём только к своему УТМ: чужой адрес из списка не открываем.
   Future<String> fetch(String url) async {
-    final resp = await _get(Uri.parse(url), 15);
+    final path = Uri.tryParse(url)?.path ?? '';
+    if (!path.startsWith('/opt/out/')) throw EgaisException('УТМ прислал непонятный адрес документа');
+    final resp = await _get(Uri(scheme: 'http', host: utmHost, port: utmPort, path: path), 15);
     if (resp.statusCode != 200) throw EgaisException('УТМ не отдал документ (код ${resp.statusCode})');
     return utf8.decode(resp.bodyBytes);
   }
@@ -223,18 +227,27 @@ class EgaisUtmService {
     return out;
   }
 
+  /// Сколько секунд ждём, пока УТМ примет документ.
+  @visibleForTesting
+  static int postWait = 30;
+
   /// Отправить документ в УТМ (`/opt/in/<тип>`). Возвращает номер запроса.
   Future<String> _post(String docType, String xml) async {
     if (fsrarId.isEmpty) throw EgaisException('Укажите ФСРАР ИД организации в настройках ЕГАИС');
     final req = http.MultipartRequest('POST', Uri.parse('http://$utmHost:$utmPort/opt/in/$docType'))
       ..files.add(http.MultipartFile.fromBytes('xml_file', utf8.encode(xml), filename: '$docType.xml'));
+    // Сначала смотрим, на месте ли УТМ: тогда «не отвечает» значит «точно не
+    // отправили», а обрыв после отправки — «неизвестно, принял ли».
+    if (!DeviceHub.remote && !await reachable()) {
+      throw EgaisException('УТМ не отвечает ($utmHost:$utmPort) — проверьте, что компьютер с УТМ включён');
+    }
     final http.Response resp;
     try {
-      resp = await http.Response.fromStream(await _client().send(req).timeout(_wait(30)));
+      resp = await http.Response.fromStream(await _client().send(req).timeout(_wait(postWait)));
     } on DeviceHubException catch (e) {
-      throw EgaisException(e.message);
+      throw EgaisException(e.message, unsure: e.unsure);
     } catch (_) {
-      throw EgaisException('УТМ не отвечает ($utmHost:$utmPort) — проверьте, что компьютер с УТМ включён');
+      throw EgaisException('УТМ получил документ, но не ответил — возможно, он его принял', unsure: true);
     }
     final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
     final err = RegExp(r'<error>([\s\S]*?)</error>').firstMatch(body)?.group(1)?.trim();
@@ -899,7 +912,10 @@ class EgaisKeyInfo {
 
 class EgaisException implements Exception {
   final String message;
-  EgaisException(this.message);
+
+  /// Документ ушёл в УТМ, а ответа нет: принят он или нет — неизвестно.
+  final bool unsure;
+  EgaisException(this.message, {this.unsure = false});
   @override
   String toString() => message;
 }

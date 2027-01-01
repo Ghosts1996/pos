@@ -206,6 +206,7 @@ class _EgaisStockScreenState extends State<EgaisStockScreen> {
     final m = v.moveOf(r.f2RegId);
     if (m == null || m['restAt'] != EgaisStock.restAtOf(r)) return '';
     if (m['failed'] != null) return 'В зал не перевели: ${m['failed']}';
+    if (m['unsure'] == true) return 'УТМ не ответил, прошёл ли перевод. Запросите остатки';
     return m['done'] == true ? 'Переведено в зал. Запросите остатки заново' : 'Перевод в зал отправлен';
   }
 
@@ -413,7 +414,9 @@ class _RestSheetState extends State<_RestSheet> {
     final sent = m != null && m['failed'] == null && m['restAt'] == EgaisStock.restAtOf(r);
     return _block('Торговый зал', [
       if (sent)
-        _muted(m['done'] == true ? 'ЕГАИС провёл перевод. Запросите остатки заново, чтобы увидеть новое количество.' : 'Перевод отправлен, ждём квитанцию ЕГАИС.')
+        _muted(m['unsure'] == true
+            ? 'УТМ не ответил: прошёл перевод или нет, покажут свежие остатки. Запросите их заново.'
+            : m['done'] == true ? 'ЕГАИС провёл перевод. Запросите остатки заново, чтобы увидеть новое количество.' : 'Перевод отправлен, ждём квитанцию ЕГАИС.')
       else ...[
         _muted('Вскрытые бутылки списывают только из торгового зала.'),
         if (m?['failed'] != null) _muted('Прошлый перевод ЕГАИС не провёл: ${m!['failed']}'),
