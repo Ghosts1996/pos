@@ -44,7 +44,10 @@ import '../../utils/parse.dart';
 /// настраивать заново на каждом планшете и не терять их при обновлении
 /// приложения.
 class IntegrationsSettingsScreen extends StatefulWidget {
-  const IntegrationsSettingsScreen({super.key});
+  const IntegrationsSettingsScreen({super.key, this.focus = ''});
+
+  /// Какой раздел открыть сразу (см. [_IntegrationsSettingsScreenState._sectionOf]).
+  final String focus;
 
   @override
   State<IntegrationsSettingsScreen> createState() => _IntegrationsSettingsScreenState();
@@ -56,7 +59,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   final _scroll = ScrollController();
 
   /// Раздел, который просили открыть из «Подключения оборудования».
-  String _focus = '';
+  late String _focus = widget.focus;
 
   String _printerType = 'none'; // none | bluetooth | network
   bool _splitHookah = true;

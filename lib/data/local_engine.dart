@@ -1895,6 +1895,9 @@ class LocalEngine {
     dispose();
   }
 
+  /// Для проверок: снова работать после [debugStop].
+  void debugResume() => _stopped = _disposed = false;
+
   void dispose() {
     _disposed = true;
     _closeStream();

@@ -168,6 +168,7 @@ void main() {
         final old = FlutterError.onError;
         FlutterError.onError = (d) => problems.add(d.exceptionAsString().split('\n').first);
         addTearDown(() => FlutterError.onError = old);
+        engine.debugResume();
         final edge = GlobalKey();
         final clock = Stopwatch()..start();
         var slowest = 0;
@@ -213,9 +214,12 @@ void main() {
           await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
           await t.pump(const Duration(seconds: 6));
         }
-        engine.dispose();
-        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
-        await t.pump(const Duration(hours: 2));
+        // Заново не подключаться: иначе после проверки остаётся запрос в пути.
+        engine.debugStop();
+        for (var i = 0; i < 3; i++) {
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+          await t.pump(const Duration(hours: 2));
+        }
         FlutterError.onError = old;
         expect(problems, isEmpty, reason: '$label, ${e.key}');
       });

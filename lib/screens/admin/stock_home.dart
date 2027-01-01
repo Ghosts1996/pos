@@ -20,6 +20,7 @@ import '../../widgets/stock_picker.dart';
 import '../../widgets/editor_parts.dart';
 import '../../services/egais_service.dart';
 import 'chain_transfer_screen.dart';
+import '../../widgets/egais_setup_sheet.dart';
 import 'egais_stock_screen.dart';
 import 'inventory_item_detail_screen.dart';
 import 'processing_screen.dart';
@@ -255,7 +256,7 @@ class _StockHomeState extends State<StockHome> {
         key: const Key('stock-more'),
         icon: Icons.more_horiz_rounded,
         title: 'Ещё',
-        text: 'Журнал поступлений, разделка',
+        text: 'Журнал поступлений, остатки ЕГАИС',
         onTap: () => _more(all),
       ),
     ];
@@ -307,9 +308,9 @@ class _StockHomeState extends State<StockHome> {
               () => _go(const ReceiptsJournalScreen())),
           row(ctx, 'debts', Icons.handshake_outlined, 'Расчёты с поставщиками', 'Кому и сколько должны, что уже оплатили',
               () => _go(const SupplierDebtsScreen())),
-          if (activeEgaisService != null)
-            row(ctx, 'egais', Icons.liquor_outlined, 'Остатки ЕГАИС', 'Склад и торговый зал, справки А и Б, сверка с кассой',
-                () => _go(EgaisStockScreen(service: activeEgaisService))),
+          row(ctx, 'egais', Icons.liquor_outlined, 'Остатки ЕГАИС',
+              activeEgaisService == null ? 'Не подключён. Что нужно для подключения' : 'Склад и торговый зал, справки А и Б, марки, сверка',
+              () => activeEgaisService == null ? showEgaisSetup(context) : _go(EgaisStockScreen(service: activeEgaisService))),
           row(ctx, 'cut', Icons.content_cut_rounded, 'Разделка и переработка', 'Из одного сырья — несколько продуктов',
               () => _go(ProcessingScreen(employee: widget.employee))),
           if (AppScope.chainId != null)

@@ -26,6 +26,7 @@ import '../../utils/parse.dart';
 import '../../utils/stock_codes.dart';
 import '../../utils/scan_code.dart';
 import '../../widgets/editor_parts.dart';
+import '../../widgets/egais_setup_sheet.dart';
 import '../../widgets/receiving_line.dart';
 import '../../widgets/scan_resolver.dart';
 import '../../widgets/stock_picker.dart';
@@ -67,6 +68,9 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
 
   /// Накладная ЕГАИС на товар, который уже поставили на склад сами.
   bool _linkOnly = false;
+
+  /// Строк этой накладной уже связано со складом — в приход не идут.
+  int _linked = 0;
   StreamSubscription<Object?>? _shiftSub;
   String? _shift, _asked;
   double _advance = 0;
@@ -138,7 +142,8 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
 
   void _start(InvoiceDoc doc) {
     _error = null;
-    _dup = false;
+    _dup = _linkOnly = false;
+    _linked = 0;
     _saved = null;
     _doc = doc;
     _touch();
@@ -148,8 +153,14 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   Future<void> _checkDup() async {
     final doc = _doc;
     if (doc == null) return;
+    final dropped = await InvoicePhotoService.dropLinked(doc);
     final dup = await InvoicePhotoService.alreadyPosted(doc);
-    if (mounted && dup) setState(() => _dup = true);
+    if (mounted && (dup || dropped > 0)) {
+      setState(() {
+        _dup = dup;
+        _linked = dropped;
+      });
+    }
   }
 
   void _show(ScanNote note) {
@@ -440,7 +451,8 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     if (mounted) {
       setState(() {
         _doc = null;
-        _dup = false;
+        _dup = _linkOnly = false;
+        _linked = 0;
         _fresh = null;
       });
     }
@@ -466,7 +478,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
       Navigator.of(context).pop(true);
       messenger.showSnackBar(SnackBar(
         duration: const Duration(seconds: 6),
-        content: Text('Связали товаров: $n. Остатки не изменились, в следующих накладных касса узнает их сама.${left > 0 ? ' Без пары осталось строк: $left.' : ''}'),
+        content: Text('Связали товаров: $n. Остатки не изменились, в следующих накладных касса узнает их сама.${left > 0 ? ' Ещё не приняты строки: $left — откройте накладную и проведите их приходом.' : ''}'),
       ));
     } catch (e) {
       if (!mounted) return;
@@ -671,7 +683,6 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
               title: 'Фото накладной',
               text: 'Поставщик, товары и цены прочитаются сами, до 4 страниц',
               onTap: () => _photo(isWindowsApp ? ImageSource.gallery : ImageSource.camera),
-              last: isWindowsApp && activeEgaisService == null,
             ),
             if (!isWindowsApp)
               _SourceRow(
@@ -680,18 +691,17 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
                 title: 'Готовый снимок',
                 text: 'Накладную прислали в чат или на почту',
                 onTap: () => _photo(ImageSource.gallery),
-                last: activeEgaisService == null,
               ),
-            if (activeEgaisService != null)
-              _SourceRow(
-                key: const Key('receive-egais'),
-                icon: Icons.wine_bar_outlined,
-                title: 'Накладная ЕГАИС',
-                text: 'Алкоголь: примите накладную — и сразу на склад',
-                onTap: () => Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => EgaisWaybillsScreen(service: activeEgaisService!))),
-                last: true,
-              ),
+            _SourceRow(
+              key: const Key('receive-egais'),
+              icon: Icons.wine_bar_outlined,
+              title: 'Накладная ЕГАИС',
+              text: activeEgaisService == null ? 'Не подключён. Что нужно для подключения' : 'Алкоголь: примите накладную — и сразу на склад',
+              onTap: () => activeEgaisService == null
+                  ? showEgaisSetup(context)
+                  : Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => EgaisWaybillsScreen(service: activeEgaisService!))),
+              last: true,
+            ),
           ],
         ),
         if (_error != null) Text(_error!, style: TextStyle(height: 1.4, color: AppColors.danger)),
@@ -852,6 +862,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
               if (doc.paper > 0 && doc.total > 0 && (doc.paper - doc.total).abs() >= 0.01)
                 EditorHint('На бумаге ${rub(doc.paper)}, в строках ${rub(doc.total)}: ${doc.paper > doc.total ? 'не хватает' : 'лишние'} ${rub((doc.paper - doc.total).abs())}. Проверьте количество и цены.', color: AppColors.danger),
               if (_dup) EditorHint('Эта накладная уже проводилась — проверьте, не второй ли раз.', color: AppColors.danger),
+              if (_linked > 0) EditorHint('Уже связано со складом строк: $_linked. Здесь остались те, что ещё не приняты.'),
               if (_linkOnly)
                 const EditorHint('Сверху — название из накладной, под ним — ваш товар. Не тот или не нашёлся — нажмите на строку и выберите.')
               else if (note.isNotEmpty)

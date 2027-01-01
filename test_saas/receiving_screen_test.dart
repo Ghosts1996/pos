@@ -385,6 +385,34 @@ void main() {
     await close(t);
   });
 
+  testWidgets('связали часть накладной: в приход идут только остальные строки', (t) async {
+    await t.runAsync(() => AppScope.col('inventoryItems').doc('rcv-gin').set(
+        InventoryItem(id: 'rcv-gin', name: 'Джин Лондонский', category: 'Крепкое', unit: InventoryUnit.pcs, quantity: 4, costPrice: 1500).toMap()));
+    EgaisPosition pos(String id, String name, String code, num q) => EgaisPosition(
+        identity: id, name: name, quantity: q, price: 900, product: EgaisProduct(alcCode: code, capacity: '0.7000', unitType: 'Packed', alcVolume: '40'));
+    final wb = EgaisWaybill(url: 'u3', regId: 'TTN-PART-${DateTime.now().microsecondsSinceEpoch}', identity: 'z', number: '390', date: '2026-12-30', shipper: 'ООО «Опт»', positions: [
+      pos('1', 'Джин Лондонский', '0100000003940000601', 4),
+      pos('2', 'Абсент Зелёная фея', '0100000003940000602', 3),
+    ]);
+    await open(t, doc: invoiceFromWaybill(wb));
+    await t.tap(find.byKey(const Key('receive-link-only')));
+    await wait(t, 3);
+    expect(find.text('Связать товары: 1'), findsOneWidget);
+    await t.tap(find.byKey(const Key('receive-post')));
+    await wait(t, 14);
+    // Открыли снова: джин уже на складе, ждёт прихода только абсент.
+    await open(t, doc: invoiceFromWaybill(wb));
+    expect(find.textContaining('Уже связано со складом строк: 1'), findsOneWidget);
+    expect(find.textContaining('уже проводилась'), findsNothing);
+    expect(find.text('Провести приход · 1'), findsOneWidget);
+    await t.tap(find.byKey(const Key('receive-post')));
+    await wait(t, 16);
+    expect((await stock(t, 'rcv-gin')).quantity, 4, reason: 'связанное не прибавили');
+    final abs = (await t.runAsync(() => AppScope.col('inventoryItems').where('name', isEqualTo: 'Абсент Зелёная фея 0,7 л').get()))!;
+    expect([for (final d in abs.docs) d.data()['quantity']], [2.1], reason: '3 бутылки по 0,7 л');
+    await close(t);
+  });
+
   testWidgets('ветсертификат: строка с весом и сроком, второй раз не добавить, после прихода — погасить', (t) async {
     final calls = <String>[];
     VetCertificates.gatewayPost = (path, body, _) async {

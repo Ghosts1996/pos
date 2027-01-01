@@ -27,10 +27,12 @@ class _EgaisMarksListState extends State<EgaisMarksList> {
   static const _page = 10;
   int _shown = _page;
   String _q = '';
+  String? _copied;
 
   Future<void> _copy(String mark) async {
     await Clipboard.setData(ClipboardData(text: mark));
-    if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Код марки скопирован')));
+    // Сообщение внизу экрана закрыл бы сам лист — отмечаем галочкой.
+    if (mounted) setState(() => _copied = mark);
   }
 
   @override
@@ -59,10 +61,12 @@ class _EgaisMarksListState extends State<EgaisMarksList> {
               ]),
             ),
             IconButton(
-              tooltip: 'Скопировать код марки',
+              tooltip: _copied == '${x.b['amc']}' ? 'Код скопирован' : 'Скопировать код марки',
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               onPressed: () => _copy('${x.b['amc']}'),
-              icon: Icon(Icons.copy_rounded, size: 20, color: AppColors.textMuted),
+              icon: _copied == '${x.b['amc']}'
+                  ? Icon(Icons.check_rounded, size: 20, color: AppColors.success)
+                  : Icon(Icons.copy_rounded, size: 20, color: AppColors.textMuted),
             ),
           ]),
         ),

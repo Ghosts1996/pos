@@ -41,7 +41,10 @@ Future<List<String>> underBars(WidgetTester t) async {
   for (final s in t.stateList<ScrollableState>(find.byType(Scrollable))) {
     if (axisDirectionToAxis(s.axisDirection) == Axis.vertical && s.position.hasContentDimensions) s.position.jumpTo(s.position.minScrollExtent);
   }
-  await t.pump(const Duration(milliseconds: 60));
+  // Короткий список после рывка ещё пружинит — мерим, когда встал на место.
+  for (var i = 0; i < 8; i++) {
+    await t.pump(const Duration(milliseconds: 100));
+  }
   look(end: false);
   for (var n = 0; n < 6; n++) {
     var moved = false;

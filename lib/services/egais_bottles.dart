@@ -76,9 +76,19 @@ class EgaisBottles {
   }
 
   /// Накладную связали с товарами склада, не прибавляя количество.
-  static Future<void> markLinked(String regId) =>
-      _actsRef.set({'acts': {regId: {'linkedAt': (ServerClock.now() ?? DateTime.now()).millisecondsSinceEpoch}}}, SetOptions(merge: true));
-  static Future<bool> isLinked(String regId) async => ((await _acts())[regId] as Map?)?['linkedAt'] != null;
+  /// [codes] — алкокоды связанных строк: остальные строки ещё ждут прихода.
+  static Future<void> markLinked(String regId, Iterable<String> codes) => _actsRef.set({
+        'acts': {regId: {'linkedAt': (ServerClock.now() ?? DateTime.now()).millisecondsSinceEpoch, 'linkedCodes': FieldValue.arrayUnion([...codes])}},
+      }, SetOptions(merge: true));
+
+  /// Какие из алкокодов накладной [codes] уже связаны со складом. Отметка
+  /// без списка (касса 01.01.2027) — связали всю.
+  static Future<Set<String>> linkedCodes(String regId, Set<String> codes) async {
+    final act = (await _acts())[regId] as Map?;
+    if (act?['linkedAt'] == null) return const {};
+    final linked = act?['linkedCodes'] as List?;
+    return linked == null ? codes : codes.intersection({for (final c in linked) '$c'});
+  }
 
   static String idOf(String mark) => sha1.convert(utf8.encode(mark)).toString();
 

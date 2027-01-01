@@ -20,6 +20,7 @@ import 'package:hookah_pos/models/employee.dart';
 import 'package:hookah_pos/models/inventory_models.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/screens/admin/inventory_item_detail_screen.dart';
+import 'package:hookah_pos/screens/admin/integrations_settings_screen.dart';
 import 'package:hookah_pos/screens/admin/inventory_screen.dart';
 import 'package:hookah_pos/screens/admin/receiving_screen.dart';
 import 'package:hookah_pos/screens/admin/writeoff_screen.dart';
@@ -223,6 +224,28 @@ void main() {
     await t.tap(find.byKey(const Key('stock-count')));
     await wait(t, () => find.text('Начать ревизию').evaluate().isNotEmpty, 'пересчёт');
     await close(t);
+  });
+
+  testWidgets('ЕГАИС не подключён: пункты видны и ведут в настройку', (t) async {
+    await show(t, InventoryScreen(employee: emp), size: const Size(360, 740), scale: 1.6);
+    await wait(t, () => find.byKey(const Key('stock-more')).evaluate().isNotEmpty, 'склад');
+    await t.ensureVisible(find.byKey(const Key('stock-more')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('stock-more')));
+    await t.pumpAndSettle();
+    await shot(t, 'sklad_more_egais');
+    await t.tap(find.byKey(const Key('stock-more-egais')));
+    await t.pumpAndSettle();
+    expect(find.text('ЕГАИС ещё не подключён'), findsOneWidget);
+    await shot(t, 'egais_setup');
+    await t.dragUntilVisible(find.byKey(const Key('egais-setup-open')), find.byType(ListView).last, const Offset(0, -120));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('egais-setup-open')));
+    await wait(t, () => find.byType(IntegrationsSettingsScreen).evaluate().isNotEmpty, 'настройки открылись');
+    expect(t.widget<IntegrationsSettingsScreen>(find.byType(IntegrationsSettingsScreen)).focus, 'egais', reason: 'сразу раздел ЕГАИС');
+    engine.debugStop();
+    await close(t);
+    engine.debugResume();
   });
 
   testWidgets('новый продукт: отсканировали — название, раздел и единица на месте', (t) async {

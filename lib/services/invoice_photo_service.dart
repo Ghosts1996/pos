@@ -104,8 +104,29 @@ class InvoicePhotoService {
     if (n == 0) throw StateError('Выберите хотя бы один товар склада');
     await FirestoreService.settled(batch.commit(), wait: const Duration(seconds: 20));
     final reg = egaisRegOf(doc);
-    if (reg != null) await EgaisBottles.markLinked(reg);
+    if (reg != null) await EgaisBottles.markLinked(reg, {for (final l in doc.active) if (stock[l.itemId] != null) ...l.codes});
     return n;
+  }
+
+  static Set<String> _codesOf(InvoiceDoc doc) => {for (final l in doc.active) ...l.codes};
+
+  /// Часть накладной уже связали с товарами склада — остаётся принять
+  /// остальное: связанные строки убираем, иначе остаток удвоится. Связали
+  /// всю — не трогаем, [alreadyPosted] предупредит. Возвращает, сколько убрали.
+  static Future<int> dropLinked(InvoiceDoc doc) async {
+    final reg = egaisRegOf(doc);
+    if (reg == null) return 0;
+    try {
+      final linked = await EgaisBottles.linkedCodes(reg, _codesOf(doc));
+      final done = [for (final l in doc.active) if (l.codes.any(linked.contains)) l];
+      if (done.length == doc.active.length) return 0;
+      for (final l in done) {
+        l.skip = true;
+      }
+      return done.length;
+    } catch (_) {
+      return 0;
+    }
   }
 
   /// Эта накладная уже проводилась (тот же поставщик, номер и дата)?
@@ -114,7 +135,10 @@ class InvoicePhotoService {
     if (doc.key.isEmpty) return false;
     try {
       final reg = egaisRegOf(doc);
-      if (reg != null && await EgaisBottles.isLinked(reg)) return true;
+      if (reg != null) {
+        final linked = await EgaisBottles.linkedCodes(reg, _codesOf(doc));
+        if (doc.active.any((l) => l.codes.any(linked.contains))) return true;
+      }
       final snap = await AppScope.col('inventoryMovements').where('invoiceKey', isEqualTo: doc.key).limit(300).get();
       return snap.docs.any((d) => d.data()['cancelled'] != true);
     } catch (_) {
