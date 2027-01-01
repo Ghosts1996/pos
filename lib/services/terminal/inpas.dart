@@ -170,10 +170,18 @@ class InpasLink {
   /// Связь терминала с банком.
   Future<InpasReply> bank() => _run({InpasField.op: '26'}, const Duration(seconds: 75));
 
-  Future<InpasReply> sale(int kop, {DateTime? now}) async {
+  Future<InpasReply> sale(int kop, {DateTime? now}) => _money('1', kop, now);
+
+  /// Возврат на карту: терминал просит приложить ту, которой платили.
+  Future<InpasReply> refund(int kop, {DateTime? now}) => _money('29', kop, now);
+
+  /// Сверка итогов с банком (закрытие дня на терминале).
+  Future<InpasReply> settle() => _run({InpasField.op: '59'}, payWait);
+
+  Future<InpasReply> _money(String op, int kop, DateTime? now) async {
     final t = now ?? DateTime.now();
     final trx = [t.hour, t.minute, t.second].map((x) => '$x'.padLeft(2, '0')).join();
-    final r = await _run({InpasField.amount: '$kop', InpasField.currency: '643', InpasField.op: '1', InpasField.trx: trx}, payWait, money: true);
+    final r = await _run({InpasField.amount: '$kop', InpasField.currency: '643', InpasField.op: op, InpasField.trx: trx}, payWait, money: true);
     final sum = r[InpasField.amount];
     if (sum.isNotEmpty && int.tryParse(sum) != kop) throw const InpasUnsure('терминал ответил про другую сумму');
     if (tid.isNotEmpty && r[InpasField.tid].isNotEmpty && r[InpasField.tid] != tid) throw const InpasUnsure('ответил другой терминал');

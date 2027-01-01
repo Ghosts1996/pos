@@ -158,4 +158,4 @@ function createBoard(deps) {
   return { handleLink, serve, data };
 }
 
-module.exports = { createBoard, boardState, orderLabel, KEY_RE };
+module.exports = { createBoard, boardState, orderLabel, randomKey, KEY_RE };

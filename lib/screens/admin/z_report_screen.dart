@@ -14,6 +14,7 @@ import '../../utils/money.dart';
 import '../../utils/z_report.dart';
 import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/shift_flow.dart';
+import '../../widgets/refund_money_flow.dart';
 
 /// Админ → «Z-отчёт»: снять Z-отчёт (он же закрывает смену заведения и,
 /// если касса — регистратор АТОЛ в заведении, смену на ККТ) и архив
@@ -292,6 +293,8 @@ class _ZReportDetailScreenState extends State<ZReportDetailScreen> {
                     ]),
                   ),
                 ],
+                // Сверку с банком делают один раз в день, вместе с закрытием смены.
+                if (RefundMoney.terminal != null) ...[const SizedBox(height: 12), const TerminalSettleButton()],
                 for (final sec in z.sections()) ...[
                   const SizedBox(height: 14),
                   Text(sec.title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),

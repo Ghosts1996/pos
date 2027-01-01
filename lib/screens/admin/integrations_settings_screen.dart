@@ -28,6 +28,7 @@ import '../../models/terminal_bank.dart';
 import '../../services/payment_terminal_service.dart';
 import '../../services/terminal/inpas.dart';
 import '../../services/terminal/phone_terminal.dart';
+import '../../widgets/refund_money_flow.dart';
 import '../../widgets/terminal_link_card.dart';
 import '../../services/scanner_service.dart';
 import '../../build_info.dart';
@@ -1201,6 +1202,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       });
       return;
     }
+    GatewayQrTerminalService.checkId = null;
     final result = await paymentTerminalService.pay(1, context: mounted ? context : null);
     if (!mounted) return;
     setState(() {
@@ -2444,6 +2446,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                   : 'Тест: оплата 1 ₽ на терминале'),
         ),
         if (_terminalTestResult != null) _Result(_terminalTestResult!),
+        if (_terminalProvider == TerminalProvider.network && _netTid.isNotEmpty) const TerminalSettleButton(),
       ],
     );
   }

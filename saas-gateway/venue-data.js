@@ -22,7 +22,7 @@ const STATE_DOCS = [
 ];
 /** Коллекции, где заведение — в поле tenantId: ключи и адреса подключений. */
 const KEY_COLS = ["aggregatorKeys", "apiKeys", "boardKeys", "kioskKeys", "telephonyKeys", "visionKeys", "webhooks", "connectors",
-  "webhookQueue", "connectorQueue"];
+  "webhookQueue", "connectorQueue", "billLinks"];
 /** Переводы меню гостя: menuTranslations/{заведение}_{язык}. */
 const TRANSLATED = ["en", "zh", "tr", "de", "ar", "es", "os"];
 /** Настройки «одного корня»: t_<заведение> или c_<сеть>. */

@@ -83,6 +83,7 @@ const { createBar } = require("./bar");
 const { createAiReports } = require("./ai-reports");
 const { createMercury } = require("./mercury");
 const { createBoard } = require("./board");
+const { createBillPay } = require("./bill-pay");
 const { createKiosk } = require("./kiosk");
 const { createTelephony } = require("./telephony");
 const { createEdo } = require("./edo");
@@ -3900,6 +3901,7 @@ async function runCalculateUsage() {
 
 const USAGE_CRON_INTERVAL_MS = 24 * 3600 * 1000;
 function scheduleUsageCron() {
+  scheduleDailyJob("billLinks", 60 * 60 * 1000, () => billPay.sweep(), 22 * 60 * 1000);
   scheduleDailyJob("usage", USAGE_CRON_INTERVAL_MS, runCalculateUsage, 15 * 60 * 1000);
 }
 
@@ -12748,6 +12750,14 @@ const telephony = createTelephony({ isOperational: (tid) => venueOperational("t"
 // Табло заказов для гостей «Готовится / Готов» (board.js, board-web/).
 const board = createBoard({ isOperational: (tid) => venueOperational("t", String(tid || "")), db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole });
 
+// Счёт по QR с предчека: гость платит весь или свою часть (bill-pay.js, pay-web/).
+const billPay = createBillPay({
+  db, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole, guestPay,
+  venueName: async (tid) => ((await guestBrand(tid)) || {}).name || "",
+  isOperational: (tid) => venueOperational("t", String(tid || "")),
+  publicUrl: (process.env.SAAS_GATEWAY_PUBLIC_URL || "https://pii.zalpos.ru/saas").replace(/\/+$/, ""),
+});
+
 // Гости: сегменты, согласие на рекламные сообщения, «Вернуть гостя»
 // (guest-marketing.js). Рассылка — раз в час проверка, раз в день по поясу заведения.
 // Подарки именинникам и срок бонусов (guest-bonuses.js).
@@ -13261,6 +13271,8 @@ const ROUTES = {
   "/webDeviceReplace": (req, res) => webDevices.handleReplace(req, res),
   "/aggregatorLink": (req, res) => aggregators.handleLink(req, res),
   "/boardLink": (req, res) => board.handleLink(req, res),
+  "/billLink": (req, res) => billPay.handleLink(req, res),
+  "/onlineRefund": guestPay.handleRefund,
   "/kioskLink": (req, res) => kiosk.handleLink(req, res),
   "/telephonyLink": (req, res) => telephony.handleLink(req, res),
   "/venueMail": (req, res) => venueMail.handle(req, res),
@@ -13551,6 +13563,10 @@ function routeRequest(req, res) {
   }
   if ((req.method === "GET" || req.method === "HEAD") && urlPath.startsWith("/board/")) {
     return runHandler((rq, rs) => board.serve(rq, rs, urlPath.slice("/board/".length)), req, res);
+  }
+  // Счёт по QR: страница, сумма и оплата по ключу (bill-pay.js).
+  if (urlPath.startsWith("/pay/")) {
+    return runHandler((rq, rs) => billPay.serve(rq, rs, urlPath.slice("/pay/".length)), req, res);
   }
   // Киоск самообслуживания: страница, меню и заказ по ключу (kiosk.js).
   if (urlPath === "/kiosk" && (req.method === "GET" || req.method === "HEAD")) {

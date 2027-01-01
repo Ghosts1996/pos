@@ -800,6 +800,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
     setState(() => _terminalBusy = true);
     try {
+      GatewayQrTerminalService.checkId = widget.session.id;
       final result = await paymentTerminalService.pay(amount, context: context);
       // Деньги уже списаны: запоминаем до всего остального — касса может
       // закрыться раньше, чем нажмут «Оплатить».
@@ -865,6 +866,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       setState(() => _terminalBusy = true);
       String? error;
       try {
+        GatewayQrTerminalService.checkId = widget.session.id;
         final r = await paymentTerminalService.pay(amount, context: context);
         if (r.success) {
           final bank = r.bank ?? '';

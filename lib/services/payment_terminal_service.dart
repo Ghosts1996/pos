@@ -162,7 +162,7 @@ class ManualTerminalService implements PaymentTerminalService {
 
 /// Спросить кассира, что показал терминал, — когда программа банка не дала
 /// однозначного ответа. [details] — что она всё-таки вернула.
-Future<bool> confirmOnTerminal(BuildContext context, double amount, {String title = 'Что показал терминал?', String details = ''}) async {
+Future<bool> confirmOnTerminal(BuildContext context, double amount, {String title = 'Что показал терминал?', String details = '', bool back = false}) async {
   final ok = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
@@ -170,12 +170,12 @@ Future<bool> confirmOnTerminal(BuildContext context, double amount, {String titl
       scrollable: true,
       title: Text(title),
       content: Text(
-        'Посмотрите на экран терминала: оплата ${rub(amount)} одобрена?'
+        'Посмотрите на экран терминала: ${back ? 'возврат' : 'оплата'} ${rub(amount)} ${back ? 'одобрен' : 'одобрена'}?'
         '${details.trim().isEmpty ? '' : '\n\nОтвет программы банка:\n${details.trim()}'}',
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Не прошла')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Оплата прошла')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(back ? 'Не прошёл' : 'Не прошла')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(back ? 'Возврат прошёл' : 'Оплата прошла')),
       ],
     ),
   );
@@ -506,7 +506,27 @@ class NetworkTerminalService implements PaymentTerminalService {
   @override
   Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) => _oneAtATime(() => _pay(amount, context));
 
-  Future<TerminalPaymentResult> _pay(double amount, BuildContext? context) async {
+  /// Вернуть деньги на карту. Ничего не повторяет сам: ответа нет — спросим.
+  Future<TerminalPaymentResult> refund(double amount, {BuildContext? context}) => _oneAtATime(() => _pay(amount, context, back: true));
+
+  /// Сверка итогов. ok: null — терминал ответил непонятно.
+  Future<({bool? ok, String text})> settle() async {
+    if (address == null) return (ok: false, text: 'Укажите адрес терминала в «Интеграциях»');
+    try {
+      final r = await _open().settle(), said = r[InpasField.text];
+      return switch (r.outcome) {
+        InpasOutcome.approved => (ok: true, text: said.isEmpty ? 'Итоги сверены' : 'Итоги сверены: $said'),
+        InpasOutcome.declined => (ok: false, text: said.isEmpty ? 'Банк не принял сверку. Повторите' : said),
+        InpasOutcome.unsure => (ok: null, text: 'Посмотрите на терминале, прошла ли сверка${said.isEmpty ? '' : ': $said'}'),
+      };
+    } on InpasOffline catch (e) {
+      return (ok: false, text: e.message);
+    } on InpasUnsure catch (e) {
+      return (ok: null, text: '${e.message}. Посмотрите на терминале, прошла ли сверка');
+    }
+  }
+
+  Future<TerminalPaymentResult> _pay(double amount, BuildContext? context, {bool back = false}) async {
     if (address == null) return const TerminalPaymentResult.failure('укажите адрес терминала в Настройках → Интеграции');
     final l = _open();
     final nav = context == null ? null : Navigator.of(context, rootNavigator: true);
@@ -515,7 +535,7 @@ class NetworkTerminalService implements PaymentTerminalService {
       unawaited(showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => _OnTerminalDialog(amount: amount, onCancel: l.cancel),
+        builder: (_) => _OnTerminalDialog(amount: amount, onCancel: l.cancel, back: back),
       ).whenComplete(() => closed.value = true));
     }
     void hide() {
@@ -523,15 +543,16 @@ class NetworkTerminalService implements PaymentTerminalService {
     }
 
     try {
-      final r = await l.sale((amount * 100).round());
+      final kop = (amount * 100).round();
+      final r = back ? await l.refund(kop) : await l.sale(kop);
       hide();
       link.value = TerminalLink(true, 'Терминал на связи', at: DateTime.now(), tid: tid, address: l.address);
       final said = r[InpasField.text];
       return switch (r.outcome) {
         InpasOutcome.approved => TerminalPaymentResult.success(
             operationId: r[InpasField.rrn].isEmpty ? null : r[InpasField.rrn], maskedCardNumber: r.card, bank: bank.isEmpty ? null : bank),
-        InpasOutcome.declined => TerminalPaymentResult.failure(said.isEmpty ? 'терминал отклонил оплату' : said),
-        InpasOutcome.unsure => await _ask(context, amount, said.isEmpty ? 'терминал ответил непонятно' : said),
+        InpasOutcome.declined => TerminalPaymentResult.failure(said.isEmpty ? 'терминал отклонил ${back ? 'возврат' : 'оплату'}' : said),
+        InpasOutcome.unsure => await _ask(context, amount, said.isEmpty ? 'терминал ответил непонятно' : said, back: back),
       };
     } on InpasOffline catch (e) {
       hide();
@@ -539,16 +560,16 @@ class NetworkTerminalService implements PaymentTerminalService {
       return TerminalPaymentResult.failure(e.message);
     } on InpasUnsure catch (e) {
       hide();
-      return await _ask(context, amount, e.message);
+      return await _ask(context, amount, e.message, back: back);
     }
   }
 
   /// Деньги могли уйти: сами второй раз не берём, спрашиваем кассира.
-  Future<TerminalPaymentResult> _ask(BuildContext? context, double amount, String why) async {
+  Future<TerminalPaymentResult> _ask(BuildContext? context, double amount, String why, {bool back = false}) async {
     if (context == null || !context.mounted) {
-      return TerminalPaymentResult.failure('$why. Посмотрите на терминале, прошла ли оплата');
+      return TerminalPaymentResult.failure('$why. Посмотрите на терминале, ${back ? 'прошёл ли возврат' : 'прошла ли оплата'}');
     }
-    return await confirmOnTerminal(context, amount, details: why)
+    return await confirmOnTerminal(context, amount, details: why, back: back)
         ? TerminalPaymentResult.success(bank: bank.isEmpty ? null : bank)
         : TerminalPaymentResult.failure(why);
   }
@@ -556,7 +577,8 @@ class NetworkTerminalService implements PaymentTerminalService {
 
 /// Сумма ушла на терминал: ждём гостя. Отменить можно и отсюда.
 class _OnTerminalDialog extends StatefulWidget {
-  const _OnTerminalDialog({required this.amount, required this.onCancel});
+  const _OnTerminalDialog({required this.amount, required this.onCancel, this.back = false});
+  final bool back;
   final double amount;
   final Future<void> Function() onCancel;
 
@@ -572,11 +594,11 @@ class _OnTerminalDialogState extends State<_OnTerminalDialog> {
         canPop: false,
         child: AlertDialog(
           scrollable: true,
-          title: Text('На терминале ${rub(widget.amount)}'),
+          title: Text(widget.back ? 'Возврат ${rub(widget.amount)}' : 'На терминале ${rub(widget.amount)}'),
           content: Row(children: [
             const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
             const SizedBox(width: 16),
-            Expanded(child: Text(_off ? 'Отменяю. Ждём ответ терминала…' : 'Гость прикладывает карту или телефон к терминалу.')),
+            Expanded(child: Text(_off ? 'Отменяю. Ждём ответ терминала…' : widget.back ? 'Гость прикладывает к терминалу ту же карту, которой платил.' : 'Гость прикладывает карту или телефон к терминалу.')),
           ]),
           actions: [
             TextButton(
@@ -587,7 +609,7 @@ class _OnTerminalDialogState extends State<_OnTerminalDialog> {
                       setState(() => _off = true);
                       unawaited(widget.onCancel());
                     },
-              child: const Text('Отменить оплату'),
+              child: Text(widget.back ? 'Отменить возврат' : 'Отменить оплату'),
             ),
           ],
         ),
@@ -948,6 +970,9 @@ class GatewayQrTerminalService implements PaymentTerminalService {
   /// Как часто спрашивать статус, пока открыт QR.
   final Duration pollEvery;
 
+  /// Счёт, по которому показываем QR: по нему деньги можно вернуть с кассы.
+  static String? checkId;
+
   GatewayQrTerminalService({
     Future<Map<String, dynamic>> Function(String path, Map<String, dynamic> body)? post,
     this.pollEvery = const Duration(seconds: 2),
@@ -960,7 +985,7 @@ class GatewayQrTerminalService implements PaymentTerminalService {
   Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) async {
     final Map<String, dynamic> start;
     try {
-      start = await _post('kassaPayStart', {'amount': (amount * 100).round() / 100});
+      start = await _post('kassaPayStart', {'amount': (amount * 100).round() / 100, if (checkId != null) 'sessionId': checkId});
     } on GatewayException catch (e) {
       return TerminalPaymentResult.failure(e.message);
     } catch (e) {

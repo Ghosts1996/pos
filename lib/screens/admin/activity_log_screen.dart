@@ -264,6 +264,7 @@ class _AuditTabState extends State<_AuditTab> {
     'fiscal_by_hand': 'Кассовый чек пробит вручную',
     'discount_applied': 'Применена скидка',
     'refund': 'Возврат',
+    'online_refund': 'Онлайн-оплата возвращена гостю',
     'timer_changed': 'Изменён таймер',
     'inventory_adjusted': 'Правка склада',
   };

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'refund_money_flow.dart';
 import '../build_info.dart';
 import '../models/delivery_status.dart';
 import '../models/employee.dart';
@@ -95,14 +96,21 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
   Future<void> _cancel() async {
     final reason = await showDialog<String>(context: context, builder: (_) => _CancelDialog(paid: s.guestPaidTotal, aggregator: _aggName));
     if (reason == null || !mounted) return;
+    // Карточка исчезнет вместе с заказом, окно возврата — поверх экрана.
+    final top = Navigator.of(context, rootNavigator: true).context;
+    var cancelled = false;
     await _run(
-      () => FirestoreService().cancelDeliveryOrder(s.id, reason: reason, employeeName: widget.employee.name),
+      () async {
+        await FirestoreService().cancelDeliveryOrder(s.id, reason: reason, employeeName: widget.employee.name);
+        cancelled = true;
+      },
       done: s.guestPaidTotal > 0
-          ? 'Заказ отменён. Верните гостю ${rub(s.guestPaidTotal)} в кабинете банка'
+          ? (kSaasMode ? 'Заказ отменён' : 'Заказ отменён. Верните гостю ${rub(s.guestPaidTotal)} в кабинете банка')
           : _aggName.isEmpty
               ? 'Заказ отменён — гость увидит причину'
               : 'Заказ отменён — $_aggName увидит отмену',
     );
+    if (cancelled && _aggName.isEmpty && RefundMoney.hasOnline(s) && top.mounted) await RefundMoney.returnOnline(top, s);
   }
 
   /// SaaS: заказ из Яндекс Еды или Купера (saas-gateway/aggregators.js).

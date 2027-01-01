@@ -34,6 +34,8 @@ import '../../widgets/clock_ticker.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/courses.dart';
 import '../../utils/constants.dart';
+import '../../services/bill_link.dart';
+import '../../widgets/bill_qr_dialog.dart';
 import 'menu_selection_screen.dart';
 import 'payment_screen.dart';
 import 'split_bill_screen.dart';
@@ -1011,6 +1013,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     if (!mounted) return;
     final printer = activeReceiptPrinter;
     if (printer == null) {
+      // Принтера нет, а онлайн-оплата есть — счёт показываем на экране.
+      if (BillLink.enabled && !session.isTakeaway && !session.training && session.orderItems.isNotEmpty) return showBillQr(context, session);
       if (kSaasMode) {
         showPrinterIssue(context, 'Чековый принтер не подключён', detail: 'Админ → «Интеграции» → «Чековый принтер»', setup: true);
       } else {
@@ -1028,7 +1032,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
     Future<void> Function()? again;
     try {
+      // QR для оплаты с телефона: сервер молчит — печатаем без него.
+      final pay = BillLink.enabled && !session.training && !session.isTakeaway ? await BillLink.of(session.id, wait: const Duration(seconds: 4)) : null;
       final data = PrecheckData(
+        payUrl: pay?.url,
         venueName: VenueService.instance.cached.name.trim(),
         tableName: session.tableName,
         guestTag: session.guestTag,
@@ -1397,6 +1404,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         hint: discounted ? 'убрать' : 'по карте',
         onTap: () => discounted ? _removeCard(session.id) : _applyCard(session.id),
       ),
+      if (BillLink.enabled && !t.isTakeaway && !session.training && session.orderItems.isNotEmpty)
+        _TableAction(
+          icon: Icons.qr_code_2_rounded,
+          label: 'Счёт по QR',
+          hint: 'гость платит с телефона',
+          onTap: () => showBillQr(context, session),
+        ),
       if (_hasWare)
         _TableAction(
           icon: Icons.wine_bar_outlined,

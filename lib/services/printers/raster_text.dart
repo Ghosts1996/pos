@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
+import 'package:qr_flutter/qr_flutter.dart' show QrCode, QrErrorCorrectLevel, QrImage;
 
 import 'raster_font.dart';
 
@@ -169,6 +170,32 @@ class RasterGenerator extends Generator {
       out.addAll(_raster(canvas, h));
     }
     return out;
+  }
+
+  /// QR — тоже картинкой: команду QR понимают не все принтеры, а встроенному
+  /// принтеру Эвотора касса отдаёт только картинку — код с чека пропадал.
+  @override
+  List<int> qrcode(String text, {PosAlign align = PosAlign.center, QRSize size = QRSize.size4, QRCorrection cor = QRCorrection.L}) {
+    final qr = QrImage(QrCode.fromData(data: text, errorCorrectLevel: QrErrorCorrectLevel.M));
+    final n = qr.moduleCount;
+    // Поле вокруг — 4 клетки: без него камера код не находит.
+    final px = (size.value).clamp(1, dots ~/ (n + 8));
+    final side = (n + 8) * px, rowBytes = dots ~/ 8;
+    final left = switch (align) { PosAlign.left => 0, PosAlign.right => dots - side, _ => (dots - side) ~/ 2 };
+    final canvas = Uint8List(rowBytes * side);
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        if (!qr.isDark(y, x)) continue;
+        for (var dy = 0; dy < px; dy++) {
+          final row = ((y + 4) * px + dy) * rowBytes;
+          for (var dx = 0; dx < px; dx++) {
+            final at = left + (x + 4) * px + dx;
+            canvas[row + (at >> 3)] |= 0x80 >> (at & 7);
+          }
+        }
+      }
+    }
+    return _raster(canvas, side);
   }
 
   /// Разделитель — тонкая сплошная линия.

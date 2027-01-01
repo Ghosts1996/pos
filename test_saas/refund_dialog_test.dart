@@ -114,7 +114,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(find.text('Возврат чека'), findsOneWidget);
     expect(find.textContaining('на терминале'), findsOneWidget);
-    expect(find.textContaining('в кабинете банка'), findsOneWidget);
+    expect(find.textContaining('попросит банк вернуть'), findsOneWidget);
     expect(t.takeException(), isNull);
     final dir = Platform.environment['SHOTS'] ?? '';
     if (dir.isNotEmpty) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$dir/refund.png'));

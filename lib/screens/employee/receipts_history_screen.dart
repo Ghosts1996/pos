@@ -17,6 +17,7 @@ import '../../utils/reopen_check.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/refund_money.dart';
+import '../../widgets/refund_money_flow.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
 import '../../widgets/camera_record_button.dart';
@@ -129,7 +130,7 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
             children: [
               if (kSaasMode) ...[
                 Text('${s.tableName} · ${rub(s.totalWithDiscount)}', style: TextStyle(color: AppColors.textMuted)),
-                for (final line in refundMoneyHints(s))
+                for (final line in refundMoneyHints(s, terminalLinked: RefundMoney.terminal != null))
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -219,6 +220,7 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                     ? 'Возврат оформлен, чек возврата отправлен в кассу'
                     : 'Возврат оформлен')));
       }
+      if (done && mounted) await RefundMoney.run(context, s);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -481,13 +483,24 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
               // Отменённый заказ — не продажа: возвращать и исправлять нечего.
               if (s.isCancelled)
                 const SizedBox.shrink()
-              else if (s.refunded)
+              else if (s.refunded) ...[
                 Center(
                   child: Chip(
                     label: Text(s.reopenedTo.isNotEmpty ? 'Чек переоткрыт и исправлен' : 'Возврат оформлен'),
                     avatar: Icon(s.reopenedTo.isNotEmpty ? Icons.edit_note : Icons.undo, size: 16),
                   ),
-                )
+                ),
+                // Банк не ответил или кассу закрыли: деньги можно вернуть и позже.
+                if (RefundMoney.hasOnline(s) && s.reopenedTo.isEmpty) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const Key('check-refund-online'),
+                    onPressed: () => RefundMoney.returnOnline(context, s),
+                    icon: const Icon(Icons.currency_exchange_rounded),
+                    label: const Text('Вернуть онлайн-оплату или проверить'),
+                  ),
+                ],
+              ]
               else ...[
                 if (widget.admin) ...[
                   FilledButton.tonalIcon(

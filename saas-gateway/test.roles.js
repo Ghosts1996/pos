@@ -151,7 +151,7 @@ async function main() {
     "/guestLoginCode", "/db/session", "/db/get", "/db/query", "/partnerDashboard", "/slugAvailable", "/venueReferral", "/requestGuestDataDeletion", "/createDataRequest", "/findTableVenue", "/guestMenuTranslate", "/createChain"]); // перевод чужаку — «недоступно», своя новая сеть — можно
   const nobody = PUBLIC;
   const guest = new Set([...PUBLIC, "/guestAdsConsent", "/guestMenuTranslate", "/guestPayStart", "/guestDeliveryOrder", "/guestDeliveryCancel", "/guestPayStatus", "/anonymizeGuest"]);
-  const waiter = new Set([...guest, "/onlinePayCheck", "/kassaLease", "/chainPoints", "/chainPointJoin", "/invoiceImportAi start", "/tobaccoShelf catalog", "/tobaccoShelf scanStart",
+  const waiter = new Set([...guest, "/onlinePayCheck", "/billLink", "/onlineRefund", "/kassaLease", "/chainPoints", "/chainPointJoin", "/invoiceImportAi start", "/tobaccoShelf catalog", "/tobaccoShelf scanStart",
     "/tobaccoShelf learn", "/tobaccoShelf scanResult", "/barShelf ", "/barShelf scanStart", "/antifraud cameras", "/vision ", "/vision get", "/vision test", "/vision testEvent",
     "/chainOps ", "/chainOps stock", "/chainOps points", "/productHint", "/telegramStatus", "/maxStatus", "/barShelf", "/vision", "/chainOps", "/invalidateTenantCache"]);
 

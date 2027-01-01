@@ -70,6 +70,8 @@ const HAS_TEST = new Set(["robokassa", "sber", "alfa", "vtb", "mts", "raiffeisen
 
 const TOBACCO = /кальян|табак|никотин|hookah|shisha|снюс|вейп|сигар/i;
 const LINK_TTL_MS = 15 * 60 * 1000;
+/** Оплата части счёта по QR: столько сумма занята за одним телефоном. */
+const SHARE_TTL_MS = 10 * 60 * 1000;
 // Платёж без ответа банка дольше этого — считаем брошенным.
 const PENDING_TTL_MS = 40 * 60 * 1000;
 
@@ -394,9 +396,9 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
   }
 
   /** СБП Райффайзенбанка: регистрация QR без ключа, статус и отмена — с секретным ключом. */
-  async function raif(c, method, apiPath, body) {
+  async function raif(c, method, apiPath, body, signed = method !== "POST") {
     const headers = { "Content-Type": "application/json" };
-    if (method !== "POST") headers.Authorization = `Bearer ${c.password}`;
+    if (signed) headers.Authorization = `Bearer ${c.password}`;
     const r = await call(`${c.test ? RAIF_URLS.test : RAIF_URLS.prod}${apiPath}`, {
       method,
       headers,
@@ -445,7 +447,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
    * страница банка). ttlMs — сколько ссылка живёт: гостю в приложении
    * 15 минут, на экране кассы — 5.
    */
-  async function createPayment(c, { tenantId, amount, orderId, description, ttlMs = LINK_TTL_MS }) {
+  async function createPayment(c, { tenantId, amount, orderId, description, ttlMs = LINK_TTL_MS, backUrl = doneUrl }) {
     const kopecks = Math.round(amount * 100);
     switch (c.provider) {
       case "tinkoff":
@@ -457,7 +459,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
           Description: description.slice(0, 140),
           NotificationURL: `${publicUrl}/guestPayNotify?t=${encodeURIComponent(tenantId)}`,
           RedirectDueDate: due.toISOString().replace(/\.\d{3}Z$/, "+00:00"),
-          ...(c.provider === "tinkoff_form" ? { SuccessURL: doneUrl, FailURL: doneUrl } : {}),
+          ...(c.provider === "tinkoff_form" ? { SuccessURL: backUrl, FailURL: backUrl } : {}),
         });
         const id = String(init.PaymentId);
         if (c.provider === "tinkoff_form") {
@@ -496,8 +498,8 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         const data = await rbs(c, "register.do", {
           orderNumber: orderId,
           amount: kopecks,
-          returnUrl: doneUrl,
-          failUrl: doneUrl,
+          returnUrl: backUrl,
+          failUrl: backUrl,
           description: description.slice(0, 99),
           language: "ru",
           sessionTimeoutSecs: Math.round(ttlMs / 1000) + 300,
@@ -629,7 +631,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       const p = pay.data();
       // Засчитываем и после «не прошла»/«истекла»: на странице банка гость
       // пробует другую карту или платит по ссылке позже — деньги уже пришли.
-      if (!p || p.status === "paid") return;
+      if (!p || ["paid", "refunding", "refunded"].includes(p.status)) return;
       // Предоплата брони (банкета): деньги — в бронь, касса пробьёт чек
       // «аванс» сама (lib/services/booking_fiscal_service.dart), при посадке
       // предоплата переходит в счёт.
@@ -670,6 +672,14 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       }
       const now = admin.firestore.Timestamp.now();
       tx.update(payRef, { status: "paid", paidAt: now, sessionWasOpen: ses?.status === "active" });
+      if (ses && p.tip > 0 && p.tipTo) {
+        // Чаевые, оплаченные по QR со счёта: касса видит их так же, как
+        // чаевые из приложения, и раздаёт при закрытии.
+        tx.set(t.collection("tips").doc(`pay_${paymentId}`), {
+          ...p.tipTo, amount: p.tip, sessionId: sesRef.id, tableName: ses.tableName || "", clientUid: "", comment: "",
+          method: "bill", source: "guest", status: "pending", createdAt: now,
+        });
+      }
       if (ses) {
         tx.update(sesRef, {
           guestPaidTotal: admin.firestore.FieldValue.increment(p.amount),
@@ -690,7 +700,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         clientUid: p.clientUid || "",
         guestName: "",
         type: "paid",
-        comment: byCourier || `Оплачено онлайн (${bank}): ${p.amount} ₽${ses?.status === "active" ? where : " — счёт уже был закрыт, проверьте"}`,
+        comment: byCourier || shareText(ses, p, bank) || `Оплачено онлайн (${bank}): ${p.amount} ₽${ses?.status === "active" ? where : " — счёт уже был закрыт, проверьте"}`,
         status: "new",
         createdAt: now,
       };
@@ -712,6 +722,27 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     });
     if (final) await pendingCol().doc(`${tenantId}__${paymentId}`).delete().catch(() => {});
   }
+
+  /** Оплата доли по QR со счёта: сколько внесли и сколько ещё осталось. */
+  function shareText(ses, p, bank) {
+    if (!p.share || ses?.status !== "active") return "";
+    const food = round2(p.amount - (Number(p.tip) || 0));
+    // Чаевые гостя в счёт ещё не вошли: остаток — только по еде.
+    const left = round2(sessionBill(ses, p.excludeTobacco !== false) + (Number(p.tips) || 0) - alreadyPaid(ses) - food);
+    const tip = p.tip > 0 ? `, из них чаевые ${p.tip} ₽` : "";
+    return left < 0.01
+      ? `Счёт оплачен полностью (${bank}): ${p.amount} ₽${tip} — можно закрывать стол`
+      : `Гость оплатил часть счёта (${bank}): ${p.amount} ₽${tip}. Осталось ${left} ₽`;
+  }
+
+  /**
+   * Сколько сейчас оплачивают с других телефонов: эту сумму второй раз не
+   * просим. [shares] — считать только доли по QR (гость в приложении сам
+   * гасит QR курьера).
+   */
+  const heldBy = (list, me, shares = false) => round2(list
+    .filter((p) => p.status === "pending" && p.clientUid !== me && (p.share || !shares) && Date.now() - (p.createdAt?.toMillis?.() || 0) < SHARE_TTL_MS)
+    .reduce((a, p) => a + (Number(p.amount) || 0) - (Number(p.tip) || 0), 0));
 
   const expectOf = (tenantId, p) => ({ amount: Number(p && p.amount) || 0, tenantId });
 
@@ -804,8 +835,13 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
 
     // Повторное нажатие — та же ссылка, а не второй платёж на ту же сумму.
     const fresh = Date.now() - 10 * 60 * 1000;
-    const open = (await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+    const all = (await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs.map((d) => ({ id: d.id, ...d.data() }));
+    const held = heldBy(all, decoded.uid, true);
+    if (held > 0) {
+      due = round2(due - held);
+      if (due < 1) throw new HttpError(409, "Счёт сейчас оплачивают с другого телефона — подождите пару минут");
+    }
+    const open = all
       // QR курьера на этот же заказ — тоже: гость не должен заплатить и по нему.
       .filter((p) => p.status === "pending" && (p.clientUid === decoded.uid || p.courierId));
     const prev = open.find((p) => !p.courierId && Math.abs((p.amount || 0) - due) < 0.005 &&
@@ -815,7 +851,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       // Прежняя ссылка оказалась оплачена — остаток считаем заново.
       session = (await t.collection("sessions").doc(sessionId).get()).data() || session;
       bill = sessionBill(session, excludeTobacco);
-      due = amountDue({ bill, tips, paid: alreadyPaid(session) });
+      due = round2(amountDue({ bill, tips, paid: alreadyPaid(session) }) - held);
       if (due < 1) throw new HttpError(409, "Прошлая оплата прошла — счёт оплачен");
     }
 
@@ -868,6 +904,254 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     await pendingCol().doc(`${tenantId}__${paymentId}`).set({ tenantId, paymentId, createdAt: now });
     pendingMaybe = true;
     sendJson(res, 200, { paymentId, payload: made.url, url: made.url, amount: due, provider: creds.provider });
+  }
+
+  // ------------------------------------------------------------ счёт по QR
+
+  /** Позиции, которые не делят по тарелкам: раскладываются на всех. */
+  const COMMON = new Set(["zalpos_service", "zalpos_table_deposit"]);
+
+  /** Счёт стола для страницы по QR (bill-pay.js); закрыт или платится иначе — null. */
+  async function loadBill(tenantId, sessionId) {
+    const t = tenantRef(tenantId);
+    const [snap, tenant, loyaltySnap, tipsSnap, paySnap] = await Promise.all([
+      t.collection("sessions").doc(sessionId).get(), t.get(), t.collection("settings").doc("loyalty").get(),
+      t.collection("tips").where("sessionId", "==", sessionId).get(),
+      t.collection("guestPayments").where("sessionId", "==", sessionId).get(),
+    ]);
+    const session = snap.data();
+    if (!session || session.status !== "active" || session.training === true || session.orderType) return null;
+    const demo = tenant.data()?.demo === true;
+    const v = demo ? { ready: true, creds: { provider: "demo" } } : await venueSettings(tenantId);
+    const loyalty = loyaltySnap.data() || {};
+    const excludeTobacco = typeof loyalty.excludeTobaccoFromPromo === "boolean" ? loyalty.excludeTobaccoFromPromo : true;
+    const tips = tipsSnap.docs.map((d) => d.data()).filter((x) => x.status === "pending" && x.method !== "link")
+      .reduce((a, x) => a + (Number(x.amount) || 0), 0);
+    const bill = sessionBill(session, excludeTobacco);
+    const payments = paySnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    return { t, session, demo, creds: v.creds, ready: v.ready, excludeTobacco, tips, bill, payments, due: amountDue({ bill, tips, paid: alreadyPaid(session) }) };
+  }
+
+  async function billInfo(tenantId, sessionId, who) {
+    const b = await loadBill(tenantId, sessionId);
+    if (!b) return { open: false };
+    const discount = Math.min(100, Math.max(0, Number(b.session.discountPercent) || 0));
+    const lines = (Array.isArray(b.session.orderItems) ? b.session.orderItems : []).filter((i) => Number(i.qty) > 0).map((i) => {
+      const qty = Number(i.qty), price = Number(i.price) || 0;
+      const full = NO_PROMO.has(i.menuItemId) || (b.excludeTobacco && (i.noPromo === true || TOBACCO.test(String(i.name || ""))));
+      const mods = (Array.isArray(i.modifiers) ? i.modifiers : []).map((m) => String((m && m.name) || (typeof m === "string" ? m : ""))).filter(Boolean);
+      return {
+        name: String(i.name || "").slice(0, 120), mods: mods.slice(0, 6).map((m) => m.slice(0, 60)), qty, sum: round2(price * qty),
+        pay: round2(price * qty * (full ? 1 : 1 - discount / 100)), ...(COMMON.has(i.menuItemId) ? { common: true } : {}),
+      };
+    });
+    const held = heldBy(b.payments, who);
+    const mine = b.payments.find((p) => p.share && p.status === "pending" && p.clientUid === who && Date.now() - (p.createdAt?.toMillis?.() || 0) < SHARE_TTL_MS);
+    const profile = (await b.t.collection("meta").doc("venueProfile").get()).data() || {};
+    return {
+      open: true, table: String(b.session.tableName || ""), lines, discount, bill: b.bill, tipsAsked: round2(b.tips), due: b.due,
+      paid: round2(Math.max(0, b.bill + b.tips - b.due)), held, left: Math.max(0, round2(b.due - held)), ready: b.ready, demo: b.demo,
+      tips: profile.tipsEnabled !== false,
+      bank: b.demo ? "" : PROVIDERS[b.creds?.provider] || "", seller: { name: String(profile.sellerName || ""), inn: String(profile.sellerInn || "") },
+      ...(mine ? { mine: { paymentId: mine.id, amount: mine.amount, url: mine.url } } : {}),
+    };
+  }
+
+  /** Кому чаевые: официанту стола, если он на смене, иначе всем, кто на смене. */
+  async function tipTarget(t, session) {
+    const members = ((await t.collection("meta").doc("tipsTeam").get()).data() || {}).members || {};
+    const team = Object.entries(members).filter(([, m]) => m && Date.now() - (m.since?.toMillis?.() || Date.now()) < 18 * 3600e3);
+    const own = team.find(([id]) => id === session.employeeId);
+    if (own) return { target: "employee", employeeId: own[0], position: String(own[1].position || ""), teamMembers: [] };
+    return { target: "team", employeeId: "", position: "", teamMembers: team.slice(0, 40).map(([id]) => ({ id })) };
+  }
+
+  /**
+   * Оплата счёта или его части по QR. [amount] — сколько гость хочет внести за
+   * еду: больше остатка не возьмём, меньше рубля банк не примет. Это не цена:
+   * заплатить меньше можно всегда, остаток виден кассе.
+   */
+  const billPayStart = (tenantId, sessionId, q) => inTurn(`${tenantId}/${sessionId}`, () => startShare(tenantId, sessionId, q));
+
+  async function startShare(tenantId, sessionId, { who, amount, tip, backUrl }) {
+    const b = await loadBill(tenantId, sessionId);
+    if (!b) throw new HttpError(409, "Счёт уже закрыт");
+    if (!b.ready) throw new HttpError(409, "Онлайн-оплата сейчас не работает — оплатите, пожалуйста, на месте");
+    const mine = b.payments.filter((p) => p.status === "pending" && p.clientUid === who);
+    if (!b.demo && mine.length && await closeStale(tenantId, b.creds, mine)) {
+      throw new HttpError(409, "Ваша прошлая оплата прошла — проверьте, сколько осталось");
+    }
+    const left = round2(b.due - heldBy(b.payments, who));
+    if (b.due < 1) throw new HttpError(409, "Счёт уже оплачен");
+    if (left < 1) throw new HttpError(409, "Остаток сейчас оплачивают с другого телефона — подождите пару минут");
+    let sum = round2(Number(amount));
+    if (!Number.isFinite(sum) || sum < 1) throw new HttpError(400, "Укажите сумму от 1 ₽");
+    // Хвост меньше рубля оставить нельзя: заплатить его потом банк не даст.
+    if (sum > left || left - sum < 1) sum = left;
+    const extra = round2(Number(tip) || 0);
+    if (!Number.isFinite(extra) || extra < 0 || extra > Math.max(1000, b.bill)) throw new HttpError(400, "Проверьте сумму чаевых");
+    const tipTo = extra > 0 ? await tipTarget(b.t, b.session) : null;
+    const total = round2(sum + extra);
+    const orderId = `q${Date.now().toString(36)}${crypto.randomBytes(4).toString("hex")}`;
+    const now = admin.firestore.Timestamp.now();
+    const base = {
+      sessionId, tableId: b.session.tableId || "", tableName: b.session.tableName || "", orderType: "", clientUid: who, share: true,
+      amount: total, tip: extra, ...(tipTo ? { tipTo } : {}), bill: b.bill, tips: round2(b.tips), excludeTobacco: b.excludeTobacco, orderId, status: "pending", createdAt: now,
+    };
+    if (b.demo) {
+      const paymentId = `p_${orderId}`;
+      await b.t.collection("guestPayments").doc(paymentId).set({ ...base, provider: "demo", providerId: "", url: "", test: true });
+      await markPaid(tenantId, paymentId);
+      return { paymentId, url: "", amount: total, status: "paid" };
+    }
+    const made = await createPayment(b.creds, {
+      tenantId, amount: total, orderId, description: `Счёт${b.session.tableName ? `: ${b.session.tableName}` : ""}`, ttlMs: SHARE_TTL_MS, backUrl,
+    });
+    const paymentId = made.docId || `p_${orderId}`;
+    await b.t.collection("guestPayments").doc(paymentId).set({
+      ...base, provider: b.creds.provider, providerId: made.providerId, url: made.url, test: HAS_TEST.has(b.creds.provider) && b.creds.test === true,
+    });
+    await pendingCol().doc(`${tenantId}__${paymentId}`).set({ tenantId, paymentId, createdAt: now });
+    pendingMaybe = true;
+    return { paymentId, url: made.url, amount: total, status: "pending" };
+  }
+
+  async function shareOf(tenantId, sessionId, paymentId, who) {
+    checkPaymentId(paymentId);
+    const p = (await tenantRef(tenantId).collection("guestPayments").doc(paymentId).get()).data();
+    if (!p || !p.share || p.sessionId !== sessionId || p.clientUid !== who) throw new HttpError(404, "Платёж не найден");
+    return p;
+  }
+
+  async function billPayStatus(tenantId, sessionId, { paymentId, who }) {
+    const p = await shareOf(tenantId, sessionId, paymentId, who);
+    if (p.status !== "pending") return { status: ["paid", "refunding", "refunded"].includes(p.status) ? "paid" : "failed", amount: p.amount };
+    return { status: await resolvePayment(tenantId, paymentId, p).catch(() => "pending"), amount: p.amount };
+  }
+
+  /** Гость передумал: освобождаем сумму для остальных — если не успел заплатить. */
+  async function billPayCancel(tenantId, sessionId, { paymentId, who }) {
+    const p = await shareOf(tenantId, sessionId, paymentId, who);
+    if (p.status === "pending") {
+      const { creds } = await venueSettings(tenantId);
+      if (creds && await closeStale(tenantId, creds, [{ id: paymentId, ...p }])) return { status: "paid", amount: p.amount };
+    }
+    return billPayStatus(tenantId, sessionId, { paymentId, who });
+  }
+
+  // ------------------------------------------------------------ возврат
+
+  const REFUNDABLE = (provider) => ["demo", "raiffeisen", "tinkoff", "tinkoff_form"].includes(provider) || RBS.has(provider);
+
+  /** Вернулись ли деньги, по словам банка: 'done' | 'progress' | 'none'. */
+  async function refundState(c, p) {
+    if (c.provider === "raiffeisen") {
+      const { status, data } = await raif(c, "GET", `/sbp/v1/refund/${encodeURIComponent(p.refundId)}`);
+      if (status !== 200) return "none";
+      return { COMPLETED: "done", IN_PROGRESS: "progress" }[data.refundStatus] || "none";
+    }
+    if (RBS.has(c.provider)) {
+      const st = Number((await rbs(c, "getOrderStatusExtended.do", { orderId: p.providerId })).orderStatus);
+      return st === 4 || st === 3 ? "done" : "none";
+    }
+    const st = (await tbank(c, "GetState", { PaymentId: p.providerId })).Status;
+    return ["REFUNDED", "REVERSED"].includes(st) ? "done" : ["REFUNDING", "ASYNC_REFUNDING", "REVERSING"].includes(st) ? "progress" : "none";
+  }
+
+  /** Просит банк вернуть платёж целиком — туда, откуда платили. */
+  async function askRefund(c, p) {
+    if (c.provider === "raiffeisen") {
+      const { data } = await raif(c, "POST", "/sbp/v1/refund", { amount: p.amount, order: p.orderId, refundId: p.refundId }, true);
+      if (data.code !== "SUCCESS") throw new HttpError(502, `Райффайзенбанк: ${data.message || data.code || "возврат отклонён"}`);
+    } else if (RBS.has(c.provider)) {
+      const data = await rbs(c, "refund.do", { orderId: p.providerId, amount: Math.round(p.amount * 100) });
+      if (Number(data.errorCode) !== 0) throw new HttpError(502, `${bankName(c)}: ${data.errorMessage || "возврат отклонён"}`);
+    } else {
+      await tbank(c, "Cancel", { PaymentId: p.providerId });
+    }
+  }
+
+  async function refundOne(ref, tenantId, uid) {
+    const id = ref.id;
+    const p = (await ref.get()).data();
+    const out = { paymentId: id, amount: p.amount, bank: p.provider === "demo" ? "демо" : PROVIDERS[p.provider] || "банк" };
+    if (p.status === "refunded") return { ...out, status: "done" };
+    if (!REFUNDABLE(p.provider)) return { ...out, status: "manual", message: "Этот банк возвращает только из своего кабинета" };
+    const { creds } = p.provider === "demo" ? { creds: { provider: "demo" } } : await venueSettings(tenantId);
+    if (!creds || creds.provider !== p.provider) return { ...out, status: "manual", message: "Банк онлайн-оплаты с тех пор сменили — верните в кабинете прежнего" };
+    // Номер возврата записан до обращения в банк: повтор не вернёт деньги дважды.
+    const first = p.status === "paid" || p.status === "paid_late";
+    const refundId = p.refundId || `r${Date.now().toString(36)}${crypto.randomBytes(5).toString("hex")}`;
+    if (first) await ref.update({ status: "refunding", refundId, refundBy: uid, refundAt: admin.firestore.Timestamp.now() });
+    const end = async (status) => {
+      if (status === "done") await ref.update({ status: "refunded", refundedAt: admin.firestore.Timestamp.now() });
+      // Чаевые ушли гостю вместе с платежом — сотруднику они больше не положены.
+      if (p.tip > 0) await tenantRef(tenantId).collection("tips").doc(`pay_${id}`).update({ status: "cancelled", cancelledAt: admin.firestore.Timestamp.now() }).catch(() => {});
+      return { ...out, status, ...(first ? { fresh: true } : {}) };
+    };
+    if (p.provider === "demo") return end("done");
+    const full = { ...p, refundId, providerId: p.providerId || id };
+    let why = null;
+    if (first) await askRefund(creds, full).catch((e) => { why = e; });
+    let state;
+    try {
+      state = await refundState(creds, full);
+    } catch (_) {
+      return { ...out, status: "unsure", message: "Банк не ответил. Проверьте возврат ещё раз через минуту" };
+    }
+    if (state !== "none") return end(state);
+    // Банк принял просьбу, но в статусе её ещё не показал.
+    if (first && !why) return end("progress");
+    // Просьба могла потеряться по дороге: отказ — только когда банк ответил.
+    if (why && /не отвечает/.test(why.message)) return { ...out, status: "unsure", message: "Банк не ответил. Проверьте возврат ещё раз через минуту" };
+    const message = String((why && why.message) || "Банк возврат не провёл").slice(0, 300);
+    await ref.update({ status: "paid", refundId: admin.firestore.FieldValue.delete(), refundError: message });
+    return { ...out, status: "failed", message };
+  }
+
+  /**
+   * Возврат онлайн-оплаты с кассы. Только по чеку, который уже вернули или
+   * отменили: деньги по действующему чеку отсюда не уходят.
+   */
+  async function handleRefund(req, res) {
+    const decoded = await verifyAuth(req);
+    const { tenantId, sessionId, action } = await parseJsonBody(req);
+    checkTenantId(tenantId);
+    if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new HttpError(400, "Не указан чек");
+    await requireTenantRole(tenantId, decoded.uid, STAFF);
+    const t = tenantRef(tenantId);
+    const session = (await t.collection("sessions").doc(sessionId).get()).data();
+    if (!session) throw new HttpError(404, "Чек не найден");
+    const byId = new Map((await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs.map((d) => [d.id, d.data()]));
+    // Счёт объединяли или была предоплата брони: платежи записаны на другой номер.
+    for (const id of (Array.isArray(session.guestPaymentIds) ? session.guestPaymentIds : []).slice(0, 50)) {
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || byId.has(id)) continue;
+      const d = (await t.collection("guestPayments").doc(id).get()).data();
+      if (d) byId.set(id, d);
+    }
+    const kassa = new Map((await t.collection("kassaPayments").where("sessionId", "==", sessionId).get()).docs.map((d) => [d.id, d.data()]));
+    const list = [...byId, ...kassa].filter(([, p]) => ["paid", "paid_late", "refunding", "refunded"].includes(p.status));
+    if (action !== "refund") {
+      return sendJson(res, 200, {
+        payments: list.map(([paymentId, p]) => ({ paymentId, amount: p.amount, auto: REFUNDABLE(p.provider), status: p.status === "refunded" ? "done" : p.status === "refunding" ? "progress" : "paid" })),
+      });
+    }
+    if (session.refunded !== true && session.status !== "cancelled" && session.deliveryStatus !== "cancelled") {
+      throw new HttpError(409, "Сначала оформите возврат чека");
+    }
+    const payments = [];
+    for (const [id] of list) {
+      const ref = t.collection(kassa.has(id) ? "kassaPayments" : "guestPayments").doc(id);
+      payments.push(await inTurn(`${tenantId}/refund/${id}`, () => refundOne(ref, tenantId, decoded.uid)));
+    }
+    const sent = payments.filter((p) => p.fresh);
+    if (sent.length) {
+      await t.collection("auditLog").add({
+        action: "online_refund", employeeName: "", sessionId, tableName: String(session.tableName || ""),
+        amount: round2(sent.reduce((a, p) => a + p.amount, 0)), details: { payments: sent.length, bank: sent[0].bank }, createdAt: admin.firestore.Timestamp.now(),
+      }).catch(() => {});
+    }
+    sendJson(res, 200, { payments });
   }
 
   // ------------------------------------------------------------ предоплата брони
@@ -1246,7 +1530,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     let late = null;
     await db().runTransaction(async (tx) => {
       const p = (await tx.get(ref)).data();
-      if (!p || ["paid", "paid_late"].includes(p.status)) return;
+      if (!p || ["paid", "paid_late", "refunding", "refunded"].includes(p.status)) return;
       const now = admin.firestore.Timestamp.now();
       if (status === "paid" && p.status !== "pending") {
         tx.update(ref, { status: "paid_late", paidAt: now });
@@ -1276,7 +1560,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
 
   async function handleKassaStart(req, res) {
     const decoded = await verifyAuth(req);
-    const { tenantId, amount } = await parseJsonBody(req);
+    const { tenantId, amount, sessionId } = await parseJsonBody(req);
     checkTenantId(tenantId);
     await requireTenantRole(tenantId, decoded.uid, STAFF);
     const sum = round2(Number(amount));
@@ -1287,6 +1571,8 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const paymentId = made.docId || `k_${orderId}`;
     const now = admin.firestore.Timestamp.now();
     await kassaRef(tenantId, paymentId).set({
+      // По номеру счёта оплату можно вернуть с кассы (handleRefund).
+      ...(typeof sessionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(sessionId) ? { sessionId } : {}),
       amount: sum,
       orderId,
       provider: c.provider,
@@ -1331,7 +1617,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     return { tenantId, paymentId, p };
   }
 
-  const kassaFinal = (s) => (s === "paid" || s === "paid_late" ? "paid" : "failed");
+  const kassaFinal = (s) => (s === "paid" || s === "paid_late" || s === "refunding" || s === "refunded" ? "paid" : "failed");
 
   async function handleKassaStatus(req, res) {
     const { tenantId, paymentId, p } = await kassaLoad(req);
@@ -1371,7 +1657,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
   /** Фоновая проверка платежа на кассе: брошенное окно, деньги пришли позже. */
   async function sweepKassa(tenantId, paymentId, createdAt) {
     const p = (await kassaRef(tenantId, paymentId).get()).data();
-    if (!p || ["paid", "paid_late", "expired"].includes(p.status)) {
+    if (!p || ["paid", "paid_late", "expired", "refunding", "refunded"].includes(p.status)) {
       await pendingCol().doc(`${tenantId}__${paymentId}`).delete().catch(() => {});
       return;
     }
@@ -1445,6 +1731,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     handleStart, handleStatus, handleNotify, handleRobokassaResult, handleDone, handleDemoPage, handleCheck,
     handleKassaStart, handleKassaStatus, handleKassaCancel,
     courierPayStart, courierPayStatus, handleBookingStart,
+    billInfo, billPayStart, billPayStatus, billPayCancel, handleRefund,
     markPaid, sweep, startSweeper, createPayment, bankStatus, cancelPayment, checkCreds,
   };
 }

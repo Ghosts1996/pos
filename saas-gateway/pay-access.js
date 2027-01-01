@@ -32,7 +32,7 @@ const GROUPS = {
     /createBuildJob /rolloutApps /dataMigrate /inviteTenantMember
     /apiKeys /webhooks /guestReviews /guestWallet /foodcost /stock /productHint /hallImport /tobaccoShelf /barShelf /aiReport
     /mercury /edo /onec /accountingMail /finance /taxes /bankStatement /ledger /connectors /antifraud /vision
-    /advisor /chainOps /aggregatorLink /boardLink /kioskLink /telephonyLink /venueMail /guestSegments /guestCampaign
+    /advisor /chainOps /aggregatorLink /boardLink /billLink /kioskLink /telephonyLink /venueMail /guestSegments /guestCampaign
     /aiProxy /guestMenuTranslate /menuImportAi /invoiceImportAi
     /uploadMenuImage /uploadBrandingLogo /uploadBrandingIcon`,
   new: "/onlinePayCheck /aiKeyProbe /chainPointJoin /publicMenu",
@@ -44,7 +44,7 @@ const GROUPS = {
     /changePlan /planSwitchQuote /convertTenantToChain /convertChainToSingle /chainPoints /chainLocationQuote /chainLocationCheckout
     /createTenant /createChain /checkSeller /slugAvailable /venueReferral /venueShowcase /robokassaResult /robokassaSuccess /robokassaFail`,
   // Уже начатое: деньги гостя, заказ в пути, отключение подключений.
-  finish: `/guestPayStatus /guestPayNotify /guestPayRobokassa /kassaPayStatus /kassaPayCancel /guestDeliveryCancel /guestDeliveryInfo
+  finish: `/guestPayStatus /guestPayNotify /guestPayRobokassa /kassaPayStatus /kassaPayCancel /onlineRefund /guestDeliveryCancel /guestDeliveryInfo
     /deliveryExtCancel /telegramStatus /telegramUnlink /maxStatus /maxUnlink /dataMigrateStatus`,
   // Свои данные, права гостя и закон о персональных данных.
   data: `/exportBackup /createDataRequest /requestGuestDataDeletion /resolveDataRequest /findGuest /anonymizeGuest /deleteGuestData
@@ -57,7 +57,7 @@ const GROUPS = {
   get: `/health /kassaLeaseKey /publicPlans /publicShowcase /clientError /downloadBuild /publicGuestApk /guestDemoApk /courierApk /zcApk /windowsDemo
     /brandingLogoFile /guestManifest /deliveryAddress /bookingGuest /courierTrack /courierPing /staffWho /staffMoment /vcPost /vcPost/font/
     /supportDoc /supportFile /tenantStaticData /partnerOptOut /db/status /auth/status /guestPayDone /guestPayDemo /vision/sign /vision/sign.svg
-    /courier /courier/ /kassa /kassa/ /kassa/manifest.json /board /kiosk /map/`,
+    /courier /courier/ /kassa /kassa/ /kassa/manifest.json /board /kiosk /pay/ /map/`,
   // Ключ заведения вместо входа: оплату проверяет сам модуль (isOperational).
   key: `/tgHook/ /maxHook/ /api/v1/vision/inbound/ /api/v1/connect/ /api/v1 /api/v1/ /courier/api/ /board/ /kiosk/ /agg/ /tel/`,
   db: "/db/get /db/query /db/commit /db/session /db/listen",

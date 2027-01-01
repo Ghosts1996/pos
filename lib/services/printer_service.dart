@@ -205,6 +205,9 @@ class PrecheckData {
   final double subtotal;
   final double discountPercent;
   final double total;
+
+  /// Страница счёта для оплаты с телефона (SaaS); null — QR не печатаем.
+  final String? payUrl;
   const PrecheckData({
     required this.venueName,
     required this.tableName,
@@ -215,6 +218,7 @@ class PrecheckData {
     required this.subtotal,
     this.discountPercent = 0,
     required this.total,
+    this.payUrl,
   });
 }
 
@@ -347,6 +351,13 @@ Future<List<int>> _buildPrecheckSaas(PrecheckData d, {PaperSize? paper}) async {
   bytes.addAll(g.text('К ОПЛАТЕ', styles: tallC));
   bytes.addAll(g.text('${precheckMoney(d.total)} р.', styles: big));
   bytes.addAll(g.feed(1));
+  if (d.payUrl != null) {
+    bytes.addAll(g.hr());
+    bytes.addAll(g.text('ОПЛАТИТЬ С ТЕЛЕФОНА', styles: tallC));
+    bytes.addAll(g.qrcode(d.payUrl!, size: QRSize.size7));
+    bytes.addAll(g.text('Наведите камеру на код.', styles: center));
+    bytes.addAll(g.text('Можно оплатить только свою часть.', styles: center));
+  }
   bytes.addAll(g.hr());
   bytes.addAll(g.text('Не является кассовым чеком.', styles: center));
   bytes.addAll(g.text('Кассовый чек выдаётся после оплаты.', styles: center));
