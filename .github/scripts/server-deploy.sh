@@ -7,6 +7,12 @@
 set -euo pipefail
 
 push() {
+  # Проверка запасного пути: не заходим, сервер должен обновиться сам (pull-github.js).
+  if [[ "${MSG:-}" == *"[server pull]"* ]]; then
+    echo "::notice::Сервер заберёт эту версию сам."
+    echo "net=off" >> "$GITHUB_OUTPUT"
+    return 0
+  fi
   if [ -z "${SSH_KEY:-}" ]; then
     echo "::warning::Автообновление сервера не настроено: нет секрета SERVER_DEPLOY_KEY. Обновить вручную на сервере: bash /root/pos-deploy/saas-gateway/update-server.sh"
     echo "net=off" >> "$GITHUB_OUTPUT"

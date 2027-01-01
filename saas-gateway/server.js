@@ -4534,6 +4534,11 @@ async function handleRolloutApps(req, res) {
   sendJson(res, 200, { ok: true, sha });
 }
 
+/** Сколько минут назад сервер сам заглядывал на GitHub (pull-github.js); ещё ни разу — null. */
+function pullAge() {
+  try { return Math.round((Date.now() - JSON.parse(fs.readFileSync("/var/lib/zalpos/pull.json", "utf8")).okAt) / 60000); } catch { return null; }
+}
+
 /** GitHub не достучался с новой версией — спрашиваем сами, раз в 5 минут. */
 let askedReleaseAt = 0;
 async function catchMissedRelease() {
@@ -13445,7 +13450,7 @@ function routeRequest(req, res) {
     return sendJson(res, blocked.status, { error: blocked.error, code: blocked.code, gateway: true });
   }
 
-  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { backupHours: backupOkAt ? Math.round((Date.now() - backupOkAt) / 3600000) : null, vision: visionSchemaReady, pay: payHealth, apps: appsHealth } });
+  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { backupHours: backupOkAt ? Math.round((Date.now() - backupOkAt) / 3600000) : null, vision: visionSchemaReady, pay: payHealth, apps: appsHealth, pullMin: pullAge() } });
   // Тарифы для сайта и файлов для ИИ (llms.txt): только то, что и так видно на zalpos.ru.
   if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
   // «Нам доверяют»: название и логотип заведений, которые сами это разрешили.

@@ -46,6 +46,8 @@ assert.match(r.text, /::error::/);
 // Сервер принял нас, но обновиться не смог — это ошибка, повторять и прятать нельзя.
 r = run("push", { ssh: [3, 0] });
 assert.deepEqual([r.code, r.net, r.ssh.length], [3, "", 1]);
+r = run("push", { ssh: [0], env: { MSG: "Правка [server pull]" } });
+assert.deepEqual([r.code, r.net, r.ssh.length], [0, "net=off", 0], "сервер заберёт сам");
 r = run("push", { env: { SSH_KEY: "" } });
 assert.deepEqual([r.code, r.net, r.ssh.length], [0, "net=off", 0]);
 assert.ok(!r.text.includes("ключ\n"), "ключ в журнал не попадает");

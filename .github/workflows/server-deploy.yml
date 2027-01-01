@@ -104,6 +104,7 @@ jobs:
         env:
           SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
           BRANCH: ${{ github.ref_name }}
+          MSG: ${{ github.event.head_commit.message }}
         run: bash .github/scripts/server-deploy.sh push
       - name: Проверить версию сервера и перенос схемы данных
         if: ${{ steps.push.outputs.net == 'ok' }}
