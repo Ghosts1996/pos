@@ -78,6 +78,8 @@ async function main() {
   {
     const r = await request("GET", "/health");
     check("GET /health -> 200 ok:true", r.status === 200 && r.json?.ok === true);
+    check("/health про обновление касс: только состояние и процент",
+      JSON.stringify(Object.keys(r.json.schema.apps)) === '["state","percent"]');
     check("ответы API: nosniff, no-referrer, только https, без кэша",
       r.headers["x-content-type-options"] === "nosniff" && r.headers["referrer-policy"] === "no-referrer"
       && /max-age=\d+/.test(r.headers["strict-transport-security"] || "") && r.headers["cache-control"] === "no-store");

@@ -11379,9 +11379,14 @@ const updateReach = createUpdateReach({
     return out;
   },
 });
+/** Раскатка приложений для /health: без названий заведений и числа касс. */
+const appsHealth = { state: null, percent: null };
 /** Срочное обновление: через 3 часа после сборок — один раз, скольких касс оно достигло. */
 async function tellReach() {
   const x = (await appRolloutRef().get()).data() || {};
+  appsHealth.state = x.state || null;
+  const now = await updateReach.reach(x).catch(() => null);
+  appsHealth.percent = now && now.total ? Math.round((now.updated / now.total) * 100) : null;
   const hour = new Date(Date.now() + 3 * 3600 * 1000).getUTCHours();
   if (x.state !== "done" || x.requestedBy === "github" || x.reachTold === x.sha || hour < 9 || hour > 21) return;
   const r = await updateReach.reach(x);
@@ -11442,7 +11447,9 @@ const watchman = createWatchman({
 if (require.main === module && process.env.WATCHMAN !== "off") {
   loopDelay.enable();
   setTimeout(() => { watchman.tick(); setInterval(() => watchman.tick(), 60 * 1000).unref(); }, 2 * 60 * 1000).unref();
-  setInterval(() => tellReach().catch((e) => console.error("сторож: дошло ли обновление:", e.message || e)), 15 * 60 * 1000).unref();
+  const askReach = () => tellReach().catch((e) => console.error("сторож: дошло ли обновление:", e.message || e));
+  setTimeout(askReach, 90 * 1000).unref();
+  setInterval(askReach, 15 * 60 * 1000).unref();
 }
 
 /** Строки «🧠 Сторож» для сводки «🖥 Сервер» в боте поддержки. */
@@ -13417,7 +13424,7 @@ function routeRequest(req, res) {
     return sendJson(res, blocked.status, { error: blocked.error, code: blocked.code, gateway: true });
   }
 
-  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { backupHours: backupOkAt ? Math.round((Date.now() - backupOkAt) / 3600000) : null, vision: visionSchemaReady, pay: payHealth } });
+  if (req.method === "GET" && urlPath === "/health") return sendJson(res, 200, { ok: true, version: SERVER_VERSION, schema: { backupHours: backupOkAt ? Math.round((Date.now() - backupOkAt) / 3600000) : null, vision: visionSchemaReady, pay: payHealth, apps: appsHealth } });
   // Тарифы для сайта и файлов для ИИ (llms.txt): только то, что и так видно на zalpos.ru.
   if (req.method === "GET" && urlPath === "/publicPlans") return runHandler(handlePublicPlans, req, res);
   // «Нам доверяют»: название и логотип заведений, которые сами это разрешили.
