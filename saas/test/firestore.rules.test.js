@@ -2684,6 +2684,24 @@ describe("Журналы смены (journalDays)", () => {
   });
 });
 
+describe("Остатки ЕГАИС (egaisStock)", () => {
+  beforeEach(async () => {
+    await seedTwoTenants();
+  });
+
+  it("персонал читает и пишет; удалить нельзя; гость и чужое заведение не видят", async () => {
+    const path = "tenants/tenantA/egaisStock/shop";
+    const ref = doc(ctxFor("ownerA"), path);
+    await assertSucceeds(setDoc(ref, { rows: [{ qty: 2 }], date: "2027-01-01" }));
+    await assertSucceeds(updateDoc(ref, { date: "2027-01-02" }));
+    await assertFails(deleteDoc(ref));
+    for (const uid of ["guestA", "ownerB"]) {
+      await assertFails(getDoc(doc(ctxFor(uid), path)));
+      await assertFails(setDoc(doc(ctxFor(uid), path), { rows: [] }));
+    }
+  });
+});
+
 describe("Бутылки ЕГАИС (egaisBottles)", () => {
   beforeEach(async () => {
     await seedTwoTenants();

@@ -16,6 +16,7 @@ import 'package:hookah_pos/screens/admin/category_hours_screen.dart';
 import 'package:hookah_pos/screens/admin/category_order_screen.dart';
 import 'package:hookah_pos/screens/admin/chain_transfer_screen.dart';
 import 'package:hookah_pos/screens/admin/discount_cards_screen.dart';
+import 'package:hookah_pos/screens/admin/egais_stock_screen.dart';
 import 'package:hookah_pos/screens/admin/employee_edit_screen.dart';
 import 'package:hookah_pos/screens/admin/employees_screen.dart';
 import 'package:hookah_pos/screens/admin/floor_plan_editor_screen.dart';
@@ -150,6 +151,7 @@ Map<String, Widget Function()> allScreens({
     'приход': () => const ReceivingScreen(),
     'журнал поступлений': () => const ReceiptsJournalScreen(),
     'расчёты с поставщиками': () => const SupplierDebtsScreen(),
+    'остатки егаис': () => const EgaisStockScreen(service: null),
     'техкарты': () => const Scaffold(body: RecipesTab()),
     'второе юрлицо': () => const SecondLegalEntityScreen(),
     'QR столов': () => const TableQrScreen(),

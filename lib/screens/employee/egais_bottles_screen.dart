@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/egais_bottles.dart';
 import '../../services/egais_service.dart';
+import '../../services/egais_stock.dart';
 import '../../services/scanner_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
@@ -72,6 +73,52 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
   Future<void> _camera() async {
     final code = await showCameraScanner(context, title: 'Акцизная марка');
     if (code != null && mounted) await _check(code);
+  }
+
+  /// Накладную принимали в другой программе: марку касса не знает, а бутылка
+  /// в торговом зале числится. Показываем, что там есть, — человек выбирает.
+  Future<void> _pickFromShop() async {
+    final all = (await EgaisStock.stream().first).shop.where((r) => r.product.packed);
+    if (!mounted) return;
+    final code = EgaisStock.alcCodeOfMark(_mark);
+    final own = [for (final r in all) if (r.product.alcCode == code) r];
+    final list = own.isEmpty && code == null ? all.toList() : own;
+    if (list.isEmpty) {
+      setState(() => _problem = code == null
+          ? 'Остатков торгового зала в кассе ещё нет. Админ → «Склад» → «Ещё» → «Остатки ЕГАИС» → «Запросить остатки».'
+          : 'Продукции с алкокодом $code в торговом зале не числится. Запросите остатки ЕГАИС заново или проверьте, переведена ли она в зал.');
+      return;
+    }
+    final rest = await showModalBottomSheet<EgaisRest>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 12), children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('Что это за бутылка?', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          ),
+          for (final r in list)
+            ListTile(
+              minTileHeight: 56,
+              title: Text(r.name),
+              subtitle: Text('${r.product.capacity.isEmpty ? '' : '${r.product.capacity} л, '.replaceAll('.', ',')}в зале: ${EgaisStock.qtyOf(r.quantity)}'),
+              onTap: () => Navigator.pop(ctx, r),
+            ),
+        ]),
+      ),
+    );
+    if (rest == null || !mounted) return;
+    try {
+      await EgaisStock.adopt(_mark, rest);
+      if (mounted) await _check(_mark);
+    } catch (e) {
+      if (mounted) setState(() => _problem = humanError(e));
+    }
   }
 
   Future<void> _writeOff() async {
@@ -148,12 +195,24 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
           if (b != null) ...[
             Text('${b['name']}', style: Theme.of(context).textTheme.titleMedium),
             Text('Алкокод ${b['alcCode']}${_volume(b)}', style: TextStyle(color: AppColors.textMuted)),
-            Text('Накладная № ${b['waybillNo']} от ${b['waybillDate']}${'${b['shipper'] ?? ''}'.isEmpty ? '' : ' · ${b['shipper']}'}',
+            Text(
+                b['waybillNo'] == null
+                    ? 'Из остатков ЕГАИС'
+                    : 'Накладная № ${b['waybillNo']} от ${b['waybillDate']}${'${b['shipper'] ?? ''}'.isEmpty ? '' : ' · ${b['shipper']}'}',
                 style: TextStyle(color: AppColors.textMuted)),
             const SizedBox(height: 8),
           ],
           if (_problem != null)
-            Text(_problem!, key: const ValueKey('egais-problem'), style: TextStyle(color: AppColors.danger))
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_problem!, key: const ValueKey('egais-problem'), style: TextStyle(color: AppColors.danger)),
+              if (b == null && EgaisBottles.markProblem(_mark) == null)
+                TextButton.icon(
+                  key: const ValueKey('egais-from-shop'),
+                  onPressed: _pickFromShop,
+                  icon: const Icon(Icons.storefront_outlined),
+                  label: const Text('Найти в остатках торгового зала'),
+                ),
+            ])
           else
             FilledButton.icon(
               key: const ValueKey('egais-writeoff'),

@@ -358,7 +358,20 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
                                   Text('№ ${wb.number} от ${wb.date}', style: Theme.of(context).textTheme.titleMedium),
                                   if (wb.shipper.isNotEmpty) Text(wb.shipper),
                                   const SizedBox(height: 6),
-                                  for (final p in wb.positions.take(8)) Text('• ${p.name} — ${_fmt(p.quantity)}', style: const TextStyle(fontSize: 13)),
+                                  for (final p in wb.positions.take(8)) ...[
+                                    Text('• ${p.name} — ${_fmt(p.quantity)}', style: const TextStyle(fontSize: 13)),
+                                    if (kSaasMode && (p.informF1RegId.isNotEmpty || p.informF2RegId.isNotEmpty))
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 10, bottom: 4),
+                                        child: Text(
+                                          [
+                                            if (p.informF1RegId.isNotEmpty) 'справка А ${p.informF1RegId}',
+                                            if (p.informF2RegId.isNotEmpty) 'справка Б ${p.informF2RegId}',
+                                          ].join(', '),
+                                          style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                                        ),
+                                      ),
+                                  ],
                                   if (wb.positions.length > 8) Text('… и ещё ${wb.positions.length - 8}', style: const TextStyle(fontSize: 13)),
                                   const SizedBox(height: 8),
                                   _egaisWord(_acts[wb.regId]),

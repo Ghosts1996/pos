@@ -96,8 +96,8 @@ class EgaisBottles {
   static String? openProblem(Map<String, dynamic>? bottle, Map<String, dynamic> acts) {
     if (bottle == null) {
       return 'Этой марки нет в принятых накладных. Проверьте: накладная принята через кассу? '
-          'Бутылка с этой точки, а не с другой? Если накладную принимали в другой программе — '
-          'спишите бутылку там или в личном кабинете ЕГАИС.';
+          'Бутылка с этой точки, а не с другой? Если накладную принимали в другой программе, '
+          'найдите бутылку в остатках торгового зала.';
     }
     final status = bottle['status'];
     if (status == 'writtenOff') return 'Эту бутылку уже списали${_when(bottle['writtenOffAt'])} — второй раз нельзя.';
@@ -110,6 +110,11 @@ class EgaisBottles {
     final act = acts[bottle['regId']];
     final kind = act is Map ? act['kind'] : null;
     if (kind == 'rejected') return 'От накладной № ${bottle['waybillNo']} отказались — бутылка не ваша.';
+    if (bottle['inShop'] == true) return null; // перевели в зал из «Остатков ЕГАИС»
+    if (bottle['source'] == 'rests') {
+      return 'Бутылка числится на складе ЕГАИС, а не в торговом зале. Админ → «Склад» → «Ещё» → «Остатки ЕГАИС» → '
+          '«В торговый зал», потом списывайте.';
+    }
     if (act is! Map || act['shopAt'] == null) {
       return 'Накладная № ${bottle['waybillNo']} ещё не переведена в торговый зал. '
           'Админ → «Интеграции» → ЕГАИС → «Накладные» → «Перевести в торговый зал», потом списывайте.';

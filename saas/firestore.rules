@@ -1496,6 +1496,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Остатки ЕГАИС (касса · «Склад» → «Остатки ЕГАИС»): ответы УТМ — склад,
+    // торговый зал, справки А и Б — и что уже запросили.
+    match /tenants/{tenantId}/egaisStock/{doc} {
+      allow read, create, update: if isStaff(tenantId);
+      allow delete: if false;
+    }
+
     // Входящие звонки (телефония для доставки): пишет только сервер
     // (telephony.js), касса читает и отмечает «взяли / скрыли».
     match /tenants/{tenantId}/incomingCalls/{doc} {

@@ -11,6 +11,7 @@ import '../../services/printers/lan_scan.dart';
 import '../../services/win/touch_keyboard.dart';
 import '../../services/egais_service.dart';
 import '../employee/egais_bottles_screen.dart';
+import 'egais_stock_screen.dart';
 import 'egais_waybills_screen.dart';
 import 'second_legal_entity_screen.dart';
 import 'cash_drawer_settings_screen.dart';
@@ -2228,6 +2229,16 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                 )),
                 icon: const Icon(Icons.liquor_outlined),
                 label: const Text('Вскрытие бутылок: списать по акцизной марке'),
+              ),
+            if (kSaasMode && _utmHostCtrl.text.trim().isNotEmpty && _fsrarIdCtrl.text.trim().isNotEmpty)
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => EgaisStockScreen(
+                    service: EgaisUtmService(utmHost: _utmHostCtrl.text.trim(), fsrarId: _fsrarIdCtrl.text.trim()),
+                  ),
+                )),
+                icon: const Icon(Icons.inventory_outlined),
+                label: const Text('Остатки: склад, торговый зал, справки'),
               ),
             if (_egaisDocs != null && _egaisDocs!.isNotEmpty)
               Column(

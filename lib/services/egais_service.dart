@@ -263,6 +263,40 @@ class EgaisUtmService {
         buildWriteOffShopXml(fsrarId: fsrarId, product: product, marks: marks, date: d, actNumber: _docNo('W', d), type: type, note: note, price: price));
   }
 
+  // ---------- Остатки, марки и справки ----------
+
+  /// Запрос в ЕГАИС: остатки, марки по справке Б, сама справка. Ответ придёт
+  /// во входящие УТМ отдельным документом.
+  static String buildQueryXml({required String fsrarId, required String element, String inner = ''}) =>
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      '<ns:Documents Version="1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+      ' xmlns:ns="http://fsrar.ru/WEGAIS/WB_DOC_SINGLE_01"'
+      ' xmlns:qp="http://fsrar.ru/WEGAIS/QueryParameters"'
+      ' xmlns:qf="http://fsrar.ru/WEGAIS/QueryFormF1F2">'
+      '<ns:Owner><ns:FSRAR_ID>${_esc(fsrarId)}</ns:FSRAR_ID></ns:Owner>'
+      '<ns:Document><ns:$element>$inner</ns:$element></ns:Document></ns:Documents>';
+
+  /// Остатки на складе (регистр 1, со справками А и Б) или в торговом зале
+  /// (регистр 2).
+  Future<String> askRests({required bool shop}) {
+    final t = shop ? 'QueryRestsShop_v2' : 'QueryRests_v2';
+    return _post(t, buildQueryXml(fsrarId: fsrarId, element: t));
+  }
+
+  /// Акцизные марки бутылок, которые числятся по справке Б.
+  Future<String> askMarks(String f2RegId) => _post(
+      'QueryRestBCode',
+      buildQueryXml(
+          fsrarId: fsrarId,
+          element: 'QueryRestBCode',
+          inner: '<qp:Parameters><qp:Parameter><qp:Name>ФОРМА2</qp:Name><qp:Value>${_esc(f2RegId)}</qp:Value></qp:Parameter></qp:Parameters>'));
+
+  /// Содержание справки: А (кто и когда произвёл) или Б (от кого получили).
+  Future<String> askForm(String regId) {
+    final t = regId.toUpperCase().startsWith('FA') ? 'QueryFormF1' : 'QueryFormF2';
+    return _post(t, buildQueryXml(fsrarId: fsrarId, element: t, inner: '<qf:FormRegId>${_esc(regId)}</qf:FormRegId>'));
+  }
+
   static String _docNo(String p, DateTime d) => '$p${d.millisecondsSinceEpoch % 1000000000}';
 
   static String _date(DateTime d) =>
@@ -369,7 +403,10 @@ class EgaisUtmService {
         '</wa:Header><wa:Content>$content</wa:Content></ns:WayBillAct_v4></ns:Document></ns:Documents>';
   }
 
-  static final _urlRe = RegExp(r'<url(?:\s+replyId="([^"]*)")?\s*>([^<]+)</url>');
+  /// УТМ 4.2 пишет у документа и другие пометки (время, номер файла), а
+  /// replyId у остатков не пишет вовсе.
+  static final _urlRe = RegExp(r'<url(\s[^>]*)?>([^<]+)</url>');
+  static final _replyRe = RegExp(r'replyId="([^"]*)"');
 
   /// Разбор ответа `/opt/out` (вынесен для теста без УТМ).
   static List<EgaisIncomingDoc> parseIncoming(String xml) => _urlRe.allMatches(xml).map((m) {
@@ -377,7 +414,7 @@ class EgaisUtmService {
         final parts = Uri.tryParse(url)?.pathSegments ?? const <String>[];
         final i = parts.indexOf('out');
         final type = (i >= 0 && i + 1 < parts.length) ? parts[i + 1] : '';
-        return EgaisIncomingDoc(type: type, url: url, replyId: m.group(1) ?? '');
+        return EgaisIncomingDoc(type: type, url: url, replyId: _replyRe.firstMatch(m.group(1) ?? '')?.group(1) ?? '');
       }).toList();
 }
 
@@ -385,8 +422,18 @@ String _xmlEsc(String v) =>
     v.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 /// Значение тега без учёта префикса пространства имён (<wb:NUMBER>, <NUMBER>).
-String _tag(String xml, String name) =>
-    RegExp('<(?:[\\w-]+:)?$name(?:\\s[^>]*)?>([^<]*)</(?:[\\w-]+:)?$name>').firstMatch(xml)?.group(1)?.trim() ?? '';
+String _tag(String xml, String name) => _plain(
+    RegExp('<(?:[\\w-]+:)?$name(?:\\s[^>]*)?>([^<]*)</(?:[\\w-]+:)?$name>').firstMatch(xml)?.group(1)?.trim() ?? '');
+
+/// Знаки XML — обратно в обычные: «Виски &quot;Джек&quot;» → «Виски "Джек"».
+String _plain(String v) => !v.contains('&')
+    ? v
+    : v.replaceAllMapped(RegExp(r'&(?:#(x[0-9a-fA-F]{1,5}|\d{1,6})|(lt|gt|quot|apos|amp));'), (m) {
+        final n = m.group(1);
+        if (n == null) return const {'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'", 'amp': '&'}[m.group(2)]!;
+        final code = n.startsWith('x') ? int.parse(n.substring(1), radix: 16) : int.parse(n);
+        return code > 31 && code <= 0xFFFF ? String.fromCharCode(code) : ' ';
+      });
 
 Iterable<String> _blocks(String xml, String name) =>
     RegExp('<(?:[\\w-]+:)?$name(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?$name>').allMatches(xml).map((m) => m.group(1)!);
@@ -470,9 +517,10 @@ class EgaisProduct {
     );
   }
 
+  /// Раньше касса записывала названия со знаками XML — читаем и такие.
   factory EgaisProduct.fromMap(Map<String, dynamic> m) => EgaisProduct(
-        fullName: '${m['fullName'] ?? ''}',
-        shortName: '${m['shortName'] ?? ''}',
+        fullName: _plain('${m['fullName'] ?? ''}'),
+        shortName: _plain('${m['shortName'] ?? ''}'),
         alcCode: '${m['alcCode'] ?? ''}',
         capacity: '${m['capacity'] ?? ''}',
         unitType: '${m['unitType'] ?? ''}',
@@ -480,7 +528,7 @@ class EgaisProduct {
         productVCode: '${m['productVCode'] ?? ''}',
         producerKind: '${m['producerKind'] ?? 'UL'}',
         producer: {
-          for (final e in ((m['producer'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}',
+          for (final e in ((m['producer'] as Map?) ?? const {}).entries) '${e.key}': _plain('${e.value}'),
         },
       );
 
@@ -528,6 +576,9 @@ class EgaisPosition {
   final num quantity;
   final String informF2RegId;
 
+  /// Справка А: производство или ввоз этой партии.
+  final String informF1RegId;
+
   /// Продукция (алкокод, объём, производитель) — для списания бутылки.
   final EgaisProduct? product;
 
@@ -542,6 +593,7 @@ class EgaisPosition {
     required this.name,
     required this.quantity,
     this.informF2RegId = '',
+    this.informF1RegId = '',
     this.product,
     this.marks = const [],
     this.price = 0,
@@ -551,7 +603,7 @@ class EgaisPosition {
   bool get markedFully => marks.isNotEmpty && marks.length == quantity;
 
   EgaisPosition withF2(String f2) => EgaisPosition(
-      identity: identity, name: name, quantity: quantity, informF2RegId: f2, product: product, marks: marks, price: price);
+      identity: identity, name: name, quantity: quantity, informF2RegId: f2, informF1RegId: informF1RegId, product: product, marks: marks, price: price);
 }
 
 /// Все акцизные марки в куске XML (`<ce:amc>…</ce:amc>`).
@@ -622,6 +674,7 @@ class EgaisWaybill {
             identity: _tag(p, 'Identity'),
             name: _tag(p, 'FullName').isNotEmpty ? _tag(p, 'FullName') : _tag(p, 'ShortName'),
             quantity: num.tryParse(_tag(p, 'Quantity').replaceAll(',', '.')) ?? 0,
+            informF1RegId: _tag(p, 'FARegId'),
             product: EgaisProduct.parse(p),
             marks: egaisMarksIn(p),
             price: num.tryParse(_tag(p, 'Price').replaceAll(',', '.')) ?? 0,
@@ -660,11 +713,105 @@ class EgaisIncomingDoc {
       return 'Справка к накладной';
     }
     if (t.startsWith('ticket')) return 'Квитанция ЕГАИС о приёме документа';
-    if (t.startsWith('replyrests')) return 'Остатки';
+    if (t.startsWith('replyrestbcode')) return 'Марки бутылок по справке Б';
+    if (t.startsWith('replyform1')) return 'Справка А';
+    if (t.startsWith('replyform2')) return 'Справка Б';
+    if (t.startsWith('replyrestsshop')) return 'Остатки в торговом зале';
+    if (t.startsWith('replyrests')) return 'Остатки на складе';
     if (t.startsWith('replypartner') || t.startsWith('replyclient')) return 'Справочник организаций';
     if (t.startsWith('actwriteoff')) return 'Акт списания';
     if (t.startsWith('transfertoshop') || t.startsWith('transferfromshop')) return 'Перемещение между регистрами';
     return type.isEmpty ? 'Документ' : type;
+  }
+}
+
+/// Остаток в ЕГАИС: продукция и сколько её. На складе — по справкам, в
+/// торговом зале справок нет, только алкокод.
+class EgaisRest {
+  final EgaisProduct product;
+  final num quantity;
+  final String f1RegId, f2RegId;
+  const EgaisRest({required this.product, required this.quantity, this.f1RegId = '', this.f2RegId = ''});
+
+  String get name => product.fullName.isNotEmpty ? product.fullName : product.shortName;
+
+  Map<String, dynamic> toMap() => {
+        'product': product.toMap(),
+        'qty': quantity,
+        if (f1RegId.isNotEmpty) 'f1': f1RegId,
+        if (f2RegId.isNotEmpty) 'f2': f2RegId,
+      };
+
+  factory EgaisRest.fromMap(Map<String, dynamic> m) => EgaisRest(
+        product: EgaisProduct.fromMap(Map<String, dynamic>.from(m['product'] as Map? ?? const {})),
+        quantity: (m['qty'] as num?) ?? 0,
+        f1RegId: '${m['f1'] ?? ''}',
+        f2RegId: '${m['f2'] ?? ''}',
+      );
+}
+
+/// Ответ на запрос остатков (ReplyRests_v2 или ReplyRestsShop_v2).
+class EgaisRests {
+  final String date;
+  final List<EgaisRest> rows;
+  const EgaisRests(this.date, this.rows);
+
+  static EgaisRests parse(String xml) => EgaisRests(_tag(xml, 'RestsDate'), [
+        for (final p in [..._blocks(xml, 'StockPosition'), ..._blocks(xml, 'ShopPosition')])
+          if (EgaisProduct.parse(p) case final EgaisProduct product when product.alcCode.isNotEmpty)
+            if (_number(_tag(p, 'Quantity')) case final num q when q > 0)
+              EgaisRest(product: product, quantity: q, f1RegId: _tag(p, 'InformF1RegId'), f2RegId: _tag(p, 'InformF2RegId')),
+      ]);
+}
+
+num _number(String v) => num.tryParse(v.replaceAll(',', '.')) ?? 0;
+
+/// Ответ о марках по справке Б (ReplyRestBCode).
+class EgaisMarks {
+  final String f2RegId;
+  final List<String> marks;
+  const EgaisMarks(this.f2RegId, this.marks);
+  static EgaisMarks parse(String xml) => EgaisMarks(_tag(xml, 'Inform2RegId'), egaisMarksIn(xml));
+}
+
+/// Справка А (ReplyForm1) или Б (ReplyForm2) — для показа.
+class EgaisForm {
+  final String regId;
+  final Map<String, String> fields;
+  const EgaisForm(this.regId, this.fields);
+
+  static EgaisForm parse(String xml) {
+    final f1 = _tag(xml, 'InformF1RegId');
+    String day(String tag) {
+      final d = DateTime.tryParse(_tag(xml, tag));
+      return d == null ? '' : '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+    }
+
+    String who(String block) {
+      final b = _blocks(xml, block).firstOrNull ?? '';
+      return _tag(b, 'ShortName').isNotEmpty ? _tag(b, 'ShortName') : _tag(b, 'FullName');
+    }
+
+    String doc(String number, String date) => [_tag(xml, number), if (day(date).isNotEmpty) 'от ${day(date)}'].where((x) => x.isNotEmpty).join(' ');
+    return EgaisForm(f1.isNotEmpty ? f1 : _tag(xml, 'InformF2RegId'), {
+      for (final e in (f1.isNotEmpty
+              ? {
+                  'Производитель или импортёр': who('OriginalClient'),
+                  'Дата розлива': day('BottlingDate'),
+                  'Документ о производстве': doc('OriginalDocNumber', 'OriginalDocDate'),
+                  'Таможенная декларация': doc('GTDNUMBER', 'GTDDate'),
+                  'Запись в ЕГАИС': doc('EGAISNumber', 'EGAISDate'),
+                  'Партия': _tag(xml, 'Quantity'),
+                }
+              : {
+                  'Поставщик': who('Shipper'),
+                  'Накладная': doc('TTNNumber', 'TTNDate'),
+                  'Отгружено': day('ShippingDate'),
+                  'Получили': _tag(xml, 'Quantity'),
+                })
+          .entries)
+        if (e.value.isNotEmpty) e.key: e.value,
+    });
   }
 }
 

@@ -18,7 +18,9 @@ import '../../widgets/expiring_stock_banner.dart';
 import '../../widgets/list_search_field.dart';
 import '../../widgets/stock_picker.dart';
 import '../../widgets/editor_parts.dart';
+import '../../services/egais_service.dart';
 import 'chain_transfer_screen.dart';
+import 'egais_stock_screen.dart';
 import 'inventory_item_detail_screen.dart';
 import 'processing_screen.dart';
 import 'receipts_journal_screen.dart';
@@ -305,6 +307,9 @@ class _StockHomeState extends State<StockHome> {
               () => _go(const ReceiptsJournalScreen())),
           row(ctx, 'debts', Icons.handshake_outlined, 'Расчёты с поставщиками', 'Кому и сколько должны, что уже оплатили',
               () => _go(const SupplierDebtsScreen())),
+          if (activeEgaisService != null)
+            row(ctx, 'egais', Icons.liquor_outlined, 'Остатки ЕГАИС', 'Склад и торговый зал, справки А и Б, сверка с кассой',
+                () => _go(EgaisStockScreen(service: activeEgaisService))),
           row(ctx, 'cut', Icons.content_cut_rounded, 'Разделка и переработка', 'Из одного сырья — несколько продуктов',
               () => _go(ProcessingScreen(employee: widget.employee))),
           if (AppScope.chainId != null)

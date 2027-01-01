@@ -185,7 +185,7 @@ class DeviceHub {
   @visibleForTesting
   static bool utmPathOk(String method, String path) => switch (method) {
         'GET' => RegExp(r'^/(opt/out(/[A-Za-z0-9_]+/\d+|/[A-Za-z0-9_]+)?|api/info/list|diagnosis)$').hasMatch(path),
-        'POST' => RegExp(r'^/opt/in/(WayBillAct_v4|TransferToShop|ActWriteOffShop_v2)$').hasMatch(path),
+        'POST' => RegExp(r'^/opt/in/(WayBillAct_v4|TransferToShop|ActWriteOffShop_v2|QueryRests(Shop)?_v2|QueryRestBCode|QueryFormF[12])$').hasMatch(path),
         _ => false,
       };
 

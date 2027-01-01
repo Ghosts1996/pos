@@ -318,7 +318,8 @@ void main() {
     await t.tap(key('ware-save'));
     var now = 0.0;
     await wait(t, () {
-      left(glass.id).then((v) => now = v);
+      // Часы теста бегут быстрее сети: ответ не успел — спросим ещё раз.
+      left(glass.id).then((v) => now = v, onError: (Object _) => now);
       return now == 39;
     }, 'списано со склада');
     await closeScreen(t);
