@@ -178,6 +178,11 @@ async function main() {
     const c = server.rolloutStartAt("github", now, { state: "done", requestedBy: "github-now", startAfter: T(now - 60000) });
     check("после законченной раскатки обычный push — ночью", c.at === server.nextRolloutNight(now));
     const d = server.rolloutStartAt("github-now", now, null);
+    const done = { sha: "v1", state: "done", requestedBy: "github-now" };
+    check("счёт обновлённых касс: новая версия ждёт ночи — считаем прежнюю",
+      server.doneRollout(done) === done && server.doneRollout(null) === null && server.doneRollout({ sha: "v2", state: "waiting" }) === null
+      && JSON.stringify(server.doneRollout({ sha: "v2", state: "waiting", lastDone: { sha: "v1", requestedBy: "github-now" }, reachTold: "v1" }))
+        === JSON.stringify({ sha: "v1", requestedBy: "github-now", state: "done", reachTold: "v1" }));
     check("срочная — через 5 минут", d.at === now + 5 * 60000);
     const job = (tenantId, platform) => ({ tenantId, platform });
     const w = server.rolloutFailures([job("a", "windows"), job("b", "windows")]);

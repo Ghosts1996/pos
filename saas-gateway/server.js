@@ -4562,6 +4562,9 @@ async function requestRollout(sha, by) {
     pausedReason: null,
     noWindows: false,
     finishedAt: null,
+    // Прошлая версия ещё ставится на кассы — её счёт не теряем.
+    lastDone: !prev ? null : prev.state === "done" ? { sha: prev.sha, requestedBy: prev.requestedBy || null } : prev.lastDone || null,
+    reachTold: (prev && prev.reachTold) || null,
   });
   appRolloutIdleUntil = 0;
 }
@@ -11379,19 +11382,22 @@ const updateReach = createUpdateReach({
     return out;
   },
 });
+/** Последняя раскатка, сборки которой готовы: новая ждёт ночи — считаем прежнюю. */
+const doneRollout = (x) => (!x ? null : x.state === "done" ? x : x.lastDone ? { ...x.lastDone, state: "done", reachTold: x.reachTold } : null);
 /** Раскатка приложений для /health: без названий заведений и числа касс. */
 const appsHealth = { state: null, percent: null };
 /** Срочное обновление: через 3 часа после сборок — один раз, скольких касс оно достигло. */
 async function tellReach() {
   const x = (await appRolloutRef().get()).data() || {};
+  const last = doneRollout(x);
   appsHealth.state = x.state || null;
-  const now = await updateReach.reach(x).catch(() => null);
+  const now = await updateReach.reach(last).catch(() => null);
   appsHealth.percent = now && now.total ? Math.round((now.updated / now.total) * 100) : null;
   const hour = new Date(Date.now() + 3 * 3600 * 1000).getUTCHours();
-  if (x.state !== "done" || x.requestedBy === "github" || x.reachTold === x.sha || hour < 9 || hour > 21) return;
-  const r = await updateReach.reach(x);
+  if (!last || last.requestedBy === "github" || last.reachTold === last.sha || hour < 9 || hour > 21) return;
+  const r = await updateReach.reach(last);
   if (!r || !r.total || Date.now() - r.doneAt < 3 * 3600 * 1000) return;
-  await appRolloutRef().set({ reachTold: x.sha }, { merge: true });
+  await appRolloutRef().set({ reachTold: last.sha }, { merge: true });
   supportBot.notifyAdmins(`📦 <b>Обновление касс, версия 1.${Math.floor(r.version / 1000)}.${String(r.version % 1000).padStart(3, "0")}</b>\n${reachText(r).replace(/[&<>]/g, "")}`);
 }
 const watchman = createWatchman({
@@ -11429,7 +11435,7 @@ const watchman = createWatchman({
       const r = (await appRolloutRef().get()).data() || {};
       return { state: r.state || "", reason: r.pausedReason || "", startedAt: r.startAfter && r.startAfter.toMillis ? r.startAfter.toMillis() : Date.now() };
     },
-    reach: async () => updateReach.reach((await appRolloutRef().get()).data()),
+    reach: async () => updateReach.reach(doneRollout((await appRolloutRef().get()).data())),
     jobs: () => [...jobHealth.values()],
     async lastBackupAt() {
       const st = (await db().collection("platformStatus").doc("backup").get()).data() || {};
@@ -11459,7 +11465,7 @@ async function watchDigestLines() {
   const lines = ["🧠 <b>Сторож</b>"];
   if (st.problems.length) for (const p of st.problems) lines.push(`⚠️ ${esc(p.title)} — уже ${lasted(Date.now() - p.since)}: ${esc(p.text).slice(0, 160)}`);
   else lines.push(`Всё в порядке, проверок — ${st.watching}`);
-  const reached = reachText(await updateReach.reach((await appRolloutRef().get()).data()).catch(() => null));
+  const reached = reachText(await updateReach.reach(doneRollout((await appRolloutRef().get()).data())).catch(() => null));
   if (reached) lines.push(`📦 ${esc(reached)}`);
   const fixed = st.journal.filter((x) => x.kind === "fixed");
   if (fixed.length) lines.push(`За сутки починил сам: ${fixed.slice(-4).map((x) => esc(x.title.toLowerCase())).join(", ")}`);
@@ -13724,4 +13730,4 @@ function scheduleAutoDataMigration() {
 module.exports = server;
 server.runFirestoreBackup = runFirestoreBackup;
 // Для test.smoke.js — чистые функции счёта для ИП и организаций.
-Object.assign(module.exports, { watchman, encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, rolloutFailures, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay, watchRobokassa, platformAlarm, massGuard });
+Object.assign(module.exports, { watchman, encryptBuildInvite, settleRobokassaInvoice, markPastDue, renewalQuote, robokassaReceipt, robokassaPaymentUrl, applyPlanCatalogOnce, PLAN_CATALOG_VERSION, tenantDeviceUsage, nextRolloutNight, rolloutStartAt, doneRollout, rolloutFailures, supportPlanLines, PLAN_CATALOG, deviceMergeUpdate, deviceExpired, DEVICE_RESTORE_DAYS, runFirestorePurge, firestorePurgeState, saveFirestorePurge, runFirebaseExit, ownAuth, translateMenu, menuAiRows, handleMenuImportAi, handleInvoiceImportAi, extractJson, venueAiVendor, rushHour, takeGuestAiQuota, AI_GUEST_DAILY_LIMIT, takeAiSessionQuota, RUSH_ESSENTIAL_JOBS, isQuotaExhausted, periodCarry, paidDaysLeft, innValid, receiptDeadline, pinHashFor, stripGuestPii, maskPhone, seedDemoData, resolveAiVendor, shield, securityDigestLines, robokassaSelfCheck, runExpireSubscriptions, runChargeRecurringSubscriptions, runRenewalReminders, dataWriteGate, localDataStore, applySubscriptionPayment, venueReferral, showcase, GRACE_PERIOD_DAYS, switchedPeriod, planSwitchQuote, webhooks, foodcost, board, kiosk, PAID_ROUTES, venueOperational, trialAlreadyUsed, adminInboxItems, supportRouter, partnersStore: () => partnersDb, venueData, runEnforceGracePeriod, recoverLostBuilds, startStrictPay, watchRobokassa, platformAlarm, massGuard });
