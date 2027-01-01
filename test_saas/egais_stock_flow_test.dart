@@ -156,6 +156,10 @@ void main() {
       expect(sent.last.$2, contains('<qf:FormRegId>FA-1</qf:FormRegId>'));
       inbox.add((type: 'ReplyForm1', reply: 'req-3', body: '<ns:Documents $_ns><x><rfb:InformF1RegId>FA-1</rfb:InformF1RegId>'
           '<rfb:OriginalClient><oref:UL><oref:ShortName>Завод</oref:ShortName></oref:UL></rfb:OriginalClient><rfb:BottlingDate>2026-10-05</rfb:BottlingDate></x></ns:Documents>'));
+      // Все остальные справки — одной кнопкой; что ждём или знаем, не спрашиваем.
+      expect((await view()).formsToAsk(DateTime.now()), ['FB-1']);
+      expect(await EgaisStock.askForms(utm, await view()), 1);
+      expect([sent.last.$1, (await view()).formsToAsk(DateTime.now())], ['QueryFormF2', isEmpty]);
       // Марки по справке Б: одну касса уже знает из накладной.
       await AppScope.col('egaisBottles').doc(EgaisBottles.idOf(m2)).set({'amc': m2, 'regId': 'TTN-1', 'waybillNo': '7', 'name': 'Джин', 'f2RegId': 'FB-1', 'product': v.warehouse.first.product.toMap()});
       await EgaisStock.askMarks(utm, 'FB-1');
@@ -208,6 +212,9 @@ void main() {
       inbox.add((type: 'ReplyRests_v2', body: _wh('2027-01-01T09:00:00', 9), reply: ''));
       await EgaisStock.collect(utm);
       expect((await view()).warehouse.single.quantity, 1);
+      // Справка Б так и не пришла — её можно запросить снова.
+      await AppScope.col('egaisStock').doc('state').set({'formAsks': {'FB-1': {'at': 0}}}, SetOptions(merge: true));
+      expect((await view()).formsToAsk(DateTime.now()), ['FB-1']);
       // ЕГАИС отказал в остатках — причина видна, спросить можно снова.
       inbox.add((type: 'Ticket', body: ticket('Rejected'), reply: 'req-${sent.length}'));
       await EgaisStock.collect(utm);
@@ -279,6 +286,7 @@ void main() {
       await settle();
       expect(find.text('Джин Северный'), findsOneWidget);
       expect(find.text('1 бут.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('egais-forms-ask')), findsOneWidget);
       await shot('wh');
       await t.tap(find.text('Джин Северный'));
       await settle();

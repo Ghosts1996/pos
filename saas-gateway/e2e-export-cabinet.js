@@ -101,6 +101,17 @@ async function seed(id) {
   await put("hallLabels", [{ id: "l1", zone: "Основной зал", text: "Вход", x: 500, y: 660 }]);
 }
 
+/** Ответ ЕГАИС, как его записывает касса: 24 партии, справки по первой. */
+async function seedEgais(id) {
+  const code = (n) => `03000000000000000${10 + n}`;
+  const rest = (n, qty, more) => ({ qty, ...more, product: { alcCode: code(n), fullName: n === 1 ? "Джин Северный сухой лондонский особый" : `Вино <i>красное</i> № ${n}`, capacity: "0.7000", unitType: "Packed", alcVolume: "40.000", productVCode: "229", producer: { ShortName: "ООО «Завод»" } } });
+  const put = (k, d) => ref(`tenants/${id}/egaisStock/${k}`).set(d);
+  await put("wh", { at: Date.now(), parts: 1, rows: Array.from({ length: 24 }, (_, i) => rest(i + 1, i + 2, { f1: `FA-00000004712${i}`, f2: `FB-00000009983${i}` })) });
+  await put("shop", { at: Date.now(), parts: 1, rows: [rest(1, 3)] });
+  await put("forms", { "FA-000000047120": { "Производитель или импортёр": "ООО «Завод»", "Дата розлива": "05.10.2026" }, "FB-000000099830": { "Поставщик": "ООО «Опт»", "Получили": "20" } });
+  await ref(`tenants/${id}/inventoryItems/gin`).set({ name: "Джин", unit: "pcs", quantity: 2, costPrice: 900, active: true, codes: [code(1)] });
+}
+
 /** Содержимое заведения без номеров документов — по названиям. */
 async function read(t) {
   const [cats, menu, stock, cards, tables, walls, labels, staff] = await Promise.all(
@@ -174,7 +185,42 @@ async function read(t) {
   assert.equal(pdf.bytes.subarray(0, 5).toString(), "%PDF-");
   assert.equal((pdf.bytes.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length, 2, "страница на каждую зону");
   if (shots) for (const [f, n] of [[png.file, "схема.png"], [pdf.file, "схема.pdf"], [xlsx.file, "выгрузка.xlsx"]]) fs.copyFileSync(f, path.join(shots, n));
+  // Остатков ЕГАИС ещё не было — подсказка, как их получить.
+  assert.match(await p.textContent("body"), /после первого запроса/);
+  assert.equal(await p.locator("#f-eg-xlsx").count(), 0);
   await ctx.close();
+
+  // Остатки ЕГАИС: справки на виду, сверка, поиск, Excel; телефон и компьютер.
+  const g = await venue("ExpG", "Бар «Маяк»");
+  await seedEgais("ExpG");
+  for (const [w, h] of [[375, 780], [1440, 900]]) {
+    [ctx, p] = await login(g, w, h);
+    await p.click('.f-imp-tab[data-tab="out"]');
+    await p.waitForSelector(".eg-card");
+    assert.equal(await p.locator(".eg-lot").count(), 20);
+    await p.click("#f-eg-more");
+    assert.equal(await p.locator(".eg-lot").count(), 24);
+    assert.match(await p.textContent(".eg-lot >> nth=-1"), /А: FA-\d+.*Б: FB-\d+/);
+    assert.equal(await p.locator(".eg-card i").count(), 0, "чужой текст — не разметка");
+    const gin = p.locator(".eg-lot", { hasText: "Джин Северный" });
+    await gin.locator("summary").click();
+    await gin.getByText("05.10.2026").waitFor();
+    await gin.getByText("ООО «Опт»").waitFor();
+    await shot(p, `${w}-егаис-справки`);
+    await noSide(p, `егаис ${w}`);
+    await p.fill("#f-eg-q", "FB-000000099835");
+    await p.waitForFunction(() => document.querySelectorAll(".eg-lot").length === 1);
+    assert.equal(await p.evaluate(() => document.activeElement.id), "f-eg-q", "курсор остаётся в поиске");
+    await p.fill("#f-eg-q", "");
+    await p.click('.f-eg-tab[data-id="match"]');
+    await p.fill("#f-eg-q", "джин"); // название товара ищется и в сверке
+    await p.getByText("в кассе 2", { exact: true }).waitFor();
+    await shot(p, `${w}-егаис-сверка`);
+    const eg = await download(p, "#f-eg-xlsx", `egais${w}.xlsx`);
+    assert.match(eg.name, /^ZalPOS Бар «Маяк» — остатки ЕГАИС \d{4}-\d\d-\d\d\.xlsx$/);
+    if (shots) fs.copyFileSync(eg.file, path.join(shots, "егаис.xlsx"));
+    await ctx.close();
+  }
 
   // Загрузили в новое заведение: всё сразу, схема — своим блоком.
   [ctx, p] = await login(b, 375, 780);

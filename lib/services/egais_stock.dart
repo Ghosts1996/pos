@@ -49,6 +49,19 @@ class EgaisStock {
   /// Справка А или Б.
   static Future<void> askForm(EgaisUtmService utm, String regId) => _once('formAsks.$regId', () => utm.askForm(regId));
 
+  /// Сколько справок спрашиваем за одно нажатие: по документу на каждую.
+  static const formsAtOnce = 40;
+
+  /// Содержание справок А и Б по всем партиям склада — что ещё не пришло.
+  /// Возвращает, сколько запросили.
+  static Future<int> askForms(EgaisUtmService utm, EgaisStockView v) async {
+    final ids = v.formsToAsk(_now()).take(formsAtOnce).toList();
+    for (final id in ids) {
+      await askForm(utm, id);
+    }
+    return ids.length;
+  }
+
   static Future<void> _once(String path, Future<String> Function() send) async {
     final dot = path.indexOf('.'), group = path.substring(0, dot), id = path.substring(dot + 1);
     final now = _now().millisecondsSinceEpoch;
@@ -324,6 +337,13 @@ class EgaisStockView {
   Map? marksOf(String f2) => _of('marks', f2);
   Map? moveOf(String f2) => _of('moves', f2);
   Map? formAsk(String regId) => _of('formAsks', regId);
+
+  /// Справки партий склада, содержания которых ещё нет и которые не ждём.
+  List<String> formsToAsk(DateTime now) => {
+        for (final r in warehouse)
+          for (final id in [r.f1RegId, r.f2RegId])
+            if (id.isNotEmpty && (forms[id] ?? const {}).isEmpty && !EgaisStock.waiting(formAsk(id), now)) id,
+      }.toList();
 
   /// Продукцию по справке перевели в зал (и ЕГАИС не отказал).
   bool moved(String f2) => moveOf(f2) != null && moveOf(f2)!['failed'] == null && moveOf(f2)!['unsure'] != true;

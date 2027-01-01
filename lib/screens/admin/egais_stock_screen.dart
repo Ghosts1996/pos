@@ -101,6 +101,22 @@ class _EgaisStockScreenState extends State<EgaisStockScreen> {
     }
   }
 
+  Future<void> _askForms(EgaisStockView v) async {
+    setState(() => _busy = true);
+    try {
+      final total = v.formsToAsk(_now).length, n = await EgaisStock.askForms(widget.service!, v);
+      if (!mounted) return;
+      setState(() => _problem = null);
+      _say(n < total
+          ? 'Запросили справок: $n из $total. Придут ответы — нажмите ещё раз.'
+          : 'Запросили справок: $n. Ответы придут за несколько минут.');
+    } catch (e) {
+      if (mounted) setState(() => _problem = humanError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => AppBackdrop(
         child: Scaffold(
@@ -195,6 +211,16 @@ class _EgaisStockScreenState extends State<EgaisStockScreen> {
             onPressed: widget.service == null || _busy ? null : _ask,
             icon: const Icon(Icons.sync_rounded),
             label: const Text('Запросить остатки'),
+          ),
+        if (!waiting && widget.service != null && v.formsToAsk(_now).isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: OutlinedButton.icon(
+              key: const ValueKey('egais-forms-ask'),
+              onPressed: _busy ? null : () => _askForms(v),
+              icon: const Icon(Icons.description_outlined),
+              label: Text('Запросить справки А и Б: ${v.formsToAsk(_now).length}', textAlign: TextAlign.center),
+            ),
           ),
         if (widget.service == null)
           Padding(padding: const EdgeInsets.only(top: 10), child: Text('ЕГАИС не подключён: Админ → «Интеграции» → «ЕГАИС».', style: muted)),

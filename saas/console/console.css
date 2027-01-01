@@ -1944,6 +1944,26 @@ html.zd-open { overflow: hidden; }
 .exp-row.off { opacity: .6; cursor: default; }
 .exp-n { font-variant-numeric: tabular-nums; font-weight: 600; }
 .exp-links { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+.eg-card input[type="search"] { margin-bottom: 10px; }
+.eg-list { display: grid; }
+.eg-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 11px 2px; border-top: 1px solid var(--border); }
+.eg-row .grow { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.eg-row b { font-weight: 600; }
+.eg-row small { color: var(--muted); font-size: 13px; }
+.eg-row small.bad { color: var(--danger); }
+.eg-ids, .eg-id { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.eg-q { flex: none; display: grid; gap: 2px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; max-width: 45%; }
+.eg-q small { font-weight: 400; }
+.eg-lot summary { cursor: pointer; list-style: none; }
+.eg-lot summary::-webkit-details-marker { display: none; }
+.eg-lot summary .eg-q::after { content: 'Справки'; color: var(--primary); font-size: 13px; }
+.eg-lot[open] summary .eg-q::after { content: 'Свернуть'; }
+.eg-forms { padding: 0 2px 14px; display: grid; gap: 12px; }
+.eg-forms p { margin: 0; }
+.eg-form { background: var(--surface-2, rgba(127, 127, 127, .07)); border-radius: 12px; padding: 12px 14px; }
+.eg-form dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 14px; margin: 8px 0 0; font-size: 14px; }
+.eg-form dt { color: var(--muted); }
+.eg-form dd { margin: 0; overflow-wrap: anywhere; }
 .hp-tables summary { cursor: pointer; color: var(--primary); font-weight: 600; margin: 4px 0 8px; }
 .hp-trows { display: grid; gap: 6px; grid-template-columns: 1fr; max-height: 320px; overflow: auto; }
 @media (min-width: 760px) { .hp-trows { grid-template-columns: 1fr 1fr; } }

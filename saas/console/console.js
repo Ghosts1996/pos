@@ -25,6 +25,7 @@ import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from 
 import { bindJournals } from './journals.js';
 import { bindTraining, trainingCardHtml, trainingLinkHtml } from './training.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
+import { EG_PAGE, egaisCardHtml, egaisSheets, egaisView } from './egais-stock.js';
 import { hallPicture, hallPlanSvg } from './hall-plan.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
 
@@ -8657,7 +8658,7 @@ function watchDashboardData(tenantId) {
   let imp = { step: 'pick' };
   // «Перенос данных»: вкладка (in — загрузить, out — скачать) и выгрузка.
   let impTab = 'in';
-  let exp = { data: null, busy: false, error: '', off: new Set(), zone: 0, done: '' };
+  let exp = { data: null, busy: false, error: '', off: new Set(), zone: 0, done: '', eg: { tab: 'wh', q: '', shown: EG_PAGE, open: new Set() } };
   let exportCore = null;
   // Склад кабинета: остатки (живые) и приход по накладной УПД.
   let stockItems = null;
@@ -8772,12 +8773,12 @@ function watchDashboardData(tenantId) {
     draw();
     try {
       const rows = async (c) => (await getDocs(tcol(c))).docs.map((d) => ({ id: d.id, ...d.data() }));
-      const [E, , base, tables, walls, labels] = await Promise.all([
-        exportCore || import('./export-core.js'), loadImportCore(), importExisting(), rows('tables'), rows('hallWalls'), rows('hallLabels'),
+      const [E, , base, tables, walls, labels, egais] = await Promise.all([
+        exportCore || import('./export-core.js'), loadImportCore(), importExisting(), rows('tables'), rows('hallWalls'), rows('hallLabels'), rows('egaisStock'),
       ]);
       exportCore = E;
       const staff = (employees || []).map((e) => ({ name: empName(e), role: e.role, position: e.position }));
-      exp = { ...exp, busy: false, data: { ...base, staff, hall: E.hallPlanOf({ tables, walls, labels }) } };
+      exp = { ...exp, busy: false, data: { ...base, staff, hall: E.hallPlanOf({ tables, walls, labels }), egais: egaisView(egais, base.stock) } };
     } catch (e) {
       exp = { ...exp, busy: false, error: e?.message || String(e) };
     }
@@ -10461,6 +10462,7 @@ function watchDashboardData(tenantId) {
           </div>
           <p class="small muted" style="margin:10px 0 0">Имена и телефоны гостей, PIN-коды и история чеков в файл не попадают.</p>
         </div>
+        ${egaisCardHtml(exp.data.egais, { ...exp.eg, busy: exp.busy }, esc)}
         ${zones.length ? `
         <div class="card" style="margin-top:10px">
           <div class="small" style="font-weight:600;margin-bottom:4px">Схема зала — картинкой</div>
@@ -11502,6 +11504,14 @@ function watchDashboardData(tenantId) {
           const sheets = E.buildExportSheets(data, ids, at);
           saveBlob(new Blob([buildXlsx(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), E.exportFileName(venue, 'xlsx', at));
           return `Готово: ${sheets.map((x) => x.name.toLowerCase()).join(', ')}. Файл — в «Загрузках».`;
+        });
+        document.querySelectorAll('.f-eg-tab').forEach((el) => { el.onclick = () => { exp.eg.tab = el.dataset.id; exp.eg.shown = EG_PAGE; draw(); }; });
+        document.querySelectorAll('.eg-lot').forEach((el) => { el.ontoggle = () => { exp.eg.open[el.open ? 'add' : 'delete'](el.dataset.key); }; });
+        if ($('f-eg-q')) $('f-eg-q').oninput = (e) => { exp.eg.q = e.target.value; exp.eg.shown = EG_PAGE; draw(); };
+        if ($('f-eg-more')) $('f-eg-more').onclick = () => { exp.eg.shown += 100; draw(); };
+        if ($('f-eg-xlsx')) $('f-eg-xlsx').onclick = () => save((data, E) => {
+          saveBlob(new Blob([buildXlsx(egaisSheets(data.egais))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), E.exportFileName(`${venue} — остатки ЕГАИС`, 'xlsx'));
+          return '';
         });
         if ($('f-exp-png')) $('f-exp-png').onclick = () => save(async (data, E) => {
           const z = data.hall.zones[Math.min(exp.zone, data.hall.zones.length - 1)];
