@@ -185,8 +185,10 @@ async function read(t) {
   assert.equal(pdf.bytes.subarray(0, 5).toString(), "%PDF-");
   assert.equal((pdf.bytes.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length, 2, "страница на каждую зону");
   if (shots) for (const [f, n] of [[png.file, "схема.png"], [pdf.file, "схема.pdf"], [xlsx.file, "выгрузка.xlsx"]]) fs.copyFileSync(f, path.join(shots, n));
-  // Остатков ЕГАИС ещё не было — подсказка, как их получить.
-  assert.match(await p.textContent("body"), /после первого запроса/);
+  // Остатков ЕГАИС ещё не было — в «Складе» подсказка, как их получить.
+  await p.locator('.exp-links a[data-tab="stock"]', { hasText: "ЕГАИС" }).click();
+  await p.waitForSelector(".eg-card .muted");
+  assert.match(await p.textContent(".eg-card"), /после первого запроса/);
   assert.equal(await p.locator("#f-eg-xlsx").count(), 0);
   await ctx.close();
 
@@ -196,7 +198,10 @@ async function read(t) {
   for (const [w, h] of [[375, 780], [1440, 900]]) {
     [ctx, p] = await login(g, w, h);
     await p.click('.f-imp-tab[data-tab="out"]');
-    await p.waitForSelector(".eg-card");
+    await p.locator('.exp-links a[data-tab="stock"]', { hasText: "ЕГАИС" }).click();
+    await p.waitForSelector(".eg-lot");
+    await p.click('[data-stk-go="f-eg-sec"]');
+    await p.waitForFunction(() => Math.abs(document.querySelector("#f-eg-sec").getBoundingClientRect().top) < 200);
     assert.equal(await p.locator(".eg-lot").count(), 20);
     await p.click("#f-eg-more");
     assert.equal(await p.locator(".eg-lot").count(), 24);

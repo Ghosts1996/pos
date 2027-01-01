@@ -1,11 +1,12 @@
 /**
- * «Перенос данных» → «Скачать» → «Остатки ЕГАИС»: склад и торговый зал,
+ * Кабинет · «Склад» → «ЕГАИС»: остатки склада и торгового зала,
  * справки А и Б, сверка со складом кассы — на экране и в Excel. Запрашивает
  * остатки касса через УТМ заведения (`tenants/{t}/egaisStock`), здесь только
  * показ. Сверка — те же правила, что в кассе (EgaisMatch в egais_stock.dart):
- * правите одно — правьте другое. Чистые функции, тест — saas/test/egais-stock.test.mjs.
+ * правите одно — правьте другое. Тест — saas/test/egais-stock.test.mjs,
+ * в браузере — saas-gateway/e2e-export-cabinet.js.
  */
-import { stampOf } from './export-core.js';
+import { exportFileName, stampOf } from './export-core.js';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const text = (v) => String(v ?? '').trim();
@@ -13,7 +14,7 @@ const round = (v) => Math.round(num(v) * 1000) / 1000;
 const fmt = (v) => String(round(v)).replace('.', ',');
 const byName = (a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true });
 const TABS = [['wh', 'Склад'], ['shop', 'Торговый зал'], ['match', 'Сверка с кассой']];
-export const EG_PAGE = 20;
+const EG_PAGE = 20;
 
 const keyOf = (c) => { const s = text(c); return /^\d{8,14}$/.test(s) ? s.padStart(14, '0') : s; };
 const codesOf = (i) => [text(i.gtin) ? keyOf(i.gtin) : '', ...(Array.isArray(i.codes) ? i.codes : [])].filter((c) => typeof c === 'string' && c);
@@ -102,11 +103,11 @@ export function egaisSheets(v) {
 
 const PATH = 'на кассе Админ → «Склад» → «Ещё» → «Остатки ЕГАИС»';
 
-/** Карточка на вкладке «Скачать». ui: {tab, q, shown, open: Set номеров строк, busy}. */
+/** Карточка раздела «Склад». ui: {tab, q, shown, open: Set номеров строк, busy}. */
 export function egaisCardHtml(v, ui, esc) {
-  const title = '<div class="small" style="font-weight:600;margin-bottom:4px">Остатки ЕГАИС, справки А и Б</div>';
+  const title = '<b>Остатки ЕГАИС, справки А и Б</b>';
   if (!v) {
-    return `<div class="card" style="margin-top:10px">${title}<p class="small muted" style="margin:0">Появятся здесь после первого запроса: ${PATH} → «Запросить остатки». ЕГАИС отвечает за несколько минут через УТМ на компьютере заведения.</p></div>`;
+    return `<div class="card stk eg-card"><div class="stk-head">${title}</div><p class="small muted" style="margin:6px 0 0">Появятся здесь после первого запроса: ${PATH} → «Запросить остатки». ЕГАИС отвечает за несколько минут через УТМ на компьютере заведения.</p></div>`;
   }
   const tab = TABS.some(([id]) => id === ui.tab) ? ui.tab : 'wh';
   const all = v[tab];
@@ -135,8 +136,8 @@ export function egaisCardHtml(v, ui, esc) {
       ? `<details class="eg-lot" data-key="${esc(key)}" ${ui.open.has(key) ? 'open' : ''}><summary class="eg-row">${line}</summary><div class="eg-forms"><p class="small muted">Алкокод ${esc(r.code)}</p>${form('А', r.f1)}${form('Б', r.f2)}</div></details>`
       : `<div class="eg-row">${line}</div>`;
   };
-  return `<div class="card eg-card" style="margin-top:10px">${title}
-    <p class="small muted" style="margin-top:0">Ответ ЕГАИС от ${at ? stampOf(new Date(at)) : '—'}. Обновить: ${PATH} → «Запросить остатки».</p>
+  return `<div class="card stk eg-card"><div class="stk-head">${title}</div>
+    <p class="small muted" style="margin:2px 0 12px">Ответ ЕГАИС от ${at ? stampOf(new Date(at)) : '—'}. Обновить: ${PATH} → «Запросить остатки».</p>
     <div class="hp-zones">${TABS.map(([id, label]) => `<button type="button" class="hp-zone-tab f-eg-tab${id === tab ? ' on' : ''}" data-id="${id}">${label}, ${v[id].length}</button>`).join('')}</div>
     ${all.length > 8 ? `<input type="search" id="f-eg-q" value="${esc(ui.q || '')}" placeholder="Название, алкокод или номер справки" aria-label="Поиск в остатках ЕГАИС">` : ''}
     <div class="eg-list">${list.length ? list.slice(0, ui.shown || EG_PAGE).map(row).join('') : `<p class="small muted">${all.length ? 'Ничего не нашлось' : 'Здесь пусто'}</p>`}</div>
@@ -145,4 +146,54 @@ export function egaisCardHtml(v, ui, esc) {
       <button class="btn btn-primary" id="f-eg-xlsx" style="width:auto" ${ui.busy ? 'disabled aria-busy="true"' : ''}>Скачать остатки ЕГАИС</button>
       <span class="small muted">Excel: склад, торговый зал, сверка, справки</span>
     </div></div>`;
+}
+
+/**
+ * Раздел целиком: сам загружает, помнит вкладку, поиск и раскрытые справки.
+ * deps: esc, redraw, items() — склад кассы, load() — документы egaisStock,
+ * save(листы, имя файла), venue(), toast.
+ */
+export function createEgaisBox(deps) {
+  const { esc } = deps;
+  const ui = { tab: 'wh', q: '', shown: EG_PAGE, open: new Set(), busy: false };
+  let docs = null;
+  let at = 0;
+  let error = '';
+
+  async function load() {
+    ui.busy = true;
+    try { docs = await deps.load(); error = ''; } catch (e) { error = (e && e.message) || 'Остатки ЕГАИС не загрузились'; }
+    at = Date.now();
+    ui.busy = false;
+    deps.redraw();
+  }
+  const view = () => egaisView(docs, deps.items());
+
+  function html() {
+    if (!docs) {
+      return `<div class="card stk eg-card">${error ? `<p class="small bad" role="alert" style="margin-top:0">${esc(error)}</p><button type="button" class="btn btn-ghost" id="f-eg-retry" style="width:auto">Повторить</button>` : '<div class="spinner"></div>'}</div>`;
+    }
+    return egaisCardHtml(view(), ui, esc);
+  }
+
+  function bind(root) {
+    if (!root) return;
+    // Остатки запросили на кассе, пока страница открыта, — перечитаем сами.
+    if (!ui.busy && Date.now() - at > 60000) load();
+    const $ = (id) => root.querySelector(`#${id}`);
+    const on = (id, fn) => { if ($(id)) $(id).onclick = fn; };
+    on('f-eg-retry', () => { error = ''; load(); deps.redraw(); });
+    on('f-eg-more', () => { ui.shown += 100; deps.redraw(); });
+    on('f-eg-xlsx', async () => {
+      await load();
+      if (!error && view()) deps.save(egaisSheets(view()), exportFileName(`${deps.venue()} — остатки ЕГАИС`, 'xlsx'));
+      else if (error) deps.toast(error);
+    });
+    root.querySelectorAll('.f-eg-tab').forEach((b) => { b.onclick = () => { ui.tab = b.dataset.id; ui.shown = EG_PAGE; deps.redraw(); }; });
+    root.querySelectorAll('.eg-lot').forEach((d) => { d.ontoggle = () => { ui.open[d.open ? 'add' : 'delete'](d.dataset.key); }; });
+    const q = $('f-eg-q');
+    if (q) q.oninput = () => { ui.q = q.value; ui.shown = EG_PAGE; deps.redraw(); };
+  }
+
+  return { html, bind };
 }

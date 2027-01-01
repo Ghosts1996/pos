@@ -25,7 +25,6 @@ import { dayKey, weekStart, weekDays, parseShift, planVsFact, weekTotals } from 
 import { bindJournals } from './journals.js';
 import { bindTraining, trainingCardHtml, trainingLinkHtml } from './training.js';
 import { A4_MM, buildImagePdf, renderFormatSheet, tableTentUrl, tentTables, tentTheme, TENT_FORMATS, tentFormat, tentSheets } from './table-tents.js';
-import { EG_PAGE, egaisCardHtml, egaisSheets, egaisView } from './egais-stock.js';
 import { hallPicture, hallPlanSvg } from './hall-plan.js';
 import { STOCK_ZONES, zoneBalances, hasZones, planTransfer, zoneLabel } from './stock-zones.js';
 
@@ -8658,7 +8657,7 @@ function watchDashboardData(tenantId) {
   let imp = { step: 'pick' };
   // «Перенос данных»: вкладка (in — загрузить, out — скачать) и выгрузка.
   let impTab = 'in';
-  let exp = { data: null, busy: false, error: '', off: new Set(), zone: 0, done: '', eg: { tab: 'wh', q: '', shown: EG_PAGE, open: new Set() } };
+  let exp = { data: null, busy: false, error: '', off: new Set(), zone: 0, done: '' };
   let exportCore = null;
   // Склад кабинета: остатки (живые) и приход по накладной УПД.
   let stockItems = null;
@@ -8668,10 +8667,12 @@ function watchDashboardData(tenantId) {
   let stockMgr = null;
   let recipeMgr = null;
   let receiptsLog = null; // журнал поступлений — receipts-journal.js
+  let egaisBox = null; // остатки ЕГАИС — egais-stock.js
   let stockMgrError = '';
   const loadStockMgr = async () => {
     if (stockMgr) return;
-    const [{ createStockManager }, { createRecipeManager }, { createReceiptsJournal }] = await Promise.all([import('./stock-manager.js'), import('./recipe-manager.js'), import('./receipts-journal.js')]);
+    const [{ createStockManager }, { createRecipeManager }, { createReceiptsJournal }, { createEgaisBox }] = await Promise.all([
+      import('./stock-manager.js'), import('./recipe-manager.js'), import('./receipts-journal.js'), import('./egais-stock.js')]);
     if (stockMgr) return;
     const redraw = () => { if (activeTab === 'stock') draw(); };
     const shared = {
@@ -8683,6 +8684,11 @@ function watchDashboardData(tenantId) {
     receiptsLog = createReceiptsJournal({
       ...shared, onStock, who: byWho, canEdit: () => role === 'owner' || role === 'admin',
       unitOf: (id) => ((stockItems || []).find((x) => x.id === id) || {}).unit, items: () => stockItems || [],
+    });
+    egaisBox = createEgaisBox({
+      esc, toast, redraw, items: () => stockItems || [], venue: () => tenant.name || 'Заведение',
+      load: async () => (await getDocs(tcol('egaisStock'))).docs.map((d) => ({ id: d.id, ...d.data() })),
+      save: (sheets, name) => saveBlob(new Blob([buildXlsx(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name),
     });
     const onManual = () => { onStock(); receiptsLog.reload(); };
     recipeMgr = createRecipeManager({
@@ -8773,12 +8779,12 @@ function watchDashboardData(tenantId) {
     draw();
     try {
       const rows = async (c) => (await getDocs(tcol(c))).docs.map((d) => ({ id: d.id, ...d.data() }));
-      const [E, , base, tables, walls, labels, egais] = await Promise.all([
-        exportCore || import('./export-core.js'), loadImportCore(), importExisting(), rows('tables'), rows('hallWalls'), rows('hallLabels'), rows('egaisStock'),
+      const [E, , base, tables, walls, labels] = await Promise.all([
+        exportCore || import('./export-core.js'), loadImportCore(), importExisting(), rows('tables'), rows('hallWalls'), rows('hallLabels'),
       ]);
       exportCore = E;
       const staff = (employees || []).map((e) => ({ name: empName(e), role: e.role, position: e.position }));
-      exp = { ...exp, busy: false, data: { ...base, staff, hall: E.hallPlanOf({ tables, walls, labels }), egais: egaisView(egais, base.stock) } };
+      exp = { ...exp, busy: false, data: { ...base, staff, hall: E.hallPlanOf({ tables, walls, labels }) } };
     } catch (e) {
       exp = { ...exp, busy: false, error: e?.message || String(e) };
     }
@@ -10462,7 +10468,6 @@ function watchDashboardData(tenantId) {
           </div>
           <p class="small muted" style="margin:10px 0 0">Имена и телефоны гостей, PIN-коды и история чеков в файл не попадают.</p>
         </div>
-        ${egaisCardHtml(exp.data.egais, { ...exp.eg, busy: exp.busy }, esc)}
         ${zones.length ? `
         <div class="card" style="margin-top:10px">
           <div class="small" style="font-weight:600;margin-bottom:4px">Схема зала — картинкой</div>
@@ -10479,6 +10484,7 @@ function watchDashboardData(tenantId) {
           <ul class="small exp-links">
             <li><a href="#" class="f-dash-tab" data-tab="accounting">Выручка, чеки и оплаты за месяц</a> — «Для бухгалтера», Excel и листы для 1С</li>
             <li><a href="#" class="f-dash-tab" data-tab="stock">Приходы, списания и остатки за период</a> — «Склад» → «Отчёт по складу»</li>
+            <li><a href="#" class="f-dash-tab" data-tab="stock">Остатки ЕГАИС, справки А и Б</a> — «Склад» → «ЕГАИС», Excel</li>
             <li><a href="#" class="f-dash-tab" data-tab="branding">Таблички и домики с QR</a> — «Брендинг», PDF</li>
             <li><a href="#" class="f-dash-tab" data-tab="settings">Полная резервная копия</a> — «Настройки» → «Бэкап», технический файл на случай беды</li>
           </ul>
@@ -10915,7 +10921,7 @@ function watchDashboardData(tenantId) {
         ${stockItems && stockItems.length ? `<nav class="set-toc" aria-label="Разделы склада">${[
           ['f-stk-box', 'Остатки'], ['f-rcp-box', 'Техкарты'], ['f-upd-sec', 'Приход по накладной'], ['f-rcj-sec', 'Журнал поступлений'], ['stock-move', 'Перемещение'], ['f-proc-sec', 'Разделка'],
           ['f-fc-sec', 'Фудкост и закупка'], ['f-fifo-sec', 'Партии и сроки'], ['f-srep-sec', 'Отчёты'],
-          ...(tenant && tenant.chainId && canPost ? [['f-chops-sec', 'Сеть']] : []), ['f-merc-sec', 'Меркурий'],
+          ...(tenant && tenant.chainId && canPost ? [['f-chops-sec', 'Сеть']] : []), ['f-eg-sec', 'ЕГАИС'], ['f-merc-sec', 'Меркурий'],
         ].map(([id, label]) => `<button type="button" class="set-chip" data-stk-go="${id}">${label}</button>`).join('')}</nav>` : ''}
         <div id="f-stk-box">${stockMgrError ? `<div class="card"><p class="small" style="color:var(--danger);margin-top:0">${esc(stockMgrError)}</p><button class="btn btn-ghost" id="f-stk-retry" style="width:auto">Повторить</button></div>`
           : stockItems === null || !stockMgr ? '<div class="card"><div class="spinner"></div></div>' : stockMgr.html(stockItems, { canEdit: canPost })}</div>
@@ -10928,6 +10934,7 @@ function watchDashboardData(tenantId) {
         <div id="f-fifo-sec">${fifoBoxHtml(tenantId)}</div>
         <div id="f-srep-sec">${stockReportBoxHtml()}</div>
         ${tenant && tenant.chainId && (role === 'owner' || role === 'admin') ? `<div id="f-chops-sec">${chainOpsBoxHtml(tenantId, tenant.chainId, state.tenants.filter((t) => t.chainId === tenant.chainId).map((t) => ({ id: t.id, name: t.name || t.id })))}</div>` : ''}
+        <div id="f-eg-sec">${egaisBox && stockItems ? egaisBox.html() : ''}</div>
         <div id="f-merc-sec">${mercuryBoxHtml(tenantId, role)}</div>`;
     };
 
@@ -11057,7 +11064,7 @@ function watchDashboardData(tenantId) {
         b.onclick = () => { const el = $(b.dataset.stkGo); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
       });
       if ($('f-stk-retry')) $('f-stk-retry').onclick = () => { stockMgrError = ''; draw(); };
-      if (stockMgr && stockItems !== null) { stockMgr.bind($('f-stk-box')); recipeMgr.bind($('f-rcp-box')); receiptsLog.bind($('f-rcj-sec')); }
+      if (stockMgr && stockItems !== null) { stockMgr.bind($('f-stk-box')); recipeMgr.bind($('f-rcp-box')); receiptsLog.bind($('f-rcj-sec')); egaisBox.bind($('f-eg-sec')); }
       bindFoodcostBox(tenantId, draw, stockMgr && (role === 'owner' || role === 'admin') ? (id) => stockMgr.open(id, 'price') : null,
         recipeMgr ? (id) => recipeMgr.openDish(id) : null);
       bindFifoBox(tenantId, draw);
@@ -11504,14 +11511,6 @@ function watchDashboardData(tenantId) {
           const sheets = E.buildExportSheets(data, ids, at);
           saveBlob(new Blob([buildXlsx(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), E.exportFileName(venue, 'xlsx', at));
           return `Готово: ${sheets.map((x) => x.name.toLowerCase()).join(', ')}. Файл — в «Загрузках».`;
-        });
-        document.querySelectorAll('.f-eg-tab').forEach((el) => { el.onclick = () => { exp.eg.tab = el.dataset.id; exp.eg.shown = EG_PAGE; draw(); }; });
-        document.querySelectorAll('.eg-lot').forEach((el) => { el.ontoggle = () => { exp.eg.open[el.open ? 'add' : 'delete'](el.dataset.key); }; });
-        if ($('f-eg-q')) $('f-eg-q').oninput = (e) => { exp.eg.q = e.target.value; exp.eg.shown = EG_PAGE; draw(); };
-        if ($('f-eg-more')) $('f-eg-more').onclick = () => { exp.eg.shown += 100; draw(); };
-        if ($('f-eg-xlsx')) $('f-eg-xlsx').onclick = () => save((data, E) => {
-          saveBlob(new Blob([buildXlsx(egaisSheets(data.egais))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), E.exportFileName(`${venue} — остатки ЕГАИС`, 'xlsx'));
-          return '';
         });
         if ($('f-exp-png')) $('f-exp-png').onclick = () => save(async (data, E) => {
           const z = data.hall.zones[Math.min(exp.zone, data.hall.zones.length - 1)];
