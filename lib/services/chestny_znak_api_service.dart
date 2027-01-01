@@ -167,14 +167,17 @@ ChestnyZnakApiService? activeChestnyZnakApi;
 Future<void> loadSavedChestnyZnakSettings() async {
   try {
     final doc = await AppScope.col('settings').doc('integrations').get();
-    final data = doc.data();
-    final token = data?['czToken'] as String?;
-    final circuit = data?['czCircuit'] as String? ?? 'pilot';
-    activeChestnyZnakApi =
-        (token != null && token.isNotEmpty) ? ChestnyZnakApiService(token: token, isPilot: circuit != 'prod') : null;
-    activePiot = kSaasMode ? piotFromSettings(data ?? const {}) : null;
+    applyChestnyZnakSettings(doc.data() ?? const {});
   } catch (_) {
     // Нет сети/документа при первом запуске — activeChestnyZnakApi остаётся
     // null до захода в Настройки → Интеграции.
   }
+}
+
+void applyChestnyZnakSettings(Map<String, dynamic> data) {
+  final token = data['czToken'] as String?;
+  final circuit = data['czCircuit'] as String? ?? 'pilot';
+  activeChestnyZnakApi =
+      (token != null && token.isNotEmpty) ? ChestnyZnakApiService(token: token, isPilot: circuit != 'prod') : null;
+  activePiot = kSaasMode ? piotFromSettings(data) : null;
 }

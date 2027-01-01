@@ -23,6 +23,8 @@ import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/services/guest_link_service.dart';
 import 'package:hookah_pos/services/payment_terminal_service.dart';
 import 'package:hookah_pos/services/receipt_toggles.dart';
+import 'package:hookah_pos/services/kassa_service.dart';
+import 'package:hookah_pos/services/live_integrations.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:hookah_pos/utils/money.dart';
@@ -58,7 +60,21 @@ class _Terminal extends PaymentTerminalService {
   }
 }
 
+/// Онлайн-касса подключена (чек ей пробить нечем — ККТ в тесте нет).
+class _OnKassa extends NoKassaService {
+  @override
+  bool get isAvailable => true;
+}
+
+/// Кассу подключили или отключили на другом устройстве, пока открыта оплата.
+Future<void> _kassa(WidgetTester t, bool on) async {
+  kassaService = on ? _OnKassa() : NoKassaService();
+  LiveIntegrations.changes.value++;
+  await t.pump(const Duration(milliseconds: 400));
+}
+
 void main() {
+  tearDown(() => kassaService = NoKassaService());
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
   requireSaasHarness(url: _url);
@@ -223,10 +239,11 @@ void main() {
     expect(button(t), 'Оплатить ${rub(1530)}');
     expect(enabled(t), isTrue, reason: 'чаевые — на том же способе');
     expect(find.text('Провести ${rub(1530)} на терминале'), findsOneWidget);
-    await tap(t, find.text('Распечатать фискальный чек'));
+    await _kassa(t, true);
     expect(button(t), 'Оплатить ${rub(1530)} на терминале');
     expect(find.textContaining('вместе с чаевыми'), findsOneWidget);
-    await tap(t, find.text('Распечатать фискальный чек'));
+    await _kassa(t, false);
+    await shot(t, 'no_kassa');
 
     // Делят: часть картой, остаток — наличными.
     await tap(t, find.text('Разделить оплату или другой способ'));

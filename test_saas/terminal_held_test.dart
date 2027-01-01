@@ -21,6 +21,8 @@ import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/services/payment_terminal_service.dart';
 import 'package:hookah_pos/services/terminal_held.dart';
+import 'package:hookah_pos/services/kassa_service.dart';
+import 'package:hookah_pos/services/live_integrations.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:hookah_pos/utils/money.dart';
@@ -56,7 +58,21 @@ class _Terminal extends PaymentTerminalService {
   }
 }
 
+/// Онлайн-касса подключена (чек ей пробить нечем — ККТ в тесте нет).
+class _OnKassa extends NoKassaService {
+  @override
+  bool get isAvailable => true;
+}
+
+/// Кассу подключили или отключили на другом устройстве, пока открыта оплата.
+Future<void> _kassa(WidgetTester t, bool on) async {
+  kassaService = on ? _OnKassa() : NoKassaService();
+  LiveIntegrations.changes.value++;
+  await t.pump(const Duration(milliseconds: 400));
+}
+
 void main() {
+  tearDown(() => kassaService = NoKassaService());
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
   requireSaasHarness(url: _url);
@@ -136,12 +152,10 @@ void main() {
     await choose();
     expect(charge, findsNothing);
     expect(find.text('Терминал провёл ${rub(1330)}'), findsOneWidget);
-    await t.tap(find.text('Распечатать фискальный чек'));
-    await t.pump(const Duration(milliseconds: 400));
+    await _kassa(t, true);
     expect(find.text('Оплатить ${rub(1330)}'), findsOneWidget, reason: 'и «Оплатить» второй раз не проведёт');
     expect(term.charges, [1330.0], reason: 'второго списания нет');
-    await t.tap(find.text('Распечатать фискальный чек'));
-    await t.pump(const Duration(milliseconds: 400));
+    await _kassa(t, false);
 
     // Деньги вернули на терминале — касса забывает.
     await closeScreen(t);
@@ -175,7 +189,9 @@ void main() {
     }
 
     await tap(find.text('Терминал'));
-    await tap(find.text('Распечатать фискальный чек'));
+    expect(find.byKey(const ValueKey('no-kassa')), findsOneWidget, reason: 'кассы нет — так и говорим, а не показываем пустой тумблер');
+    await _kassa(t, true);
+    expect(find.byKey(const ValueKey('no-kassa')), findsNothing);
     expect(find.textContaining('само отправит на терминал ${rub(1330)}'), findsOneWidget);
     await tap(find.byKey(const ValueKey('pay-button')));
     await wait(() => find.text('Без смены').evaluate().isNotEmpty || term.charges.isNotEmpty, 'смена');

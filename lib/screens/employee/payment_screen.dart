@@ -10,6 +10,7 @@ import '../../services/audit_log_service.dart';
 import '../../services/keg_service.dart';
 import '../../services/fiscal_failed.dart';
 import '../../services/fiscal_queue.dart';
+import '../../services/live_integrations.dart';
 import '../../services/firestore_service.dart';
 import '../../models/terminal_bank.dart';
 import '../../services/payment_terminal_service.dart';
@@ -273,6 +274,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// оплаты», действует на один этот счёт: выключили — следующий чек снова
   /// пробьётся.
   bool _printFiscalReceipt = kassaService.isAvailable;
+  bool _kassaOn = kassaService.isAvailable;
+
+  /// Онлайн-кассу подключили (или настройки дошли), пока экран открыт.
+  void _kassaChanged() {
+    if (!mounted || _busy || kassaService.isAvailable == _kassaOn) return;
+    setState(() => _printFiscalReceipt = _kassaOn = kassaService.isAvailable);
+  }
 
   /// Учебный режим (SaaS): чек закрывает стажёр. Ни фискального чека, ни
   /// терминала банка, ни бонусов гостя, ни списания склада — только тренировка.
@@ -365,6 +373,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   @override
   void initState() {
     super.initState();
+    LiveIntegrations.changes.addListener(_kassaChanged);
     _cash = _PaymentMethod('Наличными:');
     _card = _PaymentMethod('Банковской картой:');
     _terminal = _PaymentMethod('Оплата с терминала:');
@@ -585,6 +594,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   @override
   void dispose() {
+    LiveIntegrations.changes.removeListener(_kassaChanged);
     _sessionSub?.cancel();
     _tipsSub?.cancel();
     _guestSub?.cancel();
@@ -1967,7 +1977,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 // «Без оплаты» кассовый чек не пробивает — тумблер ни к чему.
                 if (!_training && !_closeWithoutPayment) ...[
                   const SizedBox(height: 12),
-                  _toggleCard([_fiscalToggle()]),
+                  if (_kassaOn || kassa2Active) _toggleCard([_fiscalToggle()]) else _noKassaCard(),
                 ],
                 const SizedBox(height: 12),
                 _toggleCard([_noPayToggle()]),
@@ -2128,6 +2138,27 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   ? '«Оплатить» само отправит на терминал ${rub(_autoCharge)}'
                       '${_tipsSplit.terminal > 0.004 ? ' (вместе с чаевыми)' : ''} и пробьёт кассовый чек'
                   : null);
+
+  /// Онлайн-кассы нет: тумблер «пробить» ничего бы не сделал. Говорим прямо,
+  /// что напечатается и где подключить.
+  Widget _noKassaCard() => Container(
+        key: const ValueKey('no-kassa'),
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: AppColors.wash(AppColors.warning, 0.10),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.wash(AppColors.warning, 0.35)),
+        ),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Кассовый чек не пробьётся', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(
+              'Онлайн-касса не подключена. Напечатается только счёт об оплате, кассовый чек он не заменяет. '
+              'Подключить: Админ, «Интеграции», «Онлайн-касса (54-ФЗ)».',
+              style: TextStyle(fontSize: 13.5, height: 1.35, color: AppColors.textMuted)),
+        ]),
+      );
 
   /// Касса подключена, а чек на этот счёт выключили.
   bool get _noFiscal =>

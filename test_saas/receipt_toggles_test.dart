@@ -120,7 +120,9 @@ void main() {
 
   testWidgets('положение тумблеров бумажного чека переживает перезапуск', (t) async {
     await restart(t);
-    expect([on(t, paper), on(t, fiscal)], [false, false], reason: 'первый запуск — как раньше');
+    expect(on(t, paper), isFalse, reason: 'первый запуск — как раньше');
+    expect(find.text(fiscal), findsNothing);
+    expect(find.byKey(const ValueKey('no-kassa')), findsOneWidget, reason: 'касса не подключена — так и сказано');
     await tap(t, paper);
     expect(on(t, split), isTrue);
     await tap(t, split);

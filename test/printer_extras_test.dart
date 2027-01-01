@@ -222,7 +222,7 @@ void main() {
     List<int>? sent;
     m.setMockMethodCallHandler(UsbPrinter.channel, (c) async {
       if (c.method == 'print') sent = (c.arguments as Map)['bytes'] as List<int>;
-      if (answer is Exception) throw answer!;
+      if (answer is Exception) throw answer;
       return answer;
     });
     addTearDown(() => m.setMockMethodCallHandler(UsbPrinter.channel, null));

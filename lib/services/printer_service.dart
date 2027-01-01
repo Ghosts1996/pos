@@ -534,7 +534,8 @@ Future<List<int>> _buildReceiptSaas(ReceiptData d, {PaperSize? paper}) async {
   }
   if (d.title.isNotEmpty) line(d.title, tallC);
   final fiscal = d.fiscal != null && d.fiscal!.complete ? d.fiscal : null;
-  line(fiscal != null ? 'КАССОВЫЙ ЧЕК · ПРИХОД' : 'ЧЕК', center);
+  // Слово «чек» на бумаге без ФН и ФПД путает гостя с кассовым чеком.
+  line(fiscal != null ? 'КАССОВЫЙ ЧЕК · ПРИХОД' : 'ОПЛАЧЕННЫЙ СЧЁТ', center);
   bytes.addAll(g.hr());
   line('Стол: ${d.tableName}', tallC);
   if (d.employeeName.trim().isNotEmpty) line('Официант: ${d.employeeName.trim()}', center);
@@ -1231,6 +1232,13 @@ Future<void> loadSavedPrinterSettings() async {
     // останется не настроен до захода в Настройки → Интеграции.
   }
   if (kSaasMode) await applyDevicePrinter();
+}
+
+/// Настройки печати поменяли на другом устройстве (SaaS, см. LiveIntegrations).
+void applyPrinterSettings(Map<String, dynamic> data) {
+  _applyPrintFlags(data);
+  sharedReceiptPrinter = sharedPrinterFrom(data);
+  unawaited(applyDevicePrinter().catchError((Object _) {}));
 }
 
 /// Общий принтер заведения из settings/integrations (Bluetooth или сеть).
