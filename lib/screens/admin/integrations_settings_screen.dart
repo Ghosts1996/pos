@@ -27,6 +27,7 @@ import '../../services/piot_service.dart';
 import '../../models/terminal_bank.dart';
 import '../../services/payment_terminal_service.dart';
 import '../../services/terminal/inpas.dart';
+import '../../services/terminal/phone_terminal.dart';
 import '../../widgets/terminal_link_card.dart';
 import '../../services/scanner_service.dart';
 import '../../build_info.dart';
@@ -135,6 +136,10 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   bool _netBusy = false;
   bool? _netOk;
   String _netText = '';
+  // Терминал в телефоне: приложение банка (PhoneTerminalService).
+  String _phoneApp = '';
+  final _phoneNameCtrl = TextEditingController(), _phoneLinkCtrl = TextEditingController();
+  PhoneTerminalApp? get _phone => PhoneTerminalApp.fromSettings(_terminalSettings);
   // Терминал по кабелю через программу банка (CliTerminalService).
   final _cliExeCtrl = TextEditingController();
   final _cliArgsCtrl = TextEditingController();
@@ -261,6 +266,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _netCtrl.text = data['terminalNetAddress'] as String? ?? '';
     _netKind = data['terminalNetKind'] as String? ?? '';
     _netTid = data['terminalNetTid'] as String? ?? '';
+    _phoneApp = data['terminalPhoneApp'] as String? ?? '';
+    _phoneNameCtrl.text = data['terminalPhoneName'] as String? ?? '';
+    _phoneLinkCtrl.text = data['terminalPhoneLink'] as String? ?? '';
     _cliExeCtrl.text = data['terminalCliExe'] as String? ?? '';
     _cliArgsCtrl.text = data['terminalCliArgs'] as String? ?? '';
     _cliResultCtrl.text = data['terminalCliResult'] as String? ?? '';
@@ -292,6 +300,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _applyActivePrinter();
     setState(() => _loading = false);
     unawaited(_reachTerminal());
+    unawaited(PhoneTerminalService.load().then((_) {
+      if (mounted) setState(() {});
+    }));
   }
 
   void _applyActivePrinter() {
@@ -692,6 +703,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         'terminalNetAddress': _netCtrl.text.trim(),
         'terminalNetKind': _netKind,
         'terminalNetTid': _netTid,
+        'terminalPhoneApp': _phoneApp,
+        'terminalPhoneName': _phoneNameCtrl.text.trim(),
+        'terminalPhoneLink': _phoneLinkCtrl.text.trim(),
         'terminalCliExe': _cliExeCtrl.text.trim(),
         'terminalCliArgs': _cliArgsCtrl.text.trim(),
         'terminalCliResult': _cliResultCtrl.text.trim(),
@@ -1138,6 +1152,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       case TerminalProvider.onlineQr:
       case TerminalProvider.cli:
       case TerminalProvider.network:
+      case TerminalProvider.phone:
         return (first: null, second: null);
       case TerminalProvider.tinkoffSbp:
         return (first: 'TerminalKey', second: 'Пароль терминала');
@@ -1180,6 +1195,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                     : 'Терминал по кабелю подключается к Windows-кассе — проверьте с неё')
                 : _terminalProvider == TerminalProvider.network
                     ? 'Сначала найдите терминал или впишите его адрес'
+                    : _terminalProvider == TerminalProvider.phone
+                    ? 'Сначала выберите приложение банка'
                     : 'Заполните логин/пароль терминала';
       });
       return;
@@ -1296,6 +1313,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _czTestCodeCtrl.dispose();
     _terminalLoginCtrl.dispose();
     _terminalBankOtherCtrl.dispose();
+    _phoneNameCtrl.dispose();
+    _phoneLinkCtrl.dispose();
     _netCtrl.dispose();
     _cliExeCtrl.dispose();
     _cliArgsCtrl.dispose();
@@ -2019,6 +2038,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         return _onlineBankReady
             ? (text: 'QR на экране кассы · ${_bankName(OnlinePayProvider.byId(_onlineProvider)!)}', ok: true)
             : (text: 'QR на экране — сначала подключите банк ниже', ok: false);
+      case TerminalProvider.phone:
+        return _phone == null ? (text: 'В телефоне: выберите приложение', ok: false) : (text: 'В телефоне: ${_phone!.name}', ok: true);
       case TerminalProvider.network:
         return _netTid.isEmpty
             ? (text: 'В сети: терминал ещё не подключён', ok: false)
@@ -2172,12 +2193,23 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         return TerminalLinkCard(
           ok: null,
           title: 'Терминал с кассой не связан',
-          text: 'Сумму на терминале набирает кассир, а касса спрашивает, прошла ли оплата. Так работает терминал любого банка.',
+          text: 'Сумму на терминале набирает кассир, а касса спрашивает, прошла ли оплата. Так работает терминал любого банка. '
+              'Карты принимаете телефоном? Выберите ниже «Терминал в телефоне».',
           action: 'Связать с кассой',
           onAction: () => setState(() {
             _terminalProvider = TerminalProvider.network;
             if (_terminalBanks.length > 1) _terminalBanks = [_terminalBanks.first];
           }),
+        );
+      case TerminalProvider.phone:
+        final a = _phone;
+        return TerminalLinkCard(
+          ok: a == null ? null : true,
+          title: a == null ? 'Выберите приложение банка' : 'Касса открывает ${a.name}',
+          text: a == null
+              ? 'Гость прикладывает карту прямо к телефону. Касса откроет приложение банка и покажет сумму.'
+              : 'При оплате касса откроет ${a.name}, покажет и скопирует сумму, а потом спросит, прошла ли оплата. '
+                  'Сумму в приложении набирает кассир: без договора с банком передать её туда нельзя.',
         );
       case TerminalProvider.network:
         final ready = _netTid.isNotEmpty || _netOk == true;
@@ -2244,6 +2276,61 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             'подключён кабелем к компьютеру с программой DualConnector, впишите адрес этого компьютера.'),
       ];
 
+  List<Widget> _phoneFields() => [
+        const _Label('Приложение банка'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (id, label) in [for (final a in PhoneTerminalApp.all) (a.id, a.chip), (PhoneTerminalApp.otherId, 'Другое приложение')])
+              ChoiceChip(
+                key: Key('phone-app-$id'),
+                label: Text(label),
+                selected: _phoneApp == id,
+                onSelected: (_) => setState(() => _phoneApp = id),
+              ),
+          ],
+        ),
+        if (_phoneApp == PhoneTerminalApp.otherId) ...[
+          TextField(
+            key: const Key('phone-name'),
+            controller: _phoneNameCtrl,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(labelText: 'Название приложения', hintText: 'Как оно подписано на телефоне'),
+          ),
+          TextField(
+            controller: _phoneLinkCtrl,
+            keyboardType: TextInputType.url,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Ссылка на него в RuStore',
+              hintText: 'https://www.rustore.ru/catalog/app/…',
+              helperText: 'По ней касса откроет приложение сама. Без ссылки его открывает кассир',
+              helperMaxLines: 3,
+              errorText: _phoneLinkCtrl.text.trim().isEmpty || PhoneTerminalApp.packageOf(_phoneLinkCtrl.text) != null
+                  ? null
+                  : 'Откройте приложение в RuStore, «Поделиться», и вставьте ссылку сюда',
+              errorMaxLines: 3,
+            ),
+          ),
+        ],
+        if (PhoneTerminalService.canOpen)
+          SwitchListTile(
+            key: const Key('phone-here'),
+            contentPadding: EdgeInsets.zero,
+            value: PhoneTerminalService.here,
+            onChanged: (v) async {
+              await PhoneTerminalService.setMode(v ? 'here' : '');
+              if (mounted) setState(() {});
+            },
+            title: const Text('Этот телефон принимает карты'),
+            subtitle: const Text('Оплата с моноблока, планшета или айфона придёт сюда: нажмите «Принять». Касса на телефоне должна быть открыта'),
+          )
+        else
+          const _Hint('С этого устройства сумма уйдёт на телефон с приложением банка. На нём откройте кассу и в этом же '
+              'разделе включите «Этот телефон принимает карты».'),
+      ];
+
   /// Программа банка для терминала по кабелю — шаблон ARCUS 2 подставляется
   /// одной кнопкой, остальное заполняет инженер банка.
   List<Widget> _cliFields() => [
@@ -2299,12 +2386,15 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       children: [
         _linkCard(),
         if (_terminalProvider == TerminalProvider.network) ..._netFields(),
+        if (_terminalProvider == TerminalProvider.phone) ..._phoneFields(),
         const _Label('Как терминал работает с кассой'),
         _Choice<TerminalProvider>(
           value: _terminalProvider,
           options: [
             const _Opt(TerminalProvider.network, 'Связан с кассой по Wi-Fi или сети',
                 'Сумма уходит на терминал сама, ответ банка приходит в кассу. Работает и на Android. Терминалы INPAS: PAX, Verifone, Ingenico'),
+            const _Opt(TerminalProvider.phone, 'Терминал в телефоне: приложение банка',
+                'Pay to phone Т-Банка, ВТБ SoftPos, AlfaPOS и другие. Касса открывает приложение с суммой на виду и спрашивает итог'),
             const _Opt(TerminalProvider.sberUpos, 'Сбер, кабелем к кассе с Windows',
                 'Сумма уходит сама через программу Сбера UPOS. С телефона и планшета тоже, через эту кассу'),
             const _Opt(TerminalProvider.cli, 'Другой банк, кабелем к кассе с Windows',
@@ -2312,7 +2402,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             const _Opt(
                 TerminalProvider.manual,
                 'Не связан: сумму набирает кассир',
-                'Терминал любого банка, терминал в телефоне, табличка с QR СБП. Касса спросит, прошла ли оплата'),
+                'Терминал любого банка, табличка с QR СБП. Касса спросит, прошла ли оплата'),
             _Opt(TerminalProvider.onlineQr, 'QR на экране кассы, без терминала',
                 '${_onlineBankForQr()}. Гость платит телефоном: по СБП или на странице банка картой'),
             if (_terminalProvider == TerminalProvider.tinkoffSbp)
@@ -2349,6 +2439,8 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
               ? 'Тест: показать QR на 1 ₽'
               : _terminalProvider == TerminalProvider.manual
                   ? 'Проверить'
+                  : _terminalProvider == TerminalProvider.phone
+                  ? 'Тест: оплата 1 ₽ телефоном'
                   : 'Тест: оплата 1 ₽ на терминале'),
         ),
         if (_terminalTestResult != null) _Result(_terminalTestResult!),

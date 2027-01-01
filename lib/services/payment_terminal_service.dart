@@ -16,6 +16,7 @@ import '../utils/bank_http.dart';
 import '../utils/money.dart';
 import 'gateway_api.dart';
 import 'terminal/inpas.dart';
+import 'terminal/phone_terminal.dart';
 
 /// Результат одной операции оплаты через терминал.
 class TerminalPaymentResult {
@@ -55,6 +56,8 @@ class TerminalPaymentResult {
 ///   • [SberUposTerminalService] — терминал Сбера на Windows-кассе (UPOS).
 ///   • [NetworkTerminalService] — терминал в сети заведения по протоколу
 ///     INPAS: касса любая, и на Android; сумма уходит сама.
+///   • [PhoneTerminalService] — приложение банка в телефоне (Pay to phone и
+///     другие): касса открывает его с суммой на виду и спрашивает итог.
 ///   • [CliTerminalService] — терминал на Windows-кассе через программу
 ///     банка с командной строкой (ARCUS 2 и другие): сумма уходит сама,
 ///     итог — по правилу из настроек или со слов кассира.
@@ -773,7 +776,13 @@ Future<TerminalPaymentResult> _oneAtATime(Future<TerminalPaymentResult> Function
 /// айфону сеть заведения не видна): сумму отправляет та касса, что его видит
 /// ([DeviceHub]), гость платит у терминала.
 class HubTerminalService implements PaymentTerminalService {
+  /// Просим не терминал, а телефон с этим приложением банка: там должны
+  /// нажать «Принять», поэтому ждём дольше и даём отменить.
+  final String? phoneApp;
+  const HubTerminalService({this.phoneApp});
+
   static const _pref = 'zal_hub_pay';
+  static const nobodyPhone = 'телефон, который принимает карты, не ответил. Деньги не списаны';
 
   @override
   bool get isAvailable => true;
@@ -785,7 +794,10 @@ class HubTerminalService implements PaymentTerminalService {
     if (before != null) return before;
     if (context != null && !context.mounted) return const TerminalPaymentResult.failure('экран оплаты закрыт');
     final nav = context == null ? null : Navigator.of(context, rootNavigator: true);
-    if (context != null) {
+    final stop = Completer<void>();
+    if (context != null && phoneApp != null) {
+      unawaited(showDialog<void>(context: context, barrierDismissible: false, builder: (_) => _OnPhoneDialog(amount: amount, app: phoneApp!, stop: stop)));
+    } else if (context != null) {
       unawaited(showDialog<void>(
         context: context,
         barrierDismissible: false,
@@ -805,8 +817,13 @@ class HubTerminalService implements PaymentTerminalService {
     final p = await SharedPreferences.getInstance();
     try {
       String? job;
-      final r = await DeviceHub.ask({'kind': 'pay', 'kop': kop},
-          nobody: 'касса, к которой подключён терминал, не ответила. Проверьте, что она включена. Деньги не списаны',
+      final who = phoneApp == null ? '' : await PhoneTerminalService.who();
+      final r = await DeviceHub.ask({'kind': 'pay', 'kop': kop, if (who.isNotEmpty) 'text': who},
+          nobody: phoneApp != null
+              ? nobodyPhone
+              : 'касса, к которой подключён терминал, не ответила. Проверьте, что она включена. Деньги не списаны',
+          take: phoneApp == null ? null : DeviceHub.phoneFor,
+          abort: phoneApp == null ? null : stop.future,
           work: const Duration(minutes: 4),
           keep: true,
           onSent: (id) => p.setString(_pref, jsonEncode({'id': job = id, 'kop': kop})));
@@ -815,7 +832,7 @@ class HubTerminalService implements PaymentTerminalService {
     } on DeviceHubException catch (e) {
       // Чем кончилось — неизвестно: номер задания помним, спросим в следующий раз.
       if (!e.unsure) await p.remove(_pref);
-      return TerminalPaymentResult.failure(e.message);
+      return TerminalPaymentResult.failure(stop.isCompleted && !e.unsure ? 'отменено сотрудником' : e.message);
     } finally {
       if (nav != null && nav.mounted) nav.pop();
     }
@@ -870,6 +887,47 @@ class HubTerminalService implements PaymentTerminalService {
     if (mine == null) return const TerminalPaymentResult.failure('отменено сотрудником');
     await _done(p, id);
     return mine ? r : null;
+  }
+}
+
+/// Сумма ушла на телефон, который принимает карты: ждём «Принять» на нём.
+class _OnPhoneDialog extends StatefulWidget {
+  const _OnPhoneDialog({required this.amount, required this.app, required this.stop});
+  final double amount;
+  final String app;
+  final Completer<void> stop;
+
+  @override
+  State<_OnPhoneDialog> createState() => _OnPhoneDialogState();
+}
+
+class _OnPhoneDialogState extends State<_OnPhoneDialog> {
+  @override
+  Widget build(BuildContext context) {
+    final stopped = widget.stop.isCompleted;
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        scrollable: true,
+        title: Text('На телефон: ${rub(widget.amount)}'),
+        content: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Text(stopped
+                ? 'Отменяю. Если на телефоне уже нажали «Принять», ответьте на нём, прошла ли оплата.'
+                : 'Нажмите «Принять» на телефоне, где стоит ${widget.app}. Ответ придёт сюда сам.'),
+          ),
+        ]),
+        actions: [
+          TextButton(
+            key: const Key('phone-stop'),
+            onPressed: stopped ? null : () => setState(widget.stop.complete),
+            child: const Text('Отменить'),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -1108,6 +1166,7 @@ enum TerminalProvider {
   manual('manual', 'Терминал любого банка'),
   onlineQr('online_qr', 'QR на экране кассы — банк онлайн-оплаты'),
   tinkoffSbp('tinkoff_sbp', 'Т-Банк — QR СБП (TerminalKey на кассе)'),
+  phone('phone', 'Терминал в телефоне (приложение банка)'),
   network('network', 'Терминал по Wi-Fi или сети (INPAS)'),
   sberUpos('sber_upos', 'Сбер — терминал на кассе (UPOS, Windows)'),
   cli('cli', 'Терминал по кабелю — ARCUS 2 и др. (Windows)');
@@ -1147,6 +1206,8 @@ PaymentTerminalService buildTerminalService(Map<String, dynamic> data) {
     case TerminalProvider.tinkoffSbp:
       return TinkoffSbpQrTerminalService(
           terminalKey: s('terminalLogin'), password: s('terminalPassword'));
+    case TerminalProvider.phone:
+      return PhoneTerminalService(PhoneTerminalApp.fromSettings(data));
     case TerminalProvider.network:
       return NetworkTerminalService(
         address: s('terminalNetAddress'),

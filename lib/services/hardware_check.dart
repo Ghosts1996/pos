@@ -9,6 +9,7 @@ import 'chestny_znak_api_service.dart';
 import 'egais_service.dart';
 import 'kassa_service.dart';
 import 'payment_terminal_service.dart';
+import 'terminal/phone_terminal.dart';
 import 'piot_service.dart';
 import 'printer_service.dart';
 import 'printers/device_printers.dart';
@@ -76,6 +77,9 @@ class HardwareCheck {
     if (!t.isAvailable) return const HwResult(false, 'Терминал не подключён к этой кассе');
     if (t is ManualTerminalService) {
       return const HwResult(true, 'Терминал с кассой не связан: сумму набирает кассир, а касса спрашивает, прошла ли оплата.');
+    }
+    if (t is PhoneTerminalService) {
+      return HwResult(true, 'Касса открывает ${t.app!.name} с готовой суммой и спрашивает, прошла ли оплата.');
     }
     if (t is NetworkTerminalService) {
       return await t.reach()

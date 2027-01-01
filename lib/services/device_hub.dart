@@ -22,6 +22,7 @@ import 'scales/scale.dart';
 import 'signals/relay_client.dart' show relayHost;
 import 'signals/signal_hub.dart';
 import 'signals/signal_settings.dart';
+import 'terminal/phone_terminal.dart';
 
 /// Оборудование заведения для айфона. Страница в браузере не достучится ни до
 /// УТМ ЕГАИС, ни до весов, ни до терминала, ни до банка — просьбу выполняет
@@ -40,6 +41,9 @@ class DeviceHub {
   /// Сколько ждать, пока просьбу возьмёт касса.
   static Duration takeFor = const Duration(seconds: 12);
 
+  /// Телефон с приложением банка: «Принять» на нём нажимает человек.
+  static Duration phoneFor = const Duration(seconds: 55);
+
   static bool get remote => debugRemote ?? kIsWeb;
   @visibleForTesting
   static bool? debugRemote;
@@ -55,6 +59,8 @@ class DeviceHub {
     required String nobody,
     Duration work = const Duration(seconds: 45),
     bool keep = false,
+    Duration? take,
+    Future<void>? abort,
     Future<void> Function(String id)? onSent,
   }) async {
     final ref = _col.doc();
@@ -75,7 +81,8 @@ class DeviceHub {
       }
     }
 
-    var d = await until(const {'sending', 'done', 'error'}, takeFor);
+    final taken = until(const {'sending', 'done', 'error'}, take ?? takeFor);
+    var d = await (abort == null ? taken : Future.any([taken, abort.then((_) => null)]));
     if (d == null && await _withdraw(ref)) throw DeviceHubException(nobody);
     if (d == null || d['status'] == 'sending') d = await until(const {'done', 'error'}, work);
     if (d == null) {
@@ -143,6 +150,7 @@ class DeviceHub {
   static void start() {
     if (!kSaasMode || remote || _sub != null) return;
     unawaited(ScalePrefs.load());
+    unawaited(PhoneTerminalService.load());
     _sub = _col.where('status', isEqualTo: 'new').snapshots().listen((s) {
       for (final d in s.docs) {
         if (!_can(d.data()) || !_busy.add(d.id)) continue;
@@ -176,6 +184,7 @@ class DeviceHub {
       'sbp' => t is TinkoffSbpQrTerminalService && sbpPathOk('${d['path']}'),
       'scale' => ScalePrefs.configured,
       'relay' => signalSettings.relaysFor('${d['event']}').isNotEmpty,
+      'pay' when t is PhoneTerminalService => t.isAvailable && PhoneTerminalService.here && PhoneTerminalService.canOpen,
       'pay' => (t is SberUposTerminalService || t is CliTerminalService || t is NetworkTerminalService) && t.isAvailable,
       _ => false,
     };
@@ -219,6 +228,7 @@ class DeviceHub {
         return;
       }
     }
+    if (d['kind'] == 'pay' && paymentTerminalService is PhoneTerminalService && !await PhoneTerminalService.offer(ref, d)) return;
     if (!await _claim(ref)) return;
     Map<String, dynamic> out;
     try {
@@ -266,7 +276,8 @@ class DeviceHub {
   static Future<Map<String, dynamic>> _pay(Map<String, dynamic> d) async {
     final kop = (d['kop'] as num?)?.toInt() ?? 0;
     if (kop <= 0) throw DeviceHubException('Пустая сумма');
-    final r = await paymentTerminalService.pay(kop / 100);
+    final t = paymentTerminalService;
+    final r = t is PhoneTerminalService ? await t.accept(kop / 100) : await t.pay(kop / 100);
     return {
       'ok': r.success,
       if (r.errorMessage != null) 'error': r.errorMessage,
