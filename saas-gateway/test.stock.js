@@ -460,6 +460,30 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { con
     assert.equal((await ok({ action: "cancelDoc", moveIds: ["ja", "jb"], force: true })).cancelled, 0);
     await assert.rejects(() => ok({ action: "move", moveId: "ja", qty: 5, refit: true }), /нельзя/);
     await assert.rejects(() => ok({ action: "cancelDoc", moveIds: [] }), /не указана/);
+
+    // Накладную правят, а не отменяют: строка возвращается, новый товар
+    // дописывается — и всё это та же накладная с тем же временем.
+    const back = { action: "docAdd", moveId: "ja", itemId: "ap", qty: 2, price: 100, expiresAt: "2027-01-05", opId: "back0001" };
+    r = await ok(back);
+    assert.deepEqual([r.quantity, (await item("ap")).quantity], [3.07, 3.07]);
+    assert.equal((await item("ap")).costPrice, averageCost({ unit: "kg", quantity: 1.07, costPrice: 219 }, 2, 100), "как у прихода, проведённого сразу верно");
+    assert.equal((await ok(back)).already, true, "повтор после обрыва связи");
+    assert.equal((await item("ap")).quantity, 3.07);
+    await I.doc("kv").set({ name: "Квас", unit: "l", quantity: 0, costPrice: 0 });
+    await ok({ action: "docAdd", moveId: "ja", itemId: "kv", qty: "1,5", price: 80, opId: "add00001" });
+    const one = (await ok({ action: "receipts" })).docs.filter((x) => x.at === day.toMillis());
+    assert.equal(one.length, 1, "накладная по-прежнему одна");
+    assert.deepEqual(one[0].lines.filter((l) => !l.cancelled).map((l) => [l.name, l.delta, l.unitCost]), [["Апельсины", 2, 100], ["Квас", 1.5, 80]]);
+    for (const bad of [{ qty: 0 }, { qty: -1 }, { itemId: "нет" }, { moveId: "net_takoy" }, { price: -5 }]) {
+      await assert.rejects(() => ok({ ...back, opId: "bad00001", ...bad }), undefined, JSON.stringify(bad));
+    }
+    // Взята в долг и оплачена: дописали товар — долг снова открыт, оплаты
+    // остаются у своей строки.
+    await M.doc("da").set({ ...doc, invoiceKey: "", itemId: "kv", itemName: "Квас", unit: "l", delta: 1, resultingQty: 1, unitCost: 80, prevCost: 0, onCredit: true, creditOpen: false, pays: [{ amount: 80, at: day }] });
+    await ok({ action: "docAdd", moveId: "da", itemId: "ap", qty: 1, price: 50, opId: "debt0001" });
+    const debt = await M.where("invoiceKey", "==", "manual|da").get();
+    assert.deepEqual(debt.docs.map((x) => [x.data().creditOpen, !!x.data().pays]), [[true, true], [true, false]]);
+    assert.ok(debt.docs[1].id > debt.docs[0].id);
     // Продажу приходом не исправить.
     await M.doc("sale1").set({ itemId: "ap", unit: "kg", type: "writeoff", delta: -1, reason: "Продажа: Стол 1", createdAt: day });
     await assert.rejects(() => ok({ action: "move", moveId: "sale1", qty: 5 }), /нельзя/);

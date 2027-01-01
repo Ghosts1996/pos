@@ -23,6 +23,9 @@
 //   receipts {before}           — журнал поступлений: приходы накладными;
 //   docSupplier {moveIds, supplier}, cancelDoc {moveIds, force} — поставщик всей
 //              накладной, отменить её целиком;
+//   docAdd {moveId, itemId, qty, price, expiresAt, restores, opId} — дописать
+//              товар в проведённую накладную или вернуть отменённую строку
+//              (restores — её номер);
 //   cancel   {moveId, force}    — отменить приход, списание или корректировку;
 //   remove   {itemId}           — удалить (если продукт есть в техкартах — нет);
 //   recipes, recipe, produce    — рецепты блюд и заготовок, «Приготовить»
@@ -189,7 +192,7 @@ const publicMove = (id, m) => ({
   id, itemId: String(m.itemId || ""), name: String(m.itemName || ""), type: String(m.type || ""), delta: num(m.delta), unit: unitOf(m.unit),
   wasQty: m.wasQty === undefined ? null : num(m.wasQty), left: m.resultingQty === undefined ? null : num(m.resultingQty),
   reason: String(m.reason || ""), supplier: String(m.supplier || ""), unitCost: num(m.unitCost), lineTotal: num(m.lineTotal), expiresAt: ymdOf(m.expiresAt), at: ms(m.createdAt),
-  who: String(m.employeeName || ""), byId: String(m.employeeId || ""), cancelled: m.cancelled === true, cancels: !!m.cancelOf,
+  who: String(m.employeeName || ""), byId: String(m.employeeId || ""), cancelled: m.cancelled === true, cancels: !!m.cancelOf, restores: String(m.restores || ""),
   canCancel: isManual(m) && m.cancelled !== true && !m.cancelOf,
   canFix: m.type === "receipt" && num(m.delta) > 0 && m.cancelled !== true && !m.cancelOf,
 });
@@ -706,6 +709,52 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
     return { supplier };
   }
 
+  /**
+   * Дописать в проведённую накладную ещё один товар или вернуть отменённую
+   * строку: {moveId — любая строка накладной, itemId, qty, price, expiresAt,
+   * opId}. Накладная остаётся одной — время, номер и поставщик прежние.
+   * То же, что ReceiptsJournal.addLine в кассе.
+   */
+  async function docAdd(tid, uid, body) {
+    const itemId = idOf(body.itemId);
+    const exp = expiry(body.expiresAt);
+    const head = movesCol(tid).doc(idOf(body.moveId, "Приход"));
+    // Оплаты лежат у строки с наименьшим номером — дописанная идёт последней.
+    const move = movesCol(tid).doc(`zzz${opRef(tid, body).id}`.slice(0, 128));
+    const res = await db().runTransaction(async (tx) => {
+      if ((await tx.get(move)).exists) return { already: true };
+      const h = (await tx.get(head)).data();
+      if (!h || h.type !== "receipt") throw new HttpError(404, "Накладная не найдена");
+      const { ref, item } = await getItem(tx, tid, itemId);
+      const qty = inStockUnit(body, item);
+      const price = body.price === undefined || body.price === null || body.price === "" ? 0 : money(body.price);
+      const old = num(item.costPrice);
+      const cost = price > 0 ? averageCost(item, qty, price) : old;
+      const after = r6(num(item.quantity) + qty);
+      const key = h.invoiceKey || `manual|${head.id}`;
+      if (!h.invoiceKey) tx.update(head, { invoiceKey: key });
+      const same = {};
+      for (const k of ["supplier", "supplierCode", "onCredit", "creditOpen", "payUntil"]) if (h[k] !== undefined) same[k] = h[k];
+      tx.update(ref, { quantity: after, ...(cost !== old ? { costPrice: cost } : {}), updatedAt: ts() });
+      tx.set(move, {
+        ...moveDoc(uid, itemId, item, { type: "receipt", delta: qty, resultingQty: after, reason: String(h.reason || "") }),
+        ...same, createdAt: h.createdAt, addedAt: ts(), invoiceKey: key, unitCost: price, prevCost: old, ...(exp ? { expiresAt: exp } : {}), ...(body.restores ? { restores: idOf(body.restores, "Строка") } : {}),
+      });
+      return { quantity: after, costPrice: cost, name: String(item.name || ""), unit: unitOf(item.unit), qty, credit: h.onCredit === true };
+    });
+    if (res.already) return res;
+    // Накладная подорожала — если её брали в долг, долг снова открыт.
+    if (res.credit) {
+      const batch = db().batch();
+      const key = (await move.get()).data();
+      const rows = await movesCol(tid).where("invoiceKey", "==", key.invoiceKey).get();
+      for (const d of rows.docs) if (ms(d.data().createdAt) === ms(key.createdAt)) batch.update(d.ref, { creditOpen: true });
+      await batch.commit();
+    }
+    await audit(tid, uid, "stock_receipt_added", { itemId, item: res.name, unit: res.unit, from: 0, to: res.qty });
+    return { ...res, itemId, stop: await stopAfter(tid, [itemId]) };
+  }
+
   /** Отменить накладную целиком: все её строки, которые ещё не отменили. */
   async function cancelDoc(tid, uid, body) {
     const ids = lineIds(body);
@@ -797,7 +846,7 @@ function createStock({ db, admin, verifyAuth, parseJsonBody, sendJson, HttpError
       create: () => create(tid, decoded.uid, body), edit: () => edit(tid, body), receipt: () => receipt(tid, decoded.uid, body),
       writeoff: () => writeoff(tid, decoded.uid, body), count: () => count(tid, decoded.uid, body), price: () => price(tid, decoded.uid, body),
       move: () => fixMove(tid, decoded.uid, body), cancel: () => cancel(tid, decoded.uid, body), remove: () => remove(tid, decoded.uid, body),
-      docSupplier: () => docSupplier(tid, decoded.uid, body), cancelDoc: () => cancelDoc(tid, decoded.uid, body),
+      docSupplier: () => docSupplier(tid, decoded.uid, body), docAdd: () => docAdd(tid, decoded.uid, body), cancelDoc: () => cancelDoc(tid, decoded.uid, body),
       recipe: () => recipes.save(tid, decoded.uid, body), produce: () => recipes.produce(tid, decoded.uid, body),
       sync: async () => ({ stop: await syncStop(tid, (Array.isArray(body.itemIds) ? body.itemIds : []).filter((x) => typeof x === "string" && ID_RE.test(x)).slice(0, 1000)) }),
     };

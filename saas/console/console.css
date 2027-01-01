@@ -3823,6 +3823,11 @@ body.su-open { overflow: hidden; }
 .rcj-edit .stk-foot { align-items: center; gap: 8px 12px; border-top: 0; padding-top: 0; }
 .rcj-edit .stk-foot .btn { min-height: 46px; margin: 0; }
 .rcj-edit .stk-foot .btn-link { margin-left: auto; color: var(--danger); }
+.rcj-acts { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; }
+.rcj-acts .btn { width: auto; min-height: 46px; margin: 0; }
+.rcj-line:has([data-restore]) { grid-template-columns: minmax(0, 1fr) auto auto; opacity: 1; }
+.rcj-line:has([data-restore]) :is(.rcj-name, .rcj-sum) { opacity: .6; }
+.rcj-line .btn-link { min-height: 44px; margin: 0; }
 .rcj-total { display: flex; justify-content: space-between; gap: 12px; padding: 14px 0 16px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .rcj-total b { font-size: 20px; }
 @media (max-width: 719px) {

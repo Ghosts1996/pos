@@ -290,6 +290,7 @@ class _AuditTabState extends State<_AuditTab> {
     'supplier_pay_undone': 'Отменена оплата поставщику',
     'stock_move_cancelled': 'Отменено движение склада',
     'stock_receipt_fixed': 'Исправлен приход',
+    'stock_receipt_added': 'Добавлено в накладную',
     'stock_returned': 'Возврат поставщику',
     'supplier_refund': 'Поставщик вернул деньги',
     'stock_item_deleted': 'Удалён продукт склада',
@@ -340,6 +341,7 @@ class _AuditTabState extends State<_AuditTab> {
         return '\n${details['item'] ?? ''}: ${rubles(details['from'])} → ${rubles(details['to'])} за $per'
             '${details['receipt'] == true ? ', и в приходе' : ''}';
       case 'stock_receipt_fixed':
+      case 'stock_receipt_added':
       case 'stock_returned':
         final u = InventoryUnitX.fromName('${details['unit'] ?? ''}');
         String q(Object? v) => v is num ? u.formatWithLabel(v.toDouble()) : '';

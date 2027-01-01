@@ -92,9 +92,31 @@ const { startStand } = require("./e2e-stock-stand");
   w = await get("water");
   assert.equal(w.quantity, 10);
   assert.equal(w.costPrice, 20);
+  ok("отменили весь приход — остаток и цена вернулись");
+
+  // Отменили зря: накладная возвращается целиком, потом в неё дописывают товар.
+  await shot(page, "rcj-off");
+  await page.click("#rcj-back");
+  await page.waitForFunction(() => /2 позиции/.test(document.querySelector(".rcj-total")?.textContent || ""));
+  w = await get("water");
+  assert.deepEqual([w.quantity, w.costPrice], [50, 28], "остаток и цена, как до отмены");
+  const lemon = (await get("lemon")).quantity;
+  await page.click("#rcj-add");
+  await page.fill('.rcj-add [name="product"]', "нет такого");
+  await page.click(".rcj-add .stk-ok");
+  assert.match(await page.textContent(".rcj-add .rcj-err"), /Выберите продукт/);
+  await page.fill('.rcj-add [name="product"]', "лимон");
+  await page.fill('.rcj-add [name="qty"]', "1,5");
+  await page.fill('.rcj-add [name="price"]', "210");
+  await shot(page, "rcj-add");
+  await page.click(".rcj-add .stk-ok");
+  await page.waitForFunction(() => /3 позиции/.test(document.querySelector(".rcj-total")?.textContent || ""));
+  assert.equal((await get("lemon")).quantity, lemon + 1.5);
+  assert.match(flat(await lastToast(page)), /«Лимон» добавлен в накладную/);
   await page.click(".rcj-sheet [data-close]");
   await page.waitForSelector(".stk-overlay", { state: "detached" });
-  ok("отменили весь приход — остаток и цена вернулись");
+  await find(page, "родник", 1);
+  ok("вернули отменённую накладную и дописали в неё товар — она по-прежнему одна");
   await noSide(page, "1280");
 
   for (const [width, h, dark] of [[375, 740, false], [768, 1024, true]]) {
@@ -115,7 +137,7 @@ const { startStand } = require("./e2e-stock-stand");
   await ro.waitForSelector(".rcj-row");
   await ro.click(".rcj-row >> nth=1");
   await ro.waitForSelector(".rcj-line");
-  assert.equal(await ro.locator("[data-fix], #rcj-drop, #rcj-sup").count(), 0);
+  assert.equal(await ro.locator("[data-fix], #rcj-drop, #rcj-sup, #rcj-add, #rcj-back, [data-restore]").count(), 0);
   ok("телефон, планшет; управляющий только смотрит");
   assert.deepEqual(errors, []);
   await stop();

@@ -2,11 +2,13 @@
 // Накладные свежие сверху, поиск по поставщику, продукту и номеру; внутри —
 // поставщик, количество, цена, срок годности, отмена строки или всей накладной.
 // Остатки и цену закупки пересчитывает сервер (/stock: receipts, move,
-// docSupplier, cancel, cancelDoc).
-import { UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, plural, searchWords, searchHay, ICON, field, stopText, keepLock, mountSheet } from './stock-ui.js';
+// docSupplier, docAdd, cancel, cancelDoc).
+import { newOp, UNIT, PRICE_UNIT, num, inPrice, parseNum, fmt, rub, fieldNum, plural, searchWords, searchHay, ICON, field, stopText, keepLock, mountSheet } from './stock-ui.js';
 
 const PAGE = 30;
 const live = (d) => d.lines.filter((l) => !l.cancelled);
+/** Отменённую строку, вместо которой вернули такую же, не показываем. */
+export const shownLines = (d) => { const back = new Set(d.lines.map((l) => l.restores).filter(Boolean)); return d.lines.filter((l) => !back.has(l.id)); };
 /** Сумма строки: с бумаги, пока её подтверждают количество и цена (lineMoney в кассе). */
 export const lineSum = (l) => {
   const q = inPrice(num(l.delta), l.unit), own = q * num(l.unitCost), total = num(l.lineTotal);
@@ -98,11 +100,16 @@ export function createReceiptsJournal(deps) {
   }
 
   function open(id) {
-    const find = () => (docs || []).find((d) => d.id === id);
+    // По строке, а не только по номеру: приход вручную получает номер, когда в
+    // него дописывают второй товар.
+    const lineId = ((docs || []).find((d) => d.id === id) || { lines: [{}] }).lines[0].id;
+    const find = () => (docs || []).find((d) => d.id === id || d.lines.some((l) => l.id === lineId));
     if (!find()) return;
     const canEdit = deps.canEdit();
     const w = mountSheet({ label: 'Поступление', cls: 'rcj-sheet', onClose: () => { sheet = null; } });
     let edit = '';
+    let adding = false; // открыта форма «Добавить товар»
+    let op = ''; // номер операции: повтор после обрыва связи не задвоит
     let saving = false;
     const el = (c) => w.card.querySelector(c);
     const dirty = () => !!el('.rcj-edit') || (el('#rcj-sup') && el('#rcj-sup').value.trim() !== (find() || {}).supplier);
@@ -123,8 +130,17 @@ export function createReceiptsJournal(deps) {
       return `<div class="rcj-line ${l.cancelled ? 'off' : ''}"><span class="rcj-name"><b>${esc(l.name)}</b>
         <small>${fmt(l.delta)} ${u}${l.unitCost > 0 ? ` × ${rub(l.unitCost)}/${PRICE_UNIT[l.unit]}` : ', цена не указана'}${was}${l.expiresAt ? `, до ${l.expiresAt.split('-').reverse().join('.')}` : ''}</small></span>
         <span class="rcj-sum">${l.cancelled ? 'отменено' : l.unitCost > 0 ? rub(lineSum(l)) : '—'}</span>
-        ${canEdit && l.canFix ? `<button type="button" class="stk-x" data-fix="${esc(l.id)}" aria-label="Исправить: ${esc(l.name)}">${ICON.pen}</button>` : '<span></span>'}</div>`;
+        ${canEdit && l.canFix ? `<button type="button" class="stk-x" data-fix="${esc(l.id)}" aria-label="Исправить: ${esc(l.name)}">${ICON.pen}</button>` : canEdit && l.cancelled ? `<button type="button" class="btn-link" data-restore="${esc(l.id)}">Вернуть</button>` : '<span></span>'}</div>`;
     };
+
+    const addHtml = () => `<form class="rcj-line rcj-edit rcj-add" novalidate><div class="stk-grid">
+        ${field('Товар', `<input name="product" list="rcj-items" placeholder="Начните писать название" autocomplete="off">
+          <datalist id="rcj-items">${deps.items().filter((x) => x.active !== false).map((x) => `<option value="${esc(x.name)}"></option>`).join('')}</datalist>`)}
+        ${field('Пришло', '<div class="stk-in"><input name="qty" inputmode="decimal"><i class="rcj-u"></i></div>')}
+        ${field('Цена закупки', '<div class="stk-in"><input name="price" inputmode="decimal" placeholder="0"><i class="rcj-pu">₽</i></div>')}
+        ${field('Годен до', '<input name="expiresAt" type="date">')}</div>
+        <p class="small bad rcj-err" role="alert" hidden></p>
+        <div class="stk-foot"><button type="submit" class="btn btn-primary stk-ok">Добавить в накладную</button><button type="button" class="btn btn-ghost" data-back>Отмена</button></div></form>`;
 
     function render() {
       const d = find();
@@ -141,7 +157,8 @@ export function createReceiptsJournal(deps) {
           ${canEdit && n ? `<div class="rcj-sup">${field('Поставщик', `<input id="rcj-sup" maxlength="120" list="rcj-sups" value="${esc(typed)}" placeholder="Например, ООО «Вода»" autocomplete="off">`)}
             <button type="button" class="btn btn-primary" id="rcj-sup-ok" hidden>Сохранить</button>
             <datalist id="rcj-sups">${[...new Set((docs || []).map((x) => x.supplier).filter(Boolean))].slice(0, 100).map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist></div>` : ''}
-          <div class="rcj-lines">${d.lines.map(lineHtml).join('')}</div>
+          ${canEdit ? (adding ? addHtml() : `<div class="rcj-acts"><button type="button" class="btn btn-ghost" id="rcj-add">Добавить товар</button>${n ? '' : '<button type="button" class="btn btn-primary" id="rcj-back">Вернуть накладную</button>'}</div>`) : ''}
+          <div class="rcj-lines">${shownLines(d).map(lineHtml).join('')}</div>
           <div class="rcj-total"><span>${n ? `${n} ${plural(n, 'позиция', 'позиции', 'позиций')}` : 'Приход отменён'}</span><b>${n ? rub(docSum(d)) : ''}</b></div>
           ${canEdit && n ? '<button type="button" class="btn btn-ghost bad" id="rcj-drop" style="width:auto">Отменить весь приход</button>' : ''}
           <p class="small muted" style="margin-bottom:0">${canEdit ? 'Исправление меняет остаток и цену закупки так, как если бы приход сразу провели правильно. Каждая правка остаётся в журнале действий.' : 'Исправлять поступления могут владелец и администратор.'}</p>
@@ -163,6 +180,7 @@ export function createReceiptsJournal(deps) {
           r = await call({ ...body, force: true });
         }
         edit = '';
+        adding = false;
         const field0 = el('#rcj-sup');
         if (field0 && body.action === 'docSupplier') field0.value = body.supplier;
         toast(`${ok(r)}${stopText(r.stop)}`);
@@ -174,7 +192,7 @@ export function createReceiptsJournal(deps) {
 
     function wire(d) {
       el('[data-close]').onclick = w.tryClose;
-      w.card.querySelectorAll('[data-fix]').forEach((b) => { b.onclick = () => { edit = b.dataset.fix; render(); const f = el('.rcj-edit input'); if (f) { f.focus(); f.select(); } }; });
+      w.card.querySelectorAll('[data-fix]').forEach((b) => { b.onclick = () => { edit = b.dataset.fix; adding = false; render(); const f = el('.rcj-edit input'); if (f) { f.focus(); f.select(); } }; });
       const sup = el('#rcj-sup');
       if (sup) {
         const ok = el('#rcj-sup-ok');
@@ -193,7 +211,44 @@ export function createReceiptsJournal(deps) {
         const e = await send({ action: 'cancelDoc', moveIds: live(d).map((l) => l.id) }, () => 'Приход отменён, остатки вернулись');
         if (e && e !== 'no') toast(e);
       };
-      const F = el('.rcj-edit');
+      const restore = (l) => send({
+        action: 'docAdd', moveId: l.id, itemId: l.itemId, qty: l.delta, unit: l.unit, price: l.unitCost || '', expiresAt: l.expiresAt, restores: l.id, opId: newOp(),
+      }, () => `«${l.name}» снова в накладной`);
+      w.card.querySelectorAll('[data-restore]').forEach((b) => {
+        b.onclick = async () => { const e = await restore(d.lines.find((x) => x.id === b.dataset.restore)); if (e && e !== 'no') toast(e); };
+      });
+      if (el('#rcj-back')) el('#rcj-back').onclick = async () => {
+        for (const l of shownLines(d).filter((x) => x.cancelled)) { const e = await restore(l); if (e) { if (e !== 'no') toast(e); return; } }
+      };
+      if (el('#rcj-add')) el('#rcj-add').onclick = () => { adding = true; edit = ''; op = newOp(); render(); el('.rcj-add input').focus(); };
+      const A = el('.rcj-add');
+      if (A) {
+        const V = A.elements;
+        const say = (m, f) => { const p = A.querySelector('.rcj-err'); p.textContent = m; p.hidden = !m; if (f) f.focus(); };
+        const clean = (s) => String(s || '').trim().toLowerCase().replace(/ё/g, 'е');
+        const chosen = () => deps.items().find((x) => x.active !== false && clean(x.name) === clean(V.product.value));
+        V.product.oninput = () => {
+          const it = chosen();
+          A.querySelector('.rcj-u').textContent = it ? UNIT[it.unit] || '' : '';
+          A.querySelector('.rcj-pu').textContent = it ? `₽/${PRICE_UNIT[it.unit]}` : '₽';
+          if (it && !V.price.value && num(it.costPrice) > 0) V.price.value = fieldNum(it.costPrice);
+        };
+        A.querySelector('[data-back]').onclick = () => { adding = false; render(); };
+        A.onsubmit = async (ev) => {
+          ev.preventDefault();
+          say('');
+          const it = chosen();
+          const qty = parseNum(V.qty.value);
+          const price = V.price.value.trim() === '' ? '' : parseNum(V.price.value);
+          if (!it) { say('Выберите продукт из списка. Нового ещё нет на складе? Сначала заведите его в «Остатках»', V.product); return; }
+          if (!(qty > 0)) { say('Количество: число больше нуля', V.qty); return; }
+          if (price !== '' && !(price > 0)) { say('Цена: число больше нуля', V.price); return; }
+          const e = await send({ action: 'docAdd', moveId: d.lines[0].id, itemId: it.id, qty, price, expiresAt: V.expiresAt.value, opId: op },
+            (r) => `«${it.name}» добавлен в накладную, на складе ${fmt(r.quantity)} ${UNIT[it.unit]}`);
+          if (e && e !== 'no') say(e);
+        };
+      }
+      const F = el('.rcj-edit:not(.rcj-add)');
       if (!F) return;
       const l = d.lines.find((x) => x.id === edit);
       const E = F.elements;
@@ -226,7 +281,7 @@ export function createReceiptsJournal(deps) {
       };
     }
     // Идёт правка строки — не перерисовываем под руками.
-    sheet = () => { if (!el('.rcj-edit') || !edit) render(); };
+    sheet = () => { if (!el('.rcj-edit') || (!edit && !adding)) render(); };
     render();
   }
 

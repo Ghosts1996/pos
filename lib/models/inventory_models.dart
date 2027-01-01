@@ -473,6 +473,9 @@ class InventoryMovement {
   /// Сколько из прихода вернули поставщику (уже вычтено из [delta]).
   final double returned;
 
+  /// Номер отменённой строки, вместо которой эту вернули в накладную.
+  final String restores;
+
   InventoryMovement({
     required this.id,
     required this.itemId,
@@ -498,6 +501,7 @@ class InventoryMovement {
     this.pays = const [],
     this.lineTotal = 0,
     this.returned = 0,
+    this.restores = '',
   }) : _employeeName = employeeName;
 
   /// Списание по чеку — в истории его можно скрыть.
@@ -564,6 +568,7 @@ class InventoryMovement {
       pays: SupplierPay.listOf(data['pays']),
       lineTotal: (data['lineTotal'] as num?)?.toDouble() ?? 0,
       returned: tidy((data['returned'] as num?) ?? 0),
+      restores: '${data['restores'] ?? ''}',
     );
   }
 

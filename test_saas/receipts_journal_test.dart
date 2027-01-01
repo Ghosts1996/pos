@@ -40,6 +40,7 @@ class _TestAuth implements EngineAuth {
   Stream<String> get uidChanges => const Stream.empty();
 }
 
+final shots = Platform.environment['SHOTS'];
 final _url = Platform.environment['LOCAL_DB_URL'] ?? '';
 
 void main() {
@@ -187,6 +188,30 @@ void main() {
     expect((await item(id)).costPrice, 1500);
   });
 
+  test('дописать товар в проведённую накладную: она остаётся одной, повтор не задваивает', () async {
+    final tomato = await item(await add('Томаты черри', qty: 2, cost: 200));
+    final basil = await item(await add('Базилик', qty: 0, cost: 0));
+    await receipt(tomato, 3, 260);
+    final doc = ReceiptsJournal.group(await moves(tomato.id)).first;
+    final id = ReceiptsJournal.newLineId();
+    for (var i = 0; i < 2; i++) {
+      await ReceiptsJournal.addLine(doc, lineId: id, itemId: basil.id, qty: 0.4, price: 900, supplier: 'ИП Зелень', expiresAt: '2027-01-09', employeeName: emp.name);
+    }
+    expect([(await item(basil.id)).quantity, (await item(basil.id)).costPrice], [0.4, 900]);
+    final docs = ReceiptsJournal.group([...await moves(tomato.id), ...await moves(basil.id)]);
+    expect(docs, hasLength(1));
+    final b = docs.single.lines.firstWhere((l) => l.itemId == basil.id);
+    expect([b.createdAt, b.supplier, b.expiresAt, b.delta], [docs.single.at, 'ИП Зелень', '2027-01-09', 0.4]);
+    expect(docs.single.sum, 3 * 260 + 0.4 * 900);
+    // Отменили целиком — и вернули: остаток и цена как до отмены.
+    final was = await item(tomato.id);
+    await ReceiptsJournal.cancel(docs.single, employeeName: emp.name);
+    expect((await item(tomato.id)).quantity, 2);
+    await ReceiptsJournal.addLine(docs.single, lineId: ReceiptsJournal.newLineId(), itemId: tomato.id, qty: 3, price: 260, employeeName: emp.name);
+    final now = await item(tomato.id);
+    expect([now.quantity, now.costPrice], [was.quantity, was.costPrice]);
+  });
+
   test('две кассы исправляют один приход разом — остаток верный', () async {
     final id = await add('Масло', qty: 1, cost: 700);
     await receipt(await item(id), 20, 700);
@@ -236,6 +261,36 @@ void main() {
     await t.tap(find.text('Сохранить'));
     await wait(find.text('ООО «Сыроварня»'));
     await wait(find.text('Поставщик сохранён'));
+    await t.pump(const Duration(seconds: 5));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    // «Редактировать накладную»: дописали товар, поправили количество — разом.
+    late String wine;
+    await t.runAsync(() async => wine = await add('Оливки каламата', qty: 1, cost: 500));
+    await t.tap(find.byKey(const Key('journal-edit')));
+    await wait(find.byKey(const Key('receipt-edit-add')));
+    await t.pump(const Duration(milliseconds: 600));
+    await t.enterText(find.widgetWithText(TextField, 'Количество'), '3');
+    await t.tap(find.byKey(const Key('receipt-edit-add')));
+    await wait(find.text('Оливки каламата'));
+    await t.pump(const Duration(milliseconds: 600));
+    await t.tap(find.text('Оливки каламата').last);
+    await t.pump(const Duration(milliseconds: 600));
+    await wait(find.widgetWithText(TextField, 'Количество').at(1));
+    await t.tap(find.byKey(const Key('receipt-edit-save')));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Впишите количество больше нуля'), findsOneWidget, reason: 'пустая строка не уходит');
+    await t.enterText(find.widgetWithText(TextField, 'Количество').first, '2');
+    await t.pump(const Duration(milliseconds: 100));
+    if (shots != null) await expectLater(find.byType(MaterialApp), matchesGoldenFile('$shots/receipt_edit.png'));
+    await t.tap(find.byKey(const Key('receipt-edit-save')));
+    await wait(find.byKey(const Key('receipt-edit-add')), gone: true);
+    await wait(find.textContaining('Оливки каламата'));
+    await t.runAsync(() async {
+      expect((await item(id)).quantity, 7);
+      expect((await item(wine)).quantity, 3);
+      expect((await moves(wine)).first.createdAt, (await moves(id)).last.createdAt);
+    });
     await t.pump(const Duration(seconds: 5));
     await t.pump(const Duration(seconds: 1));
     await t.pump(const Duration(seconds: 1));

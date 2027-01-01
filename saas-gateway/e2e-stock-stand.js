@@ -61,7 +61,7 @@ const shared = {
 };
 const mgr = createStockManager({ ...shared, storeKey: 'cnt', hint: async (code) => (code === '4607001234562' ? { name: 'Сок яблочный 1 л', category: 'Напитки', unit: 'pcs' } : null), onStock: pull, openDish: (id) => rec.openDish(id), openRecipe: (id) => rec.openPrepared(id) });
 const rec = createRecipeManager({ ...shared, onSaved: pull, openItem: (id, form) => mgr.open(id, form), threshold: () => 35 });
-const log = createReceiptsJournal({ ...shared, onStock: pull, who: (d) => d.who, canEdit: () => canEdit, unitOf: (id) => (items.find((x) => x.id === id) || {}).unit });
+const log = createReceiptsJournal({ ...shared, onStock: pull, who: (d) => d.who, canEdit: () => canEdit, unitOf: (id) => (items.find((x) => x.id === id) || {}).unit, items: () => items });
 window.log = log; window.mgr = mgr; window.rec = rec; window.pull = pull;
 pull();`;
   const css = fs.readFileSync(path.join(web, "console.css"), "utf8");

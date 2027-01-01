@@ -9,7 +9,10 @@ import '../utils/ask_date.dart';
 class ExpiryField extends StatelessWidget {
   final DateTime? value;
   final ValueChanged<DateTime?> onChanged;
-  const ExpiryField({super.key, required this.value, required this.onChanged});
+
+  /// Подсказка под полем; в списке строк накладной она ни к чему.
+  final bool hint;
+  const ExpiryField({super.key, required this.value, required this.onChanged, this.hint = true});
 
   @override
   Widget build(BuildContext context) {
@@ -31,8 +34,8 @@ class ExpiryField extends StatelessWidget {
       },
       child: InputDecorator(
         decoration: InputDecoration(
-          labelText: 'Годен до (необязательно)',
-          helperText: 'За 48 часов до конца срока касса и бот напомнят',
+          labelText: hint ? 'Годен до (необязательно)' : 'Годен до',
+          helperText: hint ? 'За 48 часов до конца срока касса и бот напомнят' : null,
           suffixIcon: v == null
               ? const Icon(Icons.event_outlined)
               : IconButton(

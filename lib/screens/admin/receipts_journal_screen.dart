@@ -17,6 +17,7 @@ import '../../widgets/data_wait.dart';
 import '../../widgets/expiry_field.dart';
 import '../../widgets/list_search_field.dart';
 import '../../widgets/supplier_pay.dart';
+import 'receipt_edit_screen.dart';
 import 'supplier_debts_screen.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
@@ -323,6 +324,11 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
     });
   }
 
+  Future<void> _edit(ReceiptDoc doc) async {
+    final done = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => ReceiptEditScreen(doc: doc)));
+    if (done != null) _say(done);
+  }
+
   Future<void> _editLine(InventoryMovement line) async {
     final done = await showModalBottomSheet<String>(
       context: context,
@@ -345,7 +351,9 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
             builder: (context, snap) {
               // Пока журнал не перечитан — то, что было в списке.
               final doc = snap.hasData
-                  ? ReceiptsJournal.group(snap.data!).where((d) => d.id == widget.id).firstOrNull ?? widget.first
+                  ? // Ищем по строке: приход вручную получает номер, когда в него
+                  // дописывают второй товар.
+                  ReceiptsJournal.group(snap.data!).where((d) => d.id == widget.id || d.lines.any((l) => l.id == widget.first.lines.first.id)).firstOrNull ?? widget.first
                   : widget.first;
               final live = doc.live;
               return ListView(
@@ -354,12 +362,20 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                   _head(doc),
                   if (doc.sum > 0 || doc.pays.isNotEmpty) ...[const SizedBox(height: 10), SupplierPayBlock(doc: doc)],
                   const SizedBox(height: 12),
+                  // Ошиблись или привезли ещё — накладную правят, а не отменяют.
+                  FilledButton.icon(
+                    key: const Key('journal-edit'),
+                    onPressed: _busy ? null : () => _edit(doc),
+                    icon: Icon(live.isEmpty ? Icons.settings_backup_restore_rounded : Icons.edit_rounded, size: 20),
+                    label: Text(live.isEmpty ? 'Вернуть накладную' : 'Редактировать накладную'),
+                  ),
+                  const SizedBox(height: 12),
                   Material(
                     color: AppColors.surface,
                     borderRadius: BorderRadius.circular(24),
                     clipBehavior: Clip.antiAlias,
                     child: Column(children: [
-                      for (final (i, l) in doc.lines.indexed) ...[
+                      for (final (i, l) in doc.shown.indexed) ...[
                         if (i > 0) const Divider(indent: 18, endIndent: 18),
                         _line(l),
                       ],
@@ -367,7 +383,7 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                   ),
                   if (live.isNotEmpty) ...[
                     const SizedBox(height: 10),
-                    Text('Нажмите на продукт, чтобы исправить количество, цену или срок.',
+                    Text('Нажмите на продукт, чтобы исправить только его.',
                         textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
                     const SizedBox(height: 18),
                     OutlinedButton(

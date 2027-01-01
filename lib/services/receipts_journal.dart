@@ -28,6 +28,12 @@ class ReceiptDoc {
   String get supplier => lines.first.supplier;
   String get who => lines.first.employeeName;
 
+  /// Строки для показа: отменённую, вместо которой вернули такую же, прячем.
+  List<InventoryMovement> get shown {
+    final back = {for (final l in lines) if (l.restores.isNotEmpty) l.restores};
+    return [for (final l in lines) if (!back.contains(l.id)) l];
+  }
+
   /// Строки, которые не отменили.
   List<InventoryMovement> get live => [for (final l in lines) if (!l.cancelled) l];
   double get sum => _r2(live.fold(0, (a, l) => a + lineSum(l)));
@@ -208,6 +214,67 @@ class ReceiptsJournal {
     }
     return (after: after, priceKept: kept);
   }
+
+  /// Дописать в проведённую накладную ещё один товар (или вернуть отменённую
+  /// строку). [lineId] — от экрана: повтор после обрыва связи не задвоит.
+  /// Накладная остаётся одной: у новой строки её время, номер и поставщик.
+  static Future<void> addLine(
+    ReceiptDoc doc, {
+    required String lineId,
+    required String itemId,
+    required double qty,
+    required double price,
+    String? supplier,
+    String expiresAt = '',
+    String restores = '',
+    required String employeeName,
+  }) async {
+    _online();
+    if (!(qty > 0)) throw ArgumentError('Количество должно быть больше нуля');
+    final headRef = _ref(doc.lines.first), moveRef = AppScope.col('inventoryMovements').doc(lineId);
+    final itemRef = AppScope.col('inventoryItems').doc(itemId);
+    InventoryItem? item;
+    var after = 0.0;
+    await _db.runTransaction((tx) async {
+      final itemSnap = await tx.get(itemRef);
+      final headSnap = await tx.get(headRef);
+      if ((await tx.get(moveRef)).exists) return;
+      if (!itemSnap.exists) throw StateError('Этого продукта уже нет на складе');
+      final h = headSnap.data();
+      if (h == null) throw StateError('Этого прихода уже нет');
+      final it = item = InventoryItem.fromDoc(itemSnap);
+      final now = Timestamp.fromDate(DateTime.now());
+      final wasFrom = '${h['supplier'] ?? ''}', from = supplier?.trim() ?? wasFrom;
+      // У прихода вручную номера нет: даём, чтобы строки держались вместе.
+      final key = '${h['invoiceKey'] ?? ''}'.isEmpty ? 'manual|${headRef.id}' : h['invoiceKey'] as String;
+      if (key != h['invoiceKey']) tx.update(headRef, {'invoiceKey': key});
+      after = tidy(it.quantity + qty);
+      final cost = _avg(it.quantity, it.costPrice, qty, price);
+      tx.set(moveRef, {
+        'itemId': itemId, 'itemName': it.name, 'unit': it.unit.name, 'type': 'receipt', 'delta': tidy(qty), 'resultingQty': after,
+        'reason': reasonFor('${h['reason'] ?? ''}', wasFrom, from), 'createdAt': h['createdAt'], 'addedAt': now, 'employeeName': employeeName,
+        'invoiceKey': key, if (from.isNotEmpty) 'supplier': from, 'unitCost': price, 'prevCost': it.costPrice,
+        if (expiresAt.isNotEmpty) 'expiresAt': expiresAt,
+        if (restores.isNotEmpty) 'restores': restores,
+        for (final k in const ['supplierCode', 'onCredit', 'creditOpen', 'payUntil'])
+          if (h[k] != null) k: h[k],
+      });
+      tx.update(itemRef, {'quantity': after, if (cost != it.costPrice) 'costPrice': cost, 'updatedAt': now});
+    });
+    final it = item;
+    if (it == null) return; // уже дописали
+    if (doc.onCredit) await _reopen(InventoryMovement.fromDoc(await moveRef.get(const GetOptions(source: Source.server))));
+    unawaited(AuditLogService.instance.log(action: 'stock_receipt_added', employeeName: employeeName, details: {
+      'itemId': itemId, 'item': it.name, 'unit': it.unit.name, 'from': 0, 'to': tidy(qty),
+    }));
+    try {
+      await FirestoreService().syncStopList(itemId, after, it.unit);
+    } catch (_) {}
+  }
+
+  /// Номер новой строки накладной. Оплаты лежат у строки с наименьшим номером
+  /// ([_anchor]), поэтому дописанная всегда идёт последней.
+  static String newLineId() => 'zzz${AppScope.col('inventoryMovements').doc().id}';
 
   /// Вернули поставщику часть товара (брак, пересорт): остаток и сумма
   /// накладной уменьшаются, вместе с ней — долг; уже заплатили — появится
