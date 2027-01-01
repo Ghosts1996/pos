@@ -176,7 +176,7 @@ class DeviceHub {
       'sbp' => t is TinkoffSbpQrTerminalService && sbpPathOk('${d['path']}'),
       'scale' => ScalePrefs.configured,
       'relay' => signalSettings.relaysFor('${d['event']}').isNotEmpty,
-      'pay' => (t is SberUposTerminalService || t is CliTerminalService) && t.isAvailable,
+      'pay' => (t is SberUposTerminalService || t is CliTerminalService || t is NetworkTerminalService) && t.isAvailable,
       _ => false,
     };
   }
@@ -211,6 +211,7 @@ class DeviceHub {
     ScaleReading? weight;
     if (d['kind'] == 'utm' && !await activeEgaisService!.reachable()) return;
     if (d['kind'] == 'relay' && !await _seesRelay('${d['event']}')) return;
+    if (d['kind'] == 'pay' && paymentTerminalService is NetworkTerminalService && !await (paymentTerminalService as NetworkTerminalService).reach()) return;
     if (d['kind'] == 'scale') {
       try {
         weight = await _steady();

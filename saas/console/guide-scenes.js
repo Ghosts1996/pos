@@ -1218,7 +1218,7 @@ X.fiscal = () => X.integ('receipt', 'Онлайн-касса (54-ФЗ)', 'Фис
   ${btn('Проверить связь с регистратором', { kind: 'ghost sm', icon: 'check', tap: 'chk', style: 'margin-top:12px;width:100%' })}
   <div class="gx-unfold"${mk('ok')}><div style="color:var(--ok);font-size:12.5px;font-weight:600;line-height:1.4;margin-top:10px">✓ Регистратор на связи: смена открыта, ФН действителен до 03.2028</div></div>`);
 X.terminal = () => X.integ('card', 'Терминал оплаты', 'Подходит терминал любого банка, терминал в телефоне и табличка с QR СБП.',
-  `${field('Способ', { val: 'Терминал любого банка', style: 'height:48px;margin-bottom:10px' })}
+  `${field('Способ', { val: 'Не связан: сумму набирает кассир', style: 'height:48px;margin-bottom:10px' })}
   <div class="gx-mu" style="font-size:12.5px;margin-bottom:6px">Какие терминалы стоят в заведении</div>
   <div style="display:flex;gap:6px;flex-wrap:wrap">${['Сбер', 'ВТБ', 'Альфа-Банк', 'Т-Банк', 'Газпромбанк', 'Точка', 'Другой банк'].map((b) => `<span class="gx-chip${b === 'Сбер' ? ' on' : ''}"${b === 'Т-Банк' ? tp('tb') + mk('tb') : ''} style="height:30px">${b === 'Т-Банк' ? `<span class="gx-alt" data-mark="tb">✓ </span>` : b === 'Сбер' ? '✓ ' : ''}${b}</span>`).join('')}</div>
   ${btn('Тест', { kind: 'ghost sm', style: 'margin-top:12px' })}`);

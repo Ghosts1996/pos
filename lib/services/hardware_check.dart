@@ -71,11 +71,16 @@ class HardwareCheck {
     }
   }
 
-  static HwResult terminal() {
+  static Future<HwResult> terminal() async {
     final t = paymentTerminalService;
     if (!t.isAvailable) return const HwResult(false, 'Терминал не подключён к этой кассе');
     if (t is ManualTerminalService) {
-      return const HwResult(true, 'Сумму набирает кассир на терминале, а касса спрашивает, прошла ли оплата.');
+      return const HwResult(true, 'Терминал с кассой не связан: сумму набирает кассир, а касса спрашивает, прошла ли оплата.');
+    }
+    if (t is NetworkTerminalService) {
+      return await t.reach()
+          ? HwResult(true, 'Терминал${t.tid.isEmpty ? '' : ' № ${t.tid}'} на связи.')
+          : const HwResult(false, 'Терминал не отвечает. Включите его и проверьте, что он в той же сети, что касса.');
     }
     return const HwResult(true, 'Терминал связан с кассой. Проверить оплатой на 1 ₽ — в его настройках.');
   }

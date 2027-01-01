@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/venue_service.dart';
 import '../../services/app_scope.dart';
@@ -24,6 +26,8 @@ import '../../services/chestny_znak_api_service.dart';
 import '../../services/piot_service.dart';
 import '../../models/terminal_bank.dart';
 import '../../services/payment_terminal_service.dart';
+import '../../services/terminal/inpas.dart';
+import '../../widgets/terminal_link_card.dart';
 import '../../services/scanner_service.dart';
 import '../../build_info.dart';
 import '../../models/fiscal_receipt.dart';
@@ -125,6 +129,12 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   // Терминалы каких банков стоят в заведении (TerminalBank.id).
   List<String> _terminalBanks = [];
   final _terminalBankOtherCtrl = TextEditingController();
+  // Терминал в сети (NetworkTerminalService): адрес, кто отвечает и его номер.
+  final _netCtrl = TextEditingController();
+  String _netKind = '', _netTid = '';
+  bool _netBusy = false;
+  bool? _netOk;
+  String _netText = '';
   // Терминал по кабелю через программу банка (CliTerminalService).
   final _cliExeCtrl = TextEditingController();
   final _cliArgsCtrl = TextEditingController();
@@ -248,6 +258,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _terminalPasswordCtrl.text = data['terminalPassword'] ?? '';
     _terminalBanks = TerminalBank.parseIds(data['terminalBanks']);
     _terminalBankOtherCtrl.text = data['terminalBankOther'] as String? ?? '';
+    _netCtrl.text = data['terminalNetAddress'] as String? ?? '';
+    _netKind = data['terminalNetKind'] as String? ?? '';
+    _netTid = data['terminalNetTid'] as String? ?? '';
     _cliExeCtrl.text = data['terminalCliExe'] as String? ?? '';
     _cliArgsCtrl.text = data['terminalCliArgs'] as String? ?? '';
     _cliResultCtrl.text = data['terminalCliResult'] as String? ?? '';
@@ -278,6 +291,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     if (!mounted) return;
     _applyActivePrinter();
     setState(() => _loading = false);
+    unawaited(_reachTerminal());
   }
 
   void _applyActivePrinter() {
@@ -675,6 +689,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         'terminalPassword': _terminalPasswordCtrl.text.trim(),
         'terminalBanks': _terminalBanks,
         'terminalBankOther': _terminalBankOtherCtrl.text.trim(),
+        'terminalNetAddress': _netCtrl.text.trim(),
+        'terminalNetKind': _netKind,
+        'terminalNetTid': _netTid,
         'terminalCliExe': _cliExeCtrl.text.trim(),
         'terminalCliArgs': _cliArgsCtrl.text.trim(),
         'terminalCliResult': _cliResultCtrl.text.trim(),
@@ -1120,6 +1137,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       case TerminalProvider.manual:
       case TerminalProvider.onlineQr:
       case TerminalProvider.cli:
+      case TerminalProvider.network:
         return (first: null, second: null);
       case TerminalProvider.tinkoffSbp:
         return (first: 'TerminalKey', second: 'Пароль терминала');
@@ -1160,7 +1178,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
                 ? (isWindowsApp
                     ? 'Ошибка: укажите путь к программе банка'
                     : 'Терминал по кабелю подключается к Windows-кассе — проверьте с неё')
-                : 'Заполните логин/пароль терминала';
+                : _terminalProvider == TerminalProvider.network
+                    ? 'Сначала найдите терминал или впишите его адрес'
+                    : 'Заполните логин/пароль терминала';
       });
       return;
     }
@@ -1276,6 +1296,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _czTestCodeCtrl.dispose();
     _terminalLoginCtrl.dispose();
     _terminalBankOtherCtrl.dispose();
+    _netCtrl.dispose();
     _cliExeCtrl.dispose();
     _cliArgsCtrl.dispose();
     _cliResultCtrl.dispose();
@@ -1993,11 +2014,15 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   ({String text, bool ok}) get _terminalStatus {
     switch (_terminalProvider) {
       case TerminalProvider.manual:
-        return (text: _terminalBanks.isEmpty ? 'Терминал любого банка' : 'Терминал: $_terminalBanksText', ok: true);
+        return (text: _terminalBanks.isEmpty ? 'Не связан с кассой' : 'Не связан с кассой: $_terminalBanksText', ok: false);
       case TerminalProvider.onlineQr:
         return _onlineBankReady
             ? (text: 'QR на экране кассы · ${_bankName(OnlinePayProvider.byId(_onlineProvider)!)}', ok: true)
             : (text: 'QR на экране — сначала подключите банк ниже', ok: false);
+      case TerminalProvider.network:
+        return _netTid.isEmpty
+            ? (text: 'В сети: терминал ещё не подключён', ok: false)
+            : (text: 'Связан с кассой: терминал № $_netTid', ok: _netOk ?? true);
       case TerminalProvider.sberUpos:
         return (text: 'Сбер · UPOS на Windows-кассе', ok: true);
       case TerminalProvider.cli:
@@ -2050,6 +2075,174 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       ],
     );
   }
+
+  /// Открыли настройки: отвечает ли подключённый терминал прямо сейчас.
+  Future<void> _reachTerminal() async {
+    final t = buildTerminalService(_terminalSettings);
+    if (t is! NetworkTerminalService || !t.isAvailable) return;
+    final ok = await t.reach();
+    if (!mounted || _netBusy || _netText.isNotEmpty) return;
+    setState(() {
+      _netOk = ok;
+      if (!ok) _netText = 'По адресу ${_netCtrl.text} никто не отвечает. Включите терминал и проверьте, что он в той же сети, что касса.';
+    });
+  }
+
+  /// Найти терминал в сети ([search]) или проверить вписанный адрес.
+  Future<void> _linkTerminal({bool search = false}) async {
+    final address = InpasAddress.parse(_netCtrl.text);
+    if (!search && address == null) {
+      setState(() {
+        _netOk = false;
+        _netText = 'Впишите адрес терминала так: 192.168.1.50:27015. Он есть в его меню, в настройках связи с кассой.';
+      });
+      return;
+    }
+    setState(() {
+      _netBusy = true;
+      _netText = search ? 'Ищу терминал в сети заведения…' : 'Проверяю связь…';
+      _netOk = null;
+    });
+    ({InpasLink link, InpasReply reply})? found;
+    var many = 0;
+    if (search) {
+      final all = await InpasLink.scan();
+      many = all.length;
+      found = all.length < 2 || !mounted ? all.firstOrNull : await _pickTerminal(all);
+    } else {
+      found = await InpasLink.detect(address!);
+    }
+    if (!mounted) return;
+    if (found == null) {
+      setState(() {
+        _netBusy = false;
+        _netOk = false;
+        _netText = many > 1
+            ? 'Терминал не выбран.'
+            : search
+                ? 'Терминал в сети не нашёлся. Он должен быть включён и в той же сети, что эта касса, а банк должен включить на нём связь с кассой по сети (INPAS SmartSale).'
+                : 'По этому адресу терминал не отвечает. Проверьте адрес и порт в его меню и что он в той же сети, что касса.';
+      });
+      return;
+    }
+    final l = found.link;
+    setState(() {
+      _netCtrl.text = l.address;
+      _netKind = l.kind.name;
+      if (l.tid.isNotEmpty) _netTid = l.tid;
+      _netText = 'Терминал ответил, проверяю его связь с банком…';
+    });
+    // Терминал отвечает. Дальше — сам ли он достаёт до банка.
+    var bank = '';
+    try {
+      final r = await l.bank();
+      bank = r.outcome == InpasOutcome.approved ? 'Банк на связи.' : 'Банк ответил: ${r[InpasField.text].isEmpty ? 'нет связи' : r[InpasField.text]}.';
+    } catch (e) {
+      bank = 'Банк пока не отвечает: $e.';
+    }
+    if (!mounted) return;
+    _applyActiveTerminal();
+    setState(() {
+      _netBusy = false;
+      _netOk = true;
+      _netText = '${l.kind == InpasKind.connector ? 'Через программу банка на компьютере' : 'Напрямую'}, ${l.address}. $bank '
+          'Нажмите «Сохранить» — сумма будет уходить на терминал сама.';
+    });
+  }
+
+  Future<({InpasLink link, InpasReply reply})?> _pickTerminal(List<({InpasLink link, InpasReply reply})> all) =>
+      showDialog<({InpasLink link, InpasReply reply})>(
+        context: context,
+        builder: (ctx) => SimpleDialog(title: const Text('Какой терминал у этой кассы?'), children: [
+          for (final f in all)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, f),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text('${f.link.tid.isEmpty ? 'Терминал' : '№ ${f.link.tid}'}, ${f.link.address}', style: const TextStyle(fontSize: 16)),
+              ),
+            ),
+        ]),
+      );
+
+  /// Связан ли терминал с кассой — одной карточкой для любого способа.
+  Widget _linkCard() {
+    switch (_terminalProvider) {
+      case TerminalProvider.manual:
+        return TerminalLinkCard(
+          ok: null,
+          title: 'Терминал с кассой не связан',
+          text: 'Сумму на терминале набирает кассир, а касса спрашивает, прошла ли оплата. Так работает терминал любого банка.',
+          action: 'Связать с кассой',
+          onAction: () => setState(() {
+            _terminalProvider = TerminalProvider.network;
+            if (_terminalBanks.length > 1) _terminalBanks = [_terminalBanks.first];
+          }),
+        );
+      case TerminalProvider.network:
+        final ready = _netTid.isNotEmpty || _netOk == true;
+        return TerminalLinkCard(
+          ok: _netOk,
+          title: _netBusy
+              ? 'Подключаю терминал'
+              : _netOk == false
+                  ? 'Терминал не отвечает'
+                  : ready
+                      ? 'Терминал связан с кассой${_netTid.isEmpty ? '' : ', № $_netTid'}'
+                      : 'Терминал ещё не подключён',
+          text: _netText.isNotEmpty
+              ? _netText
+              : ready
+                  ? _netOk == null
+                      ? 'Проверяю, отвечает ли он…'
+                      : 'Сейчас на связи, адрес ${_netCtrl.text}. Сумма уходит на терминал сама, ответ банка приходит в кассу.'
+                  : 'Включите терминал в ту же сеть, что и касса, и нажмите «Найти терминал».',
+          busy: _netBusy,
+          action: ready || InpasAddress.parse(_netCtrl.text) != null ? 'Проверить связь' : 'Найти терминал',
+          onAction: () => _linkTerminal(search: InpasAddress.parse(_netCtrl.text) == null),
+        );
+      case TerminalProvider.sberUpos:
+      case TerminalProvider.cli:
+        final ready = _terminalStatus.ok;
+        return TerminalLinkCard(
+          ok: ready ? true : null,
+          title: !ready ? 'Терминал ещё не подключён' : 'Сумма уходит на терминал сама',
+          text: isWindowsApp
+              ? 'Терминал подключён кабелем к этому компьютеру. Проверьте его оплатой на 1 ₽.'
+              : 'Терминал подключён кабелем к кассе с Windows. С этого устройства сумму отправит она: держите её включённой.',
+        );
+      case TerminalProvider.onlineQr:
+      case TerminalProvider.tinkoffSbp:
+        return TerminalLinkCard(
+          ok: _terminalStatus.ok ? true : null,
+          title: _terminalStatus.ok ? 'Терминал не нужен' : 'Сначала подключите банк',
+          text: 'Касса показывает QR, гость платит телефоном, ответ банка приходит в кассу сам.',
+        );
+    }
+  }
+
+  List<Widget> _netFields() => [
+        TextField(
+          key: const Key('terminal-address'),
+          controller: _netCtrl,
+          keyboardType: TextInputType.url,
+          onChanged: (_) => setState(() {
+            _netTid = _netKind = _netText = '';
+            _netOk = null;
+          }),
+          decoration: const InputDecoration(labelText: 'Адрес терминала', hintText: '192.168.1.50:27015', helperText: 'Из меню терминала, раздел связи с кассой'),
+        ),
+        if (_netCtrl.text.trim().isNotEmpty)
+          OutlinedButton.icon(
+            key: const Key('terminal-find'),
+            onPressed: _netBusy ? null : () => _linkTerminal(search: true),
+            icon: const Icon(Icons.wifi_find_rounded),
+            label: const Text('Найти терминал заново'),
+          ),
+        const _Hint('Подходят терминалы с программой INPAS SmartSale: PAX, Verifone, Ingenico разных банков. '
+            'Скажите банку: «Нужен терминал с интеграцией в кассу по протоколу INPAS, связь по сети». Если терминал '
+            'подключён кабелем к компьютеру с программой DualConnector, впишите адрес этого компьютера.'),
+      ];
 
   /// Программа банка для терминала по кабелю — шаблон ARCUS 2 подставляется
   /// одной кнопкой, остальное заполняет инженер банка.
@@ -2104,24 +2297,24 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       status: status.text,
       active: status.ok,
       children: [
-        const _Hint('Как касса принимает оплату картой и по СБП у стойки. Кнопка «Терминал» в окне '
-            'оплаты работает по выбранному здесь способу. Оплата гостями из приложения — в разделе '
-            '«Онлайн-оплата гостей».'),
+        _linkCard(),
+        if (_terminalProvider == TerminalProvider.network) ..._netFields(),
+        const _Label('Как терминал работает с кассой'),
         _Choice<TerminalProvider>(
           value: _terminalProvider,
           options: [
+            const _Opt(TerminalProvider.network, 'Связан с кассой по Wi-Fi или сети',
+                'Сумма уходит на терминал сама, ответ банка приходит в кассу. Работает и на Android. Терминалы INPAS: PAX, Verifone, Ingenico'),
+            const _Opt(TerminalProvider.sberUpos, 'Сбер, кабелем к кассе с Windows',
+                'Сумма уходит сама через программу Сбера UPOS. С телефона и планшета тоже, через эту кассу'),
+            const _Opt(TerminalProvider.cli, 'Другой банк, кабелем к кассе с Windows',
+                'Сумма уходит сама через программу банка: ARCUS 2 и другие. С телефона и планшета тоже'),
             const _Opt(
                 TerminalProvider.manual,
-                'Терминал любого банка',
-                'Сбер, ВТБ, Альфа, Т-Банк, Газпромбанк, ПСБ, Райффайзен, Совкомбанк и ещё 20 банков, а также '
-                    'терминал в телефоне и табличка с QR СБП: сумму набирают на терминале, касса спрашивает, '
-                    'прошла ли оплата'),
-            _Opt(TerminalProvider.onlineQr, 'QR на экране кассы — без терминала',
+                'Не связан: сумму набирает кассир',
+                'Терминал любого банка, терминал в телефоне, табличка с QR СБП. Касса спросит, прошла ли оплата'),
+            _Opt(TerminalProvider.onlineQr, 'QR на экране кассы, без терминала',
                 '${_onlineBankForQr()}. Гость платит телефоном: по СБП или на странице банка картой'),
-            const _Opt(TerminalProvider.sberUpos, 'Сбер — терминал на кассе',
-                'Сумма уходит на терминал сама: Windows-касса с кабелем, UPOS'),
-            const _Opt(TerminalProvider.cli, 'Терминал по кабелю — ARCUS 2 и другие',
-                'Сумма уходит на терминал сама через программу банка на Windows-кассе'),
             if (_terminalProvider == TerminalProvider.tinkoffSbp)
               const _Opt(TerminalProvider.tinkoffSbp, 'Т-Банк — QR СБП (прежний способ)',
                   'Лучше выбрать «QR на экране кассы» — ключи Т-Банка тогда хранятся только на сервере'),
@@ -2129,11 +2322,12 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           onChanged: (v) => setState(() {
             _terminalProvider = v;
             _terminalTestResult = null;
-            // У терминала по кабелю банк один — оставляем первый из отмеченных.
-            if (v == TerminalProvider.cli && _terminalBanks.length > 1) _terminalBanks = [_terminalBanks.first];
+            // У связанного терминала банк один — оставляем первый из отмеченных.
+            if ((v == TerminalProvider.cli || v == TerminalProvider.network) && _terminalBanks.length > 1) _terminalBanks = [_terminalBanks.first];
           }),
         ),
         if (_terminalProvider == TerminalProvider.manual) _bankPicker(multi: true),
+        if (_terminalProvider == TerminalProvider.network) _bankPicker(multi: false),
         if (_terminalProvider == TerminalProvider.cli) ..._cliFields(),
         if (_terminalProvider == TerminalProvider.onlineQr && !_onlineBankReady)
           const _Result('Сначала подключите банк ниже, в разделе «Онлайн-оплата гостей», и нажмите «Проверить '

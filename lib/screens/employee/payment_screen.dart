@@ -39,6 +39,7 @@ import '../../services/guest_link_service.dart';
 import '../../services/guest_receipt.dart';
 import '../../services/people_directory.dart';
 import '../../services/referral_service.dart';
+import '../../widgets/terminal_link_card.dart';
 import '../../widgets/shift_for_payment.dart';
 import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/app_backdrop.dart';
@@ -2323,6 +2324,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (var i = 0; i < tiles.length; i++) ...[if (i > 0) const SizedBox(width: 8), tiles[i]],
       ]),
+      if (!_showFields && single == _terminal && !_training && paymentTerminalService is NetworkTerminalService)
+        const Padding(padding: EdgeInsets.only(top: 6), child: TerminalLinkLine()),
       if (charge) const SizedBox(height: 10),
       if (charge)
         OutlinedButton.icon(

@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../build_info.dart' show kSaasMode;
 import 'app_scope.dart';
 import 'device_hub.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../models/terminal_bank.dart';
@@ -13,6 +15,7 @@ import '../utils/adaptive.dart' show isWindowsApp;
 import '../utils/bank_http.dart';
 import '../utils/money.dart';
 import 'gateway_api.dart';
+import 'terminal/inpas.dart';
 
 /// Результат одной операции оплаты через терминал.
 class TerminalPaymentResult {
@@ -50,6 +53,8 @@ class TerminalPaymentResult {
 ///   • [TinkoffSbpQrTerminalService] — прежний способ: QR СБП Т-Банка
 ///     прямо с кассы по TerminalKey и паролю.
 ///   • [SberUposTerminalService] — терминал Сбера на Windows-кассе (UPOS).
+///   • [NetworkTerminalService] — терминал в сети заведения по протоколу
+///     INPAS: касса любая, и на Android; сумма уходит сама.
 ///   • [CliTerminalService] — терминал на Windows-кассе через программу
 ///     банка с командной строкой (ARCUS 2 и другие): сумма уходит сама,
 ///     итог — по правилу из настроек или со слов кассира.
@@ -459,6 +464,133 @@ class SberUposTerminalService implements PaymentTerminalService {
   }
 }
 
+/// Связь кассы с терминалом: что показать человеку. null у [ok] — ещё не
+/// проверяли.
+class TerminalLink {
+  const TerminalLink(this.ok, this.text, {this.at, this.tid = '', this.address = ''});
+  final bool? ok;
+  final String text, tid, address;
+  final DateTime? at;
+}
+
+/// Терминал в сети заведения — сам по себе (Wi-Fi, сетевой кабель) или через
+/// программу банка DualConnector на компьютере, см. [InpasLink].
+class NetworkTerminalService implements PaymentTerminalService {
+  NetworkTerminalService({required String address, String kind = '', this.tid = '', this.bank = ''})
+      : address = InpasAddress.parse(address),
+        kind = kind == 'connector' ? InpasKind.connector : InpasKind.terminal;
+
+  final InpasAddress? address;
+  final InpasKind kind;
+  final String tid, bank;
+
+  /// Последняя проверка связи на этом устройстве — для «Интеграций» и оплаты.
+  static final ValueNotifier<TerminalLink> link = ValueNotifier(const TerminalLink(null, ''));
+
+  InpasLink _open() => InpasLink(host: address!.host, port: address!.port ?? InpasLink.ports.first, kind: kind, tid: tid);
+
+  @override
+  bool get isAvailable => address != null;
+
+  /// Терминал включён и в сети? Быстро, деньги и экран терминала не трогает.
+  Future<bool> reach() async {
+    if (address == null) return false;
+    final l = _open(), ok = await l.reach();
+    link.value = TerminalLink(ok, ok ? 'Терминал на связи' : 'Терминал не отвечает', at: DateTime.now(), tid: tid, address: l.address);
+    return ok;
+  }
+
+  @override
+  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) => _oneAtATime(() => _pay(amount, context));
+
+  Future<TerminalPaymentResult> _pay(double amount, BuildContext? context) async {
+    if (address == null) return const TerminalPaymentResult.failure('укажите адрес терминала в Настройках → Интеграции');
+    final l = _open();
+    final nav = context == null ? null : Navigator.of(context, rootNavigator: true);
+    final closed = ValueNotifier(false);
+    if (context != null) {
+      unawaited(showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _OnTerminalDialog(amount: amount, onCancel: l.cancel),
+      ).whenComplete(() => closed.value = true));
+    }
+    void hide() {
+      if (nav != null && nav.mounted && !closed.value) nav.pop();
+    }
+
+    try {
+      final r = await l.sale((amount * 100).round());
+      hide();
+      link.value = TerminalLink(true, 'Терминал на связи', at: DateTime.now(), tid: tid, address: l.address);
+      final said = r[InpasField.text];
+      return switch (r.outcome) {
+        InpasOutcome.approved => TerminalPaymentResult.success(
+            operationId: r[InpasField.rrn].isEmpty ? null : r[InpasField.rrn], maskedCardNumber: r.card, bank: bank.isEmpty ? null : bank),
+        InpasOutcome.declined => TerminalPaymentResult.failure(said.isEmpty ? 'терминал отклонил оплату' : said),
+        InpasOutcome.unsure => await _ask(context, amount, said.isEmpty ? 'терминал ответил непонятно' : said),
+      };
+    } on InpasOffline catch (e) {
+      hide();
+      link.value = TerminalLink(false, e.message, at: DateTime.now(), tid: tid, address: l.address);
+      return TerminalPaymentResult.failure(e.message);
+    } on InpasUnsure catch (e) {
+      hide();
+      return await _ask(context, amount, e.message);
+    }
+  }
+
+  /// Деньги могли уйти: сами второй раз не берём, спрашиваем кассира.
+  Future<TerminalPaymentResult> _ask(BuildContext? context, double amount, String why) async {
+    if (context == null || !context.mounted) {
+      return TerminalPaymentResult.failure('$why. Посмотрите на терминале, прошла ли оплата');
+    }
+    return await confirmOnTerminal(context, amount, details: why)
+        ? TerminalPaymentResult.success(bank: bank.isEmpty ? null : bank)
+        : TerminalPaymentResult.failure(why);
+  }
+}
+
+/// Сумма ушла на терминал: ждём гостя. Отменить можно и отсюда.
+class _OnTerminalDialog extends StatefulWidget {
+  const _OnTerminalDialog({required this.amount, required this.onCancel});
+  final double amount;
+  final Future<void> Function() onCancel;
+
+  @override
+  State<_OnTerminalDialog> createState() => _OnTerminalDialogState();
+}
+
+class _OnTerminalDialogState extends State<_OnTerminalDialog> {
+  bool _off = false;
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          scrollable: true,
+          title: Text('На терминале ${rub(widget.amount)}'),
+          content: Row(children: [
+            const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+            const SizedBox(width: 16),
+            Expanded(child: Text(_off ? 'Отменяю. Ждём ответ терминала…' : 'Гость прикладывает карту или телефон к терминалу.')),
+          ]),
+          actions: [
+            TextButton(
+              key: const Key('terminal-cancel'),
+              onPressed: _off
+                  ? null
+                  : () {
+                      setState(() => _off = true);
+                      unawaited(widget.onCancel());
+                    },
+              child: const Text('Отменить оплату'),
+            ),
+          ],
+        ),
+      );
+}
+
 /// Терминал, подключённый кабелем к Windows-кассе через программу банка с
 /// командной строкой: ARCUS 2 (её ставят многие банки на терминалы
 /// Ingenico/Verifone/PAX) или другую, которую дал банк. Сумма уходит на
@@ -637,8 +769,9 @@ Future<TerminalPaymentResult> _oneAtATime(Future<TerminalPaymentResult> Function
   }
 }
 
-/// Айфон: терминал подключён кабелем к кассе с Windows — сумму на него
-/// отправляет она ([DeviceHub]), гость платит у этой кассы.
+/// Терминал подключён не к этому устройству (кабель — у кассы с Windows, а
+/// айфону сеть заведения не видна): сумму отправляет та касса, что его видит
+/// ([DeviceHub]), гость платит у терминала.
 class HubTerminalService implements PaymentTerminalService {
   static const _pref = 'zal_hub_pay';
 
@@ -663,7 +796,7 @@ class HubTerminalService implements PaymentTerminalService {
             content: const Row(children: [
               SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
               SizedBox(width: 16),
-              Expanded(child: Text('Гость платит на терминале у кассы с Windows. Не закрывайте кассу на айфоне.')),
+              Expanded(child: Text('Гость платит на терминале. Не закрывайте кассу, пока он не ответит.')),
             ]),
           ),
         ),
@@ -673,7 +806,7 @@ class HubTerminalService implements PaymentTerminalService {
     try {
       String? job;
       final r = await DeviceHub.ask({'kind': 'pay', 'kop': kop},
-          nobody: 'касса с Windows, к которой подключён терминал, не ответила. Деньги не списаны',
+          nobody: 'касса, к которой подключён терминал, не ответила. Проверьте, что она включена. Деньги не списаны',
           work: const Duration(minutes: 4),
           keep: true,
           onSent: (id) => p.setString(_pref, jsonEncode({'id': job = id, 'kop': kop})));
@@ -698,7 +831,7 @@ class HubTerminalService implements PaymentTerminalService {
           operationId: r['op'] as String?, maskedCardNumber: r['card'] as String?, bank: r['bank'] as String?)
       : TerminalPaymentResult.failure('${r['error'] ?? 'терминал не подтвердил оплату'}');
 
-  /// Айфон закрыли, пока гость платил: деньги могли уйти, а счёт об этом не
+  /// Кассу закрыли, пока гость платил: деньги могли уйти, а счёт об этом не
   /// знает. Прежде чем брать второй раз — узнаём, чем кончилось.
   static Future<TerminalPaymentResult?> _unfinished(int kop, BuildContext? context) async {
     final p = await SharedPreferences.getInstance();
@@ -724,8 +857,8 @@ class HubTerminalService implements PaymentTerminalService {
         scrollable: true,
         title: Text('Терминал уже взял ${rub(was / 100)}'),
         content: Text(same
-            ? 'Прошлая оплата прошла, но айфон закрыли раньше ответа. Это оплата этого счёта?'
-            : 'Прошлая оплата прошла, но айфон закрыли раньше ответа. Проверьте, какой счёт на эту сумму ещё не закрыт.'),
+            ? 'Прошлая оплата прошла, но кассу закрыли раньше ответа. Это оплата этого счёта?'
+            : 'Прошлая оплата прошла, но кассу закрыли раньше ответа. Проверьте, какой счёт на эту сумму ещё не закрыт.'),
         actions: same
             ? [
                 TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Нет, другого')),
@@ -975,6 +1108,7 @@ enum TerminalProvider {
   manual('manual', 'Терминал любого банка'),
   onlineQr('online_qr', 'QR на экране кассы — банк онлайн-оплаты'),
   tinkoffSbp('tinkoff_sbp', 'Т-Банк — QR СБП (TerminalKey на кассе)'),
+  network('network', 'Терминал по Wi-Fi или сети (INPAS)'),
   sberUpos('sber_upos', 'Сбер — терминал на кассе (UPOS, Windows)'),
   cli('cli', 'Терминал по кабелю — ARCUS 2 и др. (Windows)');
 
@@ -999,8 +1133,10 @@ PaymentTerminalService buildTerminalService(Map<String, dynamic> data) {
   final provider = TerminalProvider.fromId(data['terminalProvider'] as String? ?? 'manual');
   String s(String key) => (data[key] as String?) ?? '';
   final banks = TerminalBank.parseIds(data['terminalBanks']);
-  // Терминал по кабелю стоит у кассы с Windows: айфон отправляет сумму через неё.
-  if (DeviceHub.remote && (provider == TerminalProvider.sberUpos || provider == TerminalProvider.cli)) {
+  // Терминал по кабелю стоит у кассы с Windows: телефон, планшет и айфон
+  // отправляют сумму через неё. Терминал в сети не виден только айфону.
+  final cable = provider == TerminalProvider.sberUpos || provider == TerminalProvider.cli;
+  if (cable && (DeviceHub.remote || (kSaasMode && !kIsWeb && Platform.isAndroid)) || provider == TerminalProvider.network && DeviceHub.remote) {
     return HubTerminalService();
   }
   switch (provider) {
@@ -1011,6 +1147,13 @@ PaymentTerminalService buildTerminalService(Map<String, dynamic> data) {
     case TerminalProvider.tinkoffSbp:
       return TinkoffSbpQrTerminalService(
           terminalKey: s('terminalLogin'), password: s('terminalPassword'));
+    case TerminalProvider.network:
+      return NetworkTerminalService(
+        address: s('terminalNetAddress'),
+        kind: s('terminalNetKind'),
+        tid: s('terminalNetTid'),
+        bank: banks.isEmpty ? '' : TerminalBank.label(banks.first, other: s('terminalBankOther')),
+      );
     case TerminalProvider.sberUpos:
       return SberUposTerminalService(folder: s('terminalLogin'));
     case TerminalProvider.cli:
