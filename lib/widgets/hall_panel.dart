@@ -14,6 +14,7 @@ import 'app_backdrop.dart';
 import 'clock_ticker.dart';
 import 'dish_photo.dart';
 import 'hall_table_art.dart';
+import 'soft_shadow.dart';
 
 String _rub(double v) => formatKopecks((v * 100).round());
 
@@ -440,7 +441,7 @@ class HallPanel extends StatelessWidget {
                   child: Container(
                       width: 9,
                       height: 9,
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: urgent, boxShadow: [BoxShadow(color: urgent.withValues(alpha: .6), blurRadius: 7)])),
+                      decoration: SoftBoxDecoration(shape: BoxShape.circle, color: urgent, boxShadow: [BoxShadow(color: urgent.withValues(alpha: .6), blurRadius: 7)])),
                 ),
             ]),
           ),
@@ -739,7 +740,7 @@ class HallTableRow extends StatelessWidget {
       label: '${info.table.name}, ${info.state.label}${info.call ? ', гость зовёт' : ''}${info.who.isEmpty ? '' : ', ${info.who}'}, ${info.caption(now)}',
       excludeSemantics: true,
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SoftBoxDecoration(
           borderRadius: BorderRadius.circular(26),
           boxShadow: [
             BoxShadow(

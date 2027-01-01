@@ -11,7 +11,12 @@ import 'hall_table_art.dart';
 /// приоткрытое полотно с ручкой, свет из проёма. Краски —
 /// мебельные (HallArt), поэтому у гостя — в цветах заведения. На сайте то
 /// же рисует hallFixtureSvg (saas/guest-web/app/hall-art.js).
-void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color floor, required Color wall, Color? selected}) {
+///
+/// Тени и свет из проёма ([paintHallFixtureShadows]) размыты, а размытие на
+/// каждый кадр дорого: в зале они лежат в готовой картинке пола, и [shadows]
+/// здесь выключен. Живьём — только у того, что сейчас тащат в редакторе.
+void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color floor, required Color wall, Color? selected, bool shadows = true}) {
+  if (shadows) paintHallFixtureShadows(canvas, f, at);
   final art = HallArt.now, light = HallArt.isLight;
   Color mix(Color a, Color b, double t) => Color.lerp(a, b, t)!;
   Paint fill(Color c) => Paint()..color = c;
@@ -30,13 +35,10 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
     return Paint()..shader = LinearGradient(begin: a(p.from), end: a(p.to), colors: colors, stops: stops).createShader(box);
   }
 
-  Paint shadow(double alpha, double blur) =>
-      Paint()..color = Colors.black.withValues(alpha: light ? alpha * 0.5 : alpha)..maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
   final wood = art.wood, woodLow = art.woodLow, brass = art.brass;
   final shine = mix(brass, Colors.white, 0.55);
   // Латунный шарик: стойка, петля, головка ручки.
   void knob(Offset c, double r) {
-    canvas.drawCircle(c + const Offset(1, 2), r, shadow(0.55, 1.6));
     canvas.drawCircle(c, r, Paint()
       ..shader = RadialGradient(center: const Alignment(-0.4, -0.45), colors: [shine, brass, mix(brass, Colors.black, 0.35)], stops: const [0, 0.5, 1])
           .createShader(Rect.fromCircle(center: c, radius: r)));
@@ -69,8 +71,8 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
   for (final p in f.parts) {
     if (p.role != 'step' && p.role != 'nose') flushSteps();
     switch (p.role) {
-      case 'base':
-        canvas.drawPath(path(p.points, true).shift(const Offset(4, 9)), shadow(0.6, 9));
+      case 'base' || 'glow':
+        break; // только тень и свет
       case 'step':
         // Каменные ступени в тон стенам (светлая тема — столам): ниже — темнее, почти как пол.
         final top = light ? mix(mix(art.idleLow, floor, 0.45), mix(art.idle, art.idleLow, 0.35), p.t) : mix(mix(wall, floor, 0.55), mix(wall, Colors.white, 0.08), p.t);
@@ -97,22 +99,15 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
       case 'rail':
         // Борт — та же стена с латунной нитью, только тоньше.
         final r = path(p.points, false);
-        canvas.drawPath(r.shift(const Offset(2, 4)), shadow(0.5, 3)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 9);
         canvas.drawPath(r, line(light ? mix(wall, const Color(0xFF8A6A42), 0.42) : mix(wall, Colors.black, 0.45), 9));
         canvas.drawPath(r, line(wall, 7));
         canvas.drawPath(r, line(brass.withValues(alpha: light ? 0.75 : 0.9), 1.4));
       case 'pole':
         final c = p.points.fold(Offset.zero, (a, b) => a + b) / p.points.length.toDouble();
         final r = (p.points.first - c).distance;
-        canvas.drawCircle(c + const Offset(2, 4), r, shadow(0.6, 4));
         knob(c, r);
         canvas.drawCircle(c, r * 0.62, fill(mix(woodLow, Colors.black, 0.2)));
         knob(c, r * 0.4);
-      case 'glow':
-        canvas.drawPath(path(p.points, true), grad(p, [art.glow.withValues(alpha: light ? 0.30 : 0.26), art.glow.withValues(alpha: light ? 0.10 : 0.09), art.glow.withValues(alpha: 0)], const [0, 0.45, 1])
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9));
       case 'sill':
         // Порог из камня: прорезает стену.
         final stone = light ? mix(floor, brass, 0.30) : mix(floor, brass, 0.34);
@@ -122,7 +117,6 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
         canvas.drawPath(path(p.points, false), line(brass.withValues(alpha: 0.75), 1)..strokeCap = StrokeCap.butt);
       case 'leaf':
         final s = path(p.points, true);
-        canvas.drawPath(s.shift(const Offset(2, 5)), shadow(0.55, 3.5));
         canvas.drawPath(s, grad(p, [mix(wood, Colors.white, 0.34), mix(wood, Colors.white, 0.08), mix(woodLow, Colors.black, 0.08)], const [0, 0.35, 1])..strokeJoin = StrokeJoin.round);
         canvas.drawPath(s, line(mix(woodLow, Colors.black, 0.35), 0.9));
       case 'panel':
@@ -136,14 +130,61 @@ void paintHallFixture(Canvas canvas, HallFixture f, Offset at, {required Color f
         knob(p.points.first, 2.2);
       case 'glass':
         final s = path(p.points, true);
-        canvas.drawPath(s.shift(const Offset(2, 4)), shadow(0.45, 3));
         canvas.drawPath(s, grad(p, [const Color(0xCCEAF4F6), const Color(0x66BCD3D8), const Color(0xB3E4F0F2)]));
         canvas.drawPath(s, line(brass, 1.3));
       case 'jamb':
         final s = path(p.points, true);
-        canvas.drawPath(s.shift(const Offset(2, 4)), shadow(0.45, 3));
         canvas.drawPath(s, grad(p, [mix(wood, Colors.white, 0.26), wood, mix(woodLow, Colors.black, 0.05)]));
         canvas.drawPath(s, line(brass.withValues(alpha: 0.85), 1.1));
+    }
+  }
+  canvas.restore();
+}
+
+/// Тени двери или лестницы и свет из проёма — всё, что размыто.
+void paintHallFixtureShadows(Canvas canvas, HallFixture f, Offset at) {
+  final art = HallArt.now, light = HallArt.isLight;
+  Paint soft(double alpha, double blur) => Paint()
+    ..color = Colors.black.withValues(alpha: light ? alpha * 0.5 : alpha)
+    ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
+  void shape(HallFixturePart p, Offset by, double alpha, double blur) =>
+      canvas.drawPath(Path()..addPolygon([for (final q in p.points) q + by], true), soft(alpha, blur));
+  canvas
+    ..save()
+    ..translate(at.dx, at.dy);
+  for (final p in f.parts) {
+    switch (p.role) {
+      case 'base':
+        shape(p, const Offset(4, 9), 0.6, 9);
+      case 'rail':
+        canvas.drawPath(
+            Path()..addPolygon([for (final q in p.points) q + const Offset(2, 4)], false),
+            soft(0.5, 3)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 9
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round);
+      case 'pole':
+        final c = p.points.fold(Offset.zero, (a, b) => a + b) / p.points.length.toDouble();
+        canvas.drawCircle(c + const Offset(2, 4), (p.points.first - c).distance, soft(0.6, 4));
+      case 'glow':
+        final v = p.to - p.from;
+        if (v.distanceSquared < 0.01) break;
+        final box = Rect.fromPoints(p.from, p.to).inflate(1);
+        Alignment a(Offset o) => Alignment((o.dx - box.center.dx) / (box.width / 2), (o.dy - box.center.dy) / (box.height / 2));
+        canvas.drawPath(
+            Path()..addPolygon(p.points, true),
+            Paint()
+              ..shader = LinearGradient(begin: a(p.from), end: a(p.to), stops: const [0, 0.45, 1], colors: [
+                art.glow.withValues(alpha: light ? 0.30 : 0.26),
+                art.glow.withValues(alpha: light ? 0.10 : 0.09),
+                art.glow.withValues(alpha: 0),
+              ]).createShader(box)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9));
+      case 'leaf':
+        shape(p, const Offset(2, 5), 0.55, 3.5);
+      case 'glass' || 'jamb':
+        shape(p, const Offset(2, 4), 0.45, 3);
     }
   }
   canvas.restore();

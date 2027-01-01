@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../client/theme/kolibri_theme.dart' show TierMetal;
 import '../models/client_models.dart';
 import '../theme/app_theme.dart';
+import 'soft_shadow.dart';
 
 /// Гость — монетой своего уровня: бронза, серебро, золото, платина, алмаз.
 /// Рифлёный гурт, кант и первая буква имени чеканом.
@@ -49,7 +50,7 @@ class _Coin extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero), r = size.width / 2, box = Rect.fromCircle(center: c, radius: r);
-    canvas.drawCircle(c + Offset(0, r * .07), r * .97, Paint()..color = const Color(0x40000000)..maskFilter = MaskFilter.blur(BlurStyle.normal, r * .1));
+    SoftShadow.circle(canvas, c + Offset(0, r * .07), r * .97, const Color(0x40000000), r * .1);
     canvas.drawCircle(c, r * .97, Paint()..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [m.base, m.dark]).createShader(box));
     final tick = Paint()
       ..color = m.ink.withValues(alpha: .2)

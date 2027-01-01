@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/table_model.dart';
+import 'soft_shadow.dart';
 
 /// Контур стола нужной формы: квадрат, круг, длинный, овальный, угловой
 /// (буквой «Г») или барная стойка — общий для схемы зала на кассе,
@@ -156,12 +157,7 @@ class _CornerPainter extends CustomPainter {
     final path = cornerPath(Size(size.width - inset * 2, size.height - inset * 2), rotation, radius: radius)
         .shift(Offset(inset, inset));
     if (shadow != null) {
-      canvas.drawPath(
-        path.shift(shadow!.offset),
-        Paint()
-          ..color = shadow!.color
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, shadow!.blurRadius / 2),
-      );
+      SoftShadow.shape(canvas, path.shift(shadow!.offset), (rotation, radius), shadow!.color, shadow!.blurRadius / 2);
     }
     canvas.drawPath(path, Paint()..color = fill);
     canvas.drawPath(

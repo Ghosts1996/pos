@@ -138,10 +138,23 @@ class HallWallsPainter extends CustomPainter {
     }
   }
 
+  /// Двери и лестницы, чьи тени лежат в картинке пола. Не там — та, что
+  /// сейчас в руках (картинка менялась бы на каждый сантиметр), и далёкие от
+  /// зала: из-за них пол стал бы грубее.
+  late final Set<String> _onFloor = () {
+    final box = kSaasMode && shadow ? hallFloorPath(rooms, patches)?.getBounds().inflate(200) : null;
+    return {
+      if (box != null)
+        for (final l in labels)
+          if (l.fixture != null && !highlighted.contains(l.id) && box.overlaps(l.fixture!.bounds.shift(l.at))) l.id,
+    };
+  }();
+
   void _paintFixtures(Canvas canvas, HallFixtureKind kind) {
     for (final l in labels) {
       if (l.fixture?.kind != kind) continue;
       paintHallFixture(canvas, l.fixture!, l.at, floor: floor, wall: line,
+          shadows: !_onFloor.contains(l.id),
           selected: highlighted.contains(l.id) ? highlightColor : null);
     }
   }
@@ -225,6 +238,7 @@ class HallWallsPainter extends CustomPainter {
       ..strokeWidth = width
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round;
+    final still = [for (final l in labels) if (_onFloor.contains(l.id)) l];
     void shadows(Canvas c) {
       final soft = stroke(Colors.black.withValues(alpha: HallArt.isLight ? 0.2 : 0.5), _thick + 3)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
@@ -235,11 +249,16 @@ class HallWallsPainter extends CustomPainter {
         all.addPath(p, const Offset(2, 6));
       }
       c.drawPath(all, soft);
+      for (final l in still) {
+        paintHallFixtureShadows(c, l.fixture!, l.at);
+      }
     }
 
     if (room != null) {
       paintHallFloor(canvas, room, floor,
-          key: [for (final w in shown) '${w.closed}${w.points}'].join() + '${identityHashCode(rooms)}$patches', rim: () => hallFloorRim(rooms, patches, shown, hallDoorLines(labels)), shadows: shadow ? shadows : null);
+          key: [for (final w in shown) '${w.closed}${w.points}'].join() + '${identityHashCode(rooms)}$patches${[for (final l in still) '${l.at}${l.fixture.hashCode}']}',
+          around: [for (final l in still) l.fixture!.bounds.shift(l.at).inflate(16)],
+          rim: () => hallFloorRim(rooms, patches, shown, hallDoorLines(labels)), shadows: shadow ? shadows : null);
     } else if (shadow) {
       shadows(canvas);
     }

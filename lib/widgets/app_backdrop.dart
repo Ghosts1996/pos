@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'soft_shadow.dart';
 
 /// Фон главных экранов: мягкий тёплый отсвет сверху, как свет лампы над
 /// столом. Экран внутри — с прозрачным фоном.
@@ -48,7 +49,7 @@ class RaisedPanel extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
 
-  static BoxDecoration decoration(double radius) => BoxDecoration(
+  static BoxDecoration decoration(double radius) => SoftBoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         gradient: LinearGradient(
           begin: Alignment.topCenter,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
+import 'soft_shadow.dart';
 
 /// Крупная кнопка первичного действия ("Оплатить", "Отправить на кухню").
 ///
@@ -26,7 +27,7 @@ class PosActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 120),
-      decoration: BoxDecoration(
+      decoration: SoftBoxDecoration(
         borderRadius: BorderRadius.circular(AppRadius.lg),
         // Тень только когда кнопка активна — это и есть премиальный акцент,
         // а не "просто ещё одна яркая заливка".

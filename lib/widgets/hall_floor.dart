@@ -49,11 +49,12 @@ Rect _bakedBox = Rect.zero;
 /// тени во весь зал на каждый кадр прокрутки — рывки на слабых моноблоках.
 /// [shadows] — тени стен, они ложатся на тот же пол; [key] — что нарисовано.
 /// [rim] — где у пола латунная кромка (край без стены).
-void paintHallFloor(Canvas canvas, Path room, Color floor, {required Object key, Path Function()? rim, void Function(Canvas)? shadows}) {
+void paintHallFloor(Canvas canvas, Path room, Color floor, {required Object key, List<Rect> around = const [], Path Function()? rim, void Function(Canvas)? shadows}) {
   final light = HallArt.isLight;
   final want = (key, floor, light, HallArt.now.glow, HallStone.instance.of(light: light));
   if (_bakedFor != want) {
-    final box = room.getBounds().inflate(26);
+    // Полотно открытой двери выходит за край пола — его тень тоже.
+    final box = around.fold(room.getBounds().inflate(26), (Rect a, b) => a.expandToInclude(b));
     final k = math.min(1.5, 2200 / math.max(1.0, box.longestSide));
     try {
       final rec = ui.PictureRecorder();

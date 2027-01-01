@@ -23,6 +23,63 @@
   function show(html) { box.innerHTML = html; }
   function loading(text) { show('<div class="bar"><i></i></div><p>' + text + "</p>"); }
 
+  // ------------------------------------------------------------- плавность
+  // Экран айфона втрое подробнее обычного, и рисовать столько точек на каждый
+  // кадр старому телефону тяжело. Пока касса успевает — рисуем во всю резкость.
+  // Видим, что под пальцем кадры рвутся, — рисуем вдвое, а не втрое подробнее:
+  // точек меньше больше чем вдвое, а на глаз почти то же. Через неделю пробуем
+  // снова. Сколько кадров телефон даёт в покое, меряем сами: в режиме экономии
+  // заряда их 30 в секунду, и это не рывки.
+  const KEY = "zal_soft_screen", WEEK = 7 * 864e5;
+  function soften() {
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => 2 });
+    (window.visualViewport || window).dispatchEvent(new Event("resize")); // его слушает движок
+  }
+  function watchSmooth() {
+    if (!(window.devicePixelRatio > 2)) return;
+    try { if (Date.now() - Number(localStorage.getItem(KEY) || 0) < WEEK) return soften(); } catch (_) { return; }
+    const NEED = 80;
+    let moved = 0, last = 0, run = false, gaps = [], calm = [];
+    const middle = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    function judge() {
+      // Открыта клавиатура или экран читает диктор: размер сейчас не трогаем.
+      const field = document.activeElement, voice = document.querySelector("flt-semantics-host");
+      if ((field && /^(INPUT|TEXTAREA)$/.test(field.tagName)) || (voice && voice.childElementCount)) { gaps = []; return; }
+      const usual = Math.min(34, middle(calm)); // в покое: 8, 17 или 33 мс
+      const torn = gaps.filter((g) => g > Math.max(26, usual * 1.7)).length;
+      if (torn > gaps.length * 0.2) {
+        removeEventListener("touchmove", move, true);
+        try { localStorage.setItem(KEY, String(Date.now())); } catch (_) { /* нет памяти — до перезапуска */ }
+        return soften();
+      }
+      gaps = [];
+    }
+    function tick(now) {
+      const gap = last ? now - last : 0, still = now - moved;
+      last = now;
+      if (still < 120) {
+        if (gap && gaps.length < 400) gaps.push(gap);
+        calm = [];
+      } else if (gaps.length < NEED) {
+        run = false;
+        return;
+      } else if (still > 900) { // список докатился — телефон отдыхает
+        calm.push(gap);
+        if (calm.length > 20) { run = false; return judge(); }
+      }
+      requestAnimationFrame(tick);
+    }
+    function move() {
+      moved = performance.now();
+      if (run) return;
+      run = true;
+      last = 0;
+      requestAnimationFrame(tick);
+    }
+    addEventListener("touchmove", move, { capture: true, passive: true });
+  }
+  watchSmooth();
+
   let stuck = 0; // сторож: касса не открылась за минуту
   // ------------------------------------------------ обновления и работа без связи
   let reg = null, fresh = null, onFresh = null, reloading = false;

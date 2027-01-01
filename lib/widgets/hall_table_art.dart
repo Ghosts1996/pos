@@ -6,6 +6,7 @@ import '../models/table_model.dart';
 import '../theme/app_colors.dart';
 import '../utils/hall_layout.dart';
 import 'table_shape.dart';
+import 'soft_shadow.dart';
 
 /// Мебель зала: стол со стульями, стойка с табуретами, угловой диван.
 ///
@@ -454,11 +455,8 @@ class HallTablePainter extends CustomPainter {
   static Color _dark(Color c, double t) => Color.lerp(c, Colors.black, t)!;
   static Color _pale(Color c, double t) => Color.lerp(c, Colors.white, t)!;
 
-  static void _soft(Canvas canvas, RRect r, {double blur = 5, Offset by = const Offset(1.5, 4), double k = 1}) => canvas.drawRRect(
-      r.shift(by),
-      Paint()
-        ..color = Colors.black.withValues(alpha: (HallArt.isLight ? 0.22 : 0.50) * k)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur));
+  static void _soft(Canvas canvas, RRect r, {double blur = 5, Offset by = const Offset(1.5, 4), double k = 1}) =>
+      SoftShadow.rrect(canvas, r.shift(by), Colors.black.withValues(alpha: (HallArt.isLight ? 0.22 : 0.50) * k), blur);
 
   static Paint _down(Color a, Color b, Rect r) =>
       Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [a, b]).createShader(r);
@@ -656,12 +654,9 @@ class HallTablePainter extends CustomPainter {
       Path()..addRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(inset, inset, deep, arm), r)),
       Path()..addRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(inset, inset, arm, deep), r)),
     );
+    SoftShadow.shape(canvas, shape.shift(Offset(e.left == 0 ? 2 : -2, e.top == 0 ? 5 : -5)), 'sofa',
+        Colors.black.withValues(alpha: HallArt.isLight ? 0.22 : 0.5), 6);
     canvas
-      ..drawPath(
-          shape.shift(Offset(e.left == 0 ? 2 : -2, e.top == 0 ? 5 : -5)),
-          Paint()
-            ..color = Colors.black.withValues(alpha: HallArt.isLight ? 0.22 : 0.5)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6))
       ..drawPath(shape, Paint()..color = back)
       ..drawPath(
           shape,
