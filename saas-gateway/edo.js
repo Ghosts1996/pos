@@ -12,14 +12,17 @@
 //    накладная № … от … на … ₽» (один раз на документ). Поставщик — юрлицо,
 //    персональных данных тут нет.
 //
-// API: Диадок — https://diadoc-api.kontur.ru (V3/Authenticate по паролю,
-// GetMyOrganizations, V3/GetDocuments, V4/GetEntityContent); СБИС —
+// API: Диадок — https://diadoc-api.kontur.ru (GetMyOrganizations,
+// V3/GetDocuments, V4/GetEntityContent). Вход — по паролю (V3/Authenticate;
+// Контур отключает его 26.07.2027) или по ключу интеграции: Client ID, Client
+// Secret и токен обновления → identity.kontur.ru, дальше Bearer. СБИС —
 // JSON-RPC https://online.sbis.ru (СБИС.Аутентифицировать,
 // СБИС.СписокДокументов «ДокОтгрВх», файл вложения по ссылке). С
 // настоящими кабинетами ЭДО из песочницы не проверено — первая загрузка
 // на месте, по одной накладной.
 
 const DIADOC = process.env.EDO_DIADOC_URL || "https://diadoc-api.kontur.ru";
+const KONTUR_ID = process.env.EDO_KONTUR_ID_URL || "https://identity.kontur.ru";
 const SBIS_AUTH = process.env.EDO_SBIS_AUTH_URL || "https://online.sbis.ru/auth/service/";
 const SBIS_API = process.env.EDO_SBIS_URL || "https://online.sbis.ru/service/?srv=1";
 const ID_RE = /^[A-Za-z0-9_.:@|-]{1,200}$/;
@@ -72,7 +75,7 @@ function createEdo(deps) {
     const d = (await settingsRef(tid).get()).data();
     if (!d || !d.loginEnc) return null;
     const dec = (v) => { try { return v ? decrypt(v) : ""; } catch (_) { return ""; } };
-    return { provider: d.provider === "sbis" ? "sbis" : "diadoc", login: dec(d.loginEnc), password: dec(d.passwordEnc), apiKey: dec(d.apiKeyEnc),
+    return { provider: d.provider === "sbis" ? "sbis" : "diadoc", login: dec(d.loginEnc), password: dec(d.passwordEnc), apiKey: dec(d.apiKeyEnc), oidc: d.oidc === true, refresh: dec(d.refreshEnc),
       alerts: d.alerts !== false, boxId: d.boxId || "", orgName: d.orgName || "" };
   }
 
@@ -92,9 +95,32 @@ function createEdo(deps) {
 
   // ---------------- Диадок
 
-  const ddAuth = (cfg, token) => `DiadocAuth ddauth_api_client_id=${cfg.apiKey}${token ? `,ddauth_token=${token}` : ""}`;
+  /** Вход по ключу интеграции: токен обновления живёт 30 дней и продлевается каждым обменом. */
+  async function konturToken(tid, cfg, fresh) {
+    const s = sessions.get(tid);
+    if (!fresh && s && now() < s.until) return s.token;
+    const res = await request(`${KONTUR_ID}/connect/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({ grant_type: "refresh_token", client_id: cfg.login, client_secret: cfg.password, refresh_token: cfg.refresh }).toString(),
+    }, "Контур");
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 400 || res.status === 401) throw new HttpError(400, "Контур не принял ключ интеграции или токен обновления — выпустите новый токен в Кабинете интегратора");
+    if (!res.ok || !j.access_token) throw new HttpError(502, `Контур не пустил (код ${res.status})`);
+    // Новый токен обновления сохраняем сразу: прежний может больше не сработать.
+    if (j.refresh_token && j.refresh_token !== cfg.refresh) {
+      await settingsRef(tid).set({ refreshEnc: encrypt(String(j.refresh_token)) }, { merge: true });
+      cfg.refresh = String(j.refresh_token);
+    }
+    const sec = Math.min(Math.max(Number(j.expires_in) || 3600, 600), 86400);
+    sessions.set(tid, { token: String(j.access_token), at: now(), until: now() + (sec - 300) * 1000 });
+    return String(j.access_token);
+  }
+
+  const ddAuth = (cfg, token) => cfg.oidc ? `Bearer ${token}` : `DiadocAuth ddauth_api_client_id=${cfg.apiKey}${token ? `,ddauth_token=${token}` : ""}`;
 
   async function diadocToken(tid, cfg, fresh = false) {
+    if (cfg.oidc) return konturToken(tid, cfg, fresh);
     const s = sessions.get(tid);
     if (!fresh && s && now() - s.at < 50 * 60 * 1000) return s.token;
     const res = await request(`${DIADOC}/V3/Authenticate?type=password`, {
@@ -138,7 +164,7 @@ function createEdo(deps) {
     const out = [];
     let after = "";
     for (let page = 0; page < 5; page++) {
-      const q = new URLSearchParams({ boxId, filterCategory: "Any.Inbound", fromDocumentDate: dmy(now() - days * 86400e3), sortDirection: "Descending" });
+      const q = new URLSearchParams({ boxId, filterCategory: "Any.InboundNotRevoked", fromDocumentDate: dmy(now() - days * 86400e3), sortDirection: "Descending" });
       if (after) q.set("afterIndexKey", after);
       const r = await diadocGet(tid, cfg, `/V3/GetDocuments?${q}`);
       const docs = r.Documents || [];
@@ -185,11 +211,20 @@ function createEdo(deps) {
     throw new HttpError(400, "СБИС не принял доступ — проверьте логин и пароль");
   }
 
+  /** Страницами: «курсор» следующей страницы отдаёт сам СБИС, менять его нельзя. */
   async function sbisList(tid, cfg, days) {
-    const r = await sbisCall(tid, cfg, "СБИС.СписокДокументов", {
-      "Фильтр": { "Тип": "ДокОтгрВх", "ДатаС": dmy(now() - days * 86400e3), "ДатаПо": dmy(now()), "Навигация": { "РазмерСтраницы": "100", "Страница": "0" } },
-    });
-    return (r["Документ"] || []).map(sbisSummary).filter((d) => d.fileUrl);
+    const out = [];
+    let pos = {};
+    for (let page = 0; page < 10; page++) {
+      const r = await sbisCall(tid, cfg, "СБИС.СписокДокументов", {
+        "Фильтр": { "Тип": "ДокОтгрВх", "ДатаС": dmy(now() - days * 86400e3), "ДатаПо": dmy(now()), "Навигация": { "РазмерСтраницы": "100", "Позиция": pos } },
+      });
+      out.push(...[].concat(r["Документ"] || []));
+      const nav = r["Навигация"] || {};
+      if (nav["ЕстьЕще"] !== "Да" || !nav["СледующаяПозиция"]) break;
+      pos = nav["СледующаяПозиция"];
+    }
+    return out.map(sbisSummary).filter((d) => d.fileUrl);
   }
 
   // ---------------- общее
@@ -223,13 +258,16 @@ function createEdo(deps) {
     const cur = (await settingsRef(tid).get()).data() || {};
     const s = body.settings || {};
     const provider = s.provider === "sbis" ? "sbis" : "diadoc";
-    const patch = { provider, alerts: s.alerts !== false, updatedAt: admin.firestore.Timestamp.fromMillis(now()) };
+    const oidc = provider === "diadoc" && s.oidc === true;
+    const same = provider === cur.provider && oidc === (cur.oidc === true); // сменили способ входа — прежние поля не подходят
+    const patch = { provider, oidc, alerts: s.alerts !== false, updatedAt: admin.firestore.Timestamp.fromMillis(now()) };
     if (provider !== cur.provider) { patch.boxId = admin.firestore.FieldValue.delete(); patch.orgName = admin.firestore.FieldValue.delete(); }
-    const need = provider === "diadoc" ? [["login", "логин"], ["password", "пароль"], ["apiKey", "ключ API Диадока"]] : [["login", "логин"], ["password", "пароль"]];
+    const need = oidc ? [["login", "Client ID"], ["password", "Client Secret"], ["refresh", "токен обновления"]]
+      : provider === "diadoc" ? [["login", "логин"], ["password", "пароль"], ["apiKey", "ключ API Диадока"]] : [["login", "логин"], ["password", "пароль"]];
     for (const [k, label] of need) {
       const v = typeof s[k] === "string" ? s[k].trim() : "";
-      if (v) { if (v.length > 300) throw new HttpError(400, `Слишком длинный ${label}`); patch[`${k}Enc`] = encrypt(v); }
-      else if (!cur[`${k}Enc`] || provider !== cur.provider) throw new HttpError(400, `Укажите ${label}`);
+      if (v) { if (v.length > 2000) throw new HttpError(400, `Слишком длинный ${label}`); patch[`${k}Enc`] = encrypt(v); }
+      else if (!cur[`${k}Enc`] || !same) throw new HttpError(400, `Укажите ${label}`);
     }
     await settingsRef(tid).set(patch, { merge: true });
     sessions.delete(tid);
@@ -246,7 +284,7 @@ function createEdo(deps) {
   async function publicSettings(tid) {
     const d = (await settingsRef(tid).get()).data();
     if (!d || !d.loginEnc) return { configured: false };
-    return { configured: true, provider: d.provider === "sbis" ? "sbis" : "diadoc", alerts: d.alerts !== false, orgName: d.orgName || "" };
+    return { configured: true, provider: d.provider === "sbis" ? "sbis" : "diadoc", oidc: d.oidc === true, alerts: d.alerts !== false, orgName: d.orgName || "" };
   }
 
   async function handle(req, res) {

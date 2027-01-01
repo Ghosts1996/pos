@@ -259,7 +259,11 @@ test("Достависта: цена, заказ, курьер забрал и �
   w.replies.unshift([/calculate-order/, 200, { is_successful: false, errors: ["invalid_parameters"], parameter_errors: { points: ["address_not_found"] } }]);
   await w.set("tenants/t1/sessions/s3", { ...(await session(w)), ext: null, extActive: false, deliveryStatus: "cooking", deliveryOpen: true });
   const bad = (await call(w.api.handleQuote, { tenantId: "t1", sessionId: "s3" })).body;
-  assert.match(bad.quotes[0].error, /Достависта: invalid_parameters, address_not_found/);
+  assert.match(bad.quotes[0].error, /Достависта: адрес|Достависта: .*не найден на карте/);
+  // Так служба отвечает на самом деле: HTTP 400 и ошибки деревом, как запрос.
+  w.replies.unshift([/calculate-order/, 400, { is_successful: false, errors: ["invalid_parameters"], parameter_errors: { matter: ["required"], points: [null, { address: ["required"], contact_person: { phone: ["invalid_phone"] } }] } }]);
+  const bad2 = (await call(w.api.handleQuote, { tenantId: "t1", sessionId: "s3" })).body;
+  assert.match(bad2.quotes[0].error, /Достависта: что везём не указано, гость: адрес не указано, гость: телефон указан неверно/);
 });
 
 (async () => {

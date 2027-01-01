@@ -2025,8 +2025,8 @@ function bindMailBox(tenantId, redraw) {
 // ---------- Настройки → «Яндекс Еда и Купер» (saas-gateway/aggregators.js)
 const aggCache = new Map(); // tenantId → { yandex, kuper } (ответы /aggregatorLink) | null
 const AGG_INFO = {
-  yandex: { name: 'Яндекс Еда', how: 'Напишите своему менеджеру Яндекс Еды: «подключаем кассу ZalPOS по API — интеграция, где касса сервер». Передайте ему адрес, client_id и client_secret. Яндекс сам заберёт меню и стоп-лист, заказы придут на кассу.' },
-  kuper: { name: 'Купер', how: 'Передайте менеджеру Купера адрес для уведомлений о заказах и токен (заголовок Authorization: Bearer <токен>). Меню Купер может забрать по адресу …/menu с тем же токеном.' },
+  yandex: { name: 'Яндекс Еда', how: 'Напишите менеджеру или в поддержку из кабинета Яндекс Еды (причина «Переход на интеграцию»): «подключаем кассу ZalPOS по API — интеграция, где касса сервер». Передайте ему адрес, client_id и client_secret. Яндекс сам заберёт меню и стоп-лист, заказы придут на кассу. Яндекс подключает кассы не всем: смотрит на рейтинг ресторана и другие условия, уточните их у менеджера.' },
+  kuper: { name: 'Купер', how: 'Передайте менеджеру Купера адрес для уведомлений о заказах и токен (заголовок client-token, пароль Basic или Authorization: Bearer). Меню Купер может забрать по адресу …/menu с тем же токеном.' },
 };
 
 function aggBoxHtml(tenantId) {
@@ -2050,6 +2050,8 @@ function aggBoxHtml(tenantId) {
       ${x.secret ? `<div class="agg-kv agg-secret"><span class="small muted">${kind === 'yandex' ? 'client_secret' : 'Токен'} — показывается один раз, сохраните</span><code>${esc(x.secret)}</code></div>`
         : `<p class="small muted" style="margin:6px 0 0">${kind === 'yandex' ? 'client_secret' : 'Токен'} показывали при подключении. Потеряли — «Новые ключи».</p>`}
       <p class="small" style="margin:8px 0">${esc(info.how)}</p>
+      ${x.noMeasure ? `<p class="small" style="margin:8px 0;color:var(--warning)">Без выхода порции: ${x.noMeasure} из ${x.menuCount}. Яндекс покажет гостю «1 г» — впишите граммы или миллилитры в карточках блюд.</p>` : ''}
+      ${x.noPhoto ? `<p class="small muted" style="margin:8px 0">Без фото: ${x.noPhoto} из ${x.menuCount}.</p>` : ''}
       <div class="agg-mark">
         <label class="small" for="f-agg-pct-${kind}">Наценка на цены, %</label>
         <input id="f-agg-pct-${kind}" type="number" inputmode="decimal" min="0" max="100" step="1" value="${esc(String(x.markupPct || 0))}">
@@ -2129,6 +2131,8 @@ function edoBoxHtml(tenantId) {
   const err = st.error ? `<p class="small" style="color:var(--danger);margin:8px 0 0">${esc(st.error)}</p>` : '';
   if (!st.cfg.configured || st.form) {
     const prov = (st.form && st.form.provider) || st.cfg.provider || 'diadoc';
+    const oidc = prov === 'diadoc' && (st.form && st.form.oidc !== undefined ? st.form.oidc : st.cfg.oidc === true);
+    const keep = st.cfg.configured ? 'не менять — пусто' : '';
     return `<div class="edo-box">
       <div class="edo-head"><b>Накладные из ЭДО сами</b>
         ${st.cfg.configured ? '<button class="btn-link" id="f-edo-cancel" style="width:auto">Отмена</button>' : ''}</div>
@@ -2138,11 +2142,20 @@ function edoBoxHtml(tenantId) {
         <label><input type="radio" name="f-edo-prov" value="diadoc" ${prov === 'diadoc' ? 'checked' : ''}> Диадок (Контур)</label>
         <label><input type="radio" name="f-edo-prov" value="sbis" ${prov === 'sbis' ? 'checked' : ''}> СБИС (Тензор)</label>
       </div>
+      ${prov === 'diadoc' ? `<div class="edo-prov">
+        <label><input type="radio" name="f-edo-way" value="key" ${oidc ? 'checked' : ''}> Ключ интеграции</label>
+        <label><input type="radio" name="f-edo-way" value="pass" ${oidc ? '' : 'checked'}> Логин и пароль</label>
+      </div>
+      <p class="small muted" style="margin:0 0 10px">${oidc
+    ? 'Создайте интеграцию в Кабинете клиента Контура (cabinet.kontur.ru → «Интеграции с сервисами»), токен обновления выпустите в Кабинете интегратора (integrations.kontur.ru).'
+    : 'Контур отключит вход по логину и паролю 26 июля 2027 года. Подключаетесь впервые — берите ключ интеграции.'}</p>` : ''}
       <div class="edo-grid">
-        <label><span class="small muted">Логин</span><input id="f-edo-login" autocomplete="off" placeholder="${st.cfg.configured ? 'не менять — пусто' : ''}"></label>
-        <label><span class="small muted">Пароль</span><input id="f-edo-pass" type="password" autocomplete="new-password" placeholder="${st.cfg.configured ? 'не менять — пусто' : ''}"></label>
-        ${prov === 'diadoc' ? `<label class="edo-wide"><span class="small muted">Ключ API Диадока (ddauth_api_client_id) — выдаёт Контур по заявке в поддержку Диадока</span>
-          <input id="f-edo-key" autocomplete="off" placeholder="${st.cfg.configured ? 'не менять — пусто' : ''}"></label>` : ''}
+        <label><span class="small muted">${oidc ? 'Client ID' : 'Логин'}</span><input id="f-edo-login" autocomplete="off" placeholder="${keep}"></label>
+        <label><span class="small muted">${oidc ? 'Client Secret' : 'Пароль'}</span><input id="f-edo-pass" type="password" autocomplete="new-password" placeholder="${keep}"></label>
+        ${oidc ? `<label class="edo-wide"><span class="small muted">Токен обновления (refresh token)</span>
+          <input id="f-edo-refresh" type="password" autocomplete="new-password" placeholder="${keep}"></label>` : ''}
+        ${prov === 'diadoc' && !oidc ? `<label class="edo-wide"><span class="small muted">Ключ API Диадока (ddauth_api_client_id) — выдаёт Контур по заявке в поддержку Диадока</span>
+          <input id="f-edo-key" autocomplete="off" placeholder="${keep}"></label>` : ''}
       </div>
       <p class="small muted" style="margin:8px 0">Лучше завести в ЭДО отдельного пользователя только для просмотра входящих — пароль хранится зашифрованным.</p>
       <button class="btn btn-primary" id="f-edo-save" style="width:auto" ${st.busy ? 'disabled' : ''}>${st.busy ? 'Проверяю доступ…' : 'Подключить'}</button>
@@ -2185,15 +2198,18 @@ function bindEdoBox(tenantId, redraw, openDocs) {
   }
   const st = st0 || {};
   document.querySelectorAll('input[name=f-edo-prov]').forEach((el) => { el.onchange = () => set({ form: { provider: el.value } }); });
+  document.querySelectorAll('input[name=f-edo-way]').forEach((el) => { el.onchange = () => set({ form: { provider: 'diadoc', oidc: el.value === 'key' } }); });
   if ($('f-edo-edit')) $('f-edo-edit').onclick = () => set({ form: { provider: st.cfg.provider }, error: '' });
   if ($('f-edo-cancel')) $('f-edo-cancel').onclick = () => set({ form: null, error: '' });
   if ($('f-edo-save')) {
     $('f-edo-save').onclick = async () => {
       const provider = (document.querySelector('input[name=f-edo-prov]:checked') || {}).value || 'diadoc';
-      set({ busy: true, error: '' });
+      const oidc = ((document.querySelector('input[name=f-edo-way]:checked') || {}).value) === 'key';
+      const val = (id) => ($(id) ? $(id).value : '');
+      const given = { provider, oidc, login: val('f-edo-login'), password: val('f-edo-pass'), refresh: val('f-edo-refresh'), apiKey: val('f-edo-key') };
+      set({ busy: true, error: '', form: { provider, oidc } });
       try {
-        const cfg = await call({ action: 'settings', settings: { provider, login: $('f-edo-login').value, password: $('f-edo-pass').value,
-          apiKey: $('f-edo-key') ? $('f-edo-key').value : '', alerts: st.cfg ? st.cfg.alerts !== false : true } });
+        const cfg = await call({ action: 'settings', settings: { ...given, alerts: st.cfg ? st.cfg.alerts !== false : true } });
         set({ cfg, form: null, busy: false, docs: null, picked: new Set() });
         toast(`${EDO_NAME[cfg.provider]} подключён`);
       } catch (e) {
@@ -2213,7 +2229,7 @@ function bindEdoBox(tenantId, redraw, openDocs) {
     $('f-edo-alerts').onchange = async (e) => {
       try {
         // Те же настройки, только переключатель (логин/пароль не меняются — пустые).
-        set({ cfg: await call({ action: 'settings', settings: { provider: st.cfg.provider, alerts: e.target.checked } }) });
+        set({ cfg: await call({ action: 'settings', settings: { provider: st.cfg.provider, oidc: st.cfg.oidc === true, alerts: e.target.checked } }) });
       } catch (err) { set({ error: err.message }); }
     };
   }

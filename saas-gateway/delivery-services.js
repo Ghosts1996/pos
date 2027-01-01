@@ -88,6 +88,27 @@ const digits = (p) => {
 };
 const maskToken = (t) => (t.length > 8 ? `${t.slice(0, 4)}…${t.slice(-4)}` : "••••");
 
+/**
+ * Отказ Достависты словами. Ошибки полей приходят деревом, как сам запрос:
+ * { points: [null, { address: ["required"] }] } — называем поле и точку.
+ */
+function dvProblem(j) {
+  const FIELD = { address: "адрес", phone: "телефон", name: "имя", matter: "что везём", latitude: "точка на карте", longitude: "точка на карте", total_weight_kg: "вес" };
+  const WHY = { required: "не указано", invalid_phone: "указан неверно", address_not_found: "не найден на карте", invalid_region: "служба здесь не работает", too_long: "слишком длинно" };
+  const MAIN = { invalid_parameters: "", insufficient_balance: "не хватает денег на счёте Достависты", requests_limit_exceeded: "слишком много запросов — попробуйте через минуту",
+    invalid_auth_token: "ключ не принят", required_auth_token: "ключ не принят", order_cannot_be_canceled: "заказ уже нельзя отменить" };
+  const out = [];
+  const walk = (v, where, field) => {
+    if (!v || out.length > 4) return;
+    if (typeof v === "string") out.push([where, FIELD[field] || field, WHY[v] || v].filter(Boolean).join(" "));
+    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, field === "points" && x && typeof x === "object" ? (i === 0 ? "заведение:" : "гость:") : where, field));
+    else for (const [k, x] of Object.entries(v)) walk(x, where, k);
+  };
+  walk(j.parameter_errors, "", "");
+  const main = [].concat(j.errors || []).map((e) => (MAIN[e] === undefined ? String(e) : MAIN[e])).filter(Boolean);
+  return clean([...new Set([...main, ...out])].join(", "), 200);
+}
+
 /** Адрес гостя: улица и дом отдельно от квартиры, подъезда, этажа, домофона. */
 function splitAddress(address) {
   const a = String(address || "");
@@ -156,6 +177,7 @@ function createDeliveryServices({
     try { json = await res.json(); } catch (_) { json = {}; }
     if (res.status === 401 || res.status === 403) throw new HttpError(409, "Служба не приняла ключ — проверьте его в Кабинете → «Доставка» → «Службы доставки»");
     if (!res.ok) {
+      if (json.is_successful === false) throw new HttpError(409, `Достависта: ${dvProblem(json) || "заказ не принят"}`);
       const msg = clean(json.message || (json.errors && JSON.stringify(json.errors)) || json.code || "", 200);
       throw new HttpError(502, `Служба доставки ответила ошибкой${msg ? `: ${msg}` : ` (${res.status})`}`);
     }
@@ -170,8 +192,7 @@ function createDeliveryServices({
     call: async (token, path, body, method = "POST") => {
       const j = await http(`${DOSTAVISTA_API}/${path}`, { method, headers: { "X-DV-Auth-Token": token }, body });
       if (j.is_successful === false) {
-        const why = [].concat(j.errors || [], ...Object.values(j.parameter_errors || {}).map((x) => [].concat(x))).join(", ");
-        throw new HttpError(409, `Достависта: ${why || "заказ не принят"}`);
+        throw new HttpError(409, `Достависта: ${dvProblem(j) || "заказ не принят"}`);
       }
       return j;
     },
@@ -249,7 +270,8 @@ function createDeliveryServices({
         pt(o.venue.address, o.venue.pos, o.venue.phone, o.venue.name, `Заберите заказ №${o.no}`),
         pt(a.street || o.contact.address, o.contact.geo, o.contact.phone, o.contact.name,
           [a.flat && `кв./офис ${a.flat}`, a.porch && `подъезд ${a.porch}`, a.floor && `этаж ${a.floor}`, a.door && `домофон ${a.door}`, o.contact.comment].filter(Boolean).join(", "),
-          { client_order_id: o.no }),
+          { client_order_id: o.no, ...(a.flat ? { apartment_number: a.flat } : {}), ...(a.porch ? { entrance_number: a.porch } : {}),
+            ...(a.floor ? { floor_number: a.floor } : {}), ...(a.door ? { intercom_code: a.door } : {}) }),
       ],
     };
   }

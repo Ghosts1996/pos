@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/models/fiscal_receipt.dart';
+import 'package:hookah_pos/services/atol_local_kassa.dart';
 import 'package:hookah_pos/services/egais_service.dart';
 import 'package:hookah_pos/services/kassa_service.dart';
 import 'package:hookah_pos/services/printer_service.dart';
@@ -105,6 +106,8 @@ void main() {
     final requests = <String>[];
     var tokenCalls = 0;
     var failFirstSell = false;
+    int? sellStatus;
+    Object? sellReply;
     var lastVersion = '';
     Map<String, dynamic>? lastSell;
 
@@ -134,7 +137,10 @@ void main() {
             req.response.write(jsonEncode({'token': 'T$tokenCalls', 'error': null}));
           }
         } else if (path == '/possystem/v5/G1/sell') {
-          if (failFirstSell && req.headers.value('Token') == 'T1') {
+          if (sellStatus != null) {
+            req.response.statusCode = sellStatus!;
+            req.response.write(jsonEncode(sellReply));
+          } else if (failFirstSell && req.headers.value('Token') == 'T1') {
             req.response.statusCode = 401;
             req.response.write(jsonEncode({'error': {'code': 11, 'text': 'Токен устарел'}}));
           } else {
@@ -200,6 +206,20 @@ void main() {
       failFirstSell = false;
       expect(res.success, isTrue, reason: res.errorMessage);
       expect(tokenCalls, 2);
+    });
+
+    test('чек с этим номером уже принят (код 33) — берём его, второй не пробиваем; касса перегружена — в очередь', () async {
+      sellStatus = 400;
+      sellReply = {'uuid': 'u-1', 'status': 'wait', 'error': {'code': 33, 'text': 'В системе существует чек с external_id', 'type': 'system'}};
+      var res = await kassa().sendReceipt(receipt);
+      expect([res.success, res.fiscalDocumentNumber], [true, '42'], reason: res.errorMessage);
+      sellReply = {'status': 'fail', 'error': {'code': 32, 'text': 'Ошибка валидации', 'type': 'system'}};
+      res = await kassa().sendReceipt(receipt);
+      expect([res.success, res.unreachable], [false, false]);
+      sellStatus = 503;
+      res = await kassa().sendReceipt(receipt);
+      expect(res.unreachable, isTrue);
+      sellStatus = null;
     });
 
     test('неверный пароль — понятная ошибка, а не Map', () async {
@@ -275,6 +295,8 @@ void main() {
       expect(items[1]['sectoral_item_props'], [
         {'federal_id': '030', 'date': '21.11.2023', 'number': '1944', 'value': 'UUID=b1c2&Time=1727337600000'},
       ]);
+      expect(items[1]['planned_status'], 1, reason: 'без статуса АТОЛ чек с маркировкой не примет');
+      expect(items[0].containsKey('planned_status'), isFalse);
       expect(items[2]['payment_object'], 33, reason: 'товар с маркировкой');
       expect(items[2].containsKey('sectoral_item_props'), isFalse);
       expect((r['payments'] as List).map((p) => (p as Map)['type']), [0, 1, 2]);
@@ -288,6 +310,31 @@ void main() {
         payments: [FiscalPayment('cash', 300)],
       ))['receipt'] as Map;
       expect(r['client'], {'email': 'lounge@mail.ru'});
+    });
+
+    test('возврат маркированного товара и короткий код (пачка): статус и вид кода у всех касс', () {
+      const pack = "00000046198488X?io+qCABm8wAYa";
+      const back = FiscalReceipt(
+        receiptId: 'b1',
+        refund: true,
+        items: [
+          FiscalReceiptItem(name: 'Вода', price: 150, quantity: 1, markingCode: code),
+          FiscalReceiptItem(name: 'Пиво', price: 500, quantity: 0.5, unit: 'l', markingCode: code),
+          FiscalReceiptItem(name: 'Пачка', price: 200, quantity: 1, markingCode: pack),
+        ],
+        payments: [FiscalPayment('cash', 600)],
+      );
+      final a = ((atol.buildReceiptBody(back)['receipt'] as Map)['items'] as List).cast<Map>();
+      expect(a.map((i) => i['planned_status']), [3, 4, 3]);
+      expect(a[2]['mark_code'], {'short': pack});
+      final od = OrangeDataKassaService(inn: '7700000000', clientCertPem: 'c', clientKeyPem: 'k');
+      expect(((od.buildDocument(back)['content'] as Map)['positions'] as List).map((p) => (p as Map)['plannedStatus']), [3, 4, 3]);
+      final l = AtolLocalKassaService(address: '10.0.0.2').buildTask(back);
+      expect(l['validateMarkingCodes'], isTrue);
+      expect((l['items'] as List).map((i) => ((i as Map)['imcParams'] as Map)['itemEstimatedStatus']), ['itemPieceReturn', 'itemDryReturn', 'itemPieceReturn']);
+      final plain = AtolLocalKassaService(address: '10.0.0.2').buildTask(const FiscalReceipt(
+          receiptId: 'p', items: [FiscalReceiptItem(name: 'Чай', price: 100, quantity: 1)], payments: [FiscalPayment('cash', 100)]));
+      expect(plain.containsKey('validateMarkingCodes'), isFalse);
     });
 
     test('OrangeData: ФФД 1.2, коды НДС 22/5/без НДС, itemCode и отраслевой реквизит', () {

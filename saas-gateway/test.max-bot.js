@@ -119,7 +119,7 @@ const fetchImpl = async (url, opts = {}) => {
   const ok = (data) => ({ status: 200, json: async () => data });
   if (token !== "maxtoken_venue_A_0123456789abcdef") return { status: 401, json: async () => ({ code: "verify.token", message: "Invalid access_token" }) };
   if (path === "me" && method === "GET") return ok({ user_id: 9001, name: "Кафе А", username: "cafe_a_bot", is_bot: true });
-  if (path === "me" && method === "PATCH") return ok({ user_id: 9001 });
+  if (path === "me/commands" && method === "PATCH") return ok({ user_id: 9001 });
   if (path === "subscriptions" && method === "GET") return ok({ subscriptions: subs });
   if (path === "subscriptions" && method === "POST") { subs = [{ url: body.url, time: 1 }]; return ok({ success: true }); }
   if (path === "subscriptions" && method === "DELETE") { subs = subs.filter((s) => s.url !== u.searchParams.get("url")); return ok({ success: true }); }
@@ -160,7 +160,7 @@ const lastText = (q) => { const l = sentTo(q); return l.length ? String(l[l.leng
   assert.deepStrictEqual(reply[0].payload.buttons, [[{ type: "message", text: "💰 Выручка" }]], "кнопки внизу Telegram — кнопки «отправить текст»");
   assert.deepStrictEqual(keyboardOf({ remove_keyboard: true }), [], "убрать клавиатуру");
   const colored = keyboardOf({ inline_keyboard: [[{ text: "Да", callback_data: "x", style: "success" }, { text: "Нет", callback_data: "y", style: "danger" }, { text: "Ок", callback_data: "z" }]] });
-  assert.deepStrictEqual(colored[0].payload.buttons[0].map((b) => b.intent), ["positive", "negative", undefined], "цвет кнопки → intent MAX");
+  assert.ok(colored[0].payload.buttons[0].every((b) => Object.keys(b).sort().join() === "payload,text,type"), "полей, которых нет в описании MAX, не шлём");
   assert.deepStrictEqual(keyboardOf({ inline_keyboard: [] }), []);
   assert.strictEqual(keyboardOf(undefined), undefined);
   // События MAX → вид Telegram.
@@ -198,7 +198,7 @@ const lastText = (q) => { const l = sentTo(q); return l.length ? String(l[l.leng
   assert.ok(sub.body.update_types.includes("message_callback") && sub.body.update_types.includes("bot_started"));
   assert.ok(calls.every((c) => !c.path.includes(TOKEN) && !Object.values(c.query).includes(TOKEN)), "ключ — только в заголовке");
   await tick();
-  const cmds = calls.find((c) => c.method === "PATCH" && c.path === "me");
+  const cmds = calls.find((c) => c.method === "PATCH" && c.path === "me/commands");
   assert.ok(cmds && cmds.body.commands.some((c) => c.name === "id" && /MAX ID/.test(c.description)), "команды бота в MAX");
 
   const hook = (update, secret = store.get("maxBots/A").hookSecret) => {

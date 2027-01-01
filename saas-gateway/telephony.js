@@ -24,6 +24,7 @@ const KEY_RE = /^[A-Za-z0-9]{24}$/;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 const PER_MINUTE = 60;
 const SAME_CALL_MS = 90 * 1000;
+const CALL_ID_MS = 30 * 60 * 1000;
 const KEEP_MS = 2 * 24 * 3600 * 1000;
 const PHONE_KEYS = ["phone", "from", "caller", "caller_id", "callerid", "callerIdNum", "CallerIDNum", "calleridnum", "numa", "src", "src_num",
   "from_number", "fromNumber", "client_phone", "clientPhone", "number", "ani", "msisdn", "contact_phone_number"];
@@ -86,12 +87,20 @@ function parseCallEvent({ query = {}, body = {}, path = "", salt = "" }) {
     return { incoming: true, phone, callId: String(j.entry_id || j.call_id || ""), line: normalizePhone((j.to || {}).line_number || (j.to || {}).number), provider: "mango" };
   }
   const all = { ...query, ...body };
+  // «Сипуни»: события номерами — 1 начало, 2 и 4 конец, 3 ответ; src_type 2 — звонит сотрудник.
+  if (all.src_num != null && /^\d$/.test(String(all.event ?? ""))) {
+    if (String(all.event) !== "1") return { incoming: false, reason: `событие ${all.event}` };
+    if (String(all.src_type || "1") !== "1" || String(all.is_inner_call || "") === "1") return { incoming: false, reason: "исходящий звонок" };
+    const phone = normalizePhone(all.src_num);
+    if (phone.length < 10) return { incoming: false, reason: "нет номера звонящего" };
+    return { incoming: true, phone, callId: String(all.call_id || "").slice(0, 80), line: normalizePhone(all.dst_num), provider: "sipuni" };
+  }
   // Общий случай: любая АТС с «вызовом адреса». Событие, если оно есть, —
   // только начало входящего; завершение, ответ и исходящие пропускаем.
   for (const k of EVENT_KEYS) {
     if (all[k] == null || typeof all[k] === "object") continue;
     const v = String(all[k]).toLowerCase();
-    if (/out|end|hang|finish|disconnect|answer|complete|missed|record|summary|cancel/.test(v)) return { incoming: false, reason: `событие ${v}` };
+    if (/out|end|hang|finish|connect|answer|accept|complete|missed|record|summary|cancel|transfer|history|contact/.test(v)) return { incoming: false, reason: `событие ${v}` };
   }
   let phone = "";
   for (const k of PHONE_KEYS) {
@@ -242,8 +251,9 @@ function createTelephony(deps) {
     const sub = parts.slice(1).join("/");
     const url = new URL(`http://x${req.url}`);
     const query = Object.fromEntries(url.searchParams);
-    const ok = (text = "ok") => {
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    // «Сипуни» ждёт {"success":true}, иначе перестаёт присылать события; остальным ответ не важен.
+    const ok = (text = '{"success":true}') => {
+      res.writeHead(200, { "Content-Type": `${text[0] === "{" ? "application/json" : "text/plain"}; charset=utf-8`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       res.end(text);
     };
     // «Новофон»/Zadarma проверяют адрес: вернуть zd_echo как есть.
@@ -268,6 +278,12 @@ function createTelephony(deps) {
     const last = recent.get(rk) || 0;
     if (now() - last < SAME_CALL_MS) return ok();
     recent.set(rk, now());
+    // Долгий разговор: позднее событие того же звонка — не новый звонок.
+    if (ev.callId) {
+      const ck = `${venue.tid}#${ev.callId}`;
+      if (now() - (recent.get(ck) || 0) < CALL_ID_MS) return ok();
+      recent.set(ck, now());
+    }
     if (recent.size > 5000) recent.clear();
     await recordCall(venue.tid, ev);
     return ok();

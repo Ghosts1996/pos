@@ -14,7 +14,8 @@
  * API MAX (официальные клиенты max-messenger/max-bot-api-client-go и -ts):
  * адрес https://platform-api2.max.ru (прежний — platform-api.max.ru), ключ
  * бота — в заголовке Authorization как есть; вебхук — POST /subscriptions
- * с секретом, MAX присылает его в заголовке X-Max-Bot-Api-Secret.
+ * с секретом, MAX присылает его в заголовке X-Max-Bot-Api-Secret. Сертификат
+ * нового адреса выпущен Минцифры — поэтому ruFetch, а не fetch.
  *
  * Чаты: личный чат в telegram.js — это ID человека (как в Telegram), поэтому
  * сообщение в личный чат уходит параметром user_id, а в группу — chat_id
@@ -24,6 +25,8 @@
  * Серверы MAX — в России. Всё равно, как и в Telegram, имён и телефонов
  * гостей и сотрудников бот не отправляет.
  */
+
+const { ruFetch } = require("./ru-http");
 
 const BASES = (process.env.MAX_API_BASE || "https://platform-api2.max.ru,https://platform-api.max.ru")
   .split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
@@ -42,11 +45,8 @@ function keyboardOf(markup) {
     rows = markup.inline_keyboard.map((row) => (row || []).map((b) => {
       if (!b || !b.text) return null;
       if (b.url) return { type: "link", text: String(b.text).slice(0, 128), url: String(b.url) };
-      // Цвет кнопки Telegram (style) → intent MAX: зелёная/синяя — positive, красная — negative.
-      const intent = b.style === "danger" ? "negative" : b.style === "success" || b.style === "primary" ? "positive" : "";
-      if (b.callback_data != null) {
-        return { type: "callback", text: String(b.text).slice(0, 128), payload: String(b.callback_data), ...(intent ? { intent } : {}) };
-      }
+      // Цвета кнопок (style) в описании API MAX нет — лишнее поле не шлём.
+      if (b.callback_data != null) return { type: "callback", text: String(b.text).slice(0, 128), payload: String(b.callback_data) };
       return null;
     }).filter(Boolean));
   } else if (Array.isArray(markup.keyboard)) {
@@ -68,7 +68,7 @@ const fromOf = (u) => (u && u.user_id ? {
 } : null);
 
 function createMaxApi({ fetchImpl } = {}) {
-  const doFetch = fetchImpl || fetch;
+  const doFetch = fetchImpl || ruFetch;
   // Положительные ID групп (на случай, если MAX их выдаст): им — chat_id.
   const groups = new Set();
   // Текст отправленных сообщений: правка только кнопок у MAX — это правка
@@ -155,7 +155,8 @@ function createMaxApi({ fetchImpl } = {}) {
         return { url: s.url || "", allowed_updates: [] };
       }
       case "setMyCommands":
-        await req(token, "PATCH", "me", { body: { commands: (p.commands || []).map((c) => ({ name: c.command, description: c.description })) } });
+        // До 32 команд; отдельный адрес — раньше это была правка всего бота (PATCH /me).
+        await req(token, "PATCH", "me/commands", { body: { commands: (p.commands || []).slice(0, 32).map((c) => ({ name: c.command, description: c.description })) } });
         return true;
       case "getChat": {
         const c = await req(token, "GET", `chats/${encodeURIComponent(String(p.chat_id))}`);

@@ -231,6 +231,25 @@ test("Сбер и Альфа: register.do в копейках, боевой и �
   }
 });
 
+test("Сбер и Альфа: логин заведён на новом шлюзе — находим его сами и запоминаем", async () => {
+  for (const [provider, test, home] of [["sber", false, "ecommerce.sberbank.ru/ecomm/gw/partner/api/v1"], ["sber", true, "ecomtest.sberbank.ru/ecomm/gw/partner/api/v1"],
+    ["alfa", false, "pay.alfabank.ru/payment/rest"]]) {
+    const { pay, calls } = makePay((url) => ({ status: 200, text: JSON.stringify(url.startsWith(`https://${home}/`)
+      ? (/register\.do/.test(url) ? { orderId: "n-1", formUrl: "https://bank/pay" } : { errorCode: "0", orderStatus: 2 })
+      : { errorCode: "5", errorMessage: "Доступ запрещён" }) }));
+    const c = { provider, login: "shop-api", password: "pw", test };
+    assert.equal((await pay.createPayment(c, { tenantId: "t1", amount: 10, orderId: "g", description: "x" })).providerId, "n-1");
+    assert.equal(calls.length, 2);
+    assert.equal(await pay.bankStatus(c, "n-1"), "paid");
+    assert.equal(calls.length, 3, "второй раз — сразу по верному адресу");
+    assert.ok(calls[2].url.startsWith(`https://${home}/`));
+  }
+  // Банк ответил другой ошибкой — второй раз не регистрируем.
+  const { pay, calls } = makePay(() => ({ status: 200, text: JSON.stringify({ errorCode: "1", errorMessage: "Номер заказа занят" }) }));
+  await assert.rejects(pay.createPayment({ provider: "sber", login: "a", password: "b" }, { tenantId: "t1", amount: 10, orderId: "g", description: "x" }), /Номер заказа занят/);
+  assert.equal(calls.length, 1);
+});
+
 test("Сбер: отказ банка — его текст, а не «ошибка 500»", async () => {
   const { pay } = makePay(() => ({ status: 200, text: JSON.stringify({ errorCode: "5", errorMessage: "Access denied" }) }));
   await assert.rejects(
@@ -474,7 +493,7 @@ test("Райффайзенбанк СБП: QR без ключа, статус и
   });
   const c = { provider: "raiffeisen", login: "MA0000000552", password: "key", test: false };
   const r = await pay.createPayment(c, { tenantId: "t1", amount: 1234.5, orderId: "gabc123", description: "Доставка" });
-  assert.equal(calls[0].url, "https://e-commerce.raiffeisen.ru/api/sbp/v1/qr/register");
+  assert.equal(calls[0].url, "https://pay.raif.ru/api/sbp/v1/qr/register");
   assert.equal(calls[0].headers.Authorization, undefined, "регистрация QR — без ключа");
   const body = JSON.parse(calls[0].body);
   assert.equal(body.amount, 1234.5, "сумма в рублях");
@@ -485,10 +504,10 @@ test("Райффайзенбанк СБП: QR без ключа, статус и
   assert.equal(r.providerId, "AD100004BAL7227F9BNP6KNE007J9B3K");
   assert.match(r.url, /^https:\/\/qr\.nspk\.ru\//);
   assert.equal(await pay.bankStatus(c, r.providerId), "paid");
-  assert.equal(calls[1].url, "https://e-commerce.raiffeisen.ru/api/sbp/v1/qr/AD100004BAL7227F9BNP6KNE007J9B3K/payment-info");
+  assert.equal(calls[1].url, "https://pay.raif.ru/api/sbp/v1/qr/AD100004BAL7227F9BNP6KNE007J9B3K/payment-info");
   await pay.cancelPayment(c, r.providerId);
   assert.equal(calls[2].method, "DELETE");
-  assert.equal(calls[2].url, "https://e-commerce.raiffeisen.ru/api/sbp/v2/qrs/AD100004BAL7227F9BNP6KNE007J9B3K");
+  assert.equal(calls[2].url, "https://pay.raif.ru/api/sbp/v2/qrs/AD100004BAL7227F9BNP6KNE007J9B3K");
   assert.equal(calls[2].headers.Authorization, "Bearer key");
   for (const [ps, want] of [["DECLINED", "failed"], ["IN_PROGRESS", "pending"], ["NO_INFO", "pending"]]) {
     const { pay: p } = makePay(() => ({ status: 200, text: JSON.stringify({ code: "SUCCESS", paymentStatus: ps }) }));
@@ -507,7 +526,7 @@ test("Райффайзенбанк: проверка подключения — 
   let { pay, calls } = makePay(reply(200));
   let r = await pay.checkCreds(c);
   assert.equal(r.ok, true);
-  assert.ok(calls[0].url.startsWith("https://test.ecom.raiffeisen.ru/api/"), "тестовый контур");
+  assert.ok(calls[0].url.startsWith("https://pay-test.raif.ru/api/"), "тестовый контур");
   assert.ok(calls.some((x) => x.method === "DELETE"), "проверочный QR отменён");
   ({ pay } = makePay(reply(401)));
   r = await pay.checkCreds(c);

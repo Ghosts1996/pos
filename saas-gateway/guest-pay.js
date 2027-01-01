@@ -30,22 +30,26 @@ const { requisitesProblem } = require("./requisites");
  */
 const crypto = require("crypto");
 const dns = require("dns");
-const fs = require("fs");
 const https = require("https");
 const { privateIp } = require("./net-guard");
-const path = require("path");
-const tls = require("tls");
+const { RU_CA } = require("./ru-http");
 
 const TBANK_URL = "https://securepay.tinkoff.ru/v2";
 const ROBOKASSA_PAY_URL = "https://auth.robokassa.ru/Merchant/Index.aspx";
 const ROBOKASSA_STATE_URL = "https://auth.robokassa.ru/Merchant/WebService/Service.asmx/OpStateExt";
+// Второй адрес — новый шлюз того же банка: логин магазина живёт на одном из
+// двух, какой достался заведению — узнаём сами (rbs()).
+const RBS_ALT = {
+  sber: { prod: "https://ecommerce.sberbank.ru/ecomm/gw/partner/api/v1", test: "https://ecomtest.sberbank.ru/ecomm/gw/partner/api/v1" },
+  alfa: { prod: "https://pay.alfabank.ru/payment/rest" },
+};
 const RBS_URLS = {
   sber: { prod: "https://securepayments.sberbank.ru/payment/rest", test: "https://3dsec.sberbank.ru/payment/rest" },
   alfa: { prod: "https://payment.alfabank.ru/payment/rest", test: "https://alfa.rbsuat.com/payment/rest" },
   vtb: { prod: "https://platezh.vtb24.ru/payment/rest", test: "https://vtb.rbsuat.com/payment/rest" },
   mts: { prod: "https://oplata.mtsbank.ru/payment/rest", test: "https://mts.rbsuat.com/payment/rest" },
 };
-const RAIF_URLS = { prod: "https://e-commerce.raiffeisen.ru/api", test: "https://test.ecom.raiffeisen.ru/api" };
+const RAIF_URLS = { prod: "https://pay.raif.ru/api", test: "https://pay-test.raif.ru/api" };
 const ROBOKASSA_HASHES = ["md5", "sha1", "sha256", "sha384", "sha512"];
 
 /** Банки, через которые гость платит онлайн. id хранится в настройках. */
@@ -76,12 +80,6 @@ const SHARE_TTL_MS = 10 * 60 * 1000;
 const PENDING_TTL_MS = 40 * 60 * 1000;
 
 const round2 = (v) => Math.round(v * 100) / 100;
-
-let RU_ROOT = "";
-try {
-  RU_ROOT = fs.readFileSync(path.join(__dirname, "certs", "russian_trusted_root_ca.pem"), "utf8");
-} catch (_) { /* без файла — только стандартные корни */ }
-const BANK_CA = RU_ROOT ? [...tls.rootCertificates, RU_ROOT] : undefined;
 
 class BankUnreachable extends Error {}
 
@@ -131,7 +129,7 @@ function bankHttp(url, { method = "GET", headers = {}, body = null, timeoutMs = 
       path: u.pathname + u.search,
       method,
       headers: { ...headers, ...(payload ? { "Content-Length": payload.length } : {}) },
-      ca: BANK_CA,
+      ca: RU_CA,
       timeout: timeoutMs,
       ...(publicOnly ? { lookup: publicLookup } : {}),
     }, (res) => {
@@ -385,14 +383,36 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     return data;
   }
 
-  async function rbs(c, method, params) {
-    const r = await call(`${rbsBase(c)}/${method}`, {
+  async function rbsAt(base, c, method, params) {
+    const r = await call(`${base}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form({ userName: c.login, password: c.password, ...params }),
       publicOnly: c.provider === "rbs_custom",
     }, bankName(c));
     return parseJson(r.text);
+  }
+
+  /**
+   * Сбер и Альфа переводят магазины на новый шлюз: команды те же, адрес
+   * другой, а на «не своём» логин не подходит (код 5). Отказ во входе ничего
+   * не создаёт, поэтому пробуем второй адрес; где пустили — запоминаем.
+   */
+  const rbsHome = new Map(); // «банк|контур|логин» → адрес, который принял логин
+  async function rbs(c, method, params) {
+    const first = rbsBase(c);
+    const second = (RBS_ALT[c.provider] || {})[c.test ? "test" : "prod"];
+    if (!second) return rbsAt(first, c, method, params);
+    const key = `${c.provider}|${c.test ? 1 : 0}|${c.login}`;
+    const home = rbsHome.get(key) || first;
+    const data = await rbsAt(home, c, method, params);
+    if (String(data.errorCode) !== "5") return data;
+    const other = home === first ? second : first;
+    const again = await rbsAt(other, c, method, params).catch(() => null);
+    if (!again || String(again.errorCode) === "5" || (again.errorCode === undefined && again.orderId === undefined && again.orderStatus === undefined)) return data;
+    if (rbsHome.size > 2000) rbsHome.clear();
+    rbsHome.set(key, other);
+    return again;
   }
 
   /** СБП Райффайзенбанка: регистрация QR без ключа, статус и отмена — с секретным ключом. */
@@ -1739,5 +1759,5 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
 module.exports = {
   createGuestPay, robokassaMismatch, tbankToken, tokenValid, sessionBill, amountDue, onlinePaySettings, robokassaSig, xmlCode, bookingPrepayDue,
   sellerReady, credsPrint, rbsCustomUrl, privateIp, moscowIso,
-  PROVIDERS, RBS_URLS, RAIF_URLS, SBP_ONLY, BankUnreachable,
+  PROVIDERS, RBS_URLS, RBS_ALT, RAIF_URLS, SBP_ONLY, BankUnreachable,
 };

@@ -121,10 +121,27 @@ const calls = async () => (await store.collection("tenants/tl1/incomingCalls").g
     assert.equal(fresh.provider, "mango");
     assert.equal(fresh.guest, undefined, "новый номер — без гостя");
 
+    // «Сипуни»: события номерами, ответ — {"success":true}.
+    const sip = (q) => req("GET", `/tel/${key}?call_id=S1&src_num=89161112233&src_type=1&dst_num=74951112233&dst_type=2&${q}`);
+    r = await sip("event=1");
+    assert.deepEqual(r.json, { success: true });
+    assert.equal((await calls()).filter((c) => c.tail === "2233" && c.provider === "sipuni").length, 1);
+    for (const q of ["event=2&status=ANSWER", "event=3", "event=4", "event=1&is_inner_call=1", "event=1&src_type=2"]) {
+      assert.equal(parseCallEvent({ query: Object.fromEntries(new URLSearchParams(`src_num=89164445566&src_type=1&${q}`)) }).incoming, false, q);
+    }
+    // «Мегафон», «Ростелеком»: ответ и перевод — не новый звонок.
+    for (const b of [{ cmd: "event", type: "ACCEPTED", phone: "79161112233" }, { cmd: "event", type: "TRANSFERRED", phone: "79161112233" }, { cmd: "contact", phone: "79161112233" },
+      { cmd: "history", type: "in", phone: "79161112233" }, { type: "incoming", state: "connected", from_number: "79161112233" }]) {
+      assert.equal(parseCallEvent({ body: b }).incoming, false, JSON.stringify(b));
+    }
+    for (const b of [{ cmd: "event", type: "INCOMING", phone: "79161112233" }, { type: "incoming", state: "new", from_number: "79161112233" }]) {
+      assert.equal(parseCallEvent({ body: b }).incoming, true, JSON.stringify(b));
+    }
+
     // Выключили — звонки не пишутся; проверочный звонок из кабинета — пишется.
     await req("POST", "/telephonyLink", { token: me.idToken, body: { tenantId: "tl1", action: "settings", enabled: false } });
     await req("GET", `/tel/${key}?phone=79998887766`);
-    assert.equal((await calls()).length, 2);
+    assert.equal((await calls()).length, 3);
     r = await req("POST", "/telephonyLink", { token: me.idToken, body: { tenantId: "tl1", action: "test" } });
     assert.equal(r.status, 200);
     assert.ok((await calls()).some((c) => c.test === true && c.tail === "0000"));

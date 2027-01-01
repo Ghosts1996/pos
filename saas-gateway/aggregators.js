@@ -71,7 +71,20 @@ const cleanPct = (v) => Math.max(0, Math.min(100, Math.round((Number(v) || 0) * 
 /** Ставка НДС позиции (или ставка кассы по умолчанию) в числах агрегатора: −1 — без НДС. */
 const vatOf = (vat, byDefault) => ({ vat22: 22, vat20: 20, vat10: 10, vat7: 7, vat5: 5, vat0: 0, none: -1 })[vat || byDefault || "none"] ?? -1;
 
-/** Меню заведения в формате Яндекс Еды (composition). */
+/**
+ * Выход порции, как его принимает Яндекс: целое число в «г» или «мл», других
+ * единиц нет. Выход не указан или в штуках — 1 г (поле обязательное); сколько
+ * таких позиций, видно в кабинете.
+ */
+function measureOf(m) {
+  const w = Number(m.weight);
+  const unit = String(m.weightUnit || "g");
+  const k = { g: 1, kg: 1000, ml: 1, l: 1000 }[unit];
+  if (!(w > 0) || !k) return { measure: 1, measureUnit: "г", known: false };
+  return { measure: Math.max(1, Math.round(w * k)), measureUnit: unit === "ml" || unit === "l" ? "мл" : "г", known: true };
+}
+
+/** Меню заведения в формате Яндекс Еды (composition, v2). */
 function yandexComposition(cats, items, { pct = 0, vat = "none" } = {}) {
   const used = new Set(items.map((m) => m.categoryId || "other"));
   return {
@@ -85,11 +98,12 @@ function yandexComposition(cats, items, { pct = 0, vat = "none" } = {}) {
       name: String(m.name || ""),
       description: String(m.description || "").slice(0, 500),
       price: marked(m.price, pct),
-      vat: vatOf(m.vat, vat),
-      measure: Number(m.weight) > 0 ? Number(m.weight) : 1,
-      measureUnit: m.weightUnit === "ml" || m.weightUnit === "l" ? "мл" : Number(m.weight) > 0 ? "г" : "шт",
+      // «Без НДС» — поля нет: отрицательных ставок в описании Яндекса не бывает.
+      ...(vatOf(m.vat, vat) >= 0 ? { vat: vatOf(m.vat, vat) } : {}),
+      measure: measureOf(m).measure,
+      measureUnit: measureOf(m).measureUnit,
       sortOrder: i,
-      images: /^https:\/\//.test(m.imageUrl || "") ? [{ url: m.imageUrl }] : [],
+      images: /^https:\/\//.test(m.imageUrl || "") ? [{ url: m.imageUrl, hash: crypto.createHash("sha1").update(m.imageUrl).digest("hex") }] : [],
       modifierGroups: (Array.isArray(m.modifierGroups) ? m.modifierGroups : []).filter((g) => g && Array.isArray(g.options) && g.options.length)
         .map((g, gi) => ({
           id: `${m.id}~${gi}`, name: String(g.name || "Добавки"),
@@ -233,6 +247,7 @@ function createAggregators(deps) {
     }
     const fresh = (await current(tid))[kind] || {};
     const venue = (await tenant(tid).collection("meta").doc("venueProfile").get()).data() || {};
+    const sold = kind === "yandex" && fresh.key ? (await menuOf(tid)).sellable : [];
     sendJson(res, 200, {
       kind,
       connected: !!fresh.key,
@@ -241,6 +256,8 @@ function createAggregators(deps) {
       secret: secretShown, // только сразу после создания
       markupPct: cleanPct(fresh.markupPct),
       takeawayOn: venue.deliveryEnabled === true,
+      // Яндекс показывает гостю вес порции: позиции без выхода и без фото.
+      menuCount: sold.length, noMeasure: sold.filter((m) => !measureOf(m).known).length, noPhoto: sold.filter((m) => !/^https:\/\//.test(m.imageUrl || "")).length,
       lastOrderAt: fresh.lastOrderAt && typeof fresh.lastOrderAt.toMillis === "function" ? fresh.lastOrderAt.toMillis() : null,
     });
   }
@@ -276,7 +293,7 @@ function createAggregators(deps) {
 
   // ------------------------------------------------ заказ
 
-  async function createOrder(v, source, { extId, items, comment = "", total = 0, pickupAt = null }) {
+  async function createOrder(v, source, { extId, items, comment = "", total = 0, pickupAt = null, hints = [], extra = {} }) {
     const { tid } = v;
     const h = hits.get(tid) || { n: 0, reset: now() + 3600e3 };
     if (h.reset <= now()) { h.n = 0; h.reset = now() + 3600e3; }
@@ -312,7 +329,7 @@ function createAggregators(deps) {
     const brief = (l) => [...new Set(l)].join("; ").slice(0, 300);
     const note = [
       lost.length ? `⚠️ Нет в этом чеке, свяжитесь с ${name === "Купер" ? "Купером" : "Яндекс Едой"}: ${brief(lost)}` : "",
-      doubt.length ? `⚠️ Проверьте: ${brief(doubt)}` : "", said,
+      doubt.length ? `⚠️ Проверьте: ${brief(doubt)}` : "", ...hints, said,
     ].filter(Boolean).join(" · ");
     let orderNo = 0;
     await db().runTransaction(async (tx) => {
@@ -326,7 +343,7 @@ function createAggregators(deps) {
       tx.set(sessionRef, {
         tableId: TAKEAWAY_TABLE, tableName: label, employeeName: name, employeeId: "", guestTag: "",
         orderType: "takeaway", orderNo, deliveryStatus: "new", source, clientUid: "", payMethod: "aggregator",
-        aggregatorOrderId: ext, aggregatorTotal: theirs || ourTotal, deliveryOpen: true, pricedLines: pricedLines(sellItems),
+        aggregatorOrderId: ext, aggregatorTotal: theirs || ourTotal, deliveryOpen: true, pricedLines: pricedLines(sellItems), ...extra,
         ...(note ? { deliveryComment: note } : {}),
         ...(pickupAt ? { pickupAt: Timestamp.fromMillis(pickupAt) } : {}),
         appTotal: ourTotal, startTime: nowTs, plannedEnd: Timestamp.fromMillis(now() + 3 * 3600e3),
@@ -414,8 +431,34 @@ function createAggregators(deps) {
 
   // ------------------------------------------------ Яндекс Еда
 
+  /** Когда меню менялось: дата прежняя — Яндекс не загружает его заново. */
+  async function menuChangedAt(v, menu) {
+    const hash = crypto.createHash("sha1").update(JSON.stringify(menu)).digest("hex");
+    if (v.c.menuHash === hash && v.c.menuAt) return v.c.menuAt;
+    const at = new Date(now()).toISOString();
+    await settingsRef(v.tid).set({ yandex: { menuHash: hash, menuAt: at } }, { merge: true }).catch(() => {});
+    return at;
+  }
+
+  /** Код курьера (его называют при выдаче), приборы, кто везёт — кассиру в заказ. */
+  function yandexHints(body) {
+    const di = body.deliveryInfo || {};
+    const code = String(di.pickupCode || "").replace(/[^\p{L}\d -]/gu, "").trim().slice(0, 20);
+    const persons = Math.floor(Number(body.persons));
+    return [
+      body.discriminator === "marketplace" ? "⚠️ Везёт само заведение: адрес и телефон гостя — в приложении Яндекс Еды" : "",
+      body.discriminator === "pickup" ? "Гость заберёт сам" : "",
+      code ? `Код курьера: ${code}` : "",
+      persons > 0 && persons <= 100 ? `Приборов: ${persons}` : "",
+    ].filter(Boolean);
+  }
+
   async function yandex(req, res, key, rest) {
-    const json = (code, body) => { res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); res.end(JSON.stringify(body)); };
+    const json = (code, body, type = "application/json") => {
+      res.writeHead(code, { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    const done = () => { res.writeHead(204, { "Cache-Control": "no-store" }); res.end(); };
     const v = await venueByKey("yandex", key);
     if (!v) return json(404, [{ code: 404, description: "integration not found" }]);
     if (rest === "security/oauth/token" && req.method === "POST") {
@@ -429,21 +472,28 @@ function createAggregators(deps) {
     }
     const auth = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
     const tok = tokens.get(auth);
-    if (!tok || tok.key !== key || tok.exp < now()) return json(401, [{ code: 401, description: "token expired" }]);
+    if (!tok || tok.key !== key || tok.exp < now()) return json(401, { reason: "Access token has been expired. You should request a new one" });
     const parts = rest.split("/").filter(Boolean);
+    if (parts[0] === "restaurants" && parts[1] === "availability" && req.method === "GET") {
+      const venue = (await tenant(v.tid).collection("meta").doc("venueProfile").get()).data() || {};
+      return json(200, { places: [{ id: key, enabled: venue.deliveryEnabled === true }] });
+    }
     if (parts[0] === "restaurants" && req.method === "GET") {
-      return json(200, { places: [{ id: key, title: String(v.t.name || "Заведение"), address: "" }] });
+      const venue = (await tenant(v.tid).collection("meta").doc("venueProfile").get()).data() || {};
+      return json(200, { places: [{ id: key, title: String(v.t.name || "Заведение"), address: String(venue.address || "").slice(0, 300) }] });
     }
     if (parts[0] === "menu" && parts[2] === "composition" && req.method === "GET") {
       const { categories, sellable, vat } = await menuOf(v.tid);
-      return json(200, yandexComposition(categories, sellable, { pct: cleanPct(v.c.markupPct), vat }));
+      const menu = yandexComposition(categories, sellable, { pct: cleanPct(v.c.markupPct), vat });
+      return json(200, { ...menu, lastChange: await menuChangedAt(v, menu) }, "application/vnd.eats.menu.composition.v2+json");
     }
+    if (parts[0] === "menu" && parts[2] === "promos" && req.method === "GET") return json(200, { promoItems: [] });
     if (parts[0] === "menu" && parts[2] === "availability" && req.method === "GET") {
       // Вне часов подачи («Завтраки» вечером) — как в стоп-листе. Уже принятый
       // агрегатором и оплаченный заказ из-за часов не отклоняем.
       const { sellable, catMap } = await menuOf(v.tid);
       const local = localNow(new Date(now()), v.t.timezone);
-      return json(200, { items: sellable.filter((m) => m.available === false || !servedAt(serveOf(m.categoryId, catMap), local)).map((m) => ({ itemId: m.id, stock: 0 })), modifiers: [] });
+      return json(200, { items: sellable.filter((m) => m.available === false || !servedAt(serveOf(m.categoryId, catMap), local)).map((m) => ({ itemId: m.id, stock: 0 })), modifiers: [] }, "application/vnd.eats.menu.availability.v2+json");
     }
     if (parts[0] === "order" && parts.length === 1 && req.method === "POST") {
       const body = parse(await readBody(req, 262144));
@@ -452,7 +502,8 @@ function createAggregators(deps) {
       try {
         const r = await createOrder(v, "yandex_eda", {
           extId: body.eatsId || body.orderId || body.id, items: body.items, comment: body.comment,
-          total: pay.itemsCost ?? pay.total, pickupAt: Date.parse(di.courierArrivementDate || di.deliveryDate || "") || null,
+          total: pay.itemsCost ?? pay.total, pickupAt: Date.parse(di.courierArrivementDate || di.clientArrivementDate || di.deliveryDate || "") || null,
+          hints: yandexHints(body), extra: { aggregatorKind: ["yandex", "marketplace", "pickup"].includes(body.discriminator) ? body.discriminator : "yandex" },
         });
         return json(200, { result: "OK", orderId: r.orderId });
       } catch (e) {
@@ -464,12 +515,27 @@ function createAggregators(deps) {
       if (!s) return json(404, [{ code: 404, description: "order not found" }]);
       const d = s.data();
       if (parts[2] === "status" && req.method === "GET") {
-        return json(200, { status: YANDEX_STATUS[d.deliveryStatus] || "NEW", comment: d.deliveryStatus === "cancelled" ? String(d.cancelReason || "") : "",
+        // Везёт само заведение или забирает гость — «выдан» у Яндекса это «доставлен».
+        const st = d.deliveryStatus === "done" && ["marketplace", "pickup"].includes(d.aggregatorKind) ? "DELIVERED" : YANDEX_STATUS[d.deliveryStatus] || "NEW";
+        return json(200, { status: st, comment: d.deliveryStatus === "cancelled" ? String(d.cancelReason || "") : "",
           updatedAt: new Date(d.deliveryStatusAt && d.deliveryStatusAt.toMillis ? d.deliveryStatusAt.toMillis() : now()).toISOString() });
       }
+      // Яндекс сам сообщает: отменён, забрал курьер, доставлен.
+      if (parts[2] === "status" && req.method === "PUT") {
+        const body = parse(await readBody(req, 65536));
+        if (body.status === "CANCELLED") {
+          const paid = list(body.attributes).includes("paid") ? "Яндекс Еда обещает оплатить заказ" : "";
+          await cancel(v, s, "yandex", [body.comment, paid].filter(Boolean).join(". "));
+        }
+        return done();
+      }
+      if (parts[2] === "courier" && ["PUT", "POST"].includes(req.method)) return done(); // где курьер, касса не показывает
       if (!parts[2] && req.method === "GET") {
-        return json(200, { eatsId: d.aggregatorOrderId, restaurantId: key, comment: d.deliveryComment || "",
-          items: list(d.pricedLines).map((i) => ({ id: i.id, name: i.name, quantity: i.qty, price: i.price })), status: YANDEX_STATUS[d.deliveryStatus] || "NEW" });
+        const at = d.pickupAt && d.pickupAt.toMillis ? new Date(d.pickupAt.toMillis()).toISOString() : new Date(now()).toISOString();
+        return json(200, { discriminator: d.aggregatorKind || "yandex", platform: "YE", eatsId: d.aggregatorOrderId, restaurantId: key, comment: d.deliveryComment || "",
+          items: list(d.pricedLines).map((i) => ({ id: i.id, name: i.name, quantity: i.qty, price: i.price, modifications: [], promos: [] })), promos: [],
+          paymentInfo: { itemsCost: Number(d.appTotal) || 0, paymentType: "CARD" }, deliveryInfo: { courierArrivementDate: at },
+          status: YANDEX_STATUS[d.deliveryStatus] || "NEW" }, "application/vnd.eats.order.v2+json");
       }
       if (!parts[2] && req.method === "DELETE") {
         const body = parse(await readBody(req, 65536));
@@ -491,7 +557,9 @@ function createAggregators(deps) {
     const json = (code, body) => { res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); res.end(JSON.stringify(body)); };
     const v = await venueByKey("kuper", key);
     if (!v) return json(404, { error: "not found" });
-    const auth = String(req.headers.authorization || req.headers["x-api-key"] || "").replace(/^Bearer\s+/i, "").trim();
+    // Купер присылает постоянный токен заголовком client-token или паролем Basic.
+    const given = String(req.headers["client-token"] || req.headers.authorization || req.headers["x-api-key"] || "").trim();
+    const auth = /^Basic\s/i.test(given) ? Buffer.from(given.replace(/^Basic\s+/i, ""), "base64").toString("utf8").replace(/^[^:]*:/, "") : given.replace(/^Bearer\s+/i, "").trim();
     if (!auth || !safeEq(sha(auth), v.c.secretHash || "")) return json(401, { error: "unauthorized" });
     const parts = rest.split("/").filter(Boolean);
     if (req.method === "GET" && parts[0] === "menu") {
@@ -507,8 +575,10 @@ function createAggregators(deps) {
     }
     if (req.method === "POST") {
       const b = parse(await readBody(req, 262144));
-      const o = [b.order, b.data, b.payload].find((x) => x && typeof x === "object") || b;
-      const event = String(b.event || b.event_type || b.type || o.status || "").toLowerCase();
+      // Событие бывает и строкой, и объектом { type, payload }.
+      const ev = b.event && typeof b.event === "object" ? b.event : {};
+      const o = [ev.payload, ev.order, b.order, b.data, b.payload].find((x) => x && typeof x === "object") || b;
+      const event = String(ev.type || ev.name || (typeof b.event === "string" ? b.event : "") || b.event_type || b.type || o.status || "").toLowerCase();
       const ext = o.id ?? o.order_id ?? o.orderId ?? o.number ?? o.uuid;
       if (/cancel/.test(event)) {
         const extRef = await db().collection("tenants").doc(v.tid).collection("aggregatorOrders")
@@ -531,7 +601,7 @@ function createAggregators(deps) {
       try {
         const r = await createOrder(v, "kuper", {
           extId: ext, items, comment: o.comment || o.customer_comment || "",
-          total: o.total ?? o.total_price ?? o.items_total ?? 0,
+          total: o.total && typeof o.total === "object" ? o.total.totalPrice ?? o.total.total_price ?? o.total.total ?? 0 : o.total ?? o.total_price ?? o.totalPrice ?? o.items_total ?? 0,
         });
         return json(200, { ok: true, orderId: r.orderId, number: r.orderNo });
       } catch (e) {

@@ -152,6 +152,19 @@ int orangeDataPaymentMethod(FiscalReceipt r) => r.creditPayment
                 ? 1
                 : 4;
 
+/// Планируемый статус маркированного товара (тег 2003): 1 — штучный продан,
+/// 2 — мерный (пиво из кеги) в стадии реализации, 3 — штучный возвращён,
+/// 4 — возвращена часть мерного.
+int plannedMarkStatus(FiscalReceipt r, FiscalReceiptItem i) => r.refund ? (i.measured ? 4 : 3) : (i.measured ? 2 : 1);
+
+/// Код в формате GS1 («01» + 14 цифр GTIN + «21…»): вода, пиво, молочка.
+/// Остальные («короткие», например пачка табака) касса пишет другим тегом.
+bool isGs1Mark(String code) => RegExp(r'^01\d{14}').hasMatch(code);
+
+/// Сервер кассы жив, но сейчас не принимает (перегружен, шлюз): чек не
+/// отклонён — ставим в очередь. Второй раз с тем же номером касса не пробьёт.
+bool isBusyStatus(int code) => code == 429 || code == 502 || code == 503 || code == 504;
+
 int orangeDataVatCode(FiscalVatRate v) => v.orangeDataCode;
 
 /// Вид оплаты (теги 1031/1081/1215/1217) в протоколе АТОЛ Онлайн:
@@ -388,7 +401,11 @@ class AtolCloudKassaService implements KassaService {
       'vat': {'type': i.vat.providerCode},
       if (marked) ...{
         'mark_processing_mode': '0',
-        'mark_code': {'gs1m': base64.encode(utf8.encode(i.markingCode!))},
+        // Короткий код АТОЛ ждёт как есть (до 38 знаков), GS1 — в base64.
+        'mark_code': isGs1Mark(i.markingCode!) || i.markingCode!.length > 38
+            ? {'gs1m': base64.encode(utf8.encode(i.markingCode!))}
+            : {'short': i.markingCode},
+        'planned_status': plannedMarkStatus(r, i), // без него АТОЛ чек с маркировкой не примет
         if (permit != null)
           'sectoral_item_props': [
             {
@@ -438,7 +455,15 @@ class AtolCloudKassaService implements KassaService {
         resp = await sell();
       }
 
+      if (isBusyStatus(resp.statusCode)) return FiscalReceiptResult.unreachable('АТОЛ Онлайн перегружен (${resp.statusCode})');
       final data = _json(resp);
+      // Код 33: чек с этим номером касса уже приняла — в прошлый раз до нас
+      // не дошёл ответ. Второй чек не нужен, берём первый.
+      final err = data['error'];
+      if (err is Map && '${err['code']}' == '33') {
+        final first = '${data['uuid'] ?? ''}';
+        return first.isEmpty ? FiscalReceiptResult.success(fiscalDocumentNumber: receipt.receiptId, pending: true) : await _pollReport(first);
+      }
       if (resp.statusCode != 200 && resp.statusCode != 201) {
         return FiscalReceiptResult.failure('Касса отклонила чек: ${_errorText(data, resp)}');
       }
@@ -610,7 +635,7 @@ class OrangeDataKassaService implements KassaService {
             'quantityMeasurementUnit': i.byKg ? 11 : i.byLiter ? 41 : 0, // 0 — штуки, 11 — кг, 41 — литры
             if (marked) ...{
               'itemCode': i.markingCode,
-              'plannedStatus': i.measured ? 2 : 1, // 1 — штучный, 2 — мерный товар (разливное пиво) реализован
+              'plannedStatus': plannedMarkStatus(receipt, i),
               if (permit != null)
                 'industryAttribute': {
                   'foivId': MarkingPermit.federalId,
@@ -648,12 +673,15 @@ class OrangeDataKassaService implements KassaService {
       final resp = await req.close().timeout(const Duration(seconds: 15));
       final respBody = await resp.transform(utf8.decoder).join();
 
-      if (resp.statusCode == 201 || resp.statusCode == 202) {
+      // 409 — чек с этим номером уже есть (прошлый ответ до нас не дошёл):
+      // не ошибка, берём его итог.
+      if (resp.statusCode == 201 || resp.statusCode == 202 || resp.statusCode == 409) {
         // await, а не bare return: клиент mTLS закрывается в finally сразу,
         // как только этот try-блок отдаст управление — если вернуть Future
         // без ожидания, опрос статуса ниже останется без соединения.
         return await _pollStatus(client, receipt.receiptId);
       }
+      if (isBusyStatus(resp.statusCode)) return FiscalReceiptResult.unreachable('OrangeData: очередь чеков заполнена (${resp.statusCode})');
       if (resp.statusCode == 401) {
         return const FiscalReceiptResult.failure(
             'OrangeData не принял подпись запроса (401) — проверьте «Ключ подписи» (private_key.pem) '

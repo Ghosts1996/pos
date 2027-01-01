@@ -25,12 +25,26 @@ const UPD = '<?xml version="1.0" encoding="windows-1251"?><Файл ИдФайл
 const calls = [];
 let diadocToken = "T1";
 let sbisSid = "S1";
+const kontur = { refresh: "R1", access: "", n: 0 };
 const json = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)), arrayBuffer: async () => Buffer.from(typeof body === "string" ? body : JSON.stringify(body)) });
 
 async function fakeFetch(url, opts = {}) {
   const u = new URL(url);
   calls.push({ url, headers: opts.headers || {}, body: opts.body });
   const auth = (opts.headers || {}).Authorization || "";
+  if (u.hostname === "identity.kontur.ru") {
+    const f = new URLSearchParams(opts.body);
+    if (u.pathname !== "/connect/token" || f.get("grant_type") !== "refresh_token" || f.get("client_secret") !== "SEC" || f.get("refresh_token") !== kontur.refresh) return json(400, { error: "invalid_grant" });
+    kontur.n += 1;
+    kontur.refresh = `R${kontur.n + 1}`; // прежний токен больше не действует
+    kontur.access = `A${kontur.n}`;
+    return json(200, { access_token: kontur.access, refresh_token: kontur.refresh, expires_in: 86400 });
+  }
+  if (u.hostname === "diadoc-api.kontur.ru" && /^Bearer /.test(auth)) {
+    if (auth !== `Bearer ${kontur.access}`) return json(401, "expired");
+    if (u.pathname === "/GetMyOrganizations") return json(200, { Organizations: [{ FullName: "ООО «Ключ»", Boxes: [{ BoxIdGuid: "box-9" }] }] });
+    if (u.pathname === "/V3/GetDocuments") return json(200, { Documents: [{ MessageId: "m1", EntityId: "e1", TypeNamedId: "UniversalTransferDocument", DocumentNumber: "9" }] });
+  }
   if (u.hostname === "diadoc-api.kontur.ru") {
     if (u.pathname === "/V3/Authenticate") {
       const b = JSON.parse(opts.body);
@@ -40,7 +54,7 @@ async function fakeFetch(url, opts = {}) {
     if (!auth.includes(`ddauth_token=${diadocToken}`)) return json(401, "expired");
     if (u.pathname === "/GetMyOrganizations") return json(200, { Organizations: [{ FullName: "ООО «Кафе»", Boxes: [{ BoxIdGuid: "box-1", Title: "Кафе" }] }] });
     if (u.pathname === "/V3/GetDocuments") {
-      assert.equal(u.searchParams.get("filterCategory"), "Any.Inbound");
+      assert.equal(u.searchParams.get("filterCategory"), "Any.InboundNotRevoked");
       return json(200, { Documents: [
         { MessageId: "m1", EntityId: "e1", TypeNamedId: "UniversalTransferDocument", DocumentNumber: "123", DocumentDate: "20.11.2026", CounteragentBoxId: "x", UniversalTransferDocumentMetadata: { Total: "15480.50" }, IndexKey: "k1" },
         { MessageId: "m2", EntityId: "e2", TypeNamedId: "Nonformalized", DocumentNumber: "письмо", IndexKey: "k2" },
@@ -64,7 +78,11 @@ async function fakeFetch(url, opts = {}) {
         "Вложение": [{ "Тип": "УпдСчфДоп", "Файл": { "Имя": "ON_NSCHFDOPPR_2.xml", "Ссылка": "https://online.sbis.ru/disk/api/v1/f1" } }] };
       if (b.method === "СБИС.СписокДокументов") {
         assert.equal(b.params["Фильтр"]["Тип"], "ДокОтгрВх");
-        return json(200, { result: { "Документ": [doc, { "Идентификатор": "g-2", "Номер": "без файла", "Вложение": [] }] } });
+        // Вторая страница — только по курсору, который сами отдали.
+        const pos = b.params["Фильтр"]["Навигация"]["Позиция"];
+        assert.ok(pos && typeof pos === "object", "первый запрос — с пустым курсором");
+        if (pos.c === 1) return json(200, { result: { "Документ": [{ ...doc, "Идентификатор": "g-3", "Номер": "78" }], "Навигация": { "ЕстьЕще": "Нет" } } });
+        return json(200, { result: { "Документ": [doc, { "Идентификатор": "g-2", "Номер": "без файла", "Вложение": [] }], "Навигация": { "ЕстьЕще": "Да", "СледующаяПозиция": { c: 1 } } } });
       }
       if (b.method === "СБИС.ПрочитатьДокумент") return json(200, { result: doc });
     }
@@ -112,12 +130,28 @@ test("Диадок: подключение, только УПД во входя�
   await assert.rejects(call("t1", { action: "file", id: "d|box-1|../../x|e" }), /Неверный документ/);
 });
 
+test("Диадок по ключу интеграции: новый токен обновления сохраняется, протухший доступ меняется сам", async () => {
+  await assert.rejects(call("t9", { action: "settings", settings: { provider: "diadoc", oidc: true, login: "cid", password: "SEC" } }), /Укажите токен обновления/);
+  const r = await call("t9", { action: "settings", settings: { provider: "diadoc", oidc: true, login: "cid", password: "SEC", refresh: "R1" } });
+  assert.deepEqual([r.data.oidc, r.data.orgName], [true, "ООО «Ключ»"]);
+  const raw = (await store.collection("edo").doc("t9").get()).data();
+  assert.equal(decrypt(secretKey(), raw.refreshEnc), kontur.refresh, "следующий вход — уже новым токеном");
+  kontur.access = "другой"; // доступ отозвали
+  assert.equal((await call("t9", { action: "list" })).data.docs.length, 1);
+  // Переключатель оповещений ключей не просит, смена способа входа — просит.
+  assert.equal((await call("t9", { action: "settings", settings: { provider: "diadoc", oidc: true, alerts: false } })).data.alerts, false);
+  await assert.rejects(call("t9", { action: "settings", settings: { provider: "diadoc", oidc: false } }), /Укажите логин/);
+  kontur.refresh = "чужой";
+  kontur.access = "ещё";
+  await assert.rejects(call("t9", { action: "list" }), /выпустите новый токен/);
+});
+
 test("СБИС: подключение, список с файлом УПД, файл по ссылке с сессией", async () => {
   await assert.rejects(call("t2", { action: "settings", settings: { provider: "sbis", login: "u", password: "x" } }), /Неверный логин или пароль/);
   const r = await call("t2", { action: "settings", settings: { provider: "sbis", login: "u", password: "pass" } });
   assert.equal(r.data.provider, "sbis");
   const l = await call("t2", { action: "list" });
-  assert.equal(l.data.docs.length, 1, "документ без файла не показываем");
+  assert.deepEqual(l.data.docs.map((d) => d.number), ["77", "78"], "обе страницы, документ без файла не показываем");
   assert.equal(l.data.docs[0].supplier, "ООО «Овощи»");
   assert.equal(l.data.docs[0].fileUrl, undefined, "ссылку на файл в кабинет не отдаём");
   const f = await call("t2", { action: "file", id: l.data.docs[0].id });

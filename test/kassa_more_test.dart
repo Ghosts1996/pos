@@ -44,6 +44,7 @@ FiscalReceipt receipt({
   String id = 'chk-1',
   bool refund = false,
   bool advance = false,
+  String mark = '0104600',
   List<FiscalPayment> payments = const [FiscalPayment('cash', 300), FiscalPayment('card', 291.5)],
   List<FiscalReceiptItem>? items,
 }) =>
@@ -54,11 +55,11 @@ FiscalReceipt receipt({
       cashier: 'Анна',
       buyerContact: 'guest@mail.ru',
       items: items ??
-          const [
-            FiscalReceiptItem(name: 'Суп', price: 350, quantity: 1, vat: FiscalVatRate.vat22),
-            FiscalReceiptItem(name: 'Креветки', price: 690, quantity: 0.35, unit: 'kg'),
+          [
+            const FiscalReceiptItem(name: 'Суп', price: 350, quantity: 1, vat: FiscalVatRate.vat22),
+            const FiscalReceiptItem(name: 'Креветки', price: 690, quantity: 0.35, unit: 'kg'),
             FiscalReceiptItem(
-                name: 'Пиво', price: 0, quantity: 0, paymentObject: FiscalPaymentObject.markedGood, markingCode: '0104600'),
+                name: 'Пиво', price: 0, quantity: 0, paymentObject: FiscalPaymentObject.markedGood, markingCode: mark),
           ],
       payments: payments,
     );
@@ -229,7 +230,8 @@ void main() {
       final items = cr['Items'] as List;
       expect((items[0] as Map)['Vat'], 22);
       expect((items[1] as Map)['UnitCode'], 11);
-      expect((items[2] as Map)['RawMarkCode'], base64.encode(utf8.encode('0104600')));
+      expect((items[2] as Map)['RawMarkCode'], '0104600', reason: 'как прочитал сканер');
+      expect((items[2] as Map)['ExpectedMarkItemStatus'], 1);
       final a = cr['Amounts'] as Map;
       final paid = (a['Cash'] as num) + (a['Electronic'] as num) + (a['AdvancePayment'] as num) + (a['Credit'] as num) + (a['Provision'] as num);
       expect(paid, closeTo(r.total, 0.001));
@@ -245,12 +247,36 @@ void main() {
       expect(res.success, isFalse);
       expect(res.errorMessage, contains('Неверный ИНН'));
       expect(((f.requests.first.body as Map)['Type']), 'IncomeReturn');
+      expect(((((f.requests.first.body as Map)['CustomerReceipt'] as Map)['Items'] as List)[2] as Map)['ExpectedMarkItemStatus'], 3);
       expect(await kassa().checkStatus(), contains('на связи'));
       f.reply = (m, p, b, h) async => p == '/kkt/receipt'
           ? {'Success': true, 'Model': {'Id': 'r2'}}
           : {'Success': true, 'Model': 'Error', 'Message': 'ФН переполнен'};
       res = await kassa().sendReceipt(receipt(id: 'chk-2'));
       expect(res.errorMessage, contains('ФН переполнен'));
+    });
+  });
+
+  group('CloudKassir: обрыв после приёма чека', () {
+    test('чек принят, дальше связи нет — второй раз не отправляем; перегружен — в очередь', () async {
+      final f = _Fake();
+      await f.start();
+      final k = CloudKassirKassaService(
+          baseUrl: f.url, publicId: 'pk_1', apiSecret: 'secret', inn: '7707083893', pollEvery: const Duration(milliseconds: 2));
+      f.reply = (m, p, b, h) async {
+        if (p == '/kkt/receipt') return {'Success': true, 'Model': {'Id': 'r7'}};
+        f.status = 502;
+        return {};
+      };
+      final ok = await k.sendReceipt(receipt());
+      expect([ok.success, ok.unreachable, ok.pending, ok.fiscalDocumentNumber], [true, false, true, 'r7']);
+      expect(f.requests.where((r) => r.path == '/kkt/receipt'), hasLength(1));
+      f.reply = (m, p, b, h) async {
+        f.status = 503;
+        return {};
+      };
+      expect((await k.sendReceipt(receipt())).unreachable, isTrue);
+      await f.stop();
     });
   });
 
@@ -267,16 +293,24 @@ void main() {
 
     test('чек: копейки, количество в тысячных, оплаты, итог по операции', () async {
       f.reply = (m, p, b, h) async {
+        if (p.startsWith('/operations/') && p != '/operations/op1') {
+          f.status = 404;
+          return {};
+        }
         if (p == '/receipts') {
           f.status = 202;
           return {'id': 'op1', 'status': 'PENDING', 'createdAt': '2026-12-11T10:00:00Z'};
         }
         return {'id': 'op1', 'status': 'SUCCESS', 'data': {'receiptId': 'rc-77'}};
       };
-      final res = await kassa().sendReceipt(receipt());
+      final res = await kassa().sendReceipt(receipt(mark: ''));
       expect(res.success, isTrue);
       expect(res.fiscalDocumentNumber, 'rc-77');
-      final rq = f.requests.first;
+      final ext = DreamkasCloudKassaService.externalId('chk-1');
+      expect(ext, matches(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$')));
+      expect(f.requests.first.path, '/operations/$ext');
+      final rq = f.requests[1];
+      expect((rq.body as Map)['externalId'], ext);
       expect(rq.headers['authorization'], 'Bearer tok');
       final b = rq.body as Map;
       expect(b['deviceId'], 1385);
@@ -294,6 +328,19 @@ void main() {
       expect((b['attributes'] as Map)['email'], 'guest@mail.ru');
     });
 
+    test('ответ потерялся, а чек уже в кабинете — второй раз не пробиваем', () async {
+      f.reply = (m, p, b, h) async => {'id': 'op9', 'status': 'SUCCESS', 'data': {'receiptId': 'rc-9'}};
+      final res = await kassa().sendReceipt(receipt(mark: ''));
+      expect(res.fiscalDocumentNumber, 'rc-9');
+      expect(f.requests.where((r) => r.method == 'POST'), isEmpty);
+    });
+
+    test('маркированный товар через облако не отправляем: код потерялся бы', () async {
+      f.reply = (m, p, b, h) async => {};
+      expect((await kassa().sendReceipt(receipt())).errorMessage, contains('Маркированный'));
+      expect(f.requests, isEmpty);
+    });
+
     test('аванс через облако не отправляется; неверный токен; касса отказала', () async {
       f.reply = (m, p, b, h) async => {};
       var res = await kassa().sendReceipt(receipt(advance: true));
@@ -303,12 +350,14 @@ void main() {
         f.status = 401;
         return {};
       };
-      res = await kassa().sendReceipt(receipt());
+      res = await kassa().sendReceipt(receipt(mark: ''));
       expect(res.errorMessage, contains('токен'));
-      f.reply = (m, p, b, h) async => p == '/receipts'
-          ? {'id': 'op2'}
-          : {'status': 'ERROR', 'error': {'message': 'Смена превысила 24 часа'}};
-      res = await kassa().sendReceipt(receipt());
+      f.reply = (m, p, b, h) async {
+        if (p == '/receipts') return {'id': 'op2'};
+        if (p != '/operations/op2') f.status = 404;
+        return {'status': 'ERROR', 'error': {'message': 'Смена превысила 24 часа'}};
+      };
+      res = await kassa().sendReceipt(receipt(mark: ''));
       expect(res.errorMessage, contains('24 часа'));
     });
 

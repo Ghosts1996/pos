@@ -183,6 +183,10 @@ List<ChestnyZnakCodeCheck> parsePiotResponse(Object? data, List<String> rawCodes
     final reqId = '${g['reqId'] ?? data['reqId'] ?? ''}';
     final reqTs = '${g['reqTimestamp'] ?? data['reqTimestamp'] ?? ''}';
     final offline = _bool(g['isCheckedOffline']) ?? false;
+    // Без связи код проверил локальный модуль: в чек идут ещё его номер и
+    // версия базы — «UUID=…&Time=…&Inst=…&Ver=…» (тег 1265).
+    final inst = '${g['inst'] ?? data['inst'] ?? ''}', ver = '${g['version'] ?? data['version'] ?? ''}';
+    final stamp = offline && inst.isNotEmpty ? '$reqTs&Inst=$inst&Ver=$ver' : reqTs;
     for (final raw in (g['codes'] as List? ?? const [])) {
       if (raw is! Map) continue;
       final m = Map<String, dynamic>.from(raw);
@@ -217,7 +221,7 @@ List<ChestnyZnakCodeCheck> parsePiotResponse(Object? data, List<String> rawCodes
         errorMessage: message ?? (sold ? 'Код уже продан ранее' : null),
         raw: m,
         reqId: reqId,
-        reqTimestamp: reqTs,
+        reqTimestamp: stamp,
         offline: offline,
       ));
     }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hookah_pos/models/fiscal_receipt.dart';
 import 'package:hookah_pos/services/chestny_znak_api_service.dart';
 import 'package:hookah_pos/services/piot_service.dart';
 
@@ -42,8 +43,11 @@ void main() {
         'reqId': 'x1',
         'reqTimestamp': '1794560000001',
         'isCheckedOffline': true,
+        'inst': 'lm-7',
+        'version': '42',
       }, ['raw']);
       expect(r.first.valid, isTrue);
+      expect(MarkingPermit(reqId: r.first.reqId, reqTimestamp: r.first.reqTimestamp).value, 'UUID=x1&Time=1794560000001&Inst=lm-7&Ver=42');
       expect(r.first.reqId, 'x1');
     });
 

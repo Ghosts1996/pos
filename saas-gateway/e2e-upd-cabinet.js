@@ -17,11 +17,12 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-upd-"));
 const PORT = 8181;
 const WEB = PORT + 1;
 const PII = PORT + 2;
+const EDO = PORT + 3;
 Object.assign(process.env, {
   PORT: String(PORT), DATA_BACKEND: "local", AUTH_BACKEND: "own", DATA_DB_FILE: path.join(dir, "data.sqlite"), AUTH_DB_FILE: path.join(dir, "auth.json"),
   SUPPORT_DB_FILE: path.join(dir, "support-db.json"), BACKUP_DIR: path.join(dir, "backups"), REJECTED_DIR: path.join(dir, "rejected"),
   SUPER_ADMINS_CACHE: path.join(dir, "sa.json"), TOBACCO_STATE_DIR: dir, BRANDING_UPLOADS_DIR: path.join(dir, "brand"), DATA_AUTO_MIGRATE: "0",
-  GITHUB_PAT: "", ZAL_OCR: "0", PII_GATEWAY_URL: `http://127.0.0.1:${PII}/`, TELEGRAM_SECRET_KEY: crypto.randomBytes(24).toString("hex"),
+  EDO_KONTUR_ID_URL: `http://127.0.0.1:${EDO}`, EDO_DIADOC_URL: `http://127.0.0.1:${EDO}`, GITHUB_PAT: "", ZAL_OCR: "0", PII_GATEWAY_URL: `http://127.0.0.1:${PII}/`, TELEGRAM_SECRET_KEY: crypto.randomBytes(24).toString("hex"),
 });
 const say = console.log.bind(console);
 const serverLog = [];
@@ -44,6 +45,21 @@ http.createServer((req, res) => {
     res.end(JSON.stringify({ ok: true, items, results: [], guests: [] }));
   });
 }).listen(PII, "127.0.0.1");
+
+// Контур: вход по токену обновления и ящик Диадока с одной накладной.
+const edoAuth = [];
+http.createServer((req, res) => {
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    const f = new URLSearchParams(raw);
+    const ok = (code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (req.url === "/connect/token") return f.get("refresh_token") === "верный" ? ok(200, { access_token: "A1", refresh_token: "новый", expires_in: 86400 }) : ok(400, { error: "invalid_grant" });
+    edoAuth.push(req.headers.authorization);
+    if (req.url.startsWith("/GetMyOrganizations")) return ok(200, { Organizations: [{ FullName: "ООО «Ключ»", Boxes: [{ BoxIdGuid: "box" }] }] });
+    return ok(200, { Documents: [{ MessageId: "m", EntityId: "e", TypeNamedId: "UniversalTransferDocument", DocumentNumber: "ЭД-7", DocumentDate: "20.12.2026" }] });
+  });
+}).listen(EDO, "127.0.0.1");
 
 const server = require("./server.js");
 const store = server.localDataStore();
@@ -103,6 +119,26 @@ const UPD = `<?xml version="1.0" encoding="utf-8"?>
   await p.fill("#f-pass", PASS);
   await p.click("#f-submit");
   await p.waitForSelector("#f-upd-file", { state: "attached" });
+  // Диадок по ключу интеграции: форма, отказ Контура словами, подключение.
+  await p.check("input[name=f-edo-way][value=key]");
+  await p.waitForSelector("#f-edo-refresh");
+  assert.equal(await p.$("#f-edo-key"), null, "ключ API нужен только для входа по паролю");
+  const fill = async (token) => { await p.fill("#f-edo-login", "client"); await p.fill("#f-edo-pass", "секрет"); await p.fill("#f-edo-refresh", token); await p.click("#f-edo-save"); };
+  await fill("старый");
+  await p.waitForFunction(() => /выпустите новый токен/.test(document.querySelector(".edo-box").innerText));
+  for (const width of [375, 1280]) {
+    await p.setViewportSize({ width, height: 900 });
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `форма ЭДО не шире экрана ${width}`);
+    if (shots) { await p.locator(".edo-box").scrollIntoViewIfNeeded(); await p.locator(".edo-box").screenshot({ path: path.join(shots, `edo-${width}.png`) }); }
+  }
+  if (await p.$("#f-edo-edit")) await p.click("#f-edo-edit");
+  await p.waitForSelector("#f-edo-refresh");
+  await fill("верный");
+  await p.waitForSelector("#f-edo-load");
+  await p.click("#f-edo-load");
+  await p.waitForFunction(() => /ЭД-7/.test(document.querySelector(".edo-box").innerText));
+  assert.ok(edoAuth.length && edoAuth.every((a) => a === "Bearer A1"));
+
   const load = async () => {
     await p.setInputFiles("#f-upd-file", { name: "upd.xml", mimeType: "text/xml", buffer: Buffer.from(UPD) });
     await p.waitForSelector("#f-upd-post");

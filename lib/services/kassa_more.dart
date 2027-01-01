@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
@@ -400,6 +401,7 @@ class CloudKassirKassaService implements KassaService, KassaStatusCheck {
         .post(Uri.parse('$baseUrl$path'), headers: _headers(requestId), body: jsonEncode(body))
         .timeout(const Duration(seconds: 30));
     if (resp.statusCode == 401) throw const KassaException('CloudKassir не принял Public ID и пароль API');
+    if (isBusyStatus(resp.statusCode)) throw TimeoutException('CloudKassir перегружен (${resp.statusCode})');
     Object? json;
     try {
       json = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -430,7 +432,19 @@ class CloudKassirKassaService implements KassaService, KassaStatusCheck {
               'Method': method,
               'Object': fiscalObjectCode(r, i),
               'UnitCode': fiscalUnitCode(i),
-              if (_markHere(r, i)) 'RawMarkCode': base64.encode(utf8.encode(i.markingCode!)),
+              if (_markHere(r, i)) ...{
+                'RawMarkCode': i.markingCode, // как прочитал сканер, с разделителями GS
+                'ExpectedMarkItemStatus': plannedMarkStatus(r, i),
+                if (i.markingPermit != null)
+                  'IndustryRequisiteCollection': [
+                    {
+                      'Code': MarkingPermit.federalId,
+                      'DocumentDate': '2023-11-21T00:00:00',
+                      'DocumentNumber': MarkingPermit.documentNumber,
+                      'RequisiteValue': i.markingPermit!.value,
+                    },
+                  ],
+              },
             },
         ],
         'TaxationSystem': fiscalTaxCode(taxSystem),
@@ -462,13 +476,19 @@ class CloudKassirKassaService implements KassaService, KassaStatusCheck {
       if (id.isEmpty) return FiscalReceiptResult.success(fiscalDocumentNumber: receipt.receiptId, pending: true);
       for (var k = 0; k < 10; k++) {
         await Future.delayed(pollEvery);
-        final s = await _post('/kkt/receipt/status/get', {'Id': id});
+        // Чек уже принят: обрыв на опросе — не повод отправлять его снова.
+        final Map<String, dynamic> s;
+        try {
+          s = await _post('/kkt/receipt/status/get', {'Id': id});
+        } catch (_) {
+          continue;
+        }
         final st = (s['Model'] ?? '').toString();
         if (st == 'Error') {
           return FiscalReceiptResult.failure('CloudKassir: ${(s['Message'] ?? 'чек не пробит').toString()}');
         }
         if (st != 'Processed') continue;
-        final g = await _post('/kkt/receipt/get', {'Id': id});
+        final g = await _post('/kkt/receipt/get', {'Id': id}).catchError((_) => <String, dynamic>{});
         final m = g['Model'] is Map ? g['Model'] as Map : const {};
         final ad = m['AdditionalData'] is Map ? m['AdditionalData'] as Map : const {};
         final ofd = (ad['OfdReceiptUrl'] ?? '').toString();
@@ -583,6 +603,7 @@ class DreamkasCloudKassaService implements KassaService, KassaStatusCheck {
     final pays = fiscalPaymentSums(r);
     final cashier = cashierName.isNotEmpty ? cashierName : r.cashier;
     return {
+      'externalId': externalId(r.receiptId),
       'deviceId': deviceId,
       'type': r.refund ? 'REFUND' : 'SALE',
       'timeout': 5,
@@ -629,6 +650,13 @@ class DreamkasCloudKassaService implements KassaService, KassaStatusCheck {
     };
   }
 
+  /// Номер операции для Дримкаса (UUIDv4) — всегда один и тот же у одного чека.
+  @visibleForTesting
+  static String externalId(String receiptId) {
+    final h = sha256.convert(utf8.encode('zalpos|$receiptId')).toString();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-4${h.substring(13, 16)}-a${h.substring(17, 20)}-${h.substring(20, 32)}';
+  }
+
   static String _errorOf(Map m) {
     final data = m['data'];
     if (data is Map && data['errors'] is List && (data['errors'] as List).isNotEmpty) {
@@ -649,10 +677,21 @@ class DreamkasCloudKassaService implements KassaService, KassaStatusCheck {
       return const FiscalReceiptResult.failure(
           'Чеки аванса, предоплаты и в долг через облако Дримкас пока не пробиваются — пробейте их на самой кассе Дримкас');
     }
+    if (receipt.items.any((i) => _markHere(receipt, i))) {
+      return const FiscalReceiptResult.failure(
+          'Маркированный товар через облако Дримкас не пробивается: код не попал бы в чек. Пробейте его на самой кассе Дримкас');
+    }
     try {
-      final resp = await http
-          .post(Uri.parse('$baseUrl/receipts'), headers: _headers, body: jsonEncode(buildReceipt(receipt)))
-          .timeout(const Duration(seconds: 30));
+      // Прошлый ответ мог не дойти, а чек — уйти на кассу: сначала спрашиваем,
+      // нет ли в кабинете операции с этим номером, — второй раз не пробьём.
+      final ext = externalId(receipt.receiptId);
+      final was = await http.get(Uri.parse('$baseUrl/operations/$ext'), headers: _headers).timeout(const Duration(seconds: 15));
+      final resp = was.statusCode == 200
+          ? was
+          : await http
+              .post(Uri.parse('$baseUrl/receipts'), headers: _headers, body: jsonEncode(buildReceipt(receipt)))
+              .timeout(const Duration(seconds: 30));
+      if (isBusyStatus(resp.statusCode)) return FiscalReceiptResult.unreachable('Кабинет Дримкас перегружен (${resp.statusCode})');
       if (resp.statusCode == 401 || resp.statusCode == 403) {
         return const FiscalReceiptResult.failure('Кабинет Дримкас не принял токен — выпустите новый в кабинете');
       }
@@ -665,7 +704,7 @@ class DreamkasCloudKassaService implements KassaService, KassaStatusCheck {
         final e = _errorOf(m);
         return FiscalReceiptResult.failure('Дримкас не принял чек (HTTP ${resp.statusCode})${e.isEmpty ? '' : ': $e'}');
       }
-      final opId = (m['id'] ?? '').toString();
+      final opId = (m['id'] ?? (was.statusCode == 200 ? ext : '')).toString();
       if (opId.isEmpty) return FiscalReceiptResult.success(fiscalDocumentNumber: receipt.receiptId, pending: true);
       for (var k = 0; k < 10; k++) {
         await Future.delayed(pollEvery);

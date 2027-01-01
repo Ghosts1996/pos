@@ -103,7 +103,12 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
                   ? 'fullPrepayment'
                   : 'fullPayment';
 
-  Map<String, dynamic> _item(FiscalReceiptItem i, [bool fullPrepayment = false, bool advance = false, String? method]) {
+  /// Статус маркированного товара по протоколу ДТО 10: продан, мерный
+  /// (разливное пиво) в стадии реализации или возвращён.
+  static String markStatus(FiscalReceiptItem i, {bool refund = false}) =>
+      refund ? (i.measured ? 'itemDryReturn' : 'itemPieceReturn') : (i.measured ? 'itemDryForSale' : 'itemPieceSold');
+
+  Map<String, dynamic> _item(FiscalReceiptItem i, [bool fullPrepayment = false, bool advance = false, String? method, bool refund = false]) {
     // Код маркировки выбывает при передаче товара — в чек предоплаты не идёт.
     final marked = ffd12 && !fullPrepayment && (i.markingCode ?? '').isNotEmpty;
     final permit = i.markingPermit;
@@ -121,8 +126,7 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
         'imcParams': {
           'imcType': 'auto',
           'imc': base64.encode(utf8.encode(i.markingCode!)),
-          // Разливное пиво (мерный товар из маркированной кеги) — «мерный в стадии реализации».
-          'itemEstimatedStatus': i.measured ? 'itemDryForSale' : 'itemPieceSold',
+          'itemEstimatedStatus': markStatus(i, refund: refund),
           'imcModeProcessing': 0,
         },
       if (marked && permit != null)
@@ -141,17 +145,21 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
   Map<String, dynamic> buildTask(FiscalReceipt receipt) {
     final contact = splitReceiptContact(receipt.buyerContact);
     final emailOrPhone = contact.email ?? contact.phone;
+    final items = receipt.items
+        .map((i) => _item(i, receipt.fullPrepayment || receipt.advance || receipt.creditPayment, receipt.advance,
+            itemPaymentMethod(receipt), receipt.refund))
+        .toList();
     return {
       'type': receipt.refund ? 'sellReturn' : 'sell',
+      // Код маркировки регистратор проверяет перед чеком сам: без этой
+      // отметки он отвечает «код не проверен» и чек по ФФД 1.2 не пробивает.
+      if (items.any((i) => i.containsKey('imcParams'))) 'validateMarkingCodes': true,
       'taxationType': taxSystem.name,
       // Кассир из настроек кассы, иначе — кто провёл расчёт (тег 1021).
       if (cashierName.isNotEmpty || receipt.cashier.isNotEmpty)
         'operator': {'name': cashierName.isNotEmpty ? cashierName : receipt.cashier, if (cashierInn.isNotEmpty && cashierName.isNotEmpty) 'vatin': cashierInn},
       if (emailOrPhone != null) 'clientInfo': {'emailOrPhone': emailOrPhone},
-      'items': receipt.items
-          .map((i) => _item(i, receipt.fullPrepayment || receipt.advance || receipt.creditPayment, receipt.advance,
-              itemPaymentMethod(receipt)))
-          .toList(),
+      'items': items,
       'payments': receipt.payments
           .map((p) => {'type': paymentType(p.type), 'sum': roundKopecks(p.amount)})
           .toList(),
@@ -207,7 +215,9 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
       if (resp.statusCode != 201 && resp.statusCode != 200 && resp.statusCode != 409) {
         return FiscalReceiptResult.failure('Веб-сервер АТОЛ не принял чек (HTTP ${resp.statusCode}): ${resp.body}');
       }
-      final r = await _waitResult(uuid);
+      // Проверка маркировки идёт через интернет регистратора — ждём дольше.
+      final marked = receipt.items.any((i) => (i.markingCode ?? '').isNotEmpty);
+      final r = await _waitResult(uuid, attempts: marked ? 60 : 30);
       if (r == null) return FiscalReceiptResult.success(fiscalDocumentNumber: uuid, pending: true);
       if (r['status'] == 'error') return FiscalReceiptResult.failure('Регистратор отказал: ${_error(r)}');
       final result = r['result'];
