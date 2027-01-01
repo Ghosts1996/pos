@@ -264,6 +264,16 @@ say "Сторож сервера"
 timer zalpos-heal "*:0/2" "/bin/bash $REPO/saas-gateway/self-heal.sh >> /var/log/zalpos-heal.log 2>&1" "Сторож ZalPOS: службы, сайт, сертификаты, диск" 5min
 echo "журнал: /var/log/zalpos-heal.log (пишет только о сделанном)"
 
+# GitHub не смог соединиться с сервером — сервер забирает всё сам: собранные
+# приложения и проверенные обновления (pull-github.js).
+say "Запасной путь до GitHub"
+for f in deploy-tenant-apk.sh deploy-public-apk.sh; do
+  [[ -f "/usr/local/bin/$f" ]] || continue
+  install -m 755 "$REPO/saas-gateway/receive-build.sh" "/usr/local/bin/$f.new" && mv "/usr/local/bin/$f.new" "/usr/local/bin/$f"
+done
+timer zalpos-pull "*:1/2" "$(command -v node) $REPO/saas-gateway/pull-github.js >> /var/log/zalpos-pull.log 2>&1" "ZalPOS: забрать с GitHub то, что не дошло" 60min
+echo "журнал: /var/log/zalpos-pull.log; последнее:"; tail -n 5 /var/log/zalpos-pull.log 2>/dev/null || true
+
 # Своя карта для курьеров (map-build.js): тайлы OpenStreetMap и граф дорог
 # вокруг точек заведений, всё на этом сервере. Раз в сутки ночью, работа идёт
 # только при изменениях; тяжёлые шаги — с пределом памяти и низким

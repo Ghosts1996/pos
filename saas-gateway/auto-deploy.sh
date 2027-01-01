@@ -29,6 +29,20 @@ else
   git fetch --quiet origin "$BRANCH"
 fi
 unset PAT
+# Какую версию ставим: конец ветки или (pull-github.js) ровно ту, что прошла тесты.
+TARGET=$(git rev-parse FETCH_HEAD)
+if [[ "${ZAL_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+  git merge-base --is-ancestor "$ZAL_SHA" "$TARGET" || { echo "версии ${ZAL_SHA:0:8} нет в ветке" >&2; exit 4; }
+  TARGET=$ZAL_SHA
+fi
+# GitHub мог долго не соединяться, а сервер за это время обновился сам.
+MARK=/var/lib/zalpos/deployed
+if [[ "$(cat "$MARK" 2>/dev/null)" == "$TARGET" && -n "$(find "$MARK" -mmin -30)" ]]; then
+  echo "версия ${TARGET:0:8} уже стоит, обновлена только что"
+  exit 0
+fi
+# Что стояло до нас: упадёт обновление — сервер не сочтёт новую версию поставленной.
+[[ -f "$MARK" ]] || { mkdir -p "$(dirname "$MARK")"; git rev-parse HEAD > "$MARK"; }
 # Копия на сервере — точное состояние ветки из GitHub (правок руками в
 # ней нет: настройки лежат в /etc, а не в репозитории). FETCH_HEAD, а не
 # origin/<ветка>: копия могла быть склонирована с одной веткой, и тогда
@@ -36,10 +50,11 @@ unset PAT
 # -f: сборка сайта (build-blog) перезаписывает в копии сгенерированные
 # страницы — без -f git отказывался обновляться («local changes would be
 # overwritten», 23.12.2026). Неотслеживаемые файлы (state/, данные) -f не трогает.
-git checkout --quiet -f -B "$BRANCH" FETCH_HEAD
+git checkout --quiet -f -B "$BRANCH" "$TARGET"
 echo "код: $(git rev-parse --short HEAD) ($BRANCH)"
 
 bash "$REPO/saas-gateway/update-server.sh"
+mkdir -p /var/lib/zalpos && echo "$TARGET" > "$MARK"
 
 # Свежая версия этого же скрипта — на следующий раз.
 install -m 755 "$REPO/saas-gateway/auto-deploy.sh" /usr/local/bin/zalpos-auto-deploy.sh.new

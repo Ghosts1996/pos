@@ -541,9 +541,16 @@ jobs:
             sed -i -E "s|adaptive_icon_background: \".*\"|adaptive_icon_background: \"$DEFAULT_ADAPTIVE_BG\"|" pubspec.yaml
             dart run flutter_launcher_icons
           }
-          # Иконка приложения гостя из branding.logoUrl. Нет логотипа, битый
-          # файл, нет сети — нейтральная иконка (клош), сборка не падает.
-          if [ -n "$LOGO_URL" ] && curl -fsSL --max-time 20 "$LOGO_URL" -o /tmp/tenant_logo.png && [ -s /tmp/tenant_logo.png ]; then
+          # Иконка приложения гостя из branding.logoUrl. Нет логотипа или битый
+          # файл — нейтральная иконка (клош), сборка не падает.
+          # Эта машина не может соединиться с сервером — собирать с чужой иконкой
+          # нельзя: падаем сразу, сервер повторит на другой машине (build-watch.js).
+          got=0
+          if [ -n "$LOGO_URL" ]; then
+            curl -fsSL --connect-timeout 20 --max-time 60 --retry 3 --retry-all-errors "$LOGO_URL" -o /tmp/tenant_logo.png || got=$?
+            case "$got" in 6|7|28|35|52|56) echo "::error::Логотип не скачать: нет связи с сервером (curl $got)"; exit 1 ;; esac
+          fi
+          if [ -n "$LOGO_URL" ] && [ "$got" -eq 0 ] && [ -s /tmp/tenant_logo.png ]; then
             # Фон адаптивной иконки — цвет угла самого логотипа: лаунчер
             # обрезает края, и шов между логотипом и фоном не виден. Угол
             # прозрачный — светлый фон под тёмный логотип и тёмный под светлый.
@@ -678,40 +685,45 @@ jobs:
       # свой forced-command на сервере. tenant_id и job_id передаём через env, а
       # не ${{ }} в run: — inputs нельзя подставлять в shell; сервер тоже
       # проверяет их формат.
+      # Не достучались — файл остаётся на GitHub зашифрованным, сервер забирает
+      # его сам (deliver.sh, saas-gateway/pull-github.js).
       - name: Deploy APK to own server (pii.zalpos.ru)
+        id: deliver
         if: success()
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY_TENANT }}
-          SSH_HOST: pii.zalpos.ru
+          HANDOFF_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
           TENANT_ID: ${{ inputs.tenant_id }}
           JOB_ID: ${{ steps.jobid.outputs.value }}
           APK_PATH: ${{ steps.rename.outputs.path }}
-        run: |
-          if [ -z "$SSH_KEY" ] || [ -z "$SSH_HOST" ]; then
-            echo "::error::DEPLOY_SSH_KEY_TENANT не задан — без него личные сборки некуда доставлять. См. saas/README.md, раздел «Сборки приложений»."
-            exit 1
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/deploy_tenant_key
-          chmod 600 ~/.ssh/deploy_tenant_key
-          ssh -i ~/.ssh/deploy_tenant_key -o StrictHostKeyChecking=no root@"$SSH_HOST" \
-            "$TENANT_ID $JOB_ID" \
-            < "$APK_PATH"
+        run: bash .github/scripts/deliver.sh "$TENANT_ID $JOB_ID" "$APK_PATH"
+      - name: Сервер не ответил — оставить ему файл на GitHub
+        if: success() && steps.deliver.outputs.handoff != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.deliver.outputs.handoff }}
+          path: ${{ steps.deliver.outputs.file }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
       # Сообщаем серверу, что сборка готова. downloadPath — только для
       # истории: раздачу сервер строит по tenantId и jobId.
+      # Отчёт потерялся или файл заберёт сервер — он спросит GitHub сам (build-watch.js).
       - name: Report success to buildJobs
-        if: success()
+        if: success() && steps.deliver.outputs.handoff == ''
+        continue-on-error: true
         run: |
-          curl -sS -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
+          curl -sS --connect-timeout 20 --max-time 60 --retry 2 --retry-connrefused -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
             -H "Content-Type: application/json" \
             -H "x-callback-secret: ${{ secrets.BUILD_CALLBACK_SECRET }}" \
             -d "{\"jobId\":\"${{ steps.jobid.outputs.value }}\",\"status\":\"success\",\"buildNumber\":${{ github.run_number }},\"downloadPath\":\"tenant-builds/${{ inputs.tenant_id }}/${{ steps.jobid.outputs.value }}.apk\",\"runUrl\":\"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
 
       - name: Report failure to buildJobs
         if: failure()
+        continue-on-error: true
         run: |
-          curl -sS -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
+          curl -sS --connect-timeout 20 --max-time 60 --retry 2 --retry-connrefused -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
             -H "Content-Type: application/json" \
             -H "x-callback-secret: ${{ secrets.BUILD_CALLBACK_SECRET }}" \
             -d "{\"jobId\":\"${{ steps.jobid.outputs.value }}\",\"status\":\"failed\",\"errorMessage\":\"Сборка упала — подробности в логе запуска (${{ matrix.app }}).\",\"runUrl\":\"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
@@ -1008,37 +1020,40 @@ jobs:
       # Тот же сервер и скрипт deploy-tenant-apk.sh: файл на диске всегда
       # «{jobId}.apk», а тип для браузера задаёт ответ handleDownloadBuild.
       - name: Deploy Windows build to own server (pii.zalpos.ru)
+        id: deliver
         if: success()
         shell: bash
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY_TENANT }}
-          SSH_HOST: pii.zalpos.ru
+          HANDOFF_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
           TENANT_ID: ${{ inputs.tenant_id }}
           JOB_ID: ${{ inputs.job_id_pos_windows }}
           ZIP_PATH: ${{ steps.zip.outputs.path }}
-        run: |
-          if [ -z "$SSH_KEY" ] || [ -z "$SSH_HOST" ]; then
-            echo "::error::DEPLOY_SSH_KEY_TENANT не задан — без него личные сборки некуда доставлять. См. saas/README.md, раздел «Сборки приложений»."
-            exit 1
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/deploy_tenant_key
-          chmod 600 ~/.ssh/deploy_tenant_key
-          ssh -i ~/.ssh/deploy_tenant_key -o StrictHostKeyChecking=no root@"$SSH_HOST" \
-            "$TENANT_ID $JOB_ID" \
-            < "$ZIP_PATH"
+        run: bash .github/scripts/deliver.sh "$TENANT_ID $JOB_ID" "$ZIP_PATH"
+      - name: Сервер не ответил — оставить ему файл на GitHub
+        if: success() && steps.deliver.outputs.handoff != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.deliver.outputs.handoff }}
+          path: ${{ steps.deliver.outputs.file }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
+      # Отчёт потерялся или файл заберёт сервер — он спросит GitHub сам (build-watch.js).
       - name: Report success to buildJobs
-        if: success()
+        if: success() && steps.deliver.outputs.handoff == ''
+        continue-on-error: true
         shell: bash
         run: |
-          curl -sS -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
+          curl -sS --connect-timeout 20 --max-time 60 --retry 2 --retry-connrefused -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
             -H "Content-Type: application/json" \
             -H "x-callback-secret: ${{ secrets.BUILD_CALLBACK_SECRET }}" \
             -d "{\"jobId\":\"${{ inputs.job_id_pos_windows }}\",\"status\":\"success\",\"buildNumber\":${{ github.run_number }},\"downloadPath\":\"tenant-builds/${{ inputs.tenant_id }}/${{ inputs.job_id_pos_windows }}.apk\",\"runUrl\":\"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
 
       - name: Report failure to buildJobs
         if: failure()
+        continue-on-error: true
         shell: bash
         run: |
           # Тело — из файла, а не аргументом -d: на Windows-раннере русский
@@ -1047,7 +1062,7 @@ jobs:
           cat > report.json <<JSON
           {"jobId":"${{ inputs.job_id_pos_windows }}","status":"failed","errorMessage":"Windows-сборка кассы не удалась — подробности в логе запуска.","runUrl":"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"}
           JSON
-          curl -sS -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
+          curl -sS --connect-timeout 20 --max-time 60 --retry 2 --retry-connrefused -X POST "https://pii.zalpos.ru/saas/completeBuildJob" \
             -H "Content-Type: application/json; charset=utf-8" \
             -H "x-callback-secret: ${{ secrets.BUILD_CALLBACK_SECRET }}" \
             --data-binary @report.json

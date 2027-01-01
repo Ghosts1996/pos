@@ -164,6 +164,11 @@ function watchChecks(d) {
       },
     },
     {
+      id: "pull", title: "Связь с GitHub", every: 10 * MIN, needs: 2, causes: ["disk"],
+      advice: "кассы и сервер работают, но обновления могут не доходить. Перешлите это сообщение разработчику.",
+      run: async () => d.pull(),
+    },
+    {
       id: "reach", title: "Обновление не доходит до касс", every: HOUR, needs: 2, causes: ["builds", "rollout", "site"],
       advice: "на одной из этих касс откройте меню ☰ → «Обновления» и посмотрите, что она пишет; перешлите скриншот разработчику.",
       async run() {

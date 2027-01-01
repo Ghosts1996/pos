@@ -108,6 +108,7 @@ const { createExtraDay, onExtraDay } = require("./extra-day");
 const { createBuildWatch, buildSince } = require("./build-watch");
 const { createWatchman, createBurst, lasted } = require("./watchman");
 const { createUpdateReach, reachText } = require("./update-reach");
+const { pullProblem } = require("./pull-github");
 const { watchChecks } = require("./watch-checks");
 const { createPayAccess, ROUTE_ACCESS, OPERATIONAL, GRACE_DAYS, cleanVenueId, statusProblem, venueProblem, paidNow } = require("./pay-access");
 const { createMassGuard } = require("./mass-guard");
@@ -11438,6 +11439,8 @@ const watchman = createWatchman({
       return { state: r.state || "", reason: r.pausedReason || "", startedAt: r.startAfter && r.startAfter.toMillis ? r.startAfter.toMillis() : Date.now() };
     },
     reach: async () => updateReach.reach(doneRollout((await appRolloutRef().get()).data())),
+    // Запасной путь до GitHub работает отдельно от шлюза, здесь — только его итог.
+    pull: async () => pullProblem(await fs.promises.readFile("/var/lib/zalpos/pull.json", "utf8").then(JSON.parse).catch(() => null), Date.now()),
     jobs: () => [...jobHealth.values()],
     async lastBackupAt() {
       const st = (await db().collection("platformStatus").doc("backup").get()).data() || {};

@@ -64,6 +64,18 @@ const NET = "Deploy APK to own server (pii.zalpos.ru)";
     assert.match(s.finished[0].errorMessage, /Deploy APK.*повторов: 3/);
   });
 
+  await test("машина оставила файл на GitHub — ждём, пока сервер заберёт; не забрал — неудача", async () => {
+    const s = stand();
+    await s.job("h1", { platform: "windows", runId: 12 });
+    s.run(12, { conclusion: "success", jobs: [{ ...leg("Касса (Windows)", "success"), completed_at: new Date(s.t + 8 * MIN).toISOString() }] });
+    s.t += 10 * MIN;
+    assert.deepEqual(await s.watch.tick(), { waiting: 1 });
+    s.t += 40 * MIN;
+    assert.deepEqual(await s.watch.tick(), { failed: 1 });
+    await s.job("h2", { platform: "windows", runId: 12 });
+    s.files.add("h2"); s.t += 5 * MIN;
+    assert.deepEqual(await s.watch.tick(), { accepted: 1 });
+  });
   await test("повтор удался — сборка принята", async () => {
     const s = stand();
     await s.job("g1", { type: "guest", runId: 11 });

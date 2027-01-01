@@ -504,39 +504,41 @@ jobs:
       # в России скачивание зависало. Ключ ограничен forced-command
       # deploy-public-apk.sh — он может только записать этот файл.
       - name: Deploy to own server (pii.zalpos.ru)
+        id: deliver_kassa
         if: matrix.app == 'pos'
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          SSH_HOST: pii.zalpos.ru
-        run: |
-          if [ -z "$SSH_KEY" ] || [ -z "$SSH_HOST" ]; then
-            echo "::warning::DEPLOY_SSH_KEY не задан — пропускаю доставку на сервер, файл остался только в GitHub Release. См. saas/README.md, раздел «Публичный APK для лендинга»."
-            exit 0
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no root@"$SSH_HOST" \
-            < build/app/outputs/flutter-apk/zalpos-kassa-demo.apk
+          HANDOFF_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
+        run: bash .github/scripts/deliver.sh "public kassa" build/app/outputs/flutter-apk/zalpos-kassa-demo.apk
+      - name: Сервер не ответил — оставить ему файл на GitHub
+        if: steps.deliver_kassa.outputs.handoff != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.deliver_kassa.outputs.handoff }}
+          path: ${{ steps.deliver_kassa.outputs.file }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
       # Демо приложения гостя — тем же скриптом, что и личные сборки
       # (deploy-tenant-apk.sh): папка publicdemo, файл guestdemo.apk. Отдаёт
       # его всем saas-gateway (GET /guestDemoApk) через nginx.
       - name: Deploy guest demo to own server (pii.zalpos.ru)
+        id: deliver_guest
         if: matrix.app == 'kolibri'
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY_TENANT }}
-          SSH_HOST: pii.zalpos.ru
-        run: |
-          if [ -z "$SSH_KEY" ]; then
-            echo "::warning::DEPLOY_SSH_KEY_TENANT не задан — демо гостя осталось только в GitHub Release."
-            exit 0
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/deploy_tenant_key
-          chmod 600 ~/.ssh/deploy_tenant_key
-          ssh -i ~/.ssh/deploy_tenant_key -o StrictHostKeyChecking=no root@"$SSH_HOST" "publicdemo guestdemo" \
-            < build/app/outputs/flutter-apk/zalpos-guest-demo.apk
+          HANDOFF_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
+        run: bash .github/scripts/deliver.sh "publicdemo guestdemo" build/app/outputs/flutter-apk/zalpos-guest-demo.apk
+      - name: Сервер не ответил — оставить ему файл на GitHub
+        if: steps.deliver_guest.outputs.handoff != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.deliver_guest.outputs.handoff }}
+          path: ${{ steps.deliver_guest.outputs.file }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
   # Демо-касса для Windows: тот же lib/main.dart, что и APK кассы выше, без
   # кодов заведения — при первом запуске «Демо» или код своего заведения.
@@ -719,17 +721,19 @@ jobs:
       # publicdemo, файл kassawin.apk (на диске имя всегда *.apk, тип для
       # браузера задаёт GET /saas/windowsDemo).
       - name: Deploy to own server (pii.zalpos.ru)
+        id: deliver
         shell: bash
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY_TENANT }}
-          SSH_HOST: pii.zalpos.ru
-        run: |
-          if [ -z "$SSH_KEY" ]; then
-            echo "::warning::DEPLOY_SSH_KEY_TENANT не задан — демо для Windows осталось только в GitHub Release."
-            exit 0
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/deploy_tenant_key
-          chmod 600 ~/.ssh/deploy_tenant_key
-          ssh -i ~/.ssh/deploy_tenant_key -o StrictHostKeyChecking=no root@"$SSH_HOST" "publicdemo kassawin" \
-            < "${{ steps.setup.outputs.path }}"
+          HANDOFF_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
+          SETUP_PATH: ${{ steps.setup.outputs.path }}
+        run: bash .github/scripts/deliver.sh "publicdemo kassawin" "$SETUP_PATH"
+      - name: Сервер не ответил — оставить ему файл на GitHub
+        if: steps.deliver.outputs.handoff != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.deliver.outputs.handoff }}
+          path: ${{ steps.deliver.outputs.file }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

@@ -8,7 +8,12 @@ name: Касса для айфона (веб)
 # На сервер уходит только сборка, которая прошла проверку в браузере: вход,
 # заказ, оплата, работа без интернета и оборудование через кассу заведения.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      handoff:
+        description: 'Проверить запасной путь: файл забирает сам сервер'
+        type: boolean
+        default: false
   schedule:
     - cron: '7 0 * * *' # 03:07 МСК
   push:
@@ -124,24 +129,26 @@ jobs:
       # Тем же скриптом, что и демо гостя: папка publicdemo, файл kassaweb.
       # Шлюз возьмёт сборку сам, если её номер больше.
       - name: Отправить на сервер
+        id: deliver
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY_TENANT }}
-          SSH_HOST: pii.zalpos.ru
-        run: |
-          if [ -z "$SSH_KEY" ]; then echo "::error::DEPLOY_SSH_KEY_TENANT не задан"; exit 1; fi
-          KEY="$RUNNER_TEMP/deploy_tenant_key"
-          (umask 077; printf '%s\n' "$SSH_KEY" > "$KEY")
-          for i in 1 2 3; do
-            if ssh -i "$KEY" -o StrictHostKeyChecking=no -o ConnectTimeout=30 root@"$SSH_HOST" "publicdemo kassaweb" \
-              < "$RUNNER_TEMP/kassa-web.tgz"; then exit 0; fi
-            echo "сервер не ответил, попытка $i"
-            sleep 30
-          done
-          exit 1
+          HANDOFF_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
+          HANDOFF_ONLY: ${{ inputs.handoff }}
+        run: bash .github/scripts/deliver.sh "publicdemo kassaweb" "$RUNNER_TEMP/kassa-web.tgz"
+      - name: Сервер не ответил — оставить ему файл на GitHub
+        if: steps.deliver.outputs.handoff != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.deliver.outputs.handoff }}
+          path: ${{ steps.deliver.outputs.file }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
       # Отчёт ssh — ещё не доказательство: спрашиваем сам сайт (HTTPS, сертификат
       # проверяется), та ли версия открывается на айфонах.
       - name: Убедиться, что версия на сервере новая
+        if: steps.deliver.outputs.handoff == ''
         run: |
           for i in $(seq 1 10); do
             if curl -sS -m 30 --compressed https://pii.zalpos.ru/saas/kassa/sw.js | grep -qF "$VERSION"; then echo "на сервере $VERSION"; exit 0; fi

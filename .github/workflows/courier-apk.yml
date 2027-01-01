@@ -91,16 +91,17 @@ jobs:
       # (deploy-tenant-apk.sh, папка publicdemo, файл courier.apk), отдаёт
       # шлюз по GET /saas/courierApk через nginx.
       - name: Deploy to own server (pii.zalpos.ru)
+        id: deliver
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY_TENANT }}
-          SSH_HOST: pii.zalpos.ru
-        run: |
-          if [ -z "$SSH_KEY" ]; then
-            echo "::warning::DEPLOY_SSH_KEY_TENANT не задан — приложение курьера осталось только в GitHub Release."
-            exit 0
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/deploy_tenant_key
-          chmod 600 ~/.ssh/deploy_tenant_key
-          ssh -i ~/.ssh/deploy_tenant_key -o StrictHostKeyChecking=no root@"$SSH_HOST" "publicdemo courier" \
-            < zalpos-courier.apk
+          HANDOFF_KEY: ${{ secrets.BUILD_CALLBACK_SECRET }}
+        run: bash .github/scripts/deliver.sh "publicdemo courier" zalpos-courier.apk
+      - name: Сервер не ответил — оставить ему файл на GitHub
+        if: steps.deliver.outputs.handoff != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.deliver.outputs.handoff }}
+          path: ${{ steps.deliver.outputs.file }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

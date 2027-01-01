@@ -12,6 +12,7 @@
 
 const MIN = 60000;
 const ASK_AFTER_MS = 4 * MIN; // раньше сборка закончиться не успевает
+const HANDOFF_MS = 30 * MIN;
 const RETRY_NET = 3; // не дошёл файл, пропала машина
 const RETRY_CODE = 1; // упала проверка или сама сборка: вдруг случайность
 const CODE_STEP = /test|build|analy|compile|сборк|провер/i;
@@ -86,6 +87,9 @@ function createBuildWatch({ db, admin, github, finish, fileReady, workflow, now 
         await finish(doc, { status: "success", buildNumber: run.json.run_number, downloadPath: `tenant-builds/${job.tenantId}/${doc.id}.apk`, runUrl: run.json.html_url });
         return "accepted";
       }
+      // Машина не достучалась и оставила файл на GitHub: сервер забирает его
+      // сам (pull-github.js) — даём на это время.
+      if (now() - Date.parse(leg.completed_at || run.json.updated_at) < HANDOFF_MS) return "waiting";
       await fail("Сборка прошла, а файл до сервера не дошёл");
       return "failed";
     }

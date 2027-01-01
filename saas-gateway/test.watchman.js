@@ -35,6 +35,7 @@ function stand(over = {}) {
     errors500: s.e500, clientErrors: s.client, kassasOnline: () => s.kassas, mailProblem: async () => s.mail,
     failedBuilds: async () => s.failed, rebuild: async (id) => { s.did.push(`build ${id}`); return true; },
     rollout: async () => s.rollout, reach: async () => s.reach || null, jobs: () => s.jobs,
+    pull: async () => s.pull || null,
     lastBackupAt: async () => (s.backup === null ? s.t - HOUR : s.backup),
     makeBackup: async () => { s.did.push("backup"); s.backup = s.t; return true; },
     logErrors: () => s.log,

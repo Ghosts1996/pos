@@ -119,27 +119,7 @@ cd .. && npx firebase-tools emulators:exec --project hookah-saas-rules-test \
 этот скрипт, shell по нему не открыть:
 
 ```bash
-cat > /usr/local/bin/deploy-tenant-apk.sh << 'SCRIPT'
-#!/bin/bash
-set -euo pipefail
-# "<tenantId> <jobId>" от workflow — только буквы и цифры, чтобы путь
-# нельзя было подменить.
-read -r TENANT_ID JOB_ID <<< "${SSH_ORIGINAL_COMMAND:-}"
-[[ "$TENANT_ID" =~ ^[A-Za-z0-9]+$ ]] || { echo "bad tenant id" >&2; exit 1; }
-[[ "$JOB_ID" =~ ^[A-Za-z0-9]+$ ]] || { echo "bad job id" >&2; exit 1; }
-
-DIR="/opt/saas-gateway/tenant-builds/$TENANT_ID"
-mkdir -p "$DIR"
-TMP=$(mktemp "$DIR/.upload.XXXXXX")
-cat > "$TMP"
-mv "$TMP" "$DIR/$JOB_ID.apk"
-chown -R saas-gateway:saas-gateway "$DIR"
-# Файл отдаёт nginx от своего пользователя; снаружи он доступен только
-# по одноразовой ссылке сервера.
-chmod 644 "$DIR/$JOB_ID.apk"
-chmod 755 "$DIR"
-SCRIPT
-chmod +x /usr/local/bin/deploy-tenant-apk.sh
+install -m 755 /root/pos-deploy/saas-gateway/receive-build.sh /usr/local/bin/deploy-tenant-apk.sh
 
 ssh-keygen -t ed25519 -f /root/.ssh/github_deploy_tenant_key -N "" -C "github-actions-deploy-tenant"
 echo -n 'command="/usr/local/bin/deploy-tenant-apk.sh",restrict ' \
@@ -147,6 +127,13 @@ echo -n 'command="/usr/local/bin/deploy-tenant-apk.sh",restrict ' \
 cat /root/.ssh/github_deploy_tenant_key   # → секрет DEPLOY_SSH_KEY_TENANT
 chmod 755 /opt/saas-gateway /opt/saas-gateway/tenant-builds
 ```
+
+**Если GitHub не может соединиться с сервером** — файл остаётся
+зашифрованным артефактом `handoff-…`, и сервер забирает его сам: таймер
+`zalpos-pull` раз в 2 минуты (`saas-gateway/pull-github.js`, журнал
+`/var/log/zalpos-pull.log`). Так же он сам ставит новую версию кода, если её не
+донесли за 4 минуты после зелёных автотестов. Проверить вживую: Actions →
+«Касса для айфона (веб)» → Run workflow → галочка «Проверить запасной путь».
 
 **Раздача — через nginx.** `saas-gateway` проверяет одноразовую ссылку
 (60 секунд) и отвечает `X-Accel-Redirect`, файл отдаёт nginx: из Node
@@ -187,15 +174,7 @@ workflow. `public-apk-release.yml` соберёт универсальную к�
 Доставка (один раз):
 
 ```bash
-cat > /usr/local/bin/deploy-public-apk.sh << 'SCRIPT'
-#!/bin/bash
-set -euo pipefail
-TMP=$(mktemp /var/www/downloads/.upload.XXXXXX)
-cat > "$TMP"
-mv "$TMP" /var/www/downloads/hookah-pos-public.apk
-chmod 644 /var/www/downloads/hookah-pos-public.apk
-SCRIPT
-chmod +x /usr/local/bin/deploy-public-apk.sh
+install -m 755 /root/pos-deploy/saas-gateway/receive-build.sh /usr/local/bin/deploy-public-apk.sh
 
 ssh-keygen -t ed25519 -f /root/.ssh/github_deploy_key -N "" -C "github-actions-deploy"
 echo -n 'command="/usr/local/bin/deploy-public-apk.sh",restrict ' \
