@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/server_clock.dart';
 import '../../models/inventory_models.dart';
-import '../../services/app_scope.dart';
+import '../../services/egais_bottles.dart';
 import '../../services/egais_service.dart';
 import '../../services/egais_stock.dart';
 import '../../services/firestore_service.dart';
@@ -14,6 +14,7 @@ import '../../utils/egais_invoice.dart';
 import '../../utils/human_error.dart';
 import '../../widgets/app_backdrop.dart';
 import '../../widgets/data_wait.dart';
+import '../../widgets/egais_marks_list.dart';
 import '../../widgets/empty_state_card.dart';
 import '../../widgets/list_search_field.dart';
 import 'receiving_screen.dart';
@@ -146,7 +147,14 @@ class _EgaisStockScreenState extends State<EgaisStockScreen> {
       if (_page == 0)
         for (final r in only(v.warehouse)) _row(r.name, _about(r.product), _qty(r), note: _note(v, r), onTap: () => _open(r))
       else if (_page == 1)
-        for (final r in only(v.shop)) _row(r.name, _about(r.product), _qty(r))
+        for (final r in only(v.shop))
+          _row(r.name, _about(r.product), _qty(r),
+              onTap: !r.product.packed
+                  ? null
+                  : () => showEgaisMarks(context,
+                      title: r.name,
+                      note: 'Марок этих бутылок касса пока не знает. Запросите их на вкладке «Склад» у этой продукции или отсканируйте при вскрытии.',
+                      bottles: EgaisBottles.where(alcCode: r.product.alcCode)))
       else
         for (final m in matches) if (searchMatches(q, [m.rest.name, m.rest.product.alcCode])) _match(m),
     ];
@@ -306,7 +314,8 @@ class _RestSheet extends StatefulWidget {
 }
 
 class _RestSheetState extends State<_RestSheet> {
-  late final _bottles = AppScope.col('egaisBottles').where('f2RegId', isEqualTo: widget.rest.f2RegId).snapshots();
+  late final _bottles = EgaisBottles.where(f2RegId: widget.rest.f2RegId);
+  late final _acts = EgaisBottles.acts();
   late final _qty = TextEditingController(text: EgaisStock.qtyOf(widget.rest.quantity));
   bool _busy = false;
   String? _said, _bad;
@@ -407,7 +416,8 @@ class _RestSheetState extends State<_RestSheet> {
   Widget _marks(EgaisStockView v, {required bool on, required bool waiting}) => StreamBuilder(
         stream: _bottles,
         builder: (context, s) {
-          final live = s.data?.docs.where((d) => d.data()['status'] != 'writtenOff').length ?? 0;
+          final bottles = s.data ?? const <Map<String, dynamic>>[];
+          final live = bottles.where((b) => b['status'] != 'writtenOff').length;
           final a = v.marksOf(r.f2RegId);
           return _block('Акцизные марки', [
             _muted(live >= r.quantity
@@ -431,6 +441,8 @@ class _RestSheetState extends State<_RestSheet> {
                   label: const Text('Запросить марки'),
                 ),
               ),
+            if (bottles.isNotEmpty)
+              StreamBuilder<Map<String, dynamic>>(stream: _acts, builder: (_, a) => EgaisMarksList(bottles: bottles, acts: a.data ?? const {})),
           ]);
         },
       );

@@ -41,6 +41,45 @@ class EgaisBottles {
     return null;
   }
 
+  /// Серия и номер, как напечатано на марке. В новой (150 знаков) они в
+  /// начале кода: тип 3, серия 3, номер 8. В старой зашифрованы.
+  static ({String series, String number})? markParts(String mark) =>
+      mark.length == 150 && RegExp(r'^\d{14}').hasMatch(mark) ? (series: mark.substring(3, 6), number: mark.substring(6, 14)) : null;
+
+  static String markTitle(String raw) {
+    final mark = normalizeMark(raw), p = markParts(mark);
+    if (p != null) return 'Серия ${p.series}, № ${p.number}';
+    return mark.length <= 16 ? mark : '${mark.substring(0, 8)}…${mark.substring(mark.length - 6)}';
+  }
+
+  /// Где бутылка сейчас. То же — в кабинете (placeOf в egais-stock.js).
+  static ({String text, int order, bool bad}) placeOf(Map<String, dynamic> b, Map<String, dynamic> acts) {
+    if (b['rejected'] != null) return (text: 'списание не прошло: ${b['rejected']}', order: 0, bad: true);
+    if (b['status'] == 'writtenOff') {
+      final how = b['writeOffType'] == null ? 'вскрыта' : 'списана';
+      return (text: '$how${_when(b['writtenOffAt'])}${b['proved'] == true ? '' : ', ждём ответ ЕГАИС'}', order: 3, bad: false);
+    }
+    final act = acts[b['regId']];
+    if (act is Map && act['kind'] == 'rejected') return (text: 'от накладной отказались', order: 4, bad: false);
+    final shop = b['inShop'] == true || (act is Map && act['shopAt'] != null);
+    return shop ? (text: 'в торговом зале', order: 1, bad: false) : (text: 'на складе', order: 2, bad: false);
+  }
+
+  /// Ответы по накладным — для [placeOf].
+  static Stream<Map<String, dynamic>> acts() =>
+      _actsRef.snapshots().map((d) => Map<String, dynamic>.from((d.data()?['acts'] as Map?) ?? const {}));
+
+  /// Бутылки накладной, партии (справки Б) или продукции.
+  static Stream<List<Map<String, dynamic>>> where({String? regId, String? f2RegId, String? alcCode}) {
+    final (field, value) = regId != null ? ('regId', regId) : f2RegId != null ? ('f2RegId', f2RegId) : ('alcCode', alcCode!);
+    return _col.where(field, isEqualTo: value).snapshots().map((s) => [for (final d in s.docs) if ('${d.data()['amc'] ?? ''}'.isNotEmpty) d.data()]);
+  }
+
+  /// Накладную связали с товарами склада, не прибавляя количество.
+  static Future<void> markLinked(String regId) =>
+      _actsRef.set({'acts': {regId: {'linkedAt': (ServerClock.now() ?? DateTime.now()).millisecondsSinceEpoch}}}, SetOptions(merge: true));
+  static Future<bool> isLinked(String regId) async => ((await _acts())[regId] as Map?)?['linkedAt'] != null;
+
   static String idOf(String mark) => sha1.convert(utf8.encode(mark)).toString();
 
   /// Документы бутылок по принятой накладной: по марке — бутылка. Позиции

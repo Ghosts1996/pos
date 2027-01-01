@@ -9,6 +9,7 @@ import '../../services/egais_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/egais_invoice.dart';
 import '../../utils/human_error.dart';
+import '../../widgets/egais_marks_list.dart';
 import 'egais_marks_check_screen.dart';
 import 'receiving_screen.dart';
 
@@ -291,7 +292,17 @@ class _EgaisWaybillsScreenState extends State<EgaisWaybillsScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(_answeredText(a), style: const TextStyle(fontSize: 13)),
       if (accepted && marks > 0)
-        Text('Бутылок с акцизными марками: $marks', style: const TextStyle(fontSize: 13)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: ValueKey('egais-marks-${wb.regId}'),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(48, 48)),
+            onPressed: () => showEgaisMarks(context,
+                title: 'Марки накладной № ${wb.number}', bottles: EgaisBottles.where(regId: wb.regId), withName: true),
+            icon: const Icon(Icons.qr_code_2_rounded),
+            label: Text('Марки бутылок: $marks'),
+          ),
+        ),
       if (accepted && inShop)
         const Text('✓ Переведена в торговый зал — вскрытые бутылки списывайте сканом марки.', style: TextStyle(fontSize: 13)),
       if (accepted && !inShop)

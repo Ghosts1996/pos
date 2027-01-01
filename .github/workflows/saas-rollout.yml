@@ -50,9 +50,10 @@ jobs:
             exit 1
           fi
           # Машина GitHub иногда несколько минут не может соединиться с сервером
-          # (01.01.2027): нет связи, 5xx или 429 — повторяем около 10 минут.
-          # Сервер повтора не боится: версия та же, собранное не пересобирает.
-          tries=8
+          # (01.01.2027): нет связи, 5xx или 429 — повторяем пару минут. Не
+          # вышло — это не ошибка: сервер раз в 5 минут сам спрашивает GitHub о
+          # новой версии и срочности (catchMissedRelease в server.js).
+          tries=4
           for try in $(seq 1 $tries); do
             code=$(curl -sS --connect-timeout 20 --max-time 60 -o resp.json -w '%{http_code}' -X POST "https://pii.zalpos.ru/saas/rolloutApps" \
               -H "Content-Type: application/json" \
@@ -60,10 +61,10 @@ jobs:
               -d "{\"sha\":\"${GITHUB_SHA}\",\"now\":${NOW}}") || code=000
             case "$code" in 000|429|5??) ;; *) break ;; esac
             if [ "$try" -eq "$tries" ]; then
-              echo "::error::Сервер не ответил за 10 минут ($code) — сбой сети, код в порядке. О новой версии сервер спросит GitHub сам."
-              exit 1
+              echo "::notice::К серверу с этой машины не пройти ($code). О новой версии он узнает сам в течение 10 минут."
+              exit 0
             fi
-            pause=$((try * 20)); [ "$pause" -gt 90 ] && pause=90
+            pause=$((try * 15))
             echo "Сервер пока не отвечает ($code), попытка $try из $tries — повтор через $pause с"
             sleep "$pause"
           done

@@ -8688,6 +8688,8 @@ function watchDashboardData(tenantId) {
     egaisBox = createEgaisBox({
       esc, toast, redraw, items: () => stockItems || [], venue: () => tenant.name || 'Заведение',
       load: async () => (await getDocs(tcol('egaisStock'))).docs.map((d) => ({ id: d.id, ...d.data() })),
+      bottles: async (field, value) => (await getDocs(field ? query(tcol('egaisBottles'), where(field, '==', value)) : tcol('egaisBottles'))).docs.map((d) => d.data()),
+      acts: async () => ((await getDoc(doc(tcol('settings'), 'egaisActs'))).data() || {}).acts || {},
       save: (sheets, name) => saveBlob(new Blob([buildXlsx(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name),
     });
     const onManual = () => { onStock(); receiptsLog.reload(); };

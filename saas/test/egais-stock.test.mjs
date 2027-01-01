@@ -4,7 +4,7 @@
  *   node saas/test/egais-stock.test.mjs
  */
 import assert from 'node:assert/strict';
-import { egaisView, egaisSheets, egaisCardHtml } from '../console/egais-stock.js';
+import { egaisView, egaisSheets, egaisCardHtml, markTitle, marksOf } from '../console/egais-stock.js';
 
 const GIN = '0300000000000000011', RUM = '0300000000000000022', BEER = '0300000000000000033';
 const rest = (code, name, qty, { packed = true, ...more } = {}) => ({
@@ -49,7 +49,7 @@ test('Excel: номера справок и их содержание, коды 
 
 test('карточка: справки на виду, поиск, чужой текст не становится разметкой', () => {
   const v = egaisView(docs, []);
-  const html = (ui) => egaisCardHtml(v, { tab: 'wh', q: '', open: new Set(), ...ui }, esc);
+  const html = (ui) => egaisCardHtml(v, { tab: 'wh', q: '', open: new Set(), marks: new Map(), allMarks: new Set(), ...ui }, esc);
   for (const t of ['А: FA-1', 'Б: FB-1', 'Завод &lt;b&gt;', 'Содержание придёт после запроса']) assert.ok(html().includes(t), t);
   assert.ok(!html().includes('Завод <b>'));
   assert.equal((html({ q: 'fb-2' }).match(/class="eg-lot"/g) || []).length, 1);
@@ -58,5 +58,27 @@ test('карточка: справки на виду, поиск, чужой т�
   assert.ok(html({ shown: 1 }).includes('Показать ещё: 1') && !html().includes('f-eg-more'));
   assert.ok(html({ tab: 'match' }).includes('нет на складе кассы'));
   assert.ok(egaisCardHtml(null, {}, esc).includes('Запросить остатки'));
+});
+const MARK = `18710112345678${'0'.repeat(7)}${'A'.repeat(129)}`;
+test('марки: серия и номер, где бутылка — те же слова, что в кассе', () => {
+  assert.equal(markTitle(MARK), 'Серия 101, № 12345678');
+  assert.equal(markTitle(`22N0000${'X'.repeat(55)}ABCDEF`), '22N0000X…ABCDEF');
+  const acts = { T1: { kind: 'accepted' }, T2: { kind: 'accepted', shopAt: {} }, T3: { kind: 'rejected' } };
+  const b = (o) => ({ amc: MARK, name: 'Джин', alcCode: GIN, f2RegId: 'FB-1', ...o });
+  const day = new Date(2026, 11, 29, 21, 5).getTime();
+  const list = marksOf([b({ regId: 'T1', waybillNo: 385 }), b({ regId: 'T2' }), b({ regId: 'T3' }), b({ inShop: true }), b({ status: 'writtenOff', writtenOffAt: day }),
+    b({ status: 'writtenOff', writtenOffAt: day, proved: true, writeOffType: 'Порча' }), b({ rejected: 'нет марки' }), { amc: '' }], acts);
+  assert.deepEqual(list.map((m) => m.place.text), ['списание не прошло: нет марки', 'в торговом зале', 'в торговом зале', 'на складе', 'вскрыта 29.12, ждём ответ ЕГАИС', 'списана 29.12', 'от накладной отказались']);
+  const v = egaisView(docs);
+  const sheet = egaisSheets(v, list).at(-1);
+  assert.deepEqual([sheet.name, sheet.rows.length, sheet.rows[4]], ['Марки', 8, ['Джин', GIN, 'Серия 101, № 12345678', 'на складе', 'FB-1', '385', MARK]]);
+  const key = `wh|${GIN}|FB-1`;
+  const html = (marks, all = []) => egaisCardHtml(v, { tab: 'wh', q: '', open: new Set([key]), marks: new Map(marks), allMarks: new Set(all) }, esc);
+  assert.ok(html([]).includes('Загружаю'));
+  assert.ok(html([['f|FB-1', []]]).includes('Запросить марки'));
+  const many = Array.from({ length: 25 }, () => list[0]);
+  assert.equal((html([['f|FB-1', many]]).match(/f-eg-copy/g) || []).length, 10);
+  assert.equal((html([['f|FB-1', many]], [key]).match(/f-eg-copy/g) || []).length, 25);
+  assert.ok(!html([['f|FB-1', marksOf([b({ rejected: '<img src=x>' })])]]).includes('<img'));
 });
 console.log(`egais-stock: ${n} проверки`);

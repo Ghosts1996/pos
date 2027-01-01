@@ -26,6 +26,7 @@ on:
       - 'saas/firestore.indexes.json'
       - 'saas/firebase.json'
       - '.github/workflows/server-deploy.yml'
+      - '.github/scripts/server-deploy.sh'
   workflow_dispatch: {}
 
 concurrency:
@@ -87,101 +88,102 @@ jobs:
           (cd saas-gateway && npm audit --omit=dev --audit-level=high)
           (cd pii-gateway && npm audit --omit=dev --audit-level=high)
 
+  # Сеть не пускает к серверу отдельные машины GitHub. Не соединилась первая —
+  # выкладывает следующая, с другим адресом; соединилась — остальные не нужны.
   deploy:
     name: Выкладка и проверка
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      net: ${{ steps.push.outputs.net }}
     steps:
+      - uses: actions/checkout@v4
       - name: Обновить сервер
+        id: push
         env:
           SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
           BRANCH: ${{ github.ref_name }}
-        run: |
-          if [ -z "$SSH_KEY" ]; then
-            echo "::warning::Автообновление сервера не настроено: нет секрета SERVER_DEPLOY_KEY. Один раз на сервере: bash /root/pos-deploy/saas-gateway/setup-auto-deploy.sh — и вставьте показанный ключ в Settings → Secrets → Actions. Пока — вручную: bash /root/pos-deploy/saas-gateway/update-server.sh"
-            exit 0
-          fi
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          # Сервер может несколько минут не отвечать по SSH (сеть хостинга,
-          # перезапуск): код 255 — нет соединения. Ждём до ~15 минут (8 попыток,
-          # пауза 30 с … 2 мин). Обновление на сервере повторяемое — второй запуск
-          # ничего не ломает. 14.12.2026: хостинг ~8 мин не пускал по сети, а
-          # прежние 3 минуты ожидания давали красный крестик без ошибки в коде.
-          tries=8
-          for try in $(seq 1 $tries); do
-            set +e
-            ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
-              -o ConnectTimeout=25 root@pii.zalpos.ru "$BRANCH"
-            code=$?
-            set -e
-            [ "$code" -eq 0 ] && exit 0
-            [ "$code" -ne 255 ] && exit "$code"
-            [ "$try" -eq "$tries" ] && break
-            pause=$((try * 30)); [ "$pause" -gt 120 ] && pause=120
-            echo "::warning::Сервер пока не отвечает по сети (попытка $try из $tries) — это хостинг, не код; повтор через $pause с"
-            sleep "$pause"
-          done
-          echo "::error::Сервер не отвечает по SSH ~15 минут — похоже, сбой у хостинга. Код в порядке: следующее обновление выложит всё само (или нажмите Re-run)."
-          exit 255
-
+        run: bash .github/scripts/server-deploy.sh push
       - name: Проверить версию сервера и перенос схемы данных
+        if: ${{ steps.push.outputs.net == 'ok' }}
         env:
-          SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          [ -z "$SSH_KEY" ] && exit 0
-          # Схему сервер переносит через несколько секунд после запуска — ждём до 3 минут.
-          # Сервер скачивает последнюю версию ветки: если за это время слили ещё
-          # одно изменение, на сервере окажется более новая версия, которая уже
-          # содержит нашу, — это тоже успех (сверка через GitHub compare).
-          for i in $(seq 1 18); do
-            got="$(curl -fsS --max-time 20 https://pii.zalpos.ru/saas/health || true)"
-            echo "$got"
-            ver="$(echo "$got" | sed -n 's/.*"version":"\([0-9a-f]\{7,40\}\)".*/\1/p')"
-            if [ -n "$ver" ] && echo "$got" | grep -Eq '"vision":[1-9]'; then
-              # Короткий хеш на сервере бывает длиннее 7 знаков — сверяем начало.
-              if [ "${ver::7}" = "${GITHUB_SHA::7}" ]; then
-                echo "Сервер обновлён, схема видеоконтроля перенесена"; exit 0
-              fi
-              st="$(curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-                "https://api.github.com/repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$ver" | jq -r .status 2>/dev/null || true)"
-              if [ "$st" = "ahead" ] || [ "$st" = "identical" ]; then
-                echo "На сервере уже более новая версия $ver (содержит ${GITHUB_SHA::7}) — обновление прошло"; exit 0
-              fi
-            fi
-            sleep 10
-          done
-          echo "::error::Сервер не ответил версией ${GITHUB_SHA::7} со схемой видеоконтроля за 3 минуты"; exit 1
-
+        run: bash .github/scripts/server-deploy.sh verify
       - name: Проверка снаружи — сайт, блог, инструкция, API видеоконтроля
+        if: ${{ steps.push.outputs.net == 'ok' }}
+        run: bash .github/scripts/server-deploy.sh outside
+
+  deploy2:
+    name: Выкладка с другой машины
+    needs: deploy
+    if: ${{ needs.deploy.outputs.net == 'down' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      net: ${{ steps.push.outputs.net }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Обновить сервер
+        id: push
         env:
           SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
-        run: |
-          [ -z "$SSH_KEY" ] && exit 0
-          fail=0
-          check() { # адрес, ожидаемый код, строка в ответе (необязательно)
-            body="$(mktemp)"
-            # Сеть хостинга может моргнуть — до 3 попыток с паузой 20 с.
-            for n in 1 2 3; do
-              code="$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 "${@:4}" "$1" || echo 000)"
-              [ "$code" = "$2" ] && break
-              [ "$n" -lt 3 ] && sleep 20
-            done
-            if [ "$code" != "$2" ]; then echo "::error::$1 → $code (ждали $2)"; fail=1; return; fi
-            if [ -n "$3" ] && ! grep -q "$3" "$body"; then echo "::error::$1 — нет «$3»"; fail=1; return; fi
-            echo "ок $code $1"
-          }
-          check https://zalpos.ru/ 200 'ZalPOS'
-          check https://zalpos.ru/blog/ 200 'Блог'
-          check https://zalpos.ru/guide/videokontrol-kassy-i-rkn/ 200 'Роскомнадзор'
-          check https://zalpos.ru/llms.txt 200 'ZalPOS'
-          check https://pii.zalpos.ru/saas/vision/sign 200 'видеоконтроль'
-          check https://pii.zalpos.ru/saas/vision/sign.svg 200 'видеоконтроль'
-          # Вход событий камер: неизвестный адрес — 404, не JSON (картинка) — 415, без входа — 401.
-          check https://pii.zalpos.ru/saas/api/v1/vision/inbound/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 404 '' -X POST -H 'Content-Type: application/json' --data '{"event":"test"}'
-          check https://pii.zalpos.ru/saas/api/v1/vision/inbound/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 415 '' -X POST -H 'Content-Type: image/jpeg' --data 'x'
-          check https://pii.zalpos.ru/saas/vision 401 '' -X POST -H 'Content-Type: application/json' --data '{"tenantId":"t1","action":"get"}'
-          exit $fail
+          BRANCH: ${{ github.ref_name }}
+        run: bash .github/scripts/server-deploy.sh push
+      - name: Проверить версию сервера и перенос схемы данных
+        if: ${{ steps.push.outputs.net == 'ok' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/server-deploy.sh verify
+      - name: Проверка снаружи — сайт, блог, инструкция, API видеоконтроля
+        if: ${{ steps.push.outputs.net == 'ok' }}
+        run: bash .github/scripts/server-deploy.sh outside
+
+  deploy3:
+    name: Выкладка с третьей машины
+    needs: deploy2
+    if: ${{ needs.deploy2.outputs.net == 'down' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      net: ${{ steps.push.outputs.net }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Обновить сервер
+        id: push
+        env:
+          SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+          BRANCH: ${{ github.ref_name }}
+        run: bash .github/scripts/server-deploy.sh push
+      - name: Проверить версию сервера и перенос схемы данных
+        if: ${{ steps.push.outputs.net == 'ok' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/server-deploy.sh verify
+      - name: Проверка снаружи — сайт, блог, инструкция, API видеоконтроля
+        if: ${{ steps.push.outputs.net == 'ok' }}
+        run: bash .github/scripts/server-deploy.sh outside
+
+  deploy4:
+    name: Выкладка с четвёртой машины
+    needs: deploy3
+    if: ${{ needs.deploy3.outputs.net == 'down' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Обновить сервер
+        id: push
+        env:
+          SSH_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+          BRANCH: ${{ github.ref_name }}
+          LAST: '1'
+        run: bash .github/scripts/server-deploy.sh push
+      - name: Проверить версию сервера и перенос схемы данных
+        if: ${{ steps.push.outputs.net == 'ok' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/server-deploy.sh verify
+      - name: Проверка снаружи — сайт, блог, инструкция, API видеоконтроля
+        if: ${{ steps.push.outputs.net == 'ok' }}
+        run: bash .github/scripts/server-deploy.sh outside

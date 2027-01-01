@@ -160,7 +160,10 @@ function createBuildWatch({ db, admin, github, finish, fileReady, workflow, now 
   async function missedRelease(prev, notifyWorkflow) {
     const r = await github("GET", `/actions/workflows/${notifyWorkflow}/runs?branch=production&per_page=5`);
     const run = r.status === 200 && ((r.json && r.json.workflow_runs) || []).find((x) => x.conclusion !== "skipped" && x.conclusion !== "cancelled");
-    if (!run || run.head_sha === prev.sha || run.conclusion === "success" || !(Date.parse(run.created_at) > prev.at)) return null;
+    // Дошло — prev записан позже запуска. Итог запуска не смотрим: не
+    // достучавшись, он завершается без ошибки — ждёт, что спросим сами.
+    const same = run && run.head_sha === prev.sha && run.event !== "workflow_dispatch";
+    if (!run || same || !(Date.parse(run.created_at) > prev.at)) return null;
     // Ещё пробует — даём ей время.
     if (run.status !== "completed" && now() - Date.parse(run.created_at) < 6 * MIN) return null;
     let text = String((run.head_commit && run.head_commit.message) || "");

@@ -13,6 +13,7 @@ import '../utils/parse.dart';
 import '../utils/stock_codes.dart';
 import '../utils/stock_expiry.dart';
 import 'app_scope.dart';
+import 'egais_bottles.dart';
 import 'firestore_service.dart';
 import 'gateway_api.dart';
 import 'receipts_journal.dart';
@@ -81,11 +82,39 @@ class InvoicePhotoService {
     throw GatewayException('Накладная читается дольше 4 минут — сфотографируйте по одной странице или введите вручную');
   }
 
+  /// Номер накладной в ЕГАИС; null — документ не оттуда.
+  static String? egaisRegOf(InvoiceDoc doc) =>
+      doc.via == 'egais' && doc.key.startsWith('egais|') && !doc.key.startsWith('egais|rests|') ? doc.key.substring(6) : null;
+
+  /// Товар этой накладной уже стоит на складе: запоминаем за продуктами
+  /// алкокоды и объём бутылки, количество и цены не трогаем. Строки без
+  /// выбранного продукта пропускаем. Возвращает, сколько связали.
+  static Future<int> link(InvoiceDoc doc, Map<String, InventoryItem> stock) async {
+    final batch = AppDb.instance.batch();
+    var n = 0;
+    for (final l in doc.active) {
+      final it = stock[l.itemId];
+      if (it == null) continue;
+      for (final c in l.codes) {
+        batch.update(AppScope.col('inventoryItems').doc(it.id),
+            FirestoreService.stockCodeFields(it, c, qty: l.unit == InventoryUnit.pcs && it.unit != InventoryUnit.pcs ? l.perOne(it) : null));
+      }
+      n++;
+    }
+    if (n == 0) throw StateError('Выберите хотя бы один товар склада');
+    await FirestoreService.settled(batch.commit(), wait: const Duration(seconds: 20));
+    final reg = egaisRegOf(doc);
+    if (reg != null) await EgaisBottles.markLinked(reg);
+    return n;
+  }
+
   /// Эта накладная уже проводилась (тот же поставщик, номер и дата)?
   /// Приход отменили в истории продукта — её можно провести заново.
   static Future<bool> alreadyPosted(InvoiceDoc doc) async {
     if (doc.key.isEmpty) return false;
     try {
+      final reg = egaisRegOf(doc);
+      if (reg != null && await EgaisBottles.isLinked(reg)) return true;
       final snap = await AppScope.col('inventoryMovements').where('invoiceKey', isEqualTo: doc.key).limit(300).get();
       return snap.docs.any((d) => d.data()['cancelled'] != true);
     } catch (_) {

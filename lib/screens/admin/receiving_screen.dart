@@ -23,6 +23,7 @@ import '../../utils/human_error.dart';
 import '../../utils/invoice_code.dart';
 import '../../utils/money.dart';
 import '../../utils/parse.dart';
+import '../../utils/stock_codes.dart';
 import '../../utils/scan_code.dart';
 import '../../widgets/editor_parts.dart';
 import '../../widgets/receiving_line.dart';
@@ -63,6 +64,9 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   late InvoiceDoc? _doc = widget.doc;
   (InvoiceDoc, DateTime)? _saved;
   bool _reading = false, _posting = false, _dup = false;
+
+  /// Накладная ЕГАИС на товар, который уже поставили на склад сами.
+  bool _linkOnly = false;
   StreamSubscription<Object?>? _shiftSub;
   String? _shift, _asked;
   double _advance = 0;
@@ -444,9 +448,37 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
 
   // ------------------------------------------------------------ провести
 
+  /// Товары накладной, что уже лежат на складе, но с ЕГАИС ещё не связаны:
+  /// скорее всего их завели руками — приход удвоил бы остаток.
+  List<InventoryItem> _likelyThere(InvoiceDoc doc) => doc.via != 'egais' || _linkOnly || _dup
+      ? const []
+      : {
+          for (final l in doc.active)
+            if (_byId[l.itemId] case final InventoryItem i when i.quantity > 0 && l.codes.isNotEmpty && !l.codes.any(codesOf(i).contains)) i.id: i,
+        }.values.toList();
+
+  Future<void> _link(InvoiceDoc doc) async {
+    setState(() => _posting = true);
+    try {
+      final n = await InvoicePhotoService.link(doc, _byId), left = doc.active.length - n;
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop(true);
+      messenger.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Text('Связали товаров: $n. Остатки не изменились, в следующих накладных касса узнает их сама.${left > 0 ? ' Без пары осталось строк: $left.' : ''}'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _posting = false);
+      _show(ScanNote(e is StateError ? e.message : 'Не получилось связать. ${humanError(e)}', ok: false));
+    }
+  }
+
   Future<void> _post() async {
     final doc = _doc;
     if (doc == null || _posting) return;
+    if (_linkOnly) return _link(doc);
     if (doc.credit && doc.total <= 0) {
       return _show(const ScanNote('Впишите цены или суммы строк: без них долг поставщику получится 0 ₽', ok: false));
     }
@@ -780,8 +812,9 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _headCard(doc),
+              if (InvoicePhotoService.egaisRegOf(doc) != null) ..._linkCard(doc),
               const SizedBox(height: 8),
-              ReceivePay(
+              if (!_linkOnly) ReceivePay(
                 doc: doc,
                 drawer: _shift != null,
                 advance: _advance,
@@ -793,7 +826,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
               ),
               const SizedBox(height: 10),
               // Наверху: в длинной накладной кнопку под строками не найти.
-              Row(children: [
+              if (!_linkOnly) Row(children: [
                 if (!isWindowsApp) ...[
                   Expanded(
                     child: OutlinedButton.icon(
@@ -819,9 +852,12 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
               if (doc.paper > 0 && doc.total > 0 && (doc.paper - doc.total).abs() >= 0.01)
                 EditorHint('На бумаге ${rub(doc.paper)}, в строках ${rub(doc.total)}: ${doc.paper > doc.total ? 'не хватает' : 'лишние'} ${rub((doc.paper - doc.total).abs())}. Проверьте количество и цены.', color: AppColors.danger),
               if (_dup) EditorHint('Эта накладная уже проводилась — проверьте, не второй ли раз.', color: AppColors.danger),
-              if (note.isNotEmpty) EditorHint(note),
+              if (_linkOnly)
+                const EditorHint('Сверху — название из накладной, под ним — ваш товар. Не тот или не нашёлся — нажмите на строку и выберите.')
+              else if (note.isNotEmpty)
+                EditorHint(note),
               if (doc.credit && doc.total > 0 && doc.active.any((l) => l.sum <= 0)) EditorHint('Есть строки без цены: в долг они не войдут.', color: AppColors.danger),
-              if (ups > 0) EditorHint('Подорожало больше чем на 5 %: $ups', color: AppColors.danger),
+              if (ups > 0 && !_linkOnly) EditorHint('Подорожало больше чем на 5 %: $ups', color: AppColors.danger),
               const SizedBox(height: 12),
             ],
           );
@@ -832,8 +868,9 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
           line: line,
           item: _byId[line.itemId],
           fresh: identical(line, _fresh),
+          linkOnly: _linkOnly,
           onChanged: _touch,
-          onOpen: () => _open(line),
+          onOpen: () => _linkOnly ? _pickFor(line) : _open(line),
           onRemove: () => _remove(line),
           onPack: () => _packFor(line),
         );
@@ -869,6 +906,33 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
       _term = b?.term;
       if (doc.credit && doc.payDays == null) doc.payDays = _term;
     });
+  }
+
+  /// «Товар уже на складе»: приход не удвоит то, что завели руками.
+  List<Widget> _linkCard(InvoiceDoc doc) {
+    final there = _likelyThere(doc);
+    return [
+      const SizedBox(height: 8),
+      Material(
+        color: AppColors.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: AppColors.border)),
+        child: SwitchListTile(
+          key: const Key('receive-link-only'),
+          contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+          title: const Text('Товар уже стоит на складе', style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text('Свяжем накладную с вашими товарами, количество не прибавим', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+          value: _linkOnly,
+          onChanged: _posting ? null : (v) => setState(() => _linkOnly = v),
+        ),
+      ),
+      if (there.isNotEmpty)
+        EditorHint(
+          'Уже есть на складе: ${there.take(3).map((i) => '${i.name}, ${qtyText(i.quantity)} ${i.unit.label}').join('; ')}${there.length > 3 ? ' и ещё ${there.length - 3}' : ''}. '
+          'Если это те же бутылки, включите переключатель выше, иначе остаток удвоится.',
+          color: AppColors.danger,
+        ),
+    ];
   }
 
   Widget _headCard(InvoiceDoc doc) {
@@ -911,7 +975,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   }
 
   Widget _bar(InvoiceDoc doc) {
-    final n = doc.active.length, total = doc.total;
+    final n = _linkOnly ? doc.active.where((l) => _byId[l.itemId] != null).length : doc.active.length, total = doc.total;
     return Material(
       color: AppColors.surface,
       child: DecoratedBox(
@@ -925,7 +989,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                 child: Row(children: [
-                  if (total > 0) ...[
+                  if (total > 0 && !_linkOnly) ...[
                     ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.38),
                       child: FittedBox(
@@ -949,7 +1013,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
                       onPressed: _posting || n == 0 ? null : _post,
                       child: _posting
                           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                          : FittedBox(fit: BoxFit.scaleDown, child: Text(n == 0 ? 'Нет строк' : 'Провести приход · $n')),
+                          : FittedBox(fit: BoxFit.scaleDown, child: Text(_linkOnly ? (n == 0 ? 'Выберите товары' : 'Связать товары: $n') : n == 0 ? 'Нет строк' : 'Провести приход · $n')),
                     ),
                   ),
                 ]),

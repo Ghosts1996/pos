@@ -1956,7 +1956,7 @@ html.zd-open { overflow: hidden; }
 .eg-q small { font-weight: 400; }
 .eg-lot summary { cursor: pointer; list-style: none; }
 .eg-lot summary::-webkit-details-marker { display: none; }
-.eg-lot summary .eg-q::after { content: 'Справки'; color: var(--primary); font-size: 13px; }
+.eg-lot summary .eg-q::after { content: attr(data-what); color: var(--primary); font-size: 13px; }
 .eg-lot[open] summary .eg-q::after { content: 'Свернуть'; }
 .eg-forms { padding: 0 2px 14px; display: grid; gap: 12px; }
 .eg-forms p { margin: 0; }
@@ -1964,6 +1964,12 @@ html.zd-open { overflow: hidden; }
 .eg-form dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 14px; margin: 8px 0 0; font-size: 14px; }
 .eg-form dt { color: var(--muted); }
 .eg-form dd { margin: 0; overflow-wrap: anywhere; }
+.eg-marks { list-style: none; margin: 8px 0 0; padding: 0; display: grid; }
+.eg-marks li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.eg-marks span { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.eg-marks small { color: var(--muted); font-size: 13px; }
+.eg-marks small.bad { color: var(--danger); }
+.eg-marks .btn-link { width: auto; flex: none; min-height: 36px; }
 .hp-tables summary { cursor: pointer; color: var(--primary); font-weight: 600; margin: 4px 0 8px; }
 .hp-trows { display: grid; gap: 6px; grid-template-columns: 1fr; max-height: 320px; overflow: auto; }
 @media (min-width: 760px) { .hp-trows { grid-template-columns: 1fr 1fr; } }

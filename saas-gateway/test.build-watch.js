@@ -154,10 +154,15 @@ const NET = "Deploy APK to own server (pii.zalpos.ru)";
     assert.deepEqual(await ask(), { sha: "new", urgent: true }, "срочный коммит был в той же отправке");
     commits.splice(1, 1);
     assert.equal((await ask()).urgent, false, "срочность прошлых версий не считается");
-    for (const x of [{ conclusion: "success" }, { head_sha: "old" }, { created_at: "2026-12-27T01:00:00Z" }, { conclusion: "skipped" }, { conclusion: "cancelled" }]) {
+    for (const x of [{ head_sha: "old" }, { created_at: "2026-12-27T01:00:00Z" }, { conclusion: "skipped" }, { conclusion: "cancelled" }]) {
       runs = [run(x)];
       assert.equal(await ask(), null, JSON.stringify(x));
     }
+    // Не достучался, но завершился без крестика; срочная раскатка той же версии.
+    runs = [run({ conclusion: "success" })];
+    assert.deepEqual(await ask(), { sha: "new", urgent: false });
+    runs = [run({ head_sha: "old", event: "workflow_dispatch", conclusion: "success" })];
+    assert.deepEqual(await ask(), { sha: "old", urgent: true });
     runs = [run({ status: "in_progress", conclusion: null })];
     t = Date.parse("2026-12-27T02:18:00Z");
     assert.equal(await ask(), null, "ещё пробует");

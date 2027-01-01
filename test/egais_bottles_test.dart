@@ -161,4 +161,20 @@ void main() {
     // Продукция переживает сохранение в базе.
     expect(EgaisProduct.fromMap(product.toMap()).toXml(), product.toXml());
   });
+
+  test('марка словами: серия и номер; где бутылка', () {
+    final mark = '18710112345678${'0' * 7}${'A' * 129}';
+    expect(EgaisBottles.markParts(mark), (series: '101', number: '12345678'));
+    expect(EgaisBottles.markTitle(mark), 'Серия 101, № 12345678');
+    final old = '22N0000${'X' * 55}ABCDEF';
+    expect([old.length, EgaisBottles.markParts(old), EgaisBottles.markTitle(old)], [68, null, '22N0000X…ABCDEF']);
+    final at = DateTime(2026, 12, 29, 21, 5).millisecondsSinceEpoch;
+    const acts = {'T1': {'kind': 'accepted'}, 'T2': {'kind': 'accepted', 'shopAt': 1}, 'T3': {'kind': 'rejected'}};
+    String place(Map<String, dynamic> b) => EgaisBottles.placeOf(b, acts).text;
+    expect([place({'regId': 'T1'}), place({'regId': 'T2'}), place({'regId': 'T3'}), place({'source': 'rests'}), place({'inShop': true})],
+        ['на складе', 'в торговом зале', 'от накладной отказались', 'на складе', 'в торговом зале']);
+    expect(place({'regId': 'T2', 'status': 'writtenOff', 'writtenOffAt': at, 'proved': true}), 'вскрыта 29.12 в 21:05');
+    expect(place({'status': 'writtenOff', 'writtenOffAt': at, 'writeOffType': 'Порча'}), 'списана 29.12 в 21:05, ждём ответ ЕГАИС');
+    expect(EgaisBottles.placeOf({'rejected': 'нет марки', 'regId': 'T2'}, acts).bad, isTrue);
+  });
 }

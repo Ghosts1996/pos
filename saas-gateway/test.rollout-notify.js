@@ -35,15 +35,12 @@ assert.deepEqual([r.code, r.calls.length, r.pauses], [0, 1, []]);
 assert.match(r.calls[0], /"now":false/);
 
 r = run(["-", "502", "429", "200"]);
-assert.deepEqual([r.code, r.calls.length, r.pauses], [0, 4, [20, 40, 60]], r.text);
+assert.deepEqual([r.code, r.calls.length, r.pauses], [0, 4, [15, 30, 45]], r.text);
 
-r = run(Array(8).fill("-"));
-assert.deepEqual([r.code, r.calls.length], [1, 8]);
-assert.match(r.text, /::error::Сервер не ответил за 10 минут/);
-// Ждём около 10 минут, но укладываемся в срок задания.
-const wait = r.pauses.reduce((a, b) => a + b, 0) + 8 * 20;
-assert.ok(wait >= 500 && wait <= 780, `ждём ${wait} с`);
-assert.ok(r.pauses.reduce((a, b) => a + b, 0) + 8 * 60 < Number(yml.match(/timeout-minutes: (\d+)/)[1]) * 60);
+// Не достучались совсем — без крестика: сервер спросит GitHub сам (test.build-watch.js).
+r = run(Array(4).fill("-"));
+assert.deepEqual([r.code, r.calls.length], [0, 4]);
+assert.match(r.text, /::notice::.*узнает сам/);
 
 // Отказ — не сбой связи: повторять нечего.
 r = run(["403"]);

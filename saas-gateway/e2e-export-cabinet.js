@@ -109,6 +109,11 @@ async function seedEgais(id) {
   await put("wh", { at: Date.now(), parts: 1, rows: Array.from({ length: 24 }, (_, i) => rest(i + 1, i + 2, { f1: `FA-00000004712${i}`, f2: `FB-00000009983${i}` })) });
   await put("shop", { at: Date.now(), parts: 1, rows: [rest(1, 3)] });
   await put("forms", { "FA-000000047120": { "Производитель или импортёр": "ООО «Завод»", "Дата розлива": "05.10.2026" }, "FB-000000099830": { "Поставщик": "ООО «Опт»", "Получили": "20" } });
+  const mark = (n) => `187101${String(n).padStart(8, "0")}${"0".repeat(7)}${"A".repeat(129)}`;
+  for (let i = 1; i <= 12; i++) {
+    await ref(`tenants/${id}/egaisBottles/b${i}`).set({ amc: mark(i), alcCode: code(1), name: "Джин", f2RegId: "FB-000000099830", regId: "TTN1", waybillNo: "385", ...(i === 1 ? { status: "writtenOff", writtenOffAt: Date.now(), proved: true } : {}) });
+  }
+  await ref(`tenants/${id}/settings/egaisActs`).set({ acts: { TTN1: { kind: "accepted", shopAt: T(Date.now()) } } });
   await ref(`tenants/${id}/inventoryItems/gin`).set({ name: "Джин", unit: "pcs", quantity: 2, costPrice: 900, active: true, codes: [code(1)] });
 }
 
@@ -211,6 +216,12 @@ async function read(t) {
     await gin.locator("summary").click();
     await gin.getByText("05.10.2026").waitFor();
     await gin.getByText("ООО «Опт»").waitFor();
+    // Марки — серия, номер и где бутылка; длинный список по кнопке.
+    await gin.getByText("Марки бутылок: 12").waitFor();
+    assert.equal(await gin.locator(".eg-marks li").count(), 10);
+    assert.match(await gin.locator(".eg-marks li").first().textContent(), /Серия\s101,\s№\s00000002\s*в\sторговом\sзале/);
+    await gin.getByText("Показать все").click();
+    assert.match(await gin.locator(".eg-marks li").last().textContent(), /№\s00000001\s*вскрыта/);
     await shot(p, `${w}-егаис-справки`);
     await noSide(p, `егаис ${w}`);
     await p.fill("#f-eg-q", "FB-000000099835");

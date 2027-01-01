@@ -63,6 +63,30 @@ function matchOf(wh, shop, stock) {
   }).sort((a, b) => RANK[a.state] - RANK[b.state] || byName(a, b));
 }
 
+/** Серия и номер марки — как markTitle в кассе (egais_bottles.dart). */
+export function markTitle(raw) {
+  const m = text(raw);
+  if (m.length === 150 && /^\d{14}/.test(m)) return `Серия ${m.slice(3, 6)}, № ${m.slice(6, 14)}`;
+  return m.length <= 16 ? m : `${m.slice(0, 8)}…${m.slice(-6)}`;
+}
+
+/** Где бутылка сейчас — как placeOf в кассе. */
+export function placeOf(b, acts = {}) {
+  const day = (v) => { const ms = num(v && v.toMillis ? v.toMillis() : v); return ms ? ` ${stampOf(new Date(ms)).slice(0, 5)}` : ''; };
+  if (b.rejected) return { text: `списание не прошло: ${text(b.rejected)}`, order: 0, bad: true };
+  if (b.status === 'writtenOff') return { text: `${b.writeOffType ? 'списана' : 'вскрыта'}${day(b.writtenOffAt)}${b.proved === true ? '' : ', ждём ответ ЕГАИС'}`, order: 3 };
+  const act = acts[b.regId] || {};
+  if (act.kind === 'rejected') return { text: 'от накладной отказались', order: 4 };
+  return b.inShop === true || act.shopAt ? { text: 'в торговом зале', order: 1 } : { text: 'на складе', order: 2 };
+}
+
+/** Бутылки egaisBottles → строки: марка, где она, какой партии. */
+export function marksOf(bottles, acts = {}) {
+  return (bottles || []).filter((b) => text(b.amc)).map((b) => ({
+    mark: text(b.amc), title: markTitle(b.amc), name: text(b.name), code: text(b.alcCode), f2: text(b.f2RegId), waybill: text(b.waybillNo), place: placeOf(b, acts),
+  })).sort((a, b) => byName(a, b) || a.place.order - b.place.order || a.title.localeCompare(b.title));
+}
+
 /** Документы egaisStock → то, что видит человек. null — остатки ни разу не пришли. */
 export function egaisView(docs, stock = []) {
   const by = new Map((docs || []).map((d) => [d.id, d]));
@@ -82,8 +106,8 @@ export function egaisView(docs, stock = []) {
 
 const RESULT = { same: 'сходится', less: 'в кассе меньше', more: 'в кассе больше', none: 'нет на складе кассы', unknown: 'не посчитать: другая единица' };
 
-/** Листы Excel: склад со справками, торговый зал, сверка и содержание справок. */
-export function egaisSheets(v) {
+/** Листы Excel: склад со справками, торговый зал, сверка, содержание справок и марки. */
+export function egaisSheets(v, marks = []) {
   const about = (r) => [r.name, r.code, r.capacity ? num(r.capacity.replace(',', '.')) : '', r.abv ? num(r.abv.replace(',', '.')) : '', r.kind, r.maker, round(r.qty), r.packed ? 'бут.' : 'дал'];
   const head = (at) => ['Продукция', 'Алкокод', 'Объём, л', 'Крепость, %', 'Код вида', 'Производитель или импортёр', at ? `Количество на ${stampOf(new Date(at))}` : 'Количество', 'Единица'];
   const used = new Map();
@@ -98,14 +122,18 @@ export function egaisSheets(v) {
     ] },
   ];
   if (used.size) sheets.push({ name: 'Справки А и Б', rows: [['Справка', 'Вид', 'Продукция', ...fields], ...[...used].map(([id, u]) => [id, u.kind, u.name, ...fields.map((f) => (v.forms[id].find(([k]) => k === f) || [])[1] || '')])] });
+  if (marks.length) {
+    sheets.push({ name: 'Марки', rows: [['Продукция', 'Алкокод', 'Серия и номер', 'Где бутылка', 'Справка Б', 'Накладная', 'Код марки'],
+      ...marks.map((m) => [m.name, m.code, m.title, m.place.text, m.f2, m.waybill, m.mark])] });
+  }
   return sheets;
 }
 
 const PATH = 'на кассе Админ → «Склад» → «Ещё» → «Остатки ЕГАИС»';
 
-/** Карточка раздела «Склад». ui: {tab, q, shown, open: Set номеров строк, busy}. */
+/** Карточка раздела «Склад». ui: {tab, q, shown, open: Set строк, marks: Map «партия или алкокод → марки», allMarks: Set, busy}. */
 export function egaisCardHtml(v, ui, esc) {
-  const title = '<b>Остатки ЕГАИС, справки А и Б</b>';
+  const title = '<b>Остатки ЕГАИС, справки и марки</b>';
   if (!v) {
     return `<div class="card stk eg-card"><div class="stk-head">${title}</div><p class="small muted" style="margin:6px 0 0">Появятся здесь после первого запроса: ${PATH} → «Запросить остатки». ЕГАИС отвечает за несколько минут через УТМ на компьютере заведения.</p></div>`;
   }
@@ -122,6 +150,17 @@ export function egaisCardHtml(v, ui, esc) {
       ? `<dl>${f.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd>`).join('')}</dl>`
       : `<p class="small muted">Содержание придёт после запроса: ${PATH} → «Запросить справки А и Б».</p>`}</div>`;
   };
+  const marks = (r, key) => {
+    if (!r.packed) return '';
+    const list = ui.marks.get(tab === 'shop' ? `a|${r.code}` : `f|${r.f2}`);
+    if (!list) return '<div class="eg-form"><b>Марки бутылок</b><p class="small muted">Загружаю…</p></div>';
+    if (typeof list === 'string') return `<div class="eg-form"><b>Марки бутылок</b><p class="small bad">${esc(list)}</p></div>`;
+    const all = ui.allMarks.has(key) || list.length <= 10;
+    return `<div class="eg-form"><b>Марки бутылок${list.length ? `: ${list.length}` : ''}</b>${list.length
+      ? `<ul class="eg-marks">${(all ? list : list.slice(0, 10)).map((m) => `<li><span>${esc(m.title)}<small class="${m.place.bad ? 'bad' : ''}">${esc(m.place.text)}</small></span><button type="button" class="btn-link f-eg-copy" data-mark="${esc(m.mark)}" aria-label="Скопировать код марки ${esc(m.title)}">Скопировать</button></li>`).join('')}</ul>${
+        all ? '' : `<button type="button" class="btn-link f-eg-marks" data-key="${esc(key)}">Показать все</button>`}`
+      : `<p class="small muted">Касса их пока не знает. ${PATH} → эта строка → «Запросить марки».</p>`}</div>`;
+  };
   const row = (r) => {
     const key = `${tab}|${r.code}|${r.f2}`;
     if (tab === 'match') {
@@ -131,9 +170,9 @@ export function egaisCardHtml(v, ui, esc) {
     }
     const line = `<span class="grow"><b>${esc(r.name)}</b><small>${[r.capacity && `${fmt(r.capacity.replace(',', '.'))} л`, r.abv && `${fmt(r.abv.replace(',', '.'))} %`, r.maker && esc(r.maker)].filter(Boolean).join(', ')}</small>${
       r.f1 || r.f2 ? `<small class="eg-ids">${[r.f1 && `А: ${esc(r.f1)}`, r.f2 && `Б: ${esc(r.f2)}`].filter(Boolean).join('<br>')}</small>` : ''}</span>
-      <span class="eg-q">${fmt(r.qty)} ${r.packed ? 'бут.' : 'дал'}</span>`;
-    return r.f1 || r.f2
-      ? `<details class="eg-lot" data-key="${esc(key)}" ${ui.open.has(key) ? 'open' : ''}><summary class="eg-row">${line}</summary><div class="eg-forms"><p class="small muted">Алкокод ${esc(r.code)}</p>${form('А', r.f1)}${form('Б', r.f2)}</div></details>`
+      <span class="eg-q" data-what="${r.f1 || r.f2 ? (r.packed ? 'Справки и марки' : 'Справки') : 'Марки'}">${fmt(r.qty)} ${r.packed ? 'бут.' : 'дал'}</span>`;
+    return r.f1 || r.f2 || r.packed
+      ? `<details class="eg-lot" data-key="${esc(key)}" ${ui.open.has(key) ? 'open' : ''}><summary class="eg-row">${line}</summary><div class="eg-forms"><p class="small muted">Алкокод ${esc(r.code)}</p>${form('А', r.f1)}${form('Б', r.f2)}${ui.open.has(key) ? marks(r, key) : ''}</div></details>`
       : `<div class="eg-row">${line}</div>`;
   };
   return `<div class="card stk eg-card"><div class="stk-head">${title}</div>
@@ -144,18 +183,19 @@ export function egaisCardHtml(v, ui, esc) {
     ${list.length > (ui.shown || EG_PAGE) ? `<button type="button" class="btn btn-ghost" id="f-eg-more" style="width:auto;margin-top:4px">Показать ещё: ${list.length - (ui.shown || EG_PAGE)}</button>` : ''}
     <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px">
       <button class="btn btn-primary" id="f-eg-xlsx" style="width:auto" ${ui.busy ? 'disabled aria-busy="true"' : ''}>Скачать остатки ЕГАИС</button>
-      <span class="small muted">Excel: склад, торговый зал, сверка, справки</span>
+      <span class="small muted">Excel: склад, торговый зал, сверка, справки, марки</span>
     </div></div>`;
 }
 
 /**
  * Раздел целиком: сам загружает, помнит вкладку, поиск и раскрытые справки.
  * deps: esc, redraw, items() — склад кассы, load() — документы egaisStock,
+ * bottles(поле, значение) — бутылки egaisBottles (без условия — все), acts(),
  * save(листы, имя файла), venue(), toast.
  */
 export function createEgaisBox(deps) {
   const { esc } = deps;
-  const ui = { tab: 'wh', q: '', shown: EG_PAGE, open: new Set(), busy: false };
+  const ui = { tab: 'wh', q: '', shown: EG_PAGE, open: new Set(), marks: new Map(), allMarks: new Set(), busy: false };
   let docs = null;
   let at = 0;
   let error = '';
@@ -168,6 +208,17 @@ export function createEgaisBox(deps) {
     deps.redraw();
   }
   const view = () => egaisView(docs, deps.items());
+
+  /** Марки — только раскрытой строки: бутылок у бара бывают тысячи. */
+  async function loadMarks(key) {
+    const [tab, code, f2] = key.split('|');
+    const id = tab === 'shop' ? `a|${code}` : `f|${f2}`;
+    try {
+      const [list, acts] = await Promise.all([tab === 'shop' ? deps.bottles('alcCode', code) : f2 ? deps.bottles('f2RegId', f2) : [], deps.acts()]);
+      ui.marks.set(id, marksOf(list, acts));
+    } catch (e) { ui.marks.set(id, (e && e.message) || 'Марки не загрузились'); }
+    deps.redraw();
+  }
 
   function html() {
     if (!docs) {
@@ -186,11 +237,24 @@ export function createEgaisBox(deps) {
     on('f-eg-more', () => { ui.shown += 100; deps.redraw(); });
     on('f-eg-xlsx', async () => {
       await load();
-      if (!error && view()) deps.save(egaisSheets(view()), exportFileName(`${deps.venue()} — остатки ЕГАИС`, 'xlsx'));
+      let marks = [];
+      try { marks = marksOf(...await Promise.all([deps.bottles(), deps.acts()])); } catch (_) { deps.toast('Марки в файл не попали: нет связи'); }
+      if (!error && view()) deps.save(egaisSheets(view(), marks), exportFileName(`${deps.venue()} — остатки ЕГАИС`, 'xlsx'));
       else if (error) deps.toast(error);
     });
     root.querySelectorAll('.f-eg-tab').forEach((b) => { b.onclick = () => { ui.tab = b.dataset.id; ui.shown = EG_PAGE; deps.redraw(); }; });
-    root.querySelectorAll('.eg-lot').forEach((d) => { d.ontoggle = () => { ui.open[d.open ? 'add' : 'delete'](d.dataset.key); }; });
+    root.querySelectorAll('.eg-lot').forEach((d) => {
+      d.ontoggle = () => {
+        const key = d.dataset.key;
+        if (d.open === ui.open.has(key)) return;
+        ui.open[d.open ? 'add' : 'delete'](key);
+        if (d.open) { deps.redraw(); loadMarks(key); }
+      };
+    });
+    root.querySelectorAll('.f-eg-marks').forEach((b) => { b.onclick = () => { ui.allMarks.add(b.dataset.key); deps.redraw(); }; });
+    root.querySelectorAll('.f-eg-copy').forEach((b) => {
+      b.onclick = () => navigator.clipboard.writeText(b.dataset.mark).then(() => deps.toast('Код марки скопирован'), () => deps.toast('Браузер не дал скопировать'));
+    });
     const q = $('f-eg-q');
     if (q) q.oninput = () => { ui.q = q.value; ui.shown = EG_PAGE; deps.redraw(); };
   }

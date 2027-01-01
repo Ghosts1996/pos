@@ -28,6 +28,9 @@ class ReceivingLineCard extends StatefulWidget {
 
   /// Только что отсканировали — карточка подсвечена.
   final bool fresh;
+
+  /// Товар уже стоит на складе: строку связываем с ним, остаток не меняем.
+  final bool linkOnly;
   final VoidCallback onChanged;
   final VoidCallback onOpen;
   final VoidCallback onRemove;
@@ -42,6 +45,7 @@ class ReceivingLineCard extends StatefulWidget {
     required this.onRemove,
     required this.onPack,
     this.fresh = false,
+    this.linkOnly = false,
   });
 
   @override
@@ -195,8 +199,43 @@ class _ReceivingLineCardState extends State<ReceivingLineCard> {
         },
       );
 
+  /// Связываем с товаром склада: что в накладной и какой это товар у вас.
+  Widget _link() {
+    final item = widget.item;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: AppColors.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: AppColors.border)),
+        child: InkWell(
+          onTap: widget.onOpen,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(l.name, style: TextStyle(fontSize: 13.5, height: 1.3, color: AppColors.textMuted)),
+                  const SizedBox(height: 3),
+                  Text(
+                    item?.name ?? 'Выбрать товар на складе',
+                    style: TextStyle(fontSize: 15.5, height: 1.25, fontWeight: FontWeight.w600, color: item == null ? AppColors.accent : AppColors.textPrimary),
+                  ),
+                  if (item != null)
+                    Text('${qtyText(item.quantity)} ${item.unit.label}, остаток не изменится', style: TextStyle(fontSize: 13, height: 1.35, color: AppColors.textMuted)),
+                ]),
+              ),
+              Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.linkOnly) return _link();
     final item = widget.item, unit = lineUnit(l, item);
     final jump = lineJump(l, item);
     final short = l.fixed && l.scanned > 0 && l.scanned < l.qty;

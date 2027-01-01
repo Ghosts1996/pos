@@ -293,6 +293,8 @@ void main() {
       expect(find.textContaining('05.10.2026'), findsOneWidget);
       expect(find.byKey(const ValueKey('egais-form-FB-1')), findsOneWidget);
       await shot('sheet');
+      await t.scrollUntilVisible(find.byTooltip('Скопировать код марки').first, 120, scrollable: find.byType(Scrollable).last);
+      expect(find.textContaining('вскрыта'), findsWidgets, reason: 'видно каждую марку и где бутылка');
       await t.drag(find.byType(ListView).last, const Offset(0, -900));
       await settle();
       expect(find.byKey(const ValueKey('egais-move')), findsOneWidget);

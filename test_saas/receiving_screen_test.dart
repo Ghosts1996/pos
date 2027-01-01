@@ -336,6 +336,55 @@ void main() {
     await close(t);
   });
 
+  testWidgets('товар завели руками: накладная ЕГАИС связывается с ним, остаток не удваивается', (t) async {
+    await t.runAsync(() async {
+      for (final i in [
+        InventoryItem(id: 'rcv-tek', name: 'Текила белая Агава', category: 'Крепкое', unit: InventoryUnit.ml, quantity: 1400, costPrice: 2500),
+        InventoryItem(id: 'rcv-vod', name: 'Наша водка', category: 'Крепкое', unit: InventoryUnit.pcs, quantity: 6, costPrice: 400),
+      ]) {
+        await AppScope.col('inventoryItems').doc(i.id).set(i.toMap());
+      }
+    });
+    EgaisPosition pos(String id, String name, String code, num q) => EgaisPosition(
+        identity: id, name: name, quantity: q, price: 900, product: EgaisProduct(alcCode: code, capacity: '0.7000', unitType: 'Packed', alcVolume: '40'));
+    final wb = EgaisWaybill(url: 'u1', regId: 'TTN-LINK-${DateTime.now().microsecondsSinceEpoch}', identity: 'x', number: '385', date: '2026-12-29', shipper: 'ООО «Опт»', positions: [
+      pos('1', 'Напиток спиртной «Текила белая Агава»', '0100000003940000501', 2),
+      pos('2', 'Водка «Кристальная»', '0100000003940000502', 6),
+    ]);
+    await open(t, doc: invoiceFromWaybill(wb));
+    expect(find.textContaining('Текила белая Агава, 1400 мл. Если это те же бутылки'), findsOneWidget, reason: 'предупреждаем до прихода');
+    await t.tap(find.byKey(const Key('receive-link-only')));
+    await wait(t, 3);
+    expect(find.textContaining('Если это те же бутылки'), findsNothing);
+    expect(find.textContaining('1400 мл, остаток не изменится'), findsOneWidget);
+    expect(find.text('Связать товары: 1'), findsOneWidget);
+    await shot(t, 'receive-link');
+    // Своё название с накладной не похоже — показываем, какой это товар.
+    await t.scrollUntilVisible(find.text('Выбрать товар на складе'), 200, scrollable: find.byType(Scrollable).first);
+    await t.tap(find.text('Выбрать товар на складе'));
+    await wait(t);
+    await t.enterText(find.byType(EditableText).last, 'наша водка');
+    await wait(t);
+    await t.tap(find.text('Наша водка').last);
+    await wait(t);
+    expect(find.text('Связать товары: 2'), findsOneWidget);
+    await t.tap(find.byKey(const Key('receive-post')));
+    await wait(t, 14);
+    final tek = await stock(t, 'rcv-tek'), vod = await stock(t, 'rcv-vod');
+    expect([tek.quantity, tek.costPrice, tek.codes, tek.codeQty['0100000003940000501']], [1400, 2500, ['0100000003940000501'], 700]);
+    expect([vod.quantity, vod.codes], [6, ['0100000003940000502']]);
+    final moves = (await t.runAsync(() => AppScope.col('inventoryMovements').where('itemId', whereIn: ['rcv-tek', 'rcv-vod']).get()))!;
+    expect(moves.docs, isEmpty, reason: 'прихода не было');
+    // Открыли ещё раз — касса помнит, что накладную уже связали.
+    await open(t, doc: invoiceFromWaybill(wb));
+    expect(find.textContaining('уже проводилась'), findsOneWidget);
+    // Следующая накладная: товар узнан, предупреждать не о чем.
+    await open(t, doc: invoiceFromWaybill(EgaisWaybill(url: 'u2', regId: 'TTN-NEXT', identity: 'y', number: '386', date: '2026-12-30', shipper: 'ООО «Опт»', positions: [pos('1', 'Водка «Кристальная»', '0100000003940000502', 3)])));
+    expect(find.textContaining('Если это те же бутылки'), findsNothing);
+    expect(find.textContaining('на складе 6 → станет 9 шт'), findsOneWidget);
+    await close(t);
+  });
+
   testWidgets('ветсертификат: строка с весом и сроком, второй раз не добавить, после прихода — погасить', (t) async {
     final calls = <String>[];
     VetCertificates.gatewayPost = (path, body, _) async {
