@@ -21,14 +21,16 @@ on:
   # Вручную (вкладка Actions → «Run workflow») — срочная раскатка сразу.
   workflow_dispatch:
 
+# Не отменяем: прежняя версия могла быть срочной и ещё пробует достучаться.
 concurrency:
   group: saas-rollout
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   notify:
     if: ${{ !contains(github.event.head_commit.message, '[no rollout]') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Сообщить серверу о новой версии
         env:
@@ -47,10 +49,24 @@ jobs:
             echo "::error::Нет секрета BUILD_CALLBACK_SECRET — тот же, что у сборок (saas-on-demand-build.yml)."
             exit 1
           fi
-          code=$(curl -sS -o resp.json -w '%{http_code}' -X POST "https://pii.zalpos.ru/saas/rolloutApps" \
-            -H "Content-Type: application/json" \
-            -H "x-callback-secret: $SECRET" \
-            -d "{\"sha\":\"${GITHUB_SHA}\",\"now\":${NOW}}")
+          # Машина GitHub иногда несколько минут не может соединиться с сервером
+          # (01.01.2027): нет связи, 5xx или 429 — повторяем около 10 минут.
+          # Сервер повтора не боится: версия та же, собранное не пересобирает.
+          tries=8
+          for try in $(seq 1 $tries); do
+            code=$(curl -sS --connect-timeout 20 --max-time 60 -o resp.json -w '%{http_code}' -X POST "https://pii.zalpos.ru/saas/rolloutApps" \
+              -H "Content-Type: application/json" \
+              -H "x-callback-secret: $SECRET" \
+              -d "{\"sha\":\"${GITHUB_SHA}\",\"now\":${NOW}}") || code=000
+            case "$code" in 000|429|5??) ;; *) break ;; esac
+            if [ "$try" -eq "$tries" ]; then
+              echo "::error::Сервер не ответил за 10 минут ($code) — сбой сети, код в порядке. О новой версии сервер спросит GitHub сам."
+              exit 1
+            fi
+            pause=$((try * 20)); [ "$pause" -gt 90 ] && pause=90
+            echo "Сервер пока не отвечает ($code), попытка $try из $tries — повтор через $pause с"
+            sleep "$pause"
+          done
           cat resp.json; echo
           if [ "$code" = "404" ]; then
             echo "::warning::На сервере старая версия saas-gateway без /rolloutApps — обновите её (saas-gateway/README.md)."
