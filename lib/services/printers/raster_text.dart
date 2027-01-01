@@ -177,9 +177,11 @@ class RasterGenerator extends Generator {
     const h = 12;
     final canvas = Uint8List(dots ~/ 8 * h);
     final rowBytes = dots ~/ 8;
-    for (var y = 5; y <= 6; y++) {
+    // Пунктир, а не сплошная: сплошная греет всю головку разом, и у принтера
+    // на батарее правая половина линии бледнеет или пропадает.
+    for (var y = 4; y <= 6; y++) {
       for (var i = 0; i < rowBytes; i++) {
-        canvas[y * rowBytes + i] = 0xFF;
+        canvas[y * rowBytes + i] = 0xFC;
       }
     }
     return [..._raster(canvas, h), if (linesAfter > 0) ...feed(linesAfter)];

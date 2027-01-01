@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../utils/adaptive.dart';
 import '../evotor/evotor.dart';
 import '../printer_service.dart';
+import 'usb_printer.dart';
 import 'windows_spool_stub.dart' if (dart.library.ffi) 'windows_spool_ffi.dart' as spool;
 
 /// Принтер, подключённый к САМОМУ устройству (только SaaS). Хранится в
@@ -14,9 +15,9 @@ import 'windows_spool_stub.dart' if (dart.library.ffi) 'windows_spool_ffi.dart' 
 /// воткнут в одну кассу, а телефоны официантов печатают через неё
 /// (облачная печать, print_hub.dart).
 ///
-/// * `rawbt` — Android: USB/OTG-принтер через бесплатное приложение RawBT
-///   (оно держит USB-подключение и сырой ESC/POS; чек передаётся ссылкой
-///   `rawbt:base64,…`).
+/// * `rawbt` — Android: USB/OTG-принтер. Касса печатает на него сама
+///   (usb_printer.dart); приложение RawBT (ссылка `rawbt:base64,…`) —
+///   запасной путь: принтер подключён в нём не по USB.
 /// * `system` — Windows: любой принтер из «Устройства и принтеры» (USB,
 ///   COM, общий сетевой), байты уходят сырыми в очередь печати Windows.
 class DevicePrinterPrefs {
@@ -69,14 +70,16 @@ class DevicePrinterPrefs {
   }
 }
 
-/// USB/OTG на Android через приложение RawBT: оно само держит
-/// USB-подключение и разрешение на устройство, мы передаём ему готовые
-/// ESC/POS-байты ссылкой `rawbt:base64,<данные>`.
+/// USB/OTG на Android. Принтер воткнут — касса пишет в него сама. RawBT
+/// открывается поверх кассы, и когда оно зависало, кассир видел чёрный экран
+/// вместо закрытого счёта; теперь оно только запасное.
 class RawBtReceiptPrinter extends ReceiptPrinter {
-  RawBtReceiptPrinter({this.launcher});
+  RawBtReceiptPrinter({this.launcher, this.usb = UsbPrinter.print});
 
   /// Для тестов: подмена запуска ссылки.
   final Future<bool> Function(Uri uri)? launcher;
+
+  final Future<UsbPrintState> Function(List<int> bytes) usb;
 
   static Uri uriFor(List<int> bytes) => Uri.parse('rawbt:base64,${base64Encode(bytes)}');
 
@@ -91,6 +94,18 @@ class RawBtReceiptPrinter extends ReceiptPrinter {
 
   @override
   Future<void> printBytes(List<int> bytes) async {
+    switch (await usb(bytes)) {
+      case UsbPrintState.ok:
+        return;
+      case UsbPrintState.denied:
+        throw PrinterException('Касса не получила доступ к USB-принтеру. Напечатайте ещё раз и в окне Android '
+            'нажмите «ОК», отметив «Использовать по умолчанию».');
+      case UsbPrintState.lost:
+        throw PrinterException('USB-принтер перестал отвечать. Проверьте бумагу, крышку и кабель.');
+      case UsbPrintState.none:
+      case UsbPrintState.busy:
+        break; // не по USB или занят самим RawBT — отдаём ему
+    }
     final uri = uriFor(bytes);
     bool ok;
     try {
@@ -99,8 +114,8 @@ class RawBtReceiptPrinter extends ReceiptPrinter {
       ok = false;
     }
     if (!ok) {
-      throw PrinterException('Не открылось приложение RawBT. Установите «RawBT» из магазина приложений, '
-          'подключите в нём принтер по USB и нажмите там «Тест».');
+      throw PrinterException('USB-принтер не найден. Проверьте, что он включён и воткнут в это устройство '
+          '(на планшете через переходник OTG).');
     }
   }
 }

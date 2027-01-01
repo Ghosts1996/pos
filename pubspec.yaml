@@ -53,6 +53,8 @@ dependencies:
   # Встроенная касса и принтер смарт-терминала Эвотор (только Android).
   zal_evotor:
     path: packages/zal_evotor
+  zal_usb_printer:
+    path: packages/zal_usb_printer
   esc_pos_utils_plus: ^2.0.4         # сборка ESC/POS-команд для чекового принтера
   print_bluetooth_thermal: ^1.1.4    # печать на чековом принтере по Bluetooth
   flutter_foreground_task: ^9.2.2      # 9.x: служба закрывается сама по лимиту Android 15 (onTimeout) — без «приложение снова вылетело»

@@ -855,7 +855,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   List<Widget> _saasPrinterExtras() {
     final devOptions = <_Opt<String>>[
       const _Opt('', 'Как у заведения', 'Принтер выше или облачная печать'),
-      if (isAndroidApp) const _Opt('rawbt', 'USB-принтер (OTG)', 'Через бесплатное приложение RawBT'),
+      if (isAndroidApp) const _Opt('rawbt', 'USB-принтер (OTG)', 'Касса печатает на него сама'),
       if (isAndroidApp) const _Opt('evotor', 'Встроенный принтер Эвотора', 'Касса стоит на смарт-терминале Эвотор'),
       if (isWindowsApp) const _Opt('system', 'Принтер Windows', 'USB или общий принтер из «Принтеры и сканеры»'),
     ];
@@ -905,8 +905,9 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
               'русский текст без настройки кодировки. Фискальный чек пробивает сама касса Эвотора: '
               '«Онлайн-касса» → «Эвотор — встроенная касса».'),
         if (devType == 'rawbt')
-          const _Hint('Установите «RawBT» из магазина приложений, подключите принтер кабелем OTG, в RawBT выберите '
-              'принтер (USB) и разрешите доступ. Касса будет отдавать чеки в RawBT, он печатает.'),
+          const _Hint('Воткните принтер в это устройство (в планшет через переходник OTG) и нажмите «Тестовая печать». '
+              'Android спросит о доступе: отметьте «Использовать по умолчанию» и нажмите «ОК». '
+              'Других приложений для печати не нужно.'),
         if (devType == 'system') ...[
           TextField(
             controller: _devNameCtrl,

@@ -1505,6 +1505,13 @@ packages:
       relative: true
     source: path
     version: "1.0.0"
+  zal_usb_printer:
+    dependency: "direct main"
+    description:
+      path: "packages/zal_usb_printer"
+      relative: true
+    source: path
+    version: "1.0.0"
 sdks:
   dart: ">=3.13.0 <4.0.0"
   flutter: ">=3.47.0"

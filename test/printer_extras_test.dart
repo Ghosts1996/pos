@@ -10,6 +10,8 @@ import 'package:hookah_pos/services/printers/raster_font.dart';
 import 'package:hookah_pos/services/printers/raster_text.dart';
 import 'package:hookah_pos/services/printers/device_printers.dart';
 import 'package:hookah_pos/services/printers/lan_scan.dart';
+import 'package:hookah_pos/services/printers/usb_printer.dart';
+import 'package:flutter/services.dart';
 
 class _Capture extends ReceiptPrinter {
   final sent = <List<int>>[];
@@ -193,16 +195,60 @@ void main() {
     expect(p.sent.single, drawerKick(), reason: 'контакты 2 и 5, импульс 100 мс');
   });
 
+  test('USB на Android: касса печатает сама, RawBT поверх не открывается', () async {
+    var opened = 0;
+    RawBtReceiptPrinter with_(UsbPrintState s) => RawBtReceiptPrinter(
+        usb: (_) async => s,
+        launcher: (_) async {
+          opened++;
+          return true;
+        });
+    await with_(UsbPrintState.ok).printBytes([1]);
+    expect(opened, 0);
+    // Чек уже пошёл или доступ не дали — второй раз через RawBT не печатаем.
+    for (final (s, text) in [(UsbPrintState.lost, 'бумагу'), (UsbPrintState.denied, 'доступ')]) {
+      await expectLater(with_(s).printBytes([1]), throwsA(isA<PrinterException>().having((e) => e.message, 'm', contains(text))));
+    }
+    expect(opened, 0);
+    await with_(UsbPrintState.none).printBytes([1]);
+    await with_(UsbPrintState.busy).printBytes([1]);
+    expect(opened, 2, reason: 'принтер подключён в RawBT не по USB');
+  });
+
+  test('ответы модуля USB-печати', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Object? answer;
+    List<int>? sent;
+    m.setMockMethodCallHandler(UsbPrinter.channel, (c) async {
+      if (c.method == 'print') sent = (c.arguments as Map)['bytes'] as List<int>;
+      if (answer is Exception) throw answer!;
+      return answer;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(UsbPrinter.channel, null));
+    answer = {'state': 'ok', 'sent': 2};
+    expect(await UsbPrinter.print([27, 64]), UsbPrintState.ok);
+    expect(sent, [27, 64]);
+    answer = {'state': 'lost', 'sent': 1};
+    expect(await UsbPrinter.print([1]), UsbPrintState.lost);
+    answer = PlatformException(code: 'USB');
+    expect(await UsbPrinter.print([1]), UsbPrintState.busy);
+    answer = {'name': 'POS-58'};
+    expect(await UsbPrinter.find(), 'POS-58');
+    m.setMockMethodCallHandler(UsbPrinter.channel, null);
+    expect(await UsbPrinter.print([1]), UsbPrintState.none, reason: 'старая сборка или не Android');
+  });
+
   test('RawBT: чек уходит ссылкой rawbt:base64, без приложения — подсказка', () async {
     Uri? got;
-    final ok = RawBtReceiptPrinter(launcher: (u) async {
+    final ok = RawBtReceiptPrinter(usb: (_) async => UsbPrintState.none, launcher: (u) async {
       got = u;
       return true;
     });
     await ok.printBytes([0x1B, 0x40, 0xC0]);
     expect(got.toString(), 'rawbt:base64,${base64Encode([0x1B, 0x40, 0xC0])}');
-    final none = RawBtReceiptPrinter(launcher: (_) async => false);
-    expect(() => none.printBytes([1]), throwsA(isA<PrinterException>().having((e) => e.message, 'm', contains('RawBT'))));
+    final none = RawBtReceiptPrinter(usb: (_) async => UsbPrintState.none, launcher: (_) async => false);
+    expect(() => none.printBytes([1]), throwsA(isA<PrinterException>().having((e) => e.message, 'm', contains('USB-принтер не найден'))));
   });
 
   test('принтер устройства: RawBT только на Android, Windows — только на Windows', () {
