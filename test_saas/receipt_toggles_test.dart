@@ -21,6 +21,7 @@ import 'package:hookah_pos/screens/employee/payment_screen.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/services/kassa_service.dart';
+import 'package:hookah_pos/services/live_integrations.dart';
 import 'package:hookah_pos/services/receipt_toggles.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
@@ -156,6 +157,46 @@ void main() {
     await tap(t, 'Закрыть без оплаты');
     expect(find.text(fiscal), findsNothing);
     expect(find.textContaining('без кассового чека'), findsNothing);
+    await close(t);
+  });
+
+  // Чем заполнен каждый вид кассы в «Интеграциях» — и касса считается подключённой.
+  const filled = <String, Map<String, dynamic>>{
+    'atol_cloud': {'kassaGroupCode': 'g', 'kassaLogin': 'l', 'kassaPassword': 'p', 'kassaInn': '7707083893', 'kassaPaymentAddress': 'a'},
+    'orange_data': {'kassaInn': '7707083893', 'kassaOrangeCertPem': 'c', 'kassaOrangeKeyPem': 'k', 'kassaOrangeSignKeyPem': 's'},
+    'atol_local': {'kassaBaseUrl': '192.168.1.5:16732'},
+    'kkmserver': {'kassaBaseUrl': '192.168.1.5:5893'},
+    'cloudkassir': {'kassaLogin': 'pk', 'kassaPassword': 'sk', 'kassaInn': '7707083893'},
+    'evotor': {},
+    'dreamkas': {'kassaPassword': 't', 'kassaDevice': '12'},
+  };
+
+  testWidgets('кассу подключили при открытой оплате — тумблер кассового чека появился сам, у каждого вида кассы', (t) async {
+    final doc = AppScope.col('settings').doc('integrations');
+    Future<void> settle(bool Function() ok) async {
+      for (var i = 0; i < 60 && !ok(); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await t.runAsync(() => doc.set({'kassaType': 'none'}));
+    LiveIntegrations.watch();
+    addTearDown(LiveIntegrations.stop);
+    await restart(t);
+    final none = find.byKey(const ValueKey('no-kassa'));
+    for (final MapEntry(key: type, value: fields) in filled.entries) {
+      expect(none, findsOneWidget, reason: 'до подключения: «кассовый чек не пробьётся»');
+      expect(find.text(fiscal), findsNothing);
+      // Сохранили настройки — на этом или на любом другом устройстве заведения.
+      await t.runAsync(() => doc.set({'kassaType': type, ...fields}));
+      await settle(() => none.evaluate().isEmpty);
+      expect(none, findsNothing, reason: '$type: карточка «не подключена» ушла');
+      expect(on(t, fiscal), isTrue, reason: '$type: тумблер на месте и уже включён');
+      await t.runAsync(() => doc.set({'kassaType': 'none'}));
+      await settle(() => none.evaluate().isNotEmpty);
+    }
+    expect(none, findsOneWidget, reason: 'кассу отключили — снова предупреждаем');
     await close(t);
   });
 }

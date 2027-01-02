@@ -277,9 +277,17 @@ class _PaymentScreenState extends State<PaymentScreen> {
   bool _printFiscalReceipt = kassaService.isAvailable;
   bool _kassaOn = kassaService.isAvailable;
 
+  Timer? _kassaLater;
+
   /// Онлайн-кассу подключили (или настройки дошли), пока экран открыт.
   void _kassaChanged() {
-    if (!mounted || _busy || kassaService.isAvailable == _kassaOn) return;
+    if (!mounted || kassaService.isAvailable == _kassaOn) return;
+    if (_busy) {
+      // Идёт оплата — тумблер под рукой не меняем, но и не забываем.
+      _kassaLater?.cancel();
+      _kassaLater = Timer(const Duration(seconds: 1), _kassaChanged);
+      return;
+    }
     setState(() => _printFiscalReceipt = _kassaOn = kassaService.isAvailable);
   }
 
@@ -600,6 +608,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   @override
   void dispose() {
     LiveIntegrations.changes.removeListener(_kassaChanged);
+    _kassaLater?.cancel();
     _sessionSub?.cancel();
     _tipsSub?.cancel();
     _guestSub?.cancel();
