@@ -9,6 +9,8 @@
 /// провайдера.
 library fiscal_receipt;
 
+import 'dart:math' show min;
+
 /// Ставка НДС позиции (тег ФФД 1199). По умолчанию `none` — «без НДС»
 /// (УСН/патент без НДС). С 01.01.2026 основная ставка — 22%, для УСН с
 /// НДС — 5% и 7%. 20% оставлена только для чеков по старым операциям.
@@ -476,10 +478,15 @@ List<FiscalReceipt> splitReceiptByEntity(FiscalReceipt r) {
     cut[i] = c;
     given += c;
   }
-  // Копейки от округления — в самую большую строку (её сумма не уйдёт в минус).
-  if (given < take) {
-    final big = idx.reduce((a, b) => _kop(items[a].sum) - cut[a]! >= _kop(items[b].sum) - cut[b]! ? a : b);
-    cut[big] = cut[big]! + (take - given);
+  // Копейки от округления — в самую большую строку. Скидка почти на весь счёт:
+  // в ней осталось меньше, чем нераспределённых копеек, — их делят следующие
+  // по величине, иначе в чеке появлялась цена −0,01 ₽ и касса его отклоняла.
+  while (given < take) {
+    int room(int i) => _kop(items[i].sum) - cut[i]!;
+    final big = idx.reduce((a, b) => room(a) >= room(b) ? a : b);
+    final c = min(take - given, room(big));
+    cut[big] = cut[big]! + c;
+    given += c;
   }
   final out = <FiscalReceiptItem>[];
   final free = <bool>[];
