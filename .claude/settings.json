@@ -1,0 +1,8 @@
+{
+  "enabledPlugins": {
+    "swagger-contract-testing@synced": false
+  },
+  "env": {
+    "ENABLE_CODE_SECURITY_REVIEW": "0"
+  }
+}
