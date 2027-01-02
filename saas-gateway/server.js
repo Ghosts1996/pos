@@ -11670,7 +11670,7 @@ for (const sig of ["SIGTERM", "SIGINT"]) {
   process.on(sig, () => {
     if (stopping) { flushAllStores(); process.exit(0); }
     stopping = true;
-    for (const m of [webhooks, connectors]) { try { m.stop(); } catch (_) { /* не запущен */ } }
+    for (const m of [webhooks, connectors, tgBot, maxBot]) { try { m.stop(); } catch (_) { /* не запущен */ } }
     const done = () => { flushAllStores(); process.exit(0); };
     const timer = setTimeout(done, 10000);
     timer.unref();

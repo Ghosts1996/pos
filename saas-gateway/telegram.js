@@ -52,6 +52,7 @@ const { sessionBill } = require("./guest-pay");
 const flow = require("./delivery-flow");
 const pricing = require("./delivery-pricing");
 const { createMaxApi, MaxUnreachable } = require("./max-bot");
+const { createBotMemory } = require("./bot-memory");
 
 // Адрес Bot API. С серверов в РФ api.telegram.org бывает недоступен —
 // тогда сюда ставится свой ретранслятор (TELEGRAM_API_BASE в
@@ -912,6 +913,13 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
   const tenantRef = (t) => db().collection("tenants").doc(t);
   const linkRef = (code) => db().collection(MAX ? "maxLinks" : "telegramLinks").doc(code);
   const cacheRoot = MAX ? `${CACHE_DIR}-max` : CACHE_DIR;
+  // О чём боты уже сообщили — переживает перезапуск сервера (bot-memory.js).
+  const memories = new Map();
+  const memoryOf = (botId, tid) => {
+    const k = `${botId}.${tid}`;
+    if (!memories.has(k)) memories.set(k, createBotMemory({ file: path.join(cacheRoot, "seen", `${k.replace(/[^A-Za-z0-9_.-]/g, "_")}.json`) }));
+    return memories.get(k);
+  };
 
   /** tenantId точки, где подключён бот → { tenantId, token, cfg, points, … } */
   const bots = new Map();
@@ -1287,6 +1295,7 @@ function createTelegram({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const cards = await ref.collection("cards").get();
     for (const c of cards.docs) await c.ref.delete();
     await ref.delete();
+    for (const [k, m] of memories) if (k.startsWith(`${botId}.`)) { m.forget(); memories.delete(k); }
   }
 
   /**
@@ -3081,6 +3090,8 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     // Копия чеков и настроек точки на сервере — отчёты считаются из неё.
     const unsubs = [acquireStore(tid)];
     const t = tenantRef(tid);
+    const mem = memoryOf(bot.tenantId, tid);
+    const since = bot.startedAt.toMillis();
     const owners = () => ownerChats(bot.cfg);
     const on = (flag) => !bot.cfg.notify || bot.cfg.notify[flag] !== false;
     const label = () => (multi(bot) ? pointName(bot, tid) : "");
@@ -3117,16 +3128,18 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
 
     // Новые позиции заказов — в темы группы «Кухня», «Бар», «Кальяны» (если
     // в группе есть темы): что добавили, за каким столом, с пожеланием.
-    // Первый снимок — только запоминаем: после перезапуска не повторяем старое.
+    // Первый снимок сверяем с памятью: новое — только то, что добавили, пока
+    // сервер перезапускался; памяти нет — просто запоминаем.
     const seenItems = new Map(); // sessionId → Map(строка → штук)
     let primed = false;
     unsubs.push(t.collection("sessions").where("status", "==", "active").onSnapshot((snap) => {
       const staff = staffChatOf(bot.cfg, tid, bot.tenantId).chat;
-      const live = primed && on("stations") && ["kitchen", "bar", "hookah"].some((k) => threadOf(staff, k));
+      const before = primed ? null : mem.items;
+      const live = (primed || !!before) && on("stations") && ["kitchen", "bar", "hookah"].some((k) => threadOf(staff, k));
       for (const ch of snap.docChanges()) {
-        if (ch.type === "removed") { seenItems.delete(ch.doc.id); continue; }
+        if (ch.type === "removed") { seenItems.delete(ch.doc.id); mem.setItems(ch.doc.id, null); continue; }
         const s = ch.doc.data() || {};
-        const prev = seenItems.get(ch.doc.id) || new Map();
+        const prev = seenItems.get(ch.doc.id) || new Map(Object.entries((before && before[ch.doc.id]) || {}));
         const next = new Map();
         const added = { kitchen: [], bar: [], hookah: [] };
         for (const it of Array.isArray(s.orderItems) ? s.orderItems : []) {
@@ -3146,6 +3159,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
           added[kind].push(`• ${name} ×${more}${it.note ? ` — ${String(it.note).slice(0, 80)}` : ""}`);
         }
         seenItems.set(ch.doc.id, next);
+        mem.setItems(ch.doc.id, Object.fromEntries(next));
         if (!live) continue;
         const place = s.tableId === TAKEAWAY_TABLE
           ? `${s.orderType === "delivery" ? "Доставка" : "С собой"} №${orderNo(ch.doc.id, s.orderNo)}`
@@ -3156,13 +3170,15 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
           say(bot, staff.id, `🆕 ${head}\n${lines.join("\n")}`, inThread(staff, kind));
         }
       }
+      if (!primed) mem.prune("items", new Set(seenItems.keys()));
       primed = true;
     }, (e) => { console.error(`telegram stations (${tid}):`, e.message); bot.broken = Date.now(); }));
 
     // Брони — в тему «Брони» группы (без имени и телефона гостя): новая,
     // подтверждена, изменена, пришли, отменена; за 30 минут — «скоро бронь»,
     // через 15 минут после начала без посадки — «гости опаздывают».
-    // Первый снимок — только запоминаем: после перезапуска старое не повторяем.
+    // Первый снимок сверяем с памятью: отменили или перенесли, пока сервер
+    // перезапускался, — сообщаем; остальное старое не повторяем.
     const books = new Map(); // id → { r, status, start, table, reminded, late }
     let booksPrimed = false;
     const bookingsOn = () => {
@@ -3186,12 +3202,14 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       bookCursor = ms;
       botsCol().doc(bot.tenantId).update({ [`bookCursors.${tid}`]: ms }).catch(() => {});
     };
+    const keepBook = (b) => mem.setBook(b.id, { s: b.status, t: b.start, b: b.table, ...(b.reminded ? { r: 1 } : {}), ...(b.late ? { l: 1 } : {}) });
     unsubs.push(t.collection("reservations").where("startTime", ">=", new Date(Date.now() - 12 * 3600 * 1000)).onSnapshot((snap) => {
       const now = Date.now();
       for (const ch of snap.docChanges()) {
-        if (ch.type === "removed") { books.delete(ch.doc.id); continue; }
+        if (ch.type === "removed") { books.delete(ch.doc.id); mem.setBook(ch.doc.id, null); continue; }
         const r = ch.doc.data() || {};
-        const prev = books.get(ch.doc.id);
+        const was = booksPrimed ? null : mem.books()[ch.doc.id];
+        const prev = books.get(ch.doc.id) || (was ? { status: was.s, start: was.t, table: was.b, reminded: !!was.r, late: !!was.l } : undefined);
         const start = toDate(r.startTime);
         const startMs = start ? start.getTime() : 0;
         const cur = {
@@ -3200,8 +3218,9 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
           late: prev && prev.start === startMs ? prev.late : !booksPrimed && now - startMs > 15 * 60000,
         };
         books.set(ch.doc.id, cur);
+        keepBook(cur);
         const created = msOf(r.createdAt);
-        if (!booksPrimed) {
+        if (!booksPrimed && !prev) {
           // Новая бронь, созданная, пока бот не слушал (перезапуск), — тоже сообщаем.
           if (cur.status === "new" && created > bookCursor && startMs > now) { sendBooking(r, "new", ch.doc.id); moveBookCursor(created); }
           continue;
@@ -3212,19 +3231,23 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
         else if (prev.start !== cur.start || prev.table !== cur.table) ev = "moved";
         if (ev && BOOKING_EVENT[ev]) sendBooking(r, ev, ch.doc.id);
       }
+      if (!booksPrimed) mem.prune("books", new Set(books.keys()));
       booksPrimed = true;
     }, (e) => { console.error(`telegram bookings (${tid}):`, e.message); }));
     const bookTimer = setInterval(() => {
+      mem.touch(); // бот жив: память о блюдах свежая, даже если в зале тихо
       if (!booksPrimed || !bookingsOn()) return;
       const now = Date.now();
       for (const b of books.values()) {
         if (b.status !== "new" && b.status !== "confirmed") continue;
         if (!b.reminded && b.start > now && b.start - now <= 30 * 60000) {
           b.reminded = true;
+          keepBook(b);
           sendBooking(b.r, "soon", b.id);
         }
         if (!b.late && now - b.start >= 15 * 60000 && now - b.start < 3 * 3600 * 1000) {
           b.late = true;
+          keepBook(b);
           sendBooking(b.r, "late", b.id);
         }
       }
@@ -3261,63 +3284,60 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       }, (e) => { console.error(`telegram audit (${tid}):`, e.message); bot.broken = Date.now(); }));
 
     // Низкая оценка гостя (1–3) — владельцу сразу, пока гость, может быть,
-    // ещё в зале. Только новые отзывы (после запуска бота), по одному разу.
-    const reviewSeen = new Set();
-    unsubs.push(t.collection("reviews").where("createdAt", ">=", bot.startedAt)
+    // ещё в зале. Только новые отзывы, по одному разу.
+    const reviewMem = mem.stream("reviews", since);
+    unsubs.push(t.collection("reviews").where("createdAt", ">=", admin.firestore.Timestamp.fromMillis(since - 24 * 3600 * 1000))
       .onSnapshot(async (snap) => {
-        if (!on("alerts")) return;
-        for (const ch of snap.docChanges()) {
-          if (ch.type !== "added" || reviewSeen.has(ch.doc.id)) continue;
-          reviewSeen.add(ch.doc.id);
-          const r = ch.doc.data() || {};
-          if (!(Number(r.rating) >= 1 && Number(r.rating) <= reviewsLib.LOW)) continue;
-          const ses = r.sessionId ? (await t.collection("sessions").doc(String(r.sessionId)).get().catch(() => null)) : null;
-          const venue = await venueOf(tid).catch(() => ({}));
-          const text = reviewsLib.lowReviewAlert(reviewsLib.reviewOut(ch.doc.id, r, ses && ses.exists ? ses.data() : null),
-            { venue: venue.name || "Заведение", label: label() });
-          if (text) for (const c of owners()) await say(bot, c.id, text);
+        const isLow = (r) => Number(r.rating) >= 1 && Number(r.rating) <= reviewsLib.LOW;
+        for (const { doc, key } of reviewMem.take(snap.docChanges(), (d) => (isLow(d.data() || {}) ? [d.id] : []))) {
+          if (on("alerts")) {
+            const r = doc.data() || {};
+            const ses = r.sessionId ? (await t.collection("sessions").doc(String(r.sessionId)).get().catch(() => null)) : null;
+            const venue = await venueOf(tid).catch(() => ({}));
+            const text = reviewsLib.lowReviewAlert(reviewsLib.reviewOut(doc.id, r, ses && ses.exists ? ses.data() : null),
+              { venue: venue.name || "Заведение", label: label() });
+            if (text) for (const c of owners()) await say(bot, c.id, text);
+          }
+          reviewMem.done(key);
         }
       }, (e) => { console.error(`telegram reviews (${tid}):`, e.message); bot.broken = Date.now(); }));
 
     // Смена кассы закрыта с расхождением наличных — владельцу сразу. Следит
     // сервер, а не касса: изменённый или старый клиент сигнал не «забудет».
-    const shiftsSince = admin.firestore.Timestamp.fromMillis(Date.now() - 36 * 3600 * 1000);
-    const cashSeen = new Set();
+    // Смену закрыли без интернета — касса пришлёт её и через несколько дней.
+    const shiftsSince = admin.firestore.Timestamp.fromMillis(Date.now() - 15 * 24 * 3600 * 1000);
+    const cashMem = mem.stream("cash", since);
     unsubs.push(t.collection("shifts").where("closedAt", ">=", shiftsSince)
       .onSnapshot(async (snap) => {
-        if (!on("alerts")) return;
-        const venue = await venueOf(tid).catch(() => ({}));
-        for (const ch of snap.docChanges()) {
-          if (ch.type === "removed" || cashSeen.has(ch.doc.id)) continue;
-          const text = cashCloseAlert(ch.doc.data(), { venue: venue.name || "Заведение", label: label(), tz: venue.timezone, since: bot.startedAt.toMillis() });
-          if (!text) continue;
-          cashSeen.add(ch.doc.id);
-          for (const c of owners()) await say(bot, c.id, text);
+        for (const { doc, key } of cashMem.take(snap.docChanges(), (d) => (cashCloseAlert(d.data(), { venue: "" }) ? [d.id] : []))) {
+          if (on("alerts")) {
+            const venue = await venueOf(tid).catch(() => ({}));
+            const text = cashCloseAlert(doc.data(), { venue: venue.name || "Заведение", label: label(), tz: venue.timezone });
+            for (const c of owners()) await say(bot, c.id, text);
+          }
+          cashMem.done(key);
         }
       }, (e) => { console.error(`telegram cash close (${tid}):`, e.message); bot.broken = Date.now(); }));
 
     // Итоги смены — сразу, как только смену кассы закрыли Z-отчётом: выручка,
     // чеки, оплаты, топ и предупреждения именно за эту смену. Утренние итоги
     // за эти рабочие сутки тогда не дублируются (lastSummaryDay); смену
-    // забыли закрыть — итоги придут утром, как раньше. Смены, закрытые до
-    // запуска бота, не повторяем.
-    const summarySeen = new Set();
+    // забыли закрыть — итоги придут утром, как раньше. Смены, о которых уже
+    // сообщили, не повторяем.
+    const summaryMem = mem.stream("summary", since);
     unsubs.push(t.collection("shifts").where("closedAt", ">=", shiftsSince)
       .onSnapshot(async (snap) => {
-        for (const ch of snap.docChanges()) {
-          if (ch.type === "removed" || summarySeen.has(ch.doc.id)) continue;
+        for (const { doc, key: memKey } of summaryMem.take(snap.docChanges(), (d) => (shiftSummaryLabel(d.data(), "") ? [d.id] : []))) {
           try {
-            if (!on("summary")) continue;
+            if (!on("summary")) { summaryMem.done(memKey); continue; }
             const venue = await venueOf(tid).catch(() => ({}));
-            const sh = shiftSummaryLabel(ch.doc.data(), venue.timezone);
-            if (!sh || sh.closed <= bot.startedAt.toMillis()) continue;
-            summarySeen.add(ch.doc.id);
+            const sh = shiftSummaryLabel(doc.data(), venue.timezone);
             const start = new Date(sh.opened);
             const end = new Date(sh.closed + 1000);
             const [sessions, audit] = await Promise.all([closedSince(tid, start, end), auditSince(tid, start, end)]);
             const name = venue.name || "Заведение";
             const text = buildShiftSummary({ venueName: label() && label() !== name ? `${name} · ${label()}` : name, label: sh.label, sessions, audit,
-              excludeTobacco: await loyaltyExclude(tid), shift: ch.doc.data() });
+              excludeTobacco: await loyaltyExclude(tid), shift: doc.data() });
             if (!multi(bot)) {
               const key = laterDay(bot.cfg.lastSummaryDay, businessDayKeyOf(new Date(sh.closed), venue.timezone));
               bot.cfg.lastSummaryDay = key;
@@ -3326,6 +3346,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
             for (const c of owners()) await say(bot, c.id, text, { reply_markup: keyboardFor(bot, c.id) });
             const staff = staffChatOf(bot.cfg, tid, bot.tenantId).chat;
             if (threadOf(staff, "cash") && on("groupCash")) await say(bot, staff.id, text, inThread(staff, "cash"));
+            summaryMem.done(memKey);
           } catch (e) {
             console.error(`telegram shift summary (${tid}):`, e.message || e);
           }
@@ -3335,14 +3356,14 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     // Сторож 24-часовой смены ККТ: открытая смена кассы — за час до суток
     // предупреждение владельцу, после суток — тревога. По одному разу на смену.
     let openShifts = [];
-    const longSeen = new Set();
+    const longMem = mem.stream("long", since);
     const checkLong = async () => {
       if (!on("alerts") || !openShifts.length) return;
       const venue = await venueOf(tid).catch(() => ({}));
       for (const sh of openShifts) {
         const a = longShiftAlert(sh, { venue: venue.name || "Заведение", label: label(), tz: venue.timezone });
-        if (!a || longSeen.has(`${sh.id}:${a.level}`)) continue;
-        longSeen.add(`${sh.id}:${a.level}`);
+        if (!a || longMem.has(`${sh.id}:${a.level}`)) continue;
+        longMem.done(`${sh.id}:${a.level}`);
         for (const c of owners()) await say(bot, c.id, a.text);
       }
     };
@@ -3356,27 +3377,30 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     unsubs.push(() => clearInterval(longTimer));
 
     // Смены сотрудников: начало и конец — владельцу, с ролью и временем.
-    const dayAgo = admin.firestore.Timestamp.fromMillis(Date.now() - 36 * 3600 * 1000);
+    const dayAgo = admin.firestore.Timestamp.fromMillis(Date.now() - 3 * 24 * 3600 * 1000);
+    const staffMem = mem.stream("staff", since);
+    const staffKeys = (d) => {
+      const s = d.data() || {};
+      if (s.status === "open") return toDate(s.startedAt) ? [`${d.id}:start`] : [];
+      return toDate(s.endedAt) ? [`${d.id}:end`] : [];
+    };
     unsubs.push(t.collection("staffShifts").where("startedAt", ">=", dayAgo)
       .onSnapshot(async (snap) => {
-        if (!on("shifts")) return;
-        const venue = await venueOf(tid).catch(() => ({}));
-        for (const ch of snap.docChanges()) {
-          const s = ch.doc.data();
+        for (const { doc, key } of staffMem.take(snap.docChanges(), staffKeys)) {
+          if (!on("shifts")) { staffMem.done(key); continue; }
+          const venue = await venueOf(tid).catch(() => ({}));
+          const s = doc.data();
           const started = toDate(s.startedAt);
           const ended = toDate(s.endedAt);
-          const since = bot.startedAt.toMillis();
-          let what = null;
-          if (ch.type === "added" && s.status === "open" && started && started.getTime() > since) what = "start";
-          if (ch.type === "modified" && s.status !== "open" && ended && ended.getTime() > since) what = "end";
-          if (!what) continue;
+          const what = key.endsWith(":start") ? "start" : "end";
           const role = await roleOfWho(tid, s.employeeName, s.employeeId) || "сотрудник";
           const at = hhmm(what === "start" ? started : ended, venue.timezone);
           const icon = what === "start" ? "🟢" : "🔴";
           const verb = what === "start" ? "Начал смену" : "Закончил смену";
           // Имени нет — кто именно, по кнопке на сервере в РФ.
           const text = label() ? `${icon} ${label()} — ${verb.toLowerCase()}: ${role} в ${at}` : `${icon} ${verb}: ${role} в ${at}`;
-          for (const c of owners()) await say(bot, c.id, text, whoButton(tid, "sh", ch.doc.id));
+          for (const c of owners()) await say(bot, c.id, text, whoButton(tid, "sh", doc.id));
+          staffMem.done(key);
         }
       }, (e) => { console.error(`telegram shifts (${tid}):`, e.message); bot.broken = Date.now(); }));
     return unsubs;
@@ -3518,6 +3542,13 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     setInterval(() => tick().catch((e) => console.error("telegram tick:", e.message)), 2 * 60 * 1000);
   }
 
+  /** Сервер останавливается: что увидели — в память, остальное сообщим после запуска. */
+  function stop() {
+    if (typeof db().notifyNow === "function") db().notifyNow();
+    for (const id of [...bots.keys()]) detach(id);
+    for (const m of memories.values()) m.close();
+  }
+
   function watchBots() {
     // Настройки всех ботов — живьём: подключили, сменили токен, отключили.
     botsCol().onSnapshot((snap) => {
@@ -3540,7 +3571,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
 
   return {
     handleSetup, handleStatus, handleLinkCode, handleAccess, handleNotify, handleUnlink, forgetVenue, handleJoinChain, handleAddress, handleBooking, handleWho, handleMoment, handleHook,
-    handleCourierPage, handleCourierPing, start,
+    handleCourierPage, handleCourierPing, start, stop,
     deliveryEvent, ownerAlert, courierMoved, setCourierApi: (api_) => { courierApi = api_; },
     // Кабинет сохранил настройки доставки — бот берёт их сразу, а не через минуту.
     forgetDeliverySettings: (ids) => { for (const id of ids || []) dsetCache.delete(id); },
