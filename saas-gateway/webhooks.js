@@ -214,6 +214,7 @@ function createWebhooks(deps) {
   async function watchTenant(tid) {
     if (watchers.has(tid)) return;
     const unsubs = [];
+    unsubs.wait = 1; // сколько выдач ещё не пришло: до них не знаем, что случилось без нас
     watchers.set(tid, unsubs);
     const t = db().collection("tenants").doc(tid);
     const cur = await cursorOf(tid);
@@ -239,7 +240,7 @@ function createWebhooks(deps) {
         return queueEvent(tid, x.type, x.data, x.at, stableId(tid, x.type, x.key, x.state || "", x.state ? x.arrived : "")).saved;
       });
       for (const k of sent.keys()) { if (sent.size <= KEEP_SENT) break; sent.delete(k); }
-      Object.assign(patch, { wall: cur.wall, sent: [...sent].map(([k, v]) => (v ? `${k}=${v}` : k)) });
+      Object.assign(patch, { ...(unsubs.wait ? {} : { wall: cur.wall }), sent: [...sent].map(([k, v]) => (v ? `${k}=${v}` : k)) });
       Promise.all(saved).then(() => saveCursor(tid, patch));
     };
 
@@ -252,6 +253,7 @@ function createWebhooks(deps) {
     const watchDone = (type, name, timeField, cursor, view, fits) => {
       const seen = new Set();
       const w = { primed: false };
+      unsubs.wait++;
       /** Документ → событие, если о нём ещё не сообщали. */
       w.take = (doc) => {
         const d = doc.data() || {};
@@ -277,8 +279,9 @@ function createWebhooks(deps) {
           if (ev) list.push(ev);
         }
         list.sort((a, b) => a.at - b.at);
-        send(list);
+        if (!w.primed) unsubs.wait--;
         w.primed = true;
+        send(list);
       }, onErr(name)));
       return w;
     };
@@ -291,6 +294,7 @@ function createWebhooks(deps) {
     // поменялось, пока сервер обновлялся, отправляем (known — что ушло последним).
     const watchChanges = (what, query, stateOf, make) => {
       let primed = false;
+      unsubs.wait++;
       const last = new Map();
       unsubs.push(query.onSnapshot((snap) => {
         const list = [];
@@ -307,6 +311,7 @@ function createWebhooks(deps) {
           const ev = make(ch.doc.id, d, { was, created, boot: !primed });
           if (ev) list.push({ ...ev, at: now(), key, state, arrived });
         }
+        if (!primed) unsubs.wait--;
         primed = true;
         send(list);
       }, onErr(what)));
@@ -334,6 +339,7 @@ function createWebhooks(deps) {
         send([{ type: "review.created", data: reviewOut(ch.doc.id, r, ses && ses.exists ? ses.data() : null), at: now(), key, arrived: arrivedAt(ch.doc) }]);
       }
     }, onErr("reviews")));
+    unsubs.wait--;
   }
 
   function unwatchTenant(tid) {
@@ -362,9 +368,13 @@ function createWebhooks(deps) {
     }, (e) => console.error("webhooks:", e.message || e));
   }
   function stop() {
+    // Записанное в эту самую миллисекунду слежение ещё не видело — без этого чек терялся.
+    const store = db();
+    if (typeof store.notifyNow === "function") store.notifyNow();
     if (unsubHooks) unsubHooks();
-    // Всё до этой секунды уже в очереди: после запуска отправим только то, что придёт позже.
-    for (const tid of [...watchers.keys()]) { unwatchTenant(tid); saveCursor(tid, { wall: now() }); }
+    // Всё до этой секунды уже в очереди: после запуска отправим только то, что придёт
+    // позже. Не успели узнать, что случилось до запуска, — отметку не трогаем.
+    for (const [tid, w] of [...watchers]) { unwatchTenant(tid); if (!w.wait) saveCursor(tid, { wall: now() }); }
     outbox.stop();
   }
 
