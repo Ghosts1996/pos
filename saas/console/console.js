@@ -2587,7 +2587,7 @@ function bindFifoBox(tenantId, redraw) {
 // рисует hall-plan.js — той же мебелью и полом, что касса.
 const hallImpState = new Map(); // tenantId → { busy, error, plan, photo, aspect, zi, result, undo, loaded }
 
-function hallImportBoxHtml(tenantId) {
+function hallImportBoxHtml(tenantId, tile) {
   const st = hallImpState.get(tenantId) || {};
   const undo = st.undo ? `<p class="small muted" style="margin:10px 0 0">Последний импорт схемы: ${esc(new Date(st.undo.at).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))}
       (${st.undo.mode === 'replace' ? 'замена' : 'добавление'}, ${esc(st.undo.zones.join(', '))}).
@@ -2619,7 +2619,7 @@ function hallImportBoxHtml(tenantId) {
     ${st.plan.zones.length > 1 ? `<div class="hp-zones">${st.plan.zones.map((q, i) => `<button type="button" class="hp-zone-tab${i === zi ? ' on' : ''}" data-zi="${i}">${esc(q.name || 'Без зоны')} · ${q.tables.length}</button>`).join('')}</div>` : ''}
     <div class="hp-grid">
       ${st.photo ? `<figure class="hp-fig"><figcaption class="small muted">Ваше фото</figcaption><img src="${st.photo}" alt="Фото плана зала"></figure>` : ''}
-      <figure class="hp-fig"><figcaption class="small muted">Так будет в кассе</figcaption>${hallPlanSvg(z)}</figure>
+      <figure class="hp-fig"><figcaption class="small muted">Так будет в кассе</figcaption>${hallPlanSvg(z, tile)}</figure>
     </div>
     <label class="field"><span>Название зоны (как вкладка в кассе)</span><input id="f-hall-zname" maxlength="30" value="${esc(z.name)}"></label>
     ${z.tables.length ? `<details class="hp-tables" ${st.tablesOpen ? 'open' : ''}><summary class="small">Столы зоны: ${z.tables.length} — поправить названия и места</summary>
@@ -2646,7 +2646,7 @@ async function hallPhotoPage(file) {
   return { page, photo, aspect: img.naturalWidth / Math.max(1, img.naturalHeight) };
 }
 
-function bindHallImportBox(tenantId, redraw) {
+function bindHallImportBox(tenantId, redraw, tile) {
   const st = hallImpState.get(tenantId) || {};
   hallImpState.set(tenantId, st);
   const set = (patch) => { Object.assign(st, patch); redraw(); };
@@ -2677,7 +2677,7 @@ function bindHallImportBox(tenantId, redraw) {
   document.querySelectorAll('.hp-zone-tab').forEach((b) => { b.onclick = () => set({ zi: Number(b.dataset.zi) || 0 }); });
   if ($('f-hall-zname')) $('f-hall-zname').onchange = (e) => { z().name = e.target.value.trim().slice(0, 30) || z().name; redraw(); };
   // Правка стола — перерисовываем только схему: список не сворачивается, курсор остаётся.
-  const repaint = () => { const svg = document.querySelector('.hall-plan'); if (svg) svg.outerHTML = hallPlanSvg(z()); };
+  const repaint = () => { const svg = document.querySelector('.hall-plan'); if (svg) svg.outerHTML = hallPlanSvg(z(), tile); };
   const det = document.querySelector('.hp-tables');
   if (det) det.ontoggle = () => { st.tablesOpen = det.open; };
   document.querySelectorAll('.f-hall-tname').forEach((el) => { el.onchange = () => { const t = z().tables[Number(el.dataset.i)]; if (t && el.value.trim()) t.name = el.value.trim().slice(0, 24); repaint(); }; });
@@ -2880,7 +2880,8 @@ function webhooksBoxHtml(tenantId) {
     <div style="padding:10px 0;border-bottom:1px solid var(--border)">
       <div style="word-break:break-all"><b>${esc(h.url)}</b>${h.active ? '' : ' <span class="small" style="color:var(--danger)">выключен</span>'}</div>
       <div class="small muted">${h.events.map((e) => esc(ev[e] || e)).join(' · ')}</div>
-      <div class="small muted">Последняя отправка: ${last(h)}${h.disabledReason ? ` · ${esc(h.disabledReason)}` : ''}</div>
+      <div class="small muted">Последняя отправка: ${last(h)}</div>
+      ${h.waiting || h.disabledReason ? `<div class="small" style="color:var(--danger)">${connHealth(h)}</div>` : ''}
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
         <button class="btn btn-ghost f-wh-test" data-id="${esc(h.id)}" style="width:auto;padding:0 16px">Проверить</button>
         <button class="btn btn-ghost f-wh-toggle" data-id="${esc(h.id)}" data-on="${h.active ? '0' : '1'}" style="width:auto;padding:0 16px">${h.active ? 'Выключить' : 'Включить'}</button>
@@ -2914,8 +2915,9 @@ function webhooksBoxHtml(tenantId) {
       <div class="small" style="margin-top:8px">POST JSON: <code>{"id":"evt_…","type":"order.closed","createdAt":"…","venueId":"…","data":{…}}</code>.
         Заголовки: <code>X-ZalPOS-Event</code>, <code>X-ZalPOS-Delivery</code> (id события — повтор приходит с тем же id),
         <code>X-ZalPOS-Signature: t=&lt;unix&gt;,v1=&lt;HMAC-SHA256(секрет, "t.тело")&gt;</code>.</div>
-      <div class="small muted" style="margin-top:6px">Ответьте 2xx за 10 секунд. Нет ответа — повторим через 1 мин, 5 мин, 30 мин, 2 ч и 6 ч;
-        20 неудач подряд — вебхук выключится, владельцу придёт сигнал в бот заведения. Данные чека и Z-отчёта — в том же
+      <div class="small muted" style="margin-top:6px">Ответьте 2xx за 10 секунд. События идут по одному и по порядку, у каждого номер <code>seq</code> — он только растёт. Нет ответа —
+        очередь ждёт: повторим через 1 мин, 5 мин, 30 мин и дальше раз в час; 20 неудач подряд — вебхук выключится, владельцу
+        придёт сигнал в бот заведения, а недошедшее отправим, когда его включат. Данные чека и Z-отчёта — в том же
         виде, что в открытом API.</div>
     </details>`;
 }
@@ -10491,7 +10493,7 @@ function watchDashboardData(tenantId) {
           <div class="small" style="font-weight:600;margin-bottom:4px">Схема зала — картинкой</div>
           <p class="small muted" style="margin-top:0">Распечатать для официантов, отправить дизайнеру или повесить на кухне. Файл Excel выше переносит саму схему.</p>
           ${zones.length > 1 ? `<div class="hp-zones">${zones.map((z, i) => `<button type="button" class="hp-zone-tab f-exp-zone${i === zi ? ' on' : ''}" data-zi="${i}">${esc(z.name || 'Без зоны')} · ${z.tables.length}</button>`).join('')}</div>` : ''}
-          <figure class="hp-fig" style="margin-bottom:12px">${hallPlanSvg(zones[zi])}</figure>
+          <figure class="hp-fig" style="margin-bottom:12px">${hallPlanSvg(zones[zi], venueProfile?.hallFloor)}</figure>
           <div class="row" style="gap:8px;flex-wrap:wrap">
             <button class="btn btn-ghost" id="f-exp-pdf" style="width:auto">PDF для печати${zones.length > 1 ? ` (${zones.length} стр.)` : ''}</button>
             <button class="btn btn-ghost" id="f-exp-png" style="width:auto">Картинка PNG</button>
@@ -10517,7 +10519,7 @@ function watchDashboardData(tenantId) {
       const KIND_ORDER = ['menu', 'stock', 'recipes', 'staff', 'cards'];
       const LABEL = { menu: 'Меню', stock: 'Склад', recipes: 'Техкарты', staff: 'Сотрудники', cards: 'Скидочные карты' };
       // В файле была и схема зала — её предпросмотр остаётся под рукой на всех шагах.
-      const hallFromFile = () => { const st = hallImpState.get(tenantId); return st && st.fromFile && (st.plan || st.result) ? hallImportBoxHtml(tenantId) : ''; };
+      const hallFromFile = () => { const st = hallImpState.get(tenantId); return st && st.fromFile && (st.plan || st.result) ? hallImportBoxHtml(tenantId, venueProfile?.hallFloor) : ''; };
       const intro = `
         <h2>Перенос данных</h2>${impTabsHtml()}
         <p class="small muted" style="margin:0 0 12px">Меню с ценами, склад с остатками, техкарты, сотрудники, скидочные карты и схема зала —
@@ -10585,7 +10587,7 @@ function watchDashboardData(tenantId) {
             ${imp.aiBusy ? `<p class="small muted">${esc(imp.aiBusy)}</p>` : ''}
             ${imp.aiError ? `<p class="small" style="color:var(--danger)">${esc(imp.aiError)}</p>` : ''}
           </div>
-          ${hallFromFile() ? '' : hallImportBoxHtml(tenantId)}${history}`;
+          ${hallFromFile() ? '' : hallImportBoxHtml(tenantId, venueProfile?.hallFloor)}${history}`;
       }
       if (imp.step === 'queue') {
         // Несколько файлов или листов: что где узнали — проверить и начать по очереди.
@@ -11532,7 +11534,7 @@ function watchDashboardData(tenantId) {
         });
         if ($('f-exp-png')) $('f-exp-png').onclick = () => save(async (data, E) => {
           const z = data.hall.zones[Math.min(exp.zone, data.hall.zones.length - 1)];
-          const canvas = await hallPicture(z, venue);
+          const canvas = await hallPicture(z, venue, venueProfile?.hallFloor);
           const blob = await new Promise((ok) => { canvas.toBlob(ok, 'image/png'); });
           saveBlob(blob, E.exportFileName(`${venue} — ${z.name || 'схема зала'}`, 'png'));
           return '';
@@ -11540,7 +11542,7 @@ function watchDashboardData(tenantId) {
         if ($('f-exp-pdf')) $('f-exp-pdf').onclick = () => save(async (data, E) => {
           const pages = [];
           for (const z of data.hall.zones) {
-            const canvas = await hallPicture(z, venue);
+            const canvas = await hallPicture(z, venue, venueProfile?.hallFloor);
             const blob = await new Promise((ok) => { canvas.toBlob(ok, 'image/jpeg', 0.92); });
             pages.push(new Uint8Array(await blob.arrayBuffer()));
           }
@@ -11702,7 +11704,7 @@ function watchDashboardData(tenantId) {
         draw();
       };
       if ($('f-imp-copy-bulk-pins')) $('f-imp-copy-bulk-pins').onclick = () => copyToClipboard((imp.bulkResults || []).flatMap((r) => (r.result ? r.result.pins : [])).map((x) => `${x.name} — ${x.role === 'admin' ? 'администратор' : 'сотрудник'} — PIN ${x.pin}`).join('\n'));
-      if ($('f-hall-file') || $('f-hall-add')) bindHallImportBox(tenantId, draw);
+      if ($('f-hall-file') || $('f-hall-add')) bindHallImportBox(tenantId, draw, venueProfile?.hallFloor);
       if ($('f-imp-ai')) {
         $('f-imp-ai').onchange = async (e) => {
           const files = [...(e.target.files || [])].slice(0, MENU_AI_PAGES);
@@ -22017,6 +22019,14 @@ function bindLedgerBox(tenantId, tenant, redraw) {
 // коннекторы, проходы СКУД с привязкой карт к сотрудникам, номера отеля.
 const connState = new Map(); // tenantId → { catalog, list, error, q, cat, form, fresh, open: {id: 'access'|'rooms'}, extra: {id: data} }
 
+/** Состояние подключения словами: работает, не принимает (сколько ждёт) или выключено. */
+function connHealth(c) {
+  const wait = c.waiting ? `${fmtInt(c.waiting)} ${plural(c.waiting, 'событие ждёт', 'события ждут', 'событий ждут')}` : '';
+  if (!c.active) return `Выключен${c.disabledReason ? ` — ${esc(c.disabledReason)}` : ''}${wait ? `. ${wait}: включите — отправим` : ''}`;
+  if (c.fails && wait) return `Система не принимает, ${wait} отправки. Ничего не потеряно: повторяем сами`;
+  return wait ? `Работает, ${wait} отправки` : 'Работает';
+}
+
 function connBoxHtml(tenantId, employees, nameOf) {
   const st = connState.get(tenantId);
   const intro = `<p class="small muted" style="margin-top:0">Обмен с другими системами без программистов: отели (PMS), СКУД и учёт рабочего времени,
@@ -22050,7 +22060,7 @@ function connBoxHtml(tenantId, employees, nameOf) {
       const ex = (st.extra || {})[c.id];
       return `<div class="conn-item">
         <div class="conn-top"><div><b>${esc(c.name)}</b> <span class="small muted">${esc(p.catName || '')}</span>
-          <div class="small ${c.active ? 'muted' : ''}" ${c.active ? '' : 'style="color:var(--danger)"'}>${c.active ? 'Работает' : `Выключен${c.disabledReason ? ` — ${esc(c.disabledReason)}` : ''}`}
+          <div class="small ${c.active && !c.waiting ? 'muted' : ''}" ${c.active && !c.waiting ? '' : 'style="color:var(--danger)"'}>${connHealth(c)}
           ${c.url ? ` · отправка: ${c.lastStatus ? `ответ ${esc(String(c.lastStatus))}` : 'ещё не было'}` : ''}${c.accepts.length ? ` · приём: ${c.lastInboundAt ? new Date(c.lastInboundAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'ещё не было'}` : ''}</div>
           ${c.events.length ? `<div class="small muted">Отправляет: ${c.events.map((e) => esc(evName(e))).join(', ')}</div>` : ''}
           ${c.accepts.length ? `<div class="small muted">Принимает: ${c.accepts.map((k) => esc(cat.kinds[k] || k)).join(', ')} · адрес ${esc(c.inbound)}</div>` : ''}</div></div>
