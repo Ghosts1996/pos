@@ -3199,7 +3199,8 @@ body.su-open { overflow: hidden; }
 .conn-filter input { flex: 1 1 220px; }
 .conn-filter select { flex: 0 1 260px; }
 .conn-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; max-height: 360px; overflow: auto; padding: 2px; }
-.conn-preset { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface, transparent); color: inherit; cursor: pointer; min-height: 44px; font: inherit; }
+.conn-events input { flex: none; }
+.conn-preset { text-align: left; align-items: flex-start; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface, transparent); color: inherit; cursor: pointer; min-height: 44px; font: inherit; }
 .conn-preset:hover, .conn-preset:focus-visible { border-color: var(--accent); }
 .conn-form { margin: 8px 0; }
 .conn-form label { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
