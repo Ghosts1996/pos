@@ -1,0 +1,208 @@
+# Частые вопросы подписчиков и владельца: ответ — id готового ответа.
+accountant-role-how|как дать доступ бухгалтеру
+accountant-role-how|отдельный вход бухгалтеру
+max-bot-how|а в макс бота можно подключить
+max-bot-how|как макс бот настроить
+banquet-how|корпоратив на 20 человек с предоплатой
+staff-schedule-how|где расписание смен
+journals-how|есть журнал температуры холодильника
+happy-hours-how|как сделать скидку днём с 12 до 16
+menu-hours-how|завтраки показывать только до обеда
+menu-hours-how|бизнес ланч по будням с 12 до 16 как настроить
+booking-move-how|перенести бронь на завтра
+menu-order-how|поменять местами категории меню
+happy-hours-how|счастливые часы не срабатывают
+journals-how|какие журналы для санпина
+weighed-how|сыр продаем на вес как пробивать
+draft-beer-how|поставить новую кегу
+bill-before-pay-how|чек надо дать гостю до оплаты?
+integration-status-how|почему онлайн касса в интеграциях красная
+integration-status-how|чеки не ушли в офд
+card-unconfirmed-how|терминал оплату не подтвердил
+egais-due-how|забыли отметить вскрытие бутылки
+bill-before-pay-how|гость не решил чем платить, какой чек пробить
+cz-horeca-how|надо ли сканировать каждую бутылку воды при продаже
+cz-horeca-how|касса не приняла код товара честного знака
+booking-prepay-back-how|отменили бронь как вернуть предоплату
+egais-bottles-how|как списать вскрытую бутылку егаис
+kitchen-cancel-how|удалил позицию а кухня готовит
+hall-zoom-how|схема зала не приближается
+windows-size-how|на моноблоке все мелкое не попасть
+hall-lock-how|закрепить схему чтобы не двигалась
+hall-lock-how|заблокировать карту зала
+hall-zoom-how|как увеличить схему зала
+telephony-how|кто звонит видно на кассе?
+evotor-how|работает ли касса на эвоторе
+kitchen-send-printer-how|почему нет кнопки на кухню
+scale-network-how|весы по сети
+camera-remote-how|смотреть камеры из дома
+camera-password-how|на другом телефоне камера не работает
+camera-password-how|касса просит пароль камеры
+edo-auto-how|как подключить сбис
+accounting-1c-how|1с интеграция есть
+aggregators-api-how|заказы купера сами на кассу
+booking-prepay-how|бронь с депозитом
+second-entity-how|второе ип на кальяны
+mercury-how|меркурий гасить всд
+stock-scan-how|как принять товар сканером по честному знаку
+receipts-journal-how|где мне просмотреть что я приходовала
+receipts-journal-how|как исправить ошибку в приходе
+receipts-journal-how|нужен журнал поступлений
+supplier-debts-how|поставщик дал товар в долг
+supplier-debts-how|где посмотреть сколько должны поставщикам
+stock-scan-how|привязать штрихкод к товару на складе
+foodcost-how|посчитать себестоимость блюд
+stock-fifo-how|партионный учет фифо есть
+processing-act-how|есть акт разделки мяса
+processing-act-how|как учесть разделку курицы на филе и бедро
+expiry-dates-how|есть контроль сроков годности продуктов
+invoice-photo-how|можно провести накладную по фото
+no-ai-recognition-how|распознавание без ии работает
+onec-odata-how|продажи сразу в 1с по odata
+onec-odata-how|подключить базу 1с
+advisor-how|где советы что сделать сегодня
+advisor-how|как поднять цену по фудкосту
+antifraud-how|как понять что официант ворует
+antifraud-how|какие камеры подходят
+vision-connect-how|нужен ли сервер для камер
+ledger-how|есть оборотно сальдовая ведомость
+acc-fiscal-basis-how|бухгалтерия только по фискальным чекам
+taxes-how|посчитает ли система налоги без бухгалтера
+accounting-where|где найти бухгалтерию в кабинете
+taxes-how|как загрузить выписку из банка
+acc-fiscal-basis-how|как сделать чтобы бухгалтер видел только пробитые чеки
+ledger-how|как сделать проводку дебет кредит
+ledger-allocation-how|распределение косвенных затрат по цехам
+ledger-entities-how|сводный отчет сети по точкам
+pms-how|интеграция с отелем bnovo
+skud-how|подключить турникет perco
+budgeting-how|интеграция с планфакт
+connectors-how|интеграция через albato
+vision-connect-how|как подключить ivideon
+vision-rkn-how|нужно ли подавать уведомление в ркн из-за камер
+vision-crossborder-how|нужна ли трансграничная передача для камер
+vision-telegram-why|почему в телеграм нет ссылки на видео
+vision-moment-how|что значит минус 7 секунд
+tapo-moment-how|tapo показывает эфир а не момент
+bot-moment-how|что за кнопка момент в телеграме
+chain-ops-how|как разослать меню на все точки сети
+chain-ops-how|перемещение продуктов между точками
+tapo-moment-how|какой пароль tapo вписать в кассе
+vision-antifraud-how|матрица сговора
+vision-sign-how|где скачать табличку видеонаблюдение
+vision-live-how|онлайн просмотр камер на кассе
+site-order-how|кнопка заказать на сайт
+kitchen-button-how|бон на кухню печатать только по кнопке официанта
+courses-how|подать горячее после салатов
+courses-how|что такое курс 2 в счете
+kitchen-voice-how|отметить готово голосом
+finance-pnl-how|где посмотреть прибыль за месяц
+finance-pnl-how|куда вписать аренду
+made-to-order-how|заготовка под заказ как списать
+webhooks-how|вебхук для амо
+migration-db-how|можно перенести всю базу из другой кассы
+migration-db-how|есть импорт sql дампа
+z-summary-how|что приходит после закрытия смены
+printer-usb-how|печать через usb на планшете
+cash-drawer-how|денежный ящик
+hall-floor-how|как поменять плитку на карте зала
+hall-floor-how|другой пол на схеме зала
+subscription-refund|вернуть деньги за тариф
+nonpay-what|что будет если не оплатить
+no-extra-pay-how|есть скрытые доплаты
+what-in-start-how|что входит в старт
+reopen-check|закрыли стол по ошибке
+egais-bottles-how|как списать бутылку в егаис
+egais-stock-how|где остатки егаис посмотреть
+marks-journal-how|в каком чеке продали эту марку
+marks-journal-how|проверить марку официанту
+camera-again-how|видео с камеры прервалось
+egais-stock-how|где посмотреть марки бутылок
+egais-double-how|если нажать поставить на склад задвоится остаток
+terminal-link-how|как понять что терминал подключен к кассе
+terminal-link-how|касса не видит терминал
+terminal-phone-how|как подключить pay to phone
+bill-qr-how|как сделать qr на предчеке
+bill-qr-how|может ли каждый гость заплатить свою часть по qr
+online-refund-how|как вернуть деньги за онлайн оплату
+terminal-settle-how|сделать сверку итогов
+terminal-phone-how|можно принимать карты телефоном
+terminal-phone-how|терминал в телефоне тинькофф
+terminal-link-how|как подключить терминал по вайфай
+acquiring|подключить терминал сбербанка
+printer-not-print|принтер не найден что делать
+roles|официант видит выручку
+import-formats|можно фото меню сфоткать и загрузить
+nonpay-what|подписка кончилась что будет
+pay-card|оплатить подписку
+refund|как вернуть чек гостю
+table-move|пересадить гостей
+z-report|Где Z отчёт
+cancel-item|убрать позицию из счета
+billing-docs-how|Нужны закрывающие документы акт
+password|Как поменять пароль
+delivery-zones-how|районы доставки
+tobacco-mixes-how|как подобрать микс кальяна
+bar-shelf-how|какой коктейль сделать из того что есть
+bar-shelf-how|как подобрать вино к блюду
+bar-shelf-how|как обучить нового бармена
+mix-training-how|как обучить нового кальянщика
+menu-subcategories-how|как добавить подкатегорию в меню
+mix-training-how|экзамен для мастера миксов
+guest-logout-how|выйти из аккаунта в приложении гостя
+guest-receipt-mail-how|гость просит чек на почту
+guest-link-app-how|как перенести бонусы гостя на новый телефон
+guest-link-app-how|привязать приложение к карточке гостя
+guest-receipt-mail-how|гостю не пришел чек на email
+guest-referral-how|как отключить пригласи друга
+export-data-how|как скачать меню
+export-data-how|скачать схему зала
+export-data-how|как распечатать план зала
+export-data-how|можно выгрузить техкарты в эксель
+cost-price-how|а себестоимость где скорректировать
+cost-price-how|где поменять себестоимость
+cost-price-how|неверная закупочная цена как исправить
+recipe-web-how|рецепты можно на сайте править
+recipe-web-how|как сделать техкарту через компьютер
+recipe-web-how|как поменять состав блюда на сайте
+recipe-web-how|добавить полуфабрикат в кабинете
+recipe-web-how|где в кабинете калькуляция блюд
+recipes|блюдо не списывает склад
+stock-web-how|можно на сайте сделать приход на склад
+receipts-journal-how|как отменить ошибочный приход
+stock-web-how|как поменять остаток на сайте
+item-card-how|можно официанту процент с десертов платить
+item-card-how|как начислять бонус за продажу позиции
+item-card-how|что ставить в чеке это
+item-card-how|как сделать другое название блюда в чеке
+item-card-how|как привязать позицию меню к складу
+serve-mark-how|как отметить что отдал блюдо гостю
+serve-mark-how|где поставить галочку что заказ подан
+serve-mark-how|что за кружочки слева в счете
+printer-charset-how|принтер печатает кракозябры
+services-hourly-how|как сделать пробковый сбор
+services-hourly-how|почасовая оплата кабинки
+windows-touch-keyboard-how|на моноблоке не открывается клавиатура
+staff-perms-how|как ограничить права сотрудника
+showcase-how|как показать наше заведение на сайте zalpos
+clients-who|а есть уже подключенные заведения
+printer-charset-how|иероглифы на чеке вместо букв
+guest-debt-how|как закрыть счёт в долг
+guest-deposit-how|гость хочет внести депозит
+table-deposit-how|депозит стола сгорает?
+guest-debt-how|где посмотреть должников
+kkt-more-how|можно подключить штрих м
+kkt-more-how|у нас касса дримкас подойдет
+kkt-more-how|интеграция с эвотором есть
+kkt-more-how|есть cloudkassir
+kkt-cz-in-plan|честный знак есть в тарифе
+stock-report-how|как получить отчёт по складу по поступлениям
+stock-report-how|выгрузить поступления на склад
+kkt-cz-in-plan|онлайн касса входит в подписку
+plan-limit-staff|за каждого сотрудника платить
+service-charge-how|хочу добавить процент за обслуживание
+service-charge-how|сервисный сбор 10%
+service-charge-how|гость не хочет платить обслуживание
+trainee-how|есть обучающее видео для официантов
+training-video-how|видео как настроить кассу
+training-video-how|видео инструкция для админа

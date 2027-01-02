@@ -288,7 +288,9 @@ function createAiRouter({ fetchImpl, now = () => Date.now(), getKey, onStatus = 
     }
     const u = data.usage || {};
     const tokens = Number(u.total_tokens) || (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0);
-    return { text: String(text), tokens };
+    // Ответ упёрся в предел длины — обрывается на полуслове.
+    const stop = p.format === "anthropic" ? data.stop_reason : ((data.choices || [])[0] || {}).finish_reason;
+    return { text: String(text), tokens, cut: stop === "length" || stop === "max_tokens" };
   }
 
   /** Ответ ИИ: провайдеры по порядку, у каждого — нужная модель, потом запасная. */
@@ -314,7 +316,7 @@ function createAiRouter({ fetchImpl, now = () => Date.now(), getKey, onStatus = 
           onStatus(p, st);
           onUsage(p, models[i], r.tokens, (tier === "heavy" || tier === "max") && models[i] !== p.light, { tier, cost: Math.round((Number(r.tokens) || 0) * costOf(models[i])) });
           if (first && first.id !== p.id) onSwitch(first, p, errors[errors.length - 1] || "");
-          return { text: r.text, provider: p, model: models[i], tokens: r.tokens, tier };
+          return { text: r.text, provider: p, model: models[i], tokens: r.tokens, tier, cut: r.cut };
         } catch (e) {
           const c = classifyError(e.status, e.message);
           // Имя модели не совпало со списком провайдера — исправляем и повторяем.
@@ -327,7 +329,7 @@ function createAiRouter({ fetchImpl, now = () => Date.now(), getKey, onStatus = 
                 status.set(p.id, st);
                 onStatus(p, st);
                 onUsage(p, to, r.tokens, (tier === "heavy" || tier === "max") && to !== p.light, { tier, cost: Math.round((Number(r.tokens) || 0) * costOf(to)) });
-                return { text: r.text, provider: p, model: to, tokens: r.tokens, tier };
+                return { text: r.text, provider: p, model: to, tokens: r.tokens, tier, cut: r.cut };
               } catch (e2) {
                 e = e2;
                 e.fixed = true;

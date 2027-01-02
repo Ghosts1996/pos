@@ -269,6 +269,7 @@ function harness(extra = {}) {
   const calls = [];
   const aiCalls = [];
   const aiReplies = [];
+  const picks = [];
   let msgId = 100;
   let topicId = 500;
   const fetchImpl = async (url, opts = {}) => {
@@ -292,6 +293,11 @@ function harness(extra = {}) {
       ? Object.fromEntries([...opts.body.entries()].map(([k, v]) => [k, typeof v === "string" ? v : { file: v.name, size: v.size }]))
       : JSON.parse(opts.body || "{}");
     if (url.endsWith("/chat/completions")) {
+      // Короткий запрос «выбери номер темы» — отдельно от ответов ИИ.
+      if (!flags.failAi && /^Ты подбираешь готовый ответ/.test(String(((body.messages || [])[0] || {}).content))) {
+        picks.push(body);
+        return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: String(flags.pick ?? 0) } }], usage: { total_tokens: 30 } }) };
+      }
       aiCalls.push(body);
       // Клиент дописывает, пока ИИ думает.
       if (flags.onAi) {
@@ -326,6 +332,7 @@ function harness(extra = {}) {
   const key = crypto.randomBytes(32);
   const sent = {};
   const bot = sb.createSupportBot({
+    sense: null,
     db: () => db, admin, HttpError,
     verifyAuth: async (req) => ({ uid: req.uid || "sa" }),
     requireSuperAdmin: async () => ({}),
@@ -348,7 +355,7 @@ function harness(extra = {}) {
     guidePath: require("path").join(__dirname, "..", "saas", "console", "guide.js"),
     ...extra,
   });
-  return { bot, db, store, calls, aiCalls, aiReplies, sent, flags, key };
+  return { bot, db, store, calls, aiCalls, aiReplies, picks, sent, flags, key };
 }
 
 const GROUP = -1001234567890;
@@ -477,7 +484,7 @@ test("кабинет: обращение владельца → тема, отв
   const at = Date.now() - 1000;
   const T = admin.firestore.Timestamp.fromMillis;
   h.store.set("supportTickets/c1", { tenantId: "t1", subject: "Не собирается APK", status: "open", createdBy: "owner1", createdAt: T(at), updatedAt: T(at), lastAuthorRole: "owner" });
-  h.store.set("supportTickets/c1/messages/m1", { text: "Нажимаю «Собрать APK» — ошибка", authorUid: "owner1", authorRole: "owner", createdAt: T(at) });
+  h.store.set("supportTickets/c1/messages/m1", { text: "Касса вылетает сразу после входа второй день", authorUid: "owner1", authorRole: "owner", createdAt: T(at) });
   h.bot.onTicketDoc("c1", h.store.get("supportTickets/c1"));
   await h.bot.idle();
   const t = h.store.get("supportTickets/c1");
@@ -1479,7 +1486,7 @@ test("ИИ позвал специалиста («не знаю») — на но
   assert.strictEqual(h.aiCalls.length, 1);
   assert.ok(sends(h.calls, 42).some((c) => /Специалист уже видит ваш вопрос/.test(c.body.text)));
 
-  await h.bot.handleUpdate(pm("А как собрать APK для кассы?"));
+  await h.bot.handleUpdate(pm("Планшет странно мигает на кухне второй день, что с ним?"));
   await h.bot.idle();
   assert.strictEqual(h.aiCalls.length, 2, "новый вопрос остался без ответа");
   assert.ok(JSON.stringify(h.aiCalls[1].messages).includes("уже позван специалист"));
@@ -1621,10 +1628,10 @@ test("чат сайта: вошёл без заведения, менеджер 
     await h.bot.idle();
     return JSON.stringify(h.aiCalls[h.aiCalls.length - 1].messages);
   };
-  let p = await send({ text: "Я зарегистрировался, а заведения в кабинете нет — что дальше делать?", consent: true, page: "Создание заведения", role: "account" }, "u1");
+  let p = await send({ text: "Зашёл, а тут пусто, ничего не вижу, странно", consent: true, page: "Создание заведения", role: "account" }, "u1");
   assert.ok(p.includes("вошёл в аккаунт, но заведения у него ещё нет"), "аккаунт без заведения");
   assert.ok(p.includes("раздел сайта: «Создание заведения»"));
-  p = await send({ text: "Официант не видит вызовы гостей на телефоне", consent: true, role: "manager" }, "u2");
+  p = await send({ text: "Планшет странно мигает на кухне второй день", consent: true, role: "manager" }, "u2");
   assert.ok(p.includes("как менеджер заведения"), "менеджер");
   p = await send({ text: "Подойдёт ли касса для кофейни с летней верандой?", consent: true, role: "manager" });
   assert.ok(p.includes("Пишет посетитель сайта") && !p.includes("как менеджер"), "без входа роль из браузера не верим");
@@ -1690,7 +1697,7 @@ test("шаблоны: частый вопрос — ответ без ИИ; по
   assert.strictEqual(tpl("b_forgot-pin").wins, 1);
 
   // Частичное совпадение — без прямого ответа, шаблон в подсказке ИИ.
-  await h.bot.handleUpdate(pm("Поменять логотип и цвета для сети заведений", 46));
+  await h.bot.handleUpdate(pm("Как распечатать чек ещё раз вчерашний", 46));
   await h.bot.idle();
   const prompt = JSON.stringify(h.aiCalls[h.aiCalls.length - 1].messages);
   assert.ok(prompt.includes("Проверенный шаблон ответа"), "нет подсказки-шаблона");
@@ -2168,15 +2175,126 @@ test("«да спасибо», «благодарю вас», «спасибо, 
   const h = harness();
   await setup(h);
   h.bot._state.cfg.clientDailyAiLimit = 2;
-  for (const q of ["Как собрать APK?", "Почему остаток ушёл в минус?", "Как добавить стол?"]) {
+  for (const q of ["Касса вылетает при оплате картой, что с ней?", "Планшет странно мигает на кухне второй день", "Касса вылетает и на втором планшете тоже"]) {
     await h.bot.handleUpdate(pm(q, 91));
     await h.bot.idle();
   }
   assert.strictEqual(h.aiCalls.length, 2, "лимит клиента не сработал");
   // Другой клиент отвечается как обычно.
-  await h.bot.handleUpdate(pm("Как собрать APK?", 92));
+  await h.bot.handleUpdate(pm("Касса вылетает при оплате картой, что с ней?", 92));
   await h.bot.idle();
   assert.strictEqual(h.aiCalls.length, 3);
+});
+
+test("длинный диалог: предел — 30 ответов ИИ в день, готовые ответы — без предела; «бот, ответь» — ответ на сам вопрос", async () => {
+  const h = harness();
+  await setup(h);
+  const at = Date.now() - 1000;
+  const T = admin.firestore.Timestamp.fromMillis;
+  // Обращение открыто с октября, ИИ уже ответил 80 раз, человека позвал сам бот.
+  h.store.set("supportTickets/c9", { tenantId: "t1", subject: "ЕГАИС", status: "open", channel: "cabinet", no: 9, createdBy: "owner1", createdAt: T(at), updatedAt: T(at), lastAuthorRole: "owner", aiReplies: 80, escalated: true, escalatedReason: "длинный диалог — 30 ответов ИИ", escalatedAt: T(at - 5000) });
+  let n = 0;
+  const say = async (text) => {
+    const now = Date.now() + ++n * 10;
+    h.store.set(`supportTickets/c9/messages/u${n}`, { text, authorUid: "owner1", authorRole: "owner", createdAt: T(now) });
+    h.store.set("supportTickets/c9", { ...h.store.get("supportTickets/c9"), lastAuthorRole: "owner", updatedAt: T(now) });
+    h.bot.onTicketDoc("c9", h.store.get("supportTickets/c9"));
+    await h.bot.idle();
+    return messagesOf(h.store, "c9").filter((m) => m.authorRole === "ai").pop().text;
+  };
+  assert.match(await say("Где можно посмотреть марки которые пришли в егаис"), /Остатки ЕГАИС/);
+  assert.strictEqual(h.store.get("supportTickets/c9").escalated, false, "бот снова ждёт человека");
+  assert.strictEqual(h.aiCalls.length, 0);
+  assert.strictEqual(h.picks.length, 0);
+  // Предел на день — 30; счётчик живёт в обращении и переживает перезапуск.
+  const tk = h.store.get("supportTickets/c9");
+  const day = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+  h.store.set("supportTickets/c9", { ...tk, aiDay: day, aiDayN: 29 });
+  await say("Планшет странно мигает на кухне второй день, что с ним?");
+  assert.strictEqual(h.aiCalls.length, 1, "30-й ответ ИИ за день");
+  assert.strictEqual(h.store.get("supportTickets/c9").aiDayN, 30);
+  await say("Касса странно пищит возле бара, что с ней?");
+  assert.strictEqual(h.aiCalls.length, 1, "31-й ответ ИИ за день");
+  assert.match(await say("Как закрыть смену заведения?"), /смен/i);
+  assert.strictEqual(h.aiCalls.length, 1);
+});
+
+test("тот же вопрос — не тот же текст: по шагам, «готово», «назад», застрял; дальше — ИИ другими словами", async () => {
+  const h = harness();
+  await setup(h);
+  const say = async (text, id = 71) => {
+    const was = sends(h.calls, id).length;
+    await h.bot.handleUpdate(pm(text, id));
+    await h.bot.idle();
+    return sends(h.calls, id).slice(was).map((c) => String(c.body.text)).join("\n");
+  };
+  const q = "Как сделать возврат чека?";
+  const first = await say(q);
+  assert.ok(first.length > 60 && !/Шаг 1 из/.test(first), first);
+  await say("Как добавить стол?");
+  const second = await say("как мне сделать возврат чека");
+  assert.match(second, /Шаг 1 из (\d+)/);
+  assert.ok(!second.includes(first.slice(0, 80)), "прислал тот же текст");
+  assert.match(await say("готово"), /Шаг 2 из/);
+  assert.match(await say("назад"), /Шаг 1 из/);
+  assert.match(await say("да"), /Шаг 2 из/);
+  assert.strictEqual(h.aiCalls.length, 0, "потрачены токены");
+  // Застрял — ИИ знает, на каком шаге.
+  await say("не вижу такой кнопки");
+  assert.strictEqual(h.aiCalls.length, 1);
+  assert.match(JSON.stringify(h.aiCalls[0].messages), /на шаге 2 из/);
+  // Третий раз о том же — ИИ другими словами, а не прежний текст.
+  await say("Как сделать возврат чека?");
+  assert.ok(h.aiCalls.slice(1).some((c) => /Не повторяй его текст/.test(JSON.stringify(c.messages))), "ИИ не знает, что ответ уже дан");
+
+  // «Не помогло» — сразу по шагам; «по шагам» и номер шага — тоже.
+  await say("Как сделать возврат чека?", 72);
+  assert.match(await say("не помогло", 72), /Шаг 1 из/);
+  // Другому клиенту — обычный ответ.
+  assert.ok(!/Шаг 1 из/.test(await say("Как сделать возврат чека?", 73)));
+});
+
+test("скриншот с вопросом «что это?»: бот читает экран у себя и отвечает про эту ошибку, без ИИ", async () => {
+  const h = harness();
+  await setup(h, { ruOnly: true });
+  h.flags.ocrText = "ZalPOS\nУправление\nПринтер не печатает\nПроверьте бумагу и провод";
+  await h.bot.handleCabinetSend({ uid: "owner1", body: { tenantId: "t1", subject: "Вопрос", consent: true, text: "Здравствуйте" } }, {});
+  const id = h.sent.body.ticketId;
+  await h.bot.idle();
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  const file = await supportFiles.save({ tenantId: "t1", ticketId: id, buffer: png, type: "image/png", name: "screen.png" });
+  const n = h.aiCalls.length;
+  await h.bot.handleCabinetSend({ uid: "owner1", body: { ticketId: id, text: "Что это?", attachments: [file] } }, {});
+  h.bot.onTicketDoc(id, h.store.get(`supportTickets/${id}`));
+  await h.bot.idle();
+  const out = messagesOf(h.store, id).filter((m) => m.authorRole === "ai").pop().text;
+  assert.match(out, /На снимке вижу: «Принтер не печатает/);
+  assert.ok(out.length > 150, out);
+  assert.strictEqual(h.aiCalls.length, n, "потрачены токены");
+});
+
+test("похожих тем несколько: номер называет ИИ за сотни токенов; ИИ нет — номер называет клиент", async () => {
+  const h = harness();
+  await setup(h);
+  h.flags.pick = 1;
+  await h.bot.handleUpdate(pm("логотип и цвета сети хочу другие", 81));
+  await h.bot.idle();
+  assert.strictEqual(h.picks.length, 1);
+  assert.strictEqual(h.aiCalls.length, 0);
+  assert.ok(JSON.stringify(h.picks[0]).length < 3500, "запрос выбора темы стал длинным");
+  assert.match(sends(h.calls, 81).pop().body.text, /Брендинг/);
+  h.flags.pick = 0;
+  h.bot._state.cfg.clientDailyAiLimit = 1;
+  h.bot._state.clientAi && h.bot._state.clientAi.clear && h.bot._state.clientAi.clear();
+  await h.bot.handleUpdate(pm("Планшет странно мигает на кухне второй день, что с ним?", 82));
+  await h.bot.idle();
+  await h.bot.handleUpdate(pm("логотип и цвета сети хочу другие", 82));
+  await h.bot.idle();
+  const menu = sends(h.calls, 82).pop().body.text;
+  assert.match(menu, /пришлите номер/);
+  await h.bot.handleUpdate(pm("1", 82));
+  await h.bot.idle();
+  assert.match(sends(h.calls, 82).pop().body.text, /Брендинг/);
 });
 
 test("без ИИ: подбор тарифа по числу устройств и точек, сравнение с другой программой, кнопки-подсказки, iPhone", async () => {
@@ -2202,7 +2320,7 @@ test("без ИИ: подбор тарифа по числу устройств 
     ["Могу ли я на Афон 16 про установить приложение кассы", 63, /веб-касса для iPhone и iPad[\s\S]*Ограничения[\s\S]*должна быть включена/],
     ["Это точно не обман?", 64, /публичной оферте/],
     // Статья инструкции кабинета — тоже готовый ответ.
-    ["Как открыть стол", 65, /^1\. /m],
+    ["Как открыть стол", 65, /Открыть стол[\s\S]*Принять заказ/],
   ]) {
     await h.bot.handleUpdate(pm(q, id));
     await h.bot.idle();
@@ -2214,7 +2332,10 @@ test("без ИИ: подбор тарифа по числу устройств 
 });
 
 (async () => {
-  for (const [name, fn] of tests) {
+  // ONLY=слова — одна проверка, PART=1/3 — треть (по частям быстрее).
+  const [part, of] = (process.env.PART || "1/1").split("/").map(Number);
+  for (const [i, [name, fn]] of tests.entries()) {
+    if (i % of !== part - 1 || (process.env.ONLY && !name.includes(process.env.ONLY))) continue;
     try {
       await fn();
       passed++;
@@ -2223,7 +2344,7 @@ test("без ИИ: подбор тарифа по числу устройств 
       process.exitCode = 1;
     }
   }
-  console.log(`support-bot: ${passed} из ${tests.length} проверок`);
+  console.log(`support-bot: ${passed} из ${tests.length} проверок${of > 1 ? ` (часть ${part}/${of})` : ""}`);
   process.exit(process.exitCode || 0);
 })();
 
@@ -2252,61 +2373,6 @@ test("знает все возможности и не опровергает и
     const m = sb.matchTemplate(q, idx);
     assert.ok(m && m.template.id === id && m.score >= 0.65 && m.score - m.second >= 0.12, `${q} → ${m && m.template.id} ${m && m.score.toFixed(2)}/${m && m.second.toFixed(2)}`);
   }
-});
-
-test("частые вопросы подписчиков — готовым ответом без ИИ, жалобы и ошибки — нет", async () => {
-  const { TEMPLATES } = require("./support-templates");
-  const { MORE_TEMPLATES } = require("./support-templates-more");
-  const { EXTRA_Q, EXTRA_TEMPLATES } = require("./support-templates-extra");
-  const { FEATURE_Q, FEATURE_TEMPLATES } = require("./support-templates-features");
-  const all = [...TEMPLATES, ...MORE_TEMPLATES, ...EXTRA_TEMPLATES, ...FEATURE_TEMPLATES].filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i)
-    .map((t) => ({ ...t, q: [...t.q, ...(EXTRA_Q[t.id] || []), ...(FEATURE_Q[t.id] || [])], id: `b_${t.id}`, source: "builtin", status: "active" }));
-  const ids = new Set(all.map((t) => t.id.slice(2)));
-  assert.deepStrictEqual(Object.keys(FEATURE_Q).filter((k) => !ids.has(k)), [], "формулировки к несуществующему шаблону");
-  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "saas", "console", "guide.js"), "utf8");
-  const guide = (await import(`data:text/javascript;base64,${Buffer.from(src).toString("base64")}`)).GUIDE;
-  const idx = sb.tplIndex([...all, ...sb.guideTemplates(guide)]);
-  const pick = (q) => { const p = sb.directPick(sb.matchTemplate(q, idx)); return p ? p.id.replace(/^b_/, "") : null; };
-  for (const [q, id] of [
-    ["как дать доступ бухгалтеру", "accountant-role-how"], ["отдельный вход бухгалтеру", "accountant-role-how"], ["а в макс бота можно подключить", "max-bot-how"], ["как макс бот настроить", "max-bot-how"], ["корпоратив на 20 человек с предоплатой", "banquet-how"],
-    ["где расписание смен", "staff-schedule-how"], ["есть журнал температуры холодильника", "journals-how"], ["как сделать скидку днём с 12 до 16", "happy-hours-how"], ["завтраки показывать только до обеда", "menu-hours-how"], ["бизнес ланч по будням с 12 до 16 как настроить", "menu-hours-how"], ["перенести бронь на завтра", "booking-move-how"], ["поменять местами категории меню", "menu-order-how"], ["счастливые часы не срабатывают", "happy-hours-how"], ["какие журналы для санпина", "journals-how"], ["сыр продаем на вес как пробивать", "weighed-how"], ["поставить новую кегу", "draft-beer-how"], ["чек надо дать гостю до оплаты?", "bill-before-pay-how"], ["почему онлайн касса в интеграциях красная", "integration-status-how"], ["чеки не ушли в офд", "integration-status-how"], ["терминал оплату не подтвердил", "card-unconfirmed-how"], ["забыли отметить вскрытие бутылки", "egais-due-how"], ["гость не решил чем платить, какой чек пробить", "bill-before-pay-how"], ["надо ли сканировать каждую бутылку воды при продаже", "cz-horeca-how"], ["касса не приняла код товара честного знака", "cz-horeca-how"], ["отменили бронь как вернуть предоплату", "booking-prepay-back-how"], ["как списать вскрытую бутылку егаис", "egais-bottles-how"], ["удалил позицию а кухня готовит", "kitchen-cancel-how"], ["схема зала не приближается", "hall-zoom-how"], ["на моноблоке все мелкое не попасть", "windows-size-how"], ["закрепить схему чтобы не двигалась", "hall-lock-how"], ["заблокировать карту зала", "hall-lock-how"], ["как увеличить схему зала", "hall-zoom-how"],
-    ["кто звонит видно на кассе?", "telephony-how"], ["работает ли касса на эвоторе", "evotor-how"], ["почему нет кнопки на кухню", "kitchen-send-printer-how"], ["весы по сети", "scale-network-how"], ["смотреть камеры из дома", "camera-remote-how"], ["на другом телефоне камера не работает", "camera-password-how"], ["касса просит пароль камеры", "camera-password-how"], ["как подключить сбис", "edo-auto-how"], ["1с интеграция есть", "accounting-1c-how"],
-    ["заказы купера сами на кассу", "aggregators-api-how"], ["бронь с депозитом", "booking-prepay-how"], ["второе ип на кальяны", "second-entity-how"],
-    ["меркурий гасить всд", "mercury-how"], ["как принять товар сканером по честному знаку", "stock-scan-how"], ["где мне просмотреть что я приходовала", "receipts-journal-how"], ["как исправить ошибку в приходе", "receipts-journal-how"], ["нужен журнал поступлений", "receipts-journal-how"], ["поставщик дал товар в долг", "supplier-debts-how"], ["где посмотреть сколько должны поставщикам", "supplier-debts-how"], ["привязать штрихкод к товару на складе", "stock-scan-how"], ["посчитать себестоимость блюд", "foodcost-how"], ["партионный учет фифо есть", "stock-fifo-how"], ["есть акт разделки мяса", "processing-act-how"], ["как учесть разделку курицы на филе и бедро", "processing-act-how"], ["есть контроль сроков годности продуктов", "expiry-dates-how"], ["можно провести накладную по фото", "invoice-photo-how"], ["распознавание без ии работает", "no-ai-recognition-how"], ["продажи сразу в 1с по odata", "onec-odata-how"], ["подключить базу 1с", "onec-odata-how"], ["где советы что сделать сегодня", "advisor-how"], ["как поднять цену по фудкосту", "advisor-how"], ["как понять что официант ворует", "antifraud-how"], ["какие камеры подходят", "antifraud-how"], ["нужен ли сервер для камер", "vision-connect-how"], ["есть оборотно сальдовая ведомость", "ledger-how"], ["бухгалтерия только по фискальным чекам", "acc-fiscal-basis-how"], ["посчитает ли система налоги без бухгалтера", "taxes-how"], ["где найти бухгалтерию в кабинете", "accounting-where"], ["как загрузить выписку из банка", "taxes-how"], ["как сделать чтобы бухгалтер видел только пробитые чеки", "acc-fiscal-basis-how"], ["как сделать проводку дебет кредит", "ledger-how"], ["распределение косвенных затрат по цехам", "ledger-allocation-how"], ["сводный отчет сети по точкам", "ledger-entities-how"], ["интеграция с отелем bnovo", "pms-how"], ["подключить турникет perco", "skud-how"], ["интеграция с планфакт", "budgeting-how"], ["интеграция через albato", "connectors-how"], ["как подключить ivideon", "vision-connect-how"], ["нужно ли подавать уведомление в ркн из-за камер", "vision-rkn-how"], ["нужна ли трансграничная передача для камер", "vision-crossborder-how"], ["почему в телеграм нет ссылки на видео", "vision-telegram-why"], ["что значит минус 7 секунд", "vision-moment-how"], ["tapo показывает эфир а не момент", "tapo-moment-how"], ["что за кнопка момент в телеграме", "bot-moment-how"], ["как разослать меню на все точки сети", "chain-ops-how"], ["перемещение продуктов между точками", "chain-ops-how"], ["какой пароль tapo вписать в кассе", "tapo-moment-how"], ["матрица сговора", "vision-antifraud-how"], ["где скачать табличку видеонаблюдение", "vision-sign-how"], ["онлайн просмотр камер на кассе", "vision-live-how"], ["кнопка заказать на сайт", "site-order-how"], ["бон на кухню печатать только по кнопке официанта", "kitchen-button-how"], ["подать горячее после салатов", "courses-how"], ["что такое курс 2 в счете", "courses-how"], ["отметить готово голосом", "kitchen-voice-how"], ["где посмотреть прибыль за месяц", "finance-pnl-how"], ["куда вписать аренду", "finance-pnl-how"], ["заготовка под заказ как списать", "made-to-order-how"], ["вебхук для амо", "webhooks-how"], ["можно перенести всю базу из другой кассы", "migration-db-how"], ["есть импорт sql дампа", "migration-db-how"],
-    ["что приходит после закрытия смены", "z-summary-how"], ["печать через usb на планшете", "printer-usb-how"], ["денежный ящик", "cash-drawer-how"],
-    ["как поменять плитку на карте зала", "hall-floor-how"], ["другой пол на схеме зала", "hall-floor-how"], ["вернуть деньги за тариф", "subscription-refund"], ["что будет если не оплатить", "nonpay-what"], ["есть скрытые доплаты", "no-extra-pay-how"], ["что входит в старт", "what-in-start-how"], ["закрыли стол по ошибке", "reopen-check"], ["как списать бутылку в егаис", "egais-bottles-how"], ["где остатки егаис посмотреть", "egais-stock-how"], ["в каком чеке продали эту марку", "marks-journal-how"], ["проверить марку официанту", "marks-journal-how"], ["видео с камеры прервалось", "camera-again-how"], ["где посмотреть марки бутылок", "egais-stock-how"], ["если нажать поставить на склад задвоится остаток", "egais-double-how"], ["как понять что терминал подключен к кассе", "terminal-link-how"], ["касса не видит терминал", "terminal-link-how"], ["как подключить pay to phone", "terminal-phone-how"], ["как сделать qr на предчеке", "bill-qr-how"], ["может ли каждый гость заплатить свою часть по qr", "bill-qr-how"], ["как вернуть деньги за онлайн оплату", "online-refund-how"], ["сделать сверку итогов", "terminal-settle-how"], ["можно принимать карты телефоном", "terminal-phone-how"], ["терминал в телефоне тинькофф", "terminal-phone-how"], ["как подключить терминал по вайфай", "terminal-link-how"], ["подключить терминал сбербанка", "acquiring"], ["принтер не найден что делать", "printer-not-print"], ["официант видит выручку", "roles"], ["можно фото меню сфоткать и загрузить", "import-formats"], ["подписка кончилась что будет", "nonpay-what"], ["оплатить подписку", "pay-card"],
-    ["как вернуть чек гостю", "refund"], ["пересадить гостей", "table-move"], ["Где Z отчёт", "z-report"], ["убрать позицию из счета", "cancel-item"],
-    ["Нужны закрывающие документы акт", "billing-docs-how"], ["Как поменять пароль", "password"], ["районы доставки", "delivery-zones-how"],
-    ["как подобрать микс кальяна", "tobacco-mixes-how"], ["какой коктейль сделать из того что есть", "bar-shelf-how"], ["как подобрать вино к блюду", "bar-shelf-how"], ["как обучить нового бармена", "bar-shelf-how"], ["как обучить нового кальянщика", "mix-training-how"], ["как добавить подкатегорию в меню", "menu-subcategories-how"], ["экзамен для мастера миксов", "mix-training-how"], ["выйти из аккаунта в приложении гостя", "guest-logout-how"], ["гость просит чек на почту", "guest-receipt-mail-how"], ["как перенести бонусы гостя на новый телефон", "guest-link-app-how"], ["привязать приложение к карточке гостя", "guest-link-app-how"], ["гостю не пришел чек на email", "guest-receipt-mail-how"], ["как отключить пригласи друга", "guest-referral-how"],
-    ["как скачать меню", "export-data-how"], ["скачать схему зала", "export-data-how"], ["как распечатать план зала", "export-data-how"], ["можно выгрузить техкарты в эксель", "export-data-how"],
-    ["а себестоимость где скорректировать", "cost-price-how"], ["где поменять себестоимость", "cost-price-how"], ["неверная закупочная цена как исправить", "cost-price-how"],
-    ["рецепты можно на сайте править", "recipe-web-how"], ["как сделать техкарту через компьютер", "recipe-web-how"], ["как поменять состав блюда на сайте", "recipe-web-how"],
-    ["добавить полуфабрикат в кабинете", "recipe-web-how"], ["где в кабинете калькуляция блюд", "recipe-web-how"], ["блюдо не списывает склад", "recipes"],
-    ["можно на сайте сделать приход на склад", "stock-web-how"], ["как отменить ошибочный приход", "receipts-journal-how"], ["как поменять остаток на сайте", "stock-web-how"],
-    ["можно официанту процент с десертов платить", "item-card-how"], ["как начислять бонус за продажу позиции", "item-card-how"], ["что ставить в чеке это", "item-card-how"], ["как сделать другое название блюда в чеке", "item-card-how"], ["как привязать позицию меню к складу", "item-card-how"],
-    ["как отметить что отдал блюдо гостю", "serve-mark-how"], ["где поставить галочку что заказ подан", "serve-mark-how"], ["что за кружочки слева в счете", "serve-mark-how"],
-    ["принтер печатает кракозябры", "printer-charset-how"], ["как сделать пробковый сбор", "services-hourly-how"], ["почасовая оплата кабинки", "services-hourly-how"], ["на моноблоке не открывается клавиатура", "windows-touch-keyboard-how"], ["как ограничить права сотрудника", "staff-perms-how"], ["как показать наше заведение на сайте zalpos", "showcase-how"], ["а есть уже подключенные заведения", "clients-who"], ["иероглифы на чеке вместо букв", "printer-charset-how"],
-    ["как закрыть счёт в долг", "guest-debt-how"], ["гость хочет внести депозит", "guest-deposit-how"], ["депозит стола сгорает?", "table-deposit-how"], ["где посмотреть должников", "guest-debt-how"],
-    ["можно подключить штрих м", "kkt-more-how"], ["у нас касса дримкас подойдет", "kkt-more-how"], ["интеграция с эвотором есть", "kkt-more-how"], ["есть cloudkassir", "kkt-more-how"],
-    ["честный знак есть в тарифе", "kkt-cz-in-plan"], ["как получить отчёт по складу по поступлениям", "stock-report-how"], ["выгрузить поступления на склад", "stock-report-how"], ["онлайн касса входит в подписку", "kkt-cz-in-plan"], ["за каждого сотрудника платить", "plan-limit-staff"],
-    ["хочу добавить процент за обслуживание", "service-charge-how"], ["сервисный сбор 10%", "service-charge-how"], ["гость не хочет платить обслуживание", "service-charge-how"],
-    ["есть обучающее видео для официантов", "trainee-how"], ["видео как настроить кассу", "training-video-how"], ["видео инструкция для админа", "training-video-how"],
-  ]) {
-    // На вопрос, совпадающий с заголовком статьи инструкции, готовым ответом
-    // может быть и сама статья (тоже без ИИ).
-    const got = pick(q);
-    if (q === "где советы что сделать сегодня" && /^g_/.test(String(got))) continue;
-    assert.strictEqual(got, id, `«${q}» → ${got}`);
-  }
-  // Живые вопросы владельцев и кассиров (просмотрены вручную) — сразу и верно.
-  const live = Object.entries(require("./test-fixtures/support-questions.json"));
-  assert.ok(live.length > 280, `живых вопросов: ${live.length}`);
-  assert.deepStrictEqual(live.map(([q, id]) => [q, id, pick(q)]).filter(([, id, got]) => got !== id), [], "вопрос → нужный ответ → что ответил");
-  // Жалобы и сбои — не готовым текстом: разбирается ИИ и зовёт человека.
-  for (const q of ["касса вылетает при оплате картой что делать", "ошибка 231 при печати чека атол", "у меня пропали все чеки за вчера срочно",
-    "бот в максе прислал чужие данные", "весы показывают неправильный вес и списали лишнее"]) assert.strictEqual(pick(q), null, `«${q}» не должен уйти шаблоном`);
-  // «Максим» — имя, а не мессенджер MAX.
-  assert.ok(!sb.stems("Максим сказал").includes("max"));
 });
 
 test("ссылки на статьи инструкции: адрес как на сайте, повтор заголовка — с id раздела", () => {
