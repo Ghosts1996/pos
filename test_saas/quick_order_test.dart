@@ -38,11 +38,20 @@ class _Slow extends http.BaseClient {
   final _in = http.Client();
   Duration lag = Duration.zero;
   int calls = 0;
+
+  /// Сколько следующих ответов на запись потерять: сервер записал, касса не знает.
+  int lose = 0;
   @override
   Future<http.StreamedResponse> send(http.BaseRequest r) async {
     calls++;
     await Future<void>.delayed(lag);
-    return _in.send(r);
+    final answer = await _in.send(r);
+    if (lose > 0 && r.url.path.endsWith('/commit')) {
+      lose--;
+      await answer.stream.drain<void>();
+      throw const SocketException('ответ потерялся');
+    }
+    return answer;
   }
 }
 
@@ -259,6 +268,32 @@ void main() {
     await tables.cancel();
   });
 
+  test('ответ на закрытие счёта потерялся, а блюдо дописали: касса видит новую сумму', () async {
+    final (id, sub) = await open();
+    await fs.addOrderItem(id, menu.first);
+    await engine.waitForPendingWrites();
+    // Ответ потерян один раз — счёт закрыт, касса это знает, склад и деньги раз.
+    slow.lose = 1;
+    final ok = await fs.closeSessionWithPayment(id, '$run-t${n - 1}', cash: 100, card: 0, comp: 0, expectedTotal: 100);
+    expect(ok, isTrue);
+    await engine.waitForPendingWrites();
+    expect(engine.lastRejected.value, isNull);
+    await sub.cancel();
+
+    // Другая касса дописала блюдо: закрыть на прежнюю сумму нельзя, даже если
+    // первый ответ сервера потерялся.
+    final (second, sub2) = await open();
+    await fs.addOrderItem(second, menu.first);
+    await engine.waitForPendingWrites();
+    await fromOther(second, 'Бокал');
+    slow.lose = 1;
+    await expectLater(
+        fs.closeSessionWithPayment(second, '$run-t${n - 1}', cash: 100, card: 0, comp: 0, expectedTotal: 100), throwsA(anything));
+    slow.lose = 0;
+    expect((await db2.doc('tenants/tenantA/sessions/$second').get(const GetOptions(source: Source.server))).data()!['status'], 'active');
+    await sub2.cancel();
+  });
+
   test('двадцать касс разом: ни лишнего, ни потерянного, счёт закрывает одна', () async {
     const devices = 20, taps = 25;
     final rnd = Random(20);
@@ -345,6 +380,20 @@ void main() {
             }))
     ]);
     expect(closed.where((x) => x).length, 1);
+
+    // Начало смены: все двадцать жмут дважды в одну секунду, документ один.
+    final crowd = 'tenants/tenantA/tables/$run-crowd';
+    await Future.wait([
+      for (var k = 0; k < devices * 2; k++)
+        as(k % devices, () => dbs[k % devices].runTransaction<void>((tx) async {
+              final ref = dbs[k % devices].doc(crowd);
+              final open = Map<String, dynamic>.from((await tx.get(ref)).data()?['open'] as Map? ?? {});
+              if (open.containsKey('e${k % devices}')) return;
+              tx.set(ref, {'open': {...open, 'e${k % devices}': k}});
+            }))
+    ]);
+    expect(((await db2.doc(crowd).get(const GetOptions(source: Source.server))).data()!['open'] as Map).length, devices,
+        reason: 'смена записана у каждого');
     AppDb.debugUse(db, engine: engine);
     for (final s in subs) {
       await s.cancel();

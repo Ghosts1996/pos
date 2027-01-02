@@ -1762,7 +1762,7 @@ class FirestoreService {
       final late = 'Чек${name.isEmpty ? '' : ' «$name»'} уже закрыли на другой кассе, пока здесь не было связи: '
           'оплату с этой кассы сервер не записал. Проверьте, не заплатил ли гость дважды.';
       if (accepted && (snap.data()?['status'] as String?) == 'closed') {
-        AppDb.engine?.lastRejected.value = late;
+        AppDb.engine?.reject(late);
         return _CloseOutcome.alreadyClosed;
       }
       if (tx is LocalTransaction) tx.guard = WriteGuard(sessionRef.path, 'status', 'closed', late);
@@ -1771,6 +1771,12 @@ class FirestoreService {
       if (!accepted) {
         final verdict = check(snap);
         if (verdict != _CloseOutcome.closed) return verdict;
+      } else if (kSaasMode && expectedTotal != null && snap.exists) {
+        final now = SessionModel.fromDoc(snap).totalWithDiscount;
+        if ((now - expectedTotal).abs() > 0.009) {
+          AppDb.engine?.reject('Счёт${name.isEmpty ? '' : ' «$name»'} закрыт на ${rub(expectedTotal)}, а пока здесь не было связи, '
+              'его изменили на другом устройстве: теперь в нём ${rub(now)}. Разберитесь с гостем.');
+        }
       }
       final items = snap.exists && kSaasMode ? SessionModel.fromDoc(snap).orderItems : orderItems;
       final stock = await stockFor(items);

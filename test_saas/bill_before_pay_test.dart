@@ -362,6 +362,56 @@ void main() {
     await t.pump(const Duration(seconds: 30));
   });
 
+  List<FiscalReceipt> partsOf(SessionModel s, String type, [double more = 0]) => [
+        FiscalReceipt(receiptId: s.id, items: [
+          for (final i in s.orderItems) FiscalReceiptItem(name: i.name, price: i.price, quantity: 1),
+          if (more > 0) FiscalReceiptItem(name: 'Ещё бокал', price: more, quantity: 1),
+        ], payments: [
+          FiscalPayment(type, 630 + more)
+        ])
+      ];
+
+  testWidgets('в счёт дописали блюдо, это увидели две кассы: возврат один и новый чек один', (t) async {
+    final k = _Kassa();
+    kassaService = k;
+    final s = await bill(t);
+    await t.pumpWidget(const SizedBox());
+    final old = (await t.runAsync(() => BillReceipt.issue(s, partsOf(s, 'card'), number: 1)))!.$1!;
+    final took = (await t.runAsync(() => Future.wait([
+          BillReceipt.cancel(s, old, open: true),
+          BillReceipt.cancel(s, old, open: true),
+        ])))!;
+    expect(took.where((x) => x), hasLength(1), reason: 'возвращает чек та касса, что первой убрала его из счёта');
+    final fresh = (await t.runAsync(() => BillReceipt.issue(s, partsOf(s, 'card', 100), number: 1)))!.$1!;
+    // Отставшая касса всё ещё держит в руках прежний чек.
+    expect(await t.runAsync(() => BillReceipt.cancel(s, old, open: true)), isFalse);
+    final now = (await t.runAsync(() => read(s.id, (x) => x.billReceipt != null)))!;
+    expect(BillReceipt.of(now.billReceipt)!.parts.single.receiptId, fresh.parts.single.receiptId, reason: 'новый чек из счёта не пропал');
+    expect(k.printed.values.where((r) => r.refund), hasLength(1));
+    expect(k.money, {'card': 730});
+    await t.pump(const Duration(seconds: 30));
+  });
+
+  testWidgets('счёт уже закрыла другая касса: второго чека нет и деньги не берём', (t) async {
+    final k = _Kassa();
+    kassaService = k;
+    final term = _Terminal();
+    paymentTerminalService = term;
+    final s = await bill(t);
+    await t.pumpWidget(const SizedBox());
+    _log.clear();
+    await t.runAsync(() => fs.closeSessionWithPayment(s.id, s.tableId, cash: 630, card: 0, comp: 0, orderItems: s.orderItems));
+    await t.runAsync(() => expectLater(BillReceipt.issue(s, partsOf(s, 'card'), number: 1), throwsA(isA<CheckClosed>())));
+    await open(t, s);
+    await tap(t, find.text('Картой').last);
+    await tap(t, payB);
+    await wait(t, () => find.text('Чек уже закрыт').evaluate().isNotEmpty, 'предупреждение');
+    expect(k.printed, isEmpty);
+    expect(_log.where((x) => x.startsWith('терминал')), isEmpty);
+    await tap(t, find.text('Понятно'));
+    await closeScreen(t);
+  });
+
   testWidgets('выключено в настройках: чек после оплаты, как раньше', (t) async {
     final k = _Kassa();
     kassaService = k;

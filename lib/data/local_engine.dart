@@ -652,6 +652,15 @@ class LocalEngine {
   /// закрыли с другой кассы, нет прав) — кассир должен об этом узнать.
   /// null — всё принято (или предупреждение закрыли).
   final ValueNotifier<String?> lastRejected = ValueNotifier(null);
+
+  /// Сказать кассиру об отказе. Прошлое сообщение ещё не закрыли — оба на
+  /// экране: раньше второй счёт затирал предупреждение о первом.
+  void reject(String text) {
+    final was = lastRejected.value;
+    if (was != null && was.contains(text)) return;
+    lastRejected.value = [text, ...?was?.split('\n')].take(4).join('\n');
+  }
+
   DateTime _lastFailure = DateTime.fromMillisecondsSinceEpoch(0);
 
   static const maxCachedDocs = 30000;
@@ -1321,7 +1330,7 @@ class LocalEngine {
                 if (!wait) {
                   _settle(b);
                   debugPrint('local-db: транзакция после конфликта отклонена: $err');
-                  if (b.accepted.isCompleted) lastRejected.value = _rejectText(err);
+                  if (b.accepted.isCompleted) reject(_rejectText(err));
                   if (!b.done.isCompleted) b.done.completeError(err);
                   continue;
                 }
@@ -1335,8 +1344,7 @@ class LocalEngine {
                 _settle(b);
                 debugPrint('local-db: транзакция после конфликта отклонена: $err');
                 if (b.accepted.isCompleted) {
-                  lastRejected.value =
-                      err is StateError ? err.message : 'Сервер не принял изменение. Проверьте последний чек.';
+                  reject(err is StateError ? err.message : 'Сервер не принял изменение. Проверьте последний чек.');
                 }
                 if (!b.done.isCompleted) b.done.completeError(err);
               }
@@ -1359,7 +1367,7 @@ class LocalEngine {
                 }
                 if (now == guard.value) {
                   _settle(b);
-                  lastRejected.value = guard.text;
+                  reject(guard.text);
                   if (!b.done.isCompleted) b.done.completeError(e);
                   continue;
                 }
@@ -1407,7 +1415,7 @@ class LocalEngine {
           // Отказ сервера (права, нет документа): запись снимается, как в Firestore.
           debugPrint('local-db: запись отклонена: ${e.code} ${e.message}');
           // Касса уже показала «сохранено» (запись принята без связи) — сообщаем.
-          if (b.accepted.isCompleted) lastRejected.value = _rejectText(e);
+          if (b.accepted.isCompleted) reject(_rejectText(e));
           _settle(b);
           _rebaseNext(b);
           for (final w in b.writes) {
@@ -1552,6 +1560,7 @@ class LocalEngine {
   /// уже применил, — повтор с тем же ключом он узнает. [tries] — сколько раз
   /// спросить, прежде чем сказать «нет связи».
   Future<void> commitTransaction(List<PendingWrite> writes, {required String key, int tries = 1}) async {
+    final since = Stopwatch()..start();
     for (var i = 1;; i++) {
       try {
         final j = await post('/db/commit', {'key': key, 'writes': [for (final w in writes) w.toWire()]});
@@ -1561,8 +1570,13 @@ class LocalEngine {
         }
         return;
       } on _Offline {
-        if (i >= tries) throw dbError('unavailable', 'Нет связи с сервером');
-        await Future<void>.delayed(Duration(milliseconds: 500 * i));
+        // Ответ потерялся на плохом Wi-Fi: спрашиваем ещё раз с тем же ключом —
+        // проведённое сервер узнает. Раньше касса сразу считала, что связи
+        // нет, и закрывала счёт «вслепую», а в него в эту секунду дописывали
+        // блюдо с другого телефона.
+        final blink = i < 3 && since.elapsed < const Duration(seconds: 3);
+        if (i >= tries && !blink) throw dbError('unavailable', 'Нет связи с сервером');
+        await Future<void>.delayed(Duration(milliseconds: blink ? 150 * i : 500 * i));
       }
     }
   }

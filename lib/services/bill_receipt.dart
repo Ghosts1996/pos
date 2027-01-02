@@ -20,6 +20,13 @@ bool get billFirst => kSaasMode && _billFirst;
 bool _billFirst = true;
 void applyBillFirst(Map<String, dynamic> settings) => _billFirst = settings['kassaBillFirst'] != false;
 
+/// Счёт уже закрыли на другой кассе — второй кассовый чек не нужен.
+class CheckClosed implements Exception {
+  const CheckClosed();
+  @override
+  String toString() => 'Этот счёт уже закрыли на другой кассе';
+}
+
 /// Чек, который касса пробила до оплаты, — `sessions.billReceipt`. Счёт ещё
 /// открыт; после оплаты [settle] говорит, что пробить ещё.
 ///
@@ -138,6 +145,8 @@ class BillReceipt {
         unsure: true);
     final (other, bill) = await AppDb.instance.runTransaction((tx) async {
       final d = (await tx.get(ref)).data() ?? const <String, dynamic>{};
+      // Пока собирали чек, счёт закрыли на другой кассе — второй чек не нужен.
+      if (d['status'] == 'closed') throw const CheckClosed();
       final there = of(d['billReceipt']);
       if (there != null) return (there, null);
       final last = (d['billReceiptNo'] as num?)?.toInt() ?? 0;
@@ -174,8 +183,9 @@ class BillReceipt {
       final res = FiscalHub.remote ? await FiscalHub.send(r) : await FiscalQueue.sendSafe(kassaFor(r), r);
       if (res.unreachable || res.queued) return (bill, res);
       if (!res.success) {
-        // Одна касса из двух пробила, вторая нет: первый чек вернём.
-        await ref.update({'billReceipt': FieldValue.delete()});
+        // Одна касса из двух пробила, вторая нет: первый чек вернём. Его уже
+        // отменила другая касса — она же и вернула.
+        if (!await _swap(s, bill, null)) return (null, res);
         for (final d in done) {
           await refund(d, s);
         }
@@ -186,8 +196,27 @@ class BillReceipt {
       await GuestReceipt.saveFiscal(r, res, sessionId: s.id);
     }
     final ok = BillReceipt(bill.parts, bill.at, result: first);
-    await ref.update({'billReceipt': _map(ok, by)});
+    // Пока касса отвечала, чек могли отменить или заменить на другом
+    // устройстве: возвращать его в счёт нельзя — берём то, что там теперь.
+    if (!await _swap(s, bill, {'billReceipt': _map(ok, by)})) {
+      return (of((await ref.get()).data()?['billReceipt']), first!);
+    }
     return (ok, first!);
+  }
+
+  /// Поменять чек в счёте, только если там всё ещё [mine]. false — другая
+  /// касса успела раньше. Без этой сверки две кассы, увидев новое блюдо в
+  /// счёте, обе отменяли прежний чек, вторая стирала уже пробитый первой — и
+  /// гость получал два чека на одну сумму.
+  static Future<bool> _swap(SessionModel s, BillReceipt mine, Map<String, dynamic>? next, {bool open = false}) {
+    final ref = AppScope.col('sessions').doc(s.id);
+    return AppDb.instance.runTransaction<bool>((tx) async {
+      final d = (await tx.get(ref)).data() ?? const <String, dynamic>{};
+      if (of(d['billReceipt'])?.parts.first.receiptId != mine.parts.first.receiptId) return false;
+      if (open && d['status'] == 'closed') return false;
+      tx.update(ref, next ?? {'billReceipt': FieldValue.delete(), 'fiscalResult': FieldValue.delete()});
+      return true;
+    }).timeout(const Duration(seconds: 20));
   }
 
   static Future<void> refund(FiscalReceipt r, SessionModel s) async {
@@ -197,9 +226,10 @@ class BillReceipt {
   }
 
   /// Гость платить не будет или счёт закрывают без оплаты: чек возврата на
-  /// каждый пробитый.
-  static Future<void> cancel(SessionModel s, BillReceipt bill) async {
-    await AppScope.col('sessions').doc(s.id).update({'billReceipt': FieldValue.delete(), 'fiscalResult': FieldValue.delete()});
+  /// каждый пробитый. Возвращает та касса, что первой убрала чек из счёта;
+  /// false — это уже сделала другая. [open] — только пока счёт открыт.
+  static Future<bool> cancel(SessionModel s, BillReceipt bill, {bool open = false}) async {
+    if (!await _swap(s, bill, null, open: open)) return false;
     for (final p in bill.parts) {
       if (bill.unsure) {
         // Не знаем, пробит ли: сначала тот же чек. Отказ — возвращать нечего.
@@ -208,5 +238,6 @@ class BillReceipt {
       }
       await refund(p, s);
     }
+    return true;
   }
 }

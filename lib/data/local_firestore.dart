@@ -149,13 +149,20 @@ class LocalFirestore implements FirebaseFirestore {
   Future<T> runTransactionOffline<T>(TransactionHandler<T> handler, {Duration timeout = const Duration(seconds: 30)}) =>
       _offline(handler, timeout, 5);
 
+  /// Сколько транзакция пробует пройти, пока тот же документ правят другие.
+  static const _crowd = Duration(seconds: 15);
+
   /// Транзакция на сервере: чтения с версиями, запись со сверкой; кто-то
   /// успел изменить прочитанное — повтор. Связи нет ещё до записи — [_TxOffline].
   /// [replay] — повтор отложенной транзакции из очереди записей.
   Future<T> _onlineAttempts<T>(TransactionHandler<T> handler, Duration timeout, int maxAttempts,
       {bool replay = false}) async {
     FirebaseException? last;
-    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    // Двадцать человек нажали «Начать смену» в одну секунду — все правят один
+    // документ, и пяти попыток не хватало: смена (а с ней зарплата) не
+    // записывалась. Пробуем, пока не подойдёт очередь, но не дольше [_crowd].
+    final since = Stopwatch()..start();
+    for (var attempt = 0; attempt < maxAttempts || since.elapsed < _crowd; attempt++) {
       final tx = LocalTransaction(this);
       final T result;
       try {
@@ -183,7 +190,7 @@ class LocalFirestore implements FirebaseFirestore {
         if (e.code != 'aborted') rethrow;
         last = e;
         // Вразнобой: иначе кассы, столкнувшиеся на одном счёте, столкнутся снова.
-        await Future<void>.delayed(Duration(milliseconds: 20 + Random().nextInt(60 * (attempt + 1))));
+        await Future<void>.delayed(Duration(milliseconds: 20 + Random().nextInt(min(1200, 60 << min(attempt, 5)))));
       }
     }
     throw last ?? dbError('aborted', 'Транзакция не удалась');

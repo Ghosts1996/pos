@@ -1147,21 +1147,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
         // Бонусы, печать и фискальный чек по ней — уже двойные.
         await _rollbackRedemptions();
         if (!mounted) return;
-        await showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Чек уже закрыт'),
-            content: const Text('Этот чек только что закрыли на другом устройстве. Оплата здесь не проведена. '
-                'Если с гостя уже взяли деньги на терминале — сделайте возврат на терминале.'),
-            actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
-          ),
-        );
-        if (mounted) Navigator.of(context).pop(false);
+        await _showAlreadyClosed();
         return;
       }
       paid = true;
       final change = _closeWithoutPayment ? 0.0 : _change;
       // Закрыли без кассового чека, а он уже пробит до оплаты — возврат.
+      if (kSaasMode) await _freshBill();
       if (_bill != null && !fiscal) await _dropBill();
       // Журнал кассы для антифрода и видеоконтроля (SaaS, без ожидания):
       // закрыт без оплаты; часть счёта «за счёт заведения» без гостя — как
@@ -1561,6 +1553,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       final parts = built.parts;
       final sent = <FiscalReceipt>[];
       final results = <FiscalReceiptResult>[];
+      if (kSaasMode) await _freshBill();
       // Чек уже пробит до оплаты — осталось то, что с тех пор поменялось.
       final due = BillReceipt.settle(_bill, parts);
       for (final part in due) {
@@ -1706,7 +1699,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           if (old != null) {
             // «В кредит» перебивать незачем: после оплаты хватит «оплаты кредита».
             if (old.credit && BillReceipt.changes(old, built.parts).every((r) => r.creditPayment)) return true;
-            await BillReceipt.cancel(widget.session, old);
+            await BillReceipt.cancel(widget.session, old, open: true);
             if (mounted) setState(() => _bill = null);
           }
           final (bill, r) = await BillReceipt.issue(widget.session, built.parts, number: ++_billNo, by: widget.employeeName);
@@ -1716,6 +1709,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
             setState(() => _bill = bill);
             continue;
           }
+          // Чек пробит, но его тут же отменили на другой кассе — смотрим заново.
+          if (bill == null && r.success) continue;
           res = r;
           if (bill != null) {
             if (!mounted) return false;
@@ -1729,6 +1724,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
           }
           error = r.errorMessage;
         }
+      } on CheckClosed {
+        await _rollbackRedemptions();
+        if (mounted) await _showAlreadyClosed();
+        return false;
       } catch (e) {
         error = humanError(e, lower: true);
       }
@@ -1751,6 +1750,29 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if (next == 'skip') return mounted;
       if (next != 'retry' || !mounted) return false;
     }
+  }
+
+  /// Счёт закрыли на другом устройстве: денег здесь больше не берём.
+  Future<void> _showAlreadyClosed() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Чек уже закрыт'),
+        content: const Text('Этот чек только что закрыли на другом устройстве. Оплата здесь не проведена. '
+            'Если с гостя уже взяли деньги на терминале — сделайте возврат на терминале.'),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
+      ),
+    );
+    if (mounted) Navigator.of(context).pop(false);
+  }
+
+  /// Какой чек в счёте сейчас. Пока здесь брали деньги, другая касса могла
+  /// заменить его своим — сверяемся с тем, что пробито последним.
+  Future<void> _freshBill() async {
+    try {
+      final d = (await AppScope.col('sessions').doc(widget.session.id).get().timeout(const Duration(seconds: 8))).data();
+      if (d != null) _bill = BillReceipt.of(d['billReceipt']);
+    } catch (_) {}
   }
 
   /// Касса молчит: чек уйдёт из очереди после оплаты, гостя не держим.
