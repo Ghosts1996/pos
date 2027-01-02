@@ -16,10 +16,8 @@ die() { echo; echo "ОШИБКА: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "запустите от root"
 
 # Полный диск роняет Postgres и не даёт обновиться. При каждом обновлении:
-# безопасная уборка мусора (только то, что заново появится само: кэши
-# пакетов, старые сжатые журналы, временные файлы старше недели, остатки
-# прерванных сборок карты) и отчёт, что занимает место (виден в логе
-# обновления). Данные, резервные копии, Docker и nginx не трогаются.
+# безопасная уборка мусора (disk-clean.sh, она же — каждую ночь) и отчёт, что
+# занимает место (виден в логе обновления). Данные, резервные копии, Docker и nginx не трогаются.
 say "Место на диске"
 free_mb() { df -Pm / | awk 'NR==2 {print $4}'; }
 before_mb=$(free_mb)
@@ -41,42 +39,7 @@ if command -v docker >/dev/null 2>&1; then
 fi
 
 echo "уборка мусора:"
-# Скачанные пакеты apt (ставятся заново из сети при надобности).
-apt-get clean >/dev/null 2>&1 || true
-# Журнал systemd: не больше 200 МБ и не старше месяца.
-journalctl --vacuum-size=200M --vacuum-time=30d >/dev/null 2>&1 || true
-# Старые сжатые и прокрученные журналы (logrotate) старше 2 недель.
-find /var/log -xdev -type f \( -name '*.gz' -o -name '*.[0-9]' -o -name '*.old' \) -mtime +14 -delete 2>/dev/null || true
-# Свои журналы ZalPOS: больше 50 МБ — оставить последние 5 МБ.
-for f in /var/log/zalpos-*.log; do
-  [[ -f "$f" ]] || continue
-  if (( $(stat -c %s "$f") > 52428800 )); then
-    tail -c 5242880 "$f" > "$f.cut" && cat "$f.cut" > "$f" && rm -f "$f.cut"
-    echo "  журнал $f укорочен до 5 МБ"
-  fi
-done
-# Кэш npm (пакеты лежат в node_modules, кэш нужен только при установке).
-npm cache clean --force >/dev/null 2>&1 || true
-# Временные файлы крупнее 1 МБ, которые не открывали больше недели
-# (кроме личных папок служб systemd).
-find /tmp /var/tmp -xdev -type f -size +1M -atime +7 -not -path '*/systemd-private-*' -delete 2>/dev/null || true
-# Старые выключенные версии snap-пакетов (если snap есть).
-if command -v snap >/dev/null 2>&1; then
-  snap list --all 2>/dev/null | awk '/disabled/ {print $1, $3}' | while read -r n r; do
-    snap remove "$n" --revision="$r" >/dev/null 2>&1 && echo "  snap: убрана старая версия $n ($r)"
-  done
-fi
-# Остатки прерванных сборок карты (выгрузки округов, недособранные файлы):
-# только если сборка сейчас не идёт — иначе это её рабочие файлы.
-# Служба сборки — oneshot: пока работает, её состояние «activating», не «active».
-map_running() { [[ "$(systemctl show -p ActiveState --value zalpos-map.service 2>/dev/null)" =~ ^(active|activating|reloading|deactivating)$ ]]; }
-if [[ -d /opt/zalpos-maps ]] && ! map_running && ! pgrep -f 'map-build.js' >/dev/null 2>&1; then
-  rm -rf /opt/zalpos-maps/work 2>/dev/null || true
-  find /opt/zalpos-maps -maxdepth 1 -type f \( -name '*.new' -o -name '*.part' -o -name '*.tmp' -o -name 'dry.pmtiles' \) -delete 2>/dev/null || true
-fi
-# Старая история git в папке обновления — сжать (сам код не меняется).
-git -C "$REPO" gc --auto --quiet 2>/dev/null || true
-echo "  освобождено: $(( $(free_mb) - before_mb )) МБ, свободно: $(free_mb) МБ"
+bash "$REPO/saas-gateway/disk-clean.sh" || true
 
 echo "что занимает место:"
 for d in /opt /var/lib /var/log /usr /root /home /tmp /var/tmp /var/cache /snap /swapfile /swap.img; do
@@ -264,6 +227,11 @@ say "Сторож сервера"
 timer zalpos-heal "*:0/2" "/bin/bash $REPO/saas-gateway/self-heal.sh >> /var/log/zalpos-heal.log 2>&1" "Сторож ZalPOS: службы, сайт, сертификаты, диск" 5min
 echo "журнал: /var/log/zalpos-heal.log (пишет только о сделанном)"
 
+# Уборка диска каждую ночь: место освобождается и тогда, когда обновлений нет.
+say "Уборка диска"
+timer zalpos-clean "*-*-* 05:10:00 Europe/Moscow" "/bin/bash $REPO/saas-gateway/disk-clean.sh >> /var/log/zalpos-clean.log 2>&1" "ZalPOS: уборка диска" 30min
+echo "журнал: /var/log/zalpos-clean.log"
+
 # GitHub не смог соединиться с сервером — сервер забирает всё сам: собранные
 # приложения и проверенные обновления (pull-github.js).
 say "Запасной путь до GitHub"
@@ -286,6 +254,8 @@ timer zalpos-map "*-*-* 04:40:00 Europe/Moscow" "nice -n 15 $NODE_BIN $REPO/saas
 # сразу выходит; добавилась точка или город (демо) — карта дособерётся сама.
 # Код карты обновился, а сборка идёт по-старому — перезапустить её: готовые
 # города и дороги сохраняются, заново пойдёт только недоделанное.
+# Служба сборки — oneshot: пока работает, её состояние «activating», не «active».
+map_running() { [[ "$(systemctl show -p ActiveState --value zalpos-map.service 2>/dev/null)" =~ ^(active|activating|reloading|deactivating)$ ]]; }
 if map_running; then
   new_code=$(cat "$REPO/saas-gateway/map-build.js" "$REPO/saas-gateway/map-graph.js" "$REPO/saas-gateway/map-districts.js" | sha1sum | cut -d' ' -f1)
   if [[ "$(cat /opt/zalpos-maps/.code 2>/dev/null)" != "$new_code" ]]; then

@@ -106,12 +106,15 @@ fi
 # Firebase: в Google пусто (state/firebase-exit.json) — убрать ключ из настроек.
 bash "$REPO/saas-gateway/firebase-key-cleanup.sh"
 
-# Место на диске.
+# Место на диске: меньше 3 ГБ — уборка сразу, не дожидаясь ночи (раз в час).
 free_mb="$(df -Pm / | awk 'NR==2{print $4}')"
-if [[ "$free_mb" =~ ^[0-9]+$ ]] && (( free_mb < 1024 )); then
-  log "на диске свободно ${free_mb} МБ — чищу журналы systemd и кэш apt"
-  journalctl --vacuum-size=200M >/dev/null 2>&1 || true
-  apt-get clean >/dev/null 2>&1 || true
-  log "свободно теперь $(df -Pm / | awk 'NR==2{print $4}') МБ"
+if [[ "$free_mb" =~ ^[0-9]+$ ]] && (( free_mb < 3072 )); then
+  stamp=/run/zalpos-clean.stamp
+  if [[ ! -f "$stamp" ]] || [[ -n "$(find "$stamp" -mmin +60 2>/dev/null)" ]]; then
+    touch "$stamp"
+    log "на диске свободно ${free_mb} МБ — убираю лишнее"
+    # Службой, не дожидаясь: сторож должен успеть к следующей проверке.
+    systemctl start --no-block zalpos-clean.service 2>/dev/null || bash "$REPO/saas-gateway/disk-clean.sh" || true
+  fi
 fi
 exit 0
