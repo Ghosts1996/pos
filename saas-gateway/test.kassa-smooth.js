@@ -66,4 +66,12 @@ assert.equal(p.w.devicePixelRatio, 3, "через неделю пробуем с
 p = phone({ busy: 90, dpr: 2 });
 p.scroll(200); p.rest();
 assert.equal(p.resized(), 0, "экран и так обычный");
+
+// В браузере сдвиг считается в 32 битах: «1 << 62» там — ноль, и касса на
+// айфоне из-за этого ждала 10 секунд перед каждой транзакцией.
+const lib = path.join(__dirname, "..", "lib");
+for (const f of fs.readdirSync(lib, { recursive: true }).filter((x) => x.endsWith(".dart"))) {
+  const bad = fs.readFileSync(path.join(lib, f), "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l) && /<<\s*(3[1-9]|[4-9]\d)\b/.test(l));
+  assert.deepEqual(bad, [], `${f}: сдвиг больше 30 бит — в браузере получится другое число`);
+}
 console.log("плавность кассы на айфоне: всё прошло");

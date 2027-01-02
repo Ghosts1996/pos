@@ -165,7 +165,7 @@ class ChestnyZnakService {
     // Время ставит сервер: пока его нет, код отсканирован только что.
     int at(QueryDocumentSnapshot<Map<String, dynamic>> d) {
       final t = d.data()['soldAt'];
-      return t is Timestamp ? t.millisecondsSinceEpoch : 1 << 52;
+      return t is Timestamp ? t.millisecondsSinceEpoch : 4000000000000000;
     }
 
     final list = docs.where((d) => d.data()['menuItemId'] == itemId).toList()..sort((a, b) => at(a).compareTo(at(b)));

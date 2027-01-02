@@ -1494,7 +1494,9 @@ class LocalEngine {
   }
 
   void _drainWaiters() {
-    final minPending = _redoing?.id ?? pending.firstOrNull?.id ?? 1 << 62;
+    // Не «1 << 62»: в браузере это ноль, и касса на айфоне перед каждой
+    // транзакцией впустую ждала 10 секунд.
+    final minPending = _redoing?.id ?? pending.firstOrNull?.id ?? double.infinity;
     _waiters.removeWhere((w) {
       if (w.$1 < minPending) {
         if (!w.$2.isCompleted) w.$2.complete();
