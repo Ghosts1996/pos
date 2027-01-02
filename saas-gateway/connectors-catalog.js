@@ -187,8 +187,12 @@ const RAW = [
 ];
 
 const CATALOG = RAW.map(([id, name, cat, mode, accepts, events, auth]) => ({
-  id, name, cat, catName: CATEGORIES[cat], mode, accepts, events, auth, tip: TIPS[cat],
+  id, name, cat, catName: CATEGORIES[cat], mode, accepts, events: [...new Set(events)], auth, tip: TIPS[cat],
 }));
 const byId = new Map(CATALOG.map((p) => [p.id, p]));
 
-module.exports = { CATALOG, CATEGORIES, TIPS, presetOf: (id) => byId.get(String(id || "")) || null };
+/** Сколько шаблонов всего и в каждой категории — единственный источник числа для сайта, бота и фактов для ИИ. */
+const COUNTS = { total: CATALOG.length };
+for (const c of CATALOG) COUNTS[c.cat] = (COUNTS[c.cat] || 0) + 1;
+
+module.exports = { COUNTS, CATALOG, CATEGORIES, TIPS, presetOf: (id) => byId.get(String(id || "")) || null };
