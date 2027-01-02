@@ -65,7 +65,7 @@ Future<ScaleReading> readScale() async {
     case 'com':
       if (!isWindowsApp) throw StateError('Весы через COM-порт — только на кассе с Windows');
       final bytes = await readComPort(ScalePrefs.com, ScalePrefs.baud, request: _requestBytes(ScalePrefs.request));
-      final r = parseScaleText(String.fromCharCodes(bytes));
+      final r = parseScaleText(_whole(String.fromCharCodes(bytes)));
       if (r == null) throw StateError('Весы ничего понятного не прислали — проверьте порт, скорость и режим передачи');
       return r;
     default:
@@ -113,7 +113,7 @@ ScaleReading? parseMassaK(List<int> bytes) {
     final start = i + 5;
     if (len < 1 || start + len > bytes.length) return null;
     final body = bytes.sublist(start, start + len);
-    if (body[0] == cmdError) throw StateError('Весы ответили ошибкой ${body.length > 1 ? body[1] : ''}');
+    if (body[0] == cmdError) throw StateError(_massaError(body.length > 1 ? body[1] : 0));
     if (body[0] != cmdAckMassa || body.length < 7) return null;
     final raw = ByteData.sublistView(Uint8List.fromList(body.sublist(1, 5))).getInt32(0, Endian.little);
     final division = body[5];
@@ -124,6 +124,16 @@ ScaleReading? parseMassaK(List<int> bytes) {
   }
   return null;
 }
+
+String _massaError(int code) => switch (code) {
+      0x08 => scaleOverload,
+      0x09 => 'Весы не в режиме взвешивания — выйдите из меню весов',
+      0x17 => 'Весы потеряли связь со своей платформой — выключите и включите их',
+      0x19 => 'Весы сообщают о неисправности — выключите и включите их',
+      _ => 'Весы ответили ошибкой $code',
+    };
+
+const scaleOverload = 'Перегруз: снимите лишнее с весов';
 
 Future<ScaleReading> readMassaK(String host, int port, {Duration timeout = const Duration(seconds: 3)}) async {
   final Socket s;
@@ -160,9 +170,13 @@ Future<ScaleReading> readMassaK(String host, int port, {Duration timeout = const
 /// «ST,GS,+  0.350kg», «US,NT,  350 g», «W: 1,250 kg», «0.350» — берём
 /// последнюю строку с числом. «US» — нестабильно. Без единиц — кг, если
 /// есть точка, иначе граммы.
+///
+/// Перегруз («OL», «OVER», прочерки вместо цифр) — ошибка: раньше касса
+/// брала прошлую строку и продавала по прежнему весу.
 ScaleReading? parseScaleText(String text) {
   final lines = text.split(RegExp(r'[\r\n\x02\x03]+')).where((l) => l.trim().isNotEmpty).toList();
   for (final line in lines.reversed) {
+    if (RegExp(r'^\W*OL\b|OVER|-{3,}|\^{3,}|_{3,}', caseSensitive: false).hasMatch(line)) throw StateError(scaleOverload);
     final m = RegExp(r'([-+]?)\s*(\d+(?:[.,]\d+)?)\s*(kg|кг|g|г)?', caseSensitive: false).firstMatch(line);
     if (m == null) continue;
     final v = double.parse(m.group(2)!.replaceAll(',', '.'));
@@ -174,6 +188,12 @@ ScaleReading? parseScaleText(String text) {
     return ScaleReading(m.group(1) == '-' ? -kg : kg, stable);
   }
   return null;
+}
+
+/// Только законченные строки: хвост «…0.350kg⏎ST,GS,+ 1» — это ещё не вес.
+String _whole(String text) {
+  final end = text.lastIndexOf(RegExp(r'[\r\n\x03]'));
+  return end < 0 ? text : text.substring(0, end);
 }
 
 // ---------- Весы по сети, вес строкой (CAS, Штрих, переходник RS-232 → LAN) ----------
@@ -190,20 +210,34 @@ Future<ScaleReading> readTcpScale(String host, int port,
   }
   final buf = <int>[];
   final done = Completer<ScaleReading>();
+  Timer? alone;
+  void take(String text) {
+    if (done.isCompleted) return;
+    try {
+      final r = parseScaleText(text);
+      if (r != null) done.complete(r);
+    } catch (e) {
+      done.completeError(e);
+    }
+  }
+
   final sub = s.listen((d) {
     buf.addAll(d);
     // Ждём конец строки — иначе можно поймать половину числа.
     final text = String.fromCharCodes(buf);
     if (!RegExp(r'[\r\n\x03]').hasMatch(text)) return;
-    final r = parseScaleText(text);
-    if (r != null && !done.isCompleted) done.complete(r);
+    final whole = _whole(text);
+    // Весы шлют вес без остановки, и мы могли подключиться посреди строки:
+    // от «0.350kg» осталось бы «50kg». Верим второй строке, а первой — только
+    // если другой нет.
+    final lines = whole.split(RegExp(r'[\r\n\x02\x03]+')).where((l) => l.trim().isNotEmpty).length;
+    if (request.isNotEmpty || lines > 1) return take(whole);
+    alone ??= Timer(const Duration(milliseconds: 600), () => take(_whole(String.fromCharCodes(buf))));
   }, onError: (Object e) {
     if (!done.isCompleted) done.completeError(StateError('Связь с весами оборвалась'));
   }, onDone: () {
-    final r = parseScaleText(String.fromCharCodes(buf));
-    if (!done.isCompleted) {
-      r != null ? done.complete(r) : done.completeError(StateError('Весы закрыли связь, не прислав вес'));
-    }
+    take(String.fromCharCodes(buf));
+    if (!done.isCompleted) done.completeError(StateError('Весы закрыли связь, не прислав вес'));
   });
   try {
     if (request.isNotEmpty) {
@@ -215,6 +249,7 @@ Future<ScaleReading> readTcpScale(String host, int port,
             ? 'Весы не прислали вес — попробуйте режим «По запросу ENQ» или «W»'
             : 'Весы не ответили на запрос — попробуйте другой режим передачи'));
   } finally {
+    alone?.cancel();
     await sub.cancel();
     s.destroy();
   }

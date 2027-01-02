@@ -90,11 +90,29 @@ class _WeighDialogState extends State<WeighDialog> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _scaleError = e is StateError ? e.message : '$e');
+      // Весы пропали — прошлый вес больше не годится: на них уже другой товар.
+      if (mounted) {
+        setState(() {
+          _reading = null;
+          _scaleError = e is StateError ? e.message : '$e';
+        });
+      }
     } finally {
       _busy = false;
     }
   }
+
+  String _hint(ScaleReading? r) => r == null
+      ? 'Жду весы…'
+      : r.kg < -0.0005
+          ? 'Весы показывают минус — нажмите на них «Ноль» или «Тара»'
+          : r.kg < 0.001
+              ? 'На весах пусто — положите товар'
+              : r.kg > 100
+                  ? scaleOverload
+                  : r.stable
+                      ? 'Вес стабильный'
+                      : 'Груз качается — подождите';
 
   double? get _kg {
     if (_manual) return parseWeightInput(_ctrl.text);
@@ -125,9 +143,9 @@ class _WeighDialogState extends State<WeighDialog> {
             ),
             Center(
               child: Text(
-                _scaleError ?? (r == null ? 'Жду весы…' : (r.stable ? 'Вес стабильный' : 'Груз качается — подождите')),
+                _scaleError ?? _hint(r),
                 style: TextStyle(
-                  color: _scaleError != null ? AppColors.danger : (r?.stable == true ? AppColors.success : AppColors.textMuted),
+                  color: _scaleError != null ? AppColors.danger : (kg != null ? AppColors.success : AppColors.textMuted),
                   fontSize: 13,
                 ),
                 textAlign: TextAlign.center,
