@@ -43,6 +43,9 @@ import 'tips_service.dart';
 import 'table_key_service.dart';
 import '../utils/shift_time.dart';
 import '../utils/promo_policy.dart';
+import '../utils/part_refund.dart';
+import '../utils/fiscal_part.dart';
+import '../models/fiscal_receipt.dart';
 import '../utils/sale_kind.dart';
 import '../utils/hourly.dart';
 import '../utils/happy_price.dart';
@@ -2483,88 +2486,252 @@ class FirestoreService {
       final data = doc.data();
       // Вернуть можно только оплаченный чек и только один раз.
       if (data == null || data['refunded'] == true || data['status'] != 'closed') return false;
-      final now = Timestamp.fromDate(DateTime.now());
-      final cash = ((data['paymentCash'] ?? 0) as num).toDouble();
-      final update = <String, dynamic>{
-        'refunded': true,
-        'refundedAt': now,
-        'refundCashOut': cash > 0,
-      };
-      if (cash > 0) {
-        final opRef = AppScope.col('cashOps').doc();
-        tx.set(
-            opRef,
-            CashOp(
-              id: opRef.id,
-              shiftId: (state.data()?['openShiftId'] ?? '').toString(),
-              type: CashOpType.refund,
-              amount: cash,
-              comment: 'Возврат чека · ${(data['tableName'] ?? '').toString()}',
-              employeeName: employeeName,
-              employeeId: employeeId,
-              createdAt: DateTime.now(),
-              sessionId: sessionId,
-            ).toMap());
-        update['refundCashOpId'] = opRef.id;
-      }
-
-      // Визит гостя по этому чеку — в нём ровно то, что было начислено.
-      if (client != null && visit != null && visit['refunded'] != true) {
-        final r = applyLoyaltyRefund(
-          balance: _num(client['bonusBalance']),
-          totalSpent: _num(client['totalSpent']),
-          visits: _num(client['visits']).toInt(),
-          earned: _num(visit['bonusEarned']),
-          bonusSpent: _num(visit['bonusSpent']),
-          visitTotal: _num(visit['total']),
-        );
-        tx.update(clientRef!, {'bonusBalance': r.balance, 'totalSpent': r.totalSpent, 'visits': r.visits});
-        tx.update(visitRef!, {'refunded': true});
-        _bonusOp(tx, uid, sessionId, 'refund_reversal', 'refund', r.refund.taken, now);
-        _bonusOp(tx, uid, sessionId, 'redeem_cancelled', 'refund', r.refund.returned, now);
-        update['refundLoyalty'] = r.refund.toMap(uid);
-      } else if (client != null && visit == null && _num(data['bonusSpent']) > 0) {
-        // Касса выключилась между закрытием чека и записью визита: кешбэка
-        // не было, но бонусы гость потратил — их возвращаем.
-        final back = LoyaltyRefund(taken: 0, returned: _num(data['bonusSpent']), spent: 0, visits: 0);
-        tx.update(clientRef!, {'bonusBalance': tidy(_num(client['bonusBalance']) + back.returned)});
-        _bonusOp(tx, uid, sessionId, 'redeem_cancelled', 'refund', back.returned, now);
-        update['refundLoyalty'] = back.toMap(uid);
-      }
-      // Депозит и долг гостя (SaaS): возврат чека возвращает списанное с
-      // депозита и снимает долг по этому чеку.
-      final dep = _num(data['paymentDeposit']);
-      final debt = _num(data['paymentDebt']);
-      if (kSaasMode && client != null && (dep > 0.004 || debt > 0.004) && data['walletReversed'] != true) {
-        final haveDebt = _num(client['debtBalance']);
-        final cut = debt > haveDebt ? haveDebt : debt;
-        final left = ((haveDebt - cut) * 100).roundToDouble() / 100;
-        tx.update(clientRef!, {
-          if (dep > 0.004) 'depositBalance': FieldValue.increment(dep),
-          if (debt > 0.004) 'debtBalance': left,
-          if (debt > 0.004 && left <= 0.004) 'debtSince': FieldValue.delete(),
-          'walletAt': now,
-        });
-        final ops = AppScope.loyaltyCol('walletOps');
-        Map<String, dynamic> op(String kind, double amount) => {
-              'clientUid': uid,
-              'kind': kind,
-              'amount': amount,
-              'sessionId': sessionId,
-              'tableName': (data['tableName'] ?? '').toString(),
-              'note': 'возврат чека',
-              if (employeeName.isNotEmpty) 'by': employeeName,
-              if (AppScope.tenantId != null) 'tenantId': AppScope.tenantId,
-              'createdAt': now,
-            };
-        if (dep > 0.004) tx.set(ops.doc('${sessionId}_dep_back'), op('deposit_back', dep));
-        if (cut > 0.004) tx.set(ops.doc('${sessionId}_debt_back'), op('debt_cancel', cut));
-        update['walletReversed'] = true;
-      }
+      final update = _refundWrites(tx,
+          sessionId: sessionId, data: data, shift: state.data(), uid: uid, clientRef: clientRef, client: client,
+          visitRef: visitRef, visit: visit, employeeName: employeeName, employeeId: employeeId);
       tx.update(ref, update);
       return true;
     });
   }
+
+  /// Всё, что возврат меняет в той же записи: выплата из кассы, бонусы,
+  /// визит, депозит и долг гостя. → поля чека. [part] — чек из части блюд: его
+  /// документа ещё нет, визит гостя остаётся.
+  Map<String, dynamic> _refundWrites(
+    Transaction tx, {
+    required String sessionId,
+    required Map<String, dynamic> data,
+    required Map<String, dynamic>? shift,
+    required String uid,
+    required DocumentReference<Map<String, dynamic>>? clientRef,
+    required Map<String, dynamic>? client,
+    required DocumentReference<Map<String, dynamic>>? visitRef,
+    required Map<String, dynamic>? visit,
+    required String employeeName,
+    required String employeeId,
+    bool part = false,
+  }) {
+    final now = Timestamp.fromDate(DateTime.now());
+    final cash = ((data['paymentCash'] ?? 0) as num).toDouble();
+    final update = <String, dynamic>{
+      'refunded': true,
+      'refundedAt': now,
+      'refundCashOut': cash > 0,
+    };
+    if (cash > 0) {
+      final opRef = AppScope.col('cashOps').doc();
+      tx.set(
+          opRef,
+          CashOp(
+            id: opRef.id,
+            shiftId: (shift?['openShiftId'] ?? '').toString(),
+            type: CashOpType.refund,
+            amount: cash,
+            comment: '${part ? 'Возврат блюд' : 'Возврат чека'} · ${(data['tableName'] ?? '').toString()}',
+            employeeName: employeeName,
+            employeeId: employeeId,
+            createdAt: DateTime.now(),
+            sessionId: sessionId,
+          ).toMap());
+      update['refundCashOpId'] = opRef.id;
+    }
+
+    // Визит гостя по этому чеку — в нём ровно то, что было начислено.
+    if (client != null && visit != null && visit['refunded'] != true) {
+      final r = applyLoyaltyRefund(
+        balance: _num(client['bonusBalance']),
+        totalSpent: _num(client['totalSpent']),
+        visits: _num(client['visits']).toInt(),
+        earned: _num(visit['bonusEarned']),
+        bonusSpent: _num(visit['bonusSpent']),
+        visitTotal: _num(visit['total']),
+        keepVisit: part,
+      );
+      tx.update(clientRef!, {'bonusBalance': r.balance, 'totalSpent': r.totalSpent, 'visits': r.visits});
+      part ? tx.set(visitRef!, {...visit, 'refunded': true}) : tx.update(visitRef!, {'refunded': true});
+      _bonusOp(tx, uid, sessionId, 'refund_reversal', 'refund', r.refund.taken, now);
+      _bonusOp(tx, uid, sessionId, 'redeem_cancelled', 'refund', r.refund.returned, now);
+      update['refundLoyalty'] = r.refund.toMap(uid);
+    } else if (client != null && visit == null && _num(data['bonusSpent']) > 0) {
+      // Касса выключилась между закрытием чека и записью визита: кешбэка
+      // не было, но бонусы гость потратил — их возвращаем.
+      final back = LoyaltyRefund(taken: 0, returned: _num(data['bonusSpent']), spent: 0, visits: 0);
+      tx.update(clientRef!, {'bonusBalance': tidy(_num(client['bonusBalance']) + back.returned)});
+      _bonusOp(tx, uid, sessionId, 'redeem_cancelled', 'refund', back.returned, now);
+      update['refundLoyalty'] = back.toMap(uid);
+    }
+    // Депозит и долг гостя (SaaS): возврат чека возвращает списанное с
+    // депозита и снимает долг по этому чеку.
+    final dep = _num(data['paymentDeposit']);
+    final debt = _num(data['paymentDebt']);
+    if (kSaasMode && client != null && (dep > 0.004 || debt > 0.004) && data['walletReversed'] != true) {
+      final haveDebt = _num(client['debtBalance']);
+      final cut = debt > haveDebt ? haveDebt : debt;
+      final left = ((haveDebt - cut) * 100).roundToDouble() / 100;
+      tx.update(clientRef!, {
+        if (dep > 0.004) 'depositBalance': FieldValue.increment(dep),
+        if (debt > 0.004) 'debtBalance': left,
+        if (debt > 0.004 && left <= 0.004) 'debtSince': FieldValue.delete(),
+        'walletAt': now,
+      });
+      final ops = AppScope.loyaltyCol('walletOps');
+      Map<String, dynamic> op(String kind, double amount) => {
+            'clientUid': uid,
+            'kind': kind,
+            'amount': amount,
+            'sessionId': sessionId,
+            'tableName': (data['tableName'] ?? '').toString(),
+            'note': part ? 'возврат блюд' : 'возврат чека',
+            if (employeeName.isNotEmpty) 'by': employeeName,
+            if (AppScope.tenantId != null) 'tenantId': AppScope.tenantId,
+            'createdAt': now,
+          };
+      if (dep > 0.004) tx.set(ops.doc('${sessionId}_dep_back'), op('deposit_back', dep));
+      if (cut > 0.004) tx.set(ops.doc('${sessionId}_debt_back'), op('debt_cancel', cut));
+      update['walletReversed'] = true;
+    }
+    return update;
+  }
+
+  /// Вернуть отдельные блюда закрытого чека (SaaS, см. [PartRefund]):
+  /// [take] — номер строки → сколько штук. Чек делится на два одной записью: в
+  /// прежнем остаётся то, что гость не возвращал, возвращённое — в новом, уже
+  /// возвращённом. → новый чек. Весь чек возвращает [refundSession].
+  Future<SessionModel> refundPart(SessionModel s, Map<int, int> take,
+      {bool cashFirst = false, String employeeName = '', String employeeId = ''}) async {
+    if (!NetStatus.online.value) {
+      throw StateError('Нет связи с интернетом. Вернуть часть блюд можно, когда связь появится');
+    }
+    final ref = AppScope.col('sessions').doc(s.id);
+    final stateRef = AppScope.col('meta').doc('shiftState');
+    // Склад по этому чеку ещё не списан — сначала он: потом чек уже разделён.
+    await _finishSaleStock(s.id);
+    final uid = await _loyaltyClientOf(s.id);
+    final first = (await ref.get(const GetOptions(source: Source.server))).data();
+    final sale = [for (final r in await fiscalReceiptsOf(s.id)) FiscalReceipt.fromJson(r)];
+    final plan = PartRefund.plan(s, take, cashFirst: cashFirst, bonusSpent: _num(first?['bonusSpent']));
+    if (plan == null) throw StateError('Выбран весь чек — оформите возврат чека целиком');
+
+    // Какие упаковки «Честного ЗНАКа» вернули: первые по порядку — они и уйдут.
+    final moved = <String, int>{}, kept = <String, int>{};
+    for (final i in plan.back) {
+      moved[i.menuItemId] = (moved[i.menuItemId] ?? 0) + i.qty;
+    }
+    for (final i in plan.keep) {
+      if (moved.containsKey(i.menuItemId)) kept[i.menuItemId] = (kept[i.menuItemId] ?? 0) + i.qty;
+    }
+    final marks = await ChestnyZnakService().codesForReceiptDetailed(s.id,
+        qty: {for (final e in moved.entries) e.key: e.value + (kept[e.key] ?? 0)});
+    final codes = <String>{};
+    for (final e in moved.entries) {
+      codes.addAll(marks.where((m) => m.menuItemId == e.key).take(e.value).map((m) => m.code.forKkt));
+    }
+
+    final id = AppScope.col('sessions').doc().id;
+    final part = s.fiscalReceiptPrinted
+        ? FiscalPart.of(sale, s.orderItems, plan, backId: id, all: PartMoney.of(s), codes: codes)
+        : null;
+    Map<String, dynamic> receipts(List<FiscalReceipt> l) => {
+          if (l.isNotEmpty) 'fiscalReceipt': l.first.toJson()..remove('buyerContact'),
+          if (l.length > 1) 'fiscalReceiptMore': [for (final r in l.skip(1)) r.toJson()..remove('buyerContact')],
+        };
+    final clientRef = uid.isEmpty ? null : AppScope.loyaltyCol('clients').doc(uid);
+    final visitRef = clientRef?.collection('visits').doc(s.id);
+    final backVisitRef = clientRef?.collection('visits').doc(id);
+    final backRef = AppScope.col('sessions').doc(id);
+
+    await _db.runTransaction<void>((tx) async {
+      final doc = await tx.get(ref);
+      final data = doc.data();
+      final state = await tx.get(stateRef);
+      final client = clientRef == null ? null : (await tx.get(clientRef)).data();
+      final visit = visitRef == null ? null : (await tx.get(visitRef)).data();
+      if (data == null) throw StateError('Чека больше нет');
+      final now = SessionModel.fromDoc(doc);
+      if (now.partRefunds.any((x) => x['id'] == id)) return; // ответ потерялся, а возврат записан
+      // Пока выбирали, чек вернули, переоткрыли или поделили на другой кассе.
+      if (_checkPrint(now) != _checkPrint(s)) {
+        throw StateError('Чек уже изменили на другом устройстве. Откройте его заново');
+      }
+      final at = DateTime.now();
+      final whole = now.totalWithDiscount;
+      Map<String, dynamic>? backVisit;
+      if (client != null && visit != null && visit['refunded'] != true) {
+        // Кешбэк — целыми бонусами, как его начисляют.
+        final earned = (_num(visit['bonusEarned']) * plan.cashbackShare).roundToDouble();
+        final total = whole > 0 ? (_num(visit['total']) * plan.backBill / whole * 100).roundToDouble() / 100 : 0.0;
+        final paid = (plan.money * 100).roundToDouble() / 100;
+        backVisit = {
+          ...visit,
+          'total': total,
+          'paid': paid,
+          'bonusEarned': earned,
+          'bonusSpent': plan.bonusBack,
+          'items': [for (final i in plan.back) {'name': i.name, 'qty': i.qty, 'price': i.price}],
+        };
+        double rest(String k, double v) => tidy(_num(visit[k]) - v < 0 ? 0 : _num(visit[k]) - v);
+        tx.update(visitRef!, {
+          'total': rest('total', total),
+          'paid': rest('paid', paid),
+          'bonusEarned': rest('bonusEarned', earned),
+          'bonusSpent': rest('bonusSpent', plan.bonusBack),
+          'items': [for (final i in plan.keep) {'name': i.name, 'qty': i.qty, 'price': i.price}],
+        });
+      }
+      final back = <String, dynamic>{
+        for (final k in _partFields)
+          if (data[k] != null) k: data[k],
+        ...plan.backMoney.toMap(),
+        'orderItems': [for (final i in plan.back) i.toMap()],
+        'discountPercent': 0,
+        'refillCount': 0,
+        'refillHistory': const [],
+        'status': 'closed',
+        'deliveryOpen': false,
+        'closedWithoutPayment': false,
+        'tipsCash': 0,
+        'tipsCard': 0,
+        if (plan.bonusBack > 0) 'bonusSpent': plan.bonusBack,
+        'receiptPrinted': false,
+        // Деньгами за эти блюда не платили — и возвращать через кассу нечего.
+        'fiscalReceiptPrinted': s.fiscalReceiptPrinted && (part == null || part.back.isNotEmpty),
+        if (part != null) ...receipts(part.back),
+        'stockDone': true,
+        'refundOf': s.id,
+      };
+      back.addAll(_refundWrites(tx,
+          sessionId: id, data: back, shift: state.data(), uid: uid, clientRef: clientRef, client: client,
+          visitRef: backVisitRef, visit: backVisit, employeeName: employeeName, employeeId: employeeId, part: true));
+      tx.set(backRef, back);
+      tx.update(ref, {
+        ...plan.keepMoney.toMap(),
+        'orderItems': [for (final i in plan.keep) i.toMap()],
+        if (_num(data['bonusSpent']) > 0) 'bonusSpent': tidy(_num(data['bonusSpent']) - plan.bonusBack),
+        if (part != null) ...{
+          ...receipts(part.keep),
+          if (part.keep.length < 2 && data['fiscalReceiptMore'] != null) 'fiscalReceiptMore': FieldValue.delete(),
+        },
+        'partRefunds': FieldValue.arrayUnion([
+          {'id': id, 'sum': plan.money, 'at': Timestamp.fromDate(at), 'by': Pd.who(employeeName)},
+        ]),
+      });
+    });
+    await ChestnyZnakService().followItems(s.id, id, moved: moved, kept: kept).catchError((Object _) {});
+    return SessionModel.fromDoc(await backRef.get());
+  }
+
+  /// Что переходит в чек возврата из прежнего: где, когда и кто продал.
+  static const _partFields = [
+    'tableId', 'tableName', 'employeeId', 'employeeName', 'startTime', 'plannedEnd', 'closedAt', 'guestTag',
+    'terminalBank', 'aggregator', 'aggregatorName', 'aggregatorCommission', 'orderType', 'deliveryStatus', 'orderNo', 'source',
+    'reservationId', 'loyaltyClientUid', 'discountCardId',
+  ];
+
+  /// Отпечаток чека: тот ли он, что на экране.
+  static String _checkPrint(SessionModel s) => [
+        s.status, s.refunded, s.discountPercent, s.partRefunds.length, PartMoney.of(s).toMap(),
+        for (final i in s.orderItems) '${i.lineId}|${i.menuItemId}|${i.qty}|${i.price}',
+      ].join('\n');
 
   /// Фискальный чек, отправленный при оплате, — по нему пробивается
   /// возврат с теми же позициями и формами оплаты. Контакт гостя не

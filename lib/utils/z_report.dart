@@ -244,7 +244,7 @@ class ZReport {
         unpaidTotal += s.totalWithDiscount;
         continue;
       }
-      count++;
+      if (s.refundOf.isEmpty) count++;
       final sum = s.totalWithDiscount;
       total += sum;
       cash += s.paymentCash;
@@ -257,7 +257,7 @@ class ZReport {
       discounts += s.orderTotal - sum;
       final who = s.employeeName.isEmpty ? 'без имени' : s.employeeName;
       final line = staff[who] ?? const ZStaffLine();
-      staff[who] = ZStaffLine(checks: line.checks + 1, total: line.total + sum);
+      staff[who] = ZStaffLine(checks: line.checks + (s.refundOf.isEmpty ? 1 : 0), total: line.total + sum);
       // Скидка делится на строки пропорционально, чтобы виды сходились с итогом.
       final k = s.orderTotal <= 0 ? 0.0 : sum / s.orderTotal;
       for (final i in s.orderItems) {

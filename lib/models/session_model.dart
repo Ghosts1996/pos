@@ -838,6 +838,13 @@ class SessionModel {
   /// Чек создан переоткрытием чека [reopenedFrom].
   final String reopenedFrom;
 
+  /// Вернули часть блюд чека [refundOf]: в этом чеке — только они, и он уже
+  /// возвращён. Гостей и визитов он не прибавляет.
+  final String refundOf;
+
+  /// Возвраты отдельных блюд из этого чека: {id, sum, at}.
+  final List<Map<String, dynamic>> partRefunds;
+
   /// Гость из приложения, которому начислялся кешбэк за этот чек. В
   /// переоткрытом чеке — тот же гость: при новой оплате бонусы вернутся ему.
   final String loyaltyClientUid;
@@ -907,6 +914,8 @@ class SessionModel {
     this.refundCashOut = false,
     this.reopenedTo = '',
     this.reopenedFrom = '',
+    this.refundOf = '',
+    this.partRefunds = const [],
     this.loyaltyClientUid = '',
   })  : _guestContact = guestContact,
         _employeeName = employeeName,
@@ -997,6 +1006,8 @@ class SessionModel {
       refundCashOut: data['refundCashOut'] == true,
       reopenedTo: asText(data['reopenedTo']),
       reopenedFrom: asText(data['reopenedFrom']),
+      refundOf: asText(data['refundOf']),
+      partRefunds: [for (final x in asList(data['partRefunds']).whereType<Map>()) Map<String, dynamic>.from(x)],
       loyaltyClientUid: asText(data['loyaltyClientUid']),
     );
   }

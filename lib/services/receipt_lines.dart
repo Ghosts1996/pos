@@ -71,6 +71,7 @@ class ReceiptLines {
           horeca: horeca,
           entity: entity,
           unit: unit,
+          src: kSaasMode ? line.lineId : '',
         ));
         free.add(!full);
       }

@@ -44,11 +44,13 @@ class LoyaltyRefund {
   required double earned,
   required double bonusSpent,
   required double visitTotal,
+  // Вернули часть блюд: гость всё равно приходил — визит остаётся.
+  bool keepVisit = false,
 }) {
   final taken = math.max(0.0, math.min(earned, balance));
   final returned = math.max(0.0, bonusSpent);
   final spent = math.max(0.0, math.min(visitTotal, totalSpent));
-  final visitsRemoved = visits > 0 ? 1 : 0;
+  final visitsRemoved = visits > 0 && !keepVisit ? 1 : 0;
   return (
     balance: balance - taken + returned,
     totalSpent: totalSpent - spent,

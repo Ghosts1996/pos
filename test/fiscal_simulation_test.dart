@@ -21,6 +21,8 @@ import 'package:hookah_pos/services/kassa_service.dart';
 import 'package:hookah_pos/services/keg_service.dart';
 import 'package:hookah_pos/services/piot_service.dart';
 import 'package:hookah_pos/services/receipt_lines.dart';
+import 'package:hookah_pos/utils/fiscal_part.dart';
+import 'package:hookah_pos/utils/part_refund.dart';
 import 'package:hookah_pos/utils/service_charge.dart';
 
 import 'support/kassa_readers.dart';
@@ -263,6 +265,77 @@ void main() {
     expect({for (final p in r.payments) p.type: p.amount}, {'card': 1800, 'cash': 700, 'prepayment': 1000});
     expect([r.advance, r.cash], [0, 0]);
   });
+
+  // Гость вернул часть блюд: чек продажи делится на «осталось» и «вернули».
+  test('возврат части блюд: $bills счетов, чек возврата сходится на каждой кассе', () {
+    final r = Random(seed + 77);
+    var done = 0, manual = 0;
+    for (var n = 0; n < bills; n++) {
+      final two = r.nextInt(3) == 0;
+      applySecondEntity(two ? {'kassa2': {'enabled': true, 'name': 'ИП', 'kinds': ['hookah', 'bar'], 'kassaType': 'atol_local', 'kassaUrl': 'http://x'}} : null);
+      czHoreca = r.nextBool();
+      var s = randomBill(r, n);
+      final m = randomMoney(r, s);
+      s = bill(s.id, s.orderItems, discount: s.discountPercent).paidWith(m);
+      var saved = build(s, m, two: true);
+      final was = <String, int>{};
+      for (final p in saved) {
+        for (final x in p.payments) {
+          was[x.type] = (was[x.type] ?? 0) + kop(x.amount);
+        }
+      }
+      final backs = <FiscalReceipt>[];
+      for (var round = 0; round < 3; round++) {
+        final take = {for (var i = 0; i < s.orderItems.length; i++) if (PartRefund.canPick(s.orderItems[i]) && r.nextInt(3) == 0) i: 1 + r.nextInt(s.orderItems[i].qty)};
+        if (take.isEmpty) continue;
+        final p = PartRefund.plan(s, take, cashFirst: r.nextBool());
+        if (p == null) break;
+        final why = 'SEED=$seed счёт $n круг $round';
+        final part = FiscalPart.of(saved, s.orderItems, p, backId: '${s.id}-r$round', all: PartMoney.of(s));
+        if (part == null) {
+          manual++;
+          break;
+        }
+        done++;
+        final back = [for (final b in part.back) b.asRefund()];
+        for (final b in back) {
+          checkOn(b, why);
+          expect(saved.map((x) => x.receiptId), contains(b.saleId), reason: why);
+        }
+        for (final k in part.keep) {
+          checkOn(k, why);
+        }
+        final got = back.fold<int>(0, (a, b) => a + kop(b.total) - b.payments.where((x) => x.type == 'other').fold<int>(0, (c, x) => c + kop(x.amount)));
+        final pieces = back.any((b) => b.items.any((i) => !i.measured && i.price > .05));
+        expect((got - kop(p.money)).abs(), lessThanOrEqualTo(pieces ? back.length * 3 : 9), reason: '$why: вернули $got, а гостю ${p.money}');
+        int sum(List<FiscalReceipt> l) => l.fold(0, (a, x) => a + kop(x.total));
+        // Копейку может забрать только строка в штуках; остались один вес и литры — она расходится.
+        final free = [for (final x in part.keep) for (final i in x.items) if (!i.measured && i.price > .05) i];
+        final off = sum(part.keep) + sum(part.back) - sum(saved);
+        expect(off.abs(), lessThanOrEqualTo(free.isEmpty ? 9 : 0), reason: why);
+        saved = part.keep;
+        backs.addAll(part.back);
+        s = bill(s.id, p.keep, discount: s.discountPercent).paidAs(p.keepMoney);
+      }
+      // Деньги по видам: остаток + возвраты = что пробили при продаже.
+      final now = <String, int>{};
+      for (final x in [...saved, ...backs]) {
+        for (final y in x.payments) {
+          now[y.type] = (now[y.type] ?? 0) + kop(y.amount);
+        }
+      }
+      for (final t in {...was.keys, ...now.keys}) {
+        expect((was[t] ?? 0) - (now[t] ?? 0), inInclusiveRange(-8, 8), reason: 'SEED=$seed счёт $n: $t');
+      }
+      // Марка — ровно в одном чеке.
+      final marks = [for (final x in [...saved, ...backs]) for (final i in x.items) if (i.hasMark && !i.measured) i.markingCode];
+      expect(marks.toSet().length, marks.length, reason: 'SEED=$seed счёт $n');
+    }
+    // ignore: avoid_print
+    print('возвратов $done, вручную $manual');
+    expect(manual, lessThan(done ~/ 200 + 1));
+  });
+
 }
 
 class _Picky implements KassaService {
@@ -275,4 +348,15 @@ class _Picky implements KassaService {
     sent.add(r);
     return r.hasHoreca ? const FiscalReceiptResult.failure('код не распознан') : const FiscalReceiptResult.success();
   }
+}
+
+extension on SessionModel {
+  SessionModel _paid(Map<String, double> v) => SessionModel(
+      id: id, tableId: 't', tableName: 'Стол 1', employeeName: 'Анна', startTime: DateTime(2027), plannedEnd: DateTime(2027), status: 'closed',
+      orderItems: orderItems, discountPercent: discountPercent, paymentCash: v['cash']!, paymentTerminal: v['card']! + v['advance']!,
+      paymentComp: v['comp']!, paymentDeposit: v['deposit']!, paymentDebt: v['debt']!, guestPaidTotal: v['advance']!, advancePaid: v['advance']!);
+  SessionModel paidWith(CheckMoney m) => _paid({
+        'cash': m.cash, 'card': m.card, 'advance': m.advance, 'comp': (kop(m.comp) + kop(m.bonus)) / 100, 'deposit': m.deposit, 'debt': m.debt});
+  SessionModel paidAs(PartMoney m) => _paid({
+        'cash': m.cash, 'card': (kop(m.terminal) - kop(m.advance)) / 100, 'advance': m.advance, 'comp': m.comp, 'deposit': m.deposit, 'debt': m.debt});
 }

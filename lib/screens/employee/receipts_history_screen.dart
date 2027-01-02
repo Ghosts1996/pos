@@ -13,10 +13,12 @@ import '../../services/guest_receipt.dart';
 import '../../services/people_directory.dart';
 import '../../services/venue_service.dart';
 import '../../models/shift_model.dart';
+import '../../utils/part_refund.dart';
 import '../../utils/reopen_check.dart';
 import '../../utils/human_error.dart';
 import '../../utils/money.dart';
 import '../../utils/refund_money.dart';
+import '../../widgets/part_refund_sheet.dart';
 import '../../widgets/refund_money_flow.dart';
 import '../../utils/adaptive.dart';
 import '../../build_info.dart';
@@ -193,11 +195,28 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
       ),
     );
     if (confirm != true || !mounted) return;
+    await _refund(s, restock: restock);
+  }
+
+  /// Вернуть отдельные блюда: выбрали — остальное в чеке остаётся оплаченным.
+  Future<void> _pickPart(SessionModel s) async {
+    final c = await PartRefundSheet.show(context, s);
+    if (c == null || !mounted) return;
+    await _refund(s, restock: c.restock, take: c.take, cashFirst: c.cashFirst);
+  }
+
+  /// Возврат чека или его части ([take]): учёт, склад, кассовый чек, деньги.
+  Future<void> _refund(SessionModel check, {required bool restock, Map<int, int>? take, bool cashFirst = false}) async {
     if (!await StaffPerms.ensure(context, employeeId: widget.employee.id, key: StaffPerms.refund, employeeName: widget.employee.name)) return;
     if (!mounted) return;
     var stockFailed = false;
+    var s = check;
     try {
-      final done = await _fs.refundSession(s.id, employeeName: widget.employee.name, employeeId: widget.employee.id);
+      if (take != null) {
+        s = await _fs.refundPart(check, take, cashFirst: cashFirst, employeeName: widget.employee.name, employeeId: widget.employee.id);
+        if (!mounted) return;
+      }
+      final done = take != null || await _fs.refundSession(s.id, employeeName: widget.employee.name, employeeId: widget.employee.id);
       // Журнал кассы: возврат — для антифрода и видеоконтроля (серия отмен).
       if (done && kSaasMode) {
         unawaited(AuditLogService.instance.refunded(
@@ -536,6 +555,19 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                   ),
                   const SizedBox(height: 8),
                 ],
+                if (PartRefund.possible(s)) ...[
+                  OutlinedButton.icon(
+                    key: const Key('check-part'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _pickPart(s);
+                    },
+                    icon: const Icon(Icons.playlist_remove_rounded),
+                    label: const Text('Вернуть часть блюд'),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size.fromHeight(52)),
                   onPressed: () {
@@ -663,7 +695,8 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                           title: Text('${s.tableName} · ${s.employeeName}'),
                           subtitle: Text(
                             '${_formatDateTime(s.startTime)} — ${s.closedAt != null ? _formatDateTime(s.closedAt!) : ''}'
-                            '${s.refunded ? (s.reopenedTo.isNotEmpty ? '  ·  переоткрыт' : '  ·  возврат оформлен') : ''}'
+                            '${s.refunded ? (s.reopenedTo.isNotEmpty ? '  ·  переоткрыт' : s.refundOf.isNotEmpty ? '  ·  возврат части чека' : '  ·  возврат оформлен') : ''}'
+                            '${!s.refunded && s.partRefunds.isNotEmpty ? '  ·  часть блюд вернули' : ''}'
                             '${kSaasMode && s.isCancelled ? '  ·  ${s.cancelLabel}' : ''}'
                             '${s.reopenedFrom.isNotEmpty ? '  ·  исправленный' : ''}',
                           ),
