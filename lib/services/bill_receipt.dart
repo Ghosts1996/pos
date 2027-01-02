@@ -180,7 +180,11 @@ class BillReceipt {
     FiscalReceiptResult? first;
     for (final r in bill.parts) {
       // Мимо очереди: чек нужен сейчас, а не когда касса проснётся.
-      final res = FiscalHub.remote ? await FiscalHub.send(r) : await FiscalQueue.sendSafe(kassaFor(r), r);
+      final res = FiscalHub.remote
+          ? await FiscalHub.send(r)
+          : await FiscalQueue.clearWay(r)
+              ? await FiscalQueue.sendSafe(kassaFor(r), r)
+              : const FiscalReceiptResult.unreachable('касса ещё не пробила возврат этой упаковки');
       if (res.unreachable || res.queued) return (bill, res);
       if (!res.success) {
         // Одна касса из двух пробила, вторая нет: первый чек вернём. Его уже

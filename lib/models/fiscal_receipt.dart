@@ -353,6 +353,9 @@ class FiscalReceipt {
         creditPayment: creditPayment,
       );
 
+  /// Чек продажи, который возвращают; пусто — это не возврат.
+  String get saleId => refund && receiptId.endsWith('-refund') ? receiptId.substring(0, receiptId.length - 7) : '';
+
   bool get hasHoreca => items.any((i) => i.horeca && i.hasCode);
 
   /// Тот же чек без кодов товара (режим общепита): касса их не приняла.
