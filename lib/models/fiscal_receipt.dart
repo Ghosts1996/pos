@@ -187,6 +187,10 @@ class FiscalReceiptItem {
   /// 'l' — литры (разливное пиво из маркированной кеги, SaaS).
   final String unit;
 
+  /// Строка счёта ([OrderItem.lineId]), из которой собрана эта, — по ней
+  /// находят, что вернуть, когда возвращают часть блюд. В кассу не передаётся.
+  final String src;
+
   const FiscalReceiptItem({
     required this.name,
     required this.price,
@@ -198,6 +202,7 @@ class FiscalReceiptItem {
     this.horeca = false,
     this.entity = '',
     this.unit = '',
+    this.src = '',
   });
 
   bool get hasCode => (markingCode ?? '').isNotEmpty;
@@ -215,7 +220,12 @@ class FiscalReceiptItem {
 
   /// Та же строка без кода товара — для касс, которые его не принимают.
   FiscalReceiptItem get plain => FiscalReceiptItem(
-      name: name, price: price, quantity: quantity, vat: vat, paymentObject: paymentObject, entity: entity, unit: unit);
+      name: name, price: price, quantity: quantity, vat: vat, paymentObject: paymentObject, entity: entity, unit: unit, src: src);
+
+  /// Та же строка с другим количеством (и ценой) — когда чек делят на части.
+  FiscalReceiptItem withQuantity(double qty, {double? price}) => FiscalReceiptItem(
+      name: name, price: price ?? this.price, quantity: qty, vat: vat, paymentObject: paymentObject, markingCode: markingCode,
+      markingPermit: markingPermit, horeca: horeca, entity: entity, unit: unit, src: src);
 
   bool get byKg => unit == 'kg';
   bool get byLiter => unit == 'l';
@@ -235,6 +245,7 @@ class FiscalReceiptItem {
         if (markingPermit != null) 'permitTs': markingPermit!.reqTimestamp,
         if (entity.isNotEmpty) 'entity': entity,
         if (unit.isNotEmpty) 'unit': unit,
+        if (src.isNotEmpty) 'src': src,
       };
 
   factory FiscalReceiptItem.fromJson(Map<String, dynamic> j) => FiscalReceiptItem(
@@ -250,6 +261,7 @@ class FiscalReceiptItem {
         horeca: j['horeca'] == true,
         entity: j['entity'] as String? ?? '',
         unit: j['unit'] as String? ?? '',
+        src: j['src'] as String? ?? '',
       );
 
   /// С копейками: price * quantity в double даёт хвосты вроде 999.98999…
@@ -306,6 +318,10 @@ class FiscalReceipt {
   /// долга», оплата — наличными или картой.
   final bool creditPayment;
 
+  /// Вернули часть блюд: номер чека продажи, из которого они. Пусто — чек
+  /// возврата относится ко всему чеку с тем же номером.
+  final String parentId;
+
   /// Есть ли в чеке оплата «в долг» (постоплата, тег 1216).
   bool get hasCredit => payments.any((p) => p.type == 'credit' && p.amount > 0.004);
 
@@ -324,9 +340,10 @@ class FiscalReceipt {
     this.entity = '',
     this.advance = false,
     this.creditPayment = false,
+    this.parentId = '',
   });
 
-  FiscalReceipt copyWith({String? receiptId, List<FiscalReceiptItem>? items, List<FiscalPayment>? payments, String? entity}) =>
+  FiscalReceipt copyWith({String? receiptId, List<FiscalReceiptItem>? items, List<FiscalPayment>? payments, String? entity, String? parentId}) =>
       FiscalReceipt(
         receiptId: receiptId ?? this.receiptId,
         items: items ?? this.items,
@@ -338,6 +355,7 @@ class FiscalReceipt {
         entity: entity ?? this.entity,
         advance: advance,
         creditPayment: creditPayment,
+        parentId: parentId ?? this.parentId,
       );
 
   /// Возврат этого чека: те же позиции и формы оплаты. Свой номер — по
@@ -353,10 +371,15 @@ class FiscalReceipt {
         entity: entity,
         advance: advance,
         creditPayment: creditPayment,
+        parentId: parentId,
       );
 
   /// Чек продажи, который возвращают; пусто — это не возврат.
-  String get saleId => refund && receiptId.endsWith('-refund') ? receiptId.substring(0, receiptId.length - 7) : '';
+  String get saleId => !refund || !receiptId.endsWith('-refund')
+      ? ''
+      : parentId.isNotEmpty
+          ? parentId
+          : receiptId.substring(0, receiptId.length - 7);
 
   bool get hasHoreca => items.any((i) => i.horeca && i.hasCode);
 
@@ -379,6 +402,7 @@ class FiscalReceipt {
         if (entity.isNotEmpty) 'entity': entity,
         if (advance) 'advance': true,
         if (creditPayment) 'creditPayment': true,
+        if (parentId.isNotEmpty) 'parentId': parentId,
       };
 
   factory FiscalReceipt.fromJson(Map<String, dynamic> j) => FiscalReceipt(
@@ -398,6 +422,7 @@ class FiscalReceipt {
         entity: j['entity'] as String? ?? '',
         advance: j['advance'] == true,
         creditPayment: j['creditPayment'] == true,
+        parentId: j['parentId'] as String? ?? '',
       );
 }
 
@@ -508,9 +533,7 @@ List<FiscalReceipt> splitReceiptByEntity(FiscalReceipt r) {
 
 int _kop(double v) => (v * 100).round();
 
-FiscalReceiptItem _priced(FiscalReceiptItem it, int kop, double qty) => FiscalReceiptItem(
-    name: it.name, price: kop / 100, quantity: qty, vat: it.vat, paymentObject: it.paymentObject,
-    markingCode: it.markingCode, markingPermit: it.markingPermit, horeca: it.horeca, entity: it.entity, unit: it.unit);
+FiscalReceiptItem _priced(FiscalReceiptItem it, int kop, double qty) => it.withQuantity(qty, price: kop / 100);
 
 /// Строка с новой суммой [sum] копеек. Цена всегда до копейки — ККТ сверяет
 /// «цена × количество = сумма». Не делится на количество — одна штука

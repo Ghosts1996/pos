@@ -86,9 +86,9 @@ class BillReceipt {
         out.add(now!);
       } else if (now == null) {
         out.add(was.asRefund());
-      } else if (_same(was.items, now.items, (i) => '${i.toJson()}') && _same(_pays(was), _pays(now), (p) => '${p.type}|${_k(p.amount)}')) {
+      } else if (_same(was.items, now.items, _line) && _same(_pays(was), _pays(now), (p) => '${p.type}|${_k(p.amount)}')) {
         continue;
-      } else if (was.creditOnly && _same(was.items, now.items, (i) => '${i.toJson()}')) {
+      } else if (was.creditOnly && _same(was.items, now.items, _line)) {
         final paid = [for (final p in _pays(now)) if (p.type != 'credit') p];
         final sum = _k(paid.fold(0, (a, p) => a + p.amount));
         if (sum > 0.004) out.add(_creditPaid(was, now, paid, sum));
@@ -100,6 +100,10 @@ class BillReceipt {
     }
     return out;
   }
+
+  /// Строка чека для сравнения. Ссылка на строку счёта в кассу не уходит, и у
+  /// чеков, пробитых до обновления, её нет.
+  static String _line(FiscalReceiptItem i) => '${i.toJson()..remove('src')}';
 
   static FiscalReceipt _creditPaid(FiscalReceipt was, FiscalReceipt now, List<FiscalPayment> paid, double sum) => FiscalReceipt(
         receiptId: '${was.receiptId}-pay',

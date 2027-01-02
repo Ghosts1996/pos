@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -157,7 +158,8 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
       if (s.isCancelled) _badge('${s.cancelLabel[0].toUpperCase()}${s.cancelLabel.substring(1)}', AppColors.danger),
       if (s.training) _badge('Учебный', AppColors.warning),
       if (s.closedWithoutPayment) _badge('Без оплаты', AppColors.warning),
-      if (s.refunded) _badge(s.reopenedTo.isNotEmpty ? 'Переоткрыт и исправлен' : 'Возврат', AppColors.danger),
+      if (s.refunded) _badge(s.reopenedTo.isNotEmpty ? 'Переоткрыт и исправлен' : s.refundOf.isNotEmpty ? 'Возврат части чека' : 'Возврат', AppColors.danger),
+      if (!s.refunded && s.partRefunds.isNotEmpty) _badge('Часть блюд вернули', AppColors.warning),
       if (s.reopenedFrom.isNotEmpty) _badge('Исправленный чек', AppColors.brass),
       if (!s.training && !s.closedWithoutPayment && !s.isCancelled)
         s.fiscalReceiptPrinted
@@ -188,6 +190,8 @@ class _ClosedCheckDetailsState extends State<ClosedCheckDetails> {
       if (s.loyaltyClientUid.isNotEmpty && _guest == null) ('Гость', 'с бонусной картой'),
       if (s.precheckAt != null) ('Предчек', _hm(s.precheckAt!)),
       if (s.refundedAt != null) (s.reopenedTo.isNotEmpty ? 'Переоткрыт' : 'Возврат', _dt(s.refundedAt!)),
+      for (final r in s.partRefunds)
+        ('Вернули часть', '${rub((r['sum'] as num?)?.toDouble() ?? 0)}${r['at'] is Timestamp ? ', ${_dt((r['at'] as Timestamp).toDate())}' : ''}'),
       if (s.cancelReason.trim().isNotEmpty) ('Причина отмены', s.cancelReason.trim()),
     ];
 
