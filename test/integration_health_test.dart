@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/build_info.dart';
-import 'package:hookah_pos/models/fiscal_receipt.dart';
 import 'package:hookah_pos/services/egais_service.dart';
 import 'package:hookah_pos/services/integration_health.dart';
 import 'package:hookah_pos/services/kassa_service.dart';

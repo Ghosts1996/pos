@@ -350,17 +350,3 @@ class IntegrationHealth {
     return const LinkState(Link.off, 'Проверка кодов выключена');
   }
 }
-
-/// Что говорят датчики принтера на DLE EOT 2 и DLE EOT 4. null — всё в
-/// порядке или принтер на них не отвечает (байт состояния узнаём по
-/// постоянным битам 1 и 4).
-String? printerSensorIssue(List<int> bytes) {
-  final b = bytes.where((x) => x & 0x93 == 0x12).toList();
-  if (b.length < 2) return null;
-  final cause = b[0], paper = b[1];
-  if (cause & 0x04 != 0) return 'открыта крышка';
-  if (cause & 0x20 != 0 || paper & 0x60 == 0x60) return 'нет бумаги';
-  if (cause & 0x40 != 0) return 'ошибка принтера, выключите и включите его';
-  if (paper & 0x0C == 0x0C) return 'бумага заканчивается';
-  return null;
-}
