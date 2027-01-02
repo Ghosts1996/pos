@@ -172,12 +172,15 @@ async function venue() {
     const x = rnd();
     want.set(id, x < 0.7 ? ["order.closed"] : ["order.closed", "order.refunded"]);
     const away = rnd() < 0.04; // сервер в эту секунду перезапускается
-    if (away) { downs++; if (rnd() < 0.5) hooks.stop(); else for (const u of [...hooks._watchers.values()].flat()) u(); await wait(2); }
+    // Чек уже в базе, а слежение о нём ещё не узнало — и тут остановка (медленный сервер).
+    if (away) { downs++; for (const t = Date.now(); Date.now() < t + 3;); if (rnd() < 0.5) hooks.stop(); else for (const u of [...hooks._watchers.values()].flat()) u(); await wait(2); }
     if (x < 0.7) await ses.doc(id).set(closed);
     else if (x < 0.85) await ses.doc(id).set({ ...closed, ...refunded }); // и продажа, и возврат — без связи
     else { await ses.doc(id).set(closed); if (!away) await wait(rnd() * 4); await ses.doc(id).update(refunded); }
     if (rnd() < 0.2) await ses.doc(id).update({ fiscalReceiptPrinted: true });
-    if (away) { if (hooks._watchers.size) hooks.stop = () => {}; hooks = createWebhooks(deps); hooks.start(); await wait(5); }
+    if (away) { if (hooks._watchers.size) hooks.stop = () => {}; hooks = createWebhooks(deps); hooks.start();
+      if (rnd() < 0.3) { await wait(rnd() * 2); hooks.stop(); hooks = createWebhooks(deps); hooks.start(); } // и сразу ещё раз: первая выдача не успела прийти
+      await wait(5); }
   }
   calm = true;
   const end = Date.now() + 40000;

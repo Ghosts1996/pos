@@ -529,6 +529,7 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
   const changeHooks = new Set();
   function notify() {
     notifyQueued = false;
+    if (!touched.size) return; // уже сообщили — notifyNow
     const paths = [...touched];
     touched.clear();
     for (const h of changeHooks) {
@@ -782,6 +783,8 @@ function createLocalDb({ file = null, persist = null, admin, flushMs = 400, keep
     /** Состояние документа после записи — без сохранения (для проверки правил). */
     computeNext: (cur, data, { merge = false, update = false } = {}) => (update ? applyUpdate(clone(cur) || {}, data) : merge ? mergeInto(clone(cur) || {}, data, true) : mergeInto({}, data, false)),
     unwire,
+    /** Сообщить слежению о записанном сейчас, не дожидаясь своей очереди, — перед остановкой. */
+    notifyNow: notify,
     onChange: (fn) => { changeHooks.add(fn); return () => changeHooks.delete(fn); },
     flush,
     flushSync,
