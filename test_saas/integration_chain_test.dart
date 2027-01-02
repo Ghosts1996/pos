@@ -33,7 +33,6 @@ import 'package:hookah_pos/services/chestny_znak_service.dart';
 import 'package:hookah_pos/services/chestny_znak_api_service.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
 import 'package:hookah_pos/services/kassa_service.dart';
-import 'package:hookah_pos/services/piot_service.dart';
 import 'package:hookah_pos/theme/app_theme.dart';
 import 'package:hookah_pos/utils/constants.dart';
 import 'package:hookah_pos/services/fiscal_queue.dart';
@@ -54,8 +53,6 @@ class _TestAuth implements EngineAuth {
 
 final _url = Platform.environment['LOCAL_DB_URL'] ?? '';
 
-/// Что и в каком порядке случилось: касса и терминал вместе.
-final _log = <String>[];
 
 
 /// Принтер чеков на порту 9100 своего адреса (127.0.0.2 — касса, .3 — кухня…).

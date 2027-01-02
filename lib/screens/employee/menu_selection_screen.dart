@@ -219,7 +219,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
         );
         if (asked?.late != null) {
           unawaited(_cz.settleLate(marking, asked!.late!,
-              receiptId: widget.session.id, onRefused: (why) => mounted ? _showSnack('${menuItem?.name}: $why') : null));
+              receiptId: widget.session.id, onRefused: (why) => mounted ? _showSnack('${menuItem.name}: $why') : null));
         }
       }
     } on ScanProblem catch (e) {
