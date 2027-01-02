@@ -210,34 +210,53 @@ test("сервер перезапустили, пока событие ждал�
   await closed("wait1");
   assert.ok(await until(async () => of("wait1").length === 1 && (await queue()).length === 1, 2000), "ждёт повтора в базе");
   assert.equal((await queue())[0].tenantId, "w1");
-  hooks.stop();
-  // Ещё один — в пути в ту самую секунду, когда сервер останавливают.
-  hooks.start();
-  await wait(100);
-  holdMs = 400;
+  // Ещё чек — пока первый ждёт: в очередь за ним, вперёд не уходит.
   await closed("wait2");
-  assert.ok(await until(() => of("wait2").length === 1, 2000));
+  assert.ok(await until(async () => (await queue()).length === 2, 2000), "оба в базе");
   hooks.stop();
-  assert.equal((await queue()).length, 2, "в очереди и в пути — оба в базе");
-  holdMs = 0;
-  await wait(500); // «в пути» всё-таки дошёл — из очереди убран
-  assert.equal((await queue()).length, 1);
+  assert.equal(of("wait2").length, 0, "второй не обгоняет первого");
+  // Сервер лежит, а касса в это время прислала чек, закрытый без связи двое суток назад, и блюдо сняли с продажи.
+  await set("tenants/w1/sessions/wait3", { status: "closed", closedAt: T(Date.now() - 48 * 3600e3), orderItems: [], paymentCash: 5 });
   const before = got.length;
   hooks.start();
-  assert.ok(await until(() => of("wait1").length === 2, 4000), "дошло после запуска");
+  assert.ok(await until(() => of("wait3").length === 1, 5000), "всё дошло после запуска");
   assert.equal(of("wait1")[0].json.id, of("wait1")[1].json.id, "тот же id события");
   await wait(300);
   assert.equal((await queue()).length, 0);
-  assert.deepEqual(got.slice(before).map((g) => g.json.data.id), ["wait1"], "прошлые чеки заново не ушли");
+  assert.deepEqual(got.slice(before).map((g) => g.json.data.id), ["wait1", "wait2", "wait3"], "по порядку, прошлые чеки заново не ушли");
+  const seq = got.slice(before).map((g) => g.json.seq);
+  assert.ok(seq[0] < seq[1] && seq[1] < seq[2], "номера растут");
+  // Ещё один перезапуск — тишина.
+  hooks.stop();
+  hooks.start();
+  await wait(1500);
+  assert.equal(got.length, before + 3);
 });
 
-test("касса вернулась в сеть с сотней чеков — приёмнику не больше четырёх разом", async () => {
+test("вебхук выключился — события ждут и уходят, когда его включили", async () => {
+  const closed = (id) => set(`tenants/w1/sessions/${id}`, { status: "closed", closedAt: T(Date.now()), orderItems: [], paymentCash: 1 });
+  const hook = async () => (await call("/webhooks", me.idToken, { tenantId: "w1", action: "list" })).json.hooks[0];
+  const before = got.length;
+  failNext = 20;
+  await closed("off1");
+  await closed("off2");
+  assert.ok(await until(async () => (await hook()).active === false, 9000), "двадцать неудач — выключен");
+  assert.equal((await hook()).waiting, 2, "владелец видит, сколько ждёт");
+  assert.deepEqual([...new Set(got.slice(before).map((g) => g.json.data.id))], ["off1"]);
+  const r = await call("/webhooks", me.idToken, { tenantId: "w1", action: "update", hookId: (await hook()).id, active: true });
+  assert.equal(r.status, 200);
+  assert.ok(await until(() => got.some((g) => g.json.data.id === "off2"), 3000));
+  await wait(200);
+  assert.deepEqual(got.slice(before + 20).map((g) => g.json.data.id), ["off1", "off2"]);
+});
+
+test("касса вернулась в сеть с сотней чеков — приёмнику по одному", async () => {
   holdMs = 15;
   maxInWork = 0;
   for (let i = 0; i < 100; i++) set(`tenants/w1/sessions/many${i}`, { status: "closed", closedAt: T(Date.now() - i * 60e3), orderItems: [], paymentCash: 1 });
   const ids = () => new Set(got.map((g) => g.json.data && g.json.data.id).filter((x) => /^many/.test(x || "")));
   assert.ok(await until(() => ids().size === 100, 8000), `дошли ${ids().size} из 100`);
-  assert.ok(maxInWork <= 4, `разом ${maxInWork}`);
+  assert.equal(maxInWork, 1, `разом ${maxInWork}`);
   holdMs = 0;
 });
 

@@ -9,7 +9,9 @@
 // ({{data.paid}} и т. п.), авторизация — Bearer, свой заголовок, Basic или
 // только подпись X-ZalPOS-Signature (HMAC-SHA256). Только внешние адреса
 // (checkUrl + resolvePublic — защита от SSRF), повторы, выключение после 20
-// неудач подряд с сигналом владельцу.
+// неудач подряд с сигналом владельцу. Порядок и «один раз» — outbox.js.
+// Чеки, закрытые без связи, приходят позже: итоги того дня и месяца
+// отправляются заново с пометкой corrected — получатель заменяет прежние.
 //
 // Приём: POST (для СКУД — и GET) на /api/v1/connect/<ключ>:
 //   skud    — проход по карте: код → сотрудник (сопоставление в кабинете),
@@ -27,10 +29,12 @@
 
 const crypto = require("crypto");
 const { CATALOG, CATEGORIES, presetOf } = require("./connectors-catalog");
-const { createOutbox } = require("./outbox");
+const { createOutbox, verdictOf } = require("./outbox");
 
 const MAX_PER_TENANT = 10;
 const MAX_FAILS = 20;
+const WARN_FAILS = 5; // столько неудач подряд — владельцу первое сообщение
+const LATE_MS = 3600e3; // чек пришёл позже своего времени: касса была без связи
 const RECENT = 15;
 const RETRY_MS = [60e3, 5 * 60e3, 30 * 60e3];
 const EXTRA_EVENTS = {
@@ -116,7 +120,9 @@ function parseSkud(j, now) {
   else if (typeof t === "string" && !Number.isNaN(Date.parse(t))) at = Date.parse(t);
   if (Math.abs(at - now) > 3 * 86400e3) at = now; // часы контроллера сбиты — берём время приёма
   const door = String(j.door ?? j.point ?? j.reader ?? "").replace(/[<>]/g, "").slice(0, 40);
-  return { code, dir, at, door };
+  // Повтор того же прохода узнаём по номеру события или времени с контроллера (просто id — часто номер двери).
+  const ref = String(j.eventId ?? (t === undefined || t === null || t === "" ? "" : `${j.id ?? ""}|${t}`)).slice(0, 80);
+  return { code, dir, at, door, ref };
 }
 
 function parsePms(j) {
@@ -127,7 +133,9 @@ function parsePms(j) {
     : /^(checkout|check_out|departure|выезд|out|free|свободен)$/.test(ev) ? false : null;
   if (occupied === null) return null;
   const date = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : "");
-  return { room, occupied, checkout: date(j.checkout ?? j.departure ?? j.to) };
+  const t = j.at ?? j.time ?? j.timestamp ?? j.updatedAt;
+  const at = typeof t === "number" && t > 1e9 ? (t < 1e12 ? t * 1000 : t) : typeof t === "string" ? Date.parse(t) || 0 : 0;
+  return { room, occupied, checkout: date(j.checkout ?? j.departure ?? j.to), ...(at ? { at } : {}), ...(j.eventId ? { ref: String(j.eventId).slice(0, 80) } : {}) };
 }
 
 // ---------------------------------------------------------------- сервер
@@ -142,7 +150,7 @@ function createConnectors(deps) {
     retryMs = process.env.CONNECTORS_RETRY_MS ? process.env.CONNECTORS_RETRY_MS.split(",").map(Number) : RETRY_MS,
     timeoutMs = 10000, dailySummary = null,
   } = deps;
-  const { checkUrl, post, sign, randomToken, EVENTS } = require("./webhooks");
+  const { checkUrl, post, sign, randomToken, stableId, EVENTS } = require("./webhooks");
   const { verifySignature } = require("./vision");
   const Timestamp = admin.firestore.Timestamp;
   const col = () => db().collection("connectors");
@@ -155,8 +163,10 @@ function createConnectors(deps) {
   const hits = new Map();
   const runtime = new Map(); // id → {fails, recent}
   const outbox = createOutbox({ db, admin, name: "connectorQueue", retryMs, now, send: async ({ to, event, attempt }) => {
+    const c = conns.get(to);
+    if (!c || c.deleted) return "drop";
     const r = await deliver({ id: to }, event, attempt);
-    return !r ? "drop" : r.status >= 200 && r.status < 300 ? "ok" : "retry";
+    return r ? verdictOf(r.status) : "hold";
   } });
 
   const active = (c) => c && c.active !== false && !c.deleted;
@@ -164,7 +174,7 @@ function createConnectors(deps) {
   const sending = (c) => c.mode === "out" || c.mode === "both";
 
   function extraTenants() {
-    return [...new Set([...conns.values()].filter((c) => active(c) && sending(c) && (c.events || []).some((e) => EVENTS[e])).map((c) => c.tenantId))];
+    return [...new Set([...conns.values()].filter((c) => active(c) && sending(c) && (c.events || []).some((e) => ALL_EVENTS[e])).map((c) => c.tenantId))];
   }
 
   function enrich(event) {
@@ -209,27 +219,34 @@ function createConnectors(deps) {
     }
     Object.assign(c, patch);
     await col().doc(c.id).set(patch, { merge: true }).catch(() => {});
+    let host = "";
+    try { host = new URL(c.url).hostname; } catch (_) {}
+    if (fails === WARN_FAILS) ownerAlert(c.tenantId, `⚠️ Коннектор «${c.name}» (${host}) не принимает события (ответ: ${rec.status || rec.error || "нет связи"}). Ничего не потеряно: ждут в очереди и уйдут, когда система ответит.`).catch(() => {});
     if (patch.active === false) {
-      let host = "";
-      try { host = new URL(c.url).hostname; } catch (_) {}
-      await ownerAlert(c.tenantId, `⚠️ Коннектор «${c.name}» (${host}) выключен: ${MAX_FAILS} неудачных отправок подряд. Проверьте адрес и ключ в Кабинет · «Настройки» → «Коннекторы».`).catch(() => {});
+      await ownerAlert(c.tenantId, `⚠️ Коннектор «${c.name}» (${host}) выключен: ${MAX_FAILS} неудачных отправок подряд. Проверьте адрес и ключ в Кабинет · «Настройки» → «Коннекторы» и включите снова: недошедшие события отправим.`).catch(() => {});
       return null;
     }
     return rec;
   }
 
-  /** Событие от вебхуков (общий поток событий точки). */
-  function onEvent(tid, event) {
-    const list = ofTenant(tid).filter((c) => sending(c) && (c.events || []).includes(event.type));
-    if (!list.length) return 0;
-    const ev = enrich(event);
-    for (const c of list) outbox.push(c.id, tid, ev);
-    return list.length;
-  }
+  const wants = (tid, type) => ofTenant(tid).filter((c) => sending(c) && (c.events || []).includes(type));
 
-  async function emitOwn(tid, type, data) {
-    const event = { id: `evt_${randomToken(20)}`, type, createdAt: new Date(now()).toISOString(), venueId: tid, data };
-    const list = ofTenant(tid).filter((c) => sending(c) && (c.events || []).includes(type));
+  /** Событие от вебхуков (общий поток событий точки) → { count, saved: когда всё в очереди }. */
+  function queue(tid, event) {
+    const ev = enrich(event);
+    const saved = wants(tid, event.type).map((c) => outbox.push(c.id, tid, ev).saved);
+    const at = Date.parse(event.createdAt);
+    const count = saved.length;
+    if (event.type === "order.closed" && now() - at > LATE_MS && (wants(tid, "finance.daily").length || wants(tid, "ledger.month").length)) {
+      saved.push(stateCol().doc(tid).set({ late: admin.firestore.FieldValue.arrayUnion(Math.floor(at / 3600e3)) }, { merge: true }));
+    }
+    return { count, saved: Promise.all(saved) };
+  }
+  const onEvent = (tid, event) => queue(tid, event).count;
+
+  async function emitOwn(tid, type, data, id) {
+    const event = { id: id || `evt_${randomToken(20)}`, type, createdAt: new Date(now()).toISOString(), venueId: tid, data };
+    const list = wants(tid, type);
     await Promise.all(list.map((c) => outbox.push(c.id, tid, event)));
     return list.length;
   }
@@ -254,26 +271,45 @@ function createConnectors(deps) {
     if (nowP.hour < 7) return;
     const st = (await stateCol().doc(tid).get().catch(() => null))?.data?.() || {};
     const yesterday = localParts(tz, now() - 86400e3).ymd;
-    if (wantDaily && dailySummary && st.daily !== yesterday) {
-      const data = await dailySummary(tid, yesterday, tz).catch((e) => ({ error: e.message || String(e) }));
-      if (!data.error) {
-        await emitOwn(tid, "finance.daily", { date: yesterday, ...data });
-        await stateCol().doc(tid).set({ daily: yesterday }, { merge: true });
+    const late = Array.isArray(st.late) ? st.late : [];
+    const lateDays = new Set(late.map((h) => localParts(tz, h * 3600e3).ymd));
+    let done = true; // все поздние чеки учтены
+    const daily = async (ymd, again) => {
+      const data = await dailySummary(tid, ymd, tz).catch((e) => ({ error: e.message || String(e) }));
+      if (data.error) { if (again) done = false; return false; }
+      const body = { date: ymd, ...data, ...(again ? { corrected: true } : {}) };
+      await emitOwn(tid, "finance.daily", body, stableId(tid, "finance.daily", JSON.stringify(body)));
+      return true;
+    };
+    if (wantDaily && dailySummary) {
+      // Сервер или почасовая проверка пропустили день — досылаем, но не дальше недели.
+      const days = [];
+      for (let i = 7; i >= 1; i--) { const d = localParts(tz, now() - i * 86400e3).ymd; if (st.daily ? d > st.daily : d === yesterday) days.push(d); }
+      for (const d of days) {
+        if (!(await daily(d, false))) break;
+        await stateCol().doc(tid).set({ daily: d }, { merge: true });
       }
+      if (st.daily) for (const d of [...lateDays].sort()) if (d <= st.daily) await daily(d, true);
     }
     const [y, m] = nowP.ym.split("-").map(Number);
     const prev = new Date(Date.UTC(y, m - 2, 1));
     const prevYm = `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, "0")}`;
-    if (wantMonth && ledger && nowP.day >= 3 && st.month !== prevYm) {
+    const monthAgain = st.month === prevYm && [...lateDays].some((d) => d.slice(0, 7) === prevYm);
+    if (wantMonth && ledger && nowP.day >= 3 && (st.month !== prevYm || monthAgain)) {
+      if (monthAgain && ledger.invalidate) ledger.invalidate(tid);
       const rep = await ledger.report(tid, prevYm, prevYm).catch((e) => ({ error: e.message || String(e) }));
-      if (!rep.error) {
-        await emitOwn(tid, "ledger.month", {
+      if (rep.error) done = false;
+      else {
+        const body = {
           month: prevYm, pnl: rep.pnl, balance: rep.balance, cashflow: rep.cashflow,
           trial: rep.trial.rows.map((r) => ({ acc: r.acc, name: r.name, openD: r.openD, openC: r.openC, turnD: r.turnD, turnC: r.turnC, closeD: r.closeD, closeC: r.closeC })),
-        });
+          ...(monthAgain ? { corrected: true } : {}),
+        };
+        await emitOwn(tid, "ledger.month", body, stableId(tid, "ledger.month", JSON.stringify(body)));
         await stateCol().doc(tid).set({ month: prevYm }, { merge: true });
       }
     }
+    if (late.length && done) await stateCol().doc(tid).set({ late: admin.firestore.FieldValue.arrayRemove(...late) }, { merge: true });
   }
 
   // Проходы СКУД хранятся 180 дней (политика ПД, раздел 7) — старые удаляем раз в сутки.
@@ -317,6 +353,8 @@ function createConnectors(deps) {
         if (ch.type === "removed") { conns.delete(ch.doc.id); continue; }
         const d = { ...(old || {}), ...ch.doc.data(), id: ch.doc.id };
         conns.set(ch.doc.id, d);
+        // Включили снова или поправили адрес и ключ — очередь уходит сразу.
+        if (old && active(d) && (!active(old) || old.url !== d.url || old.credEnc !== d.credEnc)) outbox.resume(ch.doc.id);
         if (d.inKeyHash && !d.deleted) byKey.set(d.inKeyHash, ch.doc.id);
       }
       if (webhooks && webhooks.syncWatchers) webhooks.syncWatchers();
@@ -384,25 +422,52 @@ function createConnectors(deps) {
     return inEntry(c, j, res);
   }
 
+  // Контроллер без часов и номеров повторяет «вызов URL», если не дождался ответа:
+  // та же карта в ту же дверь и в ту же сторону за 10 секунд — один проход.
+  const PASS_TWIN_MS = 10e3;
+  const passes = new Map();
+  function passTime(key) {
+    const at = passes.get(key);
+    if (at && now() - at < PASS_TWIN_MS) return at;
+    if (passes.size > 5000) passes.clear();
+    passes.set(key, now());
+    return now();
+  }
+
   async function inSkud(c, j, res) {
     const p = parseSkud(j, now());
     if (!p) return sendJson(res, 400, { error: "Нужен код карты: code (или card, key, uid)" });
     const codeHash = sha(`${c.tenantId}|${p.code}`).slice(0, 24);
     const employeeId = (c.mapping || {})[codeHash] || null;
-    const id = crypto.createHash("sha1").update(`${c.id}|${codeHash}|${p.at}|${p.dir}`).digest("hex").slice(0, 24);
-    await tenant(c.tenantId).collection("accessEvents").doc(id).set({
-      at: Timestamp.fromMillis(p.at), dir: p.dir, codeHash, codeTail: p.code.slice(-4), employeeId, door: p.door, connectorId: c.id,
+    const who = `${c.id}|${codeHash}|${p.dir}`;
+    const moment = p.ref || passTime(`${who}|${p.door}`);
+    const id = crypto.createHash("sha1").update(`${who}|${moment}`).digest("hex").slice(0, 24);
+    const ref = tenant(c.tenantId).collection("accessEvents").doc(id);
+    // Повтор не сдвигает время прохода и не отвязывает сотрудника.
+    const created = await db().runTransaction(async (tx) => {
+      if ((await tx.get(ref)).exists) return false;
+      tx.set(ref, { at: Timestamp.fromMillis(p.ref ? p.at : moment), dir: p.dir, codeHash, codeTail: p.code.slice(-4), employeeId, door: p.door, connectorId: c.id });
+      return true;
     });
-    return sendJson(res, 200, { ok: true, id, known: !!employeeId });
+    return sendJson(res, 200, { ok: true, id, known: !!employeeId, created });
   }
 
   async function inPms(c, j, res) {
     const p = parsePms(j);
     if (!p) return sendJson(res, 400, { error: "Нужно: room (номер) и event: checkin или checkout" });
-    await tenant(c.tenantId).collection("pmsRooms").doc(p.room.replace(/[^0-9A-Za-zА-Яа-яЁё-]/g, "_")).set({
-      room: p.room, occupied: p.occupied, checkout: p.checkout, updatedAt: Timestamp.fromMillis(now()), connectorId: c.id,
-    }, { merge: true });
-    return sendJson(res, 200, { ok: true, room: p.room, occupied: p.occupied });
+    const ref = tenant(c.tenantId).collection("pmsRooms").doc(p.room.replace(/[^0-9A-Za-zА-Яа-яЁё-]/g, "_"));
+    // Запоздалый повтор «заезда» после «выезда» номер снова не займёт.
+    const fresh = await db().runTransaction(async (tx) => {
+      const s = (await tx.get(ref)).data() || {};
+      const refs = Array.isArray(s.refs) ? s.refs : [];
+      if ((p.ref && refs.includes(p.ref)) || (p.at && toMs(s.eventAt) > p.at)) return false;
+      tx.set(ref, {
+        room: p.room, occupied: p.occupied, checkout: p.checkout, updatedAt: Timestamp.fromMillis(now()), connectorId: c.id,
+        ...(p.at ? { eventAt: Timestamp.fromMillis(p.at) } : {}), ...(p.ref ? { refs: [...refs, p.ref].slice(-20) } : {}),
+      }, { merge: true });
+      return true;
+    });
+    return sendJson(res, 200, { ok: true, room: p.room, occupied: p.occupied, ...(fresh ? {} : { ignored: true }) });
   }
 
   async function pmsCharges(c, u, res) {
@@ -455,6 +520,7 @@ function createConnectors(deps) {
     id: c.id, preset: c.preset, name: c.name, mode: c.mode, url: c.url || "", auth: c.auth, header: c.header || "",
     credential: c.credMask || "", events: c.events || [], accepts: c.accepts || [], template: c.template || "",
     keyOnly: c.keyOnly === true, active: active(c), disabledReason: c.active === false ? c.disabledReason || null : null,
+    waiting: outbox.waiting(c.id),
     inbound: c.inKeyMask ? `${publicBase}/api/v1/connect/${c.inKeyMask}` : "",
     lastAt: iso(c.lastAt), lastStatus: c.lastStatus ?? null, fails: Number(c.fails) || 0, lastInboundAt: iso(c.lastInboundAt),
     recent: (c.recent || []).slice(0, 10).map((r) => ({ ...r, at: new Date(r.at).toISOString() })),
@@ -615,7 +681,7 @@ function createConnectors(deps) {
     throw new HttpError(400, "Неизвестное действие");
   }
 
-  return { handle, handleInbound, start, stop, tick, cleanupAccess, onEvent, extraTenants, deliver, emitOwn, _conns: conns };
+  return { handle, handleInbound, start, stop, tick, cleanupAccess, onEvent, queue, extraTenants, deliver, emitOwn, _conns: conns };
 }
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };

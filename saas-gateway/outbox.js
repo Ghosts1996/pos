@@ -1,113 +1,195 @@
 "use strict";
 /**
  * Очередь отправки событий наружу (вебхуки, коннекторы).
- * - Не больше parallel отправок одному получателю разом: касса вернулась в
- *   сеть с сотней чеков — приёмник не захлебнётся и не попадёт в «20 неудач».
- * - Не доставлено — повтор по расписанию retryMs. Ждущие повтора лежат в базе,
- *   а не в памяти: сервер обновляется часто, и перезапуск раньше их стирал.
+ * - Событие сначала ложится в базу и только потом уходит: сервер можно
+ *   перезапустить или выключить в любую секунду — ничего не пропадёт.
+ * - Одному получателю — по одному и по порядку: возврат не обгонит продажу,
+ *   старый повтор не придёт после свежих данных. У каждого события есть
+ *   номер seq — он только растёт, получатель может отбросить устаревшее.
+ * - Получатель не отвечает (нет связи, 5xx, неверный ключ) — ждёт вся его
+ *   очередь: retryMs, дальше раз в час. Ничего не выбрасываем.
+ * - Получатель отказал именно этому событию (400, 422…) — откладываем его и
+ *   всё про тот же чек, бронь или блюдо; остальное идёт дальше. Отказ после
+ *   всех повторов — событие снимаем.
  * Повтор приходит с тем же id события — получатель обрабатывает его один раз.
  */
 
 const START_DELAY_MS = 1000;
 const START_STEP_MS = 200;
+const DOWN_MAX_MS = 3600e3;
+// Дольше касса без связи не работает — и очередь выключенного получателя не держим.
+const KEEP_MS = 15 * 86400e3;
+const REJECTED = new Set([400, 406, 409, 413, 415, 422]);
+
+/** Ответ получателя → что делать с событием. */
+const verdictOf = (status) => (status >= 200 && status < 300 ? "ok" : REJECTED.has(status) ? "reject" : "down");
 
 /**
  * name — коллекция очереди; send({ to, tenantId, event, attempt }) →
- * "ok" (доставлено), "retry" (не вышло) или "drop" (получателя больше нет).
+ * "ok" — доставлено; "down" — получатель недоступен; "reject" — отказал этому
+ * событию; "hold" — получатель выключен, подождём resume(); "drop" — удалён.
  */
-function createOutbox({ db, admin, name, send, retryMs, parallel = 4, now = () => Date.now(), log = console }) {
-  const timers = new Map(); // ключ → таймер повтора
-  const lanes = new Map(); // получатель → { busy: Set, waiting: [] }
+function createOutbox({ db, admin, name, send, retryMs, now = () => Date.now(), log = console, downMaxMs = DOWN_MAX_MS }) {
+  const lanes = new Map(); // получатель → { items, busy, held, timer, tries }
   let stopped = false;
+  let ready = true; // пока читаем очередь из базы, новое ждёт за старым
+  let lastSeq = 0;
+  let run = 0;
   const ref = (key) => db().collection(name).doc(key);
-  const keyOf = (rec) => `${rec.to}_${rec.event.id}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 200);
+  const keyOf = (to, event) => `${to}_${event.id}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 200);
+  /** О чём событие: чек и его возврат, бронь и её перенос — одно и то же. */
+  const objectOf = (e) => String((e.data && e.data.id) || e.type);
+  const nextSeq = () => (lastSeq = Math.max(lastSeq + 1, now() * 1000));
+  const oops = (what) => (e) => log.error(`${name} ${what}:`, (e && e.message) || e);
 
-  function arm(key, at) {
-    clearTimeout(timers.get(key));
-    if (stopped) return; // остановка — запись дождётся следующего запуска
-    const t = setTimeout(() => {
-      timers.delete(key);
-      fire(key).catch((e) => log.error(`${name} ${key}:`, e.message || e));
-    }, Math.max(0, Math.min(at - now(), 2 ** 31 - 1)));
-    if (t.unref) t.unref();
-    timers.set(key, t);
+  function laneOf(to) {
+    let lane = lanes.get(to);
+    if (!lane) lanes.set(to, (lane = { to, items: [], busy: null, held: false, timer: null, tries: 0 }));
+    return lane;
   }
 
-  async function save(rec, delayMs) {
-    const key = keyOf(rec);
-    const at = now() + delayMs;
-    arm(key, at);
-    await ref(key).set({
-      to: rec.to, tenantId: rec.tenantId, event: JSON.stringify(rec.event), attempt: rec.attempt,
-      at: admin.firestore.Timestamp.fromMillis(at),
+  function pause(lane, ms) {
+    clearTimeout(lane.timer);
+    lane.timer = setTimeout(() => { lane.timer = null; pump(lane); }, Math.max(0, Math.min(ms, 2 ** 31 - 1)));
+    if (lane.timer.unref) lane.timer.unref();
+    settle(lane);
+  }
+  /** Кто ждал первой попытки — дальше не ждёт: событие в базе и уйдёт само. */
+  const settle = (lane) => { for (const it of lane.items) it.resolve("waiting"); };
+
+  function take(lane, it) {
+    const i = lane.items.indexOf(it);
+    if (i >= 0) lane.items.splice(i, 1);
+    return ref(it.key).delete().catch(oops(it.key));
+  }
+
+  function pump(lane) {
+    if (stopped || !ready || lane.busy || lane.held || lane.timer) return;
+    const wait = new Set(); // отложенные чеки, брони, блюда: их продолжение ждёт
+    const it = lane.items.find((x) => {
+      if (x.parked || wait.has(x.object)) { wait.add(x.object); return false; }
+      return true;
+    });
+    if (!it) { if (lane.items.length) settle(lane); else lanes.delete(lane.to); return; }
+    lane.busy = it;
+    attempt(lane, it).catch(oops(lane.to)).then(() => {
+      lane.busy = null;
+      if (alive(lane)) pump(lane);
     });
   }
 
-  async function fire(key) {
-    const d = stopped ? null : (await ref(key).get()).data();
-    if (!d) return;
-    await enqueue({ to: d.to, tenantId: d.tenantId, event: JSON.parse(d.event), attempt: Number(d.attempt) || 0, saved: true });
-  }
+  const alive = (lane) => lanes.get(lane.to) === lane;
 
-  function enqueue(rec) {
-    let lane = lanes.get(rec.to);
-    if (!lane) lanes.set(rec.to, (lane = { busy: new Set(), waiting: [] }));
-    return new Promise((resolve) => {
-      lane.waiting.push({ rec, resolve });
-      pump(rec.to);
-    });
-  }
-
-  function pump(to) {
-    const lane = lanes.get(to);
-    if (!lane || stopped) return;
-    while (lane.busy.size < parallel && lane.waiting.length) {
-      const { rec, resolve } = lane.waiting.shift();
-      lane.busy.add(rec);
-      attempt(rec).catch((e) => log.error(`${name}:`, e.message || e)).then((r) => {
-        lane.busy.delete(rec);
-        resolve(r);
-        pump(to);
-      });
+  async function attempt(lane, it) {
+    await it.saved;
+    const r = await Promise.resolve(send({ to: lane.to, tenantId: it.tenantId, event: it.event, attempt: it.attempt }))
+      .catch((e) => { oops(lane.to)(e); return "down"; });
+    if (r === "ok") { lane.tries = 0; await take(lane, it); return it.resolve(r); }
+    if (r === "drop") {
+      await Promise.all([...lane.items].map((x) => { x.resolve(r); return take(lane, x); }));
+      return undefined;
     }
-    if (!lane.busy.size && !lane.waiting.length) lanes.delete(to);
+    it.resolve(r);
+    if (!alive(lane)) return undefined; // остановили: запись в базе, уйдёт после запуска
+    if (r === "hold") { lane.held = true; return settle(lane); }
+    it.attempt++;
+    if (r !== "reject") {
+      pause(lane, Math.min(retryMs[Math.min(lane.tries++, retryMs.length - 1)] ?? downMaxMs, downMaxMs));
+      return ref(it.key).update({ attempt: it.attempt }).catch(oops(it.key));
+    }
+    lane.tries = 0;
+    if (it.rejects >= retryMs.length) return take(lane, it);
+    it.parked = setTimeout(() => { it.parked = null; pump(lane); }, retryMs[it.rejects++]);
+    if (it.parked.unref) it.parked.unref();
+    return ref(it.key).update({ attempt: it.attempt, rejects: it.rejects }).catch(oops(it.key));
   }
 
-  async function attempt(rec) {
-    const r = await Promise.resolve(send(rec)).catch((e) => { log.error(`${name} ${rec.to}:`, e.message || e); return "retry"; });
-    if (r === "retry" && rec.attempt < retryMs.length) await save({ ...rec, attempt: rec.attempt + 1 }, retryMs[rec.attempt]);
-    else if (rec.saved) await ref(keyOf(rec)).delete();
-    return r;
+  /**
+   * Новое событие получателю. Ответ — после первой попытки (или сразу, если
+   * очередь стоит); поле saved — когда событие уже в базе.
+   */
+  function push(to, tenantId, event) {
+    const lane = laneOf(to);
+    const key = keyOf(to, event);
+    const twin = lane.items.find((x) => x.key === key);
+    if (twin) return twin.done;
+    const seq = nextSeq();
+    const it = { key, tenantId, event: { ...event, seq }, seq, object: objectOf(event), attempt: 0, rejects: 0, parked: null };
+    it.done = new Promise((resolve) => { it.resolve = resolve; });
+    it.saved = ref(key).set({
+      to, tenantId, event: JSON.stringify(it.event), seq, attempt: 0, rejects: 0, at: admin.firestore.Timestamp.fromMillis(now()),
+    }).catch(oops(key));
+    it.done.saved = it.saved;
+    lane.items.push(it);
+    if (lane.held || lane.timer || stopped) it.resolve("waiting");
+    pump(lane);
+    return it.done;
   }
 
-  /** После запуска сервера: что не доставлено — по очереди, а не всё разом. */
+  /** После запуска сервера: что не доставлено — по порядку, получатели по очереди. */
   async function start() {
     stopped = false;
+    ready = false;
+    const mine = ++run;
     const ms = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : 0);
-    const list = (await db().collection(name).get()).docs.map((d) => ({ key: d.id, at: ms(d.data().at) })).sort((a, b) => a.at - b.at);
-    list.forEach((x, i) => arm(x.key, Math.max(x.at, now() + START_DELAY_MS + i * START_STEP_MS)));
-    return list.length;
+    try {
+      const old = [];
+      for (const doc of (await db().collection(name).get()).docs) {
+        const d = doc.data();
+        let event = null;
+        try { event = JSON.parse(d.event); } catch (_) { /* испорченная запись */ }
+        const seq = Number(d.seq) || (Date.parse((event || {}).createdAt) || ms(d.at)) * 1000;
+        if (!event || !d.to || seq < (now() - KEEP_MS) * 1000) { await doc.ref.delete(); continue; }
+        old.push({ to: String(d.to), key: doc.id, tenantId: d.tenantId, event: event.seq ? event : { ...event, seq }, seq, object: objectOf(event),
+          attempt: Number(d.attempt) || 0, rejects: Number(d.rejects) || 0, parked: null, saved: Promise.resolve(), resolve: () => {} });
+      }
+      if (mine !== run) return 0;
+      old.sort((a, b) => a.seq - b.seq);
+      const fresh = new Map();
+      for (const it of old) {
+        const lane = laneOf(it.to);
+        if (lane.items.some((x) => x.key === it.key)) continue;
+        lane.items.push(it);
+        fresh.set(it.to, lane);
+      }
+      let i = 0;
+      for (const lane of fresh.values()) {
+        lane.items.sort((a, b) => a.seq - b.seq);
+        pause(lane, START_DELAY_MS + i++ * START_STEP_MS);
+      }
+      lastSeq = Math.max(lastSeq, old.length ? old[old.length - 1].seq : 0);
+      return old.length;
+    } finally {
+      if (mine === run) { ready = true; for (const lane of [...lanes.values()]) pump(lane); }
+    }
   }
 
-  /** Остановка: что стоит в очереди и что в пути — в базу, отправим после запуска. */
+  /** Остановка: всё недоставленное уже в базе — отправим после запуска. */
   function stop() {
     stopped = true;
-    for (const t of timers.values()) clearTimeout(t);
-    timers.clear();
+    run++;
     for (const lane of lanes.values()) {
-      for (const rec of [...lane.busy, ...lane.waiting.map((x) => x.rec)]) {
-        save(rec, 0).catch((e) => log.error(`${name}:`, e.message || e));
-        rec.saved = true;
-      }
-      for (const x of lane.waiting) x.resolve("retry");
+      clearTimeout(lane.timer);
+      for (const it of lane.items) { clearTimeout(it.parked); it.resolve("waiting"); }
     }
     lanes.clear();
   }
 
-  /** Новое событие получателю; ответ — после первой попытки. */
-  const push = (to, tenantId, event) => enqueue({ to, tenantId, event, attempt: 0 });
+  /** Получателя включили снова или поправили адрес — не ждём, пробуем сразу. */
+  function resume(to) {
+    const lane = lanes.get(to);
+    if (!lane) return;
+    lane.held = false;
+    lane.tries = 0;
+    clearTimeout(lane.timer);
+    lane.timer = null;
+    pump(lane);
+  }
 
-  return { push, start, stop };
+  /** Сколько событий ждёт отправки получателю. */
+  const waiting = (to) => (lanes.get(to) ? lanes.get(to).items.length : 0);
+
+  return { push, start, stop, resume, waiting };
 }
 
-module.exports = { createOutbox };
+module.exports = { createOutbox, verdictOf };

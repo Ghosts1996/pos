@@ -279,6 +279,7 @@ void main() {
       final t = 'day$run${horeca ? 'h' : 's'}';
       await post('/__seed', {'path': 'tenants/$t', 'data': {'name': 'День', 'slug': t, 'status': 'active'}});
       await post('/__seed', {'path': 'tenantMembers/${t}_ownerA', 'data': {'tenantId': t, 'userId': 'ownerA', 'role': 'owner', 'status': 'active'}});
+      await post('/__events', {'tenant': t});
       AppScope.enterTenant(t);
       final ofd = _Ofd(rnd), piot = _Piot(ofd, rnd), egais = _Egais();
       await piot.start();
@@ -808,6 +809,23 @@ void main() {
         return o['type'] == 'accrual' || o['type'] == 'redeem_cancelled' ? a + v : a - v;
       });
       expect((guest['bonusBalance'] as num).toDouble(), closeTo(5000 + bonusOps, 0.005));
+
+      // Внешние системы (вебхуки, коннекторы): каждый чек — одна продажа, потом
+      // возврат, со своим настоящим временем, даже если касса была без связи.
+      final heard = (jsonDecode((await http.post(Uri.parse('$_url/__events'), body: jsonEncode({'tenant': t, 'read': true}))).body) as Map)['events'] as List;
+      List<Map<String, dynamic>> events(String type) => [for (final e in heard) if (e['type'] == type) Map<String, dynamic>.from(e as Map)];
+      final sales = events('order.closed'), backs = events('order.refunded');
+      expect([for (final e in sales) e['data']['id']]..sort(), [for (final s in closed) s['id']]..sort(), reason: 'каждая продажа — одно событие');
+      expect([for (final e in backs) e['data']['id']]..sort(), [for (final s in returned) s['id']]..sort(), reason: 'каждый возврат — одно событие');
+      expect(sales.fold<int>(0, (a, e) => a + _kop(e['data']['paid'] as num)), sum(closed, 'paymentCash') + sum(closed, 'paymentCard'), reason: 'деньги в событиях');
+      final closedAt = {for (final s in closed) s['id']: (s['closedAt'] as Timestamp).millisecondsSinceEpoch};
+      for (final e in sales) {
+        expect(DateTime.parse(e['createdAt'] as String).millisecondsSinceEpoch, closedAt[e['data']['id']], reason: 'время продажи, а не прихода');
+      }
+      for (final e in backs) {
+        expect(e['seq'] as num, greaterThan(sales.firstWhere((s) => s['data']['id'] == e['data']['id'])['seq'] as num), reason: 'возврат после продажи');
+      }
+      expect(events('shift.closed').length, 1);
 
       // Вторая касса с чистой памятью и кабинет видят то же самое.
       final second = LocalEngine(baseUrl: _url, storageDir: Directory.systemTemp.createTempSync('day2'), auth: _TestAuth())..start();

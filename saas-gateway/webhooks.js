@@ -4,9 +4,10 @@
 //
 // Владелец в кабинете (Настройки → «Вебхуки») добавляет адрес и выбирает
 // события; секрет подписи показывается один раз. Сервер сам следит за
-// данными точки и отправляет события, при сбое повторяет (1 мин, 5 мин,
-// 30 мин, 2 ч, 6 ч). 20 неудачных отправок подряд — вебхук выключается,
-// владельцу сигнал в бот заведения.
+// данными точки и отправляет события по одному и по порядку, при сбое
+// повторяет (1 мин, 5 мин, 30 мин, дальше раз в час). 20 неудачных отправок
+// подряд — вебхук выключается, владельцу сигнал в бот заведения; недошедшее
+// ждёт в очереди и уйдёт, когда его включат.
 //
 // Как и в открытом API, персональных данных гостей и сотрудников в событиях
 // нет: ни имён, ни телефонов, ни адресов доставки, ни комментариев.
@@ -18,7 +19,7 @@
 
 const crypto = require("crypto");
 const { privateIp, resolvePublic, safeRequest } = require("./net-guard");
-const { createOutbox } = require("./outbox");
+const { createOutbox, verdictOf } = require("./outbox");
 const { checkOut, shiftOut } = require("./open-api");
 const { reviewOut } = require("./reviews");
 
@@ -33,7 +34,8 @@ const LOOKBACK_MS = 15 * 86400e3;
 // назад: старше приёмник заберёт запросом к открытому API.
 const CATCH_UP_MS = 36 * 3600e3;
 const CLOCK_SKEW_MS = 10 * 60e3;
-const KEEP_SENT = 300;
+const KEEP_SENT = 600;
+const WARN_FAILS = 5; // столько неудач подряд (полтора-два часа) — владельцу первое сообщение
 const SECRET_RE = /^whsec_[A-Za-z0-9]{32}$/;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
@@ -50,6 +52,7 @@ const EVENTS = {
 };
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const toMs = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : typeof v === "number" ? v : v instanceof Date ? v.getTime() : 0);
 const iso = (v) => { const ms = toMs(v); return ms ? new Date(ms).toISOString() : null; };
 
@@ -60,6 +63,12 @@ function randomToken(n) {
     for (const b of crypto.randomBytes(n * 2)) if (b < limit && out.length < n) out += ALPHABET[b % ALPHABET.length];
   }
   return out;
+}
+
+/** Номер события из того, о чём оно: после сбоя сервер соберёт тот же номер, и получатель не примет событие дважды. */
+function stableId(...parts) {
+  const h = crypto.createHash("sha512").update(parts.join("|")).digest();
+  return `evt_${[...h.subarray(0, 24)].map((b) => ALPHABET[b % ALPHABET.length]).join("")}`;
 }
 
 /** Подпись тела: t=<unix>,v1=<hex>. Получатель сверяет и отбрасывает старые (повтор). */
@@ -113,7 +122,7 @@ function deliveryOut(id, d) {
   };
 }
 
-const stockOut = (id, d) => ({ id, name: String(d.name || ""), unit: d.unit || null, quantity: round2(d.quantity), minQuantity: round2(d.minQuantity) });
+const stockOut = (id, d) => ({ id, name: String(d.name || ""), unit: d.unit || null, quantity: round3(d.quantity), minQuantity: round3(d.minQuantity) });
 const lowStock = (d) => d.active !== false && Number(d.minQuantity) > 0 && Number(d.quantity) < Number(d.minQuantity);
 
 // ---------------------------------------------------------------- модуль
@@ -135,8 +144,9 @@ function createWebhooks(deps) {
   const hooks = new Map(); // id → doc
   const watchers = new Map(); // tenantId → [unsub]
   const outbox = createOutbox({ db, admin, name: "webhookQueue", retryMs, now, send: async ({ to, event, attempt }) => {
+    if (!hooks.has(to)) return "drop";
     const r = await deliver({ id: to }, event, attempt);
-    return !r ? "drop" : r.status >= 200 && r.status < 300 ? "ok" : "retry";
+    return r ? verdictOf(r.status) : "hold";
   } });
 
   const hooksOf = (tid) => [...hooks.values()].filter((h) => h.tenantId === tid && h.active !== false);
@@ -157,6 +167,7 @@ function createWebhooks(deps) {
     const fails = ok ? 0 : (Number(cur.fails) || 0) + 1;
     const recent = [rec, ...(cur.recent || [])].slice(0, RECENT);
     const patch = { recent, fails, lastAt: Timestamp.fromMillis(rec.at), lastStatus: rec.status };
+    const host = new URL(cur.url).hostname;
     if (!ok && fails >= MAX_FAILS) {
       patch.active = false;
       patch.disabledReason = `${MAX_FAILS} неудачных отправок подряд`;
@@ -165,21 +176,28 @@ function createWebhooks(deps) {
     Object.assign(cur, patch);
     await col().doc(hook.id).set(patch, { merge: true }).catch(() => {});
     if (patch.active === false) {
-      await ownerAlert(cur.tenantId, `⚠️ Вебхук ${new URL(cur.url).hostname} выключен: ${MAX_FAILS} неудачных отправок подряд (последний ответ: ${rec.status || rec.error || "нет связи"}). Проверьте адрес и включите его снова в Кабинет · «Настройки» → «Вебхуки».`).catch(() => {});
+      await ownerAlert(cur.tenantId, `⚠️ Вебхук ${host} выключен: ${MAX_FAILS} неудачных отправок подряд (последний ответ: ${rec.status || rec.error || "нет связи"}). Проверьте адрес и включите его снова в Кабинет · «Настройки» → «Вебхуки»: недошедшие события отправим.`).catch(() => {});
       return null;
     }
+    if (fails === WARN_FAILS) ownerAlert(cur.tenantId, `⚠️ Вебхук ${host} не принимает события (ответ: ${rec.status || rec.error || "нет связи"}). Ничего не потеряно: ждут в очереди и уйдут, когда адрес ответит.`).catch(() => {});
     return rec;
   }
 
-  async function emit(tid, type, data, at = now()) {
+  /** Событие — всем подписанным. saved — когда оно у всех в очереди (в базе), done — после первой попытки. */
+  function queueEvent(tid, type, data, at, id) {
     const list = hooksOf(tid).filter((h) => (h.events || []).includes(type));
-    const event = { id: `evt_${randomToken(20)}`, type, createdAt: new Date(at).toISOString(), venueId: tid, data };
+    const event = { id: id || `evt_${randomToken(20)}`, type, createdAt: new Date(at).toISOString(), venueId: tid, data };
+    let also = null;
     if (typeof onEvent === "function") {
-      try { onEvent(tid, event); } catch (e) { console.error("webhooks onEvent:", e.message || e); }
+      try { also = onEvent(tid, event); } catch (e) { console.error("webhooks onEvent:", e.message || e); }
     }
-    if (!list.length) return 0;
-    await Promise.all(list.map((h) => outbox.push(h.id, tid, event)));
-    return list.length;
+    const sent = list.map((h) => outbox.push(h.id, tid, event));
+    return { count: list.length, saved: Promise.all([...sent.map((p) => p.saved), also && also.saved]), done: Promise.all(sent) };
+  }
+  async function emit(tid, type, data, at = now()) {
+    const q = queueEvent(tid, type, data, at);
+    await q.done;
+    return q.count;
   }
 
   // ---- слежение за данными точки (только у точек с вебхуками)
@@ -187,11 +205,11 @@ function createWebhooks(deps) {
   async function cursorOf(tid) {
     const d = (await stateCol().doc(tid).get().catch(() => null))?.data?.() || {};
     const orders = Number(d.orders) || now();
-    return { orders, refunds: Number(d.refunds) || orders, shifts: Number(d.shifts) || now(), sent: Array.isArray(d.sent) ? d.sent.map(String) : null };
+    return { orders, refunds: Number(d.refunds) || orders, shifts: Number(d.shifts) || now(), wall: Number(d.wall) || now(), sent: Array.isArray(d.sent) ? d.sent.map(String) : null };
   }
   const saveCursor = (tid, patch) => stateCol().doc(tid).set(patch, { merge: true }).catch(() => {});
   /** Первый получатель событий точки: что было до него, не шлём. */
-  const startFromNow = async (tid) => { if (!watchers.has(tid)) await saveCursor(tid, { orders: now(), refunds: now(), shifts: now() }); };
+  const startFromNow = async (tid) => { if (!watchers.has(tid)) await saveCursor(tid, { orders: now(), refunds: now(), shifts: now(), wall: now() }); };
 
   async function watchTenant(tid) {
     if (watchers.has(tid)) return;
@@ -202,80 +220,120 @@ function createWebhooks(deps) {
     const since = Timestamp.fromMillis(now() - LOOKBACK_MS);
     const onErr = (what) => (e) => console.error(`webhooks ${what} (${tid}):`, e.message || e);
 
+    // Что отправлено последним: ключ → состояние. После перезапуска по нему видно,
+    // что уже ушло, а что случилось, пока сервер обновлялся.
+    const sent = new Map();
+    for (const x of cur.sent || []) { const i = x.indexOf("="); if (i < 0) sent.set(x, ""); else sent.set(x.slice(0, i), x.slice(i + 1)); }
+    const wall0 = cur.wall; // изменения новее этого времени сервер ещё не видел
+    const arrivedAt = (doc) => toMs(doc.updateTime);
+    const near = cur.sent ? CLOCK_SKEW_MS : 0; // номеров ещё нет — только курсор
+    /** list: [{ type, data, at, key, state, arrived, cursor }] — в очередь, и только потом двигаем курсор. */
+    const send = (list) => {
+      if (!list.length) return;
+      const patch = {};
+      const saved = list.map((x) => {
+        sent.delete(x.key);
+        sent.set(x.key, x.state || "");
+        cur.wall = Math.max(cur.wall, x.arrived || 0);
+        if (x.cursor) patch[x.cursor] = cur[x.cursor] = Math.max(cur[x.cursor], Math.min(x.at, now()));
+        return queueEvent(tid, x.type, x.data, x.at, stableId(tid, x.type, x.key, x.state || "", x.state ? x.arrived : "")).saved;
+      });
+      for (const k of sent.keys()) { if (sent.size <= KEEP_SENT) break; sent.delete(k); }
+      Object.assign(patch, { wall: cur.wall, sent: [...sent].map(([k, v]) => (v ? `${k}=${v}` : k)) });
+      Promise.all(saved).then(() => saveCursor(tid, patch));
+    };
+
     // Чеки и смены: закрыт / возврат, каждый — один раз. Время события ставит
     // касса по своим часам: чек без связи приходит позже своего времени, часы
     // второй кассы могут отставать или спешить. Поэтому после запуска уходит
-    // всё закрытое, чего ещё не видели, а курсор времени решает только про
-    // первую выдачу — что не успели отправить до перезапуска; рядом с ним
-    // (часы врут на минуты) сверяемся по номерам последних отправленных.
-    const before = new Set(cur.sent || []);
-    const near = cur.sent ? CLOCK_SKEW_MS : 0; // номеров ещё нет — только курсор
-    const watchDone = (type, name, timeField, cursorField, view, fits) => {
+    // всё закрытое, чего ещё не видели. При самом запуске — то, что новее
+    // курсора (рядом с ним, часы врут на минуты, сверяемся по номерам), и то,
+    // что пришло на сервер, пока он обновлялся, — каким бы давним ни был чек.
+    const watchDone = (type, name, timeField, cursor, view, fits) => {
       const seen = new Set();
-      let primed = false;
-      unsubs.push(t.collection(name).where(timeField, ">=", since).onSnapshot((snap) => {
-        const from = cur[cursorField];
-        let maxAt = from;
-        const fresh = [];
-        for (const ch of snap.docChanges()) {
-          const d = ch.type === "removed" ? null : ch.doc.data() || {};
-          if (!d || seen.has(ch.doc.id) || !fits(d)) continue;
-          seen.add(ch.doc.id);
-          const at = toMs(d[timeField]);
-          const key = `${type}:${ch.doc.id}`;
-          if (!primed && (before.has(key) || at <= Math.max(from - near, now() - CATCH_UP_MS) || at > now() + 3600e3)) continue;
-          maxAt = Math.max(maxAt, Math.min(at, now()));
-          fresh.push(key);
-          emit(tid, type, view(ch.doc.id, d), at);
+      const w = { primed: false };
+      /** Документ → событие, если о нём ещё не сообщали. */
+      w.take = (doc) => {
+        const d = doc.data() || {};
+        if (seen.has(doc.id) || !fits(d)) return null;
+        seen.add(doc.id);
+        const at = toMs(d[timeField]);
+        const key = `${type}:${doc.id}`;
+        const arrived = arrivedAt(doc);
+        if (!w.primed) {
+          const fresh = at > cur[cursor] - near || arrived >= wall0;
+          if (sent.has(key) || !fresh || Math.max(at, arrived) <= now() - CATCH_UP_MS || at > now() + 3600e3) return null;
         }
-        primed = true;
-        if (!fresh.length) return;
-        cur[cursorField] = maxAt;
-        cur.sent = [...(cur.sent || []), ...fresh].slice(-KEEP_SENT);
-        saveCursor(tid, { [cursorField]: maxAt, sent: cur.sent });
+        return { type, data: view(doc.id, d), at, key, arrived, cursor };
+      };
+      unsubs.push(t.collection(name).where(timeField, ">=", since).onSnapshot((snap) => {
+        const list = [];
+        for (const ch of snap.docChanges()) {
+          if (ch.type === "removed") continue;
+          // Возврат чека, о закрытии которого ещё не сообщали (касса была без связи): сначала продажа.
+          const before = w.first && w.first.primed && toMs((ch.doc.data() || {}).closedAt) >= toMs(since) ? w.first.take(ch.doc) : null;
+          const ev = w.take(ch.doc);
+          if (before) list.push(before);
+          if (ev) list.push(ev);
+        }
+        list.sort((a, b) => a.at - b.at);
+        send(list);
+        w.primed = true;
       }, onErr(name)));
+      return w;
     };
-    watchDone("order.closed", "sessions", "closedAt", "orders", checkOut, (d) => d.training !== true && d.status !== "cancelled");
-    watchDone("order.refunded", "sessions", "refundedAt", "refunds", checkOut, (d) => d.training !== true && d.refunded === true);
+    const closed = watchDone("order.closed", "sessions", "closedAt", "orders", checkOut, (d) => d.training !== true && d.status !== "cancelled");
+    const refunded = watchDone("order.refunded", "sessions", "refundedAt", "refunds", checkOut, (d) => d.training !== true && d.refunded === true);
+    refunded.first = closed;
     watchDone("shift.closed", "shifts", "closedAt", "shifts", shiftOut, (d) => d.status === "closed");
 
-    // Остальное — изменения после подключения (первый снимок только запоминаем).
-    const watchChanges = (query, keyOf, onChange, what) => {
+    // Остальное — изменения после подключения. Первый снимок запоминаем; что
+    // поменялось, пока сервер обновлялся, отправляем (known — что ушло последним).
+    const watchChanges = (what, query, stateOf, make) => {
       let primed = false;
       const last = new Map();
       unsubs.push(query.onSnapshot((snap) => {
+        const list = [];
         for (const ch of snap.docChanges()) {
           if (ch.type === "removed") { last.delete(ch.doc.id); continue; }
           const d = ch.doc.data() || {};
-          const k = keyOf(d);
-          const was = last.get(ch.doc.id);
-          last.set(ch.doc.id, k);
-          if (primed && was !== k) onChange(ch.doc.id, d, was, ch.type);
+          const state = stateOf(d);
+          const key = `${what}:${ch.doc.id}`;
+          const arrived = arrivedAt(ch.doc);
+          const was = primed ? last.get(ch.doc.id) : sent.get(key);
+          last.set(ch.doc.id, state);
+          if (was === state || (!primed && arrived < wall0)) continue;
+          const created = primed ? was === undefined : toMs(d.createdAt) > wall0;
+          const ev = make(ch.doc.id, d, { was, created, boot: !primed });
+          if (ev) list.push({ ...ev, at: now(), key, state, arrived });
         }
         primed = true;
+        send(list);
       }, onErr(what)));
     };
-    watchChanges(t.collection("reservations").where("startTime", ">=", Timestamp.fromMillis(now() - 12 * 3600e3)),
+    watchChanges("reservation", t.collection("reservations").where("startTime", ">=", Timestamp.fromMillis(now() - 12 * 3600e3)),
       (d) => `${d.status}|${toMs(d.startTime)}|${d.guestsCount}|${d.tableId}`,
-      (id, d, was) => emit(tid, was === undefined ? "reservation.created" : "reservation.updated", reservationOut(id, d)), "reservations");
-    watchChanges(t.collection("sessions").where("orderType", "==", "delivery"),
+      (id, d, { created }) => ({ type: created ? "reservation.created" : "reservation.updated", data: reservationOut(id, d) }));
+    watchChanges("delivery", t.collection("sessions").where("orderType", "==", "delivery"),
       (d) => `${d.deliveryStatus}|${d.courierStage || ""}`,
-      (id, d, was) => { if (was !== undefined || d.deliveryStatus) emit(tid, "delivery.status", deliveryOut(id, d)); }, "delivery");
-    watchChanges(t.collection("menuItems"), (d) => String(d.available !== false),
-      (id, d, was) => { if (was !== undefined) emit(tid, "stoplist.changed", { id, name: String(d.name || ""), available: d.available !== false }); }, "menu");
+      (id, d, { was }) => (was !== undefined || d.deliveryStatus ? { type: "delivery.status", data: deliveryOut(id, d) } : null));
+    watchChanges("stop", t.collection("menuItems"), (d) => String(d.available !== false),
+      (id, d, { was, boot }) => (was !== undefined || (boot && d.available === false)
+        ? { type: "stoplist.changed", data: { id, name: String(d.name || ""), available: d.available !== false } } : null));
+    watchChanges("stock", t.collection("inventoryItems"), (d) => String(lowStock(d)),
+      (id, d, { was, boot }) => (lowStock(d) && (was !== undefined || boot) ? { type: "stock.low", data: stockOut(id, d) } : null));
     // Отзывы: только новые (после подключения), без имени гостя, текст без телефонов.
-    const seenReviews = new Set();
-    unsubs.push(t.collection("reviews").where("createdAt", ">=", Timestamp.fromMillis(now())).onSnapshot(async (snap) => {
+    const reviewsFrom = Math.max(wall0, now() - CATCH_UP_MS);
+    unsubs.push(t.collection("reviews").where("createdAt", ">=", Timestamp.fromMillis(Math.min(reviewsFrom, now()))).onSnapshot(async (snap) => {
       for (const ch of snap.docChanges()) {
-        if (ch.type !== "added" || seenReviews.has(ch.doc.id)) continue;
-        seenReviews.add(ch.doc.id);
+        const key = `review:${ch.doc.id}`;
+        if (ch.type !== "added" || sent.has(key)) continue;
+        sent.set(key, "");
         const r = ch.doc.data() || {};
         const ses = r.sessionId ? await t.collection("sessions").doc(String(r.sessionId)).get().catch(() => null) : null;
-        emit(tid, "review.created", reviewOut(ch.doc.id, r, ses && ses.exists ? ses.data() : null));
+        send([{ type: "review.created", data: reviewOut(ch.doc.id, r, ses && ses.exists ? ses.data() : null), at: now(), key, arrived: arrivedAt(ch.doc) }]);
       }
     }, onErr("reviews")));
-    watchChanges(t.collection("inventoryItems"), (d) => String(lowStock(d)),
-      (id, d, was) => { if (lowStock(d) && was !== undefined) emit(tid, "stock.low", stockOut(id, d)); }, "stock");
   }
 
   function unwatchTenant(tid) {
@@ -305,7 +363,8 @@ function createWebhooks(deps) {
   }
   function stop() {
     if (unsubHooks) unsubHooks();
-    for (const tid of [...watchers.keys()]) unwatchTenant(tid);
+    // Всё до этой секунды уже в очереди: после запуска отправим только то, что придёт позже.
+    for (const tid of [...watchers.keys()]) { unwatchTenant(tid); saveCursor(tid, { wall: now() }); }
     outbox.stop();
   }
 
@@ -314,7 +373,7 @@ function createWebhooks(deps) {
   const hookOut = (id, d) => ({
     id, url: d.url, events: d.events || [], active: d.active !== false, preview: d.preview || "",
     createdAt: iso(d.createdAt), lastAt: iso(d.lastAt), lastStatus: d.lastStatus ?? null, fails: Number(d.fails) || 0,
-    disabledReason: d.active === false ? d.disabledReason || null : null,
+    disabledReason: d.active === false ? d.disabledReason || null : null, waiting: outbox.waiting(id),
     recent: (d.recent || []).slice(0, 10).map((r) => ({ ...r, at: new Date(r.at).toISOString() })),
   });
 
@@ -375,6 +434,7 @@ function createWebhooks(deps) {
       await snap.ref.set(patch, { merge: true });
       hooks.set(snap.id, { ...(hooks.get(snap.id) || snap.data()), ...patch, id: snap.id });
       syncWatchers();
+      if (patch.active) outbox.resume(snap.id);
       return sendJson(res, 200, { ok: true, hooks: await list() });
     }
     if (action === "test") {
@@ -392,4 +452,4 @@ function createWebhooks(deps) {
   return { handle, start, stop, emit, deliver, syncWatchers, startFromNow, EVENTS, _hooks: hooks, _watchers: watchers };
 }
 
-module.exports = { createWebhooks, sign, checkUrl, privateIp, resolvePublic, post, reservationOut, deliveryOut, randomToken, EVENTS, SECRET_RE, MAX_HOOKS };
+module.exports = { createWebhooks, stableId, sign, checkUrl, privateIp, resolvePublic, post, reservationOut, deliveryOut, randomToken, EVENTS, SECRET_RE, MAX_HOOKS };
