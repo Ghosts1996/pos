@@ -98,6 +98,61 @@ void main() {
     expect(relayStream('rtsp://10.0.0.5:554/live'), 'rtsp://10.0.0.5:554/live');
   });
 
+  test('слабая сеть: кадры пропускаются до ключевого, номера и время — без дыр, запись не трогаем', () {
+    Uint8List rtp(int seq, int ts, List<int> body, {int pt = 96}) => Uint8List.fromList(
+        [0x24, 0, 0, body.length + 12, 0x80, pt, seq >> 8 & 255, seq & 255, ts >> 24 & 255, ts >> 16 & 255, ts >> 8 & 255, ts & 255, 0, 0, 0, 1, ...body]);
+    const sdp = 'v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\nm=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n';
+    final t = LiveTrim(high: 1000, low: 100);
+    final head = latin1.encode('RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: ${sdp.length}\r\n\r\n$sdp');
+    expect(t.feed(Uint8List.fromList(head), 0), head);
+    // Кадр — 6000 отсчётов; каждый десятый ключевой. Номера — через край 65535, время — через край 32 бит.
+    final key = [0x65, 1, 2, 3], plain = [0x41, 1, 2, 3];
+    final got = <Uint8List>[];
+    var aSeq = 7;
+    for (var k = 0; k < 60; k++) {
+      final queued = k >= 15 && k < 32 ? 5000 : 0; // две секунды канал не успевал
+      final chunk = [...rtp(65530 + k, 0xffffffff - 60000 + k * 6000, k % 10 == 0 ? key : plain), ...rtp(aSeq++, k * 533, [9, 9, 9, 9, 9], pt: 8)];
+      // Пакеты приходят кусками, разрезанные где попало.
+      final cut = (k * 7) % chunk.length;
+      for (final part in [chunk.sublist(0, cut), chunk.sublist(cut)]) {
+        final o = t.feed(Uint8List.fromList(part), queued);
+        for (var i = 0; i < o.length;) {
+          final end = i + 4 + o[i + 3];
+          got.add(o.sublist(i, end));
+          i = end;
+        }
+      }
+    }
+    final video = [for (final p in got) if (p[5] == 96) p], audio = [for (final p in got) if (p[5] == 8) p];
+    int seq(Uint8List p) => p[6] << 8 | p[7];
+    int ts(Uint8List p) => p[8] << 24 | p[9] << 16 | p[10] << 8 | p[11];
+    expect([t.jumps, video.length], [1, 60 - 25], reason: 'пропущены кадры 15…39, дальше — с ключевого');
+    expect(video[15][16], 0x65);
+    for (var i = 1; i < video.length; i++) {
+      expect((seq(video[i]) - seq(video[i - 1])) & 0xffff, 1);
+      expect((ts(video[i]) - ts(video[i - 1])) & 0xffffffff, 6000, reason: 'время без дыры');
+    }
+    for (var i = 1; i < audio.length; i++) {
+      expect((seq(audio[i]) - seq(audio[i - 1])) & 0xffff, 1);
+      expect(((ts(audio[i]) - ts(audio[i - 1])) & 0xffffffff).toSigned(32).abs(), lessThan(1200), reason: 'звук рядом с картинкой');
+    }
+    expect(t.skipped, closeTo(25 * 6000 / 90000, 0.001));
+    // Ничего не мешает — ни один байт не меняется.
+    final calm = LiveTrim();
+    final all = Uint8List.fromList([...head, for (var k = 0; k < 30; k++) ...rtp(k, k * 6000, k % 10 == 0 ? key : plain)]);
+    expect(calm.feed(all, 0), all);
+    // Запись с карты и TLS — не RTSP.
+    final tls = Uint8List.fromList(List.generate(3000, (i) => i * 31 & 255)..[0] = 22);
+    expect(LiveTrim(high: 1).feed(tls, 1 << 20), tls);
+    // Ключевой кадр H.265 тоже узнаём.
+    final h = LiveTrim(high: 1000, low: 100);
+    const sdp5 = 'a=rtpmap:96 H265/90000\r\n';
+    h.feed(Uint8List.fromList(latin1.encode('RTSP/1.0 200 OK\r\nContent-Length: ${sdp5.length}\r\n\r\n$sdp5')), 0);
+    expect(h.feed(rtp(1, 0, [0x02, 1, 2, 3]), 9000), isEmpty);
+    expect(h.feed(rtp(2, 6000, [0x02, 1, 2, 3]), 0), isEmpty);
+    expect(h.feed(rtp(3, 12000, [49 << 1, 1, 128 | 19, 3]), 0), isNotEmpty);
+  });
+
   test('подсказка, когда никто не передаёт камеру', () {
     final now = DateTime(2026, 12, 11, 7, 36);
     expect(CamRelay.relaysHint(const [], now), contains('Раздавать камеры'));
