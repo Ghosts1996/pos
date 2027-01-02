@@ -25,11 +25,19 @@ push() {
   # GitHub: с такой он не откроется и за 15 минут, а соседняя в ту же минуту
   # соединяется (01.01.2027). Поэтому здесь пробуем недолго, дальше берётся
   # машина с другим адресом. Повторный запуск обновления ничего не ломает.
-  local tries=3 try code
+  # Ставим ровно ту версию, что прошла автотесты: пока они шли, в ветку могли
+  # слить следующую, ещё не проверенную. Код 2 — на сервере прежний скрипт
+  # приёма, он знает только имя ветки.
+  local tries=3 try code what="$BRANCH@$GITHUB_SHA"
   for try in $(seq 1 $tries); do
     code=0
     ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
-      -o ConnectTimeout=20 root@pii.zalpos.ru "$BRANCH" || code=$?
+      -o ConnectTimeout=20 root@pii.zalpos.ru "$what" || code=$?
+    if [ "$code" -eq 2 ] && [ "$what" != "$BRANCH" ]; then
+      what="$BRANCH"; code=0
+      ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 \
+        -o ConnectTimeout=20 root@pii.zalpos.ru "$what" || code=$?
+    fi
     if [ "$code" -eq 0 ]; then echo "net=ok" >> "$GITHUB_OUTPUT"; return 0; fi
     [ "$code" -ne 255 ] && return "$code"
     if [ "$try" -lt "$tries" ]; then

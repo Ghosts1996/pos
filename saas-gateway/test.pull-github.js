@@ -254,6 +254,24 @@ test("новая версия не дошла — ставим сами: тол�
   s.close();
 });
 
+test("GitHub называет версию: ставим проверенную, а не конец ветки, и назад не возвращаемся", async () => {
+  const s = await stand(), r = repos(s);
+  const v2 = r.commit("v2"), v3 = r.commit("v3"); // v3 слили, пока шли тесты v2
+  const go = (cmd) => sh("bash", [s.cfg.deploy], { env: { ...process.env, SSH_ORIGINAL_COMMAND: cmd } });
+  const one = go(`production@${v2}`);
+  assert.equal(one.status, 0, one.stderr);
+  assert.deepEqual([r.updates(), fs.readFileSync(s.cfg.deployed, "utf8").trim()], [["v2"], v2]);
+  assert.equal(go(`production@${v3}`).status, 0);
+  const late = go(`production@${v2}`); // задача старой версии опоздала
+  assert.equal(late.status, 0, late.stderr);
+  assert.match(late.stdout, /более новая версия/);
+  assert.deepEqual(r.updates(), ["v2", "v3"]);
+  for (const bad of [`production@${v2};id`, `production@${v2.slice(0, 12)}`, "@", `production@${v2}@${v3}`]) assert.equal(go(bad).status, 2, bad);
+  assert.equal(go(`production@${"0".repeat(40)}`).status === 0, false, "такой версии нет");
+  assert.deepEqual(r.updates(), ["v2", "v3"]);
+  s.close();
+});
+
 test("обновление падает — три попытки с паузой, потом тревога; идёт другое обновление — ждём", async () => {
   const s = await stand(), r = repos(s);
   run(s, 2, r.commit("v2"), "success");

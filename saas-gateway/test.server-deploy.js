@@ -34,7 +34,10 @@ function run(step, { ssh = [], curl = "", env = {} } = {}) {
 
 let r = run("push", { ssh: [0] });
 assert.deepEqual([r.code, r.net, r.ssh.length], [0, "net=ok", 1]);
-assert.match(r.ssh[0], /root@pii\.zalpos\.ru production$/);
+assert.match(r.ssh[0], new RegExp(`root@pii\\.zalpos\\.ru production@${SHA}$`), "ставим то, что прошло автотесты, а не конец ветки");
+r = run("push", { ssh: [2, 0] });
+assert.deepEqual([r.code, r.net, r.ssh.length], [0, "net=ok", 2], "на сервере прежний скрипт приёма");
+assert.match(r.ssh[1], /root@pii\.zalpos\.ru production$/);
 r = run("push", { ssh: [255, 0] });
 assert.deepEqual([r.code, r.net, r.ssh.length], [0, "net=ok", 2], "моргнула сеть — та же машина");
 r = run("push", { ssh: [255, 255, 255] });
