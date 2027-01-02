@@ -1070,6 +1070,25 @@ class NetworkReceiptPrinter extends ReceiptPrinter {
     }
   }
 
+  /// Принтеры, которые на вопрос о бумаге не отвечают, — больше не ждём их.
+  static final _mute = <String>{};
+
+  /// Почему печатать сейчас нельзя; null — можно или принтер не отвечает.
+  Future<String?> _sensors(Socket socket) async {
+    if (_socket != null || _mute.contains(ip)) return null;
+    final got = <int>[];
+    final sub = socket.listen(got.addAll, onError: (Object _) {});
+    socket.add(const [0x10, 0x04, 0x02, 0x10, 0x04, 0x04]);
+    await socket.flush();
+    for (var i = 0; i < 16 && got.length < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    if (got.isEmpty) _mute.add(ip);
+    sub.onData((_) {});
+    final issue = printerSensorIssue(got);
+    return issue == 'бумага заканчивается' ? null : issue;
+  }
+
   Future<void> _send(List<int> bytes) async {
     try {
       final Socket socket;
@@ -1082,9 +1101,27 @@ class NetworkReceiptPrinter extends ReceiptPrinter {
         return await HubReceiptPrinter(ip: ip).printBytes(bytes);
       }
       _far.remove(ip);
-      socket.add(bytes);
-      await socket.flush();
-      if (_socket == null) await socket.close();
+      if (!kSaasMode) {
+        socket.add(bytes);
+        await socket.flush();
+        if (_socket == null) await socket.close();
+        return;
+      }
+      try {
+        // Нет бумаги или открыта крышка: принтер молча взял бы чек в память, а
+        // касса считала бы бегунок напечатанным.
+        final stop = await _sensors(socket);
+        if (stop != null) throw PrinterException('Принтер $ip: $stop');
+        socket.add(bytes);
+        // Принтер перестал читать — не оставляем печать висеть: иначе она
+        // вышла бы позже, вместе с повтором.
+        await socket.flush().timeout(const Duration(seconds: 12), onTimeout: () => throw PrinterException(
+            'Принтер $ip не дочитал документ — проверьте бумагу и крышку, потом напечатайте ещё раз'));
+        if (_socket == null) await socket.close();
+      } catch (_) {
+        socket.destroy();
+        rethrow;
+      }
     } on PrinterException {
       rethrow;
     } catch (e) {
@@ -1115,6 +1152,20 @@ String networkPrinterError(String ip, int port, Object e) {
   b.write('Узнайте адрес принтера: выключите его, зажмите FEED и включите — напечатается страница с IP. '
       'Телефон или планшет должен быть в той же сети, что и принтер.');
   return b.toString();
+}
+
+/// Что говорят датчики принтера на DLE EOT 2 и DLE EOT 4. null — всё в
+/// порядке или принтер на них не отвечает (байт состояния узнаём по
+/// постоянным битам 1 и 4).
+String? printerSensorIssue(List<int> bytes) {
+  final b = bytes.where((x) => x & 0x93 == 0x12).toList();
+  if (b.length < 2) return null;
+  final cause = b[0], paper = b[1];
+  if (cause & 0x04 != 0) return 'открыта крышка';
+  if (cause & 0x20 != 0 || paper & 0x60 == 0x60) return 'нет бумаги';
+  if (cause & 0x40 != 0) return 'ошибка принтера, выключите и включите его';
+  if (paper & 0x0C == 0x0C) return 'бумага заканчивается';
+  return null;
 }
 
 class PrinterException implements Exception {
