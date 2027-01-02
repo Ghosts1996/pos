@@ -410,16 +410,45 @@ class CamRelay {
   void debugRelay(RTCDataChannel ch, String host, int port, RTCPeerConnection pc) => _relayChannel(ch, host, port, {}, pc);
 
   void _relayChannel(RTCDataChannel ch, String host, int port, Map<int, Socket> sockets, RTCPeerConnection pc) {
+    // Сколько байт ещё не ушло в сеть. Спрашиваем сами: на Windows канал о
+    // своей очереди не сообщает, и касса раньше считала её пустой.
+    var queued = 0, asking = false;
+    var fed = 0, was = 0; // положили в очередь с прошлого замера и сколько в ней было
+    double? speed; // сколько байт в секунду канал правда пропускает
+    final clock = Stopwatch()..start();
     void send(Uint8List b) {
+      queued += b.length;
+      fed += b.length;
       try {
         ch.send(RTCDataChannelMessage.fromBinary(b));
       } catch (_) {}
     }
 
+    final meter = Timer.periodic(const Duration(milliseconds: 150), (_) async {
+      if (asking || queued == 0) return;
+      asking = true;
+      try {
+        queued = await ch.getBufferedAmount();
+      } catch (_) {
+        queued = ch.bufferedAmount ?? 0;
+      }
+      final sec = clock.elapsedMilliseconds / 1000;
+      clock.reset();
+      // Скорость видна, только когда очередь не пустеет: иначе канал простаивал.
+      if (was > 0 && queued > 0 && sec > 0) {
+        final now = max(0, was + fed - queued) / sec;
+        speed = speed == null ? now : speed! * 0.8 + now * 0.2;
+      }
+      was = queued;
+      fed = 0;
+      asking = false;
+    });
+
     var gone = false;
     void shut() {
       if (gone) return;
       gone = true;
+      meter.cancel();
       for (final s in sockets.values.toList()) {
         s.destroy();
       }
@@ -481,19 +510,20 @@ class CamRelay {
           final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
           if (gone || !early.containsKey(f.id)) return s.destroy(); // плеер уже ушёл
           sockets[f.id] = s;
+          final trim = LiveTrim();
           final px = proxies[f.id] = RtspCamProxy(host, port, creds?['user'] ?? '', creds?['password'] ?? '');
           late StreamSubscription sub;
           sub = s.listen((chunk) async {
             final r = px.fromCamera(chunk);
             if (r.toCamera.isNotEmpty) s.add(r.toCamera);
-            final out = r.toClient;
+            final out = trim.feed(r.toClient, queued, speed: speed);
             for (var i = 0; i < out.length; i += 16000) {
               send(frame(_data, f.id, out.sublist(i, min(i + 16000, out.length))));
             }
             // Канал не успевает — ждём, чтобы не копить память.
-            if ((ch.bufferedAmount ?? 0) > 4 << 20) {
+            if (queued > 4 << 20) {
               sub.pause();
-              while (!gone && (ch.bufferedAmount ?? 0) > 1 << 20) {
+              while (!gone && queued > 1 << 20) {
                 await Future.delayed(const Duration(milliseconds: 40));
               }
               sub.resume();
@@ -1061,6 +1091,149 @@ class RtspRewriter {
       if (b[k] == 13 && b[k + 1] == 10 && b[k + 2] == 13 && b[k + 3] == 10) return k + 4;
     }
     return -1;
+  }
+}
+
+/// Прямой эфир по медленной сети (мобильная связь, слабый Wi-Fi). Канал не
+/// успевает за камерой — раньше видео копилось в очереди, и картинка отставала
+/// от зала на минуты. Теперь лишние кадры пропускаем до следующего целого
+/// (ключевого) кадра, а номера и время пакетов сшиваем: плеер не замирает и не
+/// ждёт пропущенное. Не RTSP (запись с карты) и незнакомое видео не трогаем.
+class LiveTrim {
+  LiveTrim({int? high, this.low = 24 << 10}) : high = high ?? limit;
+
+  /// Больше этого в очереди канала не держим (стенд меняет, чтобы сравнить).
+  static int limit = 160 << 10;
+
+  /// Сколько байт в очереди канала — пора пропускать, и когда можно дальше.
+  final int high, low;
+
+  /// На столько секунд эфир может отстать: дальше пропускаем.
+  static const maxLag = 3.0;
+
+  Uint8List _rest = Uint8List(0);
+  bool? _rtsp;
+  bool _skip = false;
+  late int _high = high, _low = low;
+  final _tracks = <int, _Track>{};
+
+  /// Сколько секунд эфира пропустили и сколько раз — для проверки.
+  double skipped = 0;
+  int jumps = 0;
+
+  /// [queued] — байт в очереди канала, [speed] — сколько он пропускает в секунду.
+  Uint8List feed(Uint8List chunk, int queued, {double? speed}) {
+    if (_rtsp == false || chunk.isEmpty) return chunk;
+    _high = speed == null ? high : min(high, max(high ~/ 8, (speed * maxLag).round()));
+    _low = min(low, _high ~/ 4);
+    _rest = RtspCamProxy._join(_rest, chunk);
+    final out = BytesBuilder(copy: false);
+    var i = 0;
+    while (i < _rest.length) {
+      if (_rest[i] == 0x24) {
+        if (_rest.length - i < 4) break;
+        final end = i + 4 + ((_rest[i + 2] << 8) | _rest[i + 3]);
+        if (_rest.length < end) break;
+        final p = _packet(Uint8List.sublistView(_rest, i, end), queued + out.length);
+        if (p != null) out.add(p);
+        i = end;
+        continue;
+      }
+      if (_rtsp == null) {
+        if (_rest.length - i < 5) break;
+        _rtsp = latin1.decode(Uint8List.sublistView(_rest, i, i + 5)) == 'RTSP/';
+      }
+      final head = _rtsp! ? RtspRewriter._headEnd(_rest, i) : -1;
+      if (head < 0) {
+        if (_rtsp! && _rest.length - i <= 65536) break;
+        _rtsp = false;
+        out.add(Uint8List.sublistView(_rest, i));
+        i = _rest.length;
+        break;
+      }
+      final text = latin1.decode(Uint8List.sublistView(_rest, i, head));
+      final body = int.tryParse(RegExp(r'^content-length:\s*(\d+)', caseSensitive: false, multiLine: true).firstMatch(text)?.group(1) ?? '') ?? 0;
+      if (_rest.length - head < body) break;
+      if (body > 0) _sdp(latin1.decode(Uint8List.sublistView(_rest, head, head + body)));
+      out.add(Uint8List.sublistView(_rest, i, head + body));
+      i = head + body;
+    }
+    _rest = i >= _rest.length ? Uint8List(0) : Uint8List.fromList(Uint8List.sublistView(_rest, i));
+    return out.takeBytes();
+  }
+
+  void _sdp(String text) {
+    for (final m in RegExp(r'a=rtpmap:(\d+)\s+([\w.-]+)/(\d+)').allMatches(text)) {
+      _tracks[int.parse(m[1]!)] = _Track(m[2]!.toUpperCase(), int.parse(m[3]!));
+    }
+  }
+
+  Uint8List? _packet(Uint8List p, int queued) {
+    // RTP: 4 байта обёртки, заголовок от 12 байт, версия 2. RTCP (72–76 в поле типа) — как есть.
+    if (p.length < 17 || p[4] >> 6 != 2) return p;
+    final t = _tracks[p[5] & 127];
+    if (t == null || !_tracks.values.any((x) => x.video)) return p;
+    final stamp = (p[8] << 24) | (p[9] << 16) | (p[10] << 8) | p[11];
+    if (!_skip && queued > _high) {
+      _skip = true;
+      jumps++;
+    }
+    if (_skip) {
+      if (!(t.video && queued <= _low && t.startsWhole(p))) {
+        t.lost++;
+        return null;
+      }
+      _skip = false;
+      // Время идёт дальше без дыры: все дорожки сдвигаем на пропущенное.
+      final gone = t.last == null ? 0.0 : max(0, ((stamp - t.shift - t.last!) & 0xffffffff).toSigned(32) - t.step) / t.clock;
+      skipped += gone;
+      for (final x in _tracks.values) {
+        x.shift += (gone * x.clock).round();
+      }
+    }
+    final now = (stamp - t.shift) & 0xffffffff;
+    if (t.last != null && now != t.last) {
+      final d = ((now - t.last!) & 0xffffffff).toSigned(32);
+      if (d > 0 && d < t.clock) t.step = d;
+    }
+    t.last = now;
+    if (t.lost == 0 && t.shift == 0) return p;
+    final seq = (((p[6] << 8) | p[7]) - t.lost) & 0xffff;
+    return Uint8List.fromList(p)
+      ..[6] = seq >> 8
+      ..[7] = seq & 255
+      ..[8] = now >> 24 & 255
+      ..[9] = now >> 16 & 255
+      ..[10] = now >> 8 & 255
+      ..[11] = now & 255;
+  }
+}
+
+/// Дорожка потока: кодек, отсчётов в секунду, что уже пропустили.
+class _Track {
+  _Track(this.codec, this.clock);
+  final String codec;
+  final int clock;
+  int lost = 0, shift = 0, step = 0;
+  int? last;
+  bool get video => codec == 'H264' || codec == 'H265' || codec == 'HEVC';
+
+  /// С этого пакета картинка собирается целиком: параметры или начало ключевого кадра.
+  bool startsWhole(Uint8List p) {
+    var at = 4 + 12 + (p[4] & 15) * 4;
+    if (p[4] & 16 != 0 && at + 4 <= p.length) at += 4 + ((p[at + 2] << 8) | p[at + 3]) * 4;
+    if (at + 3 >= p.length) return false;
+    if (codec == 'H264') {
+      final n = p[at] & 31;
+      if (n == 28) return p[at + 1] & 128 != 0 && const {5, 7, 8}.contains(p[at + 1] & 31);
+      if (n == 24) return const {5, 7, 8}.contains(p[at + 3] & 31);
+      return const {5, 7, 8}.contains(n);
+    }
+    bool key(int n) => n >= 16 && n <= 21 || n >= 32 && n <= 34;
+    final n = p[at] >> 1 & 63;
+    if (n == 49) return p[at + 2] & 128 != 0 && key(p[at + 2] & 63);
+    if (n == 48) return at + 4 < p.length && key(p[at + 4] >> 1 & 63);
+    return key(n);
   }
 }
 
