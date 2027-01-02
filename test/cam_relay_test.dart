@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hookah_pos/widgets/cam_relay_hold_card.dart';
+import 'package:hookah_pos/build_info.dart';
 import 'package:hookah_pos/services/cam_relay.dart';
 import 'package:hookah_pos/services/router_upnp.dart';
 import 'package:hookah_pos/widgets/camera_video.dart';
@@ -150,6 +152,106 @@ void main() {
     await cam.close();
   });
 
+  test('соединение моргнуло — ждём, пропало — закрываем один раз', () {
+    fakeAsync((t) {
+      var dead = 0;
+      final w = LinkWatch(() => dead++);
+      w.state(RTCPeerConnectionState.RTCPeerConnectionStateConnected);
+      w.state(RTCPeerConnectionState.RTCPeerConnectionStateDisconnected);
+      t.elapse(const Duration(seconds: 5));
+      w.state(RTCPeerConnectionState.RTCPeerConnectionStateConnected);
+      t.elapse(const Duration(minutes: 1));
+      expect(dead, 0, reason: 'Wi-Fi моргнул и вернулся');
+      w.state(RTCPeerConnectionState.RTCPeerConnectionStateDisconnected);
+      t.elapse(const Duration(seconds: 8));
+      w.state(RTCPeerConnectionState.RTCPeerConnectionStateFailed);
+      expect(dead, 1);
+      final quick = LinkWatch(() => dead++)..state(RTCPeerConnectionState.RTCPeerConnectionStateFailed);
+      expect(dead, 2);
+      quick.stop();
+      (LinkWatch(() => dead++)..state(RTCPeerConnectionState.RTCPeerConnectionStateDisconnected)).stop();
+      t.elapse(const Duration(minutes: 1));
+      expect(dead, 2);
+    });
+  });
+
+  test('зритель пропал из сети — касса отпускает камеру, а остальные смотрят', () async {
+    SharedPreferences.setMockInitialValues({});
+    var live = 0;
+    final cam = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    cam.listen((s) {
+      live++;
+      s.listen((_) {}, onDone: () {
+        live--;
+        s.destroy();
+      }, onError: (Object _) => live--);
+    });
+    final views = [for (var i = 0; i < 3; i++) (_Channel(), _Pc())];
+    for (final (ch, pc) in views) {
+      CamRelay.instance.debugRelay(ch, '127.0.0.1', cam.port, pc);
+      ch.onMessage!(RTCDataChannelMessage.fromBinary(CamRelay.frame(1, 1)));
+    }
+    Future<void> until(int n) async {
+      for (var i = 0; i < 100 && live != n; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(live, n);
+    }
+
+    await until(3);
+    views[1].$2.onConnectionState!(RTCPeerConnectionState.RTCPeerConnectionStateFailed);
+    await until(2);
+    expect(views.map((v) => v.$2.closed), [0, 1, 0]);
+    views[0].$1.onDataChannelState!(RTCDataChannelState.RTCDataChannelClosed);
+    await until(1);
+    views[2].$1.onDataChannelState!(RTCDataChannelState.RTCDataChannelClosed);
+    await until(0);
+    await cam.close();
+  });
+
+  testWidgets('видео оборвалось — касса соединяется заново сама, а не просит нажать', (t) async {
+    final oldCheck = rtspCheck;
+    var asked = 0, up = true;
+    CameraVideo.supported = () => true;
+    CameraVideo.ownIps = () async => ['192.168.0.119'];
+    CameraVideo.debugProbe = true;
+    CameraVideo.debugPlayer = (url) => const Text('видео', key: ValueKey('fake-video'));
+    rtspCheck = (url, user, pass) async {
+      asked++;
+      return (result: up ? RtspCheck.ok : RtspCheck.unreachable, status: '');
+    };
+    addTearDown(() {
+      rtspCheck = oldCheck;
+      CameraVideo.debugProbe = false;
+      CameraVideo.debugPlayer = null;
+    });
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: CameraVideo(urls: ['rtsp://192.168.0.154:554/stream1']))));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
+    final state = t.state(find.byType(CameraVideo)) as dynamic;
+    up = false;
+    state.debugDrop();
+    await t.pump();
+    expect(find.textContaining('соединяемся снова'), findsOneWidget);
+    await t.pump(const Duration(seconds: 2));
+    await t.pump(const Duration(seconds: 3));
+    expect(asked, 3);
+    up = true;
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(find.byKey(const ValueKey('fake-video')), findsOneWidget, reason: 'камера вернулась — видео тоже');
+    // Не возвращается долго — говорим и даём кнопку.
+    up = false;
+    state.debugDrop();
+    await t.pump(const Duration(minutes: 1));
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(seconds: 16));
+    }
+    expect(find.text('Повторить'), findsOneWidget);
+    // Запись с регистратора досмотрели — это не обрыв.
+    await t.pumpWidget(const SizedBox());
+  }, skip: !kSaasMode);
+
   test('вход, открытый роутером, дописывается рядом со своим адресом', () {
     const sdp = 'v=0\r\nm=audio 9 X 1\r\na=candidate:1 1 udp 2122260223 172.17.0.1 4000 typ host generation 0\r\n'
         'a=candidate:2 1 udp 2122260223 192.168.5.7 5000 typ host generation 0\r\na=mid:0\r\n'
@@ -190,6 +292,11 @@ class _Channel extends RTCDataChannel {
 }
 
 class _Pc implements RTCPeerConnection {
+  @override
+  void Function(RTCPeerConnectionState)? onConnectionState;
+  var closed = 0;
+  @override
+  Future<void> close() async => closed++;
   @override
   dynamic noSuchMethod(Invocation i) => null;
 }

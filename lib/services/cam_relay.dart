@@ -416,6 +416,24 @@ class CamRelay {
       } catch (_) {}
     }
 
+    var gone = false;
+    void shut() {
+      if (gone) return;
+      gone = true;
+      for (final s in sockets.values.toList()) {
+        s.destroy();
+      }
+      sockets.clear();
+      pc.close();
+      _ways.remove(pc)?.close();
+      _punches.remove(pc)?.close();
+    }
+
+    // Зритель ушёл из сети, не попрощавшись: канал сам не закрывается, и касса
+    // тянула бы видео с камеры в никуда, занимая у камеры место для других.
+    final watch = LinkWatch(shut);
+    pc.onConnectionState = watch.state;
+
     // Пароль камеры остаётся на этой кассе: она сама входит в камеру
     // (RtspCamProxy), смотрящей кассе пароль не нужен.
     Map<String, String>? creds;
@@ -440,13 +458,8 @@ class CamRelay {
         creds = await CameraSecrets.of(host);
         send(frame(_creds, 0, utf8.encode(jsonEncode({'user': '', 'pass': '', 'proxy': 1}))));
       } else if (s == RTCDataChannelState.RTCDataChannelClosed) {
-        for (final s in sockets.values) {
-          s.destroy();
-        }
-        sockets.clear();
-        pc.close();
-        _ways.remove(pc)?.close();
-        _punches.remove(pc)?.close();
+        watch.stop();
+        shut();
       }
     };
     ch.onMessage = (m) async {
@@ -466,7 +479,7 @@ class CamRelay {
           creds ??= await CameraSecrets.of(host);
           if ((creds?['user'] ?? '').isEmpty && viewerCreds != null) creds = viewerCreds;
           final s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
-          if (!early.containsKey(f.id)) return s.destroy(); // плеер уже ушёл
+          if (gone || !early.containsKey(f.id)) return s.destroy(); // плеер уже ушёл
           sockets[f.id] = s;
           final px = proxies[f.id] = RtspCamProxy(host, port, creds?['user'] ?? '', creds?['password'] ?? '');
           late StreamSubscription sub;
@@ -480,7 +493,7 @@ class CamRelay {
             // Канал не успевает — ждём, чтобы не копить память.
             if ((ch.bufferedAmount ?? 0) > 4 << 20) {
               sub.pause();
-              while ((ch.bufferedAmount ?? 0) > 1 << 20) {
+              while (!gone && (ch.bufferedAmount ?? 0) > 1 << 20) {
                 await Future.delayed(const Duration(milliseconds: 40));
               }
               sub.resume();
@@ -568,7 +581,10 @@ class CamRelay {
     final port = u.hasPort ? u.port : (u.scheme == 'rtsp' ? 554 : 80);
     final key = '${u.host}:$port';
     final old = _tunnels[key];
-    if (old != null && old.alive) return old.local(u);
+    final from = await _whereAmI();
+    // Телефон перешёл из Wi-Fi в мобильную сеть — прежний канал уже мёртв, хотя
+    // сам об этом ещё не знает.
+    if (old != null && old.alive && old.from == from) return old.local(u);
     _tunnels.remove(key)?.close();
     if (AppScope.tenantId == null) throw 'Нет входа в заведение';
     // Не вышло через одно устройство — пробуем другое (до трёх).
@@ -579,10 +595,9 @@ class CamRelay {
     // Прямая дорога не нашлась — то же устройство ещё раз, но теперь и этот
     // телефон просит свой роутер открыть вход.
     // Помогло в прошлый раз из этой же сети — с этого и начинаем.
-    final from = await _whereAmI();
     var openWay = _byDoor.contains(from);
     for (var attempt = 0; attempt < 4; attempt++) {
-      final t = _Tunnel();
+      final t = _Tunnel()..from = from;
       try {
         await t.open(u.host, port, _mine, exclude, asked, openWay);
         _tunnels[key] = t;
@@ -668,6 +683,10 @@ class _Tunnel {
   var _next = 1;
   String _user = '', _pass = '';
   bool alive = false;
+
+  /// Сеть этого телефона, из которой канал построен.
+  String from = '';
+  LinkWatch? _watch;
   bool noAnswer = false;
 
   /// Устройство ответило, но напрямую до него не достучаться.
@@ -848,6 +867,10 @@ class _Tunnel {
       });
     });
     alive = true;
+    // Сеть пропала или сменилась: закрываемся сами, чтобы плеер узнал сразу и
+    // соединился заново, а не показывал застывший кадр.
+    _watch = LinkWatch(close);
+    pc.onConnectionState = _watch!.state;
   }
 
   void _send(Uint8List b) {
@@ -858,7 +881,8 @@ class _Tunnel {
 
   void close() {
     alive = false;
-    for (final s in _socks.values) {
+    _watch?.stop();
+    for (final s in _socks.values.toList()) {
       s.destroy();
     }
     _socks.clear();
@@ -872,6 +896,41 @@ class _Tunnel {
     _pc?.close();
     _ch = null;
     _pc = null;
+  }
+}
+
+/// Следит за прямым соединением: оборвалось — ждём [patience], не вернулось —
+/// зовём [onDead] один раз. Моргнувший Wi-Fi соединение не рвёт.
+class LinkWatch {
+  LinkWatch(this.onDead, {this.patience = const Duration(seconds: 7)});
+  final void Function() onDead;
+  final Duration patience;
+  Timer? _t;
+  bool _done = false;
+
+  void state(RTCPeerConnectionState s) {
+    if (_done) return;
+    switch (s) {
+      case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+        _t?.cancel();
+        _t = null;
+      case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
+        _t ??= Timer(patience, _dead);
+      case RTCPeerConnectionState.RTCPeerConnectionStateFailed || RTCPeerConnectionState.RTCPeerConnectionStateClosed:
+        _dead();
+      default:
+    }
+  }
+
+  void _dead() {
+    if (_done) return;
+    stop();
+    onDead();
+  }
+
+  void stop() {
+    _done = true;
+    _t?.cancel();
   }
 }
 
