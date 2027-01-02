@@ -6,11 +6,16 @@
 # forced-command ключа (authorized_keys: command="…",restrict — см.
 # setup-auto-deploy.sh): этим ключом нельзя получить shell или выполнить
 # свою команду — только обновить код из GitHub и перезапустить сервисы.
-# Единственное, что передаёт GitHub, — имя ветки, и оно проверяется.
+# Единственное, что передаёт GitHub, — имя ветки и, через «@», версия,
+# прошедшая автотесты («production@<sha>»); и то и другое проверяется.
 set -euo pipefail
 
 REPO=/root/pos-deploy
 BRANCH="${SSH_ORIGINAL_COMMAND:-}"
+if [[ "$BRANCH" =~ ^([A-Za-z0-9._/-]{1,100})@([0-9a-f]{40})$ ]]; then
+  BRANCH="${BASH_REMATCH[1]}"
+  ZAL_SHA="${BASH_REMATCH[2]}"
+fi
 [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || { echo "ожидается имя ветки" >&2; exit 2; }
 
 # Два пуша подряд — обновления по очереди, а не одновременно.
@@ -29,7 +34,7 @@ else
   git fetch --quiet origin "$BRANCH"
 fi
 unset PAT
-# Какую версию ставим: конец ветки или (pull-github.js) ровно ту, что прошла тесты.
+# Какую версию ставим: ровно ту, что прошла тесты; не названа — конец ветки.
 TARGET=$(git rev-parse FETCH_HEAD)
 if [[ "${ZAL_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
   git merge-base --is-ancestor "$ZAL_SHA" "$TARGET" || { echo "версии ${ZAL_SHA:0:8} нет в ветке" >&2; exit 4; }
@@ -39,6 +44,12 @@ fi
 MARK=/var/lib/zalpos/deployed
 if [[ "$(cat "$MARK" 2>/dev/null)" == "$TARGET" && -n "$(find "$MARK" -mmin -30)" ]]; then
   echo "версия ${TARGET:0:8} уже стоит, обновлена только что"
+  exit 0
+fi
+# Задачи GitHub идут по очереди и могут опоздать: на старую версию не возвращаемся.
+HAVE=$(cat "$MARK" 2>/dev/null || true)
+if [[ -n "${ZAL_SHA:-}" && "$HAVE" =~ ^[0-9a-f]{40}$ && "$HAVE" != "$TARGET" ]] && git merge-base --is-ancestor "$TARGET" "$HAVE" 2>/dev/null; then
+  echo "на сервере уже более новая версия ${HAVE:0:8} — ${TARGET:0:8} в ней есть"
   exit 0
 fi
 # Что стояло до нас: упадёт обновление — сервер не сочтёт новую версию поставленной.
