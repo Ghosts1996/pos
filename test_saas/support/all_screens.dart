@@ -30,6 +30,7 @@ import 'package:hookah_pos/screens/admin/inventory_count_screen.dart';
 import 'package:hookah_pos/screens/admin/inventory_item_detail_screen.dart';
 import 'package:hookah_pos/screens/admin/inventory_screen.dart';
 import 'package:hookah_pos/screens/admin/loyalty_settings_screen.dart';
+import 'package:hookah_pos/screens/admin/marks_screen.dart';
 import 'package:hookah_pos/screens/admin/menu_editor_screen.dart';
 import 'package:hookah_pos/screens/admin/menu_item_editor.dart';
 import 'package:hookah_pos/screens/admin/payroll_screen.dart';
@@ -150,6 +151,7 @@ Map<String, Widget Function()> allScreens({
     'что заказать': () => const PurchaseScreen(),
     'приход': () => const ReceivingScreen(),
     'журнал поступлений': () => const ReceiptsJournalScreen(),
+    'маркировка': () => const MarksScreen(),
     'расчёты с поставщиками': () => const SupplierDebtsScreen(),
     'остатки егаис': () => const EgaisStockScreen(service: null),
     'техкарты': () => const Scaffold(body: RecipesTab()),

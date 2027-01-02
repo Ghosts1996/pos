@@ -24,6 +24,7 @@ import '../../widgets/egais_setup_sheet.dart';
 import 'egais_stock_screen.dart';
 import 'inventory_item_detail_screen.dart';
 import 'processing_screen.dart';
+import 'marks_screen.dart';
 import 'receipts_journal_screen.dart';
 import 'supplier_debts_screen.dart';
 import 'receiving_screen.dart';
@@ -308,6 +309,7 @@ class _StockHomeState extends State<StockHome> {
               () => _go(const ReceiptsJournalScreen())),
           row(ctx, 'debts', Icons.handshake_outlined, 'Расчёты с поставщиками', 'Кому и сколько должны, что уже оплатили',
               () => _go(const SupplierDebtsScreen())),
+          row(ctx, 'marks', Icons.qr_code_2_rounded, 'Маркировка', 'Что отсканировали, в каком чеке и с какой кассы', () => _go(const MarksScreen())),
           row(ctx, 'egais', Icons.liquor_outlined, 'Остатки ЕГАИС',
               activeEgaisService == null ? 'Не подключён. Что нужно для подключения' : 'Склад и торговый зал, справки А и Б, марки, сверка',
               () => activeEgaisService == null ? showEgaisSetup(context) : _go(EgaisStockScreen(service: activeEgaisService))),

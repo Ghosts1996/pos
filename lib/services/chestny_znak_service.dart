@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
 import '../data/app_db.dart';
+import '../build_info.dart';
 import 'app_scope.dart';
+import 'device_name.dart';
 import '../models/fiscal_receipt.dart';
 import '../models/marking_code.dart';
 import '../utils/human_error.dart';
@@ -98,7 +100,7 @@ class ChestnyZnakService {
         );
       }
       if (online == null) return (problem: null, note: null, permit: null, late: null);
-      final bad = _refusal(online);
+      final bad = refusalOf(online);
       if (bad != null) return no(bad);
       return (
         late: null,
@@ -118,7 +120,8 @@ class ChestnyZnakService {
 
   static const answerWithin = Duration(milliseconds: 1500);
 
-  static String? _refusal(ChestnyZnakCodeCheck c) => !c.valid
+  /// Почему «Честный знак» не даёт продать; null — можно.
+  static String? refusalOf(ChestnyZnakCodeCheck c) => !c.valid
       ? activePiot != null && c.errorMessage != null
           ? 'Честный знак: ${c.errorMessage} — продавать нельзя'
           : 'Код не найден в системе «Честный знак» — похоже на подделку, продавать нельзя'
@@ -134,7 +137,7 @@ class ChestnyZnakService {
     try {
       final c = await late;
       if (c == null) return;
-      final bad = _refusal(c);
+      final bad = refusalOf(c);
       if (bad == null && c.reqId.isEmpty) return;
       final ref = AppScope.col('marking_codes_sold').doc(_docId(code));
       // Бутылку за это время могли убрать и продать в другом счёте.
@@ -244,7 +247,10 @@ class ChestnyZnakService {
     String itemName = '',
     MarkingPermit? permit,
   }) async {
+    final device = kSaasMode ? await DeviceName.label().catchError((Object _) => '') : '';
     await AppScope.col('marking_codes_sold').doc(_docId(code)).set({
+      // На какой кассе отсканировали — для экрана «Маркировка».
+      if (device.isNotEmpty) 'device': device,
       // Результат проверки в «Честном знаке» (разрешительный режим) — уйдёт
       // в чек отраслевым реквизитом.
       if (permit != null) 'permitReqId': permit.reqId,

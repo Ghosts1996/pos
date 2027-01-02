@@ -24,6 +24,8 @@ import '../../services/kitchen_print.dart';
 import '../../services/printer_service.dart';
 import '../../widgets/printer_issue_snack.dart';
 import '../../widgets/delivery_order_card.dart';
+import '../../services/marks_journal.dart';
+import '../../widgets/mark_check_sheet.dart';
 import '../../widgets/move_table_picker.dart';
 import '../../models/reservation_model.dart';
 import '../../services/reservation_service.dart';
@@ -106,6 +108,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   /// В заведении ведут посуду — есть кнопка «Бой посуды».
   bool _hasWare = false;
 
+  /// Есть маркированный товар или алкоголь — в шапке «Проверить марку».
+  bool _marks = false;
+
   @override
   void initState() {
     super.initState();
@@ -118,6 +123,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     refreshPrintFlags().then((_) {
       if (mounted) setState(() {});
     });
+    if (kSaasMode) {
+      MarksJournal.inUse().then((v) {
+        if (v && mounted) setState(() => _marks = true);
+      });
+    }
     WareBreak.available().then((v) {
       if (v && mounted) setState(() => _hasWare = true);
     });
@@ -1216,6 +1226,17 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
         backgroundColor: Colors.transparent,
         title: Text(widget.table.isTakeaway ? tableLabel(widget.table.name) : hallTitle(widget.table.name),
             style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
+        actions: [
+          if (_marks) ...[
+            IconButton(
+              key: const Key('table-mark-check'),
+              tooltip: 'Проверить марку',
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              onPressed: () => showMarkCheck(context),
+            ),
+            const SizedBox(width: 6),
+          ],
+        ],
       ),
       // Подписка только на этот стол — изменения других столов экран не
       // перестраивают.
