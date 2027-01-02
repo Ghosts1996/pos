@@ -576,7 +576,12 @@ class InventoryItemDetailScreen extends StatelessWidget {
       List<String> usedIn = const [];
       try {
         final menu = await fs.menuItemsStream().first.timeout(const Duration(seconds: 10));
-        usedIn = [for (final m in menu) if (stockIdsFor([m]).contains(item.id)) m.name];
+        final stock = await fs.inventoryItemsStream().first.timeout(const Duration(seconds: 10));
+        usedIn = [
+          for (final m in menu) if (stockIdsFor([m]).contains(item.id)) m.name,
+          // И в рецептах заготовок: соус без удалённых томатов их бы не списывал.
+          for (final p in stock) if (p.id != item.id && p.recipe.any((c) => c.inventoryItemId == item.id)) p.name,
+        ];
       } catch (_) {}
       if (usedIn.isNotEmpty) {
         if (!context.mounted) return;
