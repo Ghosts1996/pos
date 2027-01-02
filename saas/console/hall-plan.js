@@ -4,10 +4,10 @@
 // Мебель и пол — hall-art.js (копия файла веб-версии гостя), места столов —
 // как в lib/utils/hall_layout.dart: доли x/y — от холста 1000 × 640 минус
 // плитка, плитка 104.
-import { FIX_TITLES, captionOf, hallDefsSvg, hallDoorLines, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallShortName, hallTableSvg, hallTopRect } from './hall-art.js';
+import { FIX_TITLES, captionOf, hallDefsSvg, hallDoorLines, hallFixtureBox, hallFixtureOf, hallFixtureSvg, hallFloorId, hallFloorSvg, hallLabelRect, hallPatches, hallRim, hallRoomContours, hallShortName, hallTableSvg, hallTopRect } from './hall-art.js';
 
 const GEO = { bw: 1000, bh: 640, cw: 2496, ch: 2080, tile: 104 };
-const STONE = '/hall/stone-light.webp';
+const stoneUrl = (tile) => `/hall/${hallFloorId(tile)}-light.webp`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -29,8 +29,9 @@ const seatsWord = (n) => `${n} мест${n % 10 === 1 && n % 100 !== 11 ? 'о' :
 
 /// Схема зоны: { name, tables: [{ name, seats, shape, rotation, x, y }],
 /// walls: [{ points: [x, y, …], closed }], labels: [{ text, x, y }] } — у двери
-/// и лестницы ещё kind, shape, angle, mirror, w, len.
-export function hallPlanSvg(z, stone = STONE) {
+/// и лестницы ещё kind, shape, angle, mirror, w, len. tile — пол заведения
+/// (venueProfile.hallFloor), stone — картинка пола, если она уже внутри.
+export function hallPlanSvg(z, tile = '', stone = stoneUrl(tile)) {
   const geoms = z.tables.map(hallTileGeom);
   const fixes = z.labels.map((l) => ({ ...l, fix: hallFixtureOf(l) })).filter((l) => l.fix).map((l) => ({ ...l, box: hallFixtureBox(l.fix) }));
   const texts = [...z.labels.filter((l) => !hallFixtureOf(l)), ...fixes.filter((l) => l.text !== FIX_TITLES[l.fix.kind]).map((l) => { const c = captionOf(l.fix); return { text: l.text, x: l.x + c.dx, y: l.y + c.dy, anchor: c.anchor }; })];
@@ -57,26 +58,27 @@ export function hallPlanSvg(z, stone = STONE) {
       <text class="t" x="${cx}" y="${r1(cy - 8)}" font-size="${r1(size)}">${esc(name)}</text><text class="s" x="${cx}" y="${r1(cy + 13)}">${seatsWord(t.seats)}</text>`;
   }).join('');
   // Краски — под своими именами: на той же странице может стоять и тёмная схема.
-  const own = (s) => s.replace(/(url\(#|id=")ha(?=[A-Z])/g, '$1hp').replace(/href="hall\/stone-[a-z]+\.webp"/, `href="${stone}"`);
+  const own = (s) => s.replace(/(url\(#|id=")ha(?=[A-Z])/g, '$1hp').replace(/href="hall\/[a-z]+-[a-z]+\.webp"/, `href="${stone}"`);
   return `<svg class="hall-plan" viewBox="${x0} ${y0} ${w} ${h}" role="img" aria-label="Схема зоны «${esc(z.name)}»"><style>${CSS}</style>
-    ${own(hallDefsSvg({ l: x0, t: y0, w, h }))}${floor ? own(hallFloorSvg(floor, hallRim(rooms, walls, hallDoorLines(fixes)).map((x) => d(x.pts, x.closed)).join('') + pads)) : ''}
+    ${own(hallDefsSvg({ l: x0, t: y0, w, h }))}${floor ? own(hallFloorSvg(floor, hallRim(rooms, walls, hallDoorLines(fixes)).map((x) => d(x.pts, x.closed)).join('') + pads, tile, true)) : ''}
     ${fix('stairs')}${walls.length ? `<g class="hw">${line('e')}${line('b')}${line('n')}</g>` : ''}${fix('door')}${tables}
     ${texts.map((l) => `<text class="l"${l.anchor && l.anchor !== 'middle' ? ` style="text-anchor:${l.anchor}"` : ''} x="${r1(l.x)}" y="${r1(l.y)}">${esc(l.text)}</text>`).join('')}</svg>`;
 }
 
-let stoneData = null;
+const stoneData = {};
 /// Картинке внешние файлы не видны — камень вшиваем внутрь.
-async function stoneInline() {
-  if (!stoneData) {
-    const blob = await (await fetch(STONE)).blob();
-    stoneData = await new Promise((ok, bad) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = bad; f.readAsDataURL(blob); });
+async function stoneInline(tile) {
+  const url = stoneUrl(tile);
+  if (!stoneData[url]) {
+    const blob = await (await fetch(url)).blob();
+    stoneData[url] = await new Promise((ok, bad) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = bad; f.readAsDataURL(blob); });
   }
-  return stoneData;
+  return stoneData[url];
 }
 
 /** Схема зоны на белом листе: название заведения и зоны, схема, столов и мест. */
-export async function hallPicture(z, venue, w = 2339, h = 1654) {
-  const svg = hallPlanSvg(z, await stoneInline().catch(() => ''));
+export async function hallPicture(z, venue, tile = '', w = 2339, h = 1654) {
+  const svg = hallPlanSvg(z, tile, await stoneInline(tile).catch(() => ''));
   if (!svg) throw new Error('в этой зоне нет ни столов, ни стен');
   const [, , vw, vh] = /viewBox="([^"]+)"/.exec(svg)[1].split(' ').map(Number);
   const pad = 90, top = 210, bottom = 90;
