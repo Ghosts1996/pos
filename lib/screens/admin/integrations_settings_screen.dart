@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../services/integration_health.dart';
 import '../../services/venue_service.dart';
 import '../../services/app_scope.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -178,6 +179,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   @override
   void initState() {
     super.initState();
+    IntegrationHealth.states.addListener(_liveChanged);
     _load();
   }
 
@@ -299,6 +301,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     if (!mounted) return;
     _applyActivePrinter();
     setState(() => _loading = false);
+    _checkLive();
     _pingPiot();
     unawaited(_reachTerminal());
     unawaited(PhoneTerminalService.load().then((_) {
@@ -418,6 +421,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _applyActiveEgais();
     _applyActiveChestnyZnak();
     _applyActiveTerminal();
+    _checkLive();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Сохранено')));
     }
@@ -487,6 +491,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     return _Section(
       icon: Icons.qr_code_2,
       title: 'Онлайн-оплата гостей',
+        live: _live(IntegrationHealth.online),
       status: p == null ? 'Не подключена' : '${_bankName(p)} · ${verified ? 'банк подтвердил' : 'не проверено'}',
       active: verified,
       children: [
@@ -599,6 +604,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     return _Section(
       icon: Icons.delivery_dining_outlined,
       title: 'Агрегаторы доставки',
+        live: _live(IntegrationHealth.aggregators),
       status: on.isEmpty ? 'Не подключены' : on.map((a) => a.label).join(', '),
       active: on.isNotEmpty,
       children: [
@@ -1116,7 +1122,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     if (local is KassaStatusCheck) {
       // Регистратору не шлём тестовый чек — он был бы настоящим
       // фискальным документом. Спрашиваем только состояние.
-      final status = await local.checkStatus();
+      final status = (await local.checkStatus()).full;
       if (!mounted) return;
       setState(() {
         _testing = false;
@@ -1214,6 +1220,35 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     });
   }
 
+  /// Настройки разделов, с которыми работает касса: поменяли поле — живой
+  /// статус прежнего устройства уже не про него.
+  Map<String, String> _liveOf = const {};
+  Map<String, String> get _fieldsNow => {
+        IntegrationHealth.printer:
+            '$_printerType|$_btMac|${_networkIpCtrl.text.trim()}|$_devType|${_devNameCtrl.text.trim()}|$_printHub|$_kitchenTickets|${_kitchenIpCtrl.text.trim()}|${_barIpCtrl.text.trim()}|${_hookahIpCtrl.text.trim()}',
+        IntegrationHealth.kassa: '$_kassaType',
+        IntegrationHealth.terminal: '$_terminalProvider|$_netTid|${_phone?.id}|$_terminalBanks',
+        IntegrationHealth.online: _onlineSignature,
+        IntegrationHealth.egais: '$_egaisEnabled|${_utmHostCtrl.text.trim()}|${_fsrarIdCtrl.text.trim()}',
+        IntegrationHealth.marking: '$_czMode|${_piotUrlCtrl.text.trim()}|${_czTokenCtrl.text.trim()}|$_kassaType',
+      };
+
+  LinkState? _live(String id) {
+    if (!kSaasMode || kIsWeb) return null;
+    if (_liveOf.containsKey(id) && _liveOf[id] != _fieldsNow[id]) return null;
+    return IntegrationHealth.of(id);
+  }
+
+  void _checkLive() {
+    if (!kSaasMode || kIsWeb) return;
+    _liveOf = _fieldsNow;
+    unawaited(IntegrationHealth.check());
+  }
+
+  void _liveChanged() {
+    if (mounted) setState(() {});
+  }
+
   /// Отвечает ли компьютер с ТС ПИоТ: null — ещё не спрашивали. Раньше
   /// «Честный знак» светился зелёным от одного вписанного адреса.
   bool? _piotAlive;
@@ -1288,6 +1323,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
 
   @override
   void dispose() {
+    IntegrationHealth.states.removeListener(_liveChanged);
     for (final c in _aggCommissionCtrl.values) {
       c.dispose();
     }
@@ -1552,16 +1588,22 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             horizontalTitleGap: 12,
             leading: const _SectionIcon(Icons.point_of_sale),
             title: const Text('Денежный ящик', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-            subtitle: Text(drawerOnCash ? 'Подключён · открывается при оплате наличными' : 'Не подключён · подключить и проверить'),
+            subtitle: _liveText(IntegrationHealth.drawer, drawerOnCash ? 'Открывается при оплате наличными' : 'Не подключён, подключить и проверить'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () async {
               _applyActivePrinter();
               await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CashDrawerSettingsScreen()));
+              _checkLive();
               if (mounted) setState(() {});
             },
           ),
         ),
       );
+
+  Widget _liveText(String id, String setting) {
+    final s = id.isEmpty ? null : _live(id);
+    return s == null || s.link == Link.off ? Text(setting) : Text(s.text, style: TextStyle(color: linkColor(s.link)));
+  }
 
   /// Весы этого устройства (SaaS) — для товара на вес.
   Widget _scaleTile() => Padding(
@@ -1578,7 +1620,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             horizontalTitleGap: 12,
             leading: const _SectionIcon(Icons.scale_outlined),
             title: const Text('Весы', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-            subtitle: Text(switch (ScalePrefs.type) {
+            subtitle: _liveText(ScalePrefs.configured ? IntegrationHealth.scale : '', switch (ScalePrefs.type) {
               'massak' => '«Масса-К» · ${ScalePrefs.host}',
               'tcp' => 'Весы по сети · ${ScalePrefs.host}:${ScalePrefs.port}',
               'com' => 'COM-порт · ${ScalePrefs.com}',
@@ -1587,6 +1629,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             trailing: const Icon(Icons.chevron_right),
             onTap: () async {
               await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ScaleSettingsScreen()));
+              _checkLive();
               if (mounted) setState(() {});
             },
           ),
@@ -1599,6 +1642,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       open: _focus == 'printer',
       icon: Icons.print_outlined,
       title: 'Чековый принтер',
+        live: _live(IntegrationHealth.printer),
       status: switch (_printerType) {
         'bluetooth' => _btMac.isEmpty ? 'Bluetooth · устройство не выбрано' : 'Bluetooth · $_btMac',
         'network' => 'Wi-Fi / LAN · ${ip.isEmpty ? 'IP не указан' : ip}',
@@ -1747,6 +1791,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         open: _focus == 'kassa',
         icon: Icons.receipt_long_outlined,
         title: 'Онлайн-касса (54-ФЗ)',
+        live: _live(IntegrationHealth.kassa),
         status: _kassaNames[_kassaType] ?? 'Не подключена',
         active: _kassaType != 'none',
         children: [
@@ -2406,6 +2451,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       open: _focus == 'terminal',
       icon: Icons.credit_card,
       title: 'Терминал оплаты',
+      live: _live(IntegrationHealth.terminal),
       status: status.text,
       active: status.ok,
       children: [
@@ -2478,6 +2524,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         open: _focus == 'egais',
         icon: Icons.liquor_outlined,
         title: 'ЕГАИС (алкоголь)',
+        live: _live(IntegrationHealth.egais),
         status: !_egaisEnabled
             ? 'Не подключён'
             : _utmHostCtrl.text.trim().isEmpty
@@ -2581,6 +2628,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       open: _focus == 'marking',
       icon: Icons.qr_code_scanner,
       title: kSaasMode ? 'Честный ЗНАК и ТС ПИоТ (маркировка)' : 'Честный ЗНАК (маркировка)',
+        live: _live(IntegrationHealth.marking),
       status: horeca
           ? (_kassaType == 'none' ? 'Общепит: нужна онлайн-касса' : 'Общепит: код товара уходит в чек сам')
           : piot
@@ -2733,6 +2781,14 @@ class _SectionIcon extends StatelessWidget {
 /// Раздел экрана: карточка с иконкой, названием и строкой состояния.
 /// Свёрнута, пока её не открыли, — экран читается как список подключений,
 /// а не как простыня из полей.
+/// Цвет живого статуса.
+Color linkColor(Link l) => switch (l) {
+      Link.ok => AppColors.success,
+      Link.warn => AppColors.warning,
+      Link.down => AppColors.danger,
+      _ => AppColors.textMuted,
+    };
+
 class _Section extends StatefulWidget {
   final IconData icon;
   final String title;
@@ -2741,8 +2797,13 @@ class _Section extends StatefulWidget {
   final List<Widget> children;
   final bool open;
 
+  /// Что ответило само устройство ([IntegrationHealth]); null — не спрашивали
+  /// или настройку поменяли и ещё не сохранили.
+  final LinkState? live;
+
   const _Section({
     this.open = false,
+    this.live,
     required this.icon,
     required this.title,
     required this.status,
@@ -2759,6 +2820,8 @@ class _SectionState extends State<_Section> {
 
   @override
   Widget build(BuildContext context) {
+    final live = widget.live;
+    final color = live == null ? (widget.active ? AppColors.success : AppColors.textMuted) : linkColor(live.link);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
@@ -2794,17 +2857,17 @@ class _SectionState extends State<_Section> {
                               height: 7,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: widget.active ? AppColors.success : AppColors.disabledText,
+                                color: color == AppColors.textMuted ? AppColors.disabledText : color,
                               ),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                widget.status,
-                                maxLines: 1,
+                                live == null || live.link == Link.unknown || live.link == Link.off ? widget.status : live.text,
+                                // Причину видно целиком, а не «УТМ не отв…».
+                                maxLines: live == null ? 1 : 3,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color: widget.active ? AppColors.success : AppColors.textMuted, fontSize: 13),
+                                style: TextStyle(color: color, fontSize: 13),
                               ),
                             ),
                           ],

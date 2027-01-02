@@ -48,6 +48,9 @@ function classify(a, cfg = DEFAULTS) {
     // Чек, который уже отдали гостю до оплаты, вернули: деньги могли взять.
     case "bill_receipt_cancelled":
       return { kind: "refund", label: "Отменён кассовый чек до оплаты", weight: 3, note: "" };
+    // Терминал связан с кассой, а карту провели способом без подтверждения.
+    case "card_unconfirmed":
+      return { kind: "card", label: "Карта мимо связанного терминала", weight: 2, note: "" };
     case "check_reopened":
       return { kind: "reopen", label: "Чек открыт заново", weight: 2, note: String(d.reason || "") };
     case "pin_bruteforce": {

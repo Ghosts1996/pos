@@ -222,6 +222,27 @@ void main() {
     });
   });
 
+  test('вскрыли, а не отметили: считаем по остатку склада', () {
+    Map<String, dynamic> b(String code, {bool gone = false}) => {
+          'alcCode': code,
+          if (gone) 'status': 'writtenOff',
+          'product': EgaisProduct(alcCode: code, fullName: code, capacity: '0.7000', unitType: 'Packed', alcVolume: '40').toMap(),
+        };
+    InventoryItem item(String code, double q, [InventoryUnit u = InventoryUnit.l]) =>
+        InventoryItem.fromMap(code, {'name': code, 'unit': u.name, 'quantity': q, 'codes': [code], 'active': true});
+    List<(String, int)> due(List<Map<String, dynamic>> l, List<InventoryItem> i) => [for (final d in EgaisDue.of(l, i)) (d.name, d.bottles)];
+    final three = [b(_gin), b(_gin), b(_gin)];
+    expect(due(three, [item(_gin, 2.1)]), isEmpty, reason: 'три целых');
+    expect(due(three, [item(_gin, 2.1 - 0.01)]), isEmpty, reason: 'недолив — не вскрытая бутылка');
+    expect(due(three, [item(_gin, 1.75)]), [(_gin, 1)], reason: 'третью уже разливают');
+    expect(due([b(_gin, gone: true), b(_gin), b(_gin)], [item(_gin, 1.75)]), isEmpty, reason: 'вскрытую отметили');
+    expect(due(three, [item(_gin, -0.2)]), [(_gin, 3)]);
+    expect(due(three, [item(_gin, 9)]), isEmpty, reason: 'старые запасы без марок');
+    expect(due(three, [item(_gin, 1, InventoryUnit.pcs)]), [(_gin, 2)], reason: 'продали целыми бутылками');
+    expect(due(three, [item(_gin, 1, InventoryUnit.kg)]), isEmpty, reason: 'в килограммах не посчитать');
+    expect(due(three, const []), isEmpty);
+  });
+
   test('сверка со складом кассы и приход того, чего нет', () {
     EgaisRest rest(String code, String name, num q, {bool packed = true}) =>
         EgaisRest(product: EgaisProduct(alcCode: code, fullName: name, capacity: packed ? '0.7000' : '', unitType: packed ? 'Packed' : 'Unpacked', alcVolume: '40'), quantity: q);

@@ -140,15 +140,15 @@ class EvotorKassaService implements KassaService, LocalKkt {
   }
 
   @override
-  Future<String> checkStatus() async {
-    if (!await Evotor.isEvotor()) return 'Это устройство не Эвотор — выберите эту кассу на терминале Эвотора';
+  Future<KassaState> checkStatus() async {
+    if (!await Evotor.isEvotor()) return const KassaState.down('Это устройство не Эвотор — выберите эту кассу на терминале Эвотора');
     try {
       final w = await Evotor.invoke('printerWidth').timeout(const Duration(seconds: 20));
-      return 'Встроенная касса Эвотора на связи${w is int && w > 0 ? ', принтер $w точек' : ''}';
+      return KassaState(true, 'Встроенная касса Эвотора на связи${w is int && w > 0 ? ', принтер $w точек' : ''}');
     } on PlatformException catch (e) {
-      return 'Эвотор на связи, но принтер не ответил: ${e.message ?? e.code}';
+      return KassaState.down('Эвотор на связи, но принтер не ответил: ${e.message ?? e.code}');
     } catch (e) {
-      return 'Эвотор не ответил: $e';
+      return KassaState.down('Эвотор не ответил: $e');
     }
   }
 

@@ -138,12 +138,13 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
       final marking = _cz.parse(rawCode);
       final gtin = marking?.gtin ?? rawCode;
       MarkingPermit? permit;
+      SellCheck? asked;
 
       // Режим общепита: товар списан при приёмке, в чек идёт код товара —
       // проверять и запоминать код бутылки незачем (табак — по коду всегда).
       final byCode = marking != null && !(czHoreca && !marking.tobacco);
       if (byCode && kSaasMode) {
-        final check = await _cz.sellCheck(marking, receiptId: widget.session.id);
+        final check = asked = await _cz.sellCheck(marking, receiptId: widget.session.id);
         if (check.problem != null) return _showSnack(check.problem!);
         if (check.note != null) _showSnack(check.note!);
         permit = check.permit;
@@ -216,6 +217,10 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
           itemName: menuItem.name,
           permit: permit,
         );
+        if (asked?.late != null) {
+          unawaited(_cz.settleLate(marking, asked!.late!,
+              receiptId: widget.session.id, onRefused: (why) => mounted ? _showSnack('${menuItem?.name}: $why') : null));
+        }
       }
     } on ScanProblem catch (e) {
       _showSnack(e.message);

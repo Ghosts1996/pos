@@ -281,6 +281,7 @@ class _AuditTabState extends State<_AuditTab> {
     'pay_terms_changed': 'Изменены условия оплаты',
     'pin_bruteforce': 'Подбор PIN-кода: много неверных подряд',
     'cameras_changed': 'Изменён список камер',
+    'card_unconfirmed': 'Карта мимо связанного терминала',
     'bill_receipt_cancelled': 'Отменён кассовый чек до оплаты',
     'prepay_returned': 'Предоплата брони возвращена',
     'prepay_kept': 'Предоплату брони оставили себе',

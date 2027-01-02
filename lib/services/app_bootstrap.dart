@@ -14,6 +14,7 @@ import '../utils/constants.dart';
 import 'hall_watch_service.dart';
 import 'printer_service.dart';
 import 'kassa_service.dart';
+import 'integration_health.dart';
 import 'live_integrations.dart';
 import 'payment_terminal_service.dart';
 import 'egais_service.dart';
@@ -62,6 +63,7 @@ void startBackgroundServices() {
   unawaited(loadSavedChestnyZnakSettings());
   // Поменяли кассу, терминал или принтер на другом устройстве — подхватываем сразу.
   LiveIntegrations.watch();
+  IntegrationHealth.watch();
   unawaited(AiSettingsStore.instance.init());
   unawaited(PushService.instance.initStaff());
   // Пороги/кешбек программы лояльности (см. settings/loyalty и

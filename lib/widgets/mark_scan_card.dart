@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../build_info.dart';
@@ -97,6 +99,7 @@ class _MarkScanCardState extends State<MarkScanCard> {
         if (check.note != null) _say(check.note!);
         await cz.attachToReceipt(mark,
             receiptId: widget.session.id, menuItemId: item.id, itemName: item.name, permit: check.permit);
+        if (check.late != null) unawaited(cz.settleLate(mark, check.late!, receiptId: widget.session.id, onRefused: _say));
       }
       await _load();
       _say(_need.isEmpty ? 'Код принят' : 'Код принят, осталось: ${_names()}');

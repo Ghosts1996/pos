@@ -391,18 +391,56 @@ class EgaisMatch {
       for (final g in groups.values)
         () {
           final item = byCode[stockKeyOf(g.rest.product.alcCode)];
-          return EgaisMatch(rest: g.rest, warehouse: g.wh, shop: g.shop, item: item, kassa: item == null ? null : _bottles(item, g.rest.product));
+          return EgaisMatch(rest: g.rest, warehouse: g.wh, shop: g.shop, item: item, kassa: item == null ? null : bottlesOf(item, g.rest.product));
         }(),
     ];
     int rank(EgaisMatch m) => m.item == null ? 0 : m.same ? 2 : 1;
     return out..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : a.rest.name.toLowerCase().compareTo(b.rest.name.toLowerCase()));
   }
 
-  static double? _bottles(InventoryItem i, EgaisProduct p) {
+  /// Сколько бутылок этой продукции на складе кассы; null — не посчитать.
+  static double? bottlesOf(InventoryItem i, EgaisProduct p) {
     final liters = switch (i.unit) { InventoryUnit.l => i.quantity, InventoryUnit.ml => i.quantity / 1000, _ => null };
     if (!p.packed) return liters;
     if (i.unit == InventoryUnit.pcs) return i.quantity;
     final cap = double.tryParse(p.capacity.replaceAll(',', '.')) ?? 0;
     return liters == null || cap <= 0 ? null : liters / cap;
   }
+}
+
+/// Бутылки, которых на складе кассы уже нет, а акта вскрытия в ЕГАИС нет:
+/// разлили по порциям и забыли отсканировать марку. Считаем по остатку: на
+/// 2,5 бутылки целых две, третью уже открыли. Бутылки, купленные до учёта
+/// марок, делают остаток больше — тогда молчим.
+class EgaisDue {
+  final String name;
+  final int bottles;
+  const EgaisDue(this.name, this.bottles);
+
+  static List<EgaisDue> of(Iterable<Map<String, dynamic>> bottles, List<InventoryItem> items) {
+    final byCode = <String, InventoryItem>{
+      for (final i in items)
+        if (i.active)
+          for (final c in codesOf(i)) c: i,
+    };
+    // Один продукт склада бывает с двумя алкокодами — считаем вместе.
+    final left = <String, ({InventoryItem item, EgaisProduct product, int n})>{};
+    for (final b in bottles) {
+      if (b['status'] == 'writtenOff' || b['product'] is! Map) continue;
+      final item = byCode[stockKeyOf('${b['alcCode'] ?? ''}')];
+      if (item == null) continue;
+      final product = EgaisProduct.fromMap(Map<String, dynamic>.from(b['product'] as Map));
+      if (!product.packed) continue;
+      left[item.id] = (item: item, product: product, n: (left[item.id]?.n ?? 0) + 1);
+    }
+    return [
+      for (final l in left.values)
+        if (EgaisMatch.bottlesOf(l.item, l.product) case final double have)
+          // Недолив в пару граммов — ещё не начатая бутылка.
+          if (l.n - (have <= 0 ? 0 : (have + 0.03).floor()) case final int due when due > 0) EgaisDue(l.item.name, due),
+    ]..sort((a, b) => b.bottles.compareTo(a.bottles));
+  }
+
+  static Future<List<EgaisDue>> load(List<InventoryItem> items) async =>
+      of((await AppScope.col('egaisBottles').limit(3000).get()).docs.map((d) => d.data()), items);
 }

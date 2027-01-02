@@ -2248,7 +2248,7 @@ class FirestoreService {
     final ref = AppScope.col('sessions').doc(sessionId);
     final snap = await ref.get();
     final data = snap.data();
-    if (data == null || data['refunded'] != true || data['refundRestocked'] == true) return 0;
+    if (data == null || data['refunded'] != true || data['refundRestocked'] == true || data['refundLoss'] != null) return 0;
     if (kSaasMode && (data['training'] == true || data['stockDone'] == false)) {
       // Со склада по этому чеку ничего не ушло — возвращать нечего.
       await ref.update({'refundRestocked': true, 'stockDone': true});
@@ -2272,6 +2272,32 @@ class FirestoreService {
     }
     await ref.update({'refundRestocked': true});
     return _applyDraws(s.orderItems, employeeName, sign: 1, type: 'refund', reason: reason);
+  }
+
+  /// Возврат чека, а продукты уже потрачены: остаток не меняется, но
+  /// себестоимость — потеря, а не продажа (в «Прибыли» и партиях). В
+  /// журнале склада — пара строк: возврат продажи и списание в брак.
+  Future<bool> writeOffRefundedSession(String sessionId, {String employeeName = ''}) async {
+    final ref = AppScope.col('sessions').doc(sessionId);
+    final snap = await ref.get();
+    final data = snap.data();
+    bool open(Map<String, dynamic>? d) =>
+        d != null && d['refunded'] == true && d['refundRestocked'] != true && d['refundLoss'] == null &&
+        d['training'] != true && d['stockDone'] != false;
+    if (!open(data)) return false;
+    final items = SessionModel.fromDoc(snap).orderItems;
+    final back = await _stockWrites(items, employeeName, sign: 1, type: 'refund', reason: 'Возврат чека');
+    final loss = await _stockWrites(items, employeeName, reason: 'Брак, возврат чека');
+    if (back == null || loss == null) return false;
+    // Остаток не трогаем — только строки журнала.
+    final lines = [for (final w in [...back.writes, ...loss.writes]) if (w.$3) w];
+    if (lines.isEmpty) return false;
+    return _db.runTransaction<bool>((tx) async {
+      if (!open((await tx.get(ref)).data())) return false;
+      tx.update(ref, {'refundLoss': [for (final l in lines) l.$1.id]});
+      _StockWrites(lines, const {}).inTx(tx);
+      return true;
+    });
   }
 
   /// Отменили позицию, которую уже приготовили: продукты потрачены —
@@ -2604,10 +2630,16 @@ class FirestoreService {
         'refundCashOpId': null,
         'refundLoyalty': FieldValue.delete(),
         'refundRestocked': FieldValue.delete(),
+        'refundLoss': FieldValue.delete(),
         // Продукты вернулись на склад вместе с возвратом — списать их снова
         // (сейчас или, если касса выключится, — [finishPendingStock]).
         if (kSaasMode && restocked && data['training'] != true) 'stockDone': false,
       });
+      // Потеря по возврату — снова обычная продажа: пара строк отменяется.
+      for (final id in (data['refundLoss'] as List? ?? const [])) {
+        final move = AppScope.col('inventoryMovements').doc('$id');
+        tx is LocalTransaction ? tx.updateIfExists(move, {'cancelled': true}) : tx.update(move, {'cancelled': true});
+      }
       if (opId.isNotEmpty) {
         tx.update(AppScope.col('cashOps').doc(opId), {
           'cancelled': true,

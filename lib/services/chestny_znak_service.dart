@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -10,6 +11,9 @@ import '../utils/human_error.dart';
 import 'chestny_znak_api_service.dart';
 import 'fiscal_hub.dart';
 import 'piot_service.dart';
+
+/// Итог проверки упаковки перед продажей.
+typedef SellCheck = ({String? problem, String? note, MarkingPermit? permit, Future<ChestnyZnakCodeCheck?>? late});
 
 /// Маркировка «Честный знак».
 ///
@@ -73,23 +77,31 @@ class ChestnyZnakService {
 
   /// Можно ли продать эту упаковку (SaaS): [problem] — нельзя и почему,
   /// [note] — проверить в «Честном знаке» не вышло, продаём по своей базе.
-  Future<({String? problem, String? note, MarkingPermit? permit})> sellCheck(MarkingCode m, {required String receiptId}) async {
-    ({String? problem, String? note, MarkingPermit? permit}) no(String why) => (problem: why, note: null, permit: null);
+  ///
+  /// Ответа ждём полторы секунды (ПП РФ № 1944): очередь у бара не стоит из-за
+  /// связи. Не успел — продаём, а [late] приходит следом ([settleLate]).
+  Future<SellCheck> sellCheck(MarkingCode m, {required String receiptId}) async {
+    SellCheck no(String why) => (problem: why, note: null, permit: null, late: null);
     final sold = await soldProblem(m, receiptId: receiptId);
     if (sold != null) return no(sold);
     try {
-      final online = await checkOnlineStatus(m);
-      if (online == null) return (problem: null, note: null, permit: null);
-      if (!online.valid) {
-        return no(activePiot != null && online.errorMessage != null
-            ? 'Честный знак: ${online.errorMessage} — продавать нельзя'
-            : 'Код не найден в системе «Честный знак» — похоже на подделку, продавать нельзя');
+      final asked = checkOnlineStatus(m);
+      final ChestnyZnakCodeCheck? online;
+      try {
+        online = await asked.timeout(answerWithin);
+      } on TimeoutException {
+        return (
+          problem: null,
+          note: 'Честный знак не ответил вовремя — продаём, ответ придёт следом',
+          permit: null,
+          late: asked,
+        );
       }
-      if (online.alreadyRetired) {
-        return no('Этот код в «Честном знаке» уже выведен из оборота. Если товар списан при приёмке, выберите в '
-            '«Интеграции → Честный знак» режим «Общепит»');
-      }
+      if (online == null) return (problem: null, note: null, permit: null, late: null);
+      final bad = _refusal(online);
+      if (bad != null) return no(bad);
       return (
+        late: null,
         problem: null,
         note: null,
         permit: online.reqId.isEmpty ? null : MarkingPermit(reqId: online.reqId, reqTimestamp: online.reqTimestamp),
@@ -99,8 +111,50 @@ class ChestnyZnakService {
         problem: null,
         note: 'Честный знак: онлайн-проверка недоступна (${humanError(e, lower: true)}), код принят по локальной проверке',
         permit: null,
+        late: null,
       );
     }
+  }
+
+  static const answerWithin = Duration(milliseconds: 1500);
+
+  static String? _refusal(ChestnyZnakCodeCheck c) => !c.valid
+      ? activePiot != null && c.errorMessage != null
+          ? 'Честный знак: ${c.errorMessage} — продавать нельзя'
+          : 'Код не найден в системе «Честный знак» — похоже на подделку, продавать нельзя'
+      : c.alreadyRetired
+          ? 'Этот код в «Честном знаке» уже выведен из оборота. Если товар списан при приёмке, выберите в '
+              '«Интеграции → Честный знак» режим «Общепит»'
+          : null;
+
+  /// Ответ пришёл, когда товар уже в чеке: результат проверки — в чек, а
+  /// запрет — отметкой, с которой счёт не оплатить ([refusedIn]).
+  Future<void> settleLate(MarkingCode code, Future<ChestnyZnakCodeCheck?> late,
+      {required String receiptId, void Function(String problem)? onRefused}) async {
+    try {
+      final c = await late;
+      if (c == null) return;
+      final bad = _refusal(c);
+      if (bad == null && c.reqId.isEmpty) return;
+      final ref = AppScope.col('marking_codes_sold').doc(_docId(code));
+      // Бутылку за это время могли убрать и продать в другом счёте.
+      if ((await ref.get()).data()?['receiptId'] != receiptId) return;
+      await ref.update(bad != null ? {'refused': bad} : {'permitReqId': c.reqId, 'permitReqTimestamp': c.reqTimestamp});
+      if (bad != null) onRefused?.call(bad);
+    } catch (_) {
+      // Так и не ответил — продажа осталась с проверкой по своей базе.
+    }
+  }
+
+  /// Что в этом счёте «Честный знак» продавать запретил: название и причина.
+  Future<List<String>> refusedIn(String receiptId, {required Map<String, int> qty}) async {
+    final docs = (await AppScope.col('marking_codes_sold').where('receiptId', isEqualTo: receiptId).get()).docs;
+    if (docs.every((d) => d.data()['refused'] == null)) return const [];
+    return [
+      for (final e in qty.entries)
+        for (final d in _used(docs, e.key, e.value))
+          if (d.data()['refused'] is String) '${d.data()['itemName']}: ${d.data()['refused']}',
+    ];
   }
 
   /// Коды, которые правда в чеке: [qty] последних. Отсканировали бутылку,

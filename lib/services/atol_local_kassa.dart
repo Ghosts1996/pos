@@ -283,31 +283,50 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
 
   /// Проверка связи без чека: состояние регистратора (смена, бумага).
   @override
-  Future<String> checkStatus() async {
-    if (!isAvailable) return 'Укажите адрес веб-сервера АТОЛ';
+  Future<KassaState> checkStatus() async {
+    if (!isAvailable) return const KassaState.down('Укажите адрес веб-сервера АТОЛ');
     final uuid = 'status-${DateTime.now().millisecondsSinceEpoch}';
     try {
       final resp = await _post(uuid, {'type': 'getDeviceStatus'});
       if (resp.statusCode != 201 && resp.statusCode != 200) {
-        return 'Веб-сервер ответил HTTP ${resp.statusCode}';
+        return KassaState.down('Веб-сервер ответил HTTP ${resp.statusCode}');
       }
       final r = await _waitResult(uuid, attempts: 12);
-      if (r == null) return 'Веб-сервер на связи, но регистратор не ответил — проверьте кабель и питание';
-      if (r['status'] == 'error') return 'Регистратор: ${_error(r)}';
+      if (r == null) return const KassaState.down('Веб-сервер на связи, но регистратор не ответил — проверьте кабель и питание');
+      if (r['status'] == 'error') return KassaState.down('Регистратор: ${_error(r)}');
       final result = r['result'];
       final st = result is Map && result['deviceStatus'] is Map ? result['deviceStatus'] as Map : const {};
       final shift = switch (st['shift']) {
-        'opened' => 'смена открыта',
-        'expired' => 'смена дольше 24 часов — закройте её',
+        'opened' || 'expired' => 'смена открыта',
         'closed' => 'смена закрыта (откроется с первым чеком)',
         _ => 'состояние смены неизвестно',
       };
-      final paper = st['paperPresent'] == false ? ', нет бумаги' : '';
-      return 'Регистратор на связи: $shift$paper';
+      return KassaState(true, 'Регистратор на связи: $shift', warn: <String?>[
+        if (st['shift'] == 'expired') 'Смена дольше 24 часов: касса не пробьёт чек, закройте смену Z-отчётом',
+        if (st['paperPresent'] == false) 'Нет чековой ленты',
+        if (st['coverOpened'] == true) 'Открыта крышка',
+        if (st['blocked'] == true) 'Регистратор заблокирован',
+        await _ofd('$uuid-ofd'),
+      ].nonNulls.toList());
     } catch (e) {
-      return isNetworkError(e)
+      return KassaState.down(isNetworkError(e)
           ? 'Нет связи с $baseUrl — проверьте адрес, что регистратор включён и веб-сервер АТОЛ запущен'
-          : 'Ошибка: $e';
+          : 'Ошибка: $e');
+    }
+  }
+
+  /// Сколько чеков не ушло в ОФД. Старый драйвер такого задания не знает —
+  /// тогда молчим, а не пугаем.
+  Future<String?> _ofd(String uuid) async {
+    try {
+      final resp = await _post(uuid, {'type': 'ofdExchangeStatus'});
+      if (resp.statusCode != 201 && resp.statusCode != 200) return null;
+      final r = await _waitResult(uuid, attempts: 6);
+      final result = r?['result'];
+      final st = result is Map && result['status'] is Map ? result['status'] as Map : const {};
+      return KassaState.ofd((st['notSentCount'] as num?)?.toInt() ?? 0, DateTime.tryParse('${st['notSentFirstDocDateTime'] ?? ''}'));
+    } catch (_) {
+      return null;
     }
   }
 }

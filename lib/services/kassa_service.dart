@@ -42,9 +42,43 @@ abstract class KassaService {
   Future<FiscalReceiptResult> sendReceipt(FiscalReceipt receipt);
 }
 
+/// Что ответила касса на проверку связи. [warn] — пробивает, но скоро
+/// перестанет или уже нарушает: смена дольше суток, чеки не ушли в ОФД,
+/// кончается накопитель.
+class KassaState {
+  final bool ok;
+  final String text;
+  final List<String> warn;
+  const KassaState(this.ok, this.text, {this.warn = const []});
+  const KassaState.down(this.text)
+      : ok = false,
+        warn = const [];
+
+  String get full => warn.isEmpty ? text : [text, ...warn].map((t) => t.endsWith('.') ? t : '$t.').join(' ');
+
+  /// Чеки не уходят в ОФД: через 30 дней накопитель блокирует кассу.
+  static String? ofd(int notSent, DateTime? first, [DateTime? now]) {
+    if (notSent <= 0) return null;
+    final days = first == null ? 0 : (now ?? DateTime.now()).difference(first).inDays;
+    final n = 'В ОФД не ушло чеков: $notSent';
+    if (days >= 30) return '$n, первый — $days дн. назад. Касса может перестать пробивать: проверьте интернет регистратора';
+    return days >= 1 ? '$n, первый — $days дн. назад. Через 30 дней касса заблокируется: проверьте интернет регистратора' : n;
+  }
+
+  /// Срок фискального накопителя.
+  static String? fn(DateTime? end, [DateTime? now]) {
+    // «Нет данных» кассы пишут годом 1 или 2100.
+    if (end == null || end.year < 2020 || end.year > 2090) return null;
+    final days = end.difference(now ?? DateTime.now()).inDays;
+    final d = '${'${end.day}'.padLeft(2, '0')}.${'${end.month}'.padLeft(2, '0')}.${end.year}';
+    if (days < 0) return 'Срок фискального накопителя вышел $d — замените его, чеки недействительны';
+    return days <= 30 ? 'Фискальный накопитель работает до $d — закажите замену' : null;
+  }
+}
+
 /// Касса умеет проверить связь без чека (тестовый чек был бы настоящим).
 abstract class KassaStatusCheck implements KassaService {
-  Future<String> checkStatus();
+  Future<KassaState> checkStatus();
 }
 
 /// Регистратор в зале (АТОЛ в зале, kkmserver): пробивает и без интернета,

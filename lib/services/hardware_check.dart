@@ -59,7 +59,7 @@ class HardwareCheck {
     try {
       if (k is KassaStatusCheck) {
         final s = await k.checkStatus().timeout(const Duration(seconds: 30));
-        return HwResult(s.startsWith('✓'), s.replaceFirst(RegExp(r'^[✓✗]\s*'), ''));
+        return HwResult(s.ok, s.full);
       }
       if (k is AtolCloudKassaService) {
         await k.checkLogin();

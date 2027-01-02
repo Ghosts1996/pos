@@ -337,10 +337,16 @@ class KkmServerKassaService implements KassaService, LocalKkt {
     }
   }
 
+  /// kkmserver пишет «нет данных» нулевым годом.
+  static DateTime? _year(String v) {
+    final d = DateTime.tryParse(v);
+    return d == null || d.year < 2000 ? null : d;
+  }
+
   /// Проверка связи без чека: данные регистратора (`GetDataKKT`).
   @override
-  Future<String> checkStatus() async {
-    if (!isAvailable) return 'Укажите адрес kkmserver';
+  Future<KassaState> checkStatus() async {
+    if (!isAvailable) return const KassaState.down('Укажите адрес kkmserver');
     try {
       final r = await _execute({'Command': 'GetDataKKT', 'IdCommand': 'status-${DateTime.now().millisecondsSinceEpoch}'},
           timeout: const Duration(seconds: 20));
@@ -349,16 +355,22 @@ class KkmServerKassaService implements KassaService, LocalKkt {
         final info = r['Info'] is Map ? r['Info'] as Map : const {};
         final open = info['SessionState'];
         final shift = open == 2 || open == 3 ? ', смена открыта' : open == 1 ? ', смена закрыта' : '';
-        return 'Регистратор на связи через kkmserver$shift';
+        final ofdError = '${info['OFD_Error'] is String ? info['OFD_Error'] : ''}'.trim();
+        return KassaState(true, 'Регистратор на связи через kkmserver$shift', warn: <String?>[
+          if (open == 3) 'Смена дольше 24 часов: касса не пробьёт чек, закройте смену Z-отчётом',
+          if (ofdError.isNotEmpty) 'ОФД: $ofdError',
+          KassaState.ofd((info['OFD_NumErrorDoc'] as num?)?.toInt() ?? 0, _year('${info['OFD_DateErrorDoc'] ?? ''}')),
+          KassaState.fn(_year('${info['FN_DateEnd'] ?? ''}')),
+        ].nonNulls.toList());
       }
       final err = (r['Error'] ?? '').toString();
-      return 'kkmserver на связи, регистратор: ${err.isEmpty ? 'код $st' : err}';
+      return KassaState.down('kkmserver на связи, регистратор: ${err.isEmpty ? 'код $st' : err}');
     } on KassaException catch (e) {
-      return e.message;
+      return KassaState.down(e.message);
     } catch (e) {
-      return isNetworkError(e) || e is TimeoutException
+      return KassaState.down(isNetworkError(e) || e is TimeoutException
           ? 'Нет связи с $baseUrl — проверьте адрес и что kkmserver запущен'
-          : 'Ошибка: $e';
+          : 'Ошибка: $e');
     }
   }
 }
@@ -515,15 +527,17 @@ class CloudKassirKassaService implements KassaService, KassaStatusCheck {
 
   /// Проверка входа без чека: метод `/test`.
   @override
-  Future<String> checkStatus() async {
-    if (!isAvailable) return 'Заполните Public ID, пароль API и ИНН CloudKassir';
+  Future<KassaState> checkStatus() async {
+    if (!isAvailable) return const KassaState.down('Заполните Public ID, пароль API и ИНН CloudKassir');
     try {
       final r = await _post('/test', const {});
-      return r['Success'] == true ? 'CloudKassir на связи, вход по Public ID и паролю API принят' : 'CloudKassir: ${r['Message'] ?? 'отказ'}';
+      return r['Success'] == true
+          ? const KassaState(true, 'CloudKassir на связи, вход по Public ID и паролю API принят')
+          : KassaState.down('CloudKassir: ${r['Message'] ?? 'отказ'}');
     } on KassaException catch (e) {
-      return e.message;
+      return KassaState.down(e.message);
     } catch (e) {
-      return isNetworkError(e) || e is TimeoutException ? 'Нет связи с CloudKassir' : 'Ошибка: $e';
+      return KassaState.down(isNetworkError(e) || e is TimeoutException ? 'Нет связи с CloudKassir' : 'Ошибка: $e');
     }
   }
 }
@@ -743,21 +757,21 @@ class DreamkasCloudKassaService implements KassaService, KassaStatusCheck {
 
   /// Проверка без чека: касса с этим номером видна в кабинете.
   @override
-  Future<String> checkStatus() async {
-    if (!isAvailable) return 'Укажите токен Кабинета Дримкас и номер кассы';
+  Future<KassaState> checkStatus() async {
+    if (!isAvailable) return const KassaState.down('Укажите токен Кабинета Дримкас и номер кассы');
     try {
       final r = await http.get(Uri.parse('$baseUrl/devices/$deviceId'), headers: _headers).timeout(const Duration(seconds: 20));
-      if (r.statusCode == 401 || r.statusCode == 403) return 'Кабинет Дримкас не принял токен';
-      if (r.statusCode == 404) return 'Кассы с номером $deviceId нет в кабинете — проверьте номер';
-      if (r.statusCode != 200) return 'Кабинет Дримкас ответил HTTP ${r.statusCode}';
+      if (r.statusCode == 401 || r.statusCode == 403) return const KassaState.down('Кабинет Дримкас не принял токен');
+      if (r.statusCode == 404) return KassaState.down('Кассы с номером $deviceId нет в кабинете — проверьте номер');
+      if (r.statusCode != 200) return KassaState.down('Кабинет Дримкас ответил HTTP ${r.statusCode}');
       Object? j;
       try {
         j = jsonDecode(utf8.decode(r.bodyBytes));
       } catch (_) {}
       final name = j is Map ? (j['name'] ?? '').toString() : '';
-      return 'Касса Дримкас на связи${name.isEmpty ? '' : ': $name'}';
+      return KassaState(true, 'Касса Дримкас видна в кабинете${name.isEmpty ? '' : ': $name'}');
     } catch (e) {
-      return isNetworkError(e) || e is TimeoutException ? 'Нет связи с Кабинетом Дримкас' : 'Ошибка: $e';
+      return KassaState.down(isNetworkError(e) || e is TimeoutException ? 'Нет связи с Кабинетом Дримкас' : 'Ошибка: $e');
     }
   }
 }

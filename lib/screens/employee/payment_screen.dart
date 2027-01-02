@@ -973,6 +973,81 @@ class _PaymentScreenState extends State<PaymentScreen> {
     return ok == true;
   }
 
+  /// «Честный знак» ответил позже, чем отсканировали, и продавать запретил.
+  Future<bool> _marksAllowed() async {
+    if (!kSaasMode || _training || _closeWithoutPayment) return true;
+    final List<String> bad;
+    try {
+      bad = await ChestnyZnakService()
+          .refusedIn(widget.session.id, qty: qtyByItem(widget.session.orderItems))
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      return true; // нет связи — запрет виден, когда она есть
+    }
+    if (bad.isEmpty || !mounted) return bad.isEmpty;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Этот товар продавать нельзя'),
+        content: Text('${bad.join('\n\n')}\n\nУберите его из счёта и отложите упаковку.'),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно'))],
+      ),
+    );
+    return false;
+  }
+
+  /// Терминал связан с кассой и сам говорит, прошла ли оплата. «Картой» мимо
+  /// него — только если деньги правда взяли на другом терминале.
+  bool get _terminalKnows {
+    final t = paymentTerminalService;
+    return t is NetworkTerminalService && t.address != null ||
+        t is SberUposTerminalService ||
+        t is CliTerminalService ||
+        t is HubTerminalService && t.phoneApp == null;
+  }
+
+  Future<bool> _cardConfirmed() async {
+    // Сумма на «Терминале», которую касса сама проводить не будет (чек
+    // выключен), и не проведена — то же самое, что «Картой».
+    final loose = _autoCharge > 0 ? 0.0 : toKop(_terminal.parse() - _terminalReceived);
+    final sum = toKop(_card.parse() + (loose > 0.004 ? loose : 0));
+    if (!kSaasMode || _training || _closeWithoutPayment || sum <= 0.004 || !_terminalKnows) return true;
+    final next = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Терминал эту оплату не подтвердил'),
+        content: Text('Терминал связан с кассой и сам отвечает, прошла ли оплата. Сейчас он ничего не ответил: '
+            'счёт закроется, даже если ${rub(sum)} не списались. Карту провели на другом терминале?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'other'), child: const Text('Да, на другом')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'link'), child: const Text('Провести терминалом')),
+        ],
+      ),
+    );
+    if (next == null || !mounted) return false;
+    if (next == 'link') {
+      // Сумма переезжает на терминал, «Оплатить» проведёт её сама.
+      setState(() {
+        final t = _terminal.parse() + _card.parse();
+        _card.controller.text = '0';
+        _terminal.controller.text = _fmt(t);
+        _revealed.add(_terminal);
+      });
+      // Само не проведёт (без кассового чека) — на экране кнопка «Провести».
+      return _autoCharge > 0;
+    }
+    unawaited(AuditLogService.instance.log(
+        action: 'card_unconfirmed',
+        employeeName: AppLock.instance.employee?.name ?? widget.session.employeeName,
+        employeeId: AppLock.instance.employee?.id ?? '',
+        sessionId: widget.session.id,
+        tableName: widget.session.tableName,
+        amount: sum));
+    return true;
+  }
+
   Future<void> _pay() async {
     if (!_canPay || _busy || _terminalBusy) return;
     // Без оплаты и «за счёт заведения» — по праву сотрудника (SaaS).
@@ -992,6 +1067,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
     setState(() => _busy = true);
     if (!_training &&
         !await ShiftForPayment.ensure(context, employeeId: widget.employeeId, employeeName: widget.employeeName)) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (!mounted) return;
+    if (!await _marksAllowed() || !await _cardConfirmed()) {
       if (mounted) setState(() => _busy = false);
       return;
     }

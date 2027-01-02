@@ -154,7 +154,7 @@ class _SecondLegalEntityScreenState extends State<SecondLegalEntityScreen> {
     try {
       if (kassa is KassaStatusCheck) {
         // Регистратору тестовый чек не шлём — он был бы настоящим.
-        text = await kassa.checkStatus();
+        text = (await kassa.checkStatus()).full;
       } else if (!kassa.isAvailable) {
         text = 'Заполните логин, пароль, group code и ИНН';
       } else {

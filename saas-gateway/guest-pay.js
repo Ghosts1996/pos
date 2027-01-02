@@ -362,7 +362,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       return await http(url, opts);
     } catch (e) {
       if (e instanceof BankUnreachable || /timeout|ECONN|ENOTFOUND|EAI_AGAIN|certificate/i.test(String(e && e.message))) {
-        throw new HttpError(502, `${bankName} сейчас не отвечает — попробуйте через минуту`);
+        throw Object.assign(new HttpError(502, `${bankName} сейчас не отвечает — попробуйте через минуту`), { down: true });
       }
       throw e;
     }
@@ -1458,6 +1458,8 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
           await tbank(c, "Cancel", { PaymentId: String(init.PaymentId) }).catch(() => {});
           return { ok: true, message: `${bank} принял реквизиты` };
         } catch (e) {
+          // Банк молчит — это не отказ: кнопку оплаты у гостей не гасим.
+          if (e.down) throw e;
           return { ok: false, message: e.message || `${bank} отклонил реквизиты` };
         }
       }
@@ -1495,6 +1497,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         try {
           qr = await raifRegister(c, { amount: 1, orderId: `check${Date.now().toString(36)}`, description: "Проверка подключения", ttlMs: 2 * 60 * 1000 });
         } catch (e) {
+          if (e.down) throw e;
           return { ok: false, message: e.message || `${bank} отклонил ID партнёра СБП` };
         }
         const { status } = await raif(c, "GET", `/sbp/v1/qr/${encodeURIComponent(qr.qrId)}/payment-info`);
@@ -1507,13 +1510,34 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     return { ok: false, message: "Банк не выбран" };
   }
 
+  /**
+   * Статус для строки в «Интеграциях»: спросить банк, ничего не меняя. Т-Банк
+   * и Райффайзен проверяют ключ только заведённым платежом — их не трогаем и
+   * отвечаем, подтверждал ли банк эти реквизиты раньше.
+   */
+  async function peekCreds(t, creds) {
+    if (!creds) return { ok: false, message: "Реквизиты банка не заполнены" };
+    const was = String(((await t.collection("settings").doc("integrations").get()).data() || {}).onlinePayVerified || "");
+    const same = was !== "" && was === credsPrint(creds);
+    if (["tinkoff", "tinkoff_form", "raiffeisen"].includes(creds.provider)) {
+      return same ? { ok: true, message: "Банк подтвердил реквизиты" } : { ok: false, message: "Реквизиты ещё не проверены банком" };
+    }
+    try {
+      const r = await checkCreds(creds);
+      return r.ok && !same ? { ok: false, message: "Реквизиты новые: нажмите «Проверить подключение»" } : r;
+    } catch (e) {
+      return { ok: false, down: true, message: e.message };
+    }
+  }
+
   async function handleCheck(req, res) {
     const decoded = await verifyAuth(req);
-    const { tenantId } = await parseJsonBody(req);
+    const { tenantId, peek } = await parseJsonBody(req);
     checkTenantId(tenantId);
     await requireTenantRole(tenantId, decoded.uid, ["owner", "admin", "manager", "employee"]);
     const { enabled, creds, seller } = await venueSettings(tenantId);
     const t = tenantRef(tenantId);
+    if (peek === true) return sendJson(res, 200, { ...(await peekCreds(t, creds)), enabled, sellerReady: seller });
     const publish = (provider, print) => Promise.all([
       t.collection("settings").doc("integrations").set({ onlinePayVerified: print }, { merge: true }),
       // Гостю — только id банка: по нему приложение показывает кнопку оплаты.

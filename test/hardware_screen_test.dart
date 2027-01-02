@@ -34,12 +34,12 @@ class _Printer extends ReceiptPrinter {
 
 class _Kassa implements KassaStatusCheck {
   _Kassa(this.status);
-  final String status;
+  final KassaState status;
   int receipts = 0;
   @override
   bool get isAvailable => true;
   @override
-  Future<String> checkStatus() async => status;
+  Future<KassaState> checkStatus() async => status;
   @override
   dynamic noSuchMethod(Invocation i) {
     receipts++;
@@ -195,14 +195,14 @@ void main() {
   });
 
   testWidgets('онлайн-касса: только состояние, чек не пробивается', (t) async {
-    final k = _Kassa('✓ На связи, смена открыта');
+    final k = _Kassa(const KassaState(true, 'На связи, смена открыта'));
     kassaService = k;
     await open(t)();
     await tapOn(t, 'hw-kassa');
     await tapOn(t, 'hw-kassa-check');
     expect(find.text('На связи, смена открыта'), findsOneWidget);
     expect(k.receipts, 0);
-    kassaService = _Kassa('✗ Касса не отвечает');
+    kassaService = _Kassa(const KassaState.down('Касса не отвечает'));
     await tapOn(t, 'hw-kassa-check');
     expect(find.text('Касса не отвечает'), findsOneWidget);
     expect(find.textContaining('24 часов'), findsOneWidget);

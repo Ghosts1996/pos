@@ -150,7 +150,27 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
                     '${s.paymentCash > 0 ? '\nНаличные ${rub(s.paymentCash)} будут списаны из кассы как возврат гостю.' : ''}'
                     '\nЕсли гость копит бонусы, кешбэк за этот чек спишется, а бонусы, '
                     'которыми он платил, вернутся на его счёт.'),
-              CheckboxListTile(
+              if (kSaasMode) ...[
+                const SizedBox(height: 14),
+                const Text('Что с продуктами?', style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  key: const Key('refund-stock'),
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('В потери')),
+                    ButtonSegment(value: true, label: Text('На склад')),
+                  ],
+                  selected: {restock},
+                  onSelectionChanged: (v) => setSt(() => restock = v.first),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                    restock
+                        ? 'Товар вернулся целым: закрытая бутылка, банка. Остаток увеличится'
+                        : 'Блюдо приготовлено. Остаток не изменится, себестоимость уйдёт в потери',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+              ] else CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: restock,
                 onChanged: (v) => setSt(() => restock = v ?? false),
@@ -198,6 +218,9 @@ class _ReceiptsHistoryScreenState extends State<ReceiptsHistoryScreen> {
         } catch (_) {
           stockFailed = true;
         }
+      } else if (done && kSaasMode) {
+        // Не записалось — деньги и чек возврата от этого не зависят.
+        unawaited(_fs.writeOffRefundedSession(s.id, employeeName: widget.employee.name).then((_) {}, onError: (Object _) {}));
       }
       _load();
       final fiscalError = done && s.fiscalReceiptPrinted ? await sendFiscalRefund(s, fs: _fs) : null;

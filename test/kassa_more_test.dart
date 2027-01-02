@@ -173,7 +173,7 @@ void main() {
       final z = await kassa().closeShift(uuid: 'z-1');
       expect(z.ok, isTrue);
       expect(z.shiftNumber, 42);
-      expect(await kassa().checkStatus(), contains('смена открыта'));
+      expect((await kassa().checkStatus()).full, contains('смена открыта'));
       expect(kassa(), isA<LocalKkt>());
     });
 
@@ -248,7 +248,7 @@ void main() {
       expect(res.errorMessage, contains('Неверный ИНН'));
       expect(((f.requests.first.body as Map)['Type']), 'IncomeReturn');
       expect(((((f.requests.first.body as Map)['CustomerReceipt'] as Map)['Items'] as List)[2] as Map)['ExpectedMarkItemStatus'], 3);
-      expect(await kassa().checkStatus(), contains('на связи'));
+      expect((await kassa().checkStatus()).text, contains('на связи'));
       f.reply = (m, p, b, h) async => p == '/kkt/receipt'
           ? {'Success': true, 'Model': {'Id': 'r2'}}
           : {'Success': true, 'Model': 'Error', 'Message': 'ФН переполнен'};

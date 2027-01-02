@@ -782,6 +782,9 @@ class CliTerminalService implements PaymentTerminalService {
 
 bool _terminalBusy = false;
 
+/// Идёт оплата или возврат: проверка связи терминалу сейчас помешала бы.
+bool get terminalBusy => _terminalBusy;
+
 /// Терминал один на кассу, а платить могут сразу двое: на ней самой и с
 /// айфона. Второй получает понятный отказ — деньги не тронуты.
 Future<TerminalPaymentResult> _oneAtATime(Future<TerminalPaymentResult> Function() pay) async {

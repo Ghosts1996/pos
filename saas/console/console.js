@@ -13243,7 +13243,7 @@ function monthStartIn(ym, tz) {
 // Сервер собирает из журнала кассы, смен и наличных то, на чём теряют деньги,
 // и даёт ссылки на запись камер заведения (видео остаётся в заведении).
 const afState = new Map(); // tenantId → { days, data, error, loading, camOpen }
-const AF_KIND_LABEL = { nopay: 'Без оплаты', refund: 'Возвраты', void: 'Отмены', removed: 'Удаления', discount: 'Скидки', reopen: 'Открыт заново', timer: 'Время стола', payout: 'Выплаты', shortage: 'Недостача', pin: 'Подбор PIN' };
+const AF_KIND_LABEL = { nopay: 'Без оплаты', refund: 'Возвраты', void: 'Отмены', removed: 'Удаления', discount: 'Скидки', reopen: 'Открыт заново', timer: 'Время стола', payout: 'Выплаты', shortage: 'Недостача', pin: 'Подбор PIN', card: 'Карта без терминала', cleared: 'Заказ очищен', drawer: 'Ящик', bonus: 'Бонусы' };
 
 /** Кто сделал: «staff:<id>» → имя сотрудника кассы. nameOf — empName кабинета
  *  (имена из справочника в РФ); функция вне кабинета его не видит, поэтому

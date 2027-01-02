@@ -337,6 +337,41 @@ test("кнопка оплаты — только когда банк подтв�
   assert.equal(store2.get("tenants/t1/meta/venueProfile").onlinePay, "");
 });
 
+test("банк не ответил на проверку — кнопка оплаты у гостей остаётся; статус ничего не меняет", async () => {
+  let mode = "ok";
+  const asked = [];
+  const make = (provider) => {
+    const x = makePay((url) => {
+      asked.push(url);
+      if (mode === "down") throw new Error("connect ECONNREFUSED");
+      if (mode === "no") return { status: 200, text: JSON.stringify(provider === "sber" ? { errorCode: "5" } : { Success: false, Message: "Неверный токен" }) };
+      return { status: 200, text: JSON.stringify(provider === "sber" ? { errorCode: "6" } : { Success: true, PaymentId: 1, Status: "NEW" }) };
+    });
+    x.store.set("tenants/t1/settings/integrations", { onlinePayProvider: provider, onlinePayLogin: "shop", onlinePayPassword: "pw" });
+    return x;
+  };
+  for (const provider of ["tinkoff", "sber"]) {
+    mode = "ok";
+    const { pay, store } = make(provider);
+    const check = async (peek) => { const r = {}; await pay.handleCheck({ body: { tenantId: "t1", ...(peek ? { peek: true } : {}) } }, r); return r.body; };
+    assert.equal((await check(true)).ok, false, "ещё не проверяли");
+    assert.equal(store.get("tenants/t1/meta/venueProfile"), undefined, "статус ничего не записал");
+    await check();
+    mode = "down";
+    await assert.rejects(check(), (e) => e.status === 502);
+    assert.equal(store.get("tenants/t1/meta/venueProfile").onlinePay, provider, "банк молчит — это не отказ");
+    asked.length = 0;
+    const p = await check(true);
+    assert.equal(p.ok, provider === "tinkoff");
+    assert.equal(asked.length, provider === "tinkoff" ? 0 : asked.length, "у Т-Банка ради статуса платежи не заводим");
+    mode = "no";
+    if (provider === "sber") assert.equal((await check(true)).ok, false);
+    assert.equal(store.get("tenants/t1/meta/venueProfile").onlinePay, provider, "статус кнопку не гасит");
+    await check();
+    assert.equal(store.get("tenants/t1/meta/venueProfile").onlinePay, "", "отказ банка — гасим");
+  }
+});
+
 test("смена подтверждённых реквизитов онлайн-оплаты — сигнал владельцу", async () => {
   const alerts = [];
   const { pay, store } = makePay((url) => ({ status: 200, text: JSON.stringify(/register\.do/.test(url) ? { orderId: "o-1", formUrl: "https://pay.example/o-1" } : { errorCode: "6", errorMessage: "Заказ не найден" }) }),

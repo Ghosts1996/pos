@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/app_db.dart';
 import '../data/missing_data.dart';
 import '../services/fiscal_failed.dart';
+import '../services/integration_health.dart';
 import '../services/fiscal_queue.dart';
 import '../services/net_status.dart';
 import '../theme/app_colors.dart';
@@ -26,6 +27,7 @@ class OfflineBanner extends StatelessWidget {
           FiscalQueue.pending,
           FiscalFailed.list,
           FiscalQueue.noCodes,
+          IntegrationHealth.lost,
           if (AppDb.engine != null) AppDb.engine!.unsent,
           if (AppDb.engine != null) AppDb.engine!.lastRejected,
         ]),
@@ -75,10 +77,12 @@ class OfflineBanner extends StatelessWidget {
                   ),
           );
           final noCodes = kSaasMode ? FiscalQueue.noCodes.value : null;
-          if (failed == 0 && noCodes == null) return bar;
+          final lost = kSaasMode ? IntegrationHealth.lost.value : const <String, String>{};
+          if (failed == 0 && noCodes == null && lost.isEmpty) return bar;
           return Column(mainAxisSize: MainAxisSize.min, children: [
             bar,
             if (failed > 0) _FailedBar(failed),
+            for (final e in lost.entries) _LostBar(e.key, e.value),
             if (noCodes != null)
               _RejectedBar(
                 'Касса не приняла код товара «Честного знака» — чек пробит без него. Включите в настройках кассового '
@@ -113,6 +117,30 @@ class _RejectedBar extends StatelessWidget {
             ),
           ],
         ),
+      );
+}
+
+/// Устройство работало и замолчало: знать об этом надо до того, как гость
+/// попросит счёт. Ответило — полоса уходит сама.
+class _LostBar extends StatelessWidget {
+  const _LostBar(this.id, this.why);
+  final String id, why;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: ValueKey('lost-$id'),
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+        color: AppColors.wash(AppColors.warning, 0.16),
+        child: Row(children: [
+          Icon(Icons.power_off_rounded, size: 18, color: AppColors.warning),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('Не отвечает ${IntegrationHealth.titles[id]}. $why',
+                maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+          ),
+          TextButton(onPressed: () => IntegrationHealth.check([id]), child: const Text('Проверить')),
+        ]),
       );
 }
 

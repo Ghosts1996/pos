@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/egais_bottles.dart';
 import '../../services/egais_service.dart';
 import '../../services/egais_stock.dart';
+import '../../services/firestore_service.dart';
 import '../../services/scanner_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/human_error.dart';
@@ -35,6 +36,7 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
     super.initState();
     // Что ответил ЕГАИС на прошлые списания: отказал — бутылку спишут снова.
     EgaisBottles.applyTickets(widget.service).catchError((Object _) {});
+    _loadDue();
   }
 
   @override
@@ -146,6 +148,7 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
           _bottle = null;
           _problem = null;
         });
+        _loadDue();
       }
     } catch (e) {
       if (mounted) setState(() => _problem = humanError(e));
@@ -268,6 +271,30 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
     return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
   }
 
+  List<EgaisDue> _due = const [];
+  Future<void> _loadDue() async {
+    try {
+      final items = await FirestoreService().inventoryItemsStream().first.timeout(const Duration(seconds: 10));
+      final due = await EgaisDue.load(items);
+      if (mounted) setState(() => _due = due);
+    } catch (_) {/* подсказка необязательна */}
+  }
+
+  Widget _dueCard() => Container(
+        key: const ValueKey('egais-due'),
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: AppColors.wash(AppColors.warning, .12), borderRadius: BorderRadius.circular(16)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Похоже, вскрыли, а не отметили', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          for (final d in _due.take(8)) Text('${d.name}: ${d.bottles} бут.', style: const TextStyle(fontSize: 14, height: 1.4)),
+          const SizedBox(height: 6),
+          Text('По продажам этих бутылок на складе уже нет. Отсканируйте марки пустых бутылок.',
+              style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -276,6 +303,7 @@ class _EgaisBottlesScreenState extends State<EgaisBottlesScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           _howTo(),
+          if (_due.isNotEmpty) _dueCard(),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(
