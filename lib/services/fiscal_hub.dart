@@ -297,7 +297,11 @@ class FiscalHub {
     final json = Map<String, dynamic>.from(d['receipt'] as Map? ?? const {});
     if (d['hasContact'] == true) json['buyerContact'] = await _contact(id);
     final receipt = FiscalReceipt.fromJson(json);
-    final res = await FiscalQueue.sendSafe(kassaFor(receipt), receipt);
+    // Продажа ещё ждёт кассу — её возврат пробьём после неё.
+    final sale = receipt.saleId.isEmpty ? null : (await _col.doc(_doc(receipt.saleId)).get()).data();
+    final res = const ['new', 'sending'].contains(sale?['status']) || !await FiscalQueue.clearWay(receipt)
+        ? const FiscalReceiptResult.unreachable('чек продажи ещё не пробит')
+        : await FiscalQueue.sendSafe(kassaFor(receipt), receipt);
     if (res.unreachable) {
       _far[id] = DateTime.now();
       await ref.update({'status': 'new', 'claimBy': FieldValue.delete(), 'claimAt': FieldValue.delete()});
