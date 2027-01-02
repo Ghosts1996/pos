@@ -18,6 +18,9 @@
 // {"createdAt": <мс>}} — положить документ мимо правил: то, что в жизни пишет
 // гость (вызов официанта), а тесту нужно только показать на кассе; "delete":
 // true — удалить. Работает и при «пропавшем интернете» — это другая касса.
+// POST /__events {"tenant": "t"} — подключить вебхук точки к ненадёжному
+// приёмнику (обрывы, потерянные ответы); {"tenant", "read": true} — дождаться
+// пустой очереди и отдать всё, что приёмник принял, в порядке прихода.
 
 const http = require("http");
 const fs = require("fs");
@@ -46,6 +49,44 @@ async function verifyAuth(req) {
   return { uid: t.slice(5), exp: Math.floor(Date.now() / 1000) + 3600 };
 }
 const api = ds.createDataApi({ store, secure, verifyAuth, parseJsonBody, sendJson, HttpError });
+
+const events = []; // что принял приёмник вебхуков
+let hooks = null;
+async function watchEvents(tenantId) {
+  if (!hooks) {
+    const seen = new Set();
+    let n = 0;
+    const recv = http.createServer((req, res) => {
+      let b = "";
+      req.on("data", (c) => { b += c; });
+      req.on("end", () => {
+        n++;
+        if (n % 7 === 3) { res.statusCode = 503; return res.end(); }
+        const e = JSON.parse(b);
+        if (!seen.has(e.id)) { seen.add(e.id); events.push(e); }
+        if (n % 11 === 5) return req.socket.destroy(); // принял, а ответ потерялся
+        return res.end("ok");
+      });
+    });
+    await new Promise((r) => recv.listen(0, "127.0.0.1", r));
+    recv.unref();
+    hooks = require("./webhooks").createWebhooks({
+      db: () => store, admin, verifyAuth, parseJsonBody, sendJson, HttpError, requireTenantRole: async () => {},
+      secretKey: () => "k", encrypt: (k, v) => v, decrypt: (k, v) => v, allowHttp: true, allowPrivate: true, retryMs: [5, 10, 20],
+    });
+    hooks.start();
+    hooks.url = `http://127.0.0.1:${recv.address().port}/`;
+  }
+  await hooks.startFromNow(tenantId);
+  await store.doc(`webhooks/h_${tenantId}`).set({ tenantId, url: hooks.url, events: Object.keys(hooks.EVENTS), secretEnc: "s", active: true });
+}
+async function readEvents(tenantId) {
+  for (let i = 0; i < 400; i++) {
+    await new Promise((r) => setTimeout(r, 25));
+    if (i > 3 && !(await store.collection("webhookQueue").get()).size) break;
+  }
+  return events.filter((e) => e.venueId === tenantId);
+}
 
 const seeded = (async () => {
   const seed = {
@@ -109,6 +150,12 @@ const server = http.createServer(async (req, res) => {
       const code = (await parseJsonBody(req)).code;
       gate = typeof code === "string" && code ? code : null;
       return sendJson(res, 200, { gate });
+    }
+    if (url === "/__events") {
+      const b = await parseJsonBody(req);
+      if (b.read === true) return sendJson(res, 200, { events: await readEvents(String(b.tenant)) });
+      await watchEvents(String(b.tenant));
+      return sendJson(res, 200, { ok: true });
     }
     if (url === "/__seed") {
       const b = await parseJsonBody(req);

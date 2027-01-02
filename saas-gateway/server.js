@@ -11670,6 +11670,7 @@ for (const sig of ["SIGTERM", "SIGINT"]) {
   process.on(sig, () => {
     if (stopping) { flushAllStores(); process.exit(0); }
     stopping = true;
+    for (const m of [webhooks, connectors]) { try { m.stop(); } catch (_) { /* не запущен */ } }
     const done = () => { flushAllStores(); process.exit(0); };
     const timer = setTimeout(done, 10000);
     timer.unref();
@@ -12528,7 +12529,7 @@ const webhooks = createWebhooks({
   secretKey: tgSecretKey, encrypt: tgEncrypt, decrypt: tgDecrypt,
   ownerAlert: (tid, text) => telegram.ownerAlert(tid, text),
   // Коннекторы получают те же события и просят следить за своими точками.
-  onEvent: (tid, ev) => connectors && connectors.onEvent(tid, ev),
+  onEvent: (tid, ev) => connectors && connectors.queue(tid, ev),
   extraTenants: () => (connectors ? connectors.extraTenants() : []),
 });
 
