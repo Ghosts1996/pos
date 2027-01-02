@@ -34,11 +34,22 @@ class AutoStopListService {
     );
   }
 
+  /// Дольше пересчёт не откладываем: в загруженный вечер чеки идут чаще раза в
+  /// минуту, и «минуты тишины» не наступало бы никогда.
+  static const _longest = Duration(minutes: 3);
+  DateTime? _since;
+
   /// Откладывает пересчёт на [_cooldown], сдвигая уже запланированный, —
   /// так последнее изменение склада всегда будет учтено.
   void _scheduleSync() {
+    final now = DateTime.now(), since = _since ??= now;
+    if (_pending != null && now.difference(since) + _cooldown > _longest) return;
     _pending?.cancel();
-    _pending = Timer(_cooldown, () => unawaited(sync()));
+    _pending = Timer(_cooldown, () {
+      _pending = null;
+      _since = null;
+      unawaited(sync());
+    });
   }
 
   void stop() {
@@ -46,6 +57,7 @@ class AutoStopListService {
     _sub = null;
     _pending?.cancel();
     _pending = null;
+    _since = null;
   }
 
   /// Полный пересчёт стоп-листа. Можно дёрнуть вручную из админки.

@@ -299,6 +299,11 @@ class InvoicePhotoService {
       batch.set(col.doc(e.key), e.value);
     }
     await FirestoreService.settled(batch.commit(), wait: const Duration(seconds: 20));
+    // Привезли то, чего не хватало, — блюдо сразу снова в продаже.
+    FirestoreService().syncStopLists({
+      for (final m in moves.values)
+        if (current[m['itemId']] case final InventoryItem i) i.id: (i.quantity, i.unit),
+    }).ignore();
     return (added, fresh.length);
   }
 }
