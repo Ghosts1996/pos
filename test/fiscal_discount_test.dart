@@ -46,6 +46,19 @@ void main() {
     expect(spreadDiscount(items, [true, false], 0).items, same(items));
   });
 
+  test('скидка почти на весь счёт: цена строки не уходит в минус', () {
+    // 40 строк по рублю и скидка 39,99: остаётся копейка, а округление
+    // оставляло в «самой большой» строке меньше, чем нераспределённых копеек.
+    for (final (n, price, left) in [(40, 1.0, 1), (40, 1.0, 7), (13, 0.07, 1), (25, 199.0, 3)]) {
+      final items = [for (var i = 0; i < n; i++) FiscalReceiptItem(name: 'Лимонад $i', price: price, quantity: 1)];
+      final total = k(price) * n;
+      final r = spreadDiscount(items, List.filled(n, true), (total - left) / 100);
+      expect(r.items.every((i) => i.price >= 0), isTrue, reason: '$n × $price − всё, кроме $left коп.');
+      expect(r.items.fold<int>(0, (a, i) => a + k(i.sum)), left);
+      expect(r.rest, 0);
+    }
+  });
+
   test('итог со скидкой сходится с оплатой', () {
     final items = [
       const FiscalReceiptItem(name: 'А', price: 33.33, quantity: 3),
