@@ -548,6 +548,28 @@ List<FiscalReceiptItem> _withSum(FiscalReceiptItem it, int sum) {
   return [_priced(it, unit, (n - 1).toDouble()), _priced(it, sum - unit * (n - 1), 1)];
 }
 
+/// Весовая строка ровно на [want] копеек: другой ценой за килограмм, а тяжелее
+/// килограмма — ещё и двумя строками (целые килограммы и остаток). null — никак.
+List<FiscalReceiptItem>? _weighed(FiscalReceiptItem it, int want) {
+  FiscalReceiptItem? at(double qty, int sum) {
+    if (sum <= 0) return null;
+    for (final d in const [0, -1, 1]) {
+      final p = (sum / qty).round() + d;
+      if (p > 0 && _kop(_priced(it, p, qty).sum) == sum) return _priced(it, p, qty);
+    }
+    return null;
+  }
+
+  final one = at(it.quantity, want);
+  if (one != null) return [one];
+  if (it.hasMark || it.quantity <= 1) return null;
+  final part = it.quantity % 1;
+  final rest = part < .001 ? .5 : double.parse(part.toStringAsFixed(3));
+  final main = _priced(it, _kop(it.price), double.parse((it.quantity - rest).toStringAsFixed(3)));
+  final tail = at(rest, want - _kop(main.sum));
+  return tail == null ? null : [main, tail];
+}
+
 /// Сумма строк чека — ровно столько, сколько платит гость. Цена каждой позиции со
 /// скидкой округлена до копейки, и 10 × 92,907 давали в чеке 929,10 при счёте
 /// 929,07: оплату приходилось «подгонять» под чек. Лишние копейки забирает
@@ -579,7 +601,19 @@ List<FiscalReceiptItem> _withSum(FiscalReceiptItem it, int sum) {
     final one = items[i].quantity == 1, was = items[best].quantity == 1;
     if (one != was ? one : items[i].price > items[best].price) best = i;
   }
-  if (best == null) return same;
+  if (best == null) {
+    // В чеке только весовое: копейку забирает цена за килограмм.
+    for (var i = 0; i < items.length; i++) {
+      if (i >= eligible.length || !eligible[i] || !items[i].measured) continue;
+      final fit = _weighed(items[i], _kop(items[i].sum) + diff);
+      if (fit == null) continue;
+      return (
+        items: [...items.take(i), ...fit, ...items.skip(i + 1)],
+        eligible: [...eligible.take(i), for (final _ in fit) true, ...eligible.skip(i + 1)],
+      );
+    }
+    return same;
+  }
   final it = items[best];
   return (
     items: [
