@@ -278,4 +278,19 @@ void main() {
       }
     });
   });
+
+  test('в чеке только весовое: строки всё равно дают счёт до копейки', () {
+    final rnd = Random(3);
+    for (var n = 0; n < 20000; n++) {
+      final items = [
+        for (var k = 0; k < 1 + rnd.nextInt(2); k++)
+          FiscalReceiptItem(name: 'Салат', price: (5000 + rnd.nextInt(300000)) / 100, quantity: (20 + rnd.nextInt(4000)) / 1000, unit: 'kg'),
+      ];
+      final sum = items.fold<int>(0, (a, i) => a + (i.sum * 100).round());
+      final want = sum + rnd.nextInt(5) - 2;
+      final fit = alignToTotal(items, [for (final _ in items) true], want / 100).items;
+      expect(fit.fold<int>(0, (a, i) => a + (i.sum * 100).round()), want, reason: '$n: ${[for (final i in items) '${i.price}×${i.quantity}']}');
+      expect(fit.fold<double>(0, (a, i) => a + i.quantity), closeTo(items.fold<double>(0, (a, i) => a + i.quantity), 1e-9));
+    }
+  });
 }
