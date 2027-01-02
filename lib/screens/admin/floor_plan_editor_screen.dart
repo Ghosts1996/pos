@@ -13,12 +13,14 @@ import '../../models/hall_label.dart';
 import '../../models/hall_wall.dart';
 import '../../models/table_model.dart';
 import '../../services/firestore_service.dart';
+import '../../services/venue_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/hall_layout.dart';
 import '../../utils/table_label.dart';
 import '../../widgets/hall_table_art.dart';
 import '../../widgets/app_backdrop.dart';
 import '../../widgets/hall_fixture_art.dart';
+import '../../widgets/hall_floor.dart';
 import '../../widgets/hall_plan_view.dart';
 import '../../widgets/hall_walls_painter.dart';
 import '../../widgets/table_shape.dart';
@@ -914,6 +916,62 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       ]),
       ),
     ]);
+  }
+
+  // ---------- Пол ----------
+
+  /// Панель выбора пола открыта.
+  bool _floorMode = false;
+  String? _floorPick;
+  String get _floor => _floorPick ?? hallFloorId(VenueService.instance.cached.hallFloor);
+
+  /// Пол меняется сразу и на всех кассах: выбирают, глядя на свой зал.
+  Future<void> _pickFloor(String id) async {
+    if (id == _floor) return;
+    setState(() => _floorPick = id);
+    try {
+      await VenueService.instance.saveHallFloor(id);
+    } catch (_) {
+      if (mounted) _snack('Пол не сохранился. Проверьте связь и выберите ещё раз');
+    }
+    // Дальше — как в базе: пол могли сменить и с другой кассы.
+    if (mounted) setState(() => _floorPick = null);
+  }
+
+  Widget _floorBar() {
+    Widget tile((String, String) f) => _choice(
+          f.$2,
+          f.$1 == _floor,
+          SizedBox(height: 46, width: double.infinity, child: HallFloorThumb(f.$1)),
+          () => _pickFloor(f.$1),
+        );
+    return _bar(LayoutBuilder(builder: (context, c) {
+      final cols = c.maxWidth < 480 ? 3 : kHallFloors.length;
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Пол зала', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
+              // Схеме нужно место: выбирают, глядя на неё.
+              Text('Такой же увидят гости',
+                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.15),
+                  style: TextStyle(fontSize: 14, color: AppColors.textMuted)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 18)),
+            onPressed: () => setState(() => _floorMode = false),
+            icon: const Icon(Icons.check, size: 18),
+            label: const Text('Готово'),
+          ),
+        ]),
+        for (var i = 0; i < kHallFloors.length; i += cols) ...[
+          const SizedBox(height: 10),
+          _row([for (final f in kHallFloors.skip(i).take(cols)) tile(f)]),
+        ],
+      ]);
+    }));
   }
 
   // ---------- Стены ----------
@@ -1865,23 +1923,25 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
   Widget _toolBar() {
     final n = _inZone.length;
     final seats = _inZone.fold<int>(0, (a, t) => a + t.seats);
+    // Четыре кнопки в ряд: на узком экране значок встаёт над словом.
+    final tall = MediaQuery.sizeOf(context).width < 480;
+    Widget face(String label, IconData icon) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: tall
+              ? Column(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 20), const SizedBox(height: 3), Text(label)])
+              : Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 19), const SizedBox(width: 7), Text(label)]),
+        );
+    final size = Size(0, tall ? 62 : 54);
     Widget tool(String label, IconData icon, String tip, VoidCallback onTap) => Expanded(
           child: Tooltip(
             message: tip,
             child: OutlinedButton(
               style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 54),
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: size,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
               ),
               onPressed: onTap,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(icon, size: 19),
-                  const SizedBox(width: 7),
-                  Text(label),
-                ]),
-              ),
+              child: face(label, icon),
             ),
           ),
         );
@@ -1897,17 +1957,18 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
       const SizedBox(height: 14),
       Row(children: [
         Expanded(
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 54), padding: const EdgeInsets.symmetric(horizontal: 10)),
+          child: FilledButton(
+            style: FilledButton.styleFrom(minimumSize: size, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6)),
             onPressed: _addTable,
-            icon: const Icon(Icons.add),
-            label: const Text('Стол'),
+            child: face('Стол', Icons.add),
           ),
         ),
         const SizedBox(width: 8),
         tool('Стены', Icons.architecture, 'Нарисовать стены помещения', _enterWallMode),
         const SizedBox(width: 8),
         tool('Двери', Icons.door_front_door_outlined, 'Дверь, лестница, надпись', () => _enterWallMode(_DrawTool.door)),
+        const SizedBox(width: 8),
+        tool('Пол', Icons.grid_view_rounded, 'Мрамор или плитка: пять рисунков', () => setState(() => _floorMode = true)),
       ]),
     ]));
   }
@@ -2003,15 +2064,17 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     // «Назад» в режиме стен — выход из рисования (стена сохраняется), у
     // выбранного стола — закрыть его панель, а не весь редактор.
     return PopScope(
-      canPop: !_wallMode && _selectedId == null,
+      canPop: !_wallMode && !_floorMode && _selectedId == null,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_wallMode && _selectedFixtureId != null) {
           setState(() => _selectedFixtureId = null);
         } else if (_wallMode) {
           _exitWallMode();
-        } else {
+        } else if (_selectedId != null) {
           setState(() => _selectedId = null);
+        } else {
+          setState(() => _floorMode = false);
         }
       },
       child: _scaffold(context),
@@ -2161,6 +2224,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                 _wallBar()
               else if (selected != null && selected.zone == _zone)
                 _selectionBar(selected)
+              else if (_floorMode)
+                _floorBar()
               else
                 _toolBar(),
             ],

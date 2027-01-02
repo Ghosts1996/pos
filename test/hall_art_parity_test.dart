@@ -11,6 +11,7 @@ import 'package:hookah_pos/models/hall_fixture.dart';
 import 'package:hookah_pos/models/hall_wall.dart';
 import 'package:hookah_pos/utils/hall_layout.dart';
 import 'package:hookah_pos/utils/hall_room.dart';
+import 'package:hookah_pos/widgets/hall_floor.dart';
 import 'package:hookah_pos/widgets/hall_table_art.dart';
 
 /// Карта зала у гостя на сайте (hall-art.js, palette.js) и в приложении
@@ -21,6 +22,21 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
     return jsonDecode(r.stdout as String);
   }
+
+  test('полы: один список у кассы, сайта гостя и кабинета, картинки на месте', () {
+    for (final dir in ['saas/guest-web/app', 'saas/console']) {
+      final got = node("import { HALL_FLOORS, hallFloorId } from './$dir/hall-art.js'; console.log(JSON.stringify([HALL_FLOORS, hallFloorId('<x>'), hallFloorId(undefined), hallFloorId('fans')]));");
+      expect(got, [[for (final f in kHallFloors) f.$1], 'stone', 'stone', 'fans'], reason: dir);
+    }
+    for (final (id, _) in kHallFloors) {
+      for (final light in [true, false]) {
+        final a = File(hallFloorAsset(id, light: light)).readAsBytesSync();
+        expect(a.length, lessThan(460 * 1024), reason: '$id: картинка едет на каждый телефон');
+        expect(File('saas/guest-web/app/hall/$id-${light ? 'light' : 'dark'}.webp').readAsBytesSync(), a);
+        if (light) expect(File('saas/console/hall/$id-light.webp').readAsBytesSync(), a);
+      }
+    }
+  });
 
   test('столешницы на тех же местах', () {
     final got = node('''

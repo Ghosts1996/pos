@@ -6060,7 +6060,7 @@ function hallWallsSvg(walls, area, labels, spots) {
   const fix = (kind) => labels.filter((x) => x.fix && x.fix.kind === kind).map((x) => hallFixtureSvg(x.fix, x.x, x.y)).join('');
   const line = (cls) => `<path class="${cls}" d="${walls.map((x) => d(x.pts, x.closed)).join('')}"/>`;
   return `<svg class="hall-walls" viewBox="${r(area.l)} ${r(area.t)} ${r(area.w)} ${r(area.h)}" aria-hidden="true">
-    ${hallDefsSvg(box)}${hallFloorSvg(floor, rim)}
+    ${hallDefsSvg(box, state.venue?.hallFloor)}${hallFloorSvg(floor, rim, state.venue?.hallFloor)}
     ${fix('stairs')}${walls.length ? `<g class="hw">${line('hw-edge')}${line('hw-body')}${line('hw-brass')}</g>` : ''}${fix('door')}
     ${labels.map((x) => (x.fix ? ((c) => ({ text: hallFixtureCaption(x), x: x.x + c.dx, y: x.y + c.dy, anchor: c.anchor }))(captionOf(x.fix)) : x)).filter((x) => x.text).map((x) => `<text class="hw-label" x="${r(x.x)}" y="${r(x.y)}" text-anchor="${x.anchor || 'middle'}"
         dominant-baseline="central">${esc(x.text)}</text>`).join('')}

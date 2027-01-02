@@ -99,6 +99,7 @@ async function seed(id) {
     { id: "takeaway", name: "С собой", x: 0, y: 0, zone: "" }]);
   await put("hallWalls", [{ id: "w1", zone: "Основной зал", points: [0, 0, 1000, 0, 1000, 640, 0, 640], closed: true }]);
   await put("hallLabels", [{ id: "l1", zone: "Основной зал", text: "Вход", x: 500, y: 660 }]);
+  await put("meta", [{ id: "venueProfile", hallFloor: "pattern" }]);
 }
 
 /** Ответ ЕГАИС, как его записывает касса: 24 партии, справки по первой. */
@@ -181,6 +182,10 @@ async function read(t) {
   await p.waitForSelector("#f-exp-go");
   const counts = await p.$$eval(".exp-row", (l) => l.map((x) => `${x.querySelector("b").textContent} ${x.querySelector(".exp-n").textContent}`));
   assert.deepEqual(counts, ["Меню 2", "Склад 3", "Техкарты 3", "Сотрудники 2", "Скидочные карты 1", "Схема зала 3"]);
+  // Пол — какой выбрали в редакторе зала на кассе.
+  const tile = await p.getAttribute(".hall-plan pattern image", "href");
+  assert.equal(tile, "/hall/pattern-light.webp");
+  assert.equal(await p.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); return i.naturalWidth; }, tile), 1536);
   await shot(p, "1440-скачать");
   const xlsx = await download(p, "#f-exp-go", "all.xlsx");
   assert.match(xlsx.name, /^ZalPOS Кафе «У моря» \d{4}-\d\d-\d\d\.xlsx$/);

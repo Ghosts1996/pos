@@ -231,6 +231,18 @@ const RU = { a: "а", b: "в", e: "е", k: "к", m: "м", h: "н", o: "о", p: "
     await page.click("#bSend");
     await until(async () => (await rows(`${root}/reservations`)).some((c) => c.clientUid === uid && c.status === "new"), "бронь на кассе");
   });
+  await it("карта зала: пол, который выбрало заведение, и обычный", async () => {
+    const tile = () => page.evaluate(() => document.querySelector(".hall-walls pattern image")?.getAttribute("href") || "");
+    for (const [set, want] of [["deco", "deco"], ["<нет такого>", "stone"], ["fans", "fans"]]) {
+      await ref(`${root}/meta/venueProfile`).set({ hallFloor: set }, { merge: true });
+      await page.waitForTimeout(500);
+      await go("#/menu");
+      await go("#/hall");
+      await until(async () => new RegExp(`^hall/${want}-(dark|light)\\.webp$`).test(await tile()), `пол ${want}`);
+      const ok = await page.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); return i.naturalWidth; }, await tile());
+      if (ok !== (want === "stone" ? 1024 : 1536)) throw new Error(`картинка пола ${want} не открылась`);
+    }
+  });
   await it("заказ с собой", async () => {
     await go("#/menu");
     await addDish(1);

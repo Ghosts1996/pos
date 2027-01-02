@@ -80,6 +80,10 @@ class VenueService {
   Future<void> save(VenueProfile profile) =>
       AppScope.doc(_profilePath).set(profile.toMap(), SetOptions(merge: true));
 
+  /// Пол на схеме зала: виден и на других кассах, и гостю.
+  Future<void> saveHallFloor(String id) =>
+      AppScope.doc(_profilePath).set({'hallFloor': id}, SetOptions(merge: true));
+
   // ---------- СЧАСТЛИВЫЕ ЧАСЫ ----------
 
   Stream<List<HappyHour>> happyHoursStream() => AppScope.col('happyHours')

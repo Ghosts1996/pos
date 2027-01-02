@@ -87,6 +87,10 @@ class VenueProfile {
   /// Кружки «подано гостю» у строк счёта (SaaS). null — по умолчанию включены.
   final bool? serveMarksEnabled;
 
+  /// Пол на схеме зала (kHallFloors); пусто — мрамор. Пишет редактор зала
+  /// отдельной записью, в toMap() не входит.
+  final String hallFloor;
+
   /// Присылать гостю чек на почту после оплаты (SaaS). null — да.
   final bool? receiptByEmail;
 
@@ -192,6 +196,7 @@ class VenueProfile {
     this.tobaccoShelfEnabled,
     this.barShelfEnabled,
     this.serveMarksEnabled,
+    this.hallFloor = '',
     this.receiptByEmail,
     this.receiptMailReady = false,
     this.guestSbpPay = false,
@@ -239,6 +244,7 @@ class VenueProfile {
       journalsEnabled: data['journalsEnabled'] is bool ? data['journalsEnabled'] as bool : null,
       tobaccoShelfEnabled: data['tobaccoShelfEnabled'] is bool ? data['tobaccoShelfEnabled'] as bool : null,
       barShelfEnabled: data['barShelfEnabled'] is bool ? data['barShelfEnabled'] as bool : null,
+      hallFloor: data['hallFloor'] is String ? data['hallFloor'] as String : '',
       serveMarksEnabled: data['serveMarksEnabled'] is bool ? data['serveMarksEnabled'] as bool : null,
       receiptByEmail: data['receiptByEmail'] is bool ? data['receiptByEmail'] as bool : null,
       guestSbpPay: data['guestSbpPay'] == true,
@@ -379,6 +385,7 @@ class VenueProfile {
         tobaccoShelfEnabled: tobaccoShelfEnabled ?? this.tobaccoShelfEnabled,
         barShelfEnabled: barShelfEnabled ?? this.barShelfEnabled,
         serveMarksEnabled: serveMarksEnabled ?? this.serveMarksEnabled,
+        hallFloor: hallFloor,
         receiptByEmail: receiptByEmail ?? this.receiptByEmail,
         receiptMailReady: receiptMailReady,
         guestSbpPay: guestSbpPay ?? this.guestSbpPay,

@@ -142,13 +142,17 @@ export function hallLabelRect(kind, rot, top) {
   return { x: top.x + m[0], y: top.y + m[1], w: top.w - m[0] - m[2], h: top.h - m[1] - m[3] };
 }
 
+/// Полы на выбор — те же номера, что kHallFloors у кассы; первый — обычный.
+export const HALL_FLOORS = ['stone', 'fans', 'pattern', 'cubes', 'deco', 'petals'];
+export const hallFloorId = (id) => (HALL_FLOORS.includes(id) ? id : HALL_FLOORS[0]);
+
 /// Общие краски карты: камень пола, блики, свет. Один раз на схему. box —
 /// рамка пола; картинки — те же, что у кассы (assets/hall/).
-export function hallDefsSvg(box) {
-  const stone = (getComputedStyle(document.documentElement).getPropertyValue('--ha-stone') || '').trim() === 'light' ? 'light' : 'dark';
+export function hallDefsSvg(box, tile = '') {
+  const theme = stoneIsLight() ? 'light' : 'dark';
   const stops = (id, name) => `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--ha-${name})"/><stop offset="1" style="stop-color:var(--ha-${name}low)"/></linearGradient>`;
   return `<defs>${stops('haWood', 'busy')}${stops('haIdle', 'idle')}${stops('haPicked', 'picked')}
-    <pattern id="haStone" x="${box.l}" y="${box.t}" width="1180" height="1180" patternUnits="userSpaceOnUse"><image href="hall/stone-${stone}.webp" width="1180" height="1180"/></pattern>
+    <pattern id="haStone" x="${box.l}" y="${box.t}" width="1180" height="1180" patternUnits="userSpaceOnUse"><image href="hall/${hallFloorId(tile)}-${theme}.webp" width="1180" height="1180"/></pattern>
     <linearGradient id="haShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
     <radialGradient id="haShine" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#000" stop-opacity=".14"/></radialGradient>
     <radialGradient id="haGlow"><stop offset=".25" style="stop-color:var(--ha-glow);stop-opacity:var(--ha-glowon)"/><stop offset=".6" style="stop-color:var(--ha-glow);stop-opacity:.24"/><stop offset="1" style="stop-color:var(--ha-glow);stop-opacity:0"/></radialGradient>
@@ -157,9 +161,19 @@ export function hallDefsSvg(box) {
     <filter id="haSoft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="13"/></filter></defs>`;
 }
 
-/// Пол по контуру d: камень, свет из середины, тень вдоль стен.
-export const hallFloorSvg = (d, rim = '') => `${rim && `<path fill="none" stroke="var(--ha-brass)" stroke-opacity=".55" stroke-width="5" stroke-linejoin="round" d="${rim}"/>`}<path fill="var(--ha-floor)" d="${d}"/><path fill="url(#haStone)" d="${d}"/><path fill="url(#haLamp)" d="${d}"/>
-  <clipPath id="haRoom"><path d="${d}"/></clipPath><g clip-path="url(#haRoom)"><path d="${d}" fill="none" stroke="var(--ha-shade)" stroke-opacity="var(--ha-dim)" stroke-width="46" filter="url(#haSoft)"/></g>`;
+/// Фриз у пола с рисунком: полоса гладкого камня и две латунные нити вдоль
+/// стен. Слои от стены: докуда и латунь ли — kHallFrieze в hall_floor.dart.
+const HALL_FRIEZE = [[46, true], [44.4, false], [38.2, true], [37.4, false]];
+const stoneIsLight = () => (getComputedStyle(document.documentElement).getPropertyValue('--ha-stone') || '').trim() === 'light';
+function friezeSvg(d, light) {
+  const [dim, lit, stone] = light ? ['#B08C56', '#DCC08D', '#EFE7DA'] : ['#7C5D32', '#E6C38A', '#17130F'];
+  return `<linearGradient id="haFrieze" x1="0" y1="0" x2="1" y2="1">${[dim, lit, dim, dim, lit, dim].map((c, i) => `<stop offset="${i / 5}" stop-color="${c}"/>`).join('')}</linearGradient>`
+    + HALL_FRIEZE.map(([w, metal]) => `<path d="${d}" fill="none" stroke="${metal ? 'url(#haFrieze)' : stone}" stroke-width="${w * 2}"/>`).join('');
+}
+
+/// Пол по контуру d: камень, фриз, свет из середины, тень вдоль стен.
+export const hallFloorSvg = (d, rim = '', tile = '', light = stoneIsLight()) => `${rim && `<path fill="none" stroke="var(--ha-brass)" stroke-opacity=".55" stroke-width="5" stroke-linejoin="round" d="${rim}"/>`}<path fill="var(--ha-floor)" d="${d}"/><path fill="url(#haStone)" d="${d}"/>
+  <clipPath id="haRoom"><path d="${d}"/></clipPath><g clip-path="url(#haRoom)">${hallFloorId(tile) === HALL_FLOORS[0] ? '' : friezeSvg(d, light)}<path fill="url(#haLamp)" d="${d}"/><path d="${d}" fill="none" stroke="var(--ha-shade)" stroke-opacity="var(--ha-dim)" stroke-width="46" filter="url(#haSoft)"/></g>`;
 
 /// Где пол: контуры помещений внутри стен — см. lib/utils/hall_room.dart.
 /// walls — [{ pts: [[x, y]…], closed }], tables — [{ left, top, w, h }].
