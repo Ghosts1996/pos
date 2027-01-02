@@ -60,6 +60,7 @@ function fakeDb() {
     };
     return q;
   }
+  let chain = Promise.resolve();
   const db = {
     collection: (name) => col(name),
     batch: () => {
@@ -71,11 +72,16 @@ function fakeDb() {
         commit: async () => { for (const op of ops) await op(); },
       };
     },
-    runTransaction: async (fn) => fn({
-      get: async (r) => r.get(),
-      set: (r, d, o) => r.set(d, o),
-      update: (r, d) => applyUpdate(r.path, d),
-    }),
+    // По одной, как в настоящей базе: вторая видит, что записала первая.
+    runTransaction: (fn) => {
+      const job = chain.then(() => fn({
+        get: async (r) => r.get(),
+        set: (r, d, o) => r.set(d, o),
+        update: (r, d) => applyUpdate(r.path, d),
+      }));
+      chain = job.catch(() => {});
+      return job;
+    },
   };
   return { db, store };
 }

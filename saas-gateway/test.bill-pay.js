@@ -66,7 +66,7 @@ function stand(provider = "sber", { demo = false } = {}) {
   };
   const deps = {
     db: () => db, admin, HttpError, verifyAuth: async (req) => ({ uid: req.uid || "kassa1" }),
-    parseJsonBody: async (req) => req.body || {}, readBody: async () => "",
+    parseJsonBody: async (req) => req.body || {}, readBody: async (req) => req.raw || "",
     sendJson: (res, status, body) => { res.status = status; res.body = body; },
     requireTenantRole: async (t, uid) => { if (uid === "stranger") throw new HttpError(403, "нет доступа"); },
   };
