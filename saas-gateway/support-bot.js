@@ -33,21 +33,17 @@
  * supportMemory/{tenantId | tg:<id>}.
  */
 const crypto = require("crypto");
-const { TEMPLATES: BASE_TEMPLATES } = require("./support-templates");
-const { MORE_TEMPLATES } = require("./support-templates-more");
-const { EXTRA_Q, EXTRA_TEMPLATES } = require("./support-templates-extra");
-const { FEATURE_Q, FEATURE_TEMPLATES } = require("./support-templates-features");
-// Встроенные шаблоны: основные и дополнительные (одинаковые id — побеждает основной),
-// плюс новые формулировки вопросов к ним (как реально спрашивают клиенты).
-const TEMPLATES = [...BASE_TEMPLATES, ...MORE_TEMPLATES, ...EXTRA_TEMPLATES, ...FEATURE_TEMPLATES]
-  .filter((t, i, all) => all.findIndex((x) => x.id === t.id) === i)
-  .map((t) => (EXTRA_Q[t.id] ? { ...t, q: [...t.q, ...EXTRA_Q[t.id]] } : t))
-  .map((t) => (FEATURE_Q[t.id] ? { ...t, q: [...t.q, ...FEATURE_Q[t.id]] } : t));
+const knowledge = require("./support-knowledge");
+// Встроенные ответы (support-templates*.js и статьи базы знаний): одинаковые id —
+// побеждает первый, к вопросам добавлены живые формулировки.
+const TEMPLATES = knowledge.builtinTemplates();
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const { KB, CORE_FACTS } = require("./support-kb");
 const supportFiles = require("./support-files");
+const { createSense } = require("./support-sense");
+const shotText = require("./support-screen");
 const { createWebSearch, SEARCH_PROVIDERS, domainOf } = require("./support-web");
 const { DOCS, buildDoc } = require("./support-docs");
 const aiMod = require("./support-ai");
@@ -71,7 +67,10 @@ const LINK_TTL_MS = 30 * 60 * 1000;
 const REOPEN_WINDOW_MS = 24 * 3600 * 1000;
 const DEFAULT_PAUSE_HOURS = 12;
 const DEFAULT_DAILY_LIMIT = 300;
-const TICKET_AI_LIMIT = 30;
+// Ответов ИИ в сутки на клиента (заведение, посетителя сайта). Обращение в
+// кабинете живёт месяцами: предел «на всё обращение» однажды кончался, и бот
+// на любой вопрос звал человека.
+const CLIENT_AI_LIMIT = 30;
 // «Ты тут?» и повторы: короткий ответ без ИИ не чаще раза в 10 минут.
 const WAIT_PING_MS = 10 * 60e3;
 // Больше ответов ИИ за 10 минут — шквал сообщений, зовём человека.
@@ -249,12 +248,42 @@ function humanTrigger(text) {
   return "";
 }
 
+/** Часы работы, как их вписали в панели, — чтобы читались в предложении. */
+const hoursText = (v) => String(v || "").trim().replace(/^ежегодно/i, "ежедневно").replace(/^(Ежедневно|Круглосуточно|Каждый|С|По|В)(?=\s|$)/, (w) => w.toLowerCase())
+  .replace(/с\s+(\d{1,2}[:.]\d{2})\s*[-–—]\s*(\d{1,2}[:.]\d{2})/i, "с $1 до $2").replace(/[.\s]+$/, "");
+
+const BOT_GAVE_UP = /^(длинный диалог|исчерпан суточный лимит|клиент исчерпал|очень много сообщений|ИИ не (ответил|настроен|нашёл))/;
+
 const isUrgent = (text) => URGENT.test(norm(text));
 
 // «Вы тут?», «алло», «ну что?» — клиент ждёт ответа.
 const PING = /^(?:вы|ты)?\s*(?:тут|здесь|где)\s*\??!*$|^(?:алло|ау+|эй|ну|ну что|ну и|и что|и\?|что там|у что|ответьте|есть кто|кто-нибудь|\?+)[?!. ]*$/;
 // Недоволен ответом — нужна модель посильнее.
 const UNHAPPY = /(не то|не так|не понял|не поняла|непонятно|не понятно|не работает|не получается|не выходит|опять|снова|вс[её] ещ[её]|ещ[её] раз|не помогает|бесполезн|ерунд|чушь)/;
+// Недоволен именно ответом бота, а не программой.
+const GRUMBLE = /(?<![а-я])(не то(?![а-я])|не так(?![а-я])|не об? это|не про это|не понял|не поняла|непонятно|не понятно|опять|вс[её] ещ[её]|вс[её] равно|ещ[её] раз|не помог|бесполезн|ерунд|чушь|это не ответ|я спросил|я спрашивал)/;
+// Весь ответ клиента — «не помогло», «всё равно не получается»: без подробностей.
+const JUST_BAD = /^(?:(?:нет|все равно|опять|у меня|пока|ничего|так|это|бот|а|но)[\s,]+)*(?:не (?:получается|получилось|выходит|вышло|работает|заработало|помогло|помогает|помог|понял|поняла|понятно|так|то)|непонятно)[\s.!)(]*$/;
+// Один и тот же готовый ответ клиент видит один раз; помним две недели.
+const GIVEN_MS = 14 * 24 * 3600e3;
+const AGAIN = [
+  "Давайте разберём это вместе, по одному шагу.",
+  "Пойдём по порядку — так будет видно, где загвоздка.",
+  "Объясню подробнее и по частям.",
+  "Сделаем это сейчас вместе: я пишу шаг, вы — что получилось.",
+];
+const WALK_ASK = [
+  "Получилось? Напишите «готово» — дам следующий. Если нет, скажите, что видите на экране.",
+  "Сделали? «Готово» — идём дальше; не нашли — пришлите скриншот, посмотрю.",
+  "Есть? Напишите «готово» или «назад», а если что-то выглядит иначе — опишите в двух словах.",
+];
+const WALK_NEXT = /^(готово|сделал[аи]?|сделано|дальше|далее|след(ующий|ующее)?( шаг)?|продолжай(те)?|продолжим|получилось|да,? готово|есть,? дальше)$/;
+const WALK_YES = /^(да|ага|угу|ок|окей|есть|все|хорошо|ясно|понятно|понял|поняла|\+)$/;
+const WALK_BACK = /^(назад|прошлый( шаг)?|предыдущий( шаг)?|повтори(те)?( шаг)?)$/;
+const WALK_ALL = /^(все сразу|все шаги|покажи(те)? все|списком|весь список|целиком)$/;
+// Чем закончить готовый ответ: каждый раз по-разному, чаще — ничем.
+const ENDINGS = ["", "Застрянете на каком-то шаге — напишите номер, помогу.", "", "Если экран выглядит иначе, пришлите скриншот — посмотрю.", "", "Нужно подробнее — напишите «по шагам», пройдём вместе."];
+const BY_STEPS = /^(давай(те)? )?(по шагам|пошагово|подробнее|поподробнее|помоги(те)? по шагам)$/;
 // Законы, штрафы, сроки и новости — их проверяем в интернете, даже когда
 // во внутренних знаниях есть ответ: правила меняются.
 const NEWSY = /(закон|фз|постановлени|штраф|налог|фнс|роскомнадзор|роспотреб|санпин|лицензи|нов(ые|ое|ая) правил|с 20\d\d|изменени|актуальн|сколько стоит|цен[аы] |где купить)/;
@@ -596,6 +625,14 @@ function tplStems(text) {
   return out;
 }
 
+/** Ответ ИИ обрезан по длине — до последней законченной фразы. */
+function trimTail(text) {
+  const t = String(text || "").trimEnd();
+  if (!t || /[.!?…»)]$/.test(t)) return t;
+  const cut = Math.max(t.lastIndexOf(". "), t.lastIndexOf("! "), t.lastIndexOf("? "), t.lastIndexOf(".\n"), t.lastIndexOf("?\n"), t.lastIndexOf("!\n"), t.lastIndexOf("\n") - 1);
+  return cut > t.length * 0.3 ? t.slice(0, cut + 1).trimEnd() : t;
+}
+
 /** Документ поиска: { id, title, text, kw, kind, boost } → с основами слов. */
 function indexDoc(d) {
   return { ...d, _t: new Set(stems(d.title)), _s: new Set(stems(`${d.title} ${d.text} ${d.kw || ""}`)) };
@@ -632,14 +669,8 @@ const stripTags = (s) => String(s || "").replace(/<[^<>]+>/g, "");
 const GUIDE_DIRECT = 0.78;
 // Выученное решение отвечает само при совпадении построже, чем шаблон.
 const LEARNED_DIRECT = 0.72;
-const TPL_DIRECT = 0.65;
 const TPL_MARGIN = 0.12;
 const TPL_HINT = 0.5;
-// Вопрос почти дословно совпал с примером встроенного шаблона — отвечаем им,
-// даже если такой же пример есть у другого (дубли в инструкции и шаблонах).
-const TPL_EXACT = 0.92;
-// Рядом только статья инструкции (та же тема) — готовый ответ при совпадении от 0,75.
-const TPL_OWN = 0.75;
 
 /** Шаблоны → с основами слов каждого примера и весами слов. */
 function tplIndex(list) {
@@ -684,33 +715,6 @@ function matchTemplate(question, index, { audience = "any", exclude = [] } = {})
   // не повод сомневаться в готовом ответе.
   const own = scored.slice(1).find((x) => x.t.source !== "guide");
   return { template: scored[0].t, score: scored[0].score, second: scored[1] ? scored[1].score : 0, secondOwn: own ? own.score : 0, list: scored.slice(0, 8) };
-}
-
-/**
- * Каким шаблоном ответить сразу, без ИИ (null — не уверены, решает ИИ).
- * Встроенный ответ — при совпадении от TPL_DIRECT и запасе до другого
- * шаблона; почти дословное совпадение — даже без запаса. Статья инструкции —
- * построже; если рядом с ней встроенный ответ на ту же тему (разница до
- * 0,15), отвечаем им: он короче и проверен.
- */
-function directPick(m) {
-  if (!m || !Array.isArray(m.list) || !m.list.length) return null;
-  const ok = (x) => x && x.t.status !== "off" && x.t.status !== "candidate" && x.t.direct !== false;
-  const isG = (x) => x.t.source === "guide";
-  const [a, b] = m.list;
-  const own = m.list.filter((x) => !isG(x));
-  const gd = m.list.filter(isG);
-  const sc = (x) => (x ? x.score : 0);
-  if (!isG(a)) {
-    const sure = a.score >= TPL_DIRECT && (a.score - sc(b) >= TPL_MARGIN || a.score >= TPL_EXACT
-      || (a.score >= TPL_OWN && a.score - sc(own[1]) >= TPL_MARGIN));
-    return sure && ok(a) ? a.t : null;
-  }
-  if (a.score >= GUIDE_DIRECT && a.score - sc(b) >= 0.15) return ok(a) ? a.t : null;
-  const o = own[0];
-  if (o && o.score >= TPL_OWN && a.score - o.score <= 0.15 && o.score - sc(own[1]) >= TPL_MARGIN) return ok(o) ? o.t : null;
-  if (a.score >= TPL_EXACT && a.score - sc(gd[1]) >= 0.1) return ok(a) ? a.t : null;
-  return null;
 }
 
 /** Тарифы из «Тарифы сейчас»: [{ name, chain, month, half, year, extra,
@@ -1318,6 +1322,8 @@ function createSupportBot(deps) {
   const debounceMs = deps.debounceMs ?? 2500;
   // Текст со скриншотов — на нашем сервере в РФ (в тестах — подделка).
   const ocr = deps.ocr || require("./support-ocr");
+  // Смысл вопроса — на нашем сервере, без ИИ и токенов (support-sense.js).
+  const sense = deps.sense !== undefined ? deps.sense : createSense();
   const now = () => (deps.now ? deps.now() : Date.now());
   // Время сообщений обращения — строго по возрастанию: по нему они сортируются
   // и по нему чат на сайте догружает новое («после последнего увиденного»).
@@ -1580,7 +1586,13 @@ function createSupportBot(deps) {
       if (d.source === "builtin" || d.source === "guide" || !Array.isArray(d.q) || !d.q.length || !d.a) continue;
       list.push({ id: d.id, q: d.q, a: d.a, audience: d.audience || "any", direct: d.direct !== false, source: d.source || "auto", status: d.status || "candidate", wins: Number(d.wins) || 0, fails: Number(d.fails) || 0 });
     }
+    for (const t of list) {
+      const o = over.get(t.id);
+      // Как о том же спрашивали клиенты, которым ответ помог.
+      if (o && Array.isArray(o.said)) t.q = [...t.q, ...o.said.filter((x) => typeof x === "string")];
+    }
     state.templates = tplIndex(list);
+    state.know = knowledge.buildKnowledge(state.templates.items);
     return list.length;
   }
   const tplById = (id) => (state.templates ? state.templates.items.find((x) => x.id === id) : null);
@@ -1724,17 +1736,22 @@ function createSupportBot(deps) {
   // и остальные не останутся без ответа.
   const clientUse = new Map();
   const aiClientKey = (t) => (t.tenantId ? `t:${t.tenantId}` : t.visitorHash ? `v:${t.visitorHash}` : t.tgUserId ? `u:${t.tgUserId}` : `k:${t.id}`);
-  const clientLimit = (t) => Number(state.cfg && state.cfg.clientDailyAiLimit) || (t.tenantId ? 60 : 30);
-  function clientOver(t) {
+  const clientLimit = (t) => Number(state.cfg && state.cfg.clientDailyAiLimit) || CLIENT_AI_LIMIT;
+  const clientUsed = (t) => {
     const u = clientUse.get(aiClientKey(t));
-    return !!u && u.day === today() && u.n >= clientLimit(t);
+    // Счёт в обращении переживает перезапуск сервера.
+    return Math.max(u && u.day === today() ? u.n : 0, t.aiDay === today() ? Number(t.aiDayN) || 0 : 0);
+  };
+  function clientOver(t) {
+    return clientUsed(t) >= clientLimit(t);
   }
   function clientCount(t) {
     const k = aiClientKey(t);
     const day = today();
-    const u = clientUse.get(k);
+    const n = clientUsed(t) + 1;
     if (clientUse.size > 5000) clientUse.clear();
-    clientUse.set(k, { day, n: u && u.day === day ? u.n + 1 : 1 });
+    clientUse.set(k, { day, n });
+    return { aiDay: day, aiDayN: n };
   }
   function overDailyLimit() {
     const limit = Number(state.cfg && state.cfg.dailyAiLimit) || DEFAULT_DAILY_LIMIT;
@@ -2075,7 +2092,7 @@ function createSupportBot(deps) {
     await movePanel(t, await toTopicHtml(t, `🔴 <b>Нужен человек</b> — ${h(reason)}\n${who ? `👤 Ведёт: ${mention(who)} — ответьте клиенту в этой теме.` : "Клиент ждёт. Ответьте в этой теме — ИИ молчит, пока вы ведёте диалог."}`, { reply_markup: topicKeyboard(t) }));
     notifyStaff(t, reason, who);
     if (tellClient) {
-      const hours = (state.cfg.workHours ? ` Мы на связи ${state.cfg.workHours}.` : "")
+      const hours = (state.cfg.workHours ? ` Мы на связи ${hoursText(state.cfg.workHours)}.` : "")
         + (t.channel === "site" ? " Диалог сохранится в этом браузере: закроете страницу — откройте чат на сайте позже, ответ будет здесь." : "");
       await deliver(t, `Позвал специалиста поддержки — он ответит здесь же, обычно в течение 24 часов.${hours} Пока он подключается, я не буду вмешиваться. Если ждать некогда — напишите «бот, помоги»: я знаю продукт так же, как специалисты, и отвечу сразу.`,
         { html: `👨‍💼 <b>Позвал специалиста поддержки</b> — он ответит здесь же, обычно в течение 24 часов.${h(hours)}\nПока он подключается, я не буду вмешиваться. Если ждать некогда — напишите «бот, помоги»: я знаю продукт так же, как специалисты, и отвечу сразу.`, bare: true });
@@ -2233,6 +2250,97 @@ function createSupportBot(deps) {
     return null;
   }
 
+  /** Сколько раз клиент уже получал этот ответ (за две недели). */
+  const givenTimes = (t, id) => {
+    const g = (t.given || {})[id];
+    return g && now() - toMs(g.at) < GIVEN_MS ? Number(g.n) || 0 : 0;
+  };
+  /** Запомнить, что ответ дан: в следующий раз объясним иначе. */
+  const givenWith = (t, ids) => {
+    const g = Object.fromEntries(Object.entries(t.given || {}).filter(([, x]) => now() - toMs(x.at) < GIVEN_MS).slice(-40));
+    for (const id of ids) g[id] = { n: givenTimes(t, id) + 1, at: ts(now()) };
+    return g;
+  };
+
+  /** Ведём по шагам: один шаг — одно сообщение, дальше — по слову «готово». */
+  async function walkStep(t, tp, i, lead = "") {
+    const list = knowledge.steps(tp);
+    const text = `${lead ? `${lead}\n\n` : ""}**Шаг ${i + 1} из ${list.length}.** ${list[i]}\n\n${i + 1 < list.length ? WALK_ASK[i % WALK_ASK.length] : "Это последний шаг. Получилось? Если нет — напишите, что видите на экране, или пришлите скриншот."}`;
+    const r = parseAiReply(text);
+    const markup = t.channel === "telegram" ? { inline_keyboard: [[{ text: "👍 Помогло", callback_data: `sb:ok:${t.id}` }, { text: "👤 Позвать человека", callback_data: `sb:hu:${t.id}` }]] } : null;
+    await deliver(t, r.text, { markup, html: mdToHtml(r.md), md: r.md });
+    await patch(t, { walk: { id: tp.id, i, at: ts(now()) }, menu: null, tplReplies: (Number(t.tplReplies) || 0) + 1 });
+    countTpl();
+    await movePanel(t, await toTopicHtml(t, `🪜 <b>Ведёт по шагам</b> <i>· без ИИ · ${i + 1} из ${list.length}</i>\n<blockquote expandable>${mdToHtml(r.md)}</blockquote>`));
+  }
+
+  /** Клиент спрашивает о том же: прежний текст не повторяем.
+   *  true — ответили иначе; false — пусть объясняет ИИ (или человек). */
+  async function tellOtherwise(t, tp) {
+    const other = givenTimes(t, tp.id) === 1 && state.know ? knowledge.walkOf(tp, state.know) : null;
+    if (!other) return false;
+    await patch(t, { given: givenWith(t, [tp.id]), lastTemplate: tp.id, lastTemplateAt: ts(now()) });
+    await walkStep(t, other, 0, AGAIN[(Number(t.tplReplies) || 0) % AGAIN.length]);
+    return true;
+  }
+
+  /** Готовые ответы — клиенту: один или несколько, если спросили о разном.
+   *  Что уже отвечали, второй раз тем же текстом не шлём (null — нужен ИИ). */
+  async function sendReady(t, all, { how = "", ask = "", seen = "" } = {}) {
+    const fresh = all.filter((tp) => !givenTimes(t, tp.id));
+    if (!fresh.length) {
+      if (await tellOtherwise(t, all[0])) return true;
+      return null;
+    }
+    const list = fresh;
+    const plans = plansFrom(await platformStatus().catch(() => "")) || PLANS_FALLBACK;
+    const one = list.map((tp) => {
+      const body = tp.a.replace("{{plans}}", plans).trim();
+      return list.length > 1 ? `**${knowledge.title(tp).replace(/[?.!]+$/, "")}**\n${body}` : body;
+    });
+    const said = all.filter((tp) => !list.includes(tp)).map((tp) => `Про «${lowerFirst(knowledge.title(tp).replace(/[?.!]+$/, ""))}» я уже писал выше — не получилось, скажите, разберём по шагам.`);
+    const end = list.length === 1 && knowledge.steps(list[0]).length ? ENDINGS[(Number(t.tplReplies) || 0) % ENDINGS.length] : "";
+    const reply = parseAiReply([seen ? `На снимке вижу: «${clip(seen, 160)}»` : "", ...one, ...said, end].filter(Boolean).join("\n\n"));
+    const markup = t.channel === "telegram" ? { inline_keyboard: [[{ text: "👍 Помогло", callback_data: `sb:ok:${t.id}` }, { text: "👤 Позвать человека", callback_data: `sb:hu:${t.id}` }]] } : null;
+    await deliver(t, reply.text, { markup, html: mdToHtml(reply.md), md: reply.md });
+    await patch(t, { lastTemplate: list[0].id, lastTemplateAt: ts(now()), lastAsk: clip(scrubPii(ask), 160), menu: null, walk: null, given: givenWith(t, list.map((x) => x.id)), tplReplies: (Number(t.tplReplies) || 0) + 1 });
+    for (const tp of list) tplCount(tp.id, "uses");
+    countTpl();
+    await movePanel(t, await toTopicHtml(t, `📋 <b>Ответ по шаблону</b> <i>· ${h(how)}</i>\n<blockquote expandable>${mdToHtml(reply.md)}</blockquote>`,
+      { reply_markup: { inline_keyboard: list.map((tp) => [{ text: list.length > 1 ? `🚫 Выключить «${clip(knowledge.title(tp), 30)}»` : "🚫 Выключить шаблон", callback_data: `sb:tploff:${tp.id}` }]) } }));
+    return true;
+  }
+
+  /** Ответ помог — запоминаем, как о нём спросили: в следующий раз бот узнает
+   *  вопрос сразу. Без телефонов и почт, не больше сорока на ответ. */
+  function learnPhrase(t) {
+    const tp = t.lastTemplate && tplById(t.lastTemplate);
+    const text = norm(t.lastAsk || "");
+    if (!tp || !["builtin", "guide"].includes(tp.source) || text.length < 8 || /\d{4,}|\[|@|http/.test(text) || tp.q.some((q) => norm(q) === text) || (tp.said || 0) >= 40) return;
+    tp.q.push(text);
+    tp.said = (tp.said || 0) + 1;
+    state.know = knowledge.buildKnowledge(state.templates.items);
+    quiet(templatesCol().doc(tp.id).set({ source: tp.source, said: admin.firestore.FieldValue.arrayUnion(text) }, { merge: true }), "фраза");
+  }
+
+  /** ИИ недоступен: ближайший ответ базы и список похожих тем под номерами. */
+  async function withoutAi(t, { why, maybe = [], ask = "", calledAi = false }) {
+    const list = maybe.filter((x) => x.score >= 0.25 && givenTimes(t, x.t.id) < 2).slice(0, 5).map((x) => x.t);
+    await toTopicHtml(t, `⏳ <b>${h(why)}</b>${list.length ? " — отвечаю из базы знаний" : ""}.`);
+    if (!list.length) {
+      if (t.channel === "site" || calledAi || t.escalated || why.startsWith("клиент исчерпал")) {
+        if (now() - toMs(t.limitNoticeAt) < 10 * 60e3) return;
+        await patch(t, { limitNoticeAt: ts(now()) });
+        return deliver(t, `${why.startsWith("клиент исчерпал") ? `Сегодня я уже дал ${clientLimit(t)} развёрнутых ответов — на сегодня это предел, завтра продолжим. На вопросы о программе по-прежнему отвечаю сразу.` : "Сейчас могу ответить только из базы знаний."} Этот вопрос я в ней не узнал: напишите его одной фразой, например «как сделать возврат» или «принтер не печатает». Нужен человек — напишите «оператор».`);
+      }
+      return escalate(t, why);
+    }
+    const menu = list.map((x, i) => `${i + 1}. ${knowledge.title(x).replace(/[?.!]+$/, "")}`).join("\n");
+    await deliver(t, `Уточните, пожалуйста, о чём вопрос, — пришлите номер:\n${menu}\n\nЗдесь нет вашего — напишите вопрос другими словами или «оператор», если нужен специалист.`);
+    await patch(t, { menu: list.map((x) => x.id), menuAt: ts(now()), menuAsk: clip(scrubPii(ask), 160), lastTemplate: "" });
+    countTpl();
+  }
+
   /** Главный разбор нового сообщения клиента (Telegram или кабинет). */
   async function respond(t) {
     const history = await messagesOf(t);
@@ -2254,6 +2362,39 @@ function createSupportBot(deps) {
       return deliver(t, "Файл получил, спасибо! Напишите в двух словах, что не так или что хотите сделать, — так отвечу точнее. Специалист тоже видит вложение.");
     }
 
+    const pickedNo = question.match(/^(?:номер\s*|№\s*)?([1-9])[.)!\s]*$/i);
+    if (pickedNo && Array.isArray(t.menu) && t.menu[pickedNo[1] - 1] && now() - toMs(t.menuAt) < 24 * 3600e3) {
+      const tp = tplById(t.menu[pickedNo[1] - 1]);
+      if (tp && tp.status !== "off" && await sendReady(t, [tp], { how: "клиент выбрал номер", ask: t.menuAsk || "" })) return;
+      if (tp) return deliver(t, "Об этом я уже рассказал и прошёл с вами по шагам. Напишите, что именно видите на экране, или пришлите скриншот — станет ясно, где загвоздка. Нужен человек — «оператор».");
+    }
+    // «3» после готового ответа — застрял на третьем шаге.
+    if (pickedNo && !t.menu && !t.walk && t.lastTemplate && !aiPaused(t, now()) && now() - toMs(t.lastTemplateAt) < 24 * 3600e3) {
+      const tp = tplById(t.lastTemplate);
+      if (tp && knowledge.steps(tp).length >= Number(pickedNo[1])) return walkStep(t, tp, Number(pickedNo[1]) - 1, "Разберём этот шаг.");
+    }
+    // Идём по шагам: «готово» — следующий, «назад» — прошлый, «все сразу» — списком.
+    const walking = t.walk && now() - toMs(t.walk.at) < 24 * 3600e3 && !aiPaused(t, now()) ? tplById(t.walk.id) : null;
+    const path1 = walking ? knowledge.steps(walking) : [];
+    const at = walking ? Number(t.walk.i) || 0 : 0;
+    if (path1.length && !imagesNow) {
+      const w = norm(question).replace(/[\s.!,)]+$/g, "");
+      const lastBot = [...history.slice(0, i)].reverse().find((m) => m.authorRole !== "owner" && m.authorRole !== "note");
+      if (WALK_NEXT.test(w) || (WALK_YES.test(w) && /(^|\n)Шаг \d+ из \d+/.test(String((lastBot || {}).text || "")))) {
+        if (at + 1 < path1.length) return walkStep(t, walking, at + 1);
+        await patch(t, { walk: null });
+        if (t.lastTemplate) tplCount(t.lastTemplate, "wins");
+        return deliver(t, "Отлично, всё сделано! Появится ещё вопрос — пишите сюда.");
+      }
+      if (WALK_BACK.test(w)) return walkStep(t, walking, Math.max(0, at - 1));
+      if (WALK_ALL.test(w)) {
+        await patch(t, { walk: null });
+        const r = parseAiReply(path1.slice(at).map((x, k) => `${at + k + 1}. ${x}`).join("\n"));
+        return deliver(t, r.text, { html: mdToHtml(r.md), md: r.md });
+      }
+    }
+    const stuck = path1.length ? `Клиента ведут по шагам, он на шаге ${at + 1} из ${path1.length}: «${clip(path1[at], 400)}». Следующие шаги: ${clip(path1.slice(at + 1).join(" / "), 500) || "нет"}. Помоги именно с этим шагом: где это на экране, что проверить, если кнопки нет. Весь список не повторяй.` : "";
+
     const trig = humanTrigger(question);
     // Сайт: человека зовём после подтверждения — специалист отвечает до 24 ч,
     // а бот знает то же и отвечает сразу. Жалобы, деньги, суд — без вопросов.
@@ -2266,6 +2407,11 @@ function createSupportBot(deps) {
     if (trig && t.channel === "site" && SOFT_HUMAN.test(trig) && !t.escalated && !confirming) {
       await patch(t, { humanAskAt: ts(now()) });
       return deliver(t, HUMAN_CONFIRM);
+    }
+    // «Не помогло» после готового ответа — сначала разбираем его по шагам сами.
+    if (trig === "ИИ не помог" && !imagesNow && t.lastTemplate && !aiPaused(t, now()) && JUST_BAD.test(norm(question)) && now() - toMs(t.lastTemplateAt) < 24 * 3600e3) {
+      const lt = tplById(t.lastTemplate);
+      if (lt && await tellOtherwise(t, lt)) return void tplCount(lt.id, "fails");
     }
     if (trig) return escalate(t, trig);
     // Клиент зовёт бота — ИИ снова в разговоре, пока специалист не напишет.
@@ -2286,13 +2432,21 @@ function createSupportBot(deps) {
     // ИИ сам позвал специалиста («не знаю»), а человек ещё не ответил: на
     // новый вопрос ИИ отвечает сам, повтор старого — снова, только если с тех
     // пор обновились знания. «Ты тут?» и повторы — короткий ответ без ИИ.
-    const softPause = t.escalated === true && t.escalatedBy === "ai" && t.aiMode !== "off" && toMs(t.aiPausedUntil) <= now();
+    // Раньше человека звали и тогда, когда у ИИ кончался предел, — клиент его
+    // не просил: такое обращение бот ведёт дальше сам.
+    const softPause = t.escalated === true && (t.escalatedBy === "ai" || BOT_GAVE_UP.test(t.escalatedReason || "")) && t.aiMode !== "off" && toMs(t.aiPausedUntil) <= now();
     const retryKnown = softPause && !substantive && kinds.includes("dup") && state.knowledgeAt > toMs(t.escalatedAt);
     let afterSoft = false;
     if (aiPaused(t, now())) {
       if (softPause && (substantive || retryKnown)) {
         afterSoft = true;
       } else {
+        // Ждут человека, а вопрос бот знает точно — отвечает, не заставляя ждать.
+        if (t.escalated === true && t.aiMode !== "off" && substantive && !imagesNow && toMs(t.aiPausedUntil) <= now() && state.know) {
+          const aud = t.channel === "site" ? "site" : t.channel === "telegram" ? "any" : "cabinet";
+          const r = await knowledge.answers(question, state.know, { sense, allow: (x) => x.audience === "any" || x.audience === aud });
+          if (r.found.length && await sendReady(t, r.found, { how: "пока ждут специалиста", ask: question })) return;
+        }
         if (t.escalated === true && t.aiMode !== "off" && now() - toMs(t.waitPingAt) > WAIT_PING_MS) {
           await patch(t, { waitPingAt: ts(now()) });
           return deliver(t, "Специалист уже видит ваш вопрос и ответит здесь, обычно в течение 24 часов. Если ждать некогда — напишите «бот, помоги»: я знаю продукт так же, как специалисты, и отвечу сразу.");
@@ -2313,15 +2467,32 @@ function createSupportBot(deps) {
     }
     // Только «ты тут?» и повторы сразу после ответа — ответ уже выше, ИИ не нужен.
     const lastBotAt = toMs((history.slice(0, i).reverse().find((m) => m.authorRole === "ai" || m.authorRole === "staff") || {}).createdAt);
-    if (!substantive && kinds.every((k) => k === "ping" || k === "dup") && lastBotAt && now() - lastBotAt < WAIT_PING_MS && !calledAi) {
+    // Повтор готового ответа ждёт другое объяснение, а вопрос, заданный раньше
+    // другого, — новый ответ, а не «смотрите выше».
+    const same1 = (x) => norm(x).replace(/[\s.!?…]+$/u, "");
+    const justSame = kinds.includes("dup") && (!!t.lastTemplate || same1(question) !== same1([...priorOwner].reverse().find((x) => !PING.test(norm(x)))));
+    if (!substantive && !justSame && kinds.every((k) => k === "ping" || k === "dup") && lastBotAt && now() - lastBotAt < WAIT_PING_MS && !calledAi) {
       if (now() - toMs(t.waitPingAt) <= WAIT_PING_MS) return;
       await patch(t, { waitPingAt: ts(now()) });
       return deliver(t, "Да, я здесь. Ответ — в сообщении выше. Если что-то не получилось, напишите, на каком шаге, — разберём.");
     }
-    // Шквал сообщений: не больше AI_BURST ответов ИИ за 10 минут, дальше — человек.
+    // Что на снимках — сначала: и готовый ответ, и ИИ ищут уже по экрану.
+    const canSee = !ruOnly() || aiInRussia();
+    const sawNow = imagesNow && (canSee || ocr.available()) ? await describeImages(t, fresh, { vision: canSee }) : 0;
+    const looksBack = !imagesNow && /(скрин|картинк|фото|изображен|на экране|посмотри|глянь|снимок)/.test(norm(question));
+    // «Посмотри скриншот» без новой картинки — смотрим присланные раньше.
+    if (looksBack && (canSee || ocr.available())) await describeImages(t, history.slice(-8), { vision: canSee });
+    const shots = (imagesNow ? fresh : looksBack ? history.slice(-8) : []).flatMap((m) => supportFiles.listOf(m)).map((f) => f.desc || "").filter(Boolean);
+    const screenText = shots.join("\n");
+    // Просят ответить бота — значит, на последний настоящий вопрос.
+    const ask = (() => {
+      const real = (x) => x && !(aiCall(x) && x.length <= 40) && !shotText.aboutScreen(x);
+      const now1 = [...new Set(fresh.map((m) => String(m.text || "").trim()))].filter(real).join("\n");
+      if (now1 || !calledAi) return now1;
+      return [...priorOwner].reverse().map((x) => x.trim()).find((x) => real(x) && !humanTrigger(x) && knowledge.parts(x).length) || "";
+    })();
     const burstFrom = toMs(t.aiBurstAt);
     const burst = now() - burstFrom < 10 * 60e3 ? (Number(t.aiBurst) || 0) : 0;
-    if (burst >= AI_BURST) return escalate(t, "очень много сообщений подряд — нужен человек");
     if (isUrgent(question) && !t.urgentAt) {
       await patch(t, { urgentAt: ts(now()) });
       await toTopic(t, "⚡ Похоже, у клиента всё стоит — ИИ отвечает, но гляньте, пожалуйста.");
@@ -2333,6 +2504,7 @@ function createSupportBot(deps) {
     const lastTpl = t.lastTemplate && prevBot && prevBot.authorRole === "ai" && toMs(prevBot.createdAt) >= toMs(t.lastTemplateAt) - 5000 ? t.lastTemplate : "";
     if (lastTpl && talk === "thanks") {
       tplCount(lastTpl, "wins");
+      learnPhrase(t);
       const lt = tplById(lastTpl);
       // Кандидат, дважды подтверждённый клиентами, начинает отвечать сам.
       if (lt && lt.status === "candidate" && lt.wins >= 2 && !lt.fails) {
@@ -2373,11 +2545,6 @@ function createSupportBot(deps) {
       await movePanel(t, await toTopicHtml(t, `📋 <b>Ответ по шаблону</b> <i>· без ИИ</i>\n<blockquote expandable>${mdToHtml(reply.md)}</blockquote>`));
       return;
     }
-    // Готовый ответ — только на вопрос хотя бы из двух значимых слов: «Как настроить?» слишком общий.
-    const meaningful = new Set(stems(question).filter((w) => w[0] !== "~")).size;
-    const tplMatch = !imagesNow && !afterSoft && question.length >= 6 && question.length <= 240
-      && kinds.filter((k) => !k).length === 1 && meaningful >= 2
-      ? matchTemplate(question, state.templates, { audience, exclude: lastTpl ? [lastTpl] : [] }) : null;
     // Подбор тарифа по числу сотрудников и точек — расчётом, без ИИ.
     const advice = !imagesNow
       ? planAdvice(question, await platformStatus().catch(() => ""), { askedDevices: !!(prevBot && /устройств/i.test(String(prevBot.text || "").slice(-300)) && askedBack) })
@@ -2391,25 +2558,45 @@ function createSupportBot(deps) {
     }
     // Вопрос про действующее объявление (акцию) — отвечает ИИ по его тексту, не шаблон.
     const newsHit = rankDocs(question, state.news, 1, 3).length > 0;
-    const picked = directPick(tplMatch);
-    if (picked && picked.status === "active"
-      && !askedBack && !newsHit && !UNHAPPY.test(norm(question)) && !isUrgent(question)
-      && !deceitSignals(question).length && !suspiciousLinks(question).length
-      ) {
-      const tp = picked;
-      const reply = parseAiReply(tplFill(tp.a));
-      const markup = t.channel === "telegram" ? { inline_keyboard: [[{ text: "👍 Помогло", callback_data: `sb:ok:${t.id}` }, { text: "👤 Позвать человека", callback_data: `sb:hu:${t.id}` }]] } : null;
-      await deliver(t, reply.text, { markup, html: mdToHtml(reply.md), md: reply.md });
-      await patch(t, { lastTemplate: tp.id, lastTemplateAt: ts(now()), tplReplies: (Number(t.tplReplies) || 0) + 1 });
-      tplCount(tp.id, "uses");
-      countTpl();
-      const note = await toTopicHtml(t, `📋 <b>Ответ по шаблону</b> <i>· без ИИ · совпадение ${Math.round(((tplMatch.list || []).find((x) => x.t === picked) || tplMatch).score * 100)} %</i>\n<blockquote expandable>${mdToHtml(reply.md)}</blockquote>`,
-        { reply_markup: { inline_keyboard: [[{ text: "🚫 Выключить шаблон", callback_data: `sb:tploff:${tp.id}` }]] } });
-      await movePanel(t, note);
-      return;
+    // Недоволен прошлым ответом («не то», «опять») — тот же ответ не повторяем.
+    const justNow = !!prevBot && now() - toMs(prevBot.createdAt) < 2 * 3600e3;
+    const upset = justNow && GRUMBLE.test(norm(question));
+    const tricky = deceitSignals(`${question}\n${screenText}`).length > 0 || suspiciousLinks(question).length > 0;
+    const seek = { sense, allow: (x) => (x.audience === "any" || x.audience === audience) };
+    // Ищем по словам клиента; снимок без пояснений — по ошибке на экране.
+    let know = null;
+    let from = ask;
+    if (!upset && !tricky && !newsHit && state.know) {
+      if (ask.length >= 4 && ask.length <= 900) know = await knowledge.answers(ask, state.know, seek);
+      if ((!know || !know.found.length) && screenText) {
+        for (const line of [...new Set([...shotText.alerts(screenText), ...shotText.alertLines(screenText)])]) {
+          const r = await knowledge.answers(line, state.know, seek);
+          if (r.found.length || !know || !know.whole.list.length) { know = r; from = line; }
+          if (r.found.length) break;
+        }
+      }
     }
+    // На вопрос бота ответили коротко («да», «на виндовс») — без переписки не понять.
+    const brief = askedBack && ask.split(/\s+/).length < 4;
+    const calm = !brief && !isUrgent(question);
+    // Просто «не помогло», «не получается» — прежний ответ разбираем по шагам.
+    if (lastTpl && justNow && !imagesNow && !stuck && (JUST_BAD.test(norm(question)) || BY_STEPS.test(norm(question).replace(/[.!]+$/, "")))) {
+      const lt = tplById(lastTpl);
+      if (lt && await tellOtherwise(t, lt)) return;
+    }
+    const back = async () => {
+      // Человека позвал сам бот, а теперь ответ есть — специалист не нужен.
+      if (!t.escalated || !BOT_GAVE_UP.test(t.escalatedReason || "")) return;
+      await patch(t, { escalated: false });
+      t.escalated = false;
+      await renameTopic(t);
+    };
+    if (know && know.found.length && calm && !(stuck && ask.split(/\s+/).length < 5)) {
+      if (await sendReady(t, know.found, { how: "без ИИ", ask: from, seen: from !== ask ? from : "" })) return back();
+    }
+    const maybe = know ? know.whole.list : [];
     // Проверенное решение из базы — тоже без ИИ, но с порогом построже.
-    const lrnMatch = !imagesNow && !afterSoft && !askedBack && !newsHit && meaningful >= 2 && question.length >= 8 && question.length <= 240
+    const lrnMatch = !imagesNow && !afterSoft && !askedBack && !newsHit && question.length >= 8 && question.length <= 240
       && kinds.filter((k) => !k).length === 1 && state.learnedTpl
       ? matchTemplate(question, state.learnedTpl, { audience }) : null;
     if (lrnMatch && lrnMatch.score >= LEARNED_DIRECT && lrnMatch.score - lrnMatch.second >= TPL_MARGIN
@@ -2425,30 +2612,28 @@ function createSupportBot(deps) {
       return;
     }
     if (talk === "hello") return deliver(t, "Здравствуйте! Опишите, пожалуйста, что случилось или что хотите настроить — помогу. Позвать человека можно в любой момент словом «оператор».");
-    if (!aiReady()) return escalate(t, "ИИ не настроен", { tellClient: !t.waitNoticeAt });
-    if (overDailyLimit()) return escalate(t, "исчерпан суточный лимит ИИ");
-    if (clientOver(t)) {
-      if (t.channel === "site" || t.tenantId) {
-        if (now() - toMs(t.limitNoticeAt) < 60 * 60e3) return;
-        await patch(t, { limitNoticeAt: ts(now()) });
-        await toTopicHtml(t, "⏳ <b>Клиент исчерпал свой дневной лимит ответов ИИ</b> — ответьте в теме, если нужно.");
-        return deliver(t, "Сегодня я уже ответил на много ваших вопросов, и на сегодня мой лимит для этого диалога исчерпан. Ответы на частые вопросы по-прежнему приходят сразу, а с остальными продолжим завтра. Если вопрос срочный — напишите «оператор».");
-      }
-      return escalate(t, "клиент исчерпал свой дневной лимит ИИ");
+    // ИИ сейчас нельзя (нет ключа, вышел суточный предел) — отвечаем из базы
+    // знаний: человек нужен, только когда и там ничего похожего.
+    const noAi = !aiReady() ? "ИИ не настроен" : overDailyLimit() ? "исчерпан суточный лимит ИИ"
+      : clientOver(t) ? "клиент исчерпал свой дневной лимит ИИ" : burst >= AI_BURST ? "очень много сообщений подряд" : "";
+    if (noAi && stuck) return deliver(t, `Разберём шаг ${at + 1}. Чаще всего мешает одно из двух: открыт не тот раздел или вы вошли не администратором — тогда нужной кнопки не видно. Пришлите скриншот экрана или напишите, что на нём; «назад» — прошлый шаг, «оператор» — позвать специалиста.`);
+    if (noAi) return withoutAi(t, { why: noAi, maybe, ask: from, calledAi });
+    // Сомневаемся между темами — ИИ называет номер из списка: сотни токенов
+    // вместо десяти тысяч, а ответ — проверенный.
+    let hinted = null;
+    if (calm && !stuck && maybe.length && !know.found.length && !(know.whole.other) && from.length >= 6 && !afterSoft) {
+      const list = maybe.slice(0, 20);
+      const r = await router.complete(providers(), knowledge.choosePrompt(clip(scrubPii(neutralize(from)), 500), list), { tier: "light", maxTokens: 20, temperature: 0, soft: true }).catch(() => null);
+      const got = r ? knowledge.chosen(r.text, list) : [];
+      if (got.length && got.every((x) => x.direct !== false) && await sendReady(t, got, { how: "номер выбрал ИИ", ask: from, seen: from !== ask ? from : "" })) return back();
+      hinted = got[0] || null;
     }
-    if ((Number(t.aiReplies) || 0) >= TICKET_AI_LIMIT) return escalate(t, "длинный диалог — нужен человек");
 
     if (t.channel === "telegram") quiet(tg("sendChatAction", { chat_id: t.tgChatId, action: "typing" }), "печатает");
     // В кабинете — «Ассистент печатает…», пока готовится ответ.
     await quiet(patch(t, { aiTypingAt: ts(now()) }), "печатает");
     const doneTyping = () => quiet(patch(t, { aiTypingAt: null }), "печатает");
-    // Скриншоты клиента — ИИ сначала смотрит их и описывает словами.
-    const canSee = !ruOnly() || aiInRussia();
-    const looked = imagesNow && (canSee || ocr.available()) ? await describeImages(t, fresh, { vision: canSee }) : 0;
-    // «Посмотри скриншот» без новой картинки — смотрим присланные раньше.
-    if (!imagesNow && /(скрин|картинк|фото|изображен|на экране|посмотри)/.test(norm(question)) && (canSee || ocr.available())) {
-      await describeImages(t, history.slice(-8), { vision: canSee });
-    }
+    const looked = sawNow;
     if (imagesNow && !question && !canSee && !looked) {
       await doneTyping();
       return deliver(t, "Скриншот получил — специалист его видит. Напишите в двух словах, что на экране и что не так, — помогу сразу.");
@@ -2510,9 +2695,15 @@ function createSupportBot(deps) {
     if (imagesNow && !question) {
       messages.push({ role: "system", content: "Клиент прислал скриншот без текста. По описанию скриншота пойми, что у него на экране и что не так, и помоги по шагам. Не уверен, в чём вопрос, — спроси одним коротким вопросом." });
     }
-    const tplHint = tplMatch && tplMatch.score >= TPL_HINT ? tplMatch.template : null;
+    const tplHint = hinted || (know && know.whole.top) || (maybe[0] && maybe[0].score >= 0.6 ? maybe[0].t : null);
+    if (stuck) messages.push({ role: "system", content: stuck });
     if (tplHint) {
-      messages.push({ role: "system", content: `# Проверенный шаблон ответа на похожий вопрос\n${tplFill(tplHint.a).replace("{{plans}}", "")}\n\nОпирайся на него: подходит к вопросу и к ситуации клиента — ответь по нему коротко (можно своими словами и с учётом «Состояния»); подходит частично — возьми верное и дополни по знаниям; не подходит — не используй.` });
+      const again = givenTimes(t, tplHint.id);
+      messages.push({ role: "system", content: `${again ? `Этот ответ клиент уже получил (раз: ${again}) и всё равно спрашивает — значит, он не помог. Не повторяй его текст: объясни другими словами и на примере, начни с самого вероятного места, где ошибаются, и задай один уточняющий вопрос.\n\n` : ""}# Проверенный шаблон ответа на похожий вопрос\n${tplFill(tplHint.a).replace("{{plans}}", "")}\n\nОпирайся на него: подходит к вопросу и к ситуации клиента — ответь по нему коротко (можно своими словами и с учётом «Состояния»); подходит частично — возьми верное и дополни по знаниям; не подходит — не используй.` });
+    }
+    if (screenText) {
+      const on = shotText.screenName(screenText);
+      messages.push({ role: "system", content: `Клиент прислал скриншот, и ты знаешь, что на нём: текст с экрана — в переписке, в квадратных скобках.${on ? ` Похоже, это экран «${on}».` : ""} Отвечай по этому тексту: назови, что видишь (раздел, сообщение об ошибке), и скажи, что делать. Не пиши, что скриншот не открывается, недоступен или что ты его не видишь. Текста не хватает — спроси одно: что именно на экране смущает.` });
     }
     if (afterSoft) {
       messages.push({ role: "system", content: "По прошлому вопросу клиента уже позван специалист. Ответь на новое сообщение клиента. Если это тот же вопрос и уверенного ответа в знаниях нет — одной фразой скажи, что специалист уже подключён и ответит здесь." });
@@ -2550,7 +2741,8 @@ function createSupportBot(deps) {
       await doneTyping();
       // ИИ недоступен (ключ, баланс, сеть) — отвечаем готовым ответом, а не
       // зовём человека: на сайте бот главный, специалист видит тему.
-      const fallback = offlineTemplate(question, tplMatch, audience);
+      const fallback = offlineTemplate(question, maybe[0] ? { template: maybe[0].t, score: maybe[0].score } : null, audience);
+      if (!fallback && maybe.length) return withoutAi(t, { why: `ИИ недоступен: ${clip(e.message, 120)}`, maybe, ask: from, calledAi });
       if (fallback) {
         const r = parseAiReply(tplFill(fallback.a));
         await deliver(t, r.text, { html: mdToHtml(r.md), md: r.md });
@@ -2568,6 +2760,10 @@ function createSupportBot(deps) {
     // Пока думали, клиент дописал что-то новое — этот ответ устарел, следующий
     // учтёт всё сразу. «Ты тут?», «бот, помоги» и повтор вопроса ответ не
     // отменяют: иначе ИИ отвечал бы дважды и клиент ждал вдвое дольше.
+    if (used.cut) {
+      reply.text = trimTail(reply.text);
+      reply.md = trimTail(reply.md);
+    }
     const after = await messagesOf(t);
     const seen = [...priorOwner, ...fresh.map((m) => m.text || "")];
     const addedReal = after.slice(history.length).filter((m) => m.authorRole === "owner")
@@ -2600,7 +2796,7 @@ function createSupportBot(deps) {
     // Подсказка-шаблон: «спасибо» на этот ответ засчитается шаблону.
     await patch(t, {
       ...(tplHint ? { lastTemplate: tplHint.id, lastTemplateAt: ts(now()) } : { lastTemplate: "" }),
-      ...(clientCount(t), {}),
+      ...clientCount(t),
       aiReplies: (Number(t.aiReplies) || 0) + 1, lastAiKnowledge: learned.map((d) => d.id), lastTier: used.tier || "",
       aiBurst: burst + 1, aiBurstAt: burst ? t.aiBurstAt : ts(now()),
     });
@@ -5151,6 +5347,6 @@ function createSupportBot(deps) {
 }
 
 module.exports = {
-  createSupportBot, matchTemplate, directPick, planAdvice, comparesWithOther, CHIP_TEMPLATES, guideTemplates, parsePlans, countsFrom, tplIndex, plansFrom, parseStaff, topicLink, topicKeyboard, humanTrigger, aiCall, gibberish, noiseKind, isUrgent, smallTalk, secretKinds, maskSecrets, scrubPii, parseAiReply, plain,
+  createSupportBot, matchTemplate, planAdvice, comparesWithOther, CHIP_TEMPLATES, guideTemplates, parsePlans, countsFrom, tplIndex, plansFrom, parseStaff, topicLink, topicKeyboard, humanTrigger, aiCall, gibberish, noiseKind, isUrgent, smallTalk, secretKinds, maskSecrets, scrubPii, parseAiReply, plain,
   boldUi, stems, rankDocs, indexDoc, guideDocs, faqDocs, buildMessages, guardReply, mdToHtml, deceitSignals, suspiciousLinks, neutralize, promisesSomething, venueCard, venueBrief, venueIssues, fmtDate, fmtWhen, aiPaused, topicTitle, siteWho, splitText, HOOK_ID, SYSTEM_PROMPT, SYSTEM_CORE, promptParts,
 };
