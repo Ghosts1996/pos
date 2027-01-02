@@ -169,6 +169,12 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   const yesterday = tgmod.salesStats(all, true, { from: day(6) - 86400000, to: day(6) });
   assert.strictEqual(yesterday.revenue, 300, "вчера не переписывается возвратом сегодня");
   assert.strictEqual(yesterday.refunds, 0);
+  // Вернули одно блюдо из чека на 500: чек разделён на 350 и 150 — продажа одна.
+  const part = tgmod.salesStats([
+    { id: "a", status: "closed", closedAt: day(10), orderItems: item(350), paymentCash: 350, orderType: "takeaway" },
+    { id: "a2", status: "closed", closedAt: day(10), refunded: true, refundedAt: day(11), refundOf: "a", orderItems: item(150), paymentCash: 150, orderType: "takeaway" },
+  ], true, { from: day(6), to: day(6) + 86400000 });
+  assert.deepStrictEqual([part.checks, part.takeaway, part.gross, part.refunds, part.refundSum, part.revenue], [1, 1, 500, 1, 150, 350]);
 }
 
 (async () => {
@@ -854,6 +860,20 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
   rev = (await ask("💰 Выручка сегодня")).text;
   assert.match(rev, /Оплачено \(закрытые чеки\): 3\s800 ₽/, "отмена возврата — тоже");
   assert.match(await more("yesterday"), /Выручка: 300 ₽/);
+  // Из вчерашнего чека вернули одно блюдо на 100 ₽: чек разделён надвое —
+  // вчера те же 300 ₽ и один чек, сегодня минус 100.
+  const whole = store.get("tenants/C2/sessions/w1");
+  store.set("tenants/C2/sessions/w1", { ...whole, orderItems: [{ name: "Чай", price: 200, qty: 1 }], paymentCash: 200 });
+  store.set("tenants/C2/sessions/w1b", { ...whole, orderItems: [{ name: "Чай", price: 100, qty: 1 }], paymentCash: 100, refunded: true, refundedAt: new TS(Date.now()), refundOf: "w1" });
+  fire(); await tick(); await tick();
+  assert.match(await more("yesterday"), /Выручка: 300 ₽/, "вчера: остаток чека и возвращённое блюдо");
+  rev = (await ask("💰 Выручка сегодня")).text;
+  assert.match(rev, /Оплачено \(закрытые чеки\): 3\s700 ₽/, "возврат блюда вычтен сегодня");
+  store.delete("tenants/C2/sessions/w1b");
+  store.set("tenants/C2/sessions/w1", { ...whole, refunded: true, refundedAt: new TS(Date.now()) });
+  fire(); await tick(); await tick();
+  store.set("tenants/C2/sessions/w1", whole);
+  fire(); await tick(); await tick();
   store.delete("tenants/C2/sessions/p5");
   // Прошедшие сутки — в файле на сервере, без имён, телефонов и адресов.
   await new Promise((r) => setTimeout(r, 1200));

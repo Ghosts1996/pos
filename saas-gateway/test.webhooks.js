@@ -196,7 +196,12 @@ test("чек без связи, часы кассы отстают, возвра
   await doc("tenants/w1/sessions/offline").set({ fiscalReceiptPrinted: true }, { merge: true });
   await closed("old", 40 * 24 * H, { refunded: true, refundedAt: T(Date.now() - H) });
   assert.ok(await until(() => events("old", "order.refunded")), "возврат давнего чека");
+  // Вернули одно блюдо: новый чек — возврат, а не ещё одна продажа.
+  await closed("dish", 60e3, { refunded: true, refundedAt: T(Date.now()), refundOf: "fast" });
+  assert.ok(await until(() => events("dish", "order.refunded")), "возврат блюд");
   await wait(300);
+  assert.equal(events("dish"), 0, "возврат блюд ушёл как продажа");
+  assert.equal(got.find((g) => g.json.type === "order.refunded" && g.json.data.id === "dish").json.data.refundOf, "fast");
   assert.equal(events("old"), 0, "само закрытие сорок дней назад — не новость");
   for (const id of ["fast", "behind", "offline", "trip"]) assert.equal(events(id), 1, `чек ${id} — один раз`);
 });

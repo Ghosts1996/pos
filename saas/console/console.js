@@ -13034,7 +13034,7 @@ function watchDashboardData(tenantId) {
         for (const s of sales) {
           // Учебный чек стажёра — не выручка (как в Z-отчёте кассы и в боте).
           if (s.closedWithoutPayment || s.training === true) continue;
-          checks++;
+          if (!s.refundOf) checks++; // возврат отдельных блюд — не ещё одна продажа
           revenue += sessionBill(s, excludeTobacco);
         }
         for (const s of refunds) if (s.refunded === true && !s.closedWithoutPayment && s.training !== true) revenue -= sessionBill(s, excludeTobacco);

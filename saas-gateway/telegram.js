@@ -113,7 +113,7 @@ const TEXT_LIMIT = 3900;
 const KEEP_DAYS = 15;
 const CACHE_DIR = process.env.TELEGRAM_CACHE_DIR || path.join(__dirname, "telegram-cache");
 // Поля чека, нужные отчётам. Имён, телефонов и адресов гостей в копии нет.
-const SALE_FIELDS = ["status", "tableId", "orderType", "refunded", "refundCashOut", "closedWithoutPayment", "training", "discountPercent",
+const SALE_FIELDS = ["status", "tableId", "orderType", "refunded", "refundCashOut", "refundOf", "closedWithoutPayment", "training", "discountPercent",
   "paymentCash", "paymentCard", "paymentTerminal", "terminalBank", "paymentComp", "paymentAggregator", "paymentDeposit", "paymentDebt", "tipsCash"];
 const msOf = (v) => { const d = toDate(v); return d ? d.getTime() : 0; };
 function saleOf(id, d) {
@@ -457,7 +457,7 @@ function salesStats(sessions, excludeTobacco = true, period = sessions && sessio
       if (!inPeriod(s.closedAt)) continue; // в периоде только возврат
     } else if (s.refunded) { st.refunds++; st.refundSum += bill; continue; }
     if (s.closedWithoutPayment) { st.unpaid++; st.unpaidSum += bill; continue; }
-    st.checks++;
+    if (!s.refundOf) st.checks++; // возврат отдельных блюд — не ещё одна продажа
     st.revenue += bill;
     st.cash += Number(s.paymentCash) || 0;
     st.card += Number(s.paymentCard) || 0;
@@ -473,8 +473,8 @@ function salesStats(sessions, excludeTobacco = true, period = sessions && sessio
     // Депозит и долг гостей (касса SaaS) — не живые деньги смены.
     st.deposit += Number(s.paymentDeposit) || 0;
     st.debt += Number(s.paymentDebt) || 0;
-    if (s.orderType === "takeaway") st.takeaway++;
-    if (s.orderType === "delivery") st.delivery++;
+    if (s.orderType === "takeaway" && !s.refundOf) st.takeaway++;
+    if (s.orderType === "delivery" && !s.refundOf) st.delivery++;
     let full = 0;
     for (const i of s.orderItems || []) {
       const sum = (Number(i.price) || 0) * (Number(i.qty) || 0);
@@ -2378,6 +2378,9 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
     st.unsubs.push(t.collection("sessions").where("refundedAt", ">=", new Date(cutoff)).onSnapshot(async (snap) => {
       const stale = [];
       for (const ch of snap.docChanges()) {
+        // Вернули отдельные блюда: исходный чек стал меньше, а этот — новый.
+        const from = ch.type !== "removed" && String(ch.doc.data().refundOf || "");
+        if (from && st.sales.has(from)) { stale.push(from); st.sales.set(ch.doc.id, saleOf(ch.doc.id, ch.doc.data())); continue; }
         if (!st.sales.has(ch.doc.id)) continue;
         if (ch.type === "removed") stale.push(ch.doc.id);
         else st.sales.set(ch.doc.id, saleOf(ch.doc.id, ch.doc.data()));
@@ -2391,6 +2394,7 @@ ${started ? `<div class="row"><span>${ended ? "Отработал" : "Уже н�
       for (const id of stale) {
         const d = await t.collection("sessions").doc(id).get().catch(() => null);
         if (d && d.exists) st.sales.set(id, saleOf(id, d.data()));
+        else if (d) st.sales.delete(id);
       }
       saveSoon(st);
     }, (e) => console.error(`telegram copy refunds (${st.tid}): ${e.message}`)));

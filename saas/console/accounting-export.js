@@ -137,7 +137,7 @@ export function buildAccountingSheets(data, { tz = 'Europe/Moscow', excludeTobac
   }
 
   const summary = [['Показатель', 'Значение'], ['Учёт', ACC_BASIS_LABEL[accBasis(basis)]],
-    ['Чеков', sessions.length], ['Выручка по чекам, ₽', r2(sumChecks)], ['Возвраты, ₽', r2(sumRefunds)],
+    ['Чеков', sessions.filter((s) => !s.refundOf).length], ['Выручка по чекам, ₽', r2(sumChecks)], ['Возвраты, ₽', r2(sumRefunds)],
     ['Выручка за вычетом возвратов, ₽', r2(sumChecks - sumRefunds)],
     ['Наличными, ₽', r2(sessions.reduce((a, s) => a + num(s.paymentCash), 0))],
     ['Картой и переводом, ₽', r2(sessions.reduce((a, s) => a + num(s.paymentCard) + num(s.paymentTerminal), 0))],
