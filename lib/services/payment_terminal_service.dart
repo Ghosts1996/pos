@@ -408,8 +408,8 @@ class TerminalException implements Exception {
 /// слип — в файле `p`.
 ///
 /// Код ответа читаем строго: оплата считается прошедшей только при коде 0.
-/// Любой другой результат (нет файла, мусор) — отказ, кассир повторит или
-/// примет оплату вручную.
+/// Другой код — отказ. Терминал молчал, файла нет или в нём мусор — деньги
+/// могли и списаться: спрашиваем кассира, что на экране терминала.
 class SberUposTerminalService implements PaymentTerminalService {
   /// Папка UPOS, где лежит sb_pilot.exe (обычно C:\sc552).
   final String folder;
@@ -438,9 +438,26 @@ class SberUposTerminalService implements PaymentTerminalService {
   }
 
   @override
-  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) => _oneAtATime(() => _pay(amount));
+  Future<TerminalPaymentResult> pay(double amount, {BuildContext? context}) => _oneAtATime(() => _pay(amount, context));
 
-  Future<TerminalPaymentResult> _pay(double amount) async {
+  static bool _clear(List<int> bytes) => int.tryParse(latin1.decode(bytes).split(RegExp(r'[,\r\n]')).first.trim()) != null;
+
+  /// Итог операции: [file] — файл `e` (null — его нет), [silent] — терминал не
+  /// ответил в срок. Раньше молчание считалось отказом, и карту могли провести
+  /// второй раз.
+  @visibleForTesting
+  static Future<TerminalPaymentResult> settle(List<int>? file, double amount, BuildContext? context, {bool silent = false}) async {
+    if (file != null && _clear(file)) return parseResult(file);
+    final why = silent ? 'Терминал не ответил за 3 минуты' : 'Терминал не вернул результат операции';
+    if (context == null || !context.mounted) {
+      return TerminalPaymentResult.failure('$why — проверьте на экране терминала, прошла ли оплата');
+    }
+    return await confirmOnTerminal(context, amount, details: why)
+        ? const TerminalPaymentResult.success(bank: 'Сбер')
+        : const TerminalPaymentResult.failure('Терминал не подтвердил оплату');
+  }
+
+  Future<TerminalPaymentResult> _pay(double amount, BuildContext? context) async {
     if (!isWindowsApp) {
       return const TerminalPaymentResult.failure('Терминал Сбера через UPOS работает только на Windows-кассе');
     }
@@ -453,17 +470,22 @@ class SberUposTerminalService implements PaymentTerminalService {
       if (result.existsSync()) result.deleteSync();
     } catch (_) {}
     final kopecks = (amount * 100).round();
+    // Прошлый итог не удалился — верим только записанному после запуска.
+    final startedAt = DateTime.now().subtract(const Duration(seconds: 2));
+    var silent = false;
     try {
       await Process.run(exe.path, ['1', '$kopecks'], workingDirectory: folder)
           .timeout(const Duration(minutes: 3));
     } on TimeoutException {
-      return const TerminalPaymentResult.failure(
-          'Терминал не ответил за 3 минуты — проверьте на экране терминала, прошла ли оплата');
+      silent = true;
     } catch (e) {
       return TerminalPaymentResult.failure('Не удалось запустить UPOS: $e');
     }
-    if (!result.existsSync()) return const TerminalPaymentResult.failure('Терминал не вернул результат операции');
-    return parseResult(await result.readAsBytes());
+    List<int>? file;
+    try {
+      if (result.existsSync() && !result.lastModifiedSync().isBefore(startedAt)) file = await result.readAsBytes();
+    } catch (_) {/* занят программой банка — решит кассир */}
+    return settle(file, amount, context != null && context.mounted ? context : null, silent: silent);
   }
 }
 
