@@ -1,5 +1,6 @@
 import '../../services/ware_break.dart';
 import '../../widgets/ware_break_sheet.dart';
+import '../../services/bill_receipt.dart';
 import '../../services/app_scope.dart';
 import '../../services/wallet_service.dart';
 import 'dart:async';
@@ -1082,7 +1083,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           line: line,
           sessionId: session.id,
           tableName: session.tableName,
-          afterPrecheck: kSaasMode && session.precheckAt != null);
+          afterPrecheck: kSaasMode && (session.precheckAt != null || session.billReceipt != null));
       if (!ok) return;
     }
     if (!mounted) return;
@@ -1109,7 +1110,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
           itemName: line.displayName,
           qty: -delta,
           sum: line.price * -delta,
-          afterPrecheck: kSaasMode && session.precheckAt != null,
+          afterPrecheck: kSaasMode && (session.precheckAt != null || session.billReceipt != null),
           tableId: session.tableId,
           reason: reason,
           employeeId: (_me ?? widget.employee).id,
@@ -1497,6 +1498,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       final order = <Widget>[
         _orderHeader(session),
         const SizedBox(height: 10),
+        if (session.billReceipt != null) _billStrip(session),
         _heldStrip(session),
         _kitchenStrip(session),
         if (_serveMarks(session)) _serveStrip(session),
@@ -1556,6 +1558,28 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             ]);
           });
     });
+  }
+
+  /// Гостю уже отдали кассовый чек: правки счёта касса учтёт при оплате сама.
+  Widget _billStrip(SessionModel session) {
+    final b = BillReceipt.of(session.billReceipt);
+    if (b == null) return const SizedBox.shrink();
+    return Container(
+      key: const ValueKey('table-bill'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(color: AppColors.wash(AppColors.success, .12), borderRadius: BorderRadius.circular(16)),
+      child: Row(children: [
+        Icon(Icons.receipt_long_rounded, size: 20, color: AppColors.success),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+              'Гостю пробит кассовый чек на ${rub(b.total)}. Измените счёт — касса сама вернёт этот чек и пробьёт новый при оплате',
+              style: const TextStyle(fontSize: 13, height: 1.3)),
+        ),
+      ]),
+    );
   }
 
   Future<void> _openMenu(SessionModel session) async {

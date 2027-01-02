@@ -8,12 +8,14 @@ library;
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hookah_pos/data/app_db.dart';
 import 'package:hookah_pos/data/local_engine.dart';
 import 'package:hookah_pos/data/local_firestore.dart';
 import 'package:hookah_pos/models/employee.dart';
+import 'package:hookah_pos/models/fiscal_receipt.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
@@ -271,6 +273,47 @@ void main() {
       await tap(t, find.text('Терминал'));
       await shot(t, name);
       await closeScreen(t);
+    });
+  }
+
+  // Онлайн-касса подключена: «Чек гостю» до оплаты и уже пробитый чек.
+  for (final (name, size, scale) in [
+    ('phone', const Size(390, 844), 1.0),
+    ('large_font', const Size(360, 760), 1.6),
+    ('terminal5', const Size(360, 640), 1.3),
+    ('monoblock', const Size(1366, 768), 1.0),
+  ]) {
+    testWidgets('чек до оплаты, $name — без переполнений', (t) async {
+      final was = session;
+      kassaService = _OnKassa();
+      await open(t, scale: scale, size: size);
+      await tap(t, find.text('Картой'));
+      expect(find.byKey(const ValueKey('pay-bill')).hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('pay-button')).hitTestable(), findsOneWidget);
+      await shot(t, 'bill_$name');
+      await closeScreen(t);
+      session = (await t.runAsync(() async {
+        final ref = AppScope.col('sessions').doc(was.id);
+        await ref.update({
+          'billReceipt': {
+            'at': DateTime(2027, 1, 2, 21, 5).millisecondsSinceEpoch,
+            'parts': [
+              FiscalReceipt(
+                receiptId: '${was.id}-b1',
+                items: const [FiscalReceiptItem(name: 'Чай', price: 1330, quantity: 1)],
+                payments: const [FiscalPayment('credit', 1330)],
+              ).toJson()
+            ],
+          }
+        });
+        return SessionModel.fromDoc(await ref.get());
+      }))!;
+      await open(t, scale: scale, size: size);
+      expect(find.byKey(const ValueKey('pay-bill-note')).hitTestable(), findsOneWidget);
+      await shot(t, 'billed_$name');
+      await closeScreen(t);
+      await t.runAsync(() => AppScope.col('sessions').doc(was.id).update({'billReceipt': FieldValue.delete()}));
+      session = was;
     });
   }
 }

@@ -7,6 +7,7 @@
 @Timeout(Duration(minutes: 5))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -53,6 +54,8 @@ void main() {
   var failUtm = false;
   final tickets = <String, String>{}; // номер запроса → квитанция
   var n = 0;
+  String? slow; // квитанция, которую эта касса читает долго
+  Completer<void>? hold;
 
   setUpAll(() async {
     FieldValueRecorder.install();
@@ -67,6 +70,7 @@ void main() {
       final base = 'http://127.0.0.1:${utmServer.port}/opt/out';
       if (req.method == 'GET') {
         final id = req.uri.pathSegments.last;
+        if (id == slow && hold != null) await hold!.future;
         req.response.write(id == 'out'
             ? '<A>${[for (final k in tickets.keys) '<url replyId="$k">$base/Ticket/$k</url>'].join()}</A>'
             : tickets[id]);
@@ -147,5 +151,23 @@ void main() {
     expect((await EgaisBottles.lookup(m2)).problem, contains('торговый зал'));
     await EgaisBottles.transferWaybill(utm, wb);
     expect((await EgaisBottles.lookup(m2)).problem, isNull);
+
+    // Отказ читают две кассы. Одна задумалась, а бутылку тем временем
+    // списывают заново — старый отказ новое списание не трогает.
+    await EgaisBottles.open(utm, m2, employeeName: 'Анна');
+    final first = '${(await bottle(m2))['writeOffReq']}';
+    tickets[first] = answer('Rejected');
+    slow = first;
+    hold = Completer();
+    final late1 = EgaisBottles.applyTickets(utm);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    slow = null;
+    await EgaisBottles.applyTickets(utm);
+    expect((await bottle(m2))['status'], isNull);
+    await EgaisBottles.open(utm, m2, employeeName: 'Анна');
+    final second = (await bottle(m2))['writeOffReq'];
+    hold!.complete();
+    await late1;
+    expect([(await bottle(m2))['status'], (await bottle(m2))['writeOffReq']], ['writtenOff', second]);
   });
 }

@@ -50,7 +50,7 @@ class FiscalQueue {
       await enqueue(receipt);
       return const FiscalReceiptResult.queued();
     }
-    final result = await kassa.sendReceipt(receipt);
+    final result = await sendSafe(kassa, receipt);
     if (result.unreachable) {
       await enqueue(receipt);
       return const FiscalReceiptResult.queued();
@@ -58,6 +58,21 @@ class FiscalQueue {
     if (kSaasMode) unawaited(GuestReceipt.saveFiscal(receipt, result));
     return result;
   }
+
+  /// Касса не приняла чек с кодом товара (режим общепита: старая прошивка,
+  /// нет «Общественного питания» в её настройках) — тот же чек без кодов, как
+  /// было раньше: продажа без кассового чека хуже. Кассир увидит [noCodes].
+  static Future<FiscalReceiptResult> sendSafe(KassaService kassa, FiscalReceipt receipt) async {
+    final result = await kassa.sendReceipt(receipt);
+    if (result.success || result.unreachable || !receipt.hasHoreca) return result;
+    final plain = await kassa.sendReceipt(receipt.withoutHoreca());
+    if (!plain.success) return plain.unreachable ? plain : result;
+    noCodes.value = result.errorMessage ?? 'без описания';
+    return plain;
+  }
+
+  /// Почему касса не приняла код товара; null — таких чеков не было.
+  static final ValueNotifier<String?> noCodes = ValueNotifier(null);
 
   static Future<List<Map<String, dynamic>>> _load() async {
     try {
@@ -96,7 +111,7 @@ class FiscalQueue {
         final entry = q.where((e) => !silent.contains(entityOf(e))).firstOrNull;
         if (entry == null) break;
         final receipt = FiscalReceipt.fromJson(Map<String, dynamic>.from(entry['receipt'] as Map));
-        final result = await kassaFor(receipt).sendReceipt(receipt);
+        final result = await sendSafe(kassaFor(receipt), receipt);
         if (result.unreachable) {
           silent.add(entityOf(entry));
           continue;

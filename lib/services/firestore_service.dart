@@ -5,7 +5,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'app_scope.dart';
 import 'chestny_znak_service.dart';
+import 'delivery_fiscal_service.dart' show deliverySaleReceipt;
 import 'keg_service.dart';
+import 'piot_service.dart' show czHoreca;
 import 'people_directory.dart';
 import 'signals/signal_hub.dart';
 import '../utils/courses.dart';
@@ -782,6 +784,7 @@ class FirestoreService {
         }
       }
       if (moved.isEmpty) throw StateError('Нечего переносить — заказ уже изменился');
+      if (from.billReceipt != null) throw StateError(kBillIssued);
       final raw = fromSnap.data()!;
       if (kSaasMode) {
         // Процент и депозит стола у каждого счёта свои — их посчитает касса.
@@ -909,26 +912,43 @@ class FirestoreService {
 
   /// Маркированный товар в счёте без отсканированного кода: «Кола 0,5 × 2».
   /// Такая бутылка уйдёт в кассовый чек без «Честного знака».
-  Future<List<String>> unscannedMarked(SessionModel s) async {
-    final qty = qtyByItem(s.orderItems);
-    if (qty.isEmpty) return const [];
-    final menu = await menuItemsByIds(qty.keys.toSet());
-    final linked = [for (final m in menu.values) if (m.inventoryItemId.isNotEmpty && !m.byWeight) m];
-    if (linked.isEmpty) return const [];
-    final stock = await _stockByIds({for (final m in linked) m.inventoryItemId});
-    final marked = [
-      for (final m in linked)
-        if (stock[m.inventoryItemId]?.isMarked == true && stock[m.inventoryItemId]!.unit == InventoryUnit.pcs) m,
-    ];
+  Future<List<String>> unscannedMarked(SessionModel s) async =>
+      [for (final n in await marksNeeded(s)) '${n.item.name} × ${n.left}'];
+
+  /// То же — какие позиции и сколько кодов ещё отсканировать. В режиме
+  /// общепита код нужен один раз на товар — чтобы касса знала его номер.
+  Future<List<({MenuItem item, int left})>> marksNeeded(SessionModel s) async {
+    final marked = await _markedItems(s);
     if (marked.isEmpty) return const [];
+    final qty = qtyByItem(s.orderItems);
     final kegs = await KegService.instance.onTap();
     final codes = <String, int>{};
     for (final c in await ChestnyZnakService().codesForReceiptDetailed(s.id, qty: qty)) {
       codes[c.menuItemId] = (codes[c.menuItemId] ?? 0) + 1;
     }
     return [
-      for (final m in marked)
-        if (kegForItem(kegs, m.id) == null && qty[m.id]! > (codes[m.id] ?? 0)) '${m.name} × ${qty[m.id]! - (codes[m.id] ?? 0)}',
+      for (final (m, gtin) in marked)
+        if (kegForItem(kegs, m.id) == null && (czHoreca ? gtin.isEmpty && !codes.containsKey(m.id) : qty[m.id]! > (codes[m.id] ?? 0)))
+          (item: m, left: qty[m.id]! - (codes[m.id] ?? 0)),
+    ];
+  }
+
+  /// Код товара (14 цифр) маркированных позиций счёта — для чека.
+  Future<Map<String, String>> gtinsOf(SessionModel s) async => {
+        for (final (m, gtin) in await _markedItems(s))
+          if (gtin.isNotEmpty) m.id: gtin,
+      };
+
+  Future<List<(MenuItem, String)>> _markedItems(SessionModel s) async {
+    final ids = qtyByItem(s.orderItems).keys.where((id) => id.isNotEmpty).toSet();
+    if (ids.isEmpty) return const [];
+    final menu = await menuItemsByIds(ids);
+    final linked = [for (final m in menu.values) if (m.inventoryItemId.isNotEmpty && !m.byWeight) m];
+    if (linked.isEmpty) return const [];
+    final stock = await _stockByIds({for (final m in linked) m.inventoryItemId});
+    return [
+      for (final m in linked)
+        if (stock[m.inventoryItemId] case final InventoryItem p? when p.isMarked && p.unit == InventoryUnit.pcs) (m, unitGtin(p)),
     ];
   }
 
@@ -2541,6 +2561,12 @@ class FirestoreService {
       if (d['fiscalReceipt'] is Map) Map<String, dynamic>.from(d['fiscalReceipt'] as Map),
       for (final m in (d['fiscalReceiptMore'] as List? ?? const []))
         if (m is Map) Map<String, dynamic>.from(m),
+      // Доставка: чек касса пробила сама, без экрана оплаты.
+      if (d['fiscalReceipt'] is! Map && deliverySaleReceipt(d) != null) deliverySaleReceipt(d)!,
+      // Чек пробили до оплаты, а программа закрылась раньше, чем записала итог.
+      if (d['fiscalReceipt'] is! Map && d['billReceipt'] is Map && (d['billReceipt'] as Map)['unsure'] != true)
+        for (final p in ((d['billReceipt'] as Map)['parts'] as List? ?? const []))
+          if (p is Map) Map<String, dynamic>.from(p),
     ];
   }
 
@@ -4199,6 +4225,8 @@ class FirestoreService {
   /// при сканировании на экране меню, чтобы найти, какую позицию добавить
   /// в чек. GTIN хранится в поле [InventoryItem.gtin], которое заполняется
   /// один раз при заведении позиции.
+  Future<InventoryItem?> inventoryItemById(String id) async => id.isEmpty ? null : (await _stockByIds({id}))[id];
+
   Future<InventoryItem?> findInventoryItemByGtin(String gtin) async {
     // SaaS: штрихкод на упаковке — 13 цифр (EAN-13), в коде маркировки —
     // те же цифры с нулём впереди (GTIN-14). Ищем оба вида.
@@ -5171,6 +5199,9 @@ class FirestoreService {
     return snap.docs.map((d) => InventoryCount.fromDoc(d)).toList();
   }
 }
+
+/// Почему счёт нельзя разделить или объединить.
+const kBillIssued = 'По этому счёту уже пробит кассовый чек. Откройте оплату и нажмите «Отменить чек», потом разделите или объедините';
 
 enum _CloseOutcome { closed, alreadyClosed, billChanged }
 

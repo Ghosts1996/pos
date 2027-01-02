@@ -15,6 +15,7 @@ import '../../theme/app_colors.dart';
 import '../../utils/phone_utils.dart';
 import '../../widgets/ai_assistant_sheet.dart';
 import '../../widgets/plan_upsell.dart';
+import '../../widgets/prepay_back.dart';
 import '../../widgets/table_picker_map.dart';
 import 'banquet_screen.dart';
 import 'table_detail_screen.dart';
@@ -277,6 +278,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
                   ),
                 ),
               ),
+            if (kSaasMode) _prepayStrip(),
             Expanded(
               child: _list(),
             ),
@@ -497,7 +499,10 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
                 ),
               if (r.status.blocksTable) ...[
                 TextButton(
-                  onPressed: () => _guard(() => _service.markNoShow(r.id, widget.employee.name)),
+                  onPressed: () async {
+                    await _guard(() => _service.markNoShow(r.id, widget.employee.name));
+                    if (r.prepaidTotal > 0 && mounted) await _prepayBack(r.id);
+                  },
                   child: const Text('Не пришёл'),
                 ),
                 TextButton(
@@ -635,18 +640,11 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
   /// Отмена: у банкета с предоплатой — сначала предупреждаем о возврате.
   Future<void> _cancel(ReservationModel r) async {
     if (kSaasMode && r.prepaidTotal > 0) {
-      final kassa = r.depositKassa;
-      final online = r.prepaidTotal - kassa;
       final yes = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Отменить бронь с предоплатой?'),
-          content: Text([
-            'Гость внёс ${rub(r.prepaidTotal)}.',
-            if (kassa > 0) 'На кассе — ${rub(kassa)}: верните гостю и пробейте чек возврата аванса.',
-            if (online > 0.004) 'Онлайн — ${rub(online)}: вернуть можно в кабинете банка заведения.',
-            'Удержать часть можно, только если гость заранее согласился с такими условиями.',
-          ].join('\n\n')),
+          content: Text('Гость внёс ${rub(r.prepaidTotal)}. После отмены касса предложит вернуть деньги и пробьёт чек возврата.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Не отменять')),
             FilledButton(
@@ -659,8 +657,56 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
       );
       if (yes != true) return;
     }
-    await _guard(() => _service.cancel(r.id, by: widget.employee.name));
+    var done = false;
+    await _guard(() async {
+      await _service.cancel(r.id, by: widget.employee.name);
+      done = true;
+    });
+    if (done && mounted) await _prepayBack(r.id);
   }
+
+  /// Бронь отменена или гость не пришёл — что с предоплатой.
+  Future<void> _prepayBack(String id) async {
+    if (!kSaasMode) return;
+    final r = await _service.reservationStream(id).first.timeout(const Duration(seconds: 6)).catchError((Object _) => null);
+    if (r == null || !r.prepayWaits || !mounted) return;
+    await PrepayBack.run(context, r, employee: widget.employee);
+  }
+
+  late final Stream<List<ReservationModel>> _waiting = _service.prepayWaiting();
+
+  Widget _prepayStrip() => StreamBuilder<List<ReservationModel>>(
+        stream: _waiting,
+        builder: (context, snap) {
+          final list = snap.data ?? const <ReservationModel>[];
+          if (list.isEmpty) return const SizedBox.shrink();
+          return Column(children: [
+            for (final r in list.take(3))
+              Material(
+                color: AppColors.wash(AppColors.warning, 0.15),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                  child: Row(children: [
+                    Icon(Icons.payments_outlined, color: AppColors.warning, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '${r.status == ReservationStatus.noShow ? 'Гость не пришёл' : 'Бронь отменена'}, '
+                        '${_fmtDay(r.startTime)}: предоплата ${rub(r.prepaidTotal)}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                    TextButton(
+                      key: Key('prepay-back-${r.id}'),
+                      onPressed: () => PrepayBack.run(context, r, employee: widget.employee),
+                      child: const Text('Решить'),
+                    ),
+                  ]),
+                ),
+              ),
+          ]);
+        },
+      );
 
   // ---------- ДЕЙСТВИЯ ----------
 

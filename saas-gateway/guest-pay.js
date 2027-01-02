@@ -1135,8 +1135,9 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
    */
   async function handleRefund(req, res) {
     const decoded = await verifyAuth(req);
-    const { tenantId, sessionId, action } = await parseJsonBody(req);
+    const { tenantId, sessionId, reservationId, action } = await parseJsonBody(req);
     checkTenantId(tenantId);
+    if (reservationId !== undefined) return refundBooking(res, decoded, tenantId, reservationId, action);
     if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) throw new HttpError(400, "Не указан чек");
     await requireTenantRole(tenantId, decoded.uid, STAFF);
     const t = tenantRef(tenantId);
@@ -1171,6 +1172,27 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
         amount: round2(sent.reduce((a, p) => a + p.amount, 0)), details: { payments: sent.length, bank: sent[0].bank }, createdAt: admin.firestore.Timestamp.now(),
       }).catch(() => {});
     }
+    sendJson(res, 200, { payments });
+  }
+
+  /** Возврат предоплаты брони: бронь отменили или гость не пришёл. */
+  async function refundBooking(res, decoded, tenantId, reservationId, action) {
+    if (typeof reservationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(reservationId)) throw new HttpError(400, "Не указана бронь");
+    await requireTenantRole(tenantId, decoded.uid, STAFF);
+    const t = tenantRef(tenantId);
+    const r = (await t.collection("reservations").doc(reservationId).get()).data();
+    if (!r) throw new HttpError(404, "Бронь не найдена");
+    const list = (await t.collection("guestPayments").where("reservationId", "==", reservationId).get()).docs
+      .filter((d) => ["paid", "refunding", "refunded"].includes(d.data().status));
+    if (action !== "refund") {
+      return sendJson(res, 200, {
+        payments: list.map((d) => ({ paymentId: d.id, amount: d.data().amount, auto: REFUNDABLE(d.data().provider), status: d.data().status === "refunded" ? "done" : d.data().status === "refunding" ? "progress" : "paid" })),
+      });
+    }
+    // Гость сел за стол — предоплата уже в его счёте и возвращается с чеком.
+    if (!["cancelled", "noShow"].includes(r.status) || r.sessionId) throw new HttpError(409, "Сначала отмените бронь");
+    const payments = [];
+    for (const d of list) payments.push(await inTurn(`${tenantId}/refund/${d.id}`, () => refundOne(d.ref, tenantId, decoded.uid)));
     sendJson(res, 200, { payments });
   }
 

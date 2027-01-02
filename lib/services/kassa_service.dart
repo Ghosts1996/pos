@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:pointycastle/export.dart';
 import '../models/fiscal_receipt.dart';
 import 'atol_local_kassa.dart';
+import 'bill_receipt.dart' show applyBillFirst;
 import 'fiscal_hub.dart';
 import 'kassa_more.dart';
 import '../utils/z_report.dart';
@@ -388,8 +389,8 @@ class AtolCloudKassaService implements KassaService {
 
   Map<String, dynamic> _itemV5(FiscalReceiptItem i, FiscalReceipt r) {
     // Код маркировки выбывает при передаче товара — в чек предоплаты не идёт.
-    final marked = !r.fullPrepayment && !r.advance && i.markingCode != null && i.markingCode!.isNotEmpty;
-    final permit = i.markingPermit;
+    final marked = !r.fullPrepayment && !r.advance && i.hasCode;
+    final info = i.industry;
     return {
       'name': i.name,
       'price': roundKopecks(i.price),
@@ -402,17 +403,18 @@ class AtolCloudKassaService implements KassaService {
       if (marked) ...{
         'mark_processing_mode': '0',
         // Короткий код АТОЛ ждёт как есть (до 38 знаков), GS1 — в base64.
-        'mark_code': isGs1Mark(i.markingCode!) || i.markingCode!.length > 38
+        // Код товара в общепите — тегом 1303, как просит «Честный знак».
+        'mark_code': i.horeca ? {'itf14': i.markingCode} : isGs1Mark(i.markingCode!) || i.markingCode!.length > 38
             ? {'gs1m': base64.encode(utf8.encode(i.markingCode!))}
             : {'short': i.markingCode},
         'planned_status': plannedMarkStatus(r, i), // без него АТОЛ чек с маркировкой не примет
-        if (permit != null)
+        if (info != null)
           'sectoral_item_props': [
             {
-              'federal_id': MarkingPermit.federalId,
-              'date': MarkingPermit.documentDate,
-              'number': MarkingPermit.documentNumber,
-              'value': permit.value,
+              'federal_id': IndustryInfo.federalId,
+              'date': info.dateRu,
+              'number': info.number,
+              'value': info.value,
             },
           ],
       },
@@ -432,7 +434,7 @@ class AtolCloudKassaService implements KassaService {
 
   @override
   Future<FiscalReceiptResult> sendReceipt(FiscalReceipt receipt) async {
-    if (!_v5 && receipt.items.any((i) => (i.markingCode ?? '').isNotEmpty)) {
+    if (!_v5 && receipt.items.any((i) => i.hasMark)) {
       return const FiscalReceiptResult.failure(
           'Маркированный товар пробивается только по ФФД 1.2 — выберите «АТОЛ Онлайн v5» в Настройках → Интеграции '
           '(и переведите кассу на ФФД 1.2 в кабинете АТОЛ, если ещё не переведена).');
@@ -623,8 +625,8 @@ class OrangeDataKassaService implements KassaService {
         'ffdVersion': 4, // ФФД 1.2
         'type': receipt.refund ? 2 : 1, // приход или возврат прихода
         'positions': receipt.items.map((i) {
-          final marked = !receipt.fullPrepayment && !receipt.advance && (i.markingCode ?? '').isNotEmpty;
-          final permit = i.markingPermit;
+          final marked = !receipt.fullPrepayment && !receipt.advance && i.hasCode;
+          final info = i.industry;
           return {
             'quantity': i.quantity,
             'price': roundKopecks(i.price),
@@ -636,12 +638,12 @@ class OrangeDataKassaService implements KassaService {
             if (marked) ...{
               'itemCode': i.markingCode,
               'plannedStatus': plannedMarkStatus(receipt, i),
-              if (permit != null)
+              if (info != null)
                 'industryAttribute': {
-                  'foivId': MarkingPermit.federalId,
-                  'causeDocumentDate': MarkingPermit.documentDate,
-                  'causeDocumentNumber': MarkingPermit.documentNumber,
-                  'value': permit.value,
+                  'foivId': IndustryInfo.federalId,
+                  'causeDocumentDate': info.dateRu,
+                  'causeDocumentNumber': info.number,
+                  'value': info.value,
                 },
             },
           };
@@ -774,6 +776,7 @@ Future<void> loadSavedKassaSettings() async {
 KassaService buildKassaService(Map<String, dynamic> data) {
   kassaDefaultVat = FiscalVatRateX.fromId(data['kassaVat'] as String?);
   deliveryAutoFiscal = data['deliveryAutoFiscal'] != false;
+  applyBillFirst(data);
   // Экран настроек собирает основную кассу без kassa2 — второе юрлицо
   // тогда не трогаем.
   if (data.containsKey('kassa2')) applySecondEntity(data['kassa2']);

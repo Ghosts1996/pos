@@ -277,6 +277,10 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
     store.set("tenants/A/reservations/b1", { ...store.get("tenants/A/reservations/b1"), status: "confirmed" });
     fire(); await tick(); await tick();
     assert.ok(sent.some((m) => m.body.message_thread_id === topics.bookings && /Бронь подтверждена/.test(m.body.text || "")), "нет «подтверждена»");
+    sent.length = 0;
+    store.set("tenants/A/reservations/b1", { ...store.get("tenants/A/reservations/b1"), status: "cancelled", prepaidTotal: 1500 });
+    fire(); await tick(); await tick();
+    assert.ok(sent.some((m) => m.body.message_thread_id === topics.bookings && /Предоплата: 1\s?500[\s\S]*Верните её/.test(m.body.text || "")), "отменили бронь с предоплатой — напомнить: " + JSON.stringify(sent.map((m) => m.body.text)));
   }
   // Смену кассы закрыли Z-отчётом — итоги смены сразу владельцу и в тему
   // «Касса и отчёты»; утренние итоги за эти сутки не дублируются.

@@ -6,6 +6,7 @@ import '../data/app_db.dart';
 import 'app_scope.dart';
 import '../models/fiscal_receipt.dart';
 import '../models/marking_code.dart';
+import '../utils/human_error.dart';
 import 'chestny_znak_api_service.dart';
 import 'fiscal_hub.dart';
 import 'piot_service.dart';
@@ -68,6 +69,38 @@ class ChestnyZnakService {
     final used = _used((await col.where('receiptId', isEqualTo: where).get()).docs, itemId, qty);
     if (used.every((d) => d.id != sold.id)) return null;
     return where == receiptId ? 'Эта упаковка уже в чеке' : taken;
+  }
+
+  /// Можно ли продать эту упаковку (SaaS): [problem] — нельзя и почему,
+  /// [note] — проверить в «Честном знаке» не вышло, продаём по своей базе.
+  Future<({String? problem, String? note, MarkingPermit? permit})> sellCheck(MarkingCode m, {required String receiptId}) async {
+    ({String? problem, String? note, MarkingPermit? permit}) no(String why) => (problem: why, note: null, permit: null);
+    final sold = await soldProblem(m, receiptId: receiptId);
+    if (sold != null) return no(sold);
+    try {
+      final online = await checkOnlineStatus(m);
+      if (online == null) return (problem: null, note: null, permit: null);
+      if (!online.valid) {
+        return no(activePiot != null && online.errorMessage != null
+            ? 'Честный знак: ${online.errorMessage} — продавать нельзя'
+            : 'Код не найден в системе «Честный знак» — похоже на подделку, продавать нельзя');
+      }
+      if (online.alreadyRetired) {
+        return no('Этот код в «Честном знаке» уже выведен из оборота. Если товар списан при приёмке, выберите в '
+            '«Интеграции → Честный знак» режим «Общепит»');
+      }
+      return (
+        problem: null,
+        note: null,
+        permit: online.reqId.isEmpty ? null : MarkingPermit(reqId: online.reqId, reqTimestamp: online.reqTimestamp),
+      );
+    } on ChestnyZnakApiException catch (e) {
+      return (
+        problem: null,
+        note: 'Честный знак: онлайн-проверка недоступна (${humanError(e, lower: true)}), код принят по локальной проверке',
+        permit: null,
+      );
+    }
   }
 
   /// Коды, которые правда в чеке: [qty] последних. Отсканировали бутылку,

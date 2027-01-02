@@ -94,7 +94,7 @@ Map<String, dynamic> evotorReceiptJson(FiscalReceipt r) {
             FiscalPaymentObject.excise => 'excise',
             _ => 'commodity',
           },
-          if (!r.fullPrepayment && !r.advance && !r.creditPayment && (i.markingCode ?? '').isNotEmpty)
+          if (!r.fullPrepayment && !r.advance && !r.creditPayment && i.hasMark)
             'mark': i.markingCode,
         },
     ],

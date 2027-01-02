@@ -123,9 +123,12 @@ void main() {
     await t.tap(pay);
     await wait(() => find.text('Без смены').evaluate().isNotEmpty || kassa.ids.isNotEmpty, 'вопрос о смене');
     if (find.text('Без смены').evaluate().isNotEmpty) await t.tap(find.text('Без смены'));
+    // Отказ виден ещё до денег; приняли оплату — чек пробуем снова.
+    await wait(() => find.text('Кассовый чек не пробит').evaluate().isNotEmpty, 'чек до оплаты');
+    await t.tap(find.text('Принять оплату'));
     await wait(() => find.text('Фискальный чек не пробит').evaluate().isNotEmpty, 'предупреждение');
     expect(find.textContaining('красной строке'), findsOneWidget);
-    expect(kassa.ids, [session.id]);
+    expect(kassa.ids, ['${session.id}-b1', session.id]);
     final f = FiscalFailed.list.value.single;
     expect([f.sessionId, f.table, f.sum, f.error], [session.id, 'Стол 1', 1330.0, 'смена истекла']);
     await t.tap(find.text('Понятно'));

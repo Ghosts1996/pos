@@ -10,13 +10,14 @@ import '../models/delivery_status.dart';
 import '../models/fiscal_receipt.dart';
 import '../models/menu_models.dart';
 import '../models/session_model.dart';
-import '../utils/promo_policy.dart';
 import 'app_scope.dart';
+import 'chestny_znak_service.dart';
 import 'firestore_service.dart';
 import 'fiscal_hub.dart';
 import 'fiscal_queue.dart';
 import 'kassa_service.dart';
 import 'net_status.dart';
+import 'receipt_lines.dart';
 
 /// Чеки доставки без кассира (SaaS, 54-ФЗ). Гость заплатил онлайн заранее —
 /// касса сама пробивает «Предоплату 100%»; курьер нажал «Вручил» — «Полный
@@ -123,7 +124,8 @@ class DeliveryFiscalService {
             if (result.receiptUrl != null) 'url': result.receiptUrl,
             'amount': receipt.total,
             'payments': [for (final p in receipt.payments) {'type': p.type, 'amount': p.amount}],
-            if (step.kind == DeliveryFiscalKind.prepay) 'receipt': {...receipt.toJson()}..remove('buyerContact'),
+            // Состав чека — для чека возврата.
+            if (step.kind != DeliveryFiscalKind.refund) 'receipt': {...receipt.toJson()}..remove('buyerContact'),
             'at': at,
           },
         });
@@ -203,6 +205,10 @@ DeliveryFiscalStep? planDeliveryFiscal({
   if (type != 'delivery' && type != 'takeaway') return null;
   // Кассир уже пробил чек на экране оплаты — заказ его.
   if (raw['fiscalReceipt'] is Map) return null;
+  // Чек вернули из «Истории чеков» — чек возврата уже пробит оттуда.
+  if (raw['refunded'] == true) return null;
+  // Чек до оплаты уже пробит на кассе — его и доведёт экран оплаты.
+  if (raw['billReceipt'] is Map) return null;
   final auto = raw['fiscalAuto'] is Map ? Map<String, dynamic>.from(raw['fiscalAuto'] as Map) : const <String, dynamic>{};
   if (total <= 0) return null;
   final status = DeliveryFlow.normalize(type, raw['deliveryStatus'] as String?);
@@ -242,37 +248,26 @@ DeliveryFiscalStep? planDeliveryFiscal({
 double fiscalItemsTotal(List<FiscalReceiptItem> items) =>
     (items.fold<double>(0, (s, i) => s + i.sum) * 100).roundToDouble() / 100;
 
-/// Позиции чека доставки — как на экране оплаты: цена со скидкой (кроме
-/// позиций без скидок), НДС и предмет расчёта из карточки меню, строка
-/// «Доставка» — услуга.
+/// Позиции чека доставки — те же, что на экране оплаты ([ReceiptLines]).
 Future<List<FiscalReceiptItem>> deliveryFiscalItems(SessionModel s) async {
   Map<String, MenuItem> menu = const {};
   try {
     menu = await FirestoreService().menuItemsByIds(s.orderItems.map((l) => l.menuItemId).where((id) => id.isNotEmpty).toSet());
   } catch (_) {}
-  return buildDeliveryFiscalItems(s, (id) => menu[id]);
+  // Коды бутылок, которые отсканировали к этому заказу.
+  final codes = await ChestnyZnakService()
+      .codesForReceiptDetailed(s.id, qty: qtyByItem(s.orderItems))
+      .catchError((Object _) => <AttachedMarkingCode>[]);
+  final gtins = await FirestoreService().gtinsOf(s).catchError((Object _) => <String, String>{});
+  return buildDeliveryFiscalItems(s, (id) => menu[id], codes: codes, gtins: gtins);
 }
 
 @visibleForTesting
-List<FiscalReceiptItem> buildDeliveryFiscalItems(SessionModel s, MenuItem? Function(String id) menuOf) {
-  final discountK = 1 - s.discountPercent / 100;
-  final items = <FiscalReceiptItem>[];
-  final free = <bool>[];
-  for (final line in s.orderItems) {
-    if (line.qty <= 0) continue;
-    final m = menuOf(line.menuItemId);
-    final own = m?.vat ?? '';
-    final vat = own.isEmpty ? kassaDefaultVat : FiscalVatRateX.fromId(own, fallback: kassaDefaultVat);
-    final subject = line.menuItemId == kDeliveryFeeItemId
-        ? FiscalPaymentObject.service
-        : FiscalPaymentObjectX.fromId(m?.fiscalSubject);
-    final full = PromoPolicy.restricted(line) || line.menuItemId == kDeliveryFeeItemId;
-    final price = full ? line.price : double.parse((line.price * discountK).toStringAsFixed(2));
-    free.add(!full);
-    items.add(FiscalReceiptItem(name: fiscalNameOf(line, m), price: price, quantity: line.qty.toDouble(), vat: vat, paymentObject: subject));
-  }
+List<FiscalReceiptItem> buildDeliveryFiscalItems(SessionModel s, MenuItem? Function(String id) menuOf,
+    {List<AttachedMarkingCode> codes = const [], Map<String, String> gtins = const {}}) {
+  final lines = ReceiptLines.of(s, menuOf: menuOf, codes: codes, gtins: gtins);
   // Копейки от процентной скидки — чтобы чек сошёлся с тем, что заплатил гость.
-  return alignToTotal(items, free, s.totalWithDiscount).items;
+  return alignToTotal(lines.items, lines.discountable, s.totalWithDiscount).items;
 }
 
 /// Чек доставки уже пробит автоматически — экран оплаты свой не пробивает.
@@ -284,4 +279,22 @@ String deliveryFiscalState(Map<String, dynamic>? raw) {
   if (_done(auto['full'])) return 'full';
   if (_done(auto['prepay']) && !_done(auto['refund'])) return 'prepay';
   return '';
+}
+
+/// Чек продажи, который касса пробила сама, — по нему пробивают возврат.
+/// Оплату онлайн возвращают на карту, поэтому «зачёт предоплаты» в возврате —
+/// безналичными. null — такого чека нет или его состав не сохранён.
+Map<String, dynamic>? deliverySaleReceipt(Map<String, dynamic>? raw) {
+  final auto = raw?['fiscalAuto'];
+  final state = deliveryFiscalState(raw);
+  if (auto is! Map || state.isEmpty) return null;
+  final receipt = (auto[state] as Map)['receipt'];
+  if (receipt is! Map) return null;
+  return {
+    ...Map<String, dynamic>.from(receipt),
+    'payments': [
+      for (final p in (receipt['payments'] as List? ?? const []))
+        if (p is Map) {...p, if (p['type'] == 'prepayment') 'type': 'card'},
+    ],
+  };
 }

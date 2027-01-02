@@ -125,6 +125,21 @@ class ReservationModel {
   /// Банкет: из [prepaidTotal] принято на кассе (наличными или картой).
   final double depositKassa;
 
+  /// Из [depositKassa] — наличными (остальное картой на терминале).
+  final double depositCash;
+
+  /// Бронь отменили: что с предоплатой — 'returned', 'kept' или '' — ещё
+  /// не решили.
+  final String prepayBack;
+
+  /// Гость внёс предоплату, бронь отменена или он не пришёл, а с деньгами
+  /// ещё не решили.
+  bool get prepayWaits =>
+      prepaidTotal > 0.004 &&
+      prepayBack.isEmpty &&
+      sessionId.isEmpty &&
+      (status == ReservationStatus.cancelled || status == ReservationStatus.noShow);
+
   bool get isBanquet => kind == 'banquet';
 
   final DateTime createdAt;
@@ -154,6 +169,8 @@ class ReservationModel {
     this.kind = '',
     this.banquetPrepay = 0,
     this.depositKassa = 0,
+    this.depositCash = 0,
+    this.prepayBack = '',
     required this.createdAt,
     this.confirmedAt,
     String handledBy = '',
@@ -196,6 +213,11 @@ class ReservationModel {
       kind: asText(data['kind']),
       banquetPrepay: asNum(data['banquetPrepay'])?.toDouble() ?? 0,
       depositKassa: asNum(data['depositKassa'])?.toDouble() ?? 0,
+      depositCash: asList(data['deposits'])
+          .whereType<Map>()
+          .where((d) => d['method'] == 'cash')
+          .fold(0.0, (a, d) => a + (asNum(d['amount'])?.toDouble() ?? 0)),
+      prepayBack: asText((data['prepayBack'] as Map?)?['kind']),
       createdAt: created is Timestamp ? created.toDate() : DateTime.now(),
       confirmedAt: confirmed is Timestamp ? confirmed.toDate() : null,
       handledBy: asText(data['handledBy']),
@@ -268,6 +290,8 @@ class ReservationModel {
         kind: kind ?? this.kind,
         banquetPrepay: banquetPrepay ?? this.banquetPrepay,
         depositKassa: depositKassa,
+        depositCash: depositCash,
+        prepayBack: prepayBack,
         createdAt: createdAt,
         confirmedAt: confirmedAt ?? this.confirmedAt,
         handledBy: handledBy ?? _handledBy,

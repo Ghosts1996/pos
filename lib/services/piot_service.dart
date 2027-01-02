@@ -71,6 +71,18 @@ class PiotService {
     return false;
   }
 
+  /// Отвечает ли адрес: само подключение, без запроса.
+  Future<bool> alive() async {
+    try {
+      final u = checkUri;
+      final s = await Socket.connect(u.host, u.port, timeout: const Duration(seconds: 2));
+      s.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   http.Client _client() {
     final hc = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)
@@ -137,6 +149,16 @@ class PiotService {
 PiotService? activePiot;
 
 /// ТС ПИоТ из документа settings/integrations: czMode == 'piot'.
+/// Режим общепита (54-ФЗ, ст. 4.3, п. 3.2): воду, соки, пиво подают в
+/// заведении, поэтому код с каждой бутылки не сканируют и не проверяют — в
+/// чек идёт код товара и «mode=horeca». Так работает заведение, пока в
+/// «Интеграциях» не выбран другой способ: до этого по умолчанию стоял ТС
+/// ПИоТ, которого у большинства нет, а товар без скана уходил в чек без кода.
+bool czHoreca = kSaasMode;
+
+bool horecaFromSettings(Map<String, dynamic> d) =>
+    kSaasMode && (d['czMode'] == 'horeca' || d['czMode'] == null && '${d['czToken'] ?? ''}'.trim().isEmpty);
+
 PiotService? piotFromSettings(Map<String, dynamic> d) {
   if (d['czMode'] != 'piot') return null;
   return PiotService(

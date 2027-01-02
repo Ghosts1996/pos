@@ -178,6 +178,7 @@ void applyChestnyZnakSettings(Map<String, dynamic> data) {
   final token = data['czToken'] as String?;
   final circuit = data['czCircuit'] as String? ?? 'pilot';
   activeChestnyZnakApi =
-      (token != null && token.isNotEmpty) ? ChestnyZnakApiService(token: token, isPilot: circuit != 'prod') : null;
+      (token != null && token.isNotEmpty && data['czMode'] != 'horeca') ? ChestnyZnakApiService(token: token, isPilot: circuit != 'prod') : null;
   activePiot = kSaasMode ? piotFromSettings(data) : null;
+  czHoreca = horecaFromSettings(data);
 }

@@ -47,7 +47,7 @@ class _CashScreenState extends State<CashScreen> {
   @override
   void initState() {
     super.initState();
-    _history = _loadHistory();
+    _history = _loadHistory()..ignore();
     _openSub = _fs.openChecksStream().listen((list) {
       final ids = {for (final s in list) s.id};
       final before = _openIds;
@@ -76,14 +76,14 @@ class _CashScreenState extends State<CashScreen> {
     if (!mounted || shift == null) return;
     setState(() {
       _sessionsShiftId = shift.id;
-      _sessions = _fs.closedSessionsForShift(shift);
+      _sessions = _fs.closedSessionsForShift(shift)..ignore();
     });
   }
 
   Future<void> _pullToRefresh() async {
     _reloadSessions();
     setState(() {
-      _history = _loadHistory();
+      _history = _loadHistory()..ignore();
     });
     try {
       await Future.wait<Object>([if (_sessions != null) _sessions!, _history!]);
@@ -111,7 +111,7 @@ class _CashScreenState extends State<CashScreen> {
     if (!mounted) return;
     setState(() {
       _busy = false;
-      if (closed) _history = _loadHistory();
+      if (closed) _history = _loadHistory()..ignore();
     });
   }
 
@@ -137,7 +137,7 @@ class _CashScreenState extends State<CashScreen> {
               _shift = shift;
               if (shift != null && _sessionsShiftId != shift.id) {
                 _sessionsShiftId = shift.id;
-                _sessions = _fs.closedSessionsForShift(shift);
+                _sessions = _fs.closedSessionsForShift(shift)..ignore();
               }
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),

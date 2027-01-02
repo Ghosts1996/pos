@@ -133,6 +133,10 @@ const t = store.collection("tenants").doc(TID);
   await log("refund", "olga", { amount: 900, createdAt: ts(clock - min) });
   assert.equal(await af.checkTenant(TID, { venue: "Кафе" }), 1);
   assert.match(sent[1], /Возврат чека/);
+  clock += 10 * min;
+  await log("bill_receipt_cancelled", "olga", { amount: 700, createdAt: ts(clock - min) });
+  assert.equal(await af.checkTenant(TID, { venue: "Кафе" }), 1);
+  assert.match(sent[2], /Отменён кассовый чек до оплаты/);
   // Камеры с кассы (Админ → «Камеры»): касса — устройство-сотрудник.
   r = await call("kassa", { action: "cameras" });
   assert.equal(r.code, 200);

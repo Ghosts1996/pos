@@ -134,6 +134,25 @@ class MarkingPermit {
   String get value => 'UUID=$reqId&Time=$reqTimestamp';
 }
 
+/// Отраслевой реквизит позиции (тег 1260): что кассе передать в «Честный
+/// знак» вместе с кодом.
+class IndustryInfo {
+  final DateTime date;
+  final String number;
+  final String value;
+  const IndustryInfo(this.date, this.number, this.value);
+
+  static const federalId = '030';
+  static String _2(int v) => v.toString().padLeft(2, '0');
+
+  /// Тег 1263 «ДД.ММ.ГГГГ» — так ждут АТОЛ Онлайн и OrangeData.
+  String get dateRu => '${_2(date.day)}.${_2(date.month)}.${date.year}';
+
+  /// «ГГГГ.ММ.ДД» — так дату пишет драйвер АТОЛ в зале.
+  String get dateAtol => '${date.year}.${_2(date.month)}.${_2(date.day)}';
+  String get dateIso => '${date.year}-${_2(date.month)}-${_2(date.day)}T00:00:00';
+}
+
 /// Одна строка фискального чека.
 class FiscalReceiptItem {
   final String name;
@@ -152,6 +171,11 @@ class FiscalReceiptItem {
   /// Результат онлайн-проверки кода в «Честном знаке» — если проверка была.
   final MarkingPermit? markingPermit;
 
+  /// Режим общепита (54-ФЗ, ст. 4.3, п. 3.2): в [markingCode] — код товара
+  /// (GTIN, 14 цифр) вместо кода с каждой бутылки, а в отраслевом реквизите —
+  /// «mode=horeca». Сам товар списан в «Честном знаке» при приёмке.
+  final bool horeca;
+
   /// Чьё это (SaaS, два юрлица в заведении): '' — основное юрлицо,
   /// '2' — второе (например, кальяны на другое ИП). По нему чек делится
   /// на два ([splitReceiptByEntity]); в кассу не передаётся.
@@ -169,9 +193,27 @@ class FiscalReceiptItem {
     this.paymentObject = FiscalPaymentObject.commodity,
     this.markingCode,
     this.markingPermit,
+    this.horeca = false,
     this.entity = '',
     this.unit = '',
   });
+
+  bool get hasCode => (markingCode ?? '').isNotEmpty;
+
+  /// Код с самой упаковки: его касса проверяет и выводит из оборота.
+  bool get hasMark => hasCode && !horeca;
+
+  /// Тег 1260: режим общепита (ПП РФ № 477) или итог проверки кода
+  /// (разрешительный режим, ПП РФ № 1944).
+  IndustryInfo? get industry => horeca
+      ? IndustryInfo(DateTime(2022, 3, 26), '477', 'mode=horeca')
+      : markingPermit == null
+          ? null
+          : IndustryInfo(DateTime(2023, 11, 21), MarkingPermit.documentNumber, markingPermit!.value);
+
+  /// Та же строка без кода товара — для касс, которые его не принимают.
+  FiscalReceiptItem get plain => FiscalReceiptItem(
+      name: name, price: price, quantity: quantity, vat: vat, paymentObject: paymentObject, entity: entity, unit: unit);
 
   bool get byKg => unit == 'kg';
   bool get byLiter => unit == 'l';
@@ -186,6 +228,7 @@ class FiscalReceiptItem {
         'vat': vat.id,
         'paymentObject': paymentObject.id,
         if (markingCode != null) 'markingCode': markingCode,
+        if (horeca) 'horeca': true,
         if (markingPermit != null) 'permitId': markingPermit!.reqId,
         if (markingPermit != null) 'permitTs': markingPermit!.reqTimestamp,
         if (entity.isNotEmpty) 'entity': entity,
@@ -202,6 +245,7 @@ class FiscalReceiptItem {
         markingPermit: j['permitId'] == null
             ? null
             : MarkingPermit(reqId: j['permitId'] as String, reqTimestamp: j['permitTs'] as String? ?? ''),
+        horeca: j['horeca'] == true,
         entity: j['entity'] as String? ?? '',
         unit: j['unit'] as String? ?? '',
       );
@@ -308,6 +352,12 @@ class FiscalReceipt {
         advance: advance,
         creditPayment: creditPayment,
       );
+
+  bool get hasHoreca => items.any((i) => i.horeca && i.hasCode);
+
+  /// Тот же чек без кодов товара (режим общепита): касса их не приняла.
+  FiscalReceipt withoutHoreca() => copyWith(
+      receiptId: '$receiptId-p', items: [for (final i in items) i.horeca ? i.plain : i]);
 
   double get total => (items.fold<double>(0, (sum, i) => sum + i.sum) * 100).roundToDouble() / 100;
 
@@ -450,7 +500,7 @@ int _kop(double v) => (v * 100).round();
 
 FiscalReceiptItem _priced(FiscalReceiptItem it, int kop, double qty) => FiscalReceiptItem(
     name: it.name, price: kop / 100, quantity: qty, vat: it.vat, paymentObject: it.paymentObject,
-    markingCode: it.markingCode, markingPermit: it.markingPermit, entity: it.entity, unit: it.unit);
+    markingCode: it.markingCode, markingPermit: it.markingPermit, horeca: it.horeca, entity: it.entity, unit: it.unit);
 
 /// Строка с новой суммой [sum] копеек. Цена всегда до копейки — ККТ сверяет
 /// «цена × количество = сумма». Не делится на количество — одна штука

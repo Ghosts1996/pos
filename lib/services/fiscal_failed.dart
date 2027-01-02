@@ -10,6 +10,7 @@ import '../models/fiscal_receipt.dart';
 import 'app_scope.dart';
 import 'fiscal_hub.dart';
 import 'guest_receipt.dart';
+import 'fiscal_queue.dart';
 import 'kassa_service.dart';
 
 /// Кассовый чек, который сам уже не пробьётся: касса его отклонила или
@@ -80,6 +81,10 @@ class FiscalFailed {
 
   static final ValueNotifier<List<FailedReceipt>> list = ValueNotifier(const []);
   static Future<void> _chain = Future.value();
+
+  /// Каждый тест экрана живёт со своими часами — очередь начинается заново.
+  @visibleForTesting
+  static void debugReset() => _chain = Future.value();
 
   static Future<T> _turn<T>(Future<T> Function() job) {
     final next = _chain.then((_) => job());
@@ -163,7 +168,10 @@ class FiscalFailed {
   static String sessionOf(FiscalReceipt r) {
     if (r.refund || r.advance || r.creditPayment || r.fullPrepayment) return '';
     if (RegExp(r'-(dprepay|dfull|refund)$').hasMatch(r.receiptId)) return '';
-    return r.entity == '2' ? r.receiptId.replaceFirst(RegExp(r'-2$'), '') : r.receiptId;
+    // «-p» — повтор без кодов товара, «-b1» — чек, пробитый до оплаты.
+    var id = r.receiptId.replaceFirst(RegExp(r'-p$'), '');
+    if (r.entity == '2') id = id.replaceFirst(RegExp(r'-2$'), '');
+    return id.replaceFirst(RegExp(r'-b\d+$'), '');
   }
 
   /// Чек из очереди касса отклонила: счёт давно закрыт и числится пробитым.
@@ -191,7 +199,7 @@ class FiscalFailed {
   static Future<FiscalReceiptResult> retry(FailedReceipt f) async {
     final r = f.receipt!;
     final next = f.rejected ? r.copyWith(receiptId: '${f.key}-r${f.tries + 1}') : r;
-    final res = FiscalHub.remote ? await FiscalHub.send(next) : await kassaFor(next).sendReceipt(next);
+    final res = FiscalHub.remote ? await FiscalHub.send(next) : await FiscalQueue.sendSafe(kassaFor(next), next);
     if (res.success) {
       if (kSaasMode && f.sessionId.isNotEmpty) await GuestReceipt.saveFiscal(next, res, sessionId: f.sessionId);
       await _solved(f, next);

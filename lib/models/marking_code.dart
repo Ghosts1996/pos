@@ -117,6 +117,14 @@ class MarkingCode {
     return c.gs1.isEmpty ? c.raw : c.gs1;
   }
 
+  /// Табак в режим общепита не входит: его код нужен всегда.
+  bool get tobacco {
+    final c = ScanCode.parse(raw);
+    return c.mrc > 0 || !isGs1;
+  }
+
+  bool get isGs1 => RegExp(r'^01\d{14}').hasMatch(ScanCode.parse(raw).raw);
+
   /// По чему узнаём уже проданную упаковку. Один и тот же код с камеры и с
   /// «пистолета» приходит по-разному (GS теряется), поэтому — товар и номер.
   String get uniqueKey => kSaasMode ? '$gtin|$serial' : raw;

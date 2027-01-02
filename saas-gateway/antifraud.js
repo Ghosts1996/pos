@@ -45,6 +45,9 @@ function classify(a, cfg = DEFAULTS) {
     // Бонусы вручную: щедрость «своим» видна владельцу.
     case "bonus_adjusted":
       return d.add === true ? { kind: "bonus", label: "Бонусы гостю вручную", weight: num(a.amount) >= 1000 ? 3 : 1, note: "" } : null;
+    // Чек, который уже отдали гостю до оплаты, вернули: деньги могли взять.
+    case "bill_receipt_cancelled":
+      return { kind: "refund", label: "Отменён кассовый чек до оплаты", weight: 3, note: "" };
     case "check_reopened":
       return { kind: "reopen", label: "Чек открыт заново", weight: 2, note: String(d.reason || "") };
     case "pin_bruteforce": {

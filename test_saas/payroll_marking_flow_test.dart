@@ -24,6 +24,7 @@ import 'package:hookah_pos/models/payroll_adjustment.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
 import 'package:hookah_pos/screens/admin/payroll_screen.dart';
+import 'package:hookah_pos/services/piot_service.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/chestny_znak_service.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
@@ -131,6 +132,8 @@ void main() {
   });
 
   test('коды маркировки: замена бутылки, деление, объединение, учебный чек', () async {
+    czHoreca = false; // магазин: каждая бутылка по своему коду
+    addTearDown(() => czHoreca = true);
     final p = await fs.createStockItem(
         InventoryItem(id: '', name: 'Вода $run', unit: InventoryUnit.pcs, quantity: 20, isMarked: true));
     final id = 'w$run';

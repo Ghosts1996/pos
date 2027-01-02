@@ -84,6 +84,15 @@ class ReservationService {
                 .toList());
       });
 
+  /// Отменённые брони и неявки за две недели, по которым гость внёс
+  /// предоплату, а вернуть её или оставить ещё не решили. Гость отменяет бронь
+  /// и сам, из приложения, — касса не должна об этом молчать.
+  Stream<List<ReservationModel>> prepayWaiting() => _col.where('prepaidTotal', isGreaterThan: 0).snapshots().map((s) {
+        final from = DateTime.now().subtract(const Duration(days: 14));
+        return s.docs.map(ReservationModel.fromDoc).where((r) => r.prepayWaits && r.startTime.isAfter(from)).toList()
+          ..sort((a, b) => a.startTime.compareTo(b.startTime));
+      });
+
   /// Брони конкретного гостя (клиентское приложение).
   static final _clientS = SharedStreams<List<ReservationModel>>();
 

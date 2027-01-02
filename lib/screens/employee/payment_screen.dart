@@ -8,6 +8,10 @@ import '../../models/session_model.dart';
 import '../../models/aggregator.dart';
 import '../../services/audit_log_service.dart';
 import '../../services/keg_service.dart';
+import '../../services/bill_receipt.dart';
+import '../../services/fiscal_hub.dart';
+import '../../services/receipt_lines.dart';
+import '../../widgets/mark_scan_card.dart';
 import '../../services/fiscal_failed.dart';
 import '../../services/fiscal_queue.dart';
 import '../../services/live_integrations.dart';
@@ -15,10 +19,7 @@ import '../../services/firestore_service.dart';
 import '../../models/terminal_bank.dart';
 import '../../services/payment_terminal_service.dart';
 import '../../utils/cash_notes.dart';
-import '../../utils/service_charge.dart';
-import '../../utils/weighed.dart';
 import '../../utils/sale_kind.dart';
-import '../../utils/hourly.dart';
 import '../../services/receipt_toggles.dart';
 import '../../services/printer_service.dart';
 import '../../services/kassa_service.dart';
@@ -30,7 +31,6 @@ import '../../services/app_scope.dart';
 import '../../models/fiscal_receipt.dart';
 import '../../build_info.dart';
 import '../../services/app_lock.dart';
-import '../../models/delivery_status.dart';
 import '../../utils/adaptive.dart';
 import '../../utils/table_label.dart';
 import '../../utils/promo_policy.dart';
@@ -393,11 +393,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
       _comp,
     ];
     _repayCtrl.addListener(() => setState(() {}));
-    if (kSaasMode && kassaService.isAvailable) {
-      _fs.unscannedMarked(widget.session).then((v) {
-        if (mounted && v.isNotEmpty) setState(() => _unscanned = v);
-      }).ignore();
-    }
 
     // По умолчанию вся сумма — наличными: сотрудник просто переносит часть
     // на другой способ оплаты, если гость платит смешанно (как на кассе Restik).
@@ -411,6 +406,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _sessionSub = _fs.sessionStream(widget.session.id).listen((s) {
       if (!mounted || s == null) return;
       // Бонусы в счёт этого чека списали или вернули на другой кассе.
+      if (!_busy && !_paidDone && s.billReceiptNo >= _billNo) {
+        final b = BillReceipt.of(s.billReceipt);
+        if (b?.at != _bill?.at) {
+          setState(() {
+            _bill = b;
+            _billNo = s.billReceiptNo;
+          });
+        }
+      }
       final held = _paidDone || _busy ? _bonusPaid : _usable(s.bonusHold);
       if ((s.guestPaidTotal - _guestPaid).abs() < 0.005 && (held - _bonusPaid).abs() < 0.005) return;
       setState(() {
@@ -660,7 +664,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// Уход с экрана без оплаты: сначала вернуть списанное, потом закрыть.
   Future<void> _leaveWithoutPaying() async {
     if (_busy) return;
-    await _rollbackRedemptions();
+    // Чек уже у гостя: бонусы в нём учтены, оплаты ждём.
+    if (_bill == null) await _rollbackRedemptions();
     if (mounted) Navigator.of(context).pop(false);
   }
 
@@ -996,6 +1001,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
       return;
     }
     if (!mounted) return;
+    // Чек — до денег: сначала касса, потом терминал.
+    if (_billOn && !await _issueBill()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (!mounted) return;
     if (!await _chargeBeforeClose()) {
       if (mounted) setState(() => _busy = false);
       return;
@@ -1014,7 +1025,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
               : 'mixed';
       // Программа может закрыться между оплатой и ответом онлайн-кассы — чек
       // тогда не потеряется: о нём напомнят в зале.
-      if (kSaasMode && fiscal) await FiscalFailed.opened(widget.session.id, widget.session.tableName, _due);
+      if (kSaasMode && fiscal && !(_bill != null && !_bill!.unsure && !_bill!.credit)) {
+        await FiscalFailed.opened(widget.session.id, widget.session.tableName, _due);
+      }
       final closed = await _fs.closeSessionWithPayment(
         widget.session.id,
         widget.session.tableId,
@@ -1068,6 +1081,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
       }
       paid = true;
       final change = _closeWithoutPayment ? 0.0 : _change;
+      // Закрыли без кассового чека, а он уже пробит до оплаты — возврат.
+      if (_bill != null && !fiscal) await _dropBill();
       // Журнал кассы для антифрода и видеоконтроля (SaaS, без ожидания):
       // закрыт без оплаты; часть счёта «за счёт заведения» без гостя — как
       // ручная скидка (MANUAL_DISCOUNT_ABUSE считает процент от счёта).
@@ -1219,7 +1234,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       }
 
       Future<void> printPaper() async {
-        if (!_printReceipt) return;
+        if (!_printReceipt || _billPaper) return;
         if (kSaasMode) {
           // Счёт уже закрыт: зависший принтер (кончилась бумага, Bluetooth
           // «подключён», но молчит) не должен держать экран оплаты — ждём
@@ -1281,7 +1296,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// см. переключатель "Распечатать фискальный чек" выше и README).
   /// Ошибка печати не должна мешать закрыть стол — гость и так уже
   /// оплатил, поэтому здесь только предупреждение, а не блокировка.
-  Future<void> _printOnThermalPrinter() async {
+  Future<void> _printOnThermalPrinter({bool beforePay = false}) async {
     final printer = activeReceiptPrinter;
     if (printer == null) {
       if (mounted) {
@@ -1337,7 +1352,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       final fr = _lastFiscal;
       final fiscalCopy = fr == null
           ? null
-          : ReceiptFiscal(fn: fr.fnNumber ?? '', fd: fr.fiscalDocumentNumber ?? '', fp: fr.fiscalSign ?? '');
+          : ReceiptFiscal(fn: fr.fnNumber ?? '', fd: fr.fiscalDocumentNumber ?? '', fp: fr.fiscalSign ?? '', time: fr.fiscalTime);
       ReceiptLine line(OrderItem i) => kSaasMode
           ? ReceiptLine('${i.displayName} x${i.qty}',
               right: precheckMoney(i.total),
@@ -1389,11 +1404,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
           total: hookahTotal,
           paymentMethod: method,
           footerNote: 'Кухня и бар — отдельным чеком',
+          beforePay: beforePay,
           sellerLines: seller,
         ));
         paper.add(ReceiptData(
           venueName: name,
           title: 'Кухня и бар',
+          beforePay: beforePay,
           tableName: widget.session.tableName,
           employeeName: widget.session.employeeName,
           closedAt: closedAt,
@@ -1414,6 +1431,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
           total: payable,
           paymentMethod: method,
           sellerLines: seller,
+          beforePay: beforePay,
           fiscal: fiscalCopy,
         ));
       }
@@ -1457,209 +1475,31 @@ class _PaymentScreenState extends State<PaymentScreen> {
       } catch (_) {}
     }
     try {
-      final cz = ChestnyZnakService();
-      final markingCodes = await cz.codesForReceiptDetailed(widget.session.id, qty: qtyByItem(widget.session.orderItems));
-      // Группируем отсканированные коды по menuItemId — каждая штука
-      // маркированного товара должна попасть в чек ОТДЕЛЬНОЙ строкой с
-      // quantity=1 и своим кодом в теге 1162 (так требует ФФД, нельзя
-      // "размазать" один код на несколько единиц в одной строке).
-      final codesByMenuItem = <String, List<AttachedMarkingCode>>{};
-      for (final entry in markingCodes) {
-        if (entry.menuItemId.isEmpty) continue;
-        codesByMenuItem.putIfAbsent(entry.menuItemId, () => []).add(entry);
-      }
-      // Ставка НДС и предмет расчёта — из карточки позиции меню (или
-      // ставка заведения по умолчанию).
-      final menu = await _fs
-          .menuItemsByIds(widget.session.orderItems.map((l) => l.menuItemId).where((id) => id.isNotEmpty).toSet());
-      // Два юрлица (SaaS): позиции цехов второго юрлица — на его кассу.
-      // Строка «Доставка» — всегда основному.
-      String entityOf(OrderItem line) => entityOfLine(line);
-      FiscalVatRate vatOf(OrderItem line) {
-        final own = menu[line.menuItemId]?.vat ?? '';
-        final def = entityOf(line) == '2' ? kassa2DefaultVat : kassaDefaultVat;
-        return own.isEmpty ? def : FiscalVatRateX.fromId(own, fallback: def);
-      }
-
-      // Строка «Доставка» (SaaS, добавляет сервер) — услуга, в меню её нет.
-      // Процент за обслуживание (ServiceCharge) — тоже услуга.
-      FiscalPaymentObject subjectOf(OrderItem line) => kSaasMode &&
-              (line.menuItemId == kDeliveryFeeItemId ||
-                  ServiceCharge.isLine(line) ||
-                  TableDeposit.isLine(line) ||
-                  HourlyLines.isService(line))
-          ? FiscalPaymentObject.service
-          : FiscalPaymentObjectX.fromId(menu[line.menuItemId]?.fiscalSubject);
-
-      // Цены позиций в фискальном чеке — уже со скидкой, иначе итог позиций
-      // не сойдётся с платежами и касса чек отклонит. Скидка процентная —
-      // умножаем цену каждой позиции.
-      final discountK = 1 - widget.session.discountPercent / 100;
-      // Кальяны скидку не получают (PromoPolicy) — их цена в чеке полная.
-      double priceOf(OrderItem line) =>
-          PromoPolicy.restricted(line) ? line.price : double.parse((line.price * discountK).toStringAsFixed(2));
-
-      var items = <FiscalReceiptItem>[];
-      // Можно ли дать скидку на строку (не кальяны и не табак — 15-ФЗ):
-      // параллельно [items], для бонусов и «за счёт заведения».
-      final discountable = <bool>[];
-      // Разливное пиво (SaaS): порция из кеги на кране — с кодом кеги,
-      // в литрах, мера «литр» (мерный маркированный товар, ФФД 1.2).
-      final kegs = kSaasMode ? await KegService.instance.onTap() : const <Keg>[];
-      for (final line in widget.session.orderItems) {
-        final keg = kegs.isEmpty ? null : kegForItem(kegs, line.menuItemId);
-        if (keg != null && line.qty > 0) {
-          final liters = keg.portions[line.menuItemId]!;
-          items.add(FiscalReceiptItem(
-            name: fiscalNameOf(line, menu[line.menuItemId]),
-            price: (priceOf(line) / liters * 100).roundToDouble() / 100,
-            quantity: double.parse((liters * line.qty).toStringAsFixed(3)),
-            vat: vatOf(line),
-            paymentObject: subjectOf(line),
-            markingCode: keg.code,
-            entity: entityOf(line),
-            unit: 'l',
-          ));
-          discountable.add(!PromoPolicy.restricted(line));
-          continue;
-        }
-        // Коды позиции берутся из общего запаса: у одной позиции может быть
-        // несколько строк (разные модификаторы), один код — в один чек.
-        final pool = codesByMenuItem[line.menuItemId];
-        final codes = pool == null ? const <AttachedMarkingCode>[] : pool.take(line.qty).toList();
-        pool?.removeRange(0, codes.length);
-        final fiscalName = fiscalNameOf(line, menu[line.menuItemId]);
-        // Столько единиц позиции промаркировано отсканированными кодами —
-        // на них заводим отдельные строки chek'а с markingCode.
-        final markedCount = codes.length.clamp(0, line.qty);
-        for (var i = 0; i < markedCount; i++) {
-          items.add(FiscalReceiptItem(
-            name: fiscalName,
-            price: priceOf(line),
-            quantity: 1,
-            vat: vatOf(line),
-            paymentObject: subjectOf(line),
-            markingCode: codes[i].code.forKkt,
-            markingPermit: codes[i].permit,
-            entity: entityOf(line),
-          ));
-          discountable.add(!PromoPolicy.restricted(line));
-        }
-        // Остаток количества этой позиции (не покрытый сканированием —
-        // например, официант выбрал позицию из меню тапом, а не сканером)
-        // идёт обычной строкой без кода. Если для этой позиции маркировка
-        // обязательна ([InventoryItem.isMarked]), такой остаток означает,
-        // что часть проданного товара не была отсканирована и официально
-        // не выведена из оборота — это не может починить код, только
-        // организационно (обязательное сканирование каждой единицы).
-        final rest = line.qty - markedCount;
-        // Весовой товар (SaaS): количество — вес в кг, цена — за кг.
-        final kg = kSaasMode ? weightKgOf(line.mods) : 0.0;
-        if (rest > 0 && kg > 0) {
-          final perKg = (priceOf(line) / kg * 100).roundToDouble() / 100;
-          items.add(FiscalReceiptItem(
-            name: fiscalName,
-            price: perKg,
-            quantity: double.parse((kg * rest).toStringAsFixed(3)),
-            vat: vatOf(line),
-            paymentObject: subjectOf(line),
-            entity: entityOf(line),
-            unit: 'kg',
-          ));
-          discountable.add(!PromoPolicy.restricted(line));
-        } else if (rest > 0) {
-          items.add(FiscalReceiptItem(
-            name: fiscalName,
-            price: priceOf(line),
-            quantity: rest.toDouble(),
-            vat: vatOf(line),
-            paymentObject: subjectOf(line),
-            entity: entityOf(line),
-          ));
-          discountable.add(!PromoPolicy.restricted(line));
-        }
-      }
-
-      // Копейки от процентной скидки: сумма строк — ровно счёт, который платит гость.
-      var free = discountable;
-      if (kSaasMode) {
-        final fit = alignToTotal(items, free, widget.session.totalWithDiscount);
-        items = fit.items;
-        free = fit.eligible;
-      }
-
-      // SaaS: бонусы своей программы и «за счёт заведения» — это скидка в
-      // цене позиций (54-ФЗ), а не оплата «предоплатой» или «встречным
-      // предоставлением». Что не поместилось в разрешённые позиции — как раньше.
-      var compAsPayment = _comp.parse();
-      var bonusAsPayment = _bonusPaid;
-      if (kSaasMode && !_closeWithoutPayment) {
-        final spread = spreadDiscount(items, free, _bonusPaid + _comp.parse());
-        items = spread.items;
-        bonusAsPayment = spread.rest > _comp.parse() ? spread.rest - _comp.parse() : 0;
-        compAsPayment = spread.rest > _comp.parse() ? _comp.parse() : spread.rest;
-      }
-
-      // Итог платежей равен итогу позиций. Бонусы и сертификат — деньги,
-      // полученные раньше, по ФФД это «предоплата» (тег 1215).
-      final prepaid = bonusAsPayment;
-      final billTotal = widget.session.totalWithDiscount;
-      final payments = <FiscalPayment>[
-        if (_closeWithoutPayment)
-          FiscalPayment('other', billTotal)
-        else ...[
-          // Чаевые — не выручка и в фискальный чек не входят.
-          if (_revenueCash > 0.004) FiscalPayment('cash', _revenueCash),
-          if (_revenueCard > 0.004) FiscalPayment('card', _revenueCard),
-          // Предоплата брони/банкета, по которой касса уже пробила чек
-          // «аванс», — зачётом аванса, а не второй оплатой картой (SaaS).
-          if (_revenueTerminal - _advanceOffset > 0.004) FiscalPayment('card', _revenueTerminal - _advanceOffset),
-          if (_advanceOffset > 0.004) FiscalPayment('prepayment', _advanceOffset),
-          // Агрегатор, если чек по договору пробивает заведение: гость
-          // заплатил безналично в приложении агрегатора.
-          if (_aggAmount > 0.004) FiscalPayment('card', _aggAmount),
-          if (compAsPayment > 0) FiscalPayment('other', compAsPayment),
-          if (prepaid > 0) FiscalPayment('prepayment', prepaid),
-          // Депозит гостя — зачёт аванса; в долг — постоплата (кредит).
-          if (_depAmount > 0.004) FiscalPayment('prepayment', _depAmount),
-          if (_debtAmount > 0.004) FiscalPayment('credit', _debtAmount),
-        ],
-      ];
-
-      final draft = FiscalReceipt(receiptId: widget.session.id, items: items, payments: const []);
-      final balanced = balancePayments(payments, draft.total);
-      final receipt = FiscalReceipt(
-        receiptId: widget.session.id,
-        items: items,
-        payments: balanced.isEmpty ? [FiscalPayment('cash', draft.total)] : balanced,
-        buyerContact: _fiscalContact,
-        // Кассир (тег 1021) — сотрудник чека; не «Приложение гостя» и не «Киоск».
-        cashier: kSaasMode && !const {'Приложение гостя', 'Киоск'}.contains(widget.session.employeeName.trim())
-            ? widget.session.employeeName.trim()
-            : '',
-      );
-      // Два юрлица — два чека, каждый на свою кассу.
-      final parts = kassa2Active ? splitReceiptByEntity(receipt) : [receipt];
-      if (parts.any((r) => r.entity == '2') && !kassaService2.isAvailable) {
-        return 'касса второго юрлица${kassa2Name.isEmpty ? '' : ' «$kassa2Name»'} не настроена (Настройки → Интеграции)';
-      }
+      final built = await _buildReceipts();
+      if (built.error != null) return built.error;
+      final markingCodes = built.marks;
+      final parts = built.parts;
       final sent = <FiscalReceipt>[];
       final results = <FiscalReceiptResult>[];
-      for (final part in parts) {
-        final done = parts.length > 1 ? _fiscalSentParts[part.entity] : null;
-        if (done != null) {
-          sent.add(done);
-          continue;
-        }
+      // Чек уже пробит до оплаты — осталось то, что с тех пор поменялось.
+      final due = BillReceipt.settle(_bill, parts);
+      for (final part in due) {
+        final key = _bill != null && _bill!.parts.contains(part)
+            ? part.receiptId
+            : '${part.entity}|${part.refund}|${part.creditPayment}';
+        if (_fiscalSentParts.containsKey(key)) continue;
         final r = await FiscalQueue.send(part);
         results.add(r);
         if (r.success || r.queued) {
-          sent.add(part);
-          if (parts.length > 1) _fiscalSentParts[part.entity] = part;
+          _fiscalSentParts[key] = part;
         } else {
           await FiscalFailed.keep(part, r.errorMessage ?? 'без описания',
-              sessionId: widget.session.id, table: widget.session.tableName);
+              sessionId: part.refund ? '' : widget.session.id, table: widget.session.tableName);
         }
+      }
+      // Для возврата помним итоговый чек: что продано и чем оплачено.
+      for (final p in parts) {
+        if (results.every((r) => r.success || r.queued) || _fiscalSentParts.containsKey('${p.entity}|false|false')) sent.add(p);
       }
       if (results.isEmpty) results.add(const FiscalReceiptResult.success());
       // Итог — по худшему из чеков: ошибка важнее очереди, очередь — успеха.
@@ -1676,7 +1516,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
       // QR на печатной копии проверяют в приложении ФНС: сумма в нём — сумма
       // самого кассового чека. Два юрлица — два чека, общей копии у них нет.
-      if (kSaasMode && parts.length == 1 && result.success && !result.pending && !result.queued) _lastFiscal = result;
+      if (kSaasMode && parts.length == 1 && result.success && !result.pending && !result.queued) {
+        _lastFiscal = due.isEmpty ? _bill?.result : due.last.creditPayment ? null : result;
+      }
       if (result.queued) {
         _showKassaWarning('Касса сейчас недоступна — чек сохранён и пробьётся сам, когда связь вернётся');
       } else if (!result.success) {
@@ -1698,6 +1540,192 @@ class _PaymentScreenState extends State<PaymentScreen> {
       return 'не удалось отправить чек в кассу: ${humanError(e, lower: true)}';
     }
     return null;
+  }
+
+  /// Чеки по тому, что сейчас на экране: позиции, скидки, бонусы и чем гость
+  /// платит. [credit] — гость ещё не решил, чем: «передача в кредит».
+  Future<({String? error, List<FiscalReceipt> parts, List<AttachedMarkingCode> marks})> _buildReceipts({bool credit = false}) async {
+      final cz = ChestnyZnakService();
+      final markingCodes = await cz.codesForReceiptDetailed(widget.session.id, qty: qtyByItem(widget.session.orderItems));
+      final menu = await _fs
+          .menuItemsByIds(widget.session.orderItems.map((l) => l.menuItemId).where((id) => id.isNotEmpty).toSet());
+      final receipt = buildCheck(
+        widget.session,
+        menuOf: (id) => menu[id],
+        codes: markingCodes,
+        kegs: kSaasMode ? await KegService.instance.onTap() : const <Keg>[],
+        gtins: kSaasMode ? await _fs.gtinsOf(widget.session) : const {},
+        money: CheckMoney(
+          cash: _revenueCash,
+          // Предоплата брони, по которой касса уже пробила чек «аванс», —
+          // зачётом аванса, а не второй оплатой картой (SaaS).
+          card: _revenueCard + _revenueTerminal - _advanceOffset,
+          advance: _advanceOffset,
+          aggregator: _aggAmount,
+          comp: _comp.parse(),
+          bonus: _bonusPaid,
+          deposit: _depAmount,
+          debt: _debtAmount,
+          none: _closeWithoutPayment,
+          credit: credit,
+        ),
+        contact: _fiscalContact,
+      );
+      // Два юрлица — два чека, каждый на свою кассу.
+      final parts = kassa2Active ? splitReceiptByEntity(receipt) : [receipt];
+      if (parts.any((r) => r.entity == '2') && !kassaService2.isAvailable) {
+        return (
+          error: 'касса второго юрлица${kassa2Name.isEmpty ? '' : ' «$kassa2Name»'} не настроена (Настройки → Интеграции)',
+          parts: const <FiscalReceipt>[],
+          marks: markingCodes,
+        );
+      }
+      return (error: null, parts: parts, marks: markingCodes);
+  }
+
+  /// Кассовый чек до оплаты (54-ФЗ, ст. 1.2, п. 5.11) — пробит и ждёт оплаты.
+  late BillReceipt? _bill = kSaasMode ? BillReceipt.of(widget.session.billReceipt) : null;
+  late int _billNo = widget.session.billReceiptNo;
+
+  /// Чек до оплаты нужен в зале и у стойки. Доставку оплачивают при получении
+  /// или на сайте, а заплаченное гостем с телефона уже получено.
+  bool get _billOn =>
+      billFirst &&
+      _kassaOn &&
+      _printFiscalReceipt &&
+      !_training &&
+      !_closeWithoutPayment &&
+      !_aggIssuesReceipt &&
+      widget.session.orderType != 'delivery' &&
+      _guestPaid < _total - 0.009;
+
+  /// Пробить чек до оплаты. true — можно брать деньги.
+  Future<bool> _issueBill({bool credit = false}) async {
+    while (true) {
+      FiscalReceiptResult? res;
+      String? error;
+      try {
+        final built = await _buildReceipts(credit: credit);
+        error = built.error;
+        if (error == null) {
+          final old = _bill;
+          if (old != null && old.unsure) {
+            // Прошлый раз касса не ответила: спросим о том же чеке.
+            final (bill, r) = await BillReceipt.send(widget.session, old, by: widget.employeeName);
+            if (!mounted) return false;
+            setState(() => _bill = bill);
+            if (bill != null && bill.unsure) return _kassaSilent();
+            if (bill != null) {
+              _lastFiscal = r.pending || built.parts.length > 1 ? null : r;
+              if (BillReceipt.changes(bill, built.parts).isEmpty) await _printBill();
+            }
+            continue;
+          }
+          // Тот же чек уже у гостя.
+          if (old != null && BillReceipt.changes(old, built.parts).isEmpty) return true;
+          if (old != null) {
+            // «В кредит» перебивать незачем: после оплаты хватит «оплаты кредита».
+            if (old.credit && BillReceipt.changes(old, built.parts).every((r) => r.creditPayment)) return true;
+            await BillReceipt.cancel(widget.session, old);
+            if (mounted) setState(() => _bill = null);
+          }
+          final (bill, r) = await BillReceipt.issue(widget.session, built.parts, number: ++_billNo, by: widget.employeeName);
+          if (r == null) {
+            // Чек этого счёта уже пробили на другой кассе.
+            if (!mounted) return false;
+            setState(() => _bill = bill);
+            continue;
+          }
+          res = r;
+          if (bill != null) {
+            if (!mounted) return false;
+            setState(() {
+              _bill = bill;
+              _lastFiscal = bill.unsure || r.pending || built.parts.length > 1 ? null : r;
+            });
+            if (bill.unsure) return _kassaSilent();
+            await _printBill();
+            return mounted;
+          }
+          error = r.errorMessage;
+        }
+      } catch (e) {
+        error = humanError(e, lower: true);
+      }
+      if (!mounted) return false;
+      final next = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: const Text('Кассовый чек не пробит'),
+          content: Text('${error ?? res?.errorMessage ?? 'Касса не ответила'}.\n\nЧек нужно отдать гостю до оплаты. '
+              'Исправьте причину и повторите — или примите оплату, а чек пробейте сразу после.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Назад')),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'skip'), child: const Text('Принять оплату')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'retry'), child: const Text('Повторить')),
+          ],
+        ),
+      );
+      if (next == 'skip') return mounted;
+      if (next != 'retry' || !mounted) return false;
+    }
+  }
+
+  /// Касса молчит: чек уйдёт из очереди после оплаты, гостя не держим.
+  bool _kassaSilent() {
+    _showKassaWarning('Касса не отвечает — чек пробьётся сам, когда связь вернётся');
+    return true;
+  }
+
+  /// Бумага гостю: регистратор в зале печатает чек сам, облачная касса — нет.
+  Future<void> _printBill() async {
+    final local = kassaService is LocalKkt && (!kassa2Active || kassaService2 is LocalKkt);
+    if (local || FiscalHub.remote || activeReceiptPrinter == null) return;
+    await _printOnThermalPrinter(beforePay: true).timeout(const Duration(seconds: 20), onTimeout: () {
+      if (mounted) {
+        showPrinterIssue(context, 'Чек не напечатался',
+            detail: 'Принтер не ответил. Проверьте бумагу, питание и связь', retry: _paperRetry);
+      }
+    });
+    _billPaper = true;
+  }
+
+  /// Бумажный чек уже у гостя — второй раз после оплаты не печатаем.
+  bool _billPaper = false;
+
+  Future<void> _giveBill({bool credit = false}) async {
+    if (_busy || _terminalBusy) return;
+    setState(() => _busy = true);
+    try {
+      final had = _bill;
+      if (!await _issueBill(credit: credit) || !mounted || _bill == null || _bill!.unsure) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(identical(had, _bill) ? 'Чек на эту сумму уже пробит' : 'Кассовый чек пробит — отнесите его гостю')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Гость платить не будет или счёт правят: чек возврата.
+  Future<bool> _dropBill() async {
+    final bill = _bill;
+    if (bill == null) return true;
+    try {
+      await BillReceipt.cancel(widget.session, bill);
+      if (mounted) {
+        setState(() {
+          _bill = null;
+          _lastFiscal = null;
+          _billPaper = false;
+        });
+      }
+      return true;
+    } catch (e) {
+      if (mounted) _showKassaWarning('Чек не отменён: ${humanError(e, lower: true)}');
+      return false;
+    }
   }
 
   Future<void> _showFiscalFailed(String error, {bool kept = false}) {
@@ -1966,7 +1994,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 if (kSaasMode) const SizedBox(height: 4) else const Divider(height: 28),
               ],
               if (kassa2Active && !_closeWithoutPayment) _entitiesNote(),
-              if (_unscanned.isNotEmpty && _printFiscalReceipt && !_closeWithoutPayment) _unscannedNote(),
+              if (kSaasMode && _kassaOn && _printFiscalReceipt && !_closeWithoutPayment) MarkScanCard(session: widget.session),
               if (!_closeWithoutPayment) _tipsSection(),
               if (_walletOn && !_closeWithoutPayment) _walletSection(),
               if (!kSaasMode) ..._moneyBlock(),
@@ -2465,6 +2493,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: status.$2, fontSize: status.$3, fontWeight: FontWeight.w700)),
               ),
+            if (_bill != null) _billNote() else if (_billOn) _billButton(),
             FilledButton(
               key: const ValueKey('pay-button'),
               style: FilledButton.styleFrom(
@@ -2484,6 +2513,90 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     ),
             ),
           ]);
+  }
+
+  /// «Чек гостю»: официант относит чек к столу, деньги берут потом. У стойки
+  /// хватает одной кнопки «Оплатить» — касса сначала пробьёт чек.
+  Widget _billButton() {
+    final ready = _canPay && !_busy && !_terminalBusy;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            key: const ValueKey('pay-bill'),
+            onPressed: ready ? _giveBill : null,
+            icon: const Icon(Icons.receipt_long_outlined, size: 20),
+            label: const FittedBox(fit: BoxFit.scaleDown, child: Text('Чек гостю')),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: TextButton(
+            key: const ValueKey('pay-bill-credit'),
+            onPressed: !_busy && !_terminalBusy && _total > 0.004 ? () => _giveBill(credit: true) : null,
+            child: const Text('Гость не решил, чем платит', textAlign: TextAlign.center, maxLines: 2),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _billNote() {
+    final b = _bill!;
+    // Сумма не рвётся между строками.
+    final sum = rub(b.total).replaceAll(' ', '\u00A0');
+    final t = '${b.at.hour.toString().padLeft(2, '0')}:${b.at.minute.toString().padLeft(2, '0')}';
+    return Container(
+      key: const ValueKey('pay-bill-note'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      decoration: BoxDecoration(color: AppColors.wash(AppColors.success, .12), borderRadius: BorderRadius.circular(16)),
+      child: Row(children: [
+        Icon(Icons.receipt_long_rounded, size: 20, color: AppColors.success),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+              b.unsure
+                  ? 'Чек на $sum отправлен в кассу в $t, ответа пока нет'
+                  : 'Чек на $sum пробит в $t${b.credit ? '. Способ оплаты гость выберет' : ''}',
+              style: const TextStyle(fontSize: 13.5, height: 1.3)),
+        ),
+        TextButton(
+          key: const ValueKey('pay-bill-drop'),
+          onPressed: _busy || _terminalBusy ? null : _askDropBill,
+          child: const Text('Отменить'),
+        ),
+      ]),
+    );
+  }
+
+  Future<void> _askDropBill() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Отменить кассовый чек?'),
+        content: Text('Касса пробьёт чек возврата на ${rub(_bill?.total ?? 0)}. Счёт останется открытым. '
+            'Если гость просто поменял блюда или способ оплаты, отменять не нужно — касса сама всё исправит при оплате.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Оставить')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Отменить чек')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    final sum = _bill?.total ?? 0;
+    if (await _dropBill()) {
+      unawaited(AuditLogService.instance.log(
+          action: 'bill_receipt_cancelled',
+          employeeName: AppLock.instance.employee?.name ?? widget.session.employeeName,
+          employeeId: AppLock.instance.employee?.id ?? '',
+          sessionId: widget.session.id,
+          tableName: widget.session.tableName,
+          amount: sum));
+    }
+    if (mounted) setState(() => _busy = false);
   }
 
   /// Наличные выбраны, и суммы не разложены по полям вручную.
@@ -2525,25 +2638,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
   /// стола и «погасить долг вместе со счётом» — карточкой над полями оплаты.
   /// Два юрлица: какая часть счёта уйдёт на какую кассу (до скидки —
   /// скидка делится по позициям каждого чека).
-  /// Бутылки «Честного знака», которые добавили без сканера.
-  List<String> _unscanned = const [];
-
-  Widget _unscannedNote() => Container(
-        key: const ValueKey('pay-unscanned'),
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: AppColors.wash(AppColors.warning, .12), borderRadius: BorderRadius.circular(16)),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(Icons.qr_code_scanner_rounded, size: 20, color: AppColors.warning),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text('Не отсканирован код «Честного знака»: ${_unscanned.join(', ')}. '
-                'Вернитесь в меню счёта и отсканируйте — иначе товар уйдёт в чек без кода.',
-                style: const TextStyle(fontSize: 13, height: 1.4)),
-          ),
-        ]),
-      );
-
   Widget _entitiesNote() {
     var a = 0.0, b = 0.0;
     for (final l in widget.session.orderItems) {

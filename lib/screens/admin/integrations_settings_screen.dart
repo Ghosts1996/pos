@@ -108,6 +108,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   String _kassaSno = 'osn';
   String _kassaVat = 'none';
   bool _deliveryAutoFiscal = true;
+  bool _billFirst = true; // кассовый чек до оплаты (54-ФЗ, ст. 1.2, п. 5.11)
   String _kassaApiVersion = 'v5';
   final _kassaOrangeKeyNameCtrl = TextEditingController();
   final _kassaOrangeCertPemCtrl = TextEditingController();
@@ -241,6 +242,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _kassaSno = data['kassaSno'] ?? 'osn';
     _kassaVat = FiscalVatRateX.fromId(data['kassaVat'] as String?).id;
     _deliveryAutoFiscal = data['deliveryAutoFiscal'] != false;
+    _billFirst = data['kassaBillFirst'] != false;
     _kassaApiVersion = data['kassaApiVersion'] == 'v4' ? 'v4' : 'v5';
     _kassaOrangeKeyNameCtrl.text = data['kassaOrangeKeyName'] ?? '';
     _kassaOrangeCertPemCtrl.text = data['kassaOrangeCertPem'] ?? '';
@@ -250,10 +252,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     _kassaOrangeCaPemCtrl.text = data['kassaOrangeCaPem'] ?? '';
     _czCircuit = data['czCircuit'] ?? 'pilot';
     _czTokenCtrl.text = data['czToken'] ?? '';
-    // Новое заведение в SaaS — сразу ТС ПИоТ: проверка по токену отключается с 1.10.2026.
-    _czMode = kSaasMode && (data['czMode'] == 'piot' || (data['czMode'] == null && (data['czToken'] ?? '') == ''))
-        ? 'piot'
-        : 'token';
+    _czMode = horecaFromSettings(data) ? 'horeca' : kSaasMode && data['czMode'] == 'piot' ? 'piot' : 'token';
     _piotUrlCtrl.text = data['czPiotUrl'] as String? ?? PiotService.defaultUrl;
     _piotIdCtrl.text = data['czPiotId'] as String? ?? '';
     _piotTokenCtrl.text = data['czPiotToken'] as String? ?? '';
@@ -300,6 +299,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
     if (!mounted) return;
     _applyActivePrinter();
     setState(() => _loading = false);
+    _pingPiot();
     unawaited(_reachTerminal());
     unawaited(PhoneTerminalService.load().then((_) {
       if (mounted) setState(() {});
@@ -378,6 +378,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       'kassaSno': _kassaSno,
       'kassaVat': _kassaVat,
       if (kSaasMode) 'deliveryAutoFiscal': _deliveryAutoFiscal,
+      if (kSaasMode) 'kassaBillFirst': _billFirst,
       'kassaApiVersion': _kassaApiVersion,
       'kassaOrangeKeyName': _kassaOrangeKeyNameCtrl.text.trim(),
       'kassaOrangeCertPem': _kassaOrangeCertPemCtrl.text.trim(),
@@ -684,6 +685,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       'kassaSno': _kassaSno,
       'kassaVat': _kassaVat,
       if (kSaasMode) 'deliveryAutoFiscal': _deliveryAutoFiscal,
+      if (kSaasMode) 'kassaBillFirst': _billFirst,
       'kassaApiVersion': _kassaApiVersion,
       'kassaOrangeKeyName': _kassaOrangeKeyNameCtrl.text.trim(),
       'kassaOrangeCertPem': _kassaOrangeCertPemCtrl.text.trim(),
@@ -1210,6 +1212,16 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
       _terminalTestResult =
           result.success ? 'Готово: ${result.operationId ?? 'оплата подтверждена'}' : 'Ошибка: ${result.errorMessage}';
     });
+  }
+
+  /// Отвечает ли компьютер с ТС ПИоТ: null — ещё не спрашивали. Раньше
+  /// «Честный знак» светился зелёным от одного вписанного адреса.
+  bool? _piotAlive;
+  Future<void> _pingPiot() async {
+    final p = kSaasMode ? piotFromSettings(_piotSettings) : null;
+    if (p == null || kIsWeb) return;
+    final ok = await p.alive();
+    if (mounted) setState(() => _piotAlive = ok);
   }
 
   /// Проверяет один код через реальный метод `codes/check` выбранного
@@ -1982,6 +1994,17 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
             if (kSaasMode)
               SwitchListTile(
+                key: const Key('kassa-bill-first'),
+                contentPadding: EdgeInsets.zero,
+                value: _billFirst,
+                onChanged: (v) => setState(() => _billFirst = v),
+                title: const Text('Кассовый чек до оплаты'),
+                subtitle: const Text('С 1 марта 2025 года общепит выдаёт гостю кассовый чек до расчёта (54-ФЗ, ст. 1.2, '
+                    'п. 5.11), предчек его не заменяет. В оплате появится «Чек гостю», а «Оплатить» сначала пробивает чек, '
+                    'потом берёт деньги. Гость поменял блюда или способ оплаты — касса исправит чек сама.'),
+              ),
+            if (kSaasMode)
+              SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _deliveryAutoFiscal,
                 onChanged: (v) => setState(() => _deliveryAutoFiscal = v),
@@ -2456,7 +2479,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
         icon: Icons.liquor_outlined,
         title: 'ЕГАИС (алкоголь)',
         status: !_egaisEnabled
-            ? 'Выключен — алкоголь не продаётся'
+            ? 'Не подключён'
             : _utmHostCtrl.text.trim().isEmpty
                 ? 'Включён · не указан УТМ'
                 : 'Включён · УТМ ${_utmHostCtrl.text.trim()}',
@@ -2553,34 +2576,51 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
   Widget _czSection() {
     final token = _czTokenCtrl.text.trim().isNotEmpty;
     final piot = kSaasMode && _czMode == 'piot';
+    final horeca = kSaasMode && _czMode == 'horeca';
     return _Section(
       open: _focus == 'marking',
       icon: Icons.qr_code_scanner,
       title: kSaasMode ? 'Честный ЗНАК и ТС ПИоТ (маркировка)' : 'Честный ЗНАК (маркировка)',
-      status: piot
-          ? 'ТС ПИоТ: ${_piotUrlCtrl.text.trim().isEmpty ? PiotService.defaultUrl : _piotUrlCtrl.text.trim()}'
+      status: horeca
+          ? (_kassaType == 'none' ? 'Общепит: нужна онлайн-касса' : 'Общепит: код товара уходит в чек сам')
+          : piot
+          ? 'ТС ПИоТ ${_piotAlive == null ? 'ещё не проверен' : _piotAlive! ? 'на связи' : 'не отвечает'}'
           : !token
               ? 'Онлайн-проверка выключена'
               : _czCircuit == 'prod'
                   ? 'Боевой контур'
                   : 'Пилот (тестовый контур)',
-      active: piot || token,
+      active: horeca ? _kassaType != 'none' : piot ? _piotAlive == true : token,
       children: [
-        const _Hint('Онлайн-проверка кода при сканировании: подлинность и выбытие — в ИС МП. '
-            'Защита от повторной продажи работает и без токена. Списание кода при продаже — '
-            'через онлайн-кассу (тег 1162).'),
+        if (horeca)
+          const _Hint('Вода, соки, пиво и другой маркированный товар, который вы подаёте в заведении. Код с каждой бутылки '
+              'сканировать не нужно: в чек уходит код товара и отметка «mode=horeca» (54-ФЗ, ст. 4.3, п. 3.2).\n\n'
+              'Что нужно от вас:\n'
+              '1. У продукта на складе — штрихкод и отметка «Честный знак». Касса сама спросит код, если его нет.\n'
+              '2. Товар спишите в «Честном знаке» при приёмке: причина «Производственные цели», срок — 3 рабочих дня, '
+              'пиво — на следующий день.\n'
+              '3. Касса с ФФД 1.2. У ШТРИХ-М и «Ритейл» включите в её настройках «Общественное питание».\n\n'
+              'Сигареты и другой табак сканируются всегда.')
+        else
+          const _Hint('Онлайн-проверка кода при сканировании: подлинность и выбытие — в ИС МП. '
+              'Защита от повторной продажи работает и без токена. Списание кода при продаже — '
+              'через онлайн-кассу (тег 1162).'),
         if (kSaasMode)
           const _Hint('Разливное пиво: меню сотрудника → «Кеги на кране» — кега с кодом ставится на кран, '
-              'каждая порция уходит в чек с кодом кеги и объёмом в литрах.'),
+              'каждая порция уходит в чек с объёмом в литрах.'),
         if (kSaasMode)
           _Choice<String>(
             value: _czMode,
             options: const [
-              _Opt('piot', 'ТС ПИоТ (обязательно с 2026 года)',
-                  'Модуль «Честного знака» на компьютере кассы. Проверка по токену отключается с 1 октября 2026 г.'),
-              _Opt('token', 'Токен для ККТ (старый способ)', 'Прямой запрос в «Честный знак» по X-API-KEY'),
+              _Opt('horeca', 'Общепит: без сканирования', 'Кафе, бары, рестораны. В чек идёт код товара'),
+              _Opt('piot', 'Магазин: через ТС ПИоТ',
+                  'Каждую упаковку сканируют и проверяют. Нужен модуль «Честного знака» на компьютере кассы'),
+              _Opt('token', 'Токен для ККТ (старый способ)', 'Отключается «Честным знаком» с 1 октября 2026 г.'),
             ],
-            onChanged: (v) => setState(() => _czMode = v),
+            onChanged: (v) {
+              setState(() => _czMode = v);
+              _pingPiot();
+            },
           ),
         if (piot) ...[
           const _Hint('ТС ПИоТ ставится на компьютер у кассы от оператора из реестра «Честного знака» '
@@ -2627,7 +2667,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
           ]),
         ],
-        if (!piot)
+        if (!piot && !horeca)
           _Choice<String>(
             value: _czCircuit,
             options: const [
@@ -2636,7 +2676,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ],
             onChanged: (v) => setState(() => _czCircuit = v),
           ),
-        if (!piot)
+        if (!piot && !horeca)
           TextField(
             controller: _czTokenCtrl,
             onChanged: (_) => setState(() {}),
@@ -2646,6 +2686,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
             ),
             obscureText: true,
           ),
+        if (!horeca) ...[
         TextField(
           controller: _czTestCodeCtrl,
           decoration: InputDecoration(
@@ -2669,6 +2710,7 @@ class _IntegrationsSettingsScreenState extends State<IntegrationsSettingsScreen>
           label: const Text('Проверить код'),
         ),
         if (_czTestResult != null) _Result(_czTestResult!),
+        ],
       ],
     );
   }

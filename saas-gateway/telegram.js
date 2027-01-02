@@ -742,7 +742,10 @@ function bookingText(r, tz, ev, pointName = "", nowMs = Date.now()) {
   const guests = Number(r && r.guestsCount) || 0;
   if (guests > 0) lines.push(`Гостей: ${guests}`);
   if (r && Array.isArray(r.preOrder) && r.preOrder.length) lines.push(`Предзаказ: ${r.preOrder.length} поз.`);
-  if (r && Number(r.prepaidTotal) > 0) lines.push(`Предоплата: ${rub(Number(r.prepaidTotal))}`);
+  if (r && Number(r.prepaidTotal) > 0) {
+    lines.push(`Предоплата: ${rub(Number(r.prepaidTotal))}`);
+    if (["cancelled", "noShow"].includes(r.status) && !r.prepayBack) lines.push("Верните её или оставьте: касса → «Брони»");
+  }
   if (ev === "new" && (r.status || "new") === "new") lines.push("☎️ Позвоните гостю и подтвердите бронь — имя и телефон по кнопке ниже");
   return lines.join("\n");
 }

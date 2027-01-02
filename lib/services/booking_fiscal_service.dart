@@ -63,7 +63,8 @@ class BookingFiscalService {
       if (raw == null) return;
       final r = ReservationModel.fromDoc(snap);
       final amount = advanceToFiscalize(r.prepaidTotal, r.advanceFiscalized);
-      if (amount <= 0) {
+      // Предоплату уже вернули, а чек «аванс» пробить не успели — не нужен.
+      if (amount <= 0 || r.prepayBack == 'returned') {
         await ref.update({'fiscalNeed': false});
         return;
       }
@@ -157,3 +158,17 @@ FiscalReceipt bookingAdvanceReceipt({
       buyerContact: contact,
       advance: true,
     );
+
+/// Чек возврата аванса: бронь отменили, деньги отдают гостю. Онлайн и картой —
+/// безналичными, принятое наличными — наличными. null — чека «аванс» не было.
+FiscalReceipt? bookingAdvanceBack(ReservationModel r) {
+  final all = (r.advanceFiscalized * 100).roundToDouble() / 100;
+  if (all <= 0.004) return null;
+  final cash = r.depositCash < all ? r.depositCash : all;
+  final card = ((all - cash) * 100).roundToDouble() / 100;
+  return bookingAdvanceReceipt(reservationId: r.id, amount: all, banquet: r.isBanquet, contact: r.phone)
+      .copyWith(receiptId: 'res-${r.id}-adv', payments: [
+    if (card > 0.004) FiscalPayment('card', card),
+    if (cash > 0.004) FiscalPayment('cash', cash),
+  ]).asRefund();
+}

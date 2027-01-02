@@ -69,6 +69,9 @@ class ReceiptData {
   /// с QR-кодом для проверки чека в приложении ФНС. null — чек не пробит.
   final ReceiptFiscal? fiscal;
 
+  /// Бумагу отдают до оплаты: «СЧЁТ К ОПЛАТЕ», а не «ОПЛАЧЕННЫЙ СЧЁТ».
+  final bool beforePay;
+
   const ReceiptData({
     required this.venueName,
     this.title = '',
@@ -82,6 +85,7 @@ class ReceiptData {
     this.footerNote = 'Спасибо, ждём снова!',
     this.sellerLines = const [],
     this.fiscal,
+    this.beforePay = false,
   });
 }
 
@@ -90,14 +94,17 @@ class ReceiptFiscal {
   final String fn;
   final String fd;
   final String fp;
-  const ReceiptFiscal({required this.fn, required this.fd, required this.fp});
+
+  /// Время чека по часам кассы («ГГГГММДДTЧЧММ»): в QR должно быть оно.
+  final String? time;
+  const ReceiptFiscal({required this.fn, required this.fd, required this.fp, this.time});
 
   bool get complete => fn.isNotEmpty && fd.isNotEmpty && fp.isNotEmpty;
 
   /// Строка QR-кода чека по формату ФНС: t=ГГГГММДДTЧЧММ&s=сумма&fn&i&fp&n=1 (приход).
   String qr(DateTime at, double total) {
     String two(int v) => v.toString().padLeft(2, '0');
-    final t = '${at.year}${two(at.month)}${two(at.day)}T${two(at.hour)}${two(at.minute)}';
+    final t = time ?? '${at.year}${two(at.month)}${two(at.day)}T${two(at.hour)}${two(at.minute)}';
     return 't=$t&s=${total.toStringAsFixed(2)}&fn=$fn&i=$fd&fp=$fp&n=1';
   }
 }
@@ -546,7 +553,7 @@ Future<List<int>> _buildReceiptSaas(ReceiptData d, {PaperSize? paper}) async {
   if (d.title.isNotEmpty) line(d.title, tallC);
   final fiscal = d.fiscal != null && d.fiscal!.complete ? d.fiscal : null;
   // Слово «чек» на бумаге без ФН и ФПД путает гостя с кассовым чеком.
-  line(fiscal != null ? 'КАССОВЫЙ ЧЕК · ПРИХОД' : 'ОПЛАЧЕННЫЙ СЧЁТ', center);
+  line(fiscal != null ? 'КАССОВЫЙ ЧЕК · ПРИХОД' : d.beforePay ? 'СЧЁТ К ОПЛАТЕ' : 'ОПЛАЧЕННЫЙ СЧЁТ', center);
   bytes.addAll(g.hr());
   line('Стол: ${d.tableName}', tallC);
   if (d.employeeName.trim().isNotEmpty) line('Официант: ${d.employeeName.trim()}', center);
@@ -577,7 +584,7 @@ Future<List<int>> _buildReceiptSaas(ReceiptData d, {PaperSize? paper}) async {
   bytes.addAll(g.feed(1));
   bytes.addAll(g.hr());
   // Счёт напечатан двумя чеками — оплата указана за весь счёт.
-  line(d.title.isNotEmpty ? 'Оплата всего счёта:' : 'Оплата:', center);
+  line(d.title.isNotEmpty ? 'Оплата всего счёта:' : d.beforePay ? 'К оплате:' : 'Оплата:', center);
   line(d.paymentMethod, center);
   bytes.addAll(g.hr());
   if (fiscal != null) {

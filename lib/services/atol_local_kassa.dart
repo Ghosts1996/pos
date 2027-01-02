@@ -72,7 +72,7 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
   }
 
   String _paymentObject(FiscalReceiptItem i, [bool fullPrepayment = false]) {
-    final marked = ffd12 && !fullPrepayment && (i.markingCode ?? '').isNotEmpty;
+    final marked = ffd12 && !fullPrepayment && i.hasCode;
     switch (i.paymentObject) {
       case FiscalPaymentObject.service:
         return 'service';
@@ -110,8 +110,8 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
 
   Map<String, dynamic> _item(FiscalReceiptItem i, [bool fullPrepayment = false, bool advance = false, String? method, bool refund = false]) {
     // Код маркировки выбывает при передаче товара — в чек предоплаты не идёт.
-    final marked = ffd12 && !fullPrepayment && (i.markingCode ?? '').isNotEmpty;
-    final permit = i.markingPermit;
+    final marked = ffd12 && !fullPrepayment && i.hasCode;
+    final info = i.industry;
     return {
       'type': 'position',
       'name': i.name,
@@ -129,13 +129,13 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
           'itemEstimatedStatus': markStatus(i, refund: refund),
           'imcModeProcessing': 0,
         },
-      if (marked && permit != null)
+      if (marked && info != null)
         'industryInfo': [
           {
-            'fois': MarkingPermit.federalId,
-            'date': MarkingPermit.documentDate,
-            'number': MarkingPermit.documentNumber,
-            'industryAttribute': permit.value,
+            'fois': IndustryInfo.federalId,
+            'date': info.dateAtol, // драйвер АТОЛ ждёт год вперёд
+            'number': info.number,
+            'industryAttribute': info.value,
           },
         ],
     };
@@ -203,7 +203,7 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
   @override
   Future<FiscalReceiptResult> sendReceipt(FiscalReceipt receipt) async {
     if (!isAvailable) return const FiscalReceiptResult.failure('Не указан адрес веб-сервера АТОЛ');
-    if (!ffd12 && receipt.items.any((i) => (i.markingCode ?? '').isNotEmpty)) {
+    if (!ffd12 && receipt.items.any((i) => i.hasMark)) {
       return const FiscalReceiptResult.failure(
           'Маркированный товар пробивается только по ФФД 1.2 — переключите формат в Настройках → Интеграции.');
     }
@@ -216,7 +216,7 @@ class AtolLocalKassaService implements KassaService, LocalKkt {
         return FiscalReceiptResult.failure('Веб-сервер АТОЛ не принял чек (HTTP ${resp.statusCode}): ${resp.body}');
       }
       // Проверка маркировки идёт через интернет регистратора — ждём дольше.
-      final marked = receipt.items.any((i) => (i.markingCode ?? '').isNotEmpty);
+      final marked = receipt.items.any((i) => i.hasMark);
       final r = await _waitResult(uuid, attempts: marked ? 60 : 30);
       if (r == null) return FiscalReceiptResult.success(fiscalDocumentNumber: uuid, pending: true);
       if (r['status'] == 'error') return FiscalReceiptResult.failure('Регистратор отказал: ${_error(r)}');

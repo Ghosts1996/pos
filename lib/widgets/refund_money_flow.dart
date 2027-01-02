@@ -37,6 +37,11 @@ class RefundMoney {
     if (hasOnline(s)) online = await returnOnline(context, s);
     if (!card || !context.mounted) return;
     final rest = _r2(s.paymentTerminal + s.paymentCard - (online > s.paymentTerminal ? s.paymentTerminal : online));
+    await cardBack(context, rest);
+  }
+
+  /// Возврат на карту через связанный терминал; не связан — ничего.
+  static Future<void> cardBack(BuildContext context, double rest) async {
     final t = terminal;
     if (rest < 0.01 || t == null) return;
     final ok = await showDialog<bool>(
@@ -59,7 +64,13 @@ class RefundMoney {
   }
 
   /// Просит банк вернуть онлайн-оплату. → сколько её было по этому чеку.
-  static Future<double> returnOnline(BuildContext context, SessionModel s) async {
+  static Future<double> returnOnline(BuildContext context, SessionModel s) async =>
+      (await bankBack(context, {'sessionId': s.id}, paid: s.guestPaidTotal, left: 'Чек уже возвращён, осталось вернуть деньги.')).$1;
+
+  /// То же по любому платежу: [what] — чек или бронь. → сколько было и
+  /// принял ли банк возврат (false — можно попробовать ещё раз).
+  static Future<(double, bool)> bankBack(BuildContext context, Map<String, dynamic> what,
+      {required double paid, required String left}) async {
     while (true) {
       final nav = Navigator.of(context, rootNavigator: true);
       var open = true;
@@ -80,26 +91,26 @@ class RefundMoney {
       List<Map<String, dynamic>> list = const [];
       String? error;
       try {
-        final r = await ask({'sessionId': s.id, 'action': 'refund'});
+        final r = await ask({...what, 'action': 'refund'});
         list = [for (final p in (r['payments'] as List? ?? const [])) Map<String, dynamic>.from(p as Map)];
       } catch (e) {
         error = e is GatewayException ? e.message : 'Нет связи с сервером';
       }
       if (open && nav.mounted) nav.pop();
-      if (!context.mounted) return s.guestPaidTotal;
-      final total = error == null ? _r2(list.fold(0.0, (a, p) => a + _sum(p))) : s.guestPaidTotal;
-      if (error == null && list.isEmpty) return s.guestPaidTotal; // аванс, принятый кассой: его возвращают как приняли
+      if (!context.mounted) return (paid, false);
+      final total = error == null ? _r2(list.fold(0.0, (a, p) => a + _sum(p))) : paid;
+      if (error == null && list.isEmpty) return (paid, true); // аванс, принятый кассой: его возвращают как приняли
       final bad = error != null || list.any((p) => const {'failed', 'unsure'}.contains(p['status']));
       final again = await _say(
         context,
         error != null || bad ? 'Онлайн-оплата не вернулась' : list.every((p) => p['status'] == 'manual') ? 'Верните в кабинете банка' : 'Деньги возвращаются гостю',
         [
-          if (error != null) Text('$error. Чек уже возвращён, осталось вернуть деньги.'),
+          if (error != null) Text('$error. $left'),
           for (final p in list) _line(p),
         ],
         retry: bad,
       );
-      if (again != true || !context.mounted) return total;
+      if (again != true || !context.mounted) return (total, !bad);
     }
   }
 

@@ -25,6 +25,7 @@ class OfflineBanner extends StatelessWidget {
           NetStatus.serverOnly,
           FiscalQueue.pending,
           FiscalFailed.list,
+          FiscalQueue.noCodes,
           if (AppDb.engine != null) AppDb.engine!.unsent,
           if (AppDb.engine != null) AppDb.engine!.lastRejected,
         ]),
@@ -33,7 +34,9 @@ class OfflineBanner extends StatelessWidget {
           final receipts = FiscalQueue.pending.value;
           final unsent = AppDb.engine?.unsent.value ?? 0;
           final rejected = AppDb.engine?.lastRejected.value;
-          if (rejected != null) return _RejectedBar(rejected);
+          if (rejected != null) {
+            return _RejectedBar(rejected, onClose: () => AppDb.engine?.lastRejected.value = null);
+          }
           final String? text;
           if (!online && NetStatus.serverOnly.value) {
             // Интернет есть, сервер ZalPOS не отвечает — обычно зарубежный VPN.
@@ -71,15 +74,27 @@ class OfflineBanner extends StatelessWidget {
                     ),
                   ),
           );
-          return failed == 0 ? bar : Column(mainAxisSize: MainAxisSize.min, children: [bar, _FailedBar(failed)]);
+          final noCodes = kSaasMode ? FiscalQueue.noCodes.value : null;
+          if (failed == 0 && noCodes == null) return bar;
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            bar,
+            if (failed > 0) _FailedBar(failed),
+            if (noCodes != null)
+              _RejectedBar(
+                'Касса не приняла код товара «Честного знака» — чек пробит без него. Включите в настройках кассового '
+                'аппарата режим «Общественное питание» и проверьте, что он работает по ФФД 1.2. Ответ кассы: $noCodes',
+                onClose: () => FiscalQueue.noCodes.value = null,
+              ),
+          ]);
         },
       );
   }
 }
 
 class _RejectedBar extends StatelessWidget {
-  const _RejectedBar(this.text);
+  const _RejectedBar(this.text, {required this.onClose});
   final String text;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -94,7 +109,7 @@ class _RejectedBar extends StatelessWidget {
             IconButton(
               tooltip: 'Понятно',
               icon: const Icon(Icons.close_rounded, size: 18),
-              onPressed: () => AppDb.engine?.lastRejected.value = null,
+              onPressed: onClose,
             ),
           ],
         ),

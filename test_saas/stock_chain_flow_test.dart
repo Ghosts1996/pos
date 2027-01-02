@@ -22,6 +22,7 @@ import 'package:hookah_pos/models/invoice_doc.dart';
 import 'package:hookah_pos/models/menu_models.dart';
 import 'package:hookah_pos/models/session_model.dart';
 import 'package:hookah_pos/models/table_model.dart';
+import 'package:hookah_pos/services/piot_service.dart';
 import 'package:hookah_pos/services/app_scope.dart';
 import 'package:hookah_pos/services/chestny_znak_service.dart';
 import 'package:hookah_pos/services/firestore_service.dart';
@@ -342,6 +343,11 @@ void main() {
     expect(await why(_milk), contains('ни одна позиция меню'), reason: 'сырники и латте молоко только используют');
     expect(await why(_ean('4600${_tag}999')), contains('не привязан'));
     expect((await names(_mark(_cola33, '77'))).toSet(), containsAll(['Кола 0,33']));
+    // Общепит вывел товар из оборота при приёмке — хватит штрихкода; магазин
+    // продаёт каждую банку по её коду.
+    expect(await why(_cola33), '');
+    czHoreca = false;
+    addTearDown(() => czHoreca = true);
     expect(await why(_cola33), contains('квадратный код'), reason: 'пришла по маркировке — штрихкода мало');
     expect(await why('${'A' * 68}'), contains('Вскрытие бутылок'));
 

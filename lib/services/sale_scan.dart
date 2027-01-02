@@ -4,6 +4,7 @@ import '../utils/scan_code.dart';
 import '../utils/stock_codes.dart';
 import '../widgets/scan_resolver.dart' show ScanProblem, scanProblem;
 import 'firestore_service.dart';
+import 'piot_service.dart';
 
 /// Что продаём по отсканированному коду: продукт склада и позиции меню,
 /// которые его списывают. Позиций может быть несколько («Виски 50 мл» и
@@ -33,7 +34,7 @@ class SaleScan {
     if (code.isBoxGtin || code.count > 1) {
       throw ScanProblem('Это код короба «${product.name}». Отсканируйте одну упаковку из него.');
     }
-    if (product.isMarked && code.kind == ScanKind.barcode) {
+    if (product.isMarked && code.kind == ScanKind.barcode && !czHoreca) {
       throw ScanProblem('«${product.name}» продаётся по маркировке: отсканируйте квадратный код на упаковке, а не штрихкод.');
     }
     final all = await fs.menuItemsForStock(product.id);

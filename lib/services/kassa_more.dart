@@ -39,7 +39,7 @@ int fiscalMethodCode(FiscalReceipt r) => r.creditPayment
 /// Код маркировки уходит в чек только при передаче товара — не в предоплату,
 /// аванс и оплату кредита.
 bool _markHere(FiscalReceipt r, FiscalReceiptItem i) =>
-    !r.fullPrepayment && !r.advance && !r.creditPayment && (i.markingCode ?? '').isNotEmpty;
+    !r.fullPrepayment && !r.advance && !r.creditPayment && i.hasCode;
 
 /// Предмет расчёта (тег 1212) числом: 1 товар, 2 подакцизный, 3 работа,
 /// 4 услуга, 10 платёж, 13 иное, 19 залог; маркированные по ФФД 1.2 — 31
@@ -228,7 +228,8 @@ class KkmServerKassaService implements KassaService, LocalKkt {
               'SignCalculationObject': fiscalObjectCode(r, i),
               'MeasureOfQuantity': fiscalUnitCode(i),
               if (_markHere(r, i))
-                'GoodCodeData': {'BarCode': i.markingCode, 'ContainsSerialNumber': true, 'AcceptOnBad': true},
+                // Общепит: код товара без номера упаковки.
+                'GoodCodeData': {'BarCode': i.markingCode, 'ContainsSerialNumber': !i.horeca, 'AcceptOnBad': true},
             },
           },
       ],
@@ -435,13 +436,13 @@ class CloudKassirKassaService implements KassaService, KassaStatusCheck {
               if (_markHere(r, i)) ...{
                 'RawMarkCode': i.markingCode, // как прочитал сканер, с разделителями GS
                 'ExpectedMarkItemStatus': plannedMarkStatus(r, i),
-                if (i.markingPermit != null)
+                if (i.industry case final info?)
                   'IndustryRequisiteCollection': [
                     {
-                      'Code': MarkingPermit.federalId,
-                      'DocumentDate': '2023-11-21T00:00:00',
-                      'DocumentNumber': MarkingPermit.documentNumber,
-                      'RequisiteValue': i.markingPermit!.value,
+                      'Code': IndustryInfo.federalId,
+                      'DocumentDate': info.dateIso,
+                      'DocumentNumber': info.number,
+                      'RequisiteValue': info.value,
                     },
                   ],
               },

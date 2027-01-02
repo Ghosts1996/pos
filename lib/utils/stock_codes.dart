@@ -14,6 +14,10 @@ Set<String> codesOf(InventoryItem item) => {
       ...item.codes,
     };
 
+/// Код товара для чека — штука, а не короб; '' — штрихкода у продукта нет.
+String unitGtin(InventoryItem item) =>
+    codesOf(item).where((k) => RegExp(r'^0\d{13}$').hasMatch(k) && ScanCode.checkDigitOk(k)).firstOrNull ?? '';
+
 /// Штрихкод для человека: без лишних нулей впереди — как на упаковке.
 String codeText(String key) => key.length == 14 && key.startsWith('0') ? key.substring(1) : key;
 

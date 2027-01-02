@@ -306,41 +306,51 @@ class EgaisBottles {
     final got = await utm.tickets(wanted, docs);
     if (got.isEmpty) return;
     String why(EgaisTicket t) => t.comment.isEmpty ? 'без пояснения' : t.comment;
-    final patch = <String, dynamic>{};
-    for (final e in acts.entries) {
-      final a = e.value;
-      if (a is! Map) continue;
-      final act = got['${a['reply'] ?? ''}'], shop = got['${a['shopReq'] ?? ''}'];
-      final p = <String, dynamic>{
-        if (act != null && act.rejected) ...{
-          'failed': why(act),
-          'kind': FieldValue.delete(),
-          'reply': FieldValue.delete(),
-          'real': FieldValue.delete(),
-          'missing': FieldValue.delete(),
-        } else if (act != null && act.done)
-          'proved': true,
-        if (shop != null && shop.rejected) ...{
-          'shopFailed': why(shop),
-          'shopAt': FieldValue.delete(),
-          'shopReq': FieldValue.delete(),
-        } else if (shop != null && shop.done)
-          'shopProved': true,
-      };
-      if (p.isNotEmpty) patch[e.key] = p;
-    }
-    if (patch.isNotEmpty) await _actsRef.set({'acts': patch}, SetOptions(merge: true));
+    // Всё сверяем с тем, что в базе сейчас: пока читали квитанции, другая
+    // касса могла разобрать отказ, а бармен — отправить акт заново.
+    await AppDb.instance.runTransaction<void>((tx) async {
+      final patch = <String, dynamic>{};
+      final now = ((await tx.get(_actsRef)).data()?['acts'] as Map?) ?? const {};
+      for (final e in now.entries) {
+        final a = e.value;
+        if (a is! Map) continue;
+        final act = got['${a['reply'] ?? ''}'], shop = got['${a['shopReq'] ?? ''}'];
+        final p = <String, dynamic>{
+          if (act != null && act.rejected) ...{
+            'failed': why(act),
+            'kind': FieldValue.delete(),
+            'reply': FieldValue.delete(),
+            'real': FieldValue.delete(),
+            'missing': FieldValue.delete(),
+          } else if (act != null && act.done)
+            'proved': true,
+          if (shop != null && shop.rejected) ...{
+            'shopFailed': why(shop),
+            'shopAt': FieldValue.delete(),
+            'shopReq': FieldValue.delete(),
+          } else if (shop != null && shop.done)
+            'shopProved': true,
+        };
+        if (p.isNotEmpty) patch['${e.key}'] = p;
+      }
+      if (patch.isNotEmpty) tx.set(_actsRef, {'acts': patch}, SetOptions(merge: true));
+    });
     for (final d in bottles) {
-      final t = got['${d.data()['writeOffReq']}'];
+      final req = '${d.data()['writeOffReq']}', t = got[req];
       if (t == null || !(t.rejected || t.done)) continue;
-      await d.reference.update(t.rejected
-          ? {
-              'rejected': why(t),
-              'status': FieldValue.delete(),
-              'writtenOffAt': FieldValue.delete(),
-              'writeOffReq': FieldValue.delete(),
-            }
-          : {'proved': true});
+      await AppDb.instance.runTransaction<void>((tx) async {
+        if ((await tx.get(d.reference)).data()?['writeOffReq'] != req) return;
+        tx.update(
+            d.reference,
+            t.rejected
+                ? {
+                    'rejected': why(t),
+                    'status': FieldValue.delete(),
+                    'writtenOffAt': FieldValue.delete(),
+                    'writeOffReq': FieldValue.delete(),
+                  }
+                : {'proved': true});
+      });
     }
   }
 

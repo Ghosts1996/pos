@@ -3,13 +3,17 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'mark_scan_card.dart';
 import 'refund_money_flow.dart';
 import '../build_info.dart';
+import '../models/aggregator.dart';
 import '../models/delivery_status.dart';
 import '../models/employee.dart';
 import '../models/session_model.dart';
 import '../screens/employee/payment_screen.dart';
+import '../services/bill_receipt.dart';
 import '../services/firestore_service.dart';
+import '../services/kassa_service.dart';
 import '../services/kitchen_print.dart';
 import '../theme/app_colors.dart';
 import '../utils/human_error.dart';
@@ -103,6 +107,9 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
       () async {
         await FirestoreService().cancelDeliveryOrder(s.id, reason: reason, employeeName: widget.employee.name);
         cancelled = true;
+        // Чек уже пробили до оплаты — касса пробьёт возврат.
+        final bill = BillReceipt.of(s.billReceipt);
+        if (bill != null) await BillReceipt.cancel(s, bill);
       },
       done: s.guestPaidTotal > 0
           ? (kSaasMode ? 'Заказ отменён' : 'Заказ отменён. Верните гостю ${rub(s.guestPaidTotal)} в кабинете банка')
@@ -310,6 +317,15 @@ class _DeliveryOrderCardState extends State<DeliveryOrderCard> {
                 style: TextStyle(fontSize: 13, color: AppColors.warning),
               ),
             ),
+          // Чек доставки касса пробивает сама — код бутылки нужен до этого.
+          if (kSaasMode &&
+              kassaService.isAvailable &&
+              const {'accepted', 'cooking', 'ready'}.contains(status) &&
+              (aggName.isEmpty || aggregatorById(s.source)?.aggregatorIssuesReceipt == false))
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: MarkScanCard(session: s, listen: !widget.compact),
+            ),
           if (s.guestPaidTotal > 0 && s.status == 'active' && !widget.compact)
             const Padding(
               padding: EdgeInsets.only(top: 8),
@@ -413,8 +429,11 @@ class _CancelDialogState extends State<_CancelDialog> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                'Гость уже оплатил ${rub(widget.paid)} онлайн. После отмены верните деньги в личном кабинете '
-                'банка (возврат платежа) и пробейте чек возврата, если чек прихода уже был.',
+                kSaasMode
+                    ? 'Гость уже оплатил ${rub(widget.paid)} онлайн. После отмены касса попросит банк вернуть деньги '
+                        'и сама пробьёт чек возврата.'
+                    : 'Гость уже оплатил ${rub(widget.paid)} онлайн. После отмены верните деньги в личном кабинете '
+                        'банка (возврат платежа) и пробейте чек возврата, если чек прихода уже был.',
                 style: TextStyle(color: AppColors.warning),
               ),
             ),

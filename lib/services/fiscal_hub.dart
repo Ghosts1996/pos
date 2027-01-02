@@ -297,7 +297,7 @@ class FiscalHub {
     final json = Map<String, dynamic>.from(d['receipt'] as Map? ?? const {});
     if (d['hasContact'] == true) json['buyerContact'] = await _contact(id);
     final receipt = FiscalReceipt.fromJson(json);
-    final res = await kassaFor(receipt).sendReceipt(receipt);
+    final res = await FiscalQueue.sendSafe(kassaFor(receipt), receipt);
     if (res.unreachable) {
       _far[id] = DateTime.now();
       await ref.update({'status': 'new', 'claimBy': FieldValue.delete(), 'claimAt': FieldValue.delete()});

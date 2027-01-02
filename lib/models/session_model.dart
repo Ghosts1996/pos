@@ -643,6 +643,12 @@ class BonusHold {
   }
 }
 
+/// Доставка: кассовый чек касса пробила сама и ещё не вернула.
+bool _autoFiscal(Object? auto) {
+  bool ok(String k) => auto is Map && auto[k] is Map && auto[k]['ok'] == true;
+  return !ok('refund') && (ok('full') || ok('prepay'));
+}
+
 /// Модель сеанса (открытого счёта) за столом
 class SessionModel {
   final String id;
@@ -705,6 +711,11 @@ class SessionModel {
 
   /// Бонусы, уже списанные в счёт этого чека, пока он не оплачен.
   final BonusHold? bonusHold;
+
+  /// Кассовый чек, пробитый до оплаты (SaaS), — как лежит в базе; разбирает
+  /// `BillReceipt.of`. И сколько раз его пробивали.
+  final Map<String, dynamic>? billReceipt;
+  final int billReceiptNo;
 
   /// Гость уже оплатил со стола по СБП (пишет шлюз после подтверждения банка).
   final double guestPaidTotal;
@@ -860,6 +871,8 @@ class SessionModel {
     this.aggregatorName = '',
     this.aggregatorCommission = 0,
     this.bonusHold,
+    this.billReceipt,
+    this.billReceiptNo = 0,
     this.guestPaidTotal = 0,
     this.advancePaid = 0,
     this.reservationId = '',
@@ -944,6 +957,8 @@ class SessionModel {
       aggregatorName: asText(data['aggregatorName']),
       aggregatorCommission: (data['aggregatorCommission'] as num?)?.toDouble() ?? 0,
       bonusHold: BonusHold.of(data),
+      billReceipt: data['billReceipt'] is Map ? Map<String, dynamic>.from(data['billReceipt'] as Map) : null,
+      billReceiptNo: (data['billReceiptNo'] as num?)?.toInt() ?? 0,
       guestPaidTotal: (data['guestPaidTotal'] as num?)?.toDouble() ?? 0,
       advancePaid: (data['advancePaid'] as num?)?.toDouble() ?? 0,
       reservationId: (data['reservationId'] ?? '').toString(),
@@ -974,7 +989,7 @@ class SessionModel {
       training: data['training'] == true,
       serviceOff: data['serviceOff'] == true,
       receiptPrinted: data['receiptPrinted'] ?? false,
-      fiscalReceiptPrinted: data['fiscalReceiptPrinted'] ?? false,
+      fiscalReceiptPrinted: data['fiscalReceiptPrinted'] == true || _autoFiscal(data['fiscalAuto']),
       tipsCash: (data['tipsCash'] ?? 0).toDouble(),
       tipsCard: (data['tipsCard'] ?? 0).toDouble(),
       refunded: data['refunded'] ?? false,

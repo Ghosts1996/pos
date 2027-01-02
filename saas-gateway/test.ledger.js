@@ -54,6 +54,11 @@ const balanced = (ps, msg) => {
   assert.equal(L.cashOpPosting({ type: "payout", comment: "Поставщику за овощи" }).debit, "60");
   assert.equal(L.cashOpPosting({ type: "payout", comment: "Аванс Ивану" }), null, "зарплата уже в выплатах");
   assert.equal(L.cashOpPosting({ type: "deposit", comment: "Депозит гостя" }).credit, "62.02");
+  {
+    // Предоплата банкета пришла и вернулась — следа не остаётся.
+    const a = L.cashOpPosting({ type: "deposit", comment: "Предоплата банкета 05.01" }), b = L.cashOpPosting({ type: "payout", comment: "Возврат предоплаты гостю" });
+    assert.deepEqual([a.debit, a.credit], [b.credit, b.debit]);
+  }
   assert.equal(L.cashOpPosting({ type: "collection" }, "75").debit, "75");
 
   // Баланс сходится на произвольных сбалансированных проводках.

@@ -13,6 +13,7 @@ class BillMerge {
     if (into.id == from.id) return 'Это один и тот же счёт';
     if (into.status != 'active' || from.status != 'active') return 'Один из счетов уже закрыт';
     if (into.isTakeaway || from.isTakeaway) return 'Заказ с собой и доставку объединить со столом нельзя';
+    if (into.billReceipt != null || from.billReceipt != null) return 'По одному из счетов уже пробит кассовый чек. Откройте его оплату и отмените чек';
     if (into.training != from.training) return 'Учебный счёт с настоящим не объединяют';
     if (from.guestPaidTotal > 0.004 || from.advancePaid > 0.004) {
       return 'По этому счёту гость уже внёс деньги — откройте его и присоедините к нему второй';

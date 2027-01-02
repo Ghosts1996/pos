@@ -139,12 +139,18 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
       final gtin = marking?.gtin ?? rawCode;
       MarkingPermit? permit;
 
-      if (marking != null) {
-        final sold = kSaasMode
-            ? await _cz.soldProblem(marking, receiptId: widget.session.id)
-            : await _cz.isAlreadySold(marking)
-                ? 'Этот код маркировки уже был продан ранее — повторно продать нельзя'
-                : null;
+      // Режим общепита: товар списан при приёмке, в чек идёт код товара —
+      // проверять и запоминать код бутылки незачем (табак — по коду всегда).
+      final byCode = marking != null && !(czHoreca && !marking.tobacco);
+      if (byCode && kSaasMode) {
+        final check = await _cz.sellCheck(marking, receiptId: widget.session.id);
+        if (check.problem != null) return _showSnack(check.problem!);
+        if (check.note != null) _showSnack(check.note!);
+        permit = check.permit;
+      } else if (marking != null && !kSaasMode) {
+        final sold = await _cz.isAlreadySold(marking)
+            ? 'Этот код маркировки уже был продан ранее — повторно продать нельзя'
+            : null;
         if (sold != null) {
           _showSnack(sold);
           return;
@@ -202,7 +208,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
       // Код маркировки — только к реально добавленной позиции: иначе он
       // числился бы проданным, а бутылка оставалась на полке.
       if (!await _add(menuItem, weightKg: weightKg)) return;
-      if (marking != null) {
+      if (marking != null && (byCode || !kSaasMode)) {
         await _cz.attachToReceipt(
           marking,
           receiptId: widget.session.id,
@@ -400,7 +406,7 @@ class _MenuSelectionScreenState extends State<MenuSelectionScreen> {
         itemName: line.displayName,
         qty: 1,
         sum: line.price,
-        afterPrecheck: kSaasMode && session.precheckAt != null,
+        afterPrecheck: kSaasMode && (session.precheckAt != null || session.billReceipt != null),
         tableId: session.tableId,
         reason: reason,
         employeeId: widget.employeeId,

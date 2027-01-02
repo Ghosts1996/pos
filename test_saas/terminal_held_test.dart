@@ -194,8 +194,12 @@ void main() {
     expect(find.byKey(const ValueKey('no-kassa')), findsNothing);
     expect(find.textContaining('само отправит на терминал ${rub(1330)}'), findsOneWidget);
     await tap(find.byKey(const ValueKey('pay-button')));
-    await wait(() => find.text('Без смены').evaluate().isNotEmpty || term.charges.isNotEmpty, 'смена');
+    await wait(() => find.text('Без смены').evaluate().isNotEmpty || find.text('Кассовый чек не пробит').evaluate().isNotEmpty, 'смена');
     if (find.text('Без смены').evaluate().isNotEmpty) await tap(find.text('Без смены'));
+    // ККТ в тесте нет: чек до оплаты не вышел — принимаем оплату, чек потом.
+    await wait(() => find.text('Кассовый чек не пробит').evaluate().isNotEmpty, 'чек до оплаты');
+    expect(term.charges, isEmpty, reason: 'сначала чек, потом деньги');
+    await tap(find.text('Принять оплату'));
     await wait(() => find.text('Терминал не провёл оплату').evaluate().isNotEmpty, 'отказ виден');
     expect(term.charges, [1330.0]);
     final doc = AppScope.col('sessions').doc(session.id);

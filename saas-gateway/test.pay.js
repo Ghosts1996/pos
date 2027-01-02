@@ -408,6 +408,26 @@ test("предоплата брони: сумма по настройкам, т�
   await assert.rejects(pay.handleBookingStart({ body: { tenantId: "d1", reservationId: "r1" } }, {}), /нельзя оплатить/);
 });
 
+test("предоплата брони: возврат с кассы — только после отмены, один раз, не чужая", async () => {
+  const { pay, store } = makePay(() => { throw new Error("в демо к банку не ходим"); });
+  store.set("tenants/d1", { status: "active", demo: true });
+  store.set("tenants/d1/reservations/r1", { clientUid: "g", status: "confirmed", prepaidTotal: 2000 });
+  store.set("tenants/d1/guestPayments/p1", { reservationId: "r1", sessionId: "", amount: 2000, provider: "demo", status: "paid" });
+  store.set("tenants/d1/guestPayments/p2", { reservationId: "r2", sessionId: "", amount: 900, provider: "demo", status: "paid" });
+  const back = async (body) => { const res = {}; await pay.handleRefund({ body: { tenantId: "d1", reservationId: "r1", action: "refund", ...body } }, res); return res.body.payments; };
+  await assert.rejects(back(), (e) => e.status === 409 && /отмените бронь/.test(e.message));
+  store.set("tenants/d1/reservations/r1", { clientUid: "g", status: "cancelled", prepaidTotal: 2000 });
+  await assert.rejects(back({ reservationId: "../x" }), (e) => e.status === 400);
+  await assert.rejects(back({ reservationId: "нет" }), (e) => e.status === 400);
+  await assert.rejects(back({ reservationId: "none" }), (e) => e.status === 404);
+  const both = await Promise.all([back(), back()]);
+  assert.deepEqual(both.map((l) => l.map((p) => [p.paymentId, p.amount, p.status])), [[["p1", 2000, "done"]], [["p1", 2000, "done"]]]);
+  assert.equal(both.flat().filter((p) => p.fresh).length, 1, "деньги вернулись один раз");
+  assert.equal(store.get("tenants/d1/guestPayments/p2").status, "paid", "чужую бронь не тронули");
+  store.set("tenants/d1/reservations/r1", { clientUid: "g", status: "cancelled", sessionId: "s1" });
+  await assert.rejects(back(), (e) => e.status === 409, "гость сел за стол — деньги уже в его счёте");
+});
+
 test("реквизиты продавца: ИНН 10/12 цифр, ОГРН 13/15, имя и адрес", () => {
   const v = { sellerName: "ИП Иванов И. И.", sellerInn: "500100732259", sellerOgrn: "304500116000157", sellerAddress: "Москва, ул. 1" };
   assert.equal(gp.sellerReady(v), true);
