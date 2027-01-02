@@ -75,6 +75,16 @@ class _CameraVideoState extends State<CameraVideo> {
   bool _busy = false;
   int _run = 0;
 
+  /// Связь прервалась — соединяемся сами, паузы растут: 2, 3, 5… секунд.
+  static const _pauses = [2, 3, 5, 8, 12, 15];
+  int _again = 0;
+  Timer? _againTimer, _pulse;
+  Duration _pos = Duration.zero;
+  DateTime _moved = DateTime.now();
+
+  /// Эфир, а не запись: конец потока — это обрыв, а не «досмотрели».
+  bool get _live => !widget.urls.any((u) => RegExp('tracks|playback|starttime', caseSensitive: false).hasMatch(u));
+
   /// Камера просит логин и пароль, а на этом устройстве их нет (или не те).
   String? _authUrl;
   bool _authBad = false;
@@ -264,6 +274,8 @@ class _CameraVideoState extends State<CameraVideo> {
       }
     }
     if (!mounted || run != _run) return;
+    if (_again > 0 && _again < _pauses.length) return _dropped();
+    _again = 0;
     setState(() {
       _busy = false;
       _error = last is String ? last : _human(last, own, order);
@@ -277,18 +289,64 @@ class _CameraVideoState extends State<CameraVideo> {
       _playing = url;
       _busy = false;
     });
+    _pos = Duration.zero;
+    final since = _moved = DateTime.now();
+    _pulse?.cancel();
+    if (_live && c != null) _pulse = Timer.periodic(const Duration(seconds: 3), (_) => _beat(since));
     widget.onPlaying?.call(true);
   }
 
   void _watch() {
     final c = _c;
     if (c == null || !mounted) return;
-    if (c.value.hasError) {
-      _stop();
-      setState(() => _error = 'Видео прервалось — нажмите «Повторить»');
-      widget.onPlaying?.call(false);
+    final v = c.value;
+    if (v.position != _pos) {
+      _pos = v.position;
+      _moved = DateTime.now();
     }
+    if (v.hasError || (_live && v.isCompleted)) _dropped();
   }
+
+  /// Раз в три секунды: картинка застыла (сеть пропала, а плеер молчит) —
+  /// соединяемся заново; давно идёт ровно — счёт попыток с начала.
+  void _beat(DateTime since) {
+    final c = _c;
+    if (c == null || !mounted || !widget.active) {
+      _moved = DateTime.now();
+      return;
+    }
+    final now = DateTime.now();
+    if (now.difference(_moved) > const Duration(seconds: 12)) return _dropped();
+    if (now.difference(since) > const Duration(seconds: 20)) _again = 0;
+  }
+
+  /// Видео шло и оборвалось: телефон сменил сеть, камера или касса заведения
+  /// перезагрузились. Возвращаем картинку сами.
+  void _dropped() {
+    _stop();
+    if (!mounted) return;
+    widget.onPlaying?.call(false);
+    if (!_live || _again >= _pauses.length) {
+      _again = 0;
+      setState(() {
+        _busy = false;
+        _error = 'Видео прервалось — нажмите «Повторить»';
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _status = 'Связь прервалась, соединяемся снова…';
+    });
+    _againTimer = Timer(Duration(seconds: _pauses[_again++]), () {
+      if (mounted && widget.active) _start();
+    });
+  }
+
+  /// Тесты: видео оборвалось.
+  @visibleForTesting
+  void debugDrop() => _dropped();
 
   String _human(Object? e, List<String> own, List<String> order) {
     final t = '$e'.toLowerCase();
@@ -306,6 +364,8 @@ class _CameraVideoState extends State<CameraVideo> {
 
   void _stop() {
     _run++;
+    _againTimer?.cancel();
+    _pulse?.cancel();
     final c = _c;
     _c = null;
     _playing = null;
