@@ -21,8 +21,11 @@ function stand(provider = "sber", { demo = false } = {}) {
     const u = new URL(url), name = u.pathname.split("/").pop();
     const refund = (id, sum) => {
       if (bank.refuse) return false;
+      const unit = provider === "raiffeisen" ? 1 : 100, back = bank.refunds.filter((r) => r[0] === id).reduce((a, r) => a + r[1], 0) + sum;
+      if (bank.sums.has(id) && back > bank.sums.get(id)) { bank.over = true; return false; }
       bank.refunds.push([id, sum]);
-      bank.state.set(id, "refunded");
+      bank.left = (bank.sums.get(id) || back) - back;
+      bank.state.set(id, bank.left / unit > 0.004 ? "part" : "refunded");
       if (bank.dropReply) { bank.dropReply = false; throw new Error("timeout"); }
       return true;
     };
@@ -35,7 +38,8 @@ function stand(provider = "sber", { demo = false } = {}) {
         return json({ orderId: id, formUrl: `https://pay.example/${id}` });
       }
       const id = q.get("orderId"), st = bank.state.get(id);
-      if (name === "getOrderStatusExtended.do") return st ? json({ orderStatus: { new: 0, paid: 2, refunded: 4, gone: 6 }[st], errorCode: "0" }) : json({ errorCode: "6" });
+      if (name === "getOrderStatusExtended.do") return st ? json({ orderStatus: { new: 0, paid: 2, part: 2, refunded: 4, gone: 6 }[st], errorCode: "0",
+        paymentAmountInfo: { refundedAmount: bank.refunds.filter((r) => r[0] === id).reduce((a, r) => a + r[1], 0) } }) : json({ errorCode: "6" });
       if (name === "decline.do") { if (st === "new") bank.state.set(id, "gone"); return json({ errorCode: "0" }); }
       if (name === "refund.do") return refund(id, Number(q.get("amount"))) ? json({ errorCode: "0" }) : json({ errorCode: "7", errorMessage: bank.refuse });
     }
@@ -44,14 +48,14 @@ function stand(provider = "sber", { demo = false } = {}) {
       if (name === "Init") { const n = String(900 + ++bank.n); bank.state.set(n, "new"); bank.sums.set(n, b.Amount); return json({ Success: true, PaymentId: n }); }
       if (name === "GetQr") return json({ Success: true, Data: `https://qr.nspk.ru/${id}` });
       const st = bank.state.get(id);
-      if (name === "GetState") return json({ Success: true, Status: { new: "NEW", paid: "CONFIRMED", refunded: "ASYNC_REFUNDING", gone: "CANCELED" }[st] });
+      if (name === "GetState") return json({ Success: true, Status: { new: "NEW", paid: "CONFIRMED", part: "PARTIAL_REFUNDED", refunded: "ASYNC_REFUNDING", gone: "CANCELED" }[st] });
       if (name === "Cancel") {
-        if (st !== "paid") { bank.state.set(id, "gone"); return json({ Success: true, Status: "CANCELED" }); }
-        return refund(id, bank.sums.get(id)) ? json({ Success: true, Status: "REFUNDED" }) : json({ Success: false, Message: bank.refuse });
+        if (st !== "paid" && st !== "part") { bank.state.set(id, "gone"); return json({ Success: true, Status: "CANCELED" }); }
+        return refund(id, b.Amount || bank.sums.get(id)) ? json({ Success: true, Status: bank.left ? "PARTIAL_REFUNDED" : "REFUNDED", NewAmount: bank.left }) : json({ Success: false, Message: bank.refuse });
       }
     }
     if (provider === "raiffeisen") {
-      if (/qr\/register$/.test(u.pathname)) { const b = JSON.parse(opts.body), id = `AD${++bank.n}`; bank.state.set(id, "new"); bank.order = { ...bank.order, [b.order]: id }; return json({ code: "SUCCESS", qrId: id, payload: `https://qr.nspk.ru/${id}` }); }
+      if (/qr\/register$/.test(u.pathname)) { const b = JSON.parse(opts.body), id = `AD${++bank.n}`; bank.state.set(id, "new"); bank.sums.set(id, b.amount); bank.order = { ...bank.order, [b.order]: id }; return json({ code: "SUCCESS", qrId: id, payload: `https://qr.nspk.ru/${id}` }); }
       if (/payment-info$/.test(u.pathname)) return json({ paymentStatus: bank.state.get(u.pathname.split("/").at(-2)) === "paid" ? "SUCCESS" : "NO_INFO" });
       if (/sbp\/v1\/refund$/.test(u.pathname)) {
         assert.equal(opts.headers.Authorization, "Bearer pw", "возврат подписан ключом");
@@ -59,7 +63,7 @@ function stand(provider = "sber", { demo = false } = {}) {
         bank.asked = b;
         return refund(bank.order[b.order], b.amount) ? json({ code: "SUCCESS", refundStatus: "IN_PROGRESS" }) : json({ code: "ERROR", message: bank.refuse });
       }
-      if (/sbp\/v1\/refund\//.test(u.pathname)) return bank.asked && u.pathname.endsWith(bank.asked.refundId) && bank.refunds.length ? json({ code: "SUCCESS", refundStatus: "COMPLETED" }) : json({ code: "ERROR.REFUND_NOT_FOUND" }, 404);
+      if (/sbp\/v1\/refund\//.test(u.pathname)) return bank.asked && u.pathname.endsWith(bank.asked.refundId) && bank.refunds.length && !bank.refuse ? json({ code: "SUCCESS", refundStatus: "COMPLETED" }) : json({ code: "ERROR.REFUND_NOT_FOUND" }, 404);
       return json({});
     }
     return json({});
@@ -224,6 +228,68 @@ for (const [provider, done] of [["sber", "done"], ["tinkoff", "progress"], ["rai
     assert.equal(x.ses().guestPaidTotal, 1050);
   });
 }
+
+for (const provider of ["sber", "tinkoff", "raiffeisen"]) {
+  test(`вернули отдельные блюда: ${provider} — банк возвращает только их, по разу; остаток — с чеком`, async () => {
+    const x = stand(provider);
+    const a = await x.ask(keyOf(await x.link()), "start", A, { amount: 1000, tip: 50 });
+    const id = [...x.bank.state.keys()][0];
+    const k = provider === "raiffeisen" ? 1 : 100;
+    x.bank.state.set(id, "paid");
+    await x.pay.billPayStatus("t1", "s1", { paymentId: a.paymentId, who: `bill_${A}` });
+    const back = async (sessionId, action = "refund") => { const res = {}; await x.pay.handleRefund({ body: { tenantId: "t1", sessionId, action } }, res); return res.body.payments; };
+    const dishes = (n, sum, more = {}) => x.store.set(`tenants/t1/sessions/${n}`, { status: "closed", refunded: true, refundOf: "s1", guestPaidTotal: sum, paymentTerminal: sum, tableName: "Стол 4", ...more });
+    x.store.set("tenants/t1/sessions/s1", { ...x.ses(), status: "closed", guestPaidTotal: 850 });
+    dishes("b1", 150, { refunded: false });
+    await assert.rejects(back("b1"), (e) => e.status === 409);
+    dishes("b1", 150);
+    // Отказ банка — видно почему, повтор проходит, деньги один раз.
+    x.bank.refuse = "Недостаточно средств";
+    assert.equal((await back("b1"))[0].status, "failed");
+    x.bank.refuse = "";
+    const two = (await Promise.all([back("b1"), back("b1")])).flat();
+    assert.ok(two.every((p) => p.status === "done" && p.amount === 150), JSON.stringify(two));
+    assert.deepEqual(x.bank.refunds, [[id, 150 * k]]);
+    assert.equal((await back("b1", "info"))[0].status, "done");
+    // Второй возврат блюд — ещё один, а чаевые (50 ₽) в блюда не уходят.
+    dishes("b2", 200);
+    assert.equal((await back("b2"))[0].status, "done");
+    dishes("b3", 5000);
+    assert.equal((await back("b3"))[0].amount, 650, "больше, чем заплатили за блюда, не вернуть");
+    assert.equal(x.store.get(`tenants/t1/tips/pay_${a.paymentId}`).status, "pending");
+    // Потом вернули весь остаток чека: банк отдаёт только то, что осталось.
+    x.store.set("tenants/t1/sessions/s1", { ...x.ses(), refunded: true });
+    const [rest] = await x.refund();
+    assert.equal(rest.amount, 50);
+    assert.ok(["done", "progress"].includes(rest.status));
+    await x.refund();
+    assert.deepEqual(x.bank.refunds.map((r) => r[1] / k), [150, 200, 650, 50]);
+    assert.ok(!x.bank.over, "просили больше, чем осталось");
+  });
+}
+
+test("вернули блюда, а ответ банка потерялся: второй раз деньги не уходят; не ясно — говорим об этом", async () => {
+  for (const provider of ["sber", "tinkoff"]) {
+    const x = stand(provider);
+    const a = await x.ask(keyOf(await x.link()), "start", A, { amount: 1000 });
+    const id = [...x.bank.state.keys()][0];
+    x.bank.state.set(id, "paid");
+    await x.pay.billPayStatus("t1", "s1", { paymentId: a.paymentId, who: `bill_${A}` });
+    const back = async (sessionId) => { const res = {}; await x.pay.handleRefund({ body: { tenantId: "t1", sessionId, action: "refund" } }, res); return res.body.payments[0]; };
+    for (const [n, sum] of [["b1", 100], ["b2", 200]]) x.store.set(`tenants/t1/sessions/${n}`, { status: "closed", refunded: true, refundOf: "s1", guestPaidTotal: sum });
+    x.bank.down = true;
+    assert.equal((await back("b1")).status, "unsure");
+    x.bank.down = false;
+    assert.equal((await back("b1")).status, "failed", "банк ответил: возврата не было");
+    x.bank.dropReply = true;
+    assert.equal((await back("b1")).status, "done", "ответ потерялся, но банк показывает возврат");
+    // Вторая часть: Т-Банк не говорит, какая из частей прошла, — не повторяем.
+    x.bank.dropReply = true;
+    assert.equal((await back("b2")).status, provider === "sber" ? "done" : "unsure");
+    await back("b2");
+    assert.equal(x.bank.refunds.length, 2, provider);
+  }
+});
 
 test("возврат: ответ банка потерялся — второй раз не возвращаем; банк лежит — честно «не знаем»", async () => {
   const x = stand();

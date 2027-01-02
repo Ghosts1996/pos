@@ -187,6 +187,8 @@ function checkOut(id, d) {
     fiscal: d.fiscalReceiptPrinted === true,
     refunded: d.refunded === true,
     refundedAt: iso(d.refundedAt),
+    // Вернули отдельные блюда: чек, из которого они.
+    ...(d.refundOf ? { refundOf: String(d.refundOf) } : {}),
   };
 }
 

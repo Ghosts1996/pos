@@ -95,6 +95,7 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
   const refunds = (data.refunds || []).filter((s) => s && s.refunded === true && !s.closedWithoutPayment && s.training !== true);
   const total = (s) => X.checkTotal(s, excludeTobacco, X.BILL_TOBACCO_RE);
   const revenue = r2(sessions.reduce((a, s) => a + total(s), 0));
+  const sold = sessions.filter((s) => !s.refundOf).length; // возврат отдельных блюд — не ещё одна продажа
   const refunded = r2(refunds.reduce((a, s) => a + total(s), 0));
   const pay = (f) => r2(sessions.reduce((a, s) => a + num(s[f]), 0));
   const cash = pay("paymentCash");
@@ -136,7 +137,7 @@ function summarize({ data, excludeTobacco, X, fifoRep, cashOps, expenses, settin
       revenue, refunded, netRevenue, cogs, gross, losses, salary, acquiring, acquiringPct: pct, aggregatorFee, expenses: expTotal, byCat, profit,
       margin: netRevenue > 0 ? Math.round((profit / netRevenue) * 1000) / 10 : null,
       foodcost: netRevenue > 0 ? Math.round((cogs / netRevenue) * 1000) / 10 : null,
-      checks: sessions.length, avgCheck: sessions.length ? r2(revenue / sessions.length) : 0,
+      checks: sold, avgCheck: sold ? r2(revenue / sold) : 0,
       comp, deposit, debt,
     },
     cash: {

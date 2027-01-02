@@ -285,7 +285,7 @@ function createWebhooks(deps) {
       }, onErr(name)));
       return w;
     };
-    const closed = watchDone("order.closed", "sessions", "closedAt", "orders", checkOut, (d) => d.training !== true && d.status !== "cancelled");
+    const closed = watchDone("order.closed", "sessions", "closedAt", "orders", checkOut, (d) => d.training !== true && d.status !== "cancelled" && !d.refundOf);
     const refunded = watchDone("order.refunded", "sessions", "refundedAt", "refunds", checkOut, (d) => d.training !== true && d.refunded === true);
     refunded.first = closed;
     watchDone("shift.closed", "shifts", "closedAt", "shifts", shiftOut, (d) => d.status === "closed");

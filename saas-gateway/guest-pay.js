@@ -1061,6 +1061,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
 
   // ------------------------------------------------------------ возврат
 
+  const TBANK = (provider) => provider === "tinkoff" || provider === "tinkoff_form";
   const REFUNDABLE = (provider) => ["demo", "raiffeisen", "tinkoff", "tinkoff_form"].includes(provider) || RBS.has(provider);
 
   /** Вернулись ли деньги, по словам банка: 'done' | 'progress' | 'none'. */
@@ -1091,9 +1092,114 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     }
   }
 
+  /** Сколько по платежу уже вернули частями (и ещё возвращают). */
+  const partsSum = (p, but = "") => round2(Object.entries(p.partBack || {})
+    .filter(([k, x]) => k !== but && x && ["done", "progress", "asked"].includes(x.status)).reduce((a, [, x]) => a + (Number(x.amount) || 0), 0));
+
+  /**
+   * Вернуть часть платежа: блюда из чека. [key] — чек возврата: по нему часть
+   * возвращается один раз. Банк не сказал ясно, что вернул, — говорим об этом,
+   * а не повторяем: второй запрос мог бы вернуть деньги дважды.
+   */
+  async function refundPartOne(ref, tenantId, uid, key, amount) {
+    const id = ref.id;
+    const p = (await ref.get()).data();
+    const was = (p.partBack || {})[key];
+    const sum = was && ["done", "progress", "asked"].includes(was.status) ? was.amount : round2(Math.min(amount, p.amount - partsSum(p, key)));
+    const out = { paymentId: id, amount: sum, bank: p.provider === "demo" ? "демо" : PROVIDERS[p.provider] || "банк" };
+    if (was && was.status === "done") return { ...out, status: "done" };
+    if (p.status === "refunded" || p.status === "refunding") return { ...out, status: "done" };
+    if (!(sum > 0.004)) return null;
+    if (!REFUNDABLE(p.provider)) return { ...out, status: "manual", message: "Этот банк возвращает только из своего кабинета" };
+    const { creds } = p.provider === "demo" ? { creds: { provider: "demo" } } : await venueSettings(tenantId);
+    if (!creds || creds.provider !== p.provider) return { ...out, status: "manual", message: "Банк онлайн-оплаты с тех пор сменили — верните в кабинете прежнего" };
+    const first = !was || was.status === "failed";
+    const refundId = (was && was.refundId) || `r${Date.now().toString(36)}${crypto.randomBytes(5).toString("hex")}`;
+    const write = (status, extra = {}) => ref.update({ partBack: { ...(p.partBack || {}), [key]: { amount: sum, refundId, status, by: uid, at: admin.firestore.Timestamp.now(), ...extra } } });
+    if (first) await write("asked");
+    const end = async (status) => { await write(status); return { ...out, status, ...(first ? { fresh: true } : {}) }; };
+    if (p.provider === "demo") return end("done");
+    const full = { ...p, refundId, amount: sum, providerId: p.providerId || id };
+    const left = round2(p.amount - partsSum(p, key) - sum); // сколько должно остаться после возврата
+    const others = partsSum(p, key) > 0;
+    let why = null, said = null;
+    if (first) {
+      try {
+        if (TBANK(creds.provider)) said = await tbank(creds, "Cancel", { PaymentId: full.providerId, Amount: Math.round(sum * 100) });
+        else await askRefund(creds, full);
+      } catch (e) { why = e; }
+    }
+    // Банк ответил, сколько осталось, — это и есть подтверждение.
+    if (said && Number(said.NewAmount) === Math.round(left * 100)) return end("done");
+    const unsure = { ...out, status: "unsure", message: "Банк не подтвердил возврат. Проверьте ещё раз через минуту, а перед повтором — в кабинете банка" };
+    let state = "none";
+    try {
+      if (creds.provider === "raiffeisen") state = await refundState(creds, full);
+      else if (RBS.has(creds.provider)) {
+        const info = (await rbs(creds, "getOrderStatusExtended.do", { orderId: full.providerId })).paymentAmountInfo || {};
+        const back = Number(info.refundedAmount);
+        if (!Number.isFinite(back)) { if (!why) return end("progress"); } else if (back >= Math.round((p.amount - left) * 100)) state = "done";
+      } else {
+        const st = (await tbank(creds, "GetState", { PaymentId: full.providerId })).Status;
+        if (["PARTIAL_REFUNDED", "REFUNDED"].includes(st)) { if (others && !said) return unsure; state = "done"; }
+        else if (["REFUNDING", "ASYNC_REFUNDING"].includes(st)) state = "progress";
+      }
+    } catch (_) {
+      return unsure;
+    }
+    if (state !== "none") return end(state);
+    if (first && !why) return end("progress");
+    if (why && /не отвечает/.test(why.message)) return unsure;
+    const message = String((why && why.message) || "Банк возврат не провёл").slice(0, 300);
+    await write("failed", { error: message });
+    return { ...out, status: "failed", message };
+  }
+
+  /** Вернули блюда из чека [from]: столько онлайн-денег, сколько в чеке возврата. */
+  async function refundDishes(res, decoded, tenantId, sessionId, session, list, refs, action) {
+    const qr = list.some(([id]) => refs.kassa.has(id)) && /QR/.test(String(session.terminalBank || ""));
+    let need = round2(Math.max(Number(session.guestPaidTotal) || 0, qr ? Number(session.paymentTerminal) || 0 : 0));
+    const mine = ([, p]) => (p.partBack || {})[sessionId];
+    if (action !== "refund") {
+      return sendJson(res, 200, { payments: list.filter(mine).map((x) => ({ paymentId: x[0], amount: mine(x).amount, auto: REFUNDABLE(x[1].provider), status: mine(x).status === "done" ? "done" : "progress" })) });
+    }
+    if (session.refunded !== true) throw new HttpError(409, "Сначала оформите возврат");
+    const payments = [];
+    // Сначала то, что уже просили по этому чеку, потом — остальные платежи.
+    for (const [id, p] of [...list].sort((a, b) => (mine(b) ? 1 : 0) - (mine(a) ? 1 : 0))) {
+      if (need < 0.01) break;
+      // Чаевые в платеже — не за блюда: их часть не возвращаем.
+      const room = mine([id, p]) ? mine([id, p]).amount : round2(p.amount - (Number(p.tip) || 0) - partsSum(p, sessionId));
+      if (!(room > 0.004)) continue;
+      const ref = tenantRef(tenantId).collection(refs.kassa.has(id) ? "kassaPayments" : "guestPayments").doc(id);
+      const r = await inTurn(`${tenantId}/refund/${id}`, () => refundPartOne(ref, tenantId, decoded.uid, sessionId, Math.min(need, room)));
+      if (!r) continue;
+      payments.push(r);
+      need = round2(need - r.amount);
+    }
+    await refundNote(tenantId, sessionId, session, payments);
+    sendJson(res, 200, { payments });
+  }
+
+  async function refundNote(tenantId, sessionId, session, payments) {
+    const sent = payments.filter((p) => p.fresh);
+    if (!sent.length) return;
+    await tenantRef(tenantId).collection("auditLog").add({
+      action: "online_refund", employeeName: "", sessionId, tableName: String(session.tableName || ""),
+      amount: round2(sent.reduce((a, p) => a + p.amount, 0)), details: { payments: sent.length, bank: sent[0].bank }, createdAt: admin.firestore.Timestamp.now(),
+    }).catch(() => {});
+  }
+
   async function refundOne(ref, tenantId, uid) {
     const id = ref.id;
     const p = (await ref.get()).data();
+    // Часть уже вернули за отдельные блюда: возвращаем остаток, а не всё.
+    if (p.status !== "refunded" && p.status !== "refunding" && (partsSum(p) > 0 || (p.partBack || {})._rest)) {
+      const r = await refundPartOne(ref, tenantId, uid, "_rest", p.amount);
+      if (!r) return { paymentId: id, amount: 0, bank: PROVIDERS[p.provider] || "банк", status: "done" };
+      if (r.status === "done" && p.tip > 0) await tenantRef(tenantId).collection("tips").doc(`pay_${id}`).update({ status: "cancelled", cancelledAt: admin.firestore.Timestamp.now() }).catch(() => {});
+      return r;
+    }
     const out = { paymentId: id, amount: p.amount, bank: p.provider === "demo" ? "демо" : PROVIDERS[p.provider] || "банк" };
     if (p.status === "refunded") return { ...out, status: "done" };
     if (!REFUNDABLE(p.provider)) return { ...out, status: "manual", message: "Этот банк возвращает только из своего кабинета" };
@@ -1143,15 +1249,19 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
     const t = tenantRef(tenantId);
     const session = (await t.collection("sessions").doc(sessionId).get()).data();
     if (!session) throw new HttpError(404, "Чек не найден");
-    const byId = new Map((await t.collection("guestPayments").where("sessionId", "==", sessionId).get()).docs.map((d) => [d.id, d.data()]));
+    // Возврат отдельных блюд: деньги приходили по исходному чеку.
+    const from = typeof session.refundOf === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(session.refundOf) ? session.refundOf : "";
+    const paidBy = from ? (await t.collection("sessions").doc(from).get()).data() || {} : session;
+    const byId = new Map((await t.collection("guestPayments").where("sessionId", "==", from || sessionId).get()).docs.map((d) => [d.id, d.data()]));
     // Счёт объединяли или была предоплата брони: платежи записаны на другой номер.
-    for (const id of (Array.isArray(session.guestPaymentIds) ? session.guestPaymentIds : []).slice(0, 50)) {
+    for (const id of (Array.isArray(paidBy.guestPaymentIds) ? paidBy.guestPaymentIds : []).slice(0, 50)) {
       if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || byId.has(id)) continue;
       const d = (await t.collection("guestPayments").doc(id).get()).data();
       if (d) byId.set(id, d);
     }
-    const kassa = new Map((await t.collection("kassaPayments").where("sessionId", "==", sessionId).get()).docs.map((d) => [d.id, d.data()]));
+    const kassa = new Map((await t.collection("kassaPayments").where("sessionId", "==", from || sessionId).get()).docs.map((d) => [d.id, d.data()]));
     const list = [...byId, ...kassa].filter(([, p]) => ["paid", "paid_late", "refunding", "refunded"].includes(p.status));
+    if (from) return refundDishes(res, decoded, tenantId, sessionId, session, list, { kassa }, action);
     if (action !== "refund") {
       return sendJson(res, 200, {
         payments: list.map(([paymentId, p]) => ({ paymentId, amount: p.amount, auto: REFUNDABLE(p.provider), status: p.status === "refunded" ? "done" : p.status === "refunding" ? "progress" : "paid" })),
@@ -1165,13 +1275,7 @@ function createGuestPay({ db, admin, verifyAuth, parseJsonBody, readBody, sendJs
       const ref = t.collection(kassa.has(id) ? "kassaPayments" : "guestPayments").doc(id);
       payments.push(await inTurn(`${tenantId}/refund/${id}`, () => refundOne(ref, tenantId, decoded.uid)));
     }
-    const sent = payments.filter((p) => p.fresh);
-    if (sent.length) {
-      await t.collection("auditLog").add({
-        action: "online_refund", employeeName: "", sessionId, tableName: String(session.tableName || ""),
-        amount: round2(sent.reduce((a, p) => a + p.amount, 0)), details: { payments: sent.length, bank: sent[0].bank }, createdAt: admin.firestore.Timestamp.now(),
-      }).catch(() => {});
-    }
+    await refundNote(tenantId, sessionId, session, payments);
     sendJson(res, 200, { payments });
   }
 
